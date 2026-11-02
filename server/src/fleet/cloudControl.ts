@@ -58,6 +58,7 @@ import type { FleetHubMachine, FleetHubResponse } from './hubClient.js';
 import { listedMachines, parseTmuxPanes, TMUX_PANES_SCRIPT } from './hubFallback.js';
 import { IMAGE_UPLOAD_BASE64, IMAGE_UPLOAD_NAME, imageUploadScript } from './imageUpload.js';
 import { LAVISH_DELETE_SCRIPT } from './lavishDelete.js';
+import { cooldownReason, cooldownUntil } from './machineCooldown.js';
 import { PANE_PEEK_SCRIPT, parsePanePeek } from './paneAsk.js';
 import { PANE_PROMPTS_SCRIPT, parsePanePrompts } from './panePrompts.js';
 import { SESSION_RESTART_SCRIPT } from './sessionRestart.js';
@@ -488,14 +489,19 @@ export class CloudControl {
     }
   }
 
-  /** The account home owning `machine`, after asking InstaBox to start/wake it (both no-ops when running). */
+  /**
+   * The account home owning `machine`, after asking InstaBox to start/wake it (both no-ops when running). A machine in
+   * its forced rest fails here with the time it ends: nothing run on it before then could work.
+   */
   async #wake(machine: string): Promise<string> {
     const home = await this.#accountFor(machine);
     // Both are no-ops on a running machine; `start` covers a suspended one, `wake` an auto-paused one.
-    await Promise.all([
+    const answers = await Promise.all([
       this.deps.run(['start', machine], home).catch(() => undefined),
       this.deps.run(['wake', machine], home).catch(() => undefined),
     ]);
+    const until = answers.map((answer) => (answer ? cooldownUntil(`${answer.stdout}\n${answer.stderr}`) : null)).find((at) => at !== null);
+    if (until) throw new CloudControlError('failed', cooldownReason(machine, until));
     return home;
   }
 

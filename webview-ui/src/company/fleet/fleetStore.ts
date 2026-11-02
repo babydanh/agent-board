@@ -217,6 +217,9 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
   const listeners = new Set<() => void>();
 
   let actionTimer: ReturnType<typeof setTimeout> | null = null;
+  // A reopen asked for while another action held the lock (a dead terminal must not stay dead because a diff or the
+  // command list was loading): it runs as soon as the lock is free, for that same session only.
+  let queuedReopen: { readonly machine: string; readonly session: string } | null = null;
 
   function commit(next: FleetState): void {
     if (next === state) return;
@@ -226,6 +229,18 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       actionTimer = null;
     }
     for (const listener of listeners) listener();
+    if (queuedReopen !== null && state.action === null) {
+      const wanted = queuedReopen;
+      queuedReopen = null;
+      const shown = state.terminal;
+      if (shown !== null && shown.machine === wanted.machine && shown.session === wanted.session) reopenNow(shown);
+    }
+  }
+
+  /** The board gives a reopened session the same id, so the old one must leave first or the view would not reconnect. */
+  function reopenNow(dead: FleetTerminal): void {
+    commit({ ...state, terminal: null });
+    act({ type: 'fleetTerminalOpen', requestId: newRequestId(), machine: dead.machine, session: dead.session }, 'terminal', dead.session);
   }
 
   function transmit(request: FleetRequestMessage): void {
@@ -412,14 +427,18 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       if (state.action.kind === 'lavish') settleTab(null);
       commit({ ...state, action: null, actionError: null });
     },
-    closeTerminal: () => commit({ ...state, terminal: null }),
+    closeTerminal: () => {
+      queuedReopen = null;
+      commit({ ...state, terminal: null });
+    },
     reopenTerminal: () => {
       const dead = state.terminal;
-      // Another action running owns the lock: dropping the terminal now would leave nothing to reopen it.
-      if (dead === null || state.action !== null) return;
-      // The board gives a reopened session the same id, so the old one must leave first or the view would not reconnect.
-      commit({ ...state, terminal: null });
-      act({ type: 'fleetTerminalOpen', requestId: newRequestId(), machine: dead.machine, session: dead.session }, 'terminal', dead.session);
+      if (dead === null) return;
+      if (state.action !== null) {
+        queuedReopen = { machine: dead.machine, session: dead.session };
+        return;
+      }
+      reopenNow(dead);
     },
     createTask: (task) => {
       act({ type: 'fleetTaskCreate', requestId: newRequestId(), ...task }, 'task', task.slug);

@@ -389,7 +389,7 @@ function DrawerContent(props: ContentProps) {
         />
       );
     case 'cloud':
-      return <CloudDrawerPanel key={drawerSubjectKey(subject)} machine={subject.machine} session={subject.session} onClose={props.onClose} />;
+      return <CloudDrawerPanel key={drawerSubjectKey(subject)} machine={subject.machine} session={subject.session} />;
     case 'files':
       return (
         <WorkspaceFileBrowser

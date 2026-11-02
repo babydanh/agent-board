@@ -11,8 +11,9 @@ import { useFleetState } from './fleetStore.js';
  * A cloud tmux session in the detail drawer: its live terminal, like a local agent's. The board server
  * holds one PTY attached to the session; closing the panel only detaches, the agent keeps running.
  * The session's Lavish pages (plans, reports it wrote on the machine) get a button here, not only on the Cloud page.
+ * The drawer's own × closes it, so the terminal shows no second close button.
  */
-export function CloudDrawerPanel({ machine, session, onClose }: { machine: string; session: string; onClose: () => void }) {
+export function CloudDrawerPanel({ machine, session }: { machine: string; session: string }) {
   const fleet = useFleetState(fleetStore);
   const terminal = fleet.terminal;
   const attached = terminal !== null && terminal.machine === machine && terminal.session === session;
@@ -64,7 +65,6 @@ export function CloudDrawerPanel({ machine, session, onClose }: { machine: strin
             key={terminal.terminalId}
             terminalId={terminal.terminalId}
             label={`${machine} · ${session}`}
-            onClose={onClose}
             fill
             onHistory={() => fleetStore.requestHistory(machine, session)}
             historyBusy={fleet.action?.kind === 'history'}
