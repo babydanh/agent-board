@@ -171,6 +171,19 @@ describe('cloudTreeNodes', () => {
     expect(ids).toEqual(['cloud:danh/live']);
   });
 
+  it('keeps a branch the live session switched one of its repositories to with that session, not as a second asleep row', () => {
+    const switched = machine({
+      tmuxSessions: [{ name: 'hi-dnma', attached: false, idleSeconds: 5, cwd: '/data/home/wt/hi-dnma', branch: 'cloud/danh-hi-dnma' }],
+      repos: [
+        repo(REPOS[0], 'cloud/danh-hi-dnma', { path: '/data/home/wt/hi-dnma/app' }),
+        repo(REPOS[2], 'cloud/danh-hi-dnma-linh-hoat', { path: '/data/home/wt/hi-dnma/web' }),
+        repo(REPOS[2], 'cloud/danh-hi-dnma-2', { path: '/data/home/wt/hi-dnma-2/web' }),
+      ],
+    });
+    const sessions = cloudTreeNodes({ ...base, machines: [switched] }).filter((node) => node.kind === 'session');
+    expect(sessions.map((node) => `${node.id} ${node.state}`).sort()).toEqual(['cloud:danh/hi-dnma working', 'cloud:danh/hi-dnma-2 sleeping']);
+  });
+
   it('counts a branch with only uncommitted files as work left', () => {
     const dirty = machine({ repos: [repo(REPOS[2], 'cloud/danh-wip', { ahead: 0, dirtyCount: 3 })] });
     expect(cloudTreeNodes({ ...base, machines: [dirty] }).some((node) => node.id === 'cloud:danh/wip')).toBe(true);

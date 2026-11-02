@@ -156,15 +156,26 @@ function ownedByLongerName(branch: string, own: string, machines: readonly Fleet
   return machines.some((other) => other.agentId !== own && other.agentId.startsWith(`${own}-`) && branch.startsWith(`cloud/${other.agentId}-`));
 }
 
+/**
+ * An all-repo task runs in wt/<task>/ with one checkout per repository right below it. Those checkouts are the live
+ * session's whatever branch one was switched to: the machine reports only the first one's branch for the session.
+ */
+function inLiveFolder(path: string | undefined, liveDirs: ReadonlySet<string>): boolean {
+  if (path === undefined) return false;
+  const slash = path.lastIndexOf('/');
+  return slash > 0 && liveDirs.has(path.slice(0, slash));
+}
+
 /** Work a finished or killed task left on its cloud branch: unmerged, and with commits or uncommitted files on it. */
 function leftoverRows(machines: readonly FleetMachineSnapshot[], taken: ReadonlySet<string>, liveBranches: ReadonlySet<string>): CloudRow[] {
   return reporting(machines).flatMap((machine) => {
     const prefix = `cloud/${machine.agentId}-`;
+    const liveDirs = new Set((machine.tmuxSessions ?? []).flatMap((session) => (session.cwd ? [session.cwd] : [])));
     const byBranch = new Map<string, CloudRepo[]>();
     for (const repo of machine.repos) {
       const slug = repo.branch.startsWith(prefix) ? repo.branch.slice(prefix.length) : '';
       if (slug === '' || ownedByLongerName(repo.branch, machine.agentId, machines) || repo.merged === true || (repo.ahead <= 0 && repo.dirtyCount <= 0)) continue;
-      if (liveBranches.has(repo.branch) || taken.has(cloudFolderKey(machine.agentId, slug))) continue;
+      if (liveBranches.has(repo.branch) || inLiveFolder(repo.path, liveDirs) || taken.has(cloudFolderKey(machine.agentId, slug))) continue;
       byBranch.set(repo.branch, [...(byBranch.get(repo.branch) ?? []), repo]);
     }
     return [...byBranch].map(([branch, repos]) => ({
