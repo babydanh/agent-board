@@ -1,18 +1,27 @@
 /** What `cloud-giao` calls the repositories it checks out: `/data/home/wt/<repo>-<slug>` or, for all of them, `/data/home/wt/<slug>/<repo>`. */
 const TASK_REPOS = ['backend', 'web', 'app'] as const;
 const WORKTREE_BASE = '/data/home/wt/';
+const HOME_BASE = '/data/home/';
 
 interface LavishFile {
   readonly key: string;
   readonly file: string;
 }
 
-/** The machine's Lavish files that live in the worktrees of one cloud task (its tmux session is named after the slug). */
+/** The first folder of `file` under `base`, or null when the file is not under it. */
+function topFolder(file: string, base: string): string | null {
+  return file.startsWith(base) ? (file.slice(base.length).split('/')[0] ?? '') : null;
+}
+
+/**
+ * The machine's Lavish files that belong to one cloud session: the worktrees of a `cloud-giao` task (its tmux session is
+ * named after the slug), or the checkout `/data/home/<Folder>` of a session started by hand (named after that folder).
+ */
 export function lavishOfSession<T extends LavishFile>(lavish: readonly T[] | undefined, session: string): T[] {
   return (lavish ?? []).filter((entry) => {
-    if (!entry.file.startsWith(WORKTREE_BASE)) return false;
-    const top = entry.file.slice(WORKTREE_BASE.length).split('/')[0] ?? '';
-    return top === session || TASK_REPOS.some((repo) => top === `${repo}-${session}`);
+    const worktree = topFolder(entry.file, WORKTREE_BASE);
+    if (worktree !== null) return worktree === session || TASK_REPOS.some((repo) => worktree === `${repo}-${session}`);
+    return topFolder(entry.file, HOME_BASE)?.toLowerCase() === session.toLowerCase();
   });
 }
 
