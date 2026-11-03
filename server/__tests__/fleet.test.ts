@@ -327,6 +327,23 @@ describe('cloud control', () => {
     ]);
   });
 
+  it('passes the name of any repository folder to cloud-giao, not only the built-in kinds', async () => {
+    const { cloud, calls } = fakeCloud({ '/b': ['danh5'] });
+    await expect(cloud.createTask('danh5', 'HethongQuanLiITService', 'viec-moi', 'Lam khung')).resolves.toBe('viec-moi');
+    expect(calls.find((call) => call.args[0] === 'exec')?.args).toEqual([
+      'exec', 'danh5', '--timeout', '300', '--stdin', '--', 'cloud-giao', 'HethongQuanLiITService', 'viec-moi', 'danh5',
+    ]);
+  });
+
+  it.each(['', '.', '..', '../etc', 'a/b', 'a\\b', '-rf', '.hidden', 'a b', 'x;reboot', 'x$(id)', 'a'.repeat(101)])(
+    'refuses the unsafe repository name %j before running anything',
+    async (repo) => {
+      const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
+      await expect(cloud.createTask('danh', repo, 'xep-san', 'x')).rejects.toMatchObject({ code: 'bad_input' });
+      expect(calls).toEqual([]);
+    },
+  );
+
   it('rejects an unknown engine before running anything', async () => {
     const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
     await expect(cloud.createTask('danh', 'web', 'xep-san', 'x', 'codex' as never)).rejects.toMatchObject({ code: 'bad_input' });

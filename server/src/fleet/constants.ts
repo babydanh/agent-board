@@ -20,7 +20,8 @@ export const FLEET_REASON_HUB_FALLBACK =
 export const FLEET_MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const FLEET_SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const FLEET_TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
-export const FLEET_TASK_REPOS = ['backend', 'web', 'app', 'all'] as const;
+/** A task repo: backend/web/app/all, or the folder name of any repository under the machine's /data/home. No slash, no leading dot or dash, no shell character. */
+export const FLEET_TASK_REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /** The agent a cloud task starts; claude is the default and keeps the old cloud-giao argv. */
 export const FLEET_TASK_ENGINES = ['claude', 'omp'] as const;
 export const FLEET_PROMPT_MAX = 20_000;

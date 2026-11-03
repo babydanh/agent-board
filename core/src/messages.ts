@@ -3696,13 +3696,11 @@ export interface FleetTaskCreateMessage {
   type: 'fleetTaskCreate';
   requestId: string;
   machine: string;
-  repo: AnonymousSchema_2048;
+  repo: string;
   slug: string;
   prompt: string;
   engine?: AnonymousSchema_2051;
 }
-
-export type AnonymousSchema_2048 = 'backend' | 'web' | 'app' | 'all';
 
 export type AnonymousSchema_2051 = 'claude' | 'omp';
 

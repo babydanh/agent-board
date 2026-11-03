@@ -50,7 +50,7 @@ import {
   FLEET_REPO_PATH,
   FLEET_SESSION_NAME,
   FLEET_TASK_ENGINES,
-  FLEET_TASK_REPOS,
+  FLEET_TASK_REPO,
   FLEET_TASK_SLUG,
   FLEET_TERMINAL_ID_BASE,
 } from './constants.js';
@@ -64,7 +64,7 @@ import { PANE_PROMPTS_SCRIPT, parsePanePrompts } from './panePrompts.js';
 import { SESSION_RESTART_SCRIPT } from './sessionRestart.js';
 import { TASK_CLEAN_SCRIPT } from './taskClean.js';
 
-export type FleetTaskRepo = (typeof FLEET_TASK_REPOS)[number];
+export type FleetTaskRepo = string;
 export type FleetTaskEngine = (typeof FLEET_TASK_ENGINES)[number];
 
 export class CloudControlError extends Error {
@@ -100,7 +100,7 @@ export interface PortForward {
 }
 
 export function isTaskRepo(value: unknown): value is FleetTaskRepo {
-  return typeof value === 'string' && (FLEET_TASK_REPOS as readonly string[]).includes(value);
+  return typeof value === 'string' && FLEET_TASK_REPO.test(value);
 }
 
 export function isTaskEngine(value: unknown): value is FleetTaskEngine {
