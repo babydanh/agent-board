@@ -19,7 +19,12 @@ export function CloudDrawerPanel({ machine, session }: { machine: string; sessio
   const attached = terminal !== null && terminal.machine === machine && terminal.session === session;
   const connecting = fleet.action?.kind === 'terminal';
   const history = fleet.history !== null && fleet.history.machine === machine && fleet.history.session === session ? fleet.history : null;
-  const lavish = lavishOfSession(fleet.snapshot?.machines.find((entry) => entry.agentId === machine)?.lavishSessions, session);
+  const machineSnapshot = fleet.snapshot?.machines.find((entry) => entry.agentId === machine);
+  const lavish = lavishOfSession(
+    machineSnapshot?.lavishSessions,
+    session,
+    machineSnapshot?.tmuxSessions?.find((entry) => entry.name === session)?.cwd,
+  );
 
   // Opens once per session shown; a failure is reported below with a retry instead of looping.
   useEffect(() => {
