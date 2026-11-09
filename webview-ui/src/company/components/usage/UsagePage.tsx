@@ -11,7 +11,12 @@ import { useEffect } from 'react';
 import type { CompanyClient } from '../../companyClient.js';
 import { matchShortcut } from '../../shortcuts.js';
 import { formatClock } from '../../usage/usageFormat.js';
-import { USAGE_HISTORY_DAYS } from '../../usage/usageState.js';
+import {
+  claudeDaysFor,
+  USAGE_CLAUDE_DAYS,
+  USAGE_HISTORY_DAYS,
+  USAGE_STATS_RANGES,
+} from '../../usage/usageState.js';
 import { useCompanyState } from '../../useCompanyState.js';
 import { useUsageRefresh } from '../../useUsageRefresh.js';
 import { closeUsagePage, selectUsageTab, useUsageTab } from '../../useUsageRoute.js';
@@ -29,15 +34,19 @@ export function UsagePage({ client }: { client: CompanyClient }) {
   const tab = useUsageTab();
   const slots = state.usageSlots;
   const history = slots.history[refresh.days];
+  const stats = slots.stats[refresh.range];
+  const claude = slots.claude[claudeDaysFor(refresh.range)];
   const busy =
     slots.limits.loading ||
-    slots.stats.loading ||
+    USAGE_STATS_RANGES.some((range) => slots.stats[range].loading) ||
+    USAGE_CLAUDE_DAYS.some((days) => slots.claude[days].loading) ||
     USAGE_HISTORY_DAYS.some((days) => slots.history[days].loading);
 
   const stamps = [
     slots.limits.data?.generatedAt,
     history.data?.generatedAt,
-    slots.stats.data?.generatedAt,
+    stats.data?.generatedAt,
+    claude.data?.generatedAt,
   ]
     .map(parseTime)
     .filter((ms): ms is number => ms !== null);
@@ -72,7 +81,7 @@ export function UsagePage({ client }: { client: CompanyClient }) {
           <div className="min-w-[10rem] flex-1">
             <h1 className="truncate text-base font-semibold">Sử dụng token</h1>
             <p className="truncate text-2xs text-text-muted">
-              Giới hạn tài khoản, token và chi phí của omp
+              Token Claude Code theo tài khoản, lịch sử và giới hạn của omp
             </p>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -103,15 +112,29 @@ export function UsagePage({ client }: { client: CompanyClient }) {
             onSelectTab={selectUsageTab}
             days={refresh.days}
             onSelectDays={refresh.selectDays}
+            range={refresh.range}
+            onSelectRange={refresh.selectRange}
           />
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[90rem] flex-col gap-4 px-3 py-4 md:px-6">
-          {tab === 'overview' && <UsageOverviewTab stats={slots.stats} limits={slots.limits} />}
+          {tab === 'overview' && (
+            <UsageOverviewTab
+              stats={stats}
+              claude={claude}
+              limits={slots.limits}
+              range={refresh.range}
+            />
+          )}
           {tab === 'limits' && <UsageLimitsTab limits={slots.limits} history={history} />}
           {tab === 'details' && (
-            <UsageDetailsTab stats={slots.stats} history={history} days={refresh.days} />
+            <UsageDetailsTab
+              stats={stats}
+              history={history}
+              days={refresh.days}
+              range={refresh.range}
+            />
           )}
         </div>
       </div>

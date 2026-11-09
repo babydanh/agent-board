@@ -272,6 +272,7 @@ const USAGE_COMMAND_TYPES: ReadonlySet<string> = new Set([
   'usageLimitsRequest',
   'usageHistoryRequest',
   'usageStatsRequest',
+  'usageClaudeRequest',
 ]);
 
 /** Message types this dispatcher owns. Everything else is not a company command. */
@@ -760,7 +761,8 @@ async function openWorkspace(
 const INVALID_USAGE_REQUEST_MESSAGE = 'Yêu cầu đọc sử dụng token không hợp lệ.';
 
 /**
- * The usage page reads: account limits, recorded limit history, and the stats roll-up. Answered from the
+ * The usage page reads: account limits, recorded limit history, the stats roll-up, and Claude Code usage per
+ * account. Answered from the
  * usage reader's cache; they need no open workspace, so they run before routing.
  */
 async function usageCommand(
@@ -792,8 +794,20 @@ async function usageCommand(
         return;
       }
       send({ type: 'usageHistory', requestId, ...(await usage.history(days, force)) });
+    } else if (msg.type === 'usageStatsRequest') {
+      const range = msg.range;
+      if (range !== '7d' && range !== '30d' && range !== 'all') {
+        fail(send, requestId, 'invalid_request', INVALID_USAGE_REQUEST_MESSAGE);
+        return;
+      }
+      send({ type: 'usageStats', requestId, ...(await usage.stats(range, force)) });
     } else {
-      send({ type: 'usageStats', requestId, ...(await usage.stats(force)) });
+      const days = msg.days;
+      if (days !== 7 && days !== 30) {
+        fail(send, requestId, 'invalid_request', INVALID_USAGE_REQUEST_MESSAGE);
+        return;
+      }
+      send({ type: 'usageClaude', requestId, ...(await usage.claude(days, force)) });
     }
   } catch (err) {
     fail(send, requestId, codeOf(err), messageOf(err));

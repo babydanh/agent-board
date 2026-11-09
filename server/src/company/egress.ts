@@ -53,6 +53,7 @@ const COMPANY_PRIVATE_TYPES: ReadonlySet<string> = new Set([
   'usageLimits',
   'usageHistory',
   'usageStats',
+  'usageClaude',
 ]);
 
 /** Server messages bound to exactly one attached session. */

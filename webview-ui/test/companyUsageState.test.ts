@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type {
   QuotaSnapshot,
+  UsageClaudeMessage,
   UsageHistoryMessage,
   UsageLimitsMessage,
   UsageStatsMessage,
@@ -9,16 +10,19 @@ import type {
 } from '../../core/src/messages.js';
 import {
   isCompanyServerMessage,
+  usageClaudeRequest,
   usageHistoryRequest,
   usageLimitsRequest,
   usageStatsRequest,
 } from '../src/company/companyMessages.js';
 import { applyCompanyMessage, emptyCompanyState } from '../src/company/companyState.js';
 import {
+  claudeDaysFor,
   emptyUsageState,
   reduceUsageMessage,
   USAGE_FAILED_NOTICE,
   USAGE_HISTORY_DAYS,
+  USAGE_STATS_RANGES,
   usageCommandFailed,
   usageSlotFailed,
   usageSlotSent,
@@ -76,9 +80,28 @@ function historyReply(requestId: string, days: number, generatedAt: string): Usa
   };
 }
 
-function statsReply(requestId: string, generatedAt: string): UsageStatsMessage {
+function claudeReply(requestId: string, days: UsageClaudeMessage['days']): UsageClaudeMessage {
+  return {
+    type: 'usageClaude',
+    requestId,
+    generatedAt: T0,
+    days,
+    sinceAt: T0,
+    complete: true,
+    scannedBytes: 0,
+    totalBytes: 0,
+    accounts: [],
+  };
+}
+
+function statsReply(
+  requestId: string,
+  generatedAt: string,
+  range: UsageStatsMessage['range'] = '7d',
+): UsageStatsMessage {
   return {
     type: 'usageStats',
+    range,
     requestId,
     generatedAt,
     overall: ZERO_TOTALS,
@@ -120,9 +143,14 @@ describe('usage request builders', () => {
   });
 
   it('builds a stats request and forces it on demand', () => {
-    expect(usageStatsRequest('r3')).toEqual({ type: 'usageStatsRequest', requestId: 'r3' });
-    expect(usageStatsRequest('r3', true)).toEqual({
+    expect(usageStatsRequest('r3', '30d')).toEqual({
       type: 'usageStatsRequest',
+      requestId: 'r3',
+      range: '30d',
+    });
+    expect(usageStatsRequest('r3', 'all', true)).toEqual({
+      type: 'usageStatsRequest',
+      range: 'all',
       requestId: 'r3',
       force: true,
     });
@@ -132,6 +160,7 @@ describe('usage request builders', () => {
     expect(isCompanyServerMessage({ type: 'usageLimits' })).toBe(true);
     expect(isCompanyServerMessage({ type: 'usageHistory' })).toBe(true);
     expect(isCompanyServerMessage({ type: 'usageStats' })).toBe(true);
+    expect(isCompanyServerMessage({ type: 'usageClaude' })).toBe(true);
     expect(isCompanyServerMessage({ type: 'usageUnknown' })).toBe(false);
   });
 });
@@ -145,12 +174,15 @@ describe('usage slots', () => {
       loading: false,
       errorMessage: null,
     });
-    expect(state.stats).toEqual({
+    expect(state.stats['7d']).toEqual({
       data: null,
       requestId: null,
       loading: false,
       errorMessage: null,
     });
+    expect(Object.keys(state.stats)).toEqual(['7d', '30d', 'all']);
+    expect(Object.keys(state.claude)).toEqual(['7', '30']);
+    expect(USAGE_STATS_RANGES).toEqual(['7d', '30d', 'all']);
     expect(Object.keys(state.history)).toEqual(['1', '7', '30']);
     expect(USAGE_HISTORY_DAYS).toEqual([1, 7, 30]);
   });
@@ -179,14 +211,14 @@ describe('usage slots', () => {
   });
 
   it('keeps a sent request loading when the send went out', () => {
-    const slot = usageSlotSent(emptyUsageState().stats, { requestId: 'r1', ok: true });
+    const slot = usageSlotSent(emptyUsageState().limits, { requestId: 'r1', ok: true });
     expect(slot.requestId).toBe('r1');
     expect(slot.loading).toBe(true);
     expect(slot.errorMessage).toBeNull();
   });
 
   it('fails a refused send at once with the message it carries', () => {
-    const slot = usageSlotSent(emptyUsageState().stats, {
+    const slot = usageSlotSent(emptyUsageState().limits, {
       requestId: 'r1',
       ok: false,
       message: 'Mất kết nối',
@@ -200,14 +232,14 @@ describe('usage slots', () => {
   });
 
   it('falls back to the error code, then to the page notice, for a refused send', () => {
-    const byCode = usageSlotSent(emptyUsageState().stats, {
+    const byCode = usageSlotSent(emptyUsageState().limits, {
       requestId: 'r1',
       ok: false,
       errorCode: 'usage_unavailable',
     });
     expect(byCode.errorMessage).toBe('usage_unavailable');
 
-    const bare = usageSlotSent(emptyUsageState().stats, { requestId: 'r1', ok: false });
+    const bare = usageSlotSent(emptyUsageState().limits, { requestId: 'r1', ok: false });
     expect(bare.errorMessage).toBe(USAGE_FAILED_NOTICE);
   });
 
@@ -285,13 +317,49 @@ describe('reduceUsageMessage', () => {
   });
 
   it('stores a stats reply under the open request', () => {
+    const empty = emptyUsageState();
     const state = {
-      ...emptyUsageState(),
-      stats: usageSlotStarted(emptyUsageState().stats, 'r3'),
+      ...empty,
+      stats: { ...empty.stats, '30d': usageSlotStarted(empty.stats['30d'], 'r3') },
     };
-    const reply = statsReply('r3', T0);
-    expect(reduceUsageMessage(state, reply).stats.data).toBe(reply);
-    expect(reduceUsageMessage(state, reply).stats.loading).toBe(false);
+    const reply = statsReply('r3', T0, '30d');
+    expect(reduceUsageMessage(state, reply).stats['30d'].data).toBe(reply);
+    expect(reduceUsageMessage(state, reply).stats['30d'].loading).toBe(false);
+  });
+
+  it('TC-USAGE-14 files an unsolicited stats reply under the range it names', () => {
+    const reply = statsReply('x', T0, 'all');
+    const next = reduceUsageMessage(emptyUsageState(), reply);
+    expect(next.stats.all.data).toBe(reply);
+    expect(next.stats['7d'].data).toBeNull();
+  });
+
+  it('TC-USAGE-14 stores a Claude Code reply under its window', () => {
+    const empty = emptyUsageState();
+    const state = {
+      ...empty,
+      claude: { ...empty.claude, 30: usageSlotStarted(empty.claude[30], 'rc') },
+    };
+    const reply = claudeReply('rc', 30);
+    const next = reduceUsageMessage(state, reply);
+    expect(next.claude[30].data).toBe(reply);
+    expect(next.claude[30].loading).toBe(false);
+    expect(next.claude[7]).toBe(state.claude[7]);
+  });
+
+  it('TC-USAGE-14 builds a Claude Code request and pairs `all` with the 30-day window', () => {
+    expect(usageClaudeRequest('r5', 7)).toEqual({
+      type: 'usageClaudeRequest',
+      requestId: 'r5',
+      days: 7,
+    });
+    expect(usageClaudeRequest('r5', 30, true)).toEqual({
+      type: 'usageClaudeRequest',
+      requestId: 'r5',
+      days: 30,
+      force: true,
+    });
+    expect([claudeDaysFor('7d'), claudeDaysFor('30d'), claudeDaysFor('all')]).toEqual([7, 30, 30]);
   });
 });
 
@@ -302,6 +370,7 @@ describe('usageCommandFailed', () => {
       limits: usageSlotStarted(empty.limits, 'rl'),
       history: { ...empty.history, 7: usageSlotStarted(empty.history[7], 'rh') },
       stats: empty.stats,
+      claude: { ...empty.claude, 7: usageSlotStarted(empty.claude[7], 'rc') },
     };
   }
 
@@ -326,6 +395,14 @@ describe('usageCommandFailed', () => {
     expect(next.limits.errorMessage).toBe('Đọc thất bại');
     expect(next.limits.loading).toBe(false);
     expect(next.history).toBe(state.history);
+    expect(next.stats).toBe(state.stats);
+  });
+
+  it('TC-USAGE-14 fails the open Claude Code request under its own window', () => {
+    const state = withOpenRequests();
+    const next = usageCommandFailed(state, { requestId: 'rc', ok: false, message: 'Lỗi' });
+    expect(next.claude[7].errorMessage).toBe('Lỗi');
+    expect(next.claude[30]).toBe(state.claude[30]);
     expect(next.stats).toBe(state.stats);
   });
 

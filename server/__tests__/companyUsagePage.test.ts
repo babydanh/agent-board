@@ -1,3 +1,8 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ServerMessage, UsageStatsTotals } from '../../core/src/messages.js';
@@ -15,13 +20,12 @@ import {
   createUsageReader,
   parseOmpClientsPayload,
   parseOmpHistoryPayload,
-  parseOmpStatsOutput,
+  type UsageClaudeReply,
   usageClientsArgv,
   type UsageControl,
   usageHistoryArgv,
   type UsageHistoryReply,
   type UsageLimitsReply,
-  usageStatsArgv,
   type UsageStatsReply,
 } from '../src/company/usagePage.js';
 
@@ -133,52 +137,6 @@ const STATS_TOTALS: UsageStatsTotals = {
   avgTokensPerSecond: 42,
 };
 
-const STATS_PAYLOAD = JSON.stringify({
-  overall: { ...STATS_TOTALS, firstTimestamp: SINCE_MS, lastTimestamp: T0 },
-  byModel: [{ model: 'claude-x', provider: 'anthropic', ...STATS_TOTALS }],
-  byFolder: [{ folder: '/w/app', ...STATS_TOTALS }],
-  byAgentType: [
-    {
-      agentType: 'main',
-      totalRequests: 10,
-      totalInputTokens: 1000,
-      totalOutputTokens: 500,
-      totalCacheReadTokens: 200,
-      totalCacheWriteTokens: 50,
-      totalCost: 1.5,
-    },
-  ],
-  timeSeries: [{ timestamp: SINCE_MS, requests: 3, errors: 0, tokens: 600, cost: 0.5 }],
-  modelPerformanceSeries: [
-    {
-      timestamp: SINCE_MS,
-      model: 'claude-x',
-      provider: 'anthropic',
-      requests: 3,
-      avgTtft: 300,
-      avgTokensPerSecond: 42,
-    },
-  ],
-  costSeries: [
-    {
-      timestamp: SINCE_MS,
-      model: 'claude-x',
-      provider: 'anthropic',
-      cost: 0.5,
-      costInput: 0.2,
-      costOutput: 0.2,
-      costCacheRead: 0.05,
-      costCacheWrite: 0.05,
-      requests: 3,
-      unpricedRequests: 0,
-    },
-  ],
-  modelSeries: [{ timestamp: SINCE_MS, model: 'claude-x' }],
-});
-
-/** `omp stats` prints progress lines before its JSON object. */
-const STATS_OUTPUT = `Syncing session files...\nSynced 1250 new entries\n${STATS_PAYLOAD}`;
-
 function ok(stdout: string): QuotaRunnerResult {
   return { stdout, stderr: '', exitCode: 0, timedOut: false };
 }
@@ -192,8 +150,6 @@ function ompRoute(argv: readonly string[]): QuotaRunnerResult {
       return ok(HISTORY_PAYLOAD);
     case 'usage clients --days 7 --json --redact':
       return ok(CLIENTS_PAYLOAD);
-    case 'stats --json':
-      return ok(STATS_OUTPUT);
     default:
       return {
         stdout: '',
@@ -246,15 +202,6 @@ function readerHarness(): ReaderHarness {
   };
 }
 
-/** A promise the test resolves by hand, so a read can be held in flight. */
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 /** The `code` of the thrown `CompanyError`, or undefined when nothing was thrown. */
 function codeOf(run: () => unknown): string | undefined {
   try {
@@ -283,7 +230,6 @@ describe('usage argv', () => {
       '--json',
       '--redact',
     ]);
-    expect(usageStatsArgv()).toEqual(['stats', '--json']);
   });
 });
 
@@ -381,63 +327,6 @@ describe('parseOmpClientsPayload', () => {
   });
 });
 
-describe('parseOmpStatsOutput', () => {
-  it('reads every contract section and drops the modelSeries OMP adds', () => {
-    const parsed = parseOmpStatsOutput(STATS_OUTPUT);
-    expect(parsed.overall).toMatchObject({
-      firstAt: iso(SINCE_MS),
-      lastAt: iso(T0),
-      totalCost: 1.5,
-      totalRequests: 10,
-    });
-    expect(parsed.byModel[0]).toEqual({
-      model: 'claude-x',
-      provider: 'anthropic',
-      totals: expect.objectContaining({ totalCost: 1.5 }),
-    });
-    expect(parsed.byModel[0].totals).not.toHaveProperty('model');
-    // Agent rows are flat: the totals are not nested under a `totals` key.
-    expect(parsed.byAgentType[0]).toEqual({
-      agentType: 'main',
-      totalRequests: 10,
-      totalInputTokens: 1000,
-      totalOutputTokens: 500,
-      totalCacheReadTokens: 200,
-      totalCacheWriteTokens: 50,
-      totalCost: 1.5,
-    });
-    expect(parsed.costSeries[0].unpricedRequests).toBe(0);
-    expect(parsed).not.toHaveProperty('modelSeries');
-  });
-
-  it('rejects a folder row missing its folder name as usage_payload_invalid', () => {
-    const payload: Record<string, unknown> = JSON.parse(STATS_PAYLOAD);
-    const broken = JSON.stringify({ ...payload, byFolder: [{ totalRequests: 1 }] });
-    expect(codeOf(() => parseOmpStatsOutput(broken))).toBe('usage_payload_invalid');
-  });
-
-  it('omits timing averages OMP reports as null instead of rejecting the read', () => {
-    const payload: Record<string, unknown> = JSON.parse(STATS_PAYLOAD);
-    const broken = JSON.stringify({
-      ...payload,
-      modelPerformanceSeries: [
-        {
-          timestamp: SINCE_MS,
-          model: 'claude-x',
-          provider: 'anthropic',
-          requests: 3,
-          avgTtft: null,
-          avgTokensPerSecond: null,
-        },
-      ],
-    });
-    const parsed = parseOmpStatsOutput(broken);
-    expect(parsed.modelPerformanceSeries[0]).toMatchObject({ model: 'claude-x', requests: 3 });
-    expect(parsed.modelPerformanceSeries[0]).not.toHaveProperty('avgTtft');
-    expect(parsed.modelPerformanceSeries[0]).not.toHaveProperty('avgTokensPerSecond');
-  });
-});
-
 describe('createUsageReader cache and reads', () => {
   it('serves limits from the cache inside the TTL and reads again after it', async () => {
     const h = readerHarness();
@@ -509,52 +398,46 @@ describe('createUsageReader cache and reads', () => {
     expect(h.calls).toHaveLength(4);
   });
 
-  it('reads stats once per five-minute TTL', async () => {
-    const h = readerHarness();
-    await h.usage.stats(false);
-    expect(h.calls).toEqual(['stats --json']);
-
-    h.advance(COMPANY_USAGE_STATS_TTL_MS - 1);
-    await h.usage.stats(false);
-    expect(h.calls).toHaveLength(1);
-
-    h.advance(1);
-    await h.usage.stats(false);
-    expect(h.calls).toHaveLength(2);
-  });
-
-  it('shares one in-flight stats read between concurrent requests', async () => {
-    const gate = deferred<QuotaRunnerResult>();
-    let started = 0;
-    const runner: QuotaRunner = () => {
-      started += 1;
-      return gate.promise;
-    };
-    const usage = createUsageReader({
-      command: () => ({ file: '/opt/omp/bin/omp', args: [] }),
-      cwd: '/workspace',
-      runner,
-      now: () => T0,
-      logger: () => {},
-    });
-
-    const first = usage.stats(false);
-    const second = usage.stats(false);
-    gate.resolve(ok(STATS_OUTPUT));
-    const [a, b] = await Promise.all([first, second]);
-
-    expect(started).toBe(1);
-    expect(b).toEqual(a);
-  });
-
-  it('does not cache a failed stats read', async () => {
-    const h = readerHarness();
-    h.setRoute(() => ({ stdout: '', stderr: 'boom', exitCode: 1, timedOut: false }));
-    await expect(h.usage.stats(false)).rejects.toMatchObject({ code: 'usage_read_failed' });
-
-    h.setRoute(ompRoute);
-    await expect(h.usage.stats(false)).resolves.toMatchObject({ overall: { totalRequests: 10 } });
-    expect(h.calls).toEqual(['stats --json', 'stats --json']);
+  it('TC-USAGE-12 serves stats.db totals from the cache inside the TTL, per range', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-page-'));
+    try {
+      fs.mkdirSync(path.join(home, '.omp'));
+      const dbPath = path.join(home, '.omp', 'stats.db');
+      const db = new DatabaseSync(dbPath);
+      const columns = [
+        ...['model', 'provider', 'folder', 'agent_type', 'requests', 'failed', 'input_tokens'],
+        ...['output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'total_tokens'],
+        ...['premium_requests', 'cost_total', 'cost_input', 'cost_output', 'cost_cache_read'],
+        ...['cost_cache_write', 'unpriced', 'cached_prompt_cost', 'no_cache_input_cost'],
+        ...['duration_sum', 'duration_n', 'ttft_sum', 'ttft_n', 'tps_sum', 'tps_n', 'first_ts'],
+        'last_ts',
+      ];
+      db.exec(
+        `CREATE TABLE message_rollup (bucket INTEGER, ${columns.map((c) => `${c} DEFAULT 0`).join(', ')})`,
+      );
+      db.exec(`INSERT INTO message_rollup (bucket, requests, last_ts) VALUES (${T0}, 3, ${T0})`);
+      db.close();
+      let clock = T0;
+      const usage = createUsageReader({
+        command: () => ({ file: 'omp', args: [] }),
+        cwd: home,
+        home,
+        now: () => clock,
+        logger: () => {},
+      });
+      await expect(usage.stats('all', false)).resolves.toMatchObject({
+        overall: { totalRequests: 3 },
+      });
+      fs.rmSync(dbPath);
+      clock += COMPANY_USAGE_STATS_TTL_MS - 1;
+      await expect(usage.stats('all', false)).resolves.toMatchObject({ range: 'all' });
+      // Another range is its own cache slot, and a failed read is never cached.
+      await expect(usage.stats('7d', false)).rejects.toMatchObject({ code: 'usage_unavailable' });
+      clock += 1;
+      await expect(usage.stats('all', false)).rejects.toMatchObject({ code: 'usage_unavailable' });
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('answers a timed-out history read as usage_read_failed', async () => {
@@ -578,13 +461,13 @@ describe('createUsageReader cache and reads', () => {
       exitCode: 1,
       timedOut: false,
     }));
-    const failure = await h.usage.stats(false).catch((err: unknown) => err);
+    const failure = await h.usage.history(7, false).catch((err: unknown) => err);
 
     const message = failure instanceof Error ? failure.message : '';
     expect(message).toContain('401 unauthorized');
     expect(message).not.toContain('sk-live-abcdef0123456789');
     expect(h.logs.join('\n')).not.toContain('sk-live-abcdef0123456789');
-    expect(h.logs.join('\n')).toContain('[Usage] stats failed');
+    expect(h.logs.join('\n')).toContain('[Usage] history 7d failed');
   });
 
   it('answers usage_unavailable without spawning when the OMP command cannot be resolved', async () => {
@@ -612,14 +495,6 @@ describe('createUsageReader cache and reads', () => {
     h.setRoute(() => ok(JSON.stringify({ generatedAt: 1 })));
     await expect(h.usage.limits(false)).rejects.toMatchObject({ code: 'usage_payload_invalid' });
   });
-
-  it('stamps the stats reply with the reader clock and keeps the folder rows', async () => {
-    const h = readerHarness();
-    const reply = await h.usage.stats(false);
-    expect(reply.generatedAt).toBe(iso(T0));
-    expect(reply.byFolder).toEqual([expect.objectContaining({ folder: '/w/app' })]);
-    expect(reply).not.toHaveProperty('modelSeries');
-  });
 });
 
 const ZERO_LIMITS: UsageLimitsReply = {
@@ -640,6 +515,7 @@ const EMPTY_HISTORY: UsageHistoryReply = {
 
 const EMPTY_STATS: UsageStatsReply = {
   generatedAt: iso(T0),
+  range: '7d',
   overall: STATS_TOTALS,
   byModel: [],
   byFolder: [],
@@ -647,6 +523,16 @@ const EMPTY_STATS: UsageStatsReply = {
   timeSeries: [],
   modelPerformanceSeries: [],
   costSeries: [],
+};
+
+const EMPTY_CLAUDE: UsageClaudeReply = {
+  generatedAt: iso(T0),
+  days: 7,
+  sinceAt: iso(SINCE_MS),
+  complete: true,
+  scannedBytes: 0,
+  totalBytes: 0,
+  accounts: [],
 };
 
 describe('usage requests through the company dispatcher', () => {
@@ -663,9 +549,13 @@ describe('usage requests through the company dispatcher', () => {
         calls.push(`history ${days} ${force}`);
         return Promise.resolve({ ...EMPTY_HISTORY, days });
       },
-      stats: (force) => {
-        calls.push(`stats ${force}`);
-        return Promise.resolve(EMPTY_STATS);
+      stats: (range, force) => {
+        calls.push(`stats ${range} ${force}`);
+        return Promise.resolve({ ...EMPTY_STATS, range });
+      },
+      claude: (days, force) => {
+        calls.push(`claude ${days} ${force}`);
+        return Promise.resolve({ ...EMPTY_CLAUDE, days });
       },
     };
     return { control, calls };
@@ -678,6 +568,7 @@ describe('usage requests through the company dispatcher', () => {
       limits: () => Promise.reject(readFailure()),
       history: () => Promise.reject(readFailure()),
       stats: () => Promise.reject(readFailure()),
+      claude: () => Promise.reject(readFailure()),
     };
   };
 
@@ -726,11 +617,38 @@ describe('usage requests through the company dispatcher', () => {
   it('answers a stats request with the forced flag', async () => {
     const { control, calls } = fakeControl();
     const outbox = await dispatch(
-      { type: 'usageStatsRequest', requestId: REQUEST_ID, force: true },
+      { type: 'usageStatsRequest', requestId: REQUEST_ID, range: '30d', force: true },
       context(control),
     );
-    expect(outbox[0]).toMatchObject({ type: 'usageStats', requestId: REQUEST_ID });
-    expect(calls).toEqual(['stats true']);
+    expect(outbox[0]).toMatchObject({ type: 'usageStats', requestId: REQUEST_ID, range: '30d' });
+    expect(calls).toEqual(['stats 30d true']);
+  });
+
+  it('TC-USAGE-11 refuses a stats range outside 7d, 30d or all without reading', async () => {
+    const { control, calls } = fakeControl();
+    for (const range of [undefined, '1d', 7]) {
+      const outbox = await dispatch(
+        { type: 'usageStatsRequest', requestId: REQUEST_ID, range },
+        context(control),
+      );
+      expect(outbox[0]).toMatchObject({ ok: false, errorCode: 'invalid_request' });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('TC-USAGE-11 passes the Claude Code window through and refuses any other', async () => {
+    const { control, calls } = fakeControl();
+    const outbox = await dispatch(
+      { type: 'usageClaudeRequest', requestId: REQUEST_ID, days: 30 },
+      context(control),
+    );
+    expect(outbox[0]).toMatchObject({ type: 'usageClaude', requestId: REQUEST_ID, days: 30 });
+    const refused = await dispatch(
+      { type: 'usageClaudeRequest', requestId: REQUEST_ID, days: 1 },
+      context(control),
+    );
+    expect(refused[0]).toMatchObject({ ok: false, errorCode: 'invalid_request' });
+    expect(calls).toEqual(['claude 30 false']);
   });
 
   it('refuses a history window outside 1, 7, or 30 days without reading', async () => {
@@ -751,7 +669,7 @@ describe('usage requests through the company dispatcher', () => {
   it('refuses a non-boolean force flag without reading', async () => {
     const { control, calls } = fakeControl();
     const outbox = await dispatch(
-      { type: 'usageStatsRequest', requestId: REQUEST_ID, force: 'yes' },
+      { type: 'usageStatsRequest', requestId: REQUEST_ID, range: '7d', force: 'yes' },
       context(control),
     );
     expect(outbox[0]).toMatchObject({
@@ -812,7 +730,7 @@ describe('usage requests through the company dispatcher', () => {
 
   it('reports a reader failure by its error code', async () => {
     const outbox = await dispatch(
-      { type: 'usageStatsRequest', requestId: REQUEST_ID },
+      { type: 'usageStatsRequest', requestId: REQUEST_ID, range: '7d' },
       context(failingControl()),
     );
     expect(outbox[0]).toMatchObject({
