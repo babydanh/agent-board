@@ -149,9 +149,9 @@ export const COMPANY_USAGE_LIMITS_TTL_MS = 60_000;
 export const COMPANY_USAGE_LIMITS_MIN_INTERVAL_MS = 60_000;
 /** A limits read that has not answered by now is killed, not awaited. */
 export const COMPANY_QUOTA_TIMEOUT_MS = 20_000;
-/** Stats reused for this long before a non-forced request runs `omp stats` again. */
+/** Stats reused for this long before a non-forced request reads ~/.omp/stats.db again. */
 export const COMPANY_USAGE_STATS_TTL_MS = 300_000;
-/** A forced stats request runs `omp stats` only after this long since the last read. */
+/** A forced stats request reads ~/.omp/stats.db only after this long since the last read. */
 export const COMPANY_USAGE_STATS_MIN_INTERVAL_MS = 30_000;
 /** Usage history and clients reused for this long per window size. */
 export const COMPANY_USAGE_HISTORY_TTL_MS = 300_000;
@@ -159,8 +159,18 @@ export const COMPANY_USAGE_HISTORY_TTL_MS = 300_000;
 export const COMPANY_USAGE_HISTORY_MIN_INTERVAL_MS = 30_000;
 /** A history or clients read that has not answered by now is killed, not awaited. */
 export const COMPANY_USAGE_HISTORY_TIMEOUT_MS = 30_000;
-/** A stats read that has not answered by now is killed, not awaited. */
-export const COMPANY_USAGE_STATS_TIMEOUT_MS = 60_000;
+/** A complete Claude Code usage reply is reused for this long before the transcripts are scanned again. */
+export const COMPANY_USAGE_CLAUDE_TTL_MS = 120_000;
+/** A forced Claude Code usage request scans again only after this long since the last complete reply. */
+export const COMPANY_USAGE_CLAUDE_MIN_INTERVAL_MS = 15_000;
+/** Most transcript bytes one Claude Code usage request reads; the rest waits for the next request. */
+export const COMPANY_USAGE_CLAUDE_SCAN_BUDGET_BYTES = 256 * 1024 * 1024;
+/** One read from a transcript file; parsing happens between reads so the event loop keeps turning. */
+export const COMPANY_USAGE_CLAUDE_CHUNK_BYTES = 4 * 1024 * 1024;
+/** Transcripts last written longer ago than the widest window (30 days) are never opened. */
+export const COMPANY_USAGE_CLAUDE_MAX_WINDOW_DAYS = 30;
+/** Folder depth searched under ~/.claude/projects: <project>/<session>/subagents/<agent>.jsonl. */
+export const COMPANY_USAGE_CLAUDE_MAX_DEPTH = 3;
 
 // ── Verification ─────────────────────────────────────────────
 /** Applied when a Contract command declares no usable timeout of its own. */

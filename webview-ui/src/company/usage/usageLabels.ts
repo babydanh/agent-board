@@ -7,7 +7,7 @@
  */
 
 import type { QuotaCapacityRow, QuotaWindow } from '../../../../core/src/messages.js';
-import type { UsageHistoryDays } from './usageState.js';
+import type { UsageHistoryDays, UsageStatsRange } from './usageState.js';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -91,6 +91,13 @@ export function capacityWindowName(
     spanName(row.durationMs) ?? spanNameFromText(row.window) ?? (row.window.trim() || 'Cửa sổ');
   return row.meter === undefined ? base : withTier(base, row.meter);
 }
+
+/** The range labels of the overview's toggle. */
+export const STATS_RANGE_LABELS: Record<UsageStatsRange, string> = {
+  '7d': '7 ngày',
+  '30d': '30 ngày',
+  all: 'Tất cả',
+};
 
 /** The day window labels of the usage page's history toggle. */
 export const HISTORY_DAY_LABELS: Record<UsageHistoryDays, string> = {

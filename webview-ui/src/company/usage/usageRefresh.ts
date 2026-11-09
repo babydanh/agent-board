@@ -10,6 +10,16 @@ export const USAGE_LIMITS_REFRESH_MS = 120_000;
 /** History and stats refresh every ten minutes while the page is open and visible. */
 export const USAGE_STATS_REFRESH_MS = 600_000;
 
+/** While the server is still reading Claude Code transcripts, the page asks for the rest this soon. */
+export const USAGE_CLAUDE_PENDING_REFRESH_MS = 2_000;
+
+/** How long until Claude Code usage is asked for again: soon while a read is unfinished, else with the stats. */
+export function claudeRefreshMs(latest: { complete: boolean } | null): number {
+  return latest !== null && !latest.complete
+    ? USAGE_CLAUDE_PENDING_REFRESH_MS
+    : USAGE_STATS_REFRESH_MS;
+}
+
 /**
  * Whether a refresh is due. A hidden page is never due. A page that has never loaded is always due.
  * Otherwise the interval must have passed since the last load.

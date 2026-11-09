@@ -70,6 +70,7 @@ export type ServerMessage =
   | UsageLimitsMessage
   | UsageHistoryMessage
   | UsageStatsMessage
+  | UsageClaudeMessage
   | LedgerSnapshotMessage
   | LedgerOpenSpecSnapshotMessage
   | LedgerOpenSpecFileMessage
@@ -257,6 +258,7 @@ export type ClientMessage =
   | UsageLimitsRequestMessage
   | UsageHistoryRequestMessage
   | UsageStatsRequestMessage
+  | UsageClaudeRequestMessage
   | TerminalAttachMessage
   | TerminalInputMessage
   | TerminalResizeMessage
@@ -1848,6 +1850,9 @@ export interface UsageStatsMessage {
   type: 'usageStats';
   requestId: string;
   generatedAt: string;
+  range: AnonymousSchema_942;
+  sinceAt?: string;
+  lastActivityAt?: string;
   overall: UsageStatsTotals;
   byModel: UsageStatsModelRow[];
   byFolder: UsageStatsFolderRow[];
@@ -1856,6 +1861,8 @@ export interface UsageStatsMessage {
   modelPerformanceSeries: UsageStatsModelPerformancePoint[];
   costSeries: UsageStatsCostPoint[];
 }
+
+export type AnonymousSchema_942 = '7d' | '30d' | 'all';
 
 export interface UsageStatsTotals {
   totalRequests: number;
@@ -1929,6 +1936,42 @@ export interface UsageStatsCostPoint {
   unpricedRequests: number;
 }
 
+export interface UsageClaudeMessage {
+  type: 'usageClaude';
+  requestId: string;
+  generatedAt: string;
+  days: AnonymousSchema_1003;
+  sinceAt: string;
+  complete: boolean;
+  scannedBytes: number;
+  totalBytes: number;
+  lastActivityAt?: string;
+  accounts: UsageClaudeAccount[];
+}
+
+export type AnonymousSchema_1003 = 7 | 30;
+
+export interface UsageClaudeAccount {
+  account?: string;
+  sessions: number;
+  requests: number;
+  tokens: UsageClaudeTokens;
+  daily: UsageClaudeDay[];
+}
+
+export interface UsageClaudeTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface UsageClaudeDay {
+  day: string;
+  requests: number;
+  tokens: UsageClaudeTokens;
+}
+
 export interface LedgerSnapshotMessage {
   type: 'ledgerSnapshot';
   requestId?: string;
@@ -1950,11 +1993,11 @@ export interface LedgerView {
 }
 
 export interface LedgerDatabaseStatus {
-  state: AnonymousSchema_1000;
+  state: AnonymousSchema_1023;
   error?: string;
 }
 
-export type AnonymousSchema_1000 = 'ok' | 'missing' | 'unreadable';
+export type AnonymousSchema_1023 = 'ok' | 'missing' | 'unreadable';
 
 export interface LedgerRepo {
   repo: string;
@@ -2044,7 +2087,7 @@ export interface LedgerMainWrite {
 
 export interface LedgerOverlapScan {
   repo: string;
-  state: AnonymousSchema_1073;
+  state: AnonymousSchema_1096;
   startedAt: string | null;
   finishedAt: string | null;
   base: string | null;
@@ -2056,7 +2099,7 @@ export interface LedgerOverlapScan {
   error: string | null;
 }
 
-export type AnonymousSchema_1073 = 'idle' | 'running' | 'done' | 'partial' | 'error';
+export type AnonymousSchema_1096 = 'idle' | 'running' | 'done' | 'partial' | 'error';
 
 export interface LedgerOverlapPair {
   a: string;
@@ -2273,7 +2316,7 @@ export interface LedgerTokenUsage {
 }
 
 export interface LedgerTokenUsageRow {
-  kind: AnonymousSchema_1233;
+  kind: AnonymousSchema_1256;
   name: string;
   input: number;
   cacheWrite: number;
@@ -2285,7 +2328,7 @@ export interface LedgerTokenUsageRow {
   models: string[];
 }
 
-export type AnonymousSchema_1233 = 'main' | 'subagent' | 'skill' | 'plugin';
+export type AnonymousSchema_1256 = 'main' | 'subagent' | 'skill' | 'plugin';
 
 export interface LedgerCommandResultMessage {
   type: 'ledgerCommandResult';
@@ -2346,17 +2389,17 @@ export interface FleetRepoSnapshot {
 
 export interface FleetPullRequest {
   number: number;
-  state: AnonymousSchema_1270;
+  state: AnonymousSchema_1293;
   isDraft: boolean;
   reviewDecision: string | null;
   url: string;
-  ci: AnonymousSchema_1274;
+  ci: AnonymousSchema_1297;
   failedChecks: string[];
 }
 
-export type AnonymousSchema_1270 = 'open' | 'merged' | 'closed';
+export type AnonymousSchema_1293 = 'open' | 'merged' | 'closed';
 
-export type AnonymousSchema_1274 = 'green' | 'red' | 'running' | 'none';
+export type AnonymousSchema_1297 = 'green' | 'red' | 'running' | 'none';
 
 export interface FleetLavishSession {
   key: string;
@@ -2424,15 +2467,15 @@ export interface FleetOverlapWarning {
   path: string;
   machines: string[];
   local: boolean;
-  level?: AnonymousSchema_1334;
+  level?: AnonymousSchema_1357;
   detail?: string;
   baseDiffers?: boolean;
-  verdict?: AnonymousSchema_1337;
+  verdict?: AnonymousSchema_1360;
 }
 
-export type AnonymousSchema_1334 = 'line' | 'file';
+export type AnonymousSchema_1357 = 'line' | 'file';
 
-export type AnonymousSchema_1337 = 'conflict' | 'auto' | 'incomplete';
+export type AnonymousSchema_1360 = 'conflict' | 'auto' | 'incomplete';
 
 export interface FleetLocalBranchSnapshot {
   repo: string;
@@ -2452,13 +2495,13 @@ export interface FleetBranchAnalysis {
   machine?: string;
   path?: string;
   changedFileCount: number;
-  modules: AnonymousSchema_1360[];
+  modules: AnonymousSchema_1383[];
   changedFiles: string[];
   overlaps: FleetBranchOverlap[];
   suggestion: string;
 }
 
-export interface AnonymousSchema_1360 {
+export interface AnonymousSchema_1383 {
   name: string;
   count: number;
 }
@@ -2570,17 +2613,17 @@ export interface FleetCleanupItem {
 export interface FleetCleanupProgressMessage {
   type: 'fleetCleanupProgress';
   requestId: string;
-  step: AnonymousSchema_1429;
+  step: AnonymousSchema_1452;
   machine: string;
   path: string;
   branch?: string | null;
-  status: AnonymousSchema_1433;
+  status: AnonymousSchema_1456;
   detail?: string;
 }
 
-export type AnonymousSchema_1429 = 'backup' | 'tests' | 'staging' | 'readback' | 'clean';
+export type AnonymousSchema_1452 = 'backup' | 'tests' | 'staging' | 'readback' | 'clean';
 
-export type AnonymousSchema_1433 = 'running' | 'ok' | 'failed' | 'skipped';
+export type AnonymousSchema_1456 = 'running' | 'ok' | 'failed' | 'skipped';
 
 export interface FleetCleanupDoneMessage {
   type: 'fleetCleanupDone';
@@ -2604,13 +2647,13 @@ export interface ShareResultMessage {
 
 export interface ShareInfo {
   token: string;
-  kind: AnonymousSchema_1450;
+  kind: AnonymousSchema_1473;
   label: string;
   createdAt: number;
   expiresAt: number;
 }
 
-export type AnonymousSchema_1450 = 'cloud' | 'company' | 'herdr';
+export type AnonymousSchema_1473 = 'cloud' | 'company' | 'herdr';
 
 export interface ProjectTreeSnapshotMessage {
   type: 'projectTreeSnapshot';
@@ -2622,18 +2665,18 @@ export interface ProjectTreeSnapshotMessage {
 export interface ProjectTreeNode {
   id: string;
   parentId?: string;
-  kind: AnonymousSchema_1459;
+  kind: AnonymousSchema_1482;
   name: string;
   path?: string;
-  engine?: FleetSessionEngine | AnonymousSchema_1462;
-  agentKind?: FleetSessionEngine | AnonymousSchema_1463;
+  engine?: FleetSessionEngine | AnonymousSchema_1485;
+  agentKind?: FleetSessionEngine | AnonymousSchema_1486;
   branch?: string;
   sessionId?: string;
   boardSessionId?: string;
   parentSessionId?: string;
   herdrPaneId?: string;
   editCheckouts?: string[];
-  progress?: AnonymousSchema_1471;
+  progress?: AnonymousSchema_1494;
   request?: string;
   lastRequest?: string;
   recentRequests?: string[];
@@ -2654,14 +2697,14 @@ export interface ProjectTreeNode {
   pendingWork?: boolean;
 }
 
-export type AnonymousSchema_1459 =
+export type AnonymousSchema_1482 =
   'project' | 'folder' | 'group' | 'repository' | 'checkout' | 'file-agg' | 'session';
 
-export type AnonymousSchema_1462 = 'herdr' | 'board';
+export type AnonymousSchema_1485 = 'herdr' | 'board';
 
-export type AnonymousSchema_1463 = 'sub' | 'herdr' | 'board';
+export type AnonymousSchema_1486 = 'sub' | 'herdr' | 'board';
 
-export interface AnonymousSchema_1471 {
+export interface AnonymousSchema_1494 {
   done: number;
   total: number;
   current?: string;
@@ -2682,26 +2725,26 @@ export interface ProjectDiffMessage {
   type: 'projectDiff';
   requestId: string;
   checkout: string;
-  scope: AnonymousSchema_1507;
+  scope: AnonymousSchema_1530;
   sha: string;
   files: ProjectDiffFile[];
   truncated: boolean;
   reason?: string;
 }
 
-export type AnonymousSchema_1507 = 'uncommitted' | 'branch' | 'commit' | 'compare';
+export type AnonymousSchema_1530 = 'uncommitted' | 'branch' | 'commit' | 'compare';
 
 export interface ProjectDiffFile {
   path: string;
   oldPath?: string;
-  status: AnonymousSchema_1512;
+  status: AnonymousSchema_1535;
   additions: number;
   deletions: number;
   author: string;
   hunks: ProjectDiffHunk[];
 }
 
-export type AnonymousSchema_1512 =
+export type AnonymousSchema_1535 =
   'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'binary';
 
 export interface ProjectDiffHunk {
@@ -2718,9 +2761,9 @@ export interface ProjectSettingsMessage {
 }
 
 export interface ProjectSettingsValues {
-  engineLeader?: AnonymousSchema_1524;
-  engineJudge?: AnonymousSchema_1525;
-  engineWorker?: AnonymousSchema_1526;
+  engineLeader?: AnonymousSchema_1547;
+  engineJudge?: AnonymousSchema_1548;
+  engineWorker?: AnonymousSchema_1549;
   claudeModelLeader?: string;
   claudeModelJudge?: string;
   maxParallel?: number;
@@ -2731,11 +2774,11 @@ export interface ProjectSettingsValues {
   worktreePrepare?: ProjectPrepareScript;
 }
 
-export type AnonymousSchema_1524 = 'omp' | 'claude' | 'agy';
+export type AnonymousSchema_1547 = 'omp' | 'claude' | 'agy';
 
-export type AnonymousSchema_1525 = 'omp' | 'claude' | 'agy';
+export type AnonymousSchema_1548 = 'omp' | 'claude' | 'agy';
 
-export type AnonymousSchema_1526 = 'omp' | 'claude' | 'agy';
+export type AnonymousSchema_1549 = 'omp' | 'claude' | 'agy';
 
 export interface ProjectPrepareScript {
   argv: string[];
@@ -2743,45 +2786,45 @@ export interface ProjectPrepareScript {
 }
 
 export interface ProjectSettingsSources {
-  engineLeader?: AnonymousSchema_1537;
-  engineJudge?: AnonymousSchema_1538;
-  engineWorker?: AnonymousSchema_1539;
-  claudeModelLeader?: AnonymousSchema_1540;
-  claudeModelJudge?: AnonymousSchema_1541;
-  maxParallel?: AnonymousSchema_1542;
-  maxPerRepo?: AnonymousSchema_1543;
-  minFreeDiskGb?: AnonymousSchema_1544;
-  maxClaudeRuns?: AnonymousSchema_1545;
-  maxAgyRuns?: AnonymousSchema_1546;
-  worktreePrepare?: AnonymousSchema_1547;
+  engineLeader?: AnonymousSchema_1560;
+  engineJudge?: AnonymousSchema_1561;
+  engineWorker?: AnonymousSchema_1562;
+  claudeModelLeader?: AnonymousSchema_1563;
+  claudeModelJudge?: AnonymousSchema_1564;
+  maxParallel?: AnonymousSchema_1565;
+  maxPerRepo?: AnonymousSchema_1566;
+  minFreeDiskGb?: AnonymousSchema_1567;
+  maxClaudeRuns?: AnonymousSchema_1568;
+  maxAgyRuns?: AnonymousSchema_1569;
+  worktreePrepare?: AnonymousSchema_1570;
 }
 
-export type AnonymousSchema_1537 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1560 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1538 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1561 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1539 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1562 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1540 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1563 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1541 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1564 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1542 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1565 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1543 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1566 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1544 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1567 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1545 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1568 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1546 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1569 = 'global' | 'project' | 'folder';
 
-export type AnonymousSchema_1547 = 'global' | 'project' | 'folder';
+export type AnonymousSchema_1570 = 'global' | 'project' | 'folder';
 
 export interface ProjectCommandResultMessage {
   type: 'projectCommandResult';
   requestId: string;
-  command: AnonymousSchema_1550;
+  command: AnonymousSchema_1573;
   ok: boolean;
   nodeId?: string;
   paneId?: string;
@@ -2790,7 +2833,7 @@ export interface ProjectCommandResultMessage {
   reason?: string;
 }
 
-export type AnonymousSchema_1550 =
+export type AnonymousSchema_1573 =
   | 'create'
   | 'update'
   | 'delete'
@@ -2814,10 +2857,10 @@ export interface ProjectSessionStartResultMessage {
 export interface ProjectSessionProgressMessage {
   type: 'projectSessionProgress';
   requestId: string;
-  stage: AnonymousSchema_1565;
+  stage: AnonymousSchema_1588;
 }
 
-export type AnonymousSchema_1565 = 'worktree' | 'setup' | 'launch';
+export type AnonymousSchema_1588 = 'worktree' | 'setup' | 'launch';
 
 export interface ProjectImageSavedMessage {
   type: 'projectImageSaved';
@@ -2860,10 +2903,10 @@ export interface ProjectBranchCompareSide {
   lastCommitAt: string | null;
   lastCommitSubject: string | null;
   checkout?: string;
-  dirtyFiles: AnonymousSchema_1589[];
+  dirtyFiles: AnonymousSchema_1612[];
 }
 
-export interface AnonymousSchema_1589 {
+export interface AnonymousSchema_1612 {
   path: string;
   status: string;
 }
@@ -2903,7 +2946,7 @@ export interface LibraryClaudeRolesSnapshot {
 export interface LibraryClaudeRole {
   id: string;
   name: string;
-  source: AnonymousSchema_1618;
+  source: AnonymousSchema_1641;
   plugin?: string;
   description: string;
   model: string;
@@ -2914,7 +2957,7 @@ export interface LibraryClaudeRole {
   overridden: boolean;
 }
 
-export type AnonymousSchema_1618 = 'builtin' | 'user' | 'plugin';
+export type AnonymousSchema_1641 = 'builtin' | 'user' | 'plugin';
 
 export interface LibraryAccountsSnapshot {
   type: 'libraryAccountsSnapshot';
@@ -2924,7 +2967,7 @@ export interface LibraryAccountsSnapshot {
 }
 
 export interface LibraryAccount {
-  tool: AnonymousSchema_1631;
+  tool: AnonymousSchema_1654;
   loggedIn: boolean;
   authMethod?: string;
   subscriptionType?: string;
@@ -2937,7 +2980,7 @@ export interface LibraryAccount {
   reason?: string;
 }
 
-export type AnonymousSchema_1631 = 'claude' | 'agy' | 'omp';
+export type AnonymousSchema_1654 = 'claude' | 'agy' | 'omp';
 
 export interface LibraryCredential {
   provider: string;
@@ -2959,26 +3002,26 @@ export interface LibrarySkill {
   id: string;
   name: string;
   description: string;
-  tools: AnonymousSchema_1657[];
-  claudeMode: AnonymousSchema_1658;
+  tools: AnonymousSchema_1680[];
+  claudeMode: AnonymousSchema_1681;
   plugin?: string;
   sizeBytes: number;
-  preferredSource?: AnonymousSchema_1661;
+  preferredSource?: AnonymousSchema_1684;
   preferredSourceId?: string;
   sources?: LibrarySkillSource[];
-  ignoredTools?: AnonymousSchema_1672[];
+  ignoredTools?: AnonymousSchema_1695[];
   hasContentDifferences?: boolean;
 }
 
-export type AnonymousSchema_1657 = 'omp' | 'claude' | 'agents' | 'agy';
+export type AnonymousSchema_1680 = 'omp' | 'claude' | 'agents' | 'agy';
 
-export type AnonymousSchema_1658 = 'on' | 'name-only' | 'user-invocable-only' | 'off';
+export type AnonymousSchema_1681 = 'on' | 'name-only' | 'user-invocable-only' | 'off';
 
-export type AnonymousSchema_1661 = 'omp' | 'claude' | 'agents' | 'agy';
+export type AnonymousSchema_1684 = 'omp' | 'claude' | 'agents' | 'agy';
 
 export interface LibrarySkillSource {
   id: string;
-  tool: AnonymousSchema_1665;
+  tool: AnonymousSchema_1688;
   location: string;
   contentHash: string;
   lineCount: number;
@@ -2986,9 +3029,9 @@ export interface LibrarySkillSource {
   kind?: string;
 }
 
-export type AnonymousSchema_1665 = 'omp' | 'claude' | 'agents' | 'agy';
+export type AnonymousSchema_1688 = 'omp' | 'claude' | 'agents' | 'agy';
 
-export type AnonymousSchema_1672 = 'omp' | 'claude' | 'agents' | 'agy';
+export type AnonymousSchema_1695 = 'omp' | 'claude' | 'agents' | 'agy';
 
 export interface LibraryMcpSnapshot {
   type: 'libraryMcpSnapshot';
@@ -2999,32 +3042,32 @@ export interface LibraryMcpSnapshot {
 
 export interface LibraryMcpServer {
   name: string;
-  tools: AnonymousSchema_1680[];
-  transport: AnonymousSchema_1681;
+  tools: AnonymousSchema_1703[];
+  transport: AnonymousSchema_1704;
   commandName?: string;
   endpoint?: string;
-  status: AnonymousSchema_1684;
+  status: AnonymousSchema_1707;
 }
 
-export type AnonymousSchema_1680 = 'omp' | 'claude' | 'agy';
+export type AnonymousSchema_1703 = 'omp' | 'claude' | 'agy';
 
-export type AnonymousSchema_1681 = 'stdio' | 'http' | 'sse';
+export type AnonymousSchema_1704 = 'stdio' | 'http' | 'sse';
 
-export type AnonymousSchema_1684 = 'connected' | 'error' | 'unchecked';
+export type AnonymousSchema_1707 = 'connected' | 'error' | 'unchecked';
 
 export interface LibraryStorageSearchResult {
   type: 'libraryStorageSearchResult';
   requestId: string;
-  kind: AnonymousSchema_1688;
+  kind: AnonymousSchema_1711;
   results: LibraryStorageResult[];
   reason?: string;
 }
 
-export type AnonymousSchema_1688 = 'workItems' | 'sessions' | 'openViking' | 'proofs';
+export type AnonymousSchema_1711 = 'workItems' | 'sessions' | 'openViking' | 'proofs';
 
 export interface LibraryStorageResult {
   id: string;
-  kind: AnonymousSchema_1691;
+  kind: AnonymousSchema_1714;
   title: string;
   description?: string;
   repo?: string;
@@ -3040,7 +3083,7 @@ export interface LibraryStorageResult {
   mediaType?: string;
 }
 
-export type AnonymousSchema_1691 = 'workItems' | 'sessions' | 'openViking' | 'proofs';
+export type AnonymousSchema_1714 = 'workItems' | 'sessions' | 'openViking' | 'proofs';
 
 export interface LibrarySkillPreview {
   type: 'librarySkillPreview';
@@ -3055,13 +3098,13 @@ export interface LibrarySkillPreview {
 export interface LibraryCommandResult {
   type: 'libraryCommandResult';
   requestId: string;
-  command: AnonymousSchema_1715;
+  command: AnonymousSchema_1738;
   ok: boolean;
   reason?: string;
   target?: string;
 }
 
-export type AnonymousSchema_1715 =
+export type AnonymousSchema_1738 =
   'restoreWorkItem' | 'login' | 'checkMcp' | 'setClaudeRole' | 'setSkillMode';
 
 export interface TerminalAttachedMessage {
@@ -3256,25 +3299,25 @@ export interface SubmitPromptInput {
   text: string;
   targetContractId?: string;
   targetSessionId?: string;
-  delivery: AnonymousSchema_1805;
-  mode?: AnonymousSchema_1806;
+  delivery: AnonymousSchema_1828;
+  mode?: AnonymousSchema_1829;
   attachments?: PromptAttachment[];
 }
 
-export type AnonymousSchema_1805 = 'prompt' | 'steer' | 'follow_up';
+export type AnonymousSchema_1828 = 'prompt' | 'steer' | 'follow_up';
 
-export type AnonymousSchema_1806 = 'chat' | 'company';
+export type AnonymousSchema_1829 = 'chat' | 'company';
 
 export interface CompanyContractDecisionMessage {
   type: 'companyContractDecision';
   requestId: string;
   contractId: string;
   revision: number;
-  decision: AnonymousSchema_1813;
+  decision: AnonymousSchema_1836;
   note?: string;
 }
 
-export type AnonymousSchema_1813 = 'approve' | 'reject';
+export type AnonymousSchema_1836 = 'approve' | 'reject';
 
 export interface CompanyQuestionAnswerMessage {
   type: 'companyQuestionAnswer';
@@ -3287,7 +3330,7 @@ export interface QuestionAnswerInput {
   runEpoch: number;
   actionDigest?: string;
   answers: Record<string, QuestionAnswer>;
-  decision?: AnonymousSchema_1825;
+  decision?: AnonymousSchema_1848;
 }
 
 export interface QuestionAnswer {
@@ -3296,17 +3339,17 @@ export interface QuestionAnswer {
   isOther: boolean;
 }
 
-export type AnonymousSchema_1825 = 'approve_once' | 'reject';
+export type AnonymousSchema_1848 = 'approve_once' | 'reject';
 
 export interface CompanySessionControlMessage {
   type: 'companySessionControl';
   requestId: string;
   sessionId: string;
   runEpoch: number;
-  action: AnonymousSchema_1830;
+  action: AnonymousSchema_1853;
 }
 
-export type AnonymousSchema_1830 =
+export type AnonymousSchema_1853 =
   'pause' | 'resume' | 'kill' | 'restart' | 'archive' | 'interrupt' | 'delete';
 
 export interface CompanyPromptCancelMessage {
@@ -3410,10 +3453,10 @@ export interface CompanyChatNewMessage {
 export interface CompanyViewModeMessage {
   type: 'companyViewMode';
   requestId: string;
-  mode: AnonymousSchema_1889;
+  mode: AnonymousSchema_1912;
 }
 
-export type AnonymousSchema_1889 = 'all' | 'folder';
+export type AnonymousSchema_1912 = 'all' | 'folder';
 
 export interface CompanyFolderPickMessage {
   type: 'companyFolderPick';
@@ -3644,10 +3687,10 @@ export interface LedgerOpenSpecFileRequestMessage {
 export interface LedgerTimelineRequestMessage {
   type: 'ledgerTimelineRequest';
   requestId: string;
-  windowMinutes: AnonymousSchema_2022;
+  windowMinutes: AnonymousSchema_2045;
 }
 
-export type AnonymousSchema_2022 = 15 | 60 | 360 | 1440;
+export type AnonymousSchema_2045 = 15 | 60 | 360 | 1440;
 
 export interface LedgerFileDiffRequestMessage {
   type: 'ledgerFileDiffRequest';
@@ -3699,10 +3742,10 @@ export interface FleetTaskCreateMessage {
   repo: string;
   slug: string;
   prompt: string;
-  engine?: AnonymousSchema_2051;
+  engine?: AnonymousSchema_2074;
 }
 
-export type AnonymousSchema_2051 = 'claude' | 'omp';
+export type AnonymousSchema_2074 = 'claude' | 'omp';
 
 export interface FleetTaskCleanMessage {
   type: 'fleetTaskClean';
@@ -3806,12 +3849,12 @@ export interface FleetCloudCommentSendMessage {
 export interface FleetBranchActionMessage {
   type: 'fleetBranchAction';
   requestId: string;
-  action: AnonymousSchema_2110;
+  action: AnonymousSchema_2133;
   checkout: string;
   branch: string;
 }
 
-export type AnonymousSchema_2110 = 'push' | 'create-draft' | 'ready' | 'delete-remote';
+export type AnonymousSchema_2133 = 'push' | 'create-draft' | 'ready' | 'delete-remote';
 
 export interface ProjectTreeRequestMessage {
   type: 'projectTreeRequest';
@@ -3821,13 +3864,13 @@ export interface ProjectTreeRequestMessage {
 export interface ProjectNodeCreateMessage {
   type: 'projectNodeCreate';
   requestId: string;
-  kind: AnonymousSchema_2117;
+  kind: AnonymousSchema_2140;
   parentId?: string;
   name: string;
   path?: string;
 }
 
-export type AnonymousSchema_2117 = 'project' | 'folder' | 'group';
+export type AnonymousSchema_2140 = 'project' | 'folder' | 'group';
 
 export interface ProjectNodeUpdateMessage {
   type: 'projectNodeUpdate';
@@ -3854,11 +3897,11 @@ export interface ProjectDiffRequestMessage {
   type: 'projectDiffRequest';
   requestId: string;
   checkout: string;
-  scope: AnonymousSchema_2136;
+  scope: AnonymousSchema_2159;
   sha: string;
 }
 
-export type AnonymousSchema_2136 = 'uncommitted' | 'branch' | 'commit' | 'compare';
+export type AnonymousSchema_2159 = 'uncommitted' | 'branch' | 'commit' | 'compare';
 
 export interface ProjectCommentMessage {
   type: 'projectComment';
@@ -3880,13 +3923,13 @@ export interface ProjectSettingsRequestMessage {
 export interface ProjectSettingsSetMessage {
   type: 'projectSettingsSet';
   requestId: string;
-  scope: AnonymousSchema_2151;
+  scope: AnonymousSchema_2174;
   nodeId: string;
   field: ProjectSettingField;
   value: ProjectEngine | string | number | number | ProjectPrepareScript | number;
 }
 
-export type AnonymousSchema_2151 = 'project' | 'folder';
+export type AnonymousSchema_2174 = 'project' | 'folder';
 
 export type ProjectSettingField =
   | 'engineLeader'
@@ -3906,24 +3949,24 @@ export type ProjectEngine = 'omp' | 'claude' | 'agy';
 export interface ProjectSettingsClearMessage {
   type: 'projectSettingsClear';
   requestId: string;
-  scope: AnonymousSchema_2159;
+  scope: AnonymousSchema_2182;
   nodeId: string;
   field: ProjectSettingField;
 }
 
-export type AnonymousSchema_2159 = 'project' | 'folder';
+export type AnonymousSchema_2182 = 'project' | 'folder';
 
 export interface ProjectSessionStartMessage {
   type: 'projectSessionStart';
   requestId: string;
   nodeId: string;
   engine: FleetSessionEngine;
-  worktree: AnonymousSchema_2164;
+  worktree: AnonymousSchema_2187;
   taskName: string;
   initialPrompt: string;
 }
 
-export type AnonymousSchema_2164 = 'separate' | 'shared';
+export type AnonymousSchema_2187 = 'separate' | 'shared';
 
 export interface ProjectSessionStopMessage {
   type: 'projectSessionStop';
@@ -3950,12 +3993,12 @@ export interface ProjectImageSaveMessage {
   type: 'projectImageSave';
   requestId: string;
   fileName: string;
-  mediaType: AnonymousSchema_2182;
+  mediaType: AnonymousSchema_2205;
   dataBase64: string;
   machine?: string;
 }
 
-export type AnonymousSchema_2182 = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type AnonymousSchema_2205 = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
 export interface ProjectBranchCompareRequestMessage {
   type: 'projectBranchCompareRequest';
@@ -3976,7 +4019,7 @@ export interface ProjectMergePreviewRequestMessage {
 export interface ShareCreateMessage {
   type: 'shareCreate';
   requestId: string;
-  kind: AnonymousSchema_2197;
+  kind: AnonymousSchema_2220;
   terminalId?: number;
   sessionId?: string;
   paneId?: string;
@@ -3984,7 +4027,7 @@ export interface ShareCreateMessage {
   ttlMinutes?: number;
 }
 
-export type AnonymousSchema_2197 = 'cloud' | 'company' | 'herdr';
+export type AnonymousSchema_2220 = 'cloud' | 'company' | 'herdr';
 
 export interface ShareRevokeMessage {
   type: 'shareRevoke';
@@ -4000,11 +4043,11 @@ export interface ShareListRequestMessage {
 export interface LibrarySnapshotRequest {
   type: 'librarySnapshotRequest';
   requestId: string;
-  section: AnonymousSchema_2210;
+  section: AnonymousSchema_2233;
   refresh?: boolean;
 }
 
-export type AnonymousSchema_2210 = 'accounts' | 'storage' | 'skills' | 'mcp' | 'claudeRoles';
+export type AnonymousSchema_2233 = 'accounts' | 'storage' | 'skills' | 'mcp' | 'claudeRoles';
 
 export interface LibrarySkillPreviewRequest {
   type: 'librarySkillPreviewRequest';
@@ -4033,18 +4076,18 @@ export interface LibrarySkillModeSet {
 export interface LibraryStorageSearchRequest {
   type: 'libraryStorageSearchRequest';
   requestId: string;
-  kind: AnonymousSchema_2230;
+  kind: AnonymousSchema_2253;
   query?: string;
   repo?: string;
-  agentType?: AnonymousSchema_2233;
+  agentType?: AnonymousSchema_2256;
   from?: string;
   to?: string;
   refresh?: boolean;
 }
 
-export type AnonymousSchema_2230 = 'workItems' | 'sessions' | 'openViking' | 'proofs';
+export type AnonymousSchema_2253 = 'workItems' | 'sessions' | 'openViking' | 'proofs';
 
-export type AnonymousSchema_2233 = 'main' | 'sub' | 'claude' | 'agy';
+export type AnonymousSchema_2256 = 'main' | 'sub' | 'claude' | 'agy';
 
 export interface LibraryWorkItemRestore {
   type: 'libraryWorkItemRestore';
@@ -4055,11 +4098,11 @@ export interface LibraryWorkItemRestore {
 export interface LibraryAccountLogin {
   type: 'libraryAccountLogin';
   requestId: string;
-  tool: AnonymousSchema_2242;
+  tool: AnonymousSchema_2265;
   provider?: string;
 }
 
-export type AnonymousSchema_2242 = 'claude' | 'agy' | 'omp';
+export type AnonymousSchema_2265 = 'claude' | 'agy' | 'omp';
 
 export interface LibraryMcpCheckRequest {
   type: 'libraryMcpCheckRequest';
@@ -4156,17 +4199,29 @@ export interface UsageLimitsRequestMessage {
 export interface UsageHistoryRequestMessage {
   type: 'usageHistoryRequest';
   requestId: string;
-  days: AnonymousSchema_2286;
+  days: AnonymousSchema_2309;
   force?: boolean;
 }
 
-export type AnonymousSchema_2286 = 1 | 7 | 30;
+export type AnonymousSchema_2309 = 1 | 7 | 30;
 
 export interface UsageStatsRequestMessage {
   type: 'usageStatsRequest';
   requestId: string;
+  range: AnonymousSchema_2313;
   force?: boolean;
 }
+
+export type AnonymousSchema_2313 = '7d' | '30d' | 'all';
+
+export interface UsageClaudeRequestMessage {
+  type: 'usageClaudeRequest';
+  requestId: string;
+  days: AnonymousSchema_2317;
+  force?: boolean;
+}
+
+export type AnonymousSchema_2317 = 7 | 30;
 
 export interface TerminalAttachMessage {
   type: 'terminalAttach';

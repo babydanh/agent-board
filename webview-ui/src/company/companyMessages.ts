@@ -37,7 +37,7 @@ import {
   COMPANY_TERMINAL_DEFAULT_ROWS,
 } from './constants.js';
 import type { CompanyViewMode } from './folderView.js';
-import type { UsageHistoryDays } from './usage/usageState.js';
+import type { UsageClaudeDays, UsageHistoryDays, UsageStatsRange } from './usage/usageState.js';
 
 const COMPANY_SERVER_MESSAGE_TYPES: Readonly<Record<string, true>> = {
   companySnapshot: true,
@@ -66,6 +66,7 @@ const COMPANY_SERVER_MESSAGE_TYPES: Readonly<Record<string, true>> = {
   usageLimits: true,
   usageHistory: true,
   usageStats: true,
+  usageClaude: true,
 };
 
 /** Whether a received message belongs to the company client. */
@@ -223,9 +224,22 @@ export function usageHistoryRequest(
   return { type: 'usageHistoryRequest', requestId, days, ...forceField(force) };
 }
 
-/** Read-only and privileged: the token, cost and performance totals. */
-export function usageStatsRequest(requestId: string, force = false): ClientMessage {
-  return { type: 'usageStatsRequest', requestId, ...forceField(force) };
+/** Read-only and privileged: omp's token, cost and performance totals over `range`. */
+export function usageStatsRequest(
+  requestId: string,
+  range: UsageStatsRange,
+  force = false,
+): ClientMessage {
+  return { type: 'usageStatsRequest', requestId, range, ...forceField(force) };
+}
+
+/** Read-only and privileged: Claude Code token usage per account over the last `days` days. */
+export function usageClaudeRequest(
+  requestId: string,
+  days: UsageClaudeDays,
+  force = false,
+): ClientMessage {
+  return { type: 'usageClaudeRequest', requestId, days, ...forceField(force) };
 }
 
 export function artifactRequest(

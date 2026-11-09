@@ -1291,6 +1291,7 @@ function reduceMessage(state: CompanyViewState, message: ServerMessage): Company
     case 'usageLimits':
     case 'usageHistory':
     case 'usageStats':
+    case 'usageClaude':
       return unchanged({ ...state, usageSlots: reduceUsageMessage(state.usageSlots, message) });
     default:
       return unchanged(state);

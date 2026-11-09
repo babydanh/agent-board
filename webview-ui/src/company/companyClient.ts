@@ -61,7 +61,13 @@ import {
   promptSubmitInput,
 } from './promptSubmission.js';
 import { selectionWith } from './selection.js';
-import { type UsageHistoryDays, usageSlotSent, type UsageState } from './usage/usageState.js';
+import {
+  type UsageClaudeDays,
+  type UsageHistoryDays,
+  usageSlotSent,
+  type UsageState,
+  type UsageStatsRange,
+} from './usage/usageState.js';
 
 export interface SendOutcome {
   ok: boolean;
@@ -809,11 +815,29 @@ export class CompanyClient {
     return handle;
   }
 
-  /** Ask for the token, cost and performance totals. The answer is a usageStats. */
-  requestUsageStats(force = false): CompanyCommandHandle {
-    const handle = this.command((requestId) => commands.usageStatsRequest(requestId, force));
+  /** Ask for omp's token, cost and performance totals over `range`. The answer is a usageStats. */
+  requestUsageStats(range: UsageStatsRange, force = false): CompanyCommandHandle {
+    const handle = this.command((requestId) =>
+      commands.usageStatsRequest(requestId, range, force),
+    );
     const slots = this.state.usageSlots;
-    this.setUsageSlots({ ...slots, stats: usageSlotSent(slots.stats, handle) });
+    this.setUsageSlots({
+      ...slots,
+      stats: { ...slots.stats, [range]: usageSlotSent(slots.stats[range], handle) },
+    });
+    return handle;
+  }
+
+  /** Ask for Claude Code usage per account over `days` days. The answer is a usageClaude. */
+  requestUsageClaude(days: UsageClaudeDays, force = false): CompanyCommandHandle {
+    const handle = this.command((requestId) =>
+      commands.usageClaudeRequest(requestId, days, force),
+    );
+    const slots = this.state.usageSlots;
+    this.setUsageSlots({
+      ...slots,
+      claude: { ...slots.claude, [days]: usageSlotSent(slots.claude[days], handle) },
+    });
     return handle;
   }
 
