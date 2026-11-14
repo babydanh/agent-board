@@ -4,7 +4,7 @@
 
 ## Server Runtime
 
-`AgentRuntime` (`server/src/agentRuntime.ts`) is the shared lifecycle core. Both surfaces (`adapters/vscode/PixelAgentsViewProvider.ts` and `server/src/cli.ts`) compose the same runtime; only the `StateAdapter` namespace, `MessageTransport`, and `TerminalAdapter` differ.
+`AgentRuntime` (`server/src/agentRuntime.ts`) is the shared lifecycle core. Both surfaces (`adapters/vscode/PixelAgentsViewProvider.ts` and `server/src/cli.ts`) compose the same runtime; only the `StateAdapter` namespace, `MessageTransport`, and `ITerminalAdapter` (`core/src/terminalAdapter.ts`) differ.
 
 ```typescript
 export class AgentRuntime {
@@ -56,7 +56,7 @@ Server discovery written to `~/.pixel-agents/server.json` with `{ port, pid, aut
 
 ### ClientMessageHandler
 
-Single dispatch point for `ClientMessage`. Each variant calls into `AgentRuntime`, `AgentStateStore`, `LayoutPersistence`, or `FileStateAdapter`, or delegates to host-specific callbacks (`onLaunchAgent`, `onOpenSessionsFolder`, `onExportLayout`, `onImportLayout`, `onSetHooksEnabled`). Both surfaces wire the same handler.
+Single dispatch point for `ClientMessage`. Each variant calls into `AgentRuntime`, `AgentStateStore`, the `layoutPersistence` module, or `FileStateAdapter`, or delegates to host-specific callbacks on `ClientMessageContext` (`onSetHooksEnabled`, `onReloadAssets`, `onTerminalAttached`, `onTerminalDetached`, `onCompanyViewMode`). Both surfaces wire the same handler; the VS Code provider itself handles `launchAgent`, `openSessionsFolder`, `exportLayout` and `importLayout` (`adapters/vscode/PixelAgentsViewProvider.ts`).
 
 ### ServerAgentState (server/src/types.ts)
 
@@ -105,7 +105,7 @@ When a sub-agent runs a non-exempt tool, `startPermissionTimer` fires on the par
 
 ### Context usage (server/src/contextUsage.ts)
 
-Every agent's context gauge. Fed from `message.usage` on assistant records by `processTranscriptLine`, broadcast as `agentContextUsage` and rendered by `ToolOverlay`.
+Every agent's context gauge. Fed from `message.usage` on assistant records by `processTranscriptLine`, broadcast as `agentContextUsage`. The board shows context occupancy from the session's `contextSnapshot` through `contextOccupancy` (`webview-ui/src/company/usageView.ts`, used by `SessionDetailsTab.tsx`); the old tool-overlay renderer went away with the pixel office.
 
 - **Snapshot, not a total.** Context = the newest turn's `input_tokens + cache_creation_input_tokens + cache_read_input_tokens + output_tokens`. Summing turns measures spend, not occupancy, and misses the cached tokens that ARE the context (`input_tokens` is single digits once caching kicks in). Falls on compaction and `/clear` for free.
 - **All-zero usage means "no news"** — synthetic records (API errors, interrupts) report zeros and must not blank the gauge.
