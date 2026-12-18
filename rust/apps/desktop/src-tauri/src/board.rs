@@ -15,6 +15,7 @@ use tauri_plugin_dialog::{
     DialogExt as _, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
 
+use crate::owner;
 use crate::probe::{self, Probe, RunningBoard};
 use crate::{MAIN_WINDOW, resources, show_window};
 
@@ -40,6 +41,7 @@ pub struct Board {
     busy: AtomicBool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Choice {
     Attach,
     Stop,
@@ -94,7 +96,7 @@ async fn open(app: &AppHandle) -> Result<(), String> {
     match ask(app, &board).await? {
         Choice::Attach => navigate(app, &board),
         Choice::Stop => {
-            stop_foreign(board.pid, board.port).await?;
+            stop_foreign(&board).await?;
             launch(app).await
         }
         Choice::Quit => {
@@ -105,13 +107,24 @@ async fn open(app: &AppHandle) -> Result<(), String> {
 }
 
 async fn ask(app: &AppHandle, board: &RunningBoard) -> Result<Choice, String> {
-    let read_only = if board.has_token() {
-        ""
+    let can_stop = board.can_stop();
+    let (question, buttons) = if can_stop {
+        (
+            "Mở board đó trong app, hay dừng nó để app tự chạy server?",
+            MessageDialogButtons::YesNoCancelCustom(
+                ATTACH.to_owned(),
+                STOP.to_owned(),
+                QUIT.to_owned(),
+            ),
+        )
     } else {
-        "\n(Không đọc được token của board đó: mở ra sẽ ở chế độ chỉ xem.)"
+        (
+            "Mở board đó trong app?\n(Không xác minh được board đó là tiến trình của bạn: mở ra sẽ ở chế độ chỉ xem, và app không dừng nó.)",
+            MessageDialogButtons::OkCancelCustom(ATTACH.to_owned(), QUIT.to_owned()),
+        )
     };
     let text = format!(
-        "Một board đang chạy ở cổng {} (PID {}).\n\nMở board đó trong app, hay dừng nó để app tự chạy server?{read_only}",
+        "Một board đang chạy ở cổng {} (PID {}).\n\n{question}",
         board.port, board.pid
     );
     let app = app.clone();
@@ -120,22 +133,23 @@ async fn ask(app: &AppHandle, board: &RunningBoard) -> Result<Choice, String> {
             .message(text)
             .title(TITLE)
             .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::YesNoCancelCustom(
-                ATTACH.to_owned(),
-                STOP.to_owned(),
-                QUIT.to_owned(),
-            ))
+            .buttons(buttons)
             .blocking_show_with_result()
     })
     .await?;
-    Ok(match result {
-        MessageDialogResult::Yes => Choice::Attach,
-        MessageDialogResult::No => Choice::Stop,
+    Ok(choice(result, can_stop))
+}
+
+/// The user's answer; "stop" counts only for a board that passed the owner check.
+fn choice(result: MessageDialogResult, can_stop: bool) -> Choice {
+    match result {
+        MessageDialogResult::Yes | MessageDialogResult::Ok => Choice::Attach,
+        MessageDialogResult::No if can_stop => Choice::Stop,
         MessageDialogResult::Custom(label) if label == ATTACH => Choice::Attach,
-        MessageDialogResult::Custom(label) if label == STOP => Choice::Stop,
+        MessageDialogResult::Custom(label) if can_stop && label == STOP => Choice::Stop,
         // Closing the dialog leaves the other board alone.
         _ => Choice::Quit,
-    })
+    }
 }
 
 /// Starts the host in-process and waits until the board answers on our port.
@@ -206,9 +220,11 @@ async fn stop_own(app: &AppHandle) {
     let _ = wait_silent(BOARD_PORT).await;
 }
 
-/// Stops a board this app did not start (the user chose "Dừng board đó").
-async fn stop_foreign(pid: u32, port: u16) -> Result<(), String> {
-    blocking(move || terminate(pid)).await??;
+/// Stops a board this app did not start (the user chose "Dừng board đó"),
+/// re-checked right before the kill (`owner::stop_verified`).
+async fn stop_foreign(board: &RunningBoard) -> Result<(), String> {
+    let (pid, port) = (board.pid, board.port);
+    blocking(move || owner::stop_verified(pid, port)).await??;
     if wait_silent(port).await? {
         return Ok(());
     }
@@ -229,30 +245,6 @@ async fn wait_silent(port: u16) -> Result<bool, String> {
             .map_err(|error| error.to_string())?;
     }
     Ok(false)
-}
-
-/// Ends the process by pid with the OS tool (argv, no shell).
-fn terminate(pid: u32) -> Result<(), String> {
-    let pid = pid.to_string();
-    #[cfg(windows)]
-    let status = {
-        use std::os::windows::process::CommandExt as _;
-        /// `CREATE_NO_WINDOW`: no console flash from taskkill.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("taskkill")
-            .args(["/PID", &pid, "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-    };
-    #[cfg(not(windows))]
-    let status = std::process::Command::new("kill")
-        .args(["-TERM", &pid])
-        .status();
-    match status {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("Không dừng được board (PID {pid}): {status}.")),
-        Err(error) => Err(format!("Không dừng được board (PID {pid}): {error}.")),
-    }
 }
 
 /// Opens the board in the window. The URL carries the token: never log it.
@@ -298,4 +290,30 @@ where
     async_runtime::spawn_blocking(task)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_is_chosen_for_a_verified_board() {
+        assert_eq!(
+            choice(MessageDialogResult::Custom(STOP.to_owned()), true),
+            Choice::Stop
+        );
+    }
+
+    #[test]
+    fn a_stop_answer_for_an_unverified_board_stops_nothing() {
+        assert_eq!(
+            choice(MessageDialogResult::Custom(STOP.to_owned()), false),
+            Choice::Quit
+        );
+    }
+
+    #[test]
+    fn a_no_answer_for_an_unverified_board_stops_nothing() {
+        assert_eq!(choice(MessageDialogResult::No, false), Choice::Quit);
+    }
 }

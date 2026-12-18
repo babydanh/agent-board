@@ -172,6 +172,11 @@ impl RunningBoard {
     pub fn has_token(&self) -> bool {
         self.token.is_some()
     }
+
+    /// Whether the app may offer to stop it: the same owner check as the token.
+    pub fn can_stop(&self) -> bool {
+        self.token.is_some()
+    }
 }
 
 impl std::fmt::Debug for ServerRecord {
@@ -231,6 +236,18 @@ mod tests {
         decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), |_| owner)
             .running()
             .map(RunningBoard::url)
+    }
+
+    #[test]
+    fn a_verified_board_can_be_stopped() {
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), mine(42));
+        assert_eq!(probe.running().map(RunningBoard::can_stop), Some(true));
+    }
+
+    #[test]
+    fn a_board_whose_socket_owner_differs_cannot_be_stopped() {
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), mine(99));
+        assert_eq!(probe.running().map(RunningBoard::can_stop), Some(false));
     }
 
     #[test]

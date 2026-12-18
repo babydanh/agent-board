@@ -1,5 +1,7 @@
 //! Who owns a board, asked of the OS rather than of the board itself: the
-//! pid that LISTENs on a loopback port and whether it runs as the current user.
+//! pid that LISTENs on a loopback port and whether it runs as the current
+//! user; and stopping a foreign board through a process handle that was
+//! checked first (never a kill by pid number).
 
 use std::net::Ipv4Addr;
 
@@ -9,6 +11,103 @@ pub struct Owner {
     pub pid: u32,
     /// Runs under the same user SID as this app.
     pub current_user: bool,
+}
+
+/// What the OS says about a process opened by handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessFacts {
+    /// Full path of its executable.
+    pub image: String,
+    pub current_user: bool,
+}
+
+/// Executables a board runs as: the Node board or the Rust `pixel-agents`.
+const BOARD_IMAGES: [&str; 2] = ["node.exe", "pixel-agents.exe"];
+
+/// Whether the executable path names a board process.
+pub fn is_board_image(image: &str) -> bool {
+    let name = image.rsplit(['\\', '/']).next().unwrap_or_default();
+    BOARD_IMAGES
+        .iter()
+        .any(|board| name.eq_ignore_ascii_case(board))
+}
+
+/// The checks right before terminating `pid`: its image is a board of the
+/// current user, and the port still answers as, and is owned by, that pid.
+pub fn check_stop(
+    pid: u32,
+    process: &ProcessFacts,
+    health: Option<u32>,
+    owner: Option<Owner>,
+) -> Result<(), String> {
+    if !is_board_image(&process.image) {
+        return Err(format!(
+            "PID {pid} không phải node.exe hay pixel-agents.exe: không dừng."
+        ));
+    }
+    if !process.current_user {
+        return Err(format!(
+            "PID {pid} không chạy dưới tài khoản của bạn: không dừng."
+        ));
+    }
+    let owns_port = owner.is_some_and(|os| os.pid == pid && os.current_user);
+    if health != Some(pid) || !owns_port {
+        return Err(format!(
+            "Board ở cổng đó không còn là PID {pid}: không dừng."
+        ));
+    }
+    Ok(())
+}
+
+/// Stops the board `pid` on `port` after re-checking it (see `check_stop`).
+#[cfg(windows)]
+pub fn stop_verified(pid: u32, port: u16) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("Không dừng được board (PID {pid}): {error}.");
+    // Opened before the re-check and held until the terminate: Windows does not
+    // reuse a pid while a handle to it is open, so the process checked is the
+    // process ended.
+    let process = BoardProcess::open(pid).map_err(failed)?;
+    let facts = process.facts().map_err(failed)?;
+    check_stop(
+        pid,
+        &facts,
+        crate::probe::health_pid(port),
+        listen_owner(port),
+    )?;
+    process.terminate().map_err(failed)
+}
+
+/// No checked stop outside Windows yet.
+#[cfg(not(windows))]
+pub fn stop_verified(pid: u32, _port: u16) -> Result<(), String> {
+    Err(format!(
+        "Chưa dừng được board khác (PID {pid}) trên hệ điều hành này."
+    ))
+}
+
+/// A process opened once, checked, then terminated through the same handle.
+#[cfg(windows)]
+pub struct BoardProcess(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl BoardProcess {
+    /// Opens `pid` for query and terminate.
+    pub fn open(pid: u32) -> std::io::Result<Self> {
+        sys::open(pid, sys::STOP_ACCESS).map(Self)
+    }
+
+    /// Its image path and user.
+    pub fn facts(&self) -> std::io::Result<ProcessFacts> {
+        Ok(ProcessFacts {
+            image: sys::image_path(&self.0)?,
+            current_user: sys::is_current_user(&self.0),
+        })
+    }
+
+    /// Ends the process (exit code 1), through the handle that was checked.
+    pub fn terminate(&self) -> std::io::Result<()> {
+        sys::terminate(&self.0)
+    }
 }
 
 /// One row of the OS LISTEN table: local address, local port, owning pid.
@@ -72,10 +171,19 @@ mod sys {
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_ACCESS_RIGHTS,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        QueryFullProcessImageNameW, TerminateProcess,
     };
 
     use super::ListenRow;
+
+    /// What stopping a board needs: read its image and user, then end it.
+    pub const STOP_ACCESS: PROCESS_ACCESS_RIGHTS =
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
+    /// Exit code of a board this app stopped.
+    const STOPPED: u32 = 1;
+    /// Longest Win32 path, in UTF-16 units.
+    const MAX_PATH_UNITS: usize = 32_768;
 
     /// The table may grow between the size query and the read.
     const TABLE_ATTEMPTS: usize = 4;
@@ -156,6 +264,38 @@ mod sys {
         }
         // SAFETY: `raw` is a fresh, valid handle that nothing else owns.
         Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    /// Full path of the process executable.
+    #[expect(unsafe_code, reason = "Win32 image path query")]
+    pub fn image_path(process: &OwnedHandle) -> io::Result<String> {
+        let mut buffer = vec![0u16; MAX_PATH_UNITS];
+        let mut length = u32::try_from(buffer.len()).map_err(io::Error::other)?;
+        // SAFETY: `buffer` has `length` writable UTF-16 units and `length` is a
+        // valid in/out pointer; the handle has PROCESS_QUERY_LIMITED_INFORMATION.
+        let ok = unsafe {
+            QueryFullProcessImageNameW(
+                process.as_raw_handle(),
+                PROCESS_NAME_WIN32,
+                buffer.as_mut_ptr(),
+                &raw mut length,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        buffer.truncate(byte_len(length)?);
+        Ok(String::from_utf16_lossy(&buffer))
+    }
+
+    /// Ends the process behind `process`.
+    #[expect(unsafe_code, reason = "Win32 process terminate")]
+    pub fn terminate(process: &OwnedHandle) -> io::Result<()> {
+        // SAFETY: `process` is a valid handle opened with PROCESS_TERMINATE.
+        if unsafe { TerminateProcess(process.as_raw_handle(), STOPPED) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     pub fn runs_as_current_user(pid: u32) -> bool {
@@ -265,6 +405,109 @@ mod tests {
     #[test]
     fn nobody_listening_means_no_owner() {
         assert_eq!(unique_listener([], PORT), None);
+    }
+
+    fn board(image: &str) -> ProcessFacts {
+        ProcessFacts {
+            image: image.to_owned(),
+            current_user: true,
+        }
+    }
+
+    const NODE: &str = r"C:\Program Files\nodejs\node.exe";
+    const MINE: Option<Owner> = Some(Owner {
+        pid: 42,
+        current_user: true,
+    });
+
+    #[test]
+    fn node_and_pixel_agents_are_board_images() {
+        assert!(
+            is_board_image(NODE)
+                && is_board_image(r"C:\x\NODE.EXE")
+                && is_board_image(r"C:\tools\pixel-agents.exe")
+        );
+    }
+
+    #[test]
+    fn other_executables_are_not_board_images() {
+        assert!(
+            !is_board_image(r"C:\evil\notnode.exe")
+                && !is_board_image(r"C:\node.exe\cmd.exe")
+                && !is_board_image("")
+        );
+    }
+
+    #[test]
+    fn a_checked_board_may_be_stopped() {
+        assert_eq!(check_stop(42, &board(NODE), Some(42), MINE), Ok(()));
+    }
+
+    #[test]
+    fn a_process_that_is_not_a_board_is_not_stopped() {
+        assert!(check_stop(42, &board(r"C:\Windows\explorer.exe"), Some(42), MINE).is_err());
+    }
+
+    #[test]
+    fn a_process_of_another_user_is_not_stopped() {
+        let theirs = ProcessFacts {
+            current_user: false,
+            ..board(NODE)
+        };
+        assert!(check_stop(42, &theirs, Some(42), MINE).is_err());
+    }
+
+    #[test]
+    fn a_port_that_now_answers_with_another_pid_is_not_stopped() {
+        assert!(check_stop(42, &board(NODE), Some(99), MINE).is_err());
+    }
+
+    #[test]
+    fn a_port_whose_socket_moved_to_another_process_is_not_stopped() {
+        let moved = Some(Owner {
+            pid: 99,
+            current_user: true,
+        });
+        assert!(check_stop(42, &board(NODE), Some(42), moved).is_err());
+    }
+
+    #[test]
+    fn a_port_whose_owner_is_unknown_is_not_stopped() {
+        assert!(check_stop(42, &board(NODE), Some(42), None).is_err());
+    }
+
+    /// A harmless child that would run for half a minute.
+    #[cfg(windows)]
+    fn sleeper() -> std::process::Child {
+        std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_refuses_a_process_that_is_not_a_board() {
+        let mut child = sleeper();
+        let refused = stop_verified(child.id(), 9).is_err();
+        let still_running = child.try_wait().unwrap().is_none();
+        child.kill().unwrap();
+        assert!(refused && still_running);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_checked_handle_terminates_its_process() {
+        let mut child = sleeper();
+        let process = BoardProcess::open(child.id()).unwrap();
+        let facts = process.facts().unwrap();
+        process.terminate().unwrap();
+        let ended = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            child.try_wait().unwrap().is_some()
+        });
+        assert!(ended && facts.current_user && facts.image.to_lowercase().ends_with("ping.exe"));
     }
 
     #[cfg(windows)]
