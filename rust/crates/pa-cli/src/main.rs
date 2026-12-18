@@ -22,6 +22,7 @@ fn main() -> ExitCode {
             .map_or_else(|| PathBuf::from(REPO_CLI_JS), PathBuf::from),
         args: HostArgs::parse(std::env::args_os().skip(1).collect()),
         log: host::board_log_path(),
+        hide_console: false,
     };
     if !config.script.is_file() {
         eprintln!(

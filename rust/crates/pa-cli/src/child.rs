@@ -33,6 +33,9 @@ const DRAIN_GRACE: Duration = Duration::from_secs(1);
 /// `board.log` permissions on unix: owner read/write only.
 #[cfg(unix)]
 const LOG_MODE: u32 = 0o600;
+/// `CREATE_NO_WINDOW` process creation flag (Win32).
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// RPC variables the host owns; inherited copies are never passed on.
 const RPC_ENV: [&str; 2] = ["PIXEL_AGENTS_RPC", "PIXEL_AGENTS_RPC_SECRET"];
 
@@ -48,6 +51,9 @@ pub struct Config {
     pub rpc_env: Vec<(&'static str, String)>,
     /// `board.log`; `None` disables the copy.
     pub log: Option<PathBuf>,
+    /// Windows: start Node without a console window (the desktop app has none
+    /// to share). Ctrl+C then no longer reaches Node through the console.
+    pub hide_console: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -59,6 +65,7 @@ impl std::fmt::Debug for Config {
             .field("args", &self.args)
             .field("rpc_env", &rpc_env)
             .field("log", &self.log)
+            .field("hide_console", &self.hide_console)
             .finish()
     }
 }
@@ -131,6 +138,10 @@ fn spawn(config: &Config, argv: &[OsString]) -> io::Result<Child> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    if config.hide_console {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     for key in RPC_ENV {
         command.env_remove(key);
     }
@@ -356,6 +367,7 @@ mod tests {
             args: HostArgs::parse(Vec::new()),
             rpc_env: vec![("PIXEL_AGENTS_RPC_SECRET", "topsecret-value".to_owned())],
             log: None,
+            hide_console: false,
         };
         assert!(!format!("{config:?}").contains("topsecret-value"));
     }

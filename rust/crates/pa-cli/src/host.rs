@@ -23,6 +23,8 @@ pub struct Config {
     pub args: HostArgs,
     /// `board.log`; `None` disables the copy.
     pub log: Option<PathBuf>,
+    /// Windows: start Node without a console window (GUI hosts).
+    pub hide_console: bool,
 }
 
 /// Runs the board until it exits for good; returns the exit code for the host.
@@ -58,6 +60,7 @@ pub async fn run(config: Config) -> io::Result<i32> {
         args: config.args,
         rpc_env,
         log: config.log,
+        hide_console: config.hide_console,
     })
     .await
 }
