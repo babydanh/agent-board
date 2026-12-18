@@ -3,7 +3,8 @@
 //!
 //! Env: `PIXEL_AGENTS_RPC` (endpoint; a fresh one when unset),
 //! `PIXEL_AGENTS_RPC_SECRET` (required), `PIXEL_AGENTS_RUST_SERVICES` (the
-//! services to serve, as the host reads it). Prints `READY <endpoint>` once
+//! services to serve, as the host reads it), `PA_VOICE_GROQ_URL` (the fake
+//! Groq the voice suite runs on loopback). Prints `READY <endpoint>` once
 //! listening and exits when stdin closes, so a dead test runner never leaves
 //! it behind.
 
@@ -20,7 +21,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(_) => Endpoint::fresh()?,
     };
     let listed = std::env::var(pa_services::RUST_SERVICES_ENV).unwrap_or_default();
-    let registry = pa_services::register(Registry::new(), &listed);
+    let mut settings = pa_services::Settings::default();
+    if let Ok(url) = std::env::var("PA_VOICE_GROQ_URL") {
+        settings.groq_url = url;
+    }
+    let registry = pa_services::register_with(Registry::new(), &listed, &settings);
     let _server = RpcServer::serve(&endpoint, secret, registry)?;
 
     let mut stdout = tokio::io::stdout();

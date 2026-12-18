@@ -9,10 +9,13 @@ publish.workspace = true
 [dependencies]
 pa-domain = { path = "../pa-domain" }
 pa-os = { path = "../pa-os" }
+getrandom.workspace = true
 pa-rpc = { path = "../pa-rpc" }
+reqwest.workspace = true
+rustls.workspace = true
 serde_json = "1.0.154"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["process", "time"] }
+tokio = { workspace = true, features = ["fs", "process", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread", "sync"] }
