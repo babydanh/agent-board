@@ -82,6 +82,21 @@ import { isItemRole, isWorkItemAssignee, type WorkItemDraft } from './workItems/
 import type { WorkItemService } from './workItems/workItemService.js';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspaceFiles.js';
 
+/** Opens a folder dialog on the board's machine: the canonical folder chosen, or null on cancel. */
+export interface FolderPicker {
+  pickFolder(): Promise<string | null>;
+}
+
+/** Node's own dialog unless cli.ts swaps in the one Rust serves (design §5.8.9). */
+let folderPicker: FolderPicker = { pickFolder: () => pickFolder() };
+
+/** Sets the folder dialog of this process; returns the one it replaces. */
+export function useFolderPicker(picker: FolderPicker): FolderPicker {
+  const previous = folderPicker;
+  folderPicker = picker;
+  return previous;
+}
+
 /** Controller lease returned by an attach; the last attach for a session wins. */
 export interface CompanyTerminalHandle {
   leaseId: string;
@@ -653,7 +668,8 @@ async function herdrCommand(
   try {
     switch (msg.type) {
       case 'herdrRead': {
-        const lines = msg.lines === undefined ? HERDR_DEFAULT_READ_LINES : numberField(msg, 'lines');
+        const lines =
+          msg.lines === undefined ? HERDR_DEFAULT_READ_LINES : numberField(msg, 'lines');
         if (lines === null) {
           fail(send, requestId, 'invalid_request', INVALID_HERDR_REQUEST_MESSAGE);
           return;
@@ -697,7 +713,12 @@ async function herdrCommand(
         }
         // The pane the session runs in now: the board opens its screen.
         const paneNow = await herdr.wake(paneId, prompt);
-        send({ type: 'companyCommandResult', requestId: requestId ?? FALLBACK_REQUEST_ID, ok: true, paneId: paneNow });
+        send({
+          type: 'companyCommandResult',
+          requestId: requestId ?? FALLBACK_REQUEST_ID,
+          ok: true,
+          paneId: paneNow,
+        });
         return;
       }
       case 'herdrWatch': {
@@ -839,7 +860,7 @@ async function folderCommand(
 
 /** Open Windows' folder dialog on the board's machine; the verdict names the folder chosen, or none on cancel. */
 async function pickFolderCommand(requestId: string | null, send: Send): Promise<void> {
-  const chosen = await pickFolder();
+  const chosen = await folderPicker.pickFolder();
   send({
     type: 'companyCommandResult',
     requestId: requestId ?? FALLBACK_REQUEST_ID,
@@ -1707,12 +1728,7 @@ async function terminalInput(
   const data = stringField(msg, 'data');
   const leaseId = stringField(msg, 'leaseId');
   if (!sessionId || runEpoch === null || data === null || !leaseId) {
-    fail(
-      send,
-      requestId,
-      'invalid_terminal_input',
-      'Cần có sessionId, runEpoch, data và leaseId.',
-    );
+    fail(send, requestId, 'invalid_terminal_input', 'Cần có sessionId, runEpoch, data và leaseId.');
     return;
   }
   if (Buffer.byteLength(data, 'utf-8') > COMPANY_TERMINAL_INPUT_MAX_BYTES) {
@@ -1767,12 +1783,7 @@ async function terminalDetach(
   const runEpoch = numberField(msg, 'runEpoch');
   const leaseId = stringField(msg, 'leaseId');
   if (!sessionId || runEpoch === null || !leaseId) {
-    fail(
-      send,
-      requestId,
-      'invalid_terminal_detach',
-      'Cần có sessionId, runEpoch và leaseId.',
-    );
+    fail(send, requestId, 'invalid_terminal_detach', 'Cần có sessionId, runEpoch và leaseId.');
     return;
   }
   const terminal = requireTerminal(requestId, services, send);

@@ -45,9 +45,12 @@ pub async fn run(config: Config) -> io::Result<i32> {
     }
     let endpoint = Endpoint::fresh()?;
     let secret = Secret::generate()?;
-    // No service is ported yet: the registry is empty, but the endpoint, its
-    // DACL and the handshake are live from the first release of the host.
-    let _rpc = RpcServer::serve(&endpoint, secret.clone(), Registry::new())?;
+    // Only the services listed in PIXEL_AGENTS_RUST_SERVICES are served; Node
+    // inherits the same list and swaps in a stub for exactly those. The
+    // endpoint, its DACL and the handshake are live even when none is listed.
+    let listed = std::env::var(pa_services::RUST_SERVICES_ENV).unwrap_or_default();
+    let registry = pa_services::register(Registry::new(), &listed);
+    let _rpc = RpcServer::serve(&endpoint, secret.clone(), registry)?;
     // cli.ts deletes these from its env first thing (takeRustRpcEnv), so the
     // agent children it spawns never inherit the secret.
     let rpc_env = vec![
