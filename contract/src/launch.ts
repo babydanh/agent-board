@@ -49,8 +49,16 @@ export function boardCommand(): string {
   return process.env.PIXEL_AGENTS_BOARD_CMD?.trim() || DEFAULT_BOARD_CMD;
 }
 
+/** The default command runs the CLI bundle; without it every board test would fail obscurely. */
+export function assertBoardBuilt(command: string, root = REPO_ROOT): void {
+  if (command !== DEFAULT_BOARD_CMD) return;
+  const cli = path.join(root, 'dist', 'cli.js');
+  if (!fs.existsSync(cli)) throw new Error(`${cli} is missing: run node esbuild.js first`);
+}
+
 /** Splits a command line on spaces, honouring double quotes; repo-relative paths become absolute. */
 function resolveCommand(command: string): { file: string; args: string[] } {
+  assertBoardBuilt(command);
   const parts = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
   const absolute = (part: string) => {
     const candidate = path.resolve(REPO_ROOT, part);
