@@ -11,6 +11,7 @@ on:
       - 'rust/**'
       - 'core/asyncapi.yaml'
       - 'scripts/generate-rust-messages.ts'
+      - 'scripts/domain-edges*'
       - 'contract/**'
       - 'server/**'
       - '.github/workflows/rust.yml'
@@ -19,6 +20,7 @@ on:
       - 'rust/**'
       - 'core/asyncapi.yaml'
       - 'scripts/generate-rust-messages.ts'
+      - 'scripts/domain-edges*'
       - 'contract/**'
       - 'server/**'
       - '.github/workflows/rust.yml'
@@ -67,6 +69,18 @@ jobs:
 
   # Black-box contract suite (task 0.6) against the Node board; later runs set
   # PIXEL_AGENTS_BOARD_CMD to the Rust binary and reuse the same expectations.
+  domain-edges:
+    name: Service wiring map
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Map tests
+        run: node --test scripts/domain-edges.test.mjs
+      - name: Map has no unlisted edge
+        run: node scripts/domain-edges.mjs --check
+
   contract:
     name: Contract (${{ matrix.os }})
     strategy:
