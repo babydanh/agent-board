@@ -17,6 +17,9 @@ pa-server = { path = "../pa-server" }
 pa-services = { path = "../pa-services" }
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 serde_json = "1.0.154"
 

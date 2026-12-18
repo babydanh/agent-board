@@ -147,6 +147,7 @@ dependencies = [
 name = "pa-cli"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pa-os",
  "pa-rpc",
  "pa-server",

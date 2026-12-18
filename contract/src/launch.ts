@@ -89,7 +89,7 @@ function unreachableHerdr(home: string): string {
 }
 
 /** Isolated environment: the board sees only the temp home, never the operator's. */
-function boardEnv(home: string): NodeJS.ProcessEnv {
+export function boardEnv(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
@@ -103,6 +103,8 @@ function boardEnv(home: string): NodeJS.ProcessEnv {
   };
   // Adds a debugLog field to server.json; not part of the contract.
   delete env.PIXEL_AGENTS_DEBUG_LOG;
+  // The Rust host then logs under the temp LOCALAPPDATA/HOME, never the operator's board.log.
+  delete env.PIXEL_AGENTS_BOARD_LOG;
   // The operator's real keys and sessions never reach the board under test.
   delete env.GROQ_API_KEY;
   delete env.HERDR_SESSION;

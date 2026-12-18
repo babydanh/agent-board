@@ -7,7 +7,7 @@ import * as path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { assertBoardBuilt, DEFAULT_BOARD_CMD } from '../src/launch.js';
+import { assertBoardBuilt, boardEnv, DEFAULT_BOARD_CMD } from '../src/launch.js';
 
 const roots: string[] = [];
 function tempRoot(withCli: boolean): string {
@@ -22,6 +22,24 @@ function tempRoot(withCli: boolean): string {
 
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("the board never writes the operator's board.log", () => {
+  it('drops an inherited PIXEL_AGENTS_BOARD_LOG and points LOCALAPPDATA at the temp home', () => {
+    const home = tempRoot(false);
+    const saved = process.env.PIXEL_AGENTS_BOARD_LOG;
+    process.env.PIXEL_AGENTS_BOARD_LOG = path.join(os.homedir(), 'board.log');
+    try {
+      const env = boardEnv(home);
+      expect([env.PIXEL_AGENTS_BOARD_LOG, env.LOCALAPPDATA]).toEqual([
+        undefined,
+        path.join(home, 'AppData', 'Local'),
+      ]);
+    } finally {
+      if (saved === undefined) delete process.env.PIXEL_AGENTS_BOARD_LOG;
+      else process.env.PIXEL_AGENTS_BOARD_LOG = saved;
+    }
+  });
 });
 
 describe('the default board command needs the CLI bundle', () => {

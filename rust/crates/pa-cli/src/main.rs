@@ -18,8 +18,6 @@ const NODE_ENV: &str = "PIXEL_AGENTS_NODE";
 const CLI_JS_ENV: &str = "PIXEL_AGENTS_CLI_JS";
 /// `board.log` override.
 const BOARD_LOG_ENV: &str = "PIXEL_AGENTS_BOARD_LOG";
-/// Services served by Rust; the RPC env is only handed to Node when this is non-empty.
-const RUST_SERVICES_ENV: &str = "PIXEL_AGENTS_RUST_SERVICES";
 /// The Node bundle next to this source tree (dev and CI builds).
 const REPO_CLI_JS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../dist/cli.js");
 
@@ -41,16 +39,12 @@ async fn run(args: args::HostArgs) -> io::Result<i32> {
     // No service is ported yet: the registry is empty, but the endpoint, its
     // DACL and the handshake are live from the first release of the host.
     let _rpc = RpcServer::serve(&endpoint, secret.clone(), Registry::new())?;
-    let services = std::env::var(RUST_SERVICES_ENV).unwrap_or_default();
-    // Node passes its env to agent children; until cli.ts consumes and deletes
-    // these (takeRustRpcEnv, wired with the first ported service), they are
-    // withheld.
-    let rpc_env = (!services.trim().is_empty()).then(|| {
-        vec![
-            ("PIXEL_AGENTS_RPC", endpoint.as_str().to_owned()),
-            ("PIXEL_AGENTS_RPC_SECRET", secret.expose().to_owned()),
-        ]
-    });
+    // cli.ts deletes these from its env first thing (takeRustRpcEnv), so the
+    // agent children it spawns never inherit the secret.
+    let rpc_env = vec![
+        ("PIXEL_AGENTS_RPC", endpoint.as_str().to_owned()),
+        ("PIXEL_AGENTS_RPC_SECRET", secret.expose().to_owned()),
+    ];
     let config = child::Config {
         node: std::env::var_os(NODE_ENV).unwrap_or_else(|| OsString::from("node")),
         script: std::env::var_os(CLI_JS_ENV)

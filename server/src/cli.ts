@@ -56,6 +56,7 @@ import { createLedgerService } from './ledger/ledgerRuntime.js';
 import { runProcess } from './ledger/processRunner.js';
 import { createProjectRuntime } from './projects/projectRuntime.js';
 import { claudeProvider, copyHookScript, hookProviderById } from './providers/index.js';
+import { takeRustRpcEnv } from './rust/services.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
 import { isLoopbackHost, normalizeHostname, redactTokenQuery } from './wsAuth.js';
@@ -244,6 +245,9 @@ function reportTerminalStatus(
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  // Removes PIXEL_AGENTS_RPC* (the host's RPC secret) before anything can spawn
+  // a child with process.env. Nothing uses the connection yet.
+  takeRustRpcEnv();
   let args: CliArgs;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -342,7 +346,9 @@ async function main(): Promise<void> {
       });
       // A newly opened folder's scheduler starts on its own file; give it the inherited values.
       projects.refreshSettings().catch((error: unknown) => {
-        console.warn(`[Pixel Agents] Project settings refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(
+          `[Pixel Agents] Project settings refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
       });
     },
   });
@@ -501,7 +507,11 @@ async function main(): Promise<void> {
       isCompanyExecutionAllowed: () => acceptingCompany,
       workspaces: company,
       ledger,
-      projects: { store: projects.store, services: projects.services, boardSessionFor: (id) => projects.boardSessionFor(id) },
+      projects: {
+        store: projects.store,
+        services: projects.services,
+        boardSessionFor: (id) => projects.boardSessionFor(id),
+      },
       herdr,
       browserReaper,
       usage,
@@ -514,7 +524,9 @@ async function main(): Promise<void> {
     browserReaper.start();
     // Background: the first board open then finds the git scans cached instead of waiting on them.
     projects.warm().catch((error: unknown) => {
-      console.warn(`[Pixel Agents] Project tree warm-up failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(
+        `[Pixel Agents] Project tree warm-up failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
     if (args.rotateToken) {
       console.log(

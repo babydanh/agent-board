@@ -20,6 +20,7 @@ import { parseRustServices, takeRustRpcEnv } from '../src/rust/services.js';
 import { createRustStub, stubReady, type StubSpec } from '../src/rust/stub.js';
 
 const RUST_DIR = fileURLToPath(new URL('../../rust', import.meta.url));
+const CLI_JS = fileURLToPath(new URL('../../dist/cli.js', import.meta.url));
 const BUILD_TIMEOUT_MS = 600_000;
 const READY_TIMEOUT_MS = 15_000;
 const hasEcho =
@@ -545,6 +546,28 @@ describe('Rust RPC env', () => {
     expect(taken).toMatchObject({ endpoint: 'endpoint', secret: 'secret' });
     expect(child.stdout).toBe('');
   });
+
+  it.skipIf(!fs.existsSync(CLI_JS))(
+    'TC-STUB-06: the CLI removes PIXEL_AGENTS_RPC* before anything else runs',
+    () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-cli-env-'));
+      const report = path.join(dir, 'report.cjs');
+      // Runs at exit, after main() started; --help exits right after argument parsing.
+      fs.writeFileSync(
+        report,
+        "process.on('exit', () => process.stdout.write('\\nRPC_ENV=' + Object.keys(process.env).filter((k) => k.startsWith('PIXEL_AGENTS_RPC')).join(',')));",
+      );
+      try {
+        const child = spawnSync(process.execPath, ['-r', report, CLI_JS, '--help'], {
+          env: { ...process.env, PIXEL_AGENTS_RPC: 'endpoint', PIXEL_AGENTS_RPC_SECRET: 'secret' },
+          encoding: 'utf-8',
+        });
+        expect(child.stdout).toMatch(/\nRPC_ENV=$/);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('takeRustRpcEnv returns null without an endpoint and secret', () => {
     expect(takeRustRpcEnv({})).toBeNull();
