@@ -30,6 +30,7 @@ describe('resolveNativeLaunch', () => {
     vi.stubEnv('APPDATA', root);
     vi.stubEnv('OMP_CLI_ENTRY', '');
     vi.stubEnv('BUN', '');
+    vi.stubEnv('PIXEL_AGENTS_PTY_HOST', '');
   });
 
   afterEach(() => {
@@ -58,5 +59,40 @@ describe('resolveNativeLaunch', () => {
     installOmp({ other: 'dist/cli.js' });
 
     expect(resolve).toThrowError(expect.objectContaining({ code: 'omp_executable_unavailable' }));
+  });
+
+  describe('PTY helper', () => {
+    const runnerCommand = { file: process.execPath, args: [] };
+
+    function resolveHelper(helperPath?: string): string {
+      return resolveNativeLaunch({
+        distDir: root,
+        extensionPath: __filename,
+        runnerCommand,
+        helperPath,
+      }).helperPath;
+    }
+
+    it('uses the PTY host named by PIXEL_AGENTS_PTY_HOST', () => {
+      const host = path.join(root, 'company-pty-host.exe');
+      fs.writeFileSync(host, '');
+      vi.stubEnv('PIXEL_AGENTS_PTY_HOST', host);
+
+      expect(resolveHelper()).toBe(host);
+    });
+
+    it('refuses a PIXEL_AGENTS_PTY_HOST that is not a readable file', () => {
+      vi.stubEnv('PIXEL_AGENTS_PTY_HOST', path.join(root, 'missing.exe'));
+
+      expect(() => resolveHelper()).toThrowError(
+        expect.objectContaining({ code: 'pty_helper_missing' }),
+      );
+    });
+
+    it('keeps an explicit helper path ahead of the environment', () => {
+      vi.stubEnv('PIXEL_AGENTS_PTY_HOST', path.join(root, 'missing.exe'));
+
+      expect(resolveHelper(__filename)).toBe(__filename);
+    });
   });
 });

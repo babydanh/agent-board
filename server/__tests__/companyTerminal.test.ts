@@ -37,8 +37,52 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => voi
  */
 const TEST_TIMEOUT_MS = 20_000;
 
-let bundleDir: string;
-let bundlePath: string;
+let bundleDir: string | undefined;
+
+/**
+ * The Rust helper (task 2.2) runs the same cases when PIXEL_AGENTS_PTY_HOST
+ * names its executable; without it only the Node helper is exercised.
+ */
+const RUST_PTY_HOST = process.env.PIXEL_AGENTS_PTY_HOST ?? '';
+
+const HELPERS = [
+  { name: 'node', enabled: true, start: startNodeHelper },
+  {
+    name: 'rust',
+    enabled: RUST_PTY_HOST !== '',
+    start: () => PtyClient.start({ helperScript: RUST_PTY_HOST }),
+  },
+];
+
+/** A helper whose executable is not configured is left out. */
+const ENABLED_HELPERS = HELPERS.filter((helper) => helper.enabled);
+
+/**
+ * Bundle the helper exactly as esbuild.js does, then run it under a real Node:
+ * the same boundary the shipped build uses, native addon included.
+ */
+async function startNodeHelper(): Promise<PtyClient> {
+  const esbuild = await import('esbuild');
+  // Inside the repo, not os.tmpdir(): the bundle keeps `node-pty` external,
+  // and Node resolves that from the bundle's own directory upwards.
+  bundleDir = await fs.promises.mkdtemp(path.join(REPO_ROOT, '.tmp-pty-'));
+  const bundlePath = path.join(bundleDir, 'company-pty-host.js');
+  await esbuild.build({
+    entryPoints: [PTY_HOST_SOURCE],
+    outfile: bundlePath,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+    external: ['node-pty', '@xterm/headless', '@xterm/addon-serialize'],
+    logLevel: 'silent',
+  });
+  return PtyClient.start({ nodeExecutable: process.execPath, helperScript: bundlePath });
+}
+
+afterAll(async () => {
+  if (bundleDir) await fs.promises.rm(bundleDir, { recursive: true, force: true });
+});
 
 /** Decode a terminal frame the way TerminalConsole does before writing it. */
 function decodeFrame(base64: string): string {
@@ -57,29 +101,12 @@ function spec(): PtySpawnSpec {
   };
 }
 
-describe('native PTY terminal', () => {
+describe.each(ENABLED_HELPERS)('native PTY terminal ($name helper)', ({ start }) => {
   let client: PtyClient;
   let onData: (sessionId: string, data: string) => void = () => undefined;
 
   beforeAll(async () => {
-    // Bundle the helper exactly as esbuild.js does, then run it under a real
-    // Node: the same boundary the shipped build uses, native addon included.
-    const esbuild = await import('esbuild');
-    // Inside the repo, not os.tmpdir(): the bundle keeps `node-pty` external,
-    // and Node resolves that from the bundle's own directory upwards.
-    bundleDir = await fs.promises.mkdtemp(path.join(REPO_ROOT, '.tmp-pty-'));
-    bundlePath = path.join(bundleDir, 'company-pty-host.js');
-    await esbuild.build({
-      entryPoints: [PTY_HOST_SOURCE],
-      outfile: bundlePath,
-      bundle: true,
-      platform: 'node',
-      format: 'cjs',
-      target: 'node20',
-      external: ['node-pty', '@xterm/headless', '@xterm/addon-serialize'],
-      logLevel: 'silent',
-    });
-    client = await PtyClient.start({ nodeExecutable: process.execPath, helperScript: bundlePath });
+    client = await start();
     client.onEvent((event) => {
       if (event.type === 'data') onData(event.sessionId, event.data);
     });
@@ -87,7 +114,6 @@ describe('native PTY terminal', () => {
 
   afterAll(async () => {
     await client?.dispose();
-    if (bundleDir) await fs.promises.rm(bundleDir, { recursive: true, force: true });
   });
 
   it(
