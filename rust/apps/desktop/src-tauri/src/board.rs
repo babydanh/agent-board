@@ -3,7 +3,7 @@
 //! app) is offered for attach or stop instead of starting a second server.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,15 @@ pub struct Board {
     host: Mutex<Option<JoinHandle<()>>>,
     /// The start/restart in flight, so a double click does nothing.
     tasks: Exclusive,
+    /// The port of the board the window was pointed at (0 before any): the
+    /// only `http://127.0.0.1` origin the window may navigate to.
+    shown_port: AtomicU16,
+}
+
+/// The board port the navigation guard allows (0 before any board).
+pub fn shown_port(app: &AppHandle) -> u16 {
+    app.try_state::<Board>()
+        .map_or(0, |board| board.shown_port.load(Ordering::Acquire))
 }
 
 /// At most one start/restart in flight; quit closes it for good and aborts
@@ -318,6 +327,9 @@ fn navigate(app: &AppHandle, board: &RunningBoard) -> Result<(), String> {
     let window = app
         .get_webview_window(MAIN_WINDOW)
         .ok_or_else(|| "Không thấy cửa sổ chính.".to_owned())?;
+    app.state::<Board>()
+        .shown_port
+        .store(board.port, Ordering::Release);
     window.navigate(url).map_err(|error| error.to_string())?;
     show_window(app);
     Ok(())

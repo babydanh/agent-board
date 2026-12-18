@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board;
+mod navigation;
 mod owner;
 mod probe;
 mod resources;
@@ -25,6 +26,14 @@ fn main() {
             show_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        // The window may show only the local wait page and the board it opened.
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("navigation-guard")
+                .on_navigation(|webview, url| {
+                    navigation::allowed(url, board::shown_port(webview.app_handle()))
+                })
+                .build(),
+        )
         .manage(board::Board::default())
         .setup(|app| {
             tray(app.handle())?;
