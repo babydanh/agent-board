@@ -9,7 +9,7 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use pa_rpc::{BoxFuture, Endpoint, Hub, Registry, RpcError, RpcServer, Secret, Service};
+use pa_rpc::{BoxFuture, Endpoint, Hub, Registry, Replica, RpcError, RpcServer, Secret, Service};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -48,21 +48,16 @@ impl Service for Echo {
 /// A replica service: `roster.$replica` snapshot, `roster.startAgent`, `roster.changed` event.
 struct Roster {
     hub: Hub,
+    replica: Replica,
     panes: Mutex<Vec<String>>,
 }
 
 impl Roster {
-    fn snapshot(&self) -> Value {
-        json!({ "snapshot": *self.panes.lock().unwrap_or_else(PoisonError::into_inner) })
-    }
-
     fn start_agent(&self, pane: &str) -> Value {
-        self.panes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(pane.to_owned());
+        let mut panes = self.panes.lock().unwrap_or_else(PoisonError::into_inner);
+        panes.push(pane.to_owned());
         // Replica first, then the event, then (by returning) the reply: one ordered stream.
-        self.hub.notify("roster.$replica", &self.snapshot());
+        self.replica.publish(json!({ "snapshot": *panes }));
         self.hub.notify("roster.changed", &json!({ "pane": pane }));
         json!({ "pane": pane })
     }
@@ -71,7 +66,7 @@ impl Roster {
 impl Service for Roster {
     fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
         let result = match method {
-            "$replica" => Ok(self.snapshot()),
+            "$replica" => Ok(self.replica.snapshot()),
             "startAgent" => match params[0].as_str() {
                 Some(pane) => Ok(self.start_agent(pane)),
                 None => Err(RpcError::InvalidParams(
@@ -95,7 +90,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(unix)]
     let _ = std::fs::remove_file(endpoint.as_str());
 
-    let panes = std::env::var("ECHO_ROSTER")
+    let panes: Vec<String> = std::env::var("ECHO_ROSTER")
         .unwrap_or_default()
         .split(',')
         .filter(|pane| !pane.is_empty())
@@ -108,6 +103,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .with(
             "roster",
             Arc::new(Roster {
+                replica: Replica::new(&hub, "roster", json!({ "snapshot": panes })),
                 hub,
                 panes: Mutex::new(panes),
             }),

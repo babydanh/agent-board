@@ -30,21 +30,37 @@ const MAX_FAILED_STARTS: u32 = 5;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// Output a pump may still flush after the child exited.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
+/// `board.log` permissions on unix: owner read/write only.
+#[cfg(unix)]
+const LOG_MODE: u32 = 0o600;
 /// RPC variables the host owns; inherited copies are never passed on.
 const RPC_ENV: [&str; 2] = ["PIXEL_AGENTS_RPC", "PIXEL_AGENTS_RPC_SECRET"];
 
-/// What to run and how.
-#[derive(Debug)]
+/// What to run and how. `Debug` shows the RPC variable names, never their values.
 pub struct Config {
     /// Node executable.
     pub node: OsString,
     /// `dist/cli.js`.
     pub script: PathBuf,
     pub args: HostArgs,
-    /// `PIXEL_AGENTS_RPC*` for the child; `None` while no service runs in Rust.
-    pub rpc_env: Option<Vec<(&'static str, String)>>,
+    /// `PIXEL_AGENTS_RPC*` for the child (endpoint and secret); `cli.ts` deletes
+    /// them from its env at startup so agent children never inherit them.
+    pub rpc_env: Vec<(&'static str, String)>,
     /// `board.log`; `None` disables the copy.
     pub log: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let rpc_env: Vec<_> = self.rpc_env.iter().map(|(key, _)| *key).collect();
+        f.debug_struct("Config")
+            .field("node", &self.node)
+            .field("script", &self.script)
+            .field("args", &self.args)
+            .field("rpc_env", &rpc_env)
+            .field("log", &self.log)
+            .finish()
+    }
 }
 
 /// Runs the board until it exits for good; returns the exit code for the host.
@@ -64,11 +80,10 @@ pub async fn supervise(config: Config) -> io::Result<i32> {
         };
         let mut child = spawn(&config, &argv)?;
         #[cfg(windows)]
-        if let Some(Err(error)) = child.id().map(|pid| job.assign_pid(pid)) {
-            note(
-                log.as_ref(),
-                &format!("could not put the board in a job object: {error}"),
-            );
+        if let Some(pid) = child.id() {
+            contain(&mut child, job.assign_pid(pid))
+                .await
+                .inspect_err(|error| note(log.as_ref(), &error.to_string()))?;
         }
         let ready = Arc::new(AtomicBool::new(false));
         let pumps = start_pumps(&mut child, &ready, log.as_ref());
@@ -119,10 +134,25 @@ fn spawn(config: &Config, argv: &[OsString]) -> io::Result<Child> {
     for key in RPC_ENV {
         command.env_remove(key);
     }
-    for (key, value) in config.rpc_env.iter().flatten() {
+    for (key, value) in &config.rpc_env {
         command.env(key, value);
     }
     command.spawn()
+}
+
+/// A board outside the Job Object would outlive a killed host and leak its
+/// agents: kill it and fail instead of running it uncontained.
+#[cfg(any(windows, test))]
+async fn contain(child: &mut Child, assigned: io::Result<()>) -> io::Result<()> {
+    let Err(error) = assigned else {
+        return Ok(());
+    };
+    // The child may already be gone; the error below is what matters.
+    let _ = child.kill().await;
+    Err(io::Error::new(
+        error.kind(),
+        format!("could not put the board in a job object: {error}"),
+    ))
 }
 
 /// Which signal ended the host.
@@ -171,15 +201,15 @@ async fn stop(mut child: Child, signal: Signal) -> io::Result<i32> {
 /// Windows: Node shares the console and already received the same Ctrl+C.
 fn forward(child: &Child, signal: Signal) {
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
-        let name = match signal {
-            Signal::Interrupt => "-INT",
-            Signal::Terminate => "-TERM",
+    if let Some(pid) = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok()) {
+        let signal = match signal {
+            Signal::Interrupt => libc::SIGINT,
+            Signal::Terminate => libc::SIGTERM,
         };
-        // argv only, no shell; a failure leaves the grace timeout to kill it.
-        let _ = std::process::Command::new("kill")
-            .args([name, &pid.to_string()])
-            .status();
+        // A failure (already gone) leaves the grace timeout to kill it.
+        #[expect(unsafe_code, reason = "kill(2) on our own child's pid")]
+        // SAFETY: kill only sends a signal; pid is our live child, never 0 or -1.
+        let _ = unsafe { libc::kill(pid, signal) };
     }
     #[cfg(not(unix))]
     let _ = (child, signal);
@@ -277,7 +307,12 @@ impl BoardLog {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        match OpenOptions::new().create(true).append(true).open(path) {
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        // Output lines may carry paths and names; only the user may read them.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, LOG_MODE);
+        match options.open(path) {
             Ok(file) => Some(Self(Arc::new(Mutex::new(file)))),
             Err(error) => {
                 eprintln!(
@@ -306,7 +341,51 @@ fn note(log: Option<&BoardLog>, message: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_token;
+    use std::path::PathBuf;
+
+    use tokio::process::Command;
+
+    use super::{Config, contain, redact_token};
+    use crate::args::HostArgs;
+
+    #[test]
+    fn config_debug_never_shows_the_rpc_secret() {
+        let config = Config {
+            node: "node".into(),
+            script: PathBuf::from("cli.js"),
+            args: HostArgs::parse(Vec::new()),
+            rpc_env: vec![("PIXEL_AGENTS_RPC_SECRET", "topsecret-value".to_owned())],
+            log: None,
+        };
+        assert!(!format!("{config:?}").contains("topsecret-value"));
+    }
+
+    #[tokio::test]
+    async fn a_board_the_job_object_refused_is_killed_and_reported() {
+        let mut child = Command::new("node")
+            .args(["-e", "setInterval(() => {}, 1000)"])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let result = contain(&mut child, Err(std::io::Error::other("access denied"))).await;
+        assert_eq!(
+            (result.is_err(), child.try_wait().unwrap().is_some()),
+            (true, true)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn board_log_is_created_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pa-board-log-{}", std::process::id()));
+        let path = dir.join("board.log");
+        let log = super::BoardLog::open(&path);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        drop(log);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(mode, 0o600);
+    }
 
     #[test]
     fn redacts_the_token_in_a_start_url() {

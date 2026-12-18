@@ -2,12 +2,14 @@
 //!
 //! One connection carries both directions. Every frame a side sends goes
 //! through one FIFO, so a reply never overtakes a notification sent before it.
-//! The first frame must be `rpc.hello` with the per-launch secret.
+//! The first frame must be `rpc.hello` with the per-launch secret; the server
+//! proves it knows the secret too, and serves one authenticated peer at a time.
 
 mod codec;
 mod error;
 mod handshake;
 mod peer;
+mod replica;
 mod transport;
 
 use std::collections::HashMap;
@@ -18,15 +20,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::BufReader;
+use tokio::io::{BufReader, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 pub use error::{RpcError, UNAUTHORIZED};
 pub use handshake::{HELLO, PROTOCOL_VERSION, Secret};
 pub use peer::RESYNC;
+pub use replica::{REPLICA_METHOD, Replica};
 pub use transport::{AsyncStream, Endpoint, RpcStream};
 
+use handshake::Hello;
 use peer::{Inbound, Limits, Peer, lock};
 use transport::Listener;
 
@@ -87,26 +91,23 @@ impl Registry {
     }
 }
 
-/// Reaches every connected peer: notifications go to all, reverse calls to
-/// the newest live one.
+/// Reaches the one authenticated peer. A second client is refused while the
+/// first is alive, so notifications and reverse calls never reach anyone else.
 #[derive(Clone, Default)]
 pub struct Hub {
-    peers: Arc<Mutex<Vec<Arc<Peer>>>>,
+    peer: Arc<Mutex<Option<Arc<Peer>>>>,
 }
 
 impl Hub {
-    /// Queues a notification on every connection; it is written after anything
-    /// queued before it and before any reply queued after it.
+    /// Queues a notification on the peer's connection; it is written after
+    /// anything queued before it and before any reply queued after it.
     pub fn notify(&self, method: &str, params: &Value) {
-        let frame = codec::notification(method, params);
-        let mut peers = lock(&self.peers);
-        peers.retain(|peer| !peer.is_closed());
-        for peer in peers.iter() {
-            peer.push_notification(&frame);
+        if let Some(peer) = self.live() {
+            peer.push_notification(&codec::notification(method, params));
         }
     }
 
-    /// Reverse call into the newest connected peer.
+    /// Reverse call into the connected peer.
     ///
     /// # Errors
     /// `NotConnected` without a peer, `Timeout` past `timeout`, `Disconnected`
@@ -117,22 +118,43 @@ impl Hub {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, RpcError> {
-        let peer = lock(&self.peers)
-            .iter()
-            .rev()
-            .find(|peer| !peer.is_closed())
-            .cloned();
-        peer.ok_or(RpcError::NotConnected)?
-            .call(method, &params, timeout)
-            .await
+        let peer = self.live().ok_or(RpcError::NotConnected)?;
+        peer.call(method, &params, timeout).await
     }
 
-    fn attach(&self, peer: Arc<Peer>) {
-        lock(&self.peers).push(peer);
+    fn live(&self) -> Option<Arc<Peer>> {
+        lock(&self.peer)
+            .as_ref()
+            .filter(|peer| !peer.is_closed())
+            .cloned()
+    }
+
+    /// Starts the connection as the peer, `hello_reply` first, unless a live
+    /// peer exists; then the writer comes back for the refusal.
+    fn attach(
+        &self,
+        reader: BufReader<ReadHalf<RpcStream>>,
+        writer: WriteHalf<RpcStream>,
+        inbound: Inbound,
+        limits: &Limits,
+        hello_reply: String,
+    ) -> Option<WriteHalf<RpcStream>> {
+        let mut slot = lock(&self.peer);
+        if slot.as_ref().is_some_and(|peer| !peer.is_closed()) {
+            return Some(writer);
+        }
+        *slot = Some(Peer::start(
+            reader,
+            writer,
+            inbound,
+            limits,
+            Some(hello_reply),
+        ));
+        None
     }
 
     fn close_all(&self) {
-        for peer in lock(&self.peers).drain(..) {
+        if let Some(peer) = lock(&self.peer).take() {
             peer.close();
         }
     }
@@ -252,24 +274,32 @@ async fn accept_loop(
     }
 }
 
-/// Runs the handshake; only an authenticated connection becomes a peer.
+/// Runs the handshake; only an authenticated connection, while no other peer
+/// is alive, becomes the peer. Refusals are answered, then the stream closes.
 async fn admit(stream: RpcStream, secret: Secret, registry: Registry, options: ServeOptions) {
     let (read, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
-    let verdict = tokio::time::timeout(
+    let hello = tokio::time::timeout(
         options.handshake_timeout,
-        handshake::accept(&mut reader, &mut writer, &secret),
+        handshake::read_hello(&mut reader, &secret),
     )
     .await;
-    if !matches!(verdict, Ok(Ok(()))) {
-        return;
-    }
+    let (id, reply) = match hello {
+        Ok(Some(Hello::Accepted { id, reply })) => (id, reply),
+        Ok(Some(Hello::Refused { id })) => {
+            return handshake::refuse(&mut writer, &id, RpcError::Unauthorized).await;
+        }
+        Ok(None) | Err(_) => return,
+    };
     let hub = registry.hub();
     let inbound = Inbound {
         registry,
         notifications: None,
     };
-    Peer::start(reader, writer, inbound, &options.limits(), Some(&hub));
+    let hello_reply = codec::response(&id, &Ok(reply));
+    if let Some(mut writer) = hub.attach(reader, writer, inbound, &options.limits(), hello_reply) {
+        handshake::refuse(&mut writer, &id, RpcError::Busy).await;
+    }
 }
 
 /// The connecting end (Node in production; Rust in tests and tools).
@@ -282,10 +312,12 @@ pub struct RpcClient {
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl RpcClient {
-    /// Connects and authenticates; `handlers` serve reverse calls.
+    /// Connects and authenticates both ways; `handlers` serve reverse calls.
     ///
     /// # Errors
-    /// `NotConnected` when nothing listens, `Unauthorized` on a wrong secret.
+    /// `NotConnected` when nothing listens, `Unauthorized` on a wrong secret
+    /// or when the server cannot prove it knows the secret, `Busy` while the
+    /// server already serves another peer.
     pub async fn connect(
         endpoint: &Endpoint,
         secret: Secret,

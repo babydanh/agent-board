@@ -1,5 +1,6 @@
 //! Local endpoints: a named pipe on Windows (first instance, owner-only DACL,
-//! remote clients rejected), a 0600 unix socket in a 0700 directory elsewhere.
+//! remote clients rejected), a 0600 unix socket in a 0700 directory elsewhere
+//! (`$XDG_RUNTIME_DIR/pixel-agents` or `/tmp/pa-<uid>`, short enough for `sun_path`).
 
 use std::io;
 
@@ -38,10 +39,10 @@ impl Endpoint {
     /// A new random endpoint for this launch.
     ///
     /// # Errors
-    /// When the OS random source fails, or (unix) the home directory is unknown.
+    /// When the OS random source fails.
     pub fn fresh() -> io::Result<Self> {
         let name = format!("{}-{}", std::process::id(), random_hex(NAME_RANDOM_BYTES)?);
-        platform::fresh(&name).map(Self)
+        Ok(Self(platform::fresh(&name)))
     }
 
     /// Opens a client connection.
@@ -54,6 +55,24 @@ impl Endpoint {
 }
 
 pub(crate) use platform::Listener;
+
+/// Unix socket placement, kept platform-free so its bounds are tested everywhere.
+#[cfg(any(unix, test))]
+mod socket_path {
+    /// Longest socket path every unix accepts: `sun_path` is 104 bytes on
+    /// macOS (108 on Linux), NUL included.
+    pub(crate) const MAX_SOCKET_PATH: usize = 103;
+
+    /// `$XDG_RUNTIME_DIR/pixel-agents/<name>.sock`, or `/tmp/pa-<uid>/<name>.sock`
+    /// when the runtime dir is unset or would make the path too long.
+    pub(crate) fn socket_path(runtime_dir: Option<&str>, uid: u32, name: &str) -> String {
+        runtime_dir
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| format!("{}/pixel-agents/{name}.sock", dir.trim_end_matches('/')))
+            .filter(|path| path.len() <= MAX_SOCKET_PATH)
+            .unwrap_or_else(|| format!("/tmp/pa-{uid}/{name}.sock"))
+    }
+}
 
 #[cfg(windows)]
 mod platform {
@@ -69,12 +88,8 @@ mod platform {
     const BUSY_RETRIES: u32 = 100;
     const BUSY_RETRY_DELAY: Duration = Duration::from_millis(20);
 
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "same signature as the unix version, which can fail"
-    )]
-    pub(super) fn fresh(name: &str) -> io::Result<String> {
-        Ok(format!(r"\\.\pipe\pixel-agents-rpc-{name}"))
+    pub(super) fn fresh(name: &str) -> String {
+        format!(r"\\.\pipe\pixel-agents-rpc-{name}")
     }
 
     pub(super) async fn connect(name: &str) -> io::Result<RpcStream> {
@@ -96,21 +111,33 @@ mod platform {
     /// Accepts connections on a pipe this process created first.
     pub(crate) struct Listener {
         name: String,
-        next: NamedPipeServer,
+        /// The instance the next client connects to; `None` only after creating
+        /// one failed (the next accept retries).
+        next: Option<NamedPipeServer>,
     }
 
     impl Listener {
         pub(crate) fn bind(endpoint: &super::Endpoint) -> io::Result<Self> {
             let name = endpoint.as_str().to_owned();
-            let next = security::create_instance(&name, true)?;
+            let next = Some(security::create_instance(&name, true)?);
             Ok(Self { name, next })
         }
 
+        /// Every new instance is created before the old one is dropped or handed
+        /// over, so the name is never free for another process to take.
         pub(crate) async fn accept(&mut self) -> io::Result<RpcStream> {
-            self.next.connect().await?;
-            let fresh = security::create_instance(&self.name, false)?;
-            let connected = std::mem::replace(&mut self.next, fresh);
-            Ok(Box::new(connected))
+            let pipe = match self.next.take() {
+                Some(pipe) => pipe,
+                None => security::create_instance(&self.name, false)?,
+            };
+            if let Err(error) = pipe.connect().await {
+                // E.g. ERROR_NO_DATA: a client came and went, and this instance
+                // stays unusable. Replace it; keep it only if no new one can be made.
+                self.next = Some(security::create_instance(&self.name, false).unwrap_or(pipe));
+                return Err(error);
+            }
+            self.next = security::create_instance(&self.name, false).ok();
+            Ok(Box::new(pipe))
         }
     }
 
@@ -260,7 +287,7 @@ mod platform {
 mod platform {
     use std::fs::{self, DirBuilder, Permissions};
     use std::io;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
 
     use tokio::net::{UnixListener, UnixStream};
@@ -270,15 +297,36 @@ mod platform {
     const DIR_MODE: u32 = 0o700;
     const SOCKET_MODE: u32 = 0o600;
 
-    pub(super) fn fresh(name: &str) -> io::Result<String> {
-        let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is not set"))?;
-        let path = Path::new(&home)
-            .join(".pixel-agents")
-            .join("rpc")
-            .join(format!("{name}.sock"));
-        path.into_os_string()
-            .into_string()
-            .map_err(|_| io::Error::other("socket path is not UTF-8"))
+    pub(super) fn fresh(name: &str) -> String {
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
+        super::socket_path::socket_path(runtime_dir.as_deref(), current_uid(), name)
+    }
+
+    fn current_uid() -> u32 {
+        #[expect(unsafe_code, reason = "getuid has no preconditions")]
+        // SAFETY: getuid only reads the calling process's real user id.
+        unsafe {
+            libc::getuid()
+        }
+    }
+
+    /// Creates `dir` 0700, refusing one that is a symlink or belongs to someone
+    /// else (`/tmp/pa-<uid>` could be planted by another user).
+    fn private_dir(dir: &Path) -> io::Result<()> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(DIR_MODE)
+            .create(dir)?;
+        let meta = fs::symlink_metadata(dir)?;
+        if !meta.is_dir() || meta.uid() != current_uid() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not a directory of the current user", dir.display()),
+            ));
+        }
+        // An older directory may have looser bits; the 0700 directory is
+        // what closes the window between bind and chmod below.
+        fs::set_permissions(dir, Permissions::from_mode(DIR_MODE))
     }
 
     pub(super) async fn connect(path: &str) -> io::Result<RpcStream> {
@@ -296,13 +344,7 @@ mod platform {
         pub(crate) fn bind(endpoint: &super::Endpoint) -> io::Result<Self> {
             let path = PathBuf::from(endpoint.as_str());
             if let Some(dir) = path.parent() {
-                DirBuilder::new()
-                    .recursive(true)
-                    .mode(DIR_MODE)
-                    .create(dir)?;
-                // An older directory may have looser bits; the 0700 directory is
-                // what closes the window between bind and chmod below.
-                fs::set_permissions(dir, Permissions::from_mode(DIR_MODE))?;
+                private_dir(dir)?;
             }
             let inner = UnixListener::bind(&path)?;
             fs::set_permissions(&path, Permissions::from_mode(SOCKET_MODE))?;
@@ -320,5 +362,39 @@ mod platform {
             // Best effort: a stale socket file only blocks reuse of this random name.
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::socket_path::{MAX_SOCKET_PATH, socket_path};
+
+    #[test]
+    fn socket_goes_under_the_runtime_dir() {
+        assert_eq!(
+            socket_path(Some("/run/user/1000"), 1000, "42-ab"),
+            "/run/user/1000/pixel-agents/42-ab.sock"
+        );
+    }
+
+    #[test]
+    fn socket_falls_back_to_a_per_user_tmp_dir() {
+        assert_eq!(socket_path(None, 501, "42-ab"), "/tmp/pa-501/42-ab.sock");
+    }
+
+    #[test]
+    fn a_runtime_dir_too_long_for_sun_path_falls_back_to_tmp() {
+        let long = format!("/{}", "d".repeat(120));
+        assert_eq!(
+            socket_path(Some(&long), 501, "42-ab"),
+            "/tmp/pa-501/42-ab.sock"
+        );
+    }
+
+    #[test]
+    fn the_longest_fresh_name_fits_sun_path() {
+        // `Endpoint::fresh` names are `<pid>-<16 hex>`; pid and uid at their widest.
+        let name = format!("{}-{}", u32::MAX, "f".repeat(16));
+        assert!(socket_path(None, u32::MAX, &name).len() <= MAX_SOCKET_PATH);
     }
 }

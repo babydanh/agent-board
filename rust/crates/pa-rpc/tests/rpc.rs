@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pa_rpc::{
-    BoxFuture, Endpoint, Hub, Registry, RpcClient, RpcError, RpcServer, Secret, ServeOptions,
-    Service,
+    BoxFuture, Endpoint, Hub, Registry, Replica, RpcClient, RpcError, RpcServer, Secret,
+    ServeOptions, Service,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -225,6 +225,134 @@ async fn reverse_call_reaches_the_client_handler() {
     assert_eq!(reply, json!({ "folder": "C:/w" }));
 }
 
+/// Node-side callbacks that misbehave: one never answers, one throws.
+struct Unreliable;
+
+impl Service for Unreliable {
+    fn call(&self, method: &str, _params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let method = method.to_owned();
+        Box::pin(async move {
+            match method.as_str() {
+                "hang" => std::future::pending().await,
+                "throw" => Err(RpcError::service(
+                    "CompanyError",
+                    Some("usage_unavailable"),
+                    "usage is not available",
+                )),
+                other => Err(RpcError::MethodNotFound(other.to_owned())),
+            }
+        })
+    }
+}
+
+/// A server with no services and a client serving `node.*` with [`Unreliable`].
+async fn reverse_pair() -> (RpcServer, RpcClient, Hub) {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let hub = registry.hub();
+    let server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let client = RpcClient::connect(
+        &endpoint,
+        secret,
+        Registry::new().with("node", Arc::new(Unreliable)),
+    )
+    .await
+    .unwrap();
+    (server, client, hub)
+}
+
+#[tokio::test]
+async fn tc_rpc_08_reverse_call_past_its_deadline_is_a_typed_timeout() {
+    let (_server, _client, hub) = reverse_pair().await;
+    let started = Instant::now();
+    let error = hub
+        .call("node.hang", Value::Null, Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error, started.elapsed() < Duration::from_secs(2)),
+        (RpcError::Timeout(Duration::from_millis(100)), true)
+    );
+}
+
+#[tokio::test]
+async fn tc_rpc_08_throwing_reverse_handler_gives_a_typed_error() {
+    let (_server, _client, hub) = reverse_pair().await;
+    let error = hub
+        .call("node.throw", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        RpcError::service(
+            "CompanyError",
+            Some("usage_unavailable"),
+            "usage is not available"
+        )
+    );
+}
+
+/// A replica service: `roster.$replica` and `roster.add` (publishes the new state).
+struct Roster {
+    replica: Replica,
+    panes: std::sync::Mutex<Vec<Value>>,
+}
+
+impl Service for Roster {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let result = match method {
+            "$replica" => Ok(self.replica.snapshot()),
+            "add" => {
+                let mut panes = self.panes.lock().unwrap();
+                panes.push(params);
+                self.replica.publish(json!({ "snapshot": *panes }));
+                Ok(Value::Null)
+            }
+            other => Err(RpcError::MethodNotFound(other.to_owned())),
+        };
+        Box::pin(async move { result })
+    }
+}
+
+#[tokio::test]
+async fn replica_versions_increase_and_the_snapshot_carries_the_latest() {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let replica = Replica::new(&registry.hub(), "roster", json!({ "snapshot": [] }));
+    let roster = Roster {
+        replica,
+        panes: std::sync::Mutex::default(),
+    };
+    let registry = registry.with("roster", Arc::new(roster));
+    let _server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let mut client = connect(&endpoint, &secret).await;
+
+    let before = client
+        .call("roster.$replica", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap();
+    client
+        .call("roster.add", json!("p1"), CALL_TIMEOUT)
+        .await
+        .unwrap();
+    let note = client.next_notification().await.unwrap();
+    let after = client
+        .call("roster.$replica", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(
+        (before, note.method.as_str(), note.params, after),
+        (
+            json!({ "version": 0, "state": { "snapshot": [] } }),
+            "roster.$replica",
+            json!({ "version": 1, "state": { "snapshot": ["p1"] } }),
+            json!({ "version": 1, "state": { "snapshot": ["p1"] } }),
+        )
+    );
+}
+
 #[tokio::test]
 async fn tc_rpc_05_reply_never_overtakes_an_earlier_notification() {
     let (_server, endpoint, secret) = start(ServeOptions::default());
@@ -280,7 +408,7 @@ async fn tc_rpc_06_queue_overflow_sends_resync_then_flows_again() {
         ..ServeOptions::default()
     });
     let mut raw = Raw::open(&endpoint).await;
-    raw.send(&json!({ "jsonrpc": "2.0", "id": 0, "method": "rpc.hello", "params": { "secret": secret.expose() } })).await;
+    raw.send(&json!({ "jsonrpc": "2.0", "id": 0, "method": "rpc.hello", "params": { "secret": secret.expose(), "nonce": "n" } })).await;
     assert!(raw.recv().await.unwrap().get("result").is_some());
     raw.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "probe.emit", "params": { "count": 50_000 } })).await;
 
@@ -346,6 +474,50 @@ async fn tc_rpc_07_socket_is_owner_only_and_cannot_be_rebound() {
         tokio::net::UnixListener::bind(path).is_err(),
         "a second listener bound the socket"
     );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_client_that_left_before_accept_does_not_wedge_the_pipe() {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    // The accept task has not run yet (current-thread runtime, no await so far),
+    // so its first connect() finds a client that already left (ERROR_NO_DATA).
+    drop(ClientOptions::new().open(endpoint.as_str()).unwrap());
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        drop(ClientOptions::new().open(endpoint.as_str()));
+    }
+    let client = RpcClient::connect(&endpoint, secret, Registry::new()).await;
+    let reply = client
+        .unwrap()
+        .call("probe.echo", json!(1), CALL_TIMEOUT)
+        .await;
+    assert_eq!(reply, Ok(json!(1)));
+}
+
+#[tokio::test]
+async fn a_second_client_is_refused_while_the_first_is_connected() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let _first = connect(&endpoint, &secret).await;
+    let second = RpcClient::connect(&endpoint, secret.clone(), Registry::new()).await;
+    assert_eq!(second.unwrap_err(), RpcError::Busy);
+}
+
+#[tokio::test]
+async fn a_new_client_is_admitted_once_the_first_left() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    drop(connect(&endpoint, &secret).await);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let client = loop {
+        match RpcClient::connect(&endpoint, secret.clone(), Registry::new()).await {
+            Ok(client) => break client,
+            Err(error) => assert!(Instant::now() < deadline, "still refused: {error:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let reply = client.call("probe.echo", json!(2), CALL_TIMEOUT).await;
+    assert_eq!(reply, Ok(json!(2)));
 }
 
 #[test]

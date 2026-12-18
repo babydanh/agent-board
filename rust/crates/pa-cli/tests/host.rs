@@ -18,7 +18,8 @@ const path = require('path');
 const dir = process.env.FAKE_DIR;
 const n = fs.readdirSync(dir).filter((f) => f.startsWith('start-')).length;
 const rpcEnv = Object.keys(process.env).filter((k) => k.startsWith('PIXEL_AGENTS_RPC')).sort();
-fs.writeFileSync(path.join(dir, 'start-' + n + '.json'), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), rpcEnv }));
+const inheritedSecret = process.env.PIXEL_AGENTS_RPC_SECRET === 'inherited';
+fs.writeFileSync(path.join(dir, 'start-' + n + '.json'), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), rpcEnv, inheritedSecret }));
 if (process.env.FAKE_EXIT) process.exit(Number(process.env.FAKE_EXIT));
 console.log('\n  Pixel Agents server running at http://127.0.0.1:1/?token=SECRET123\n');
 setInterval(() => {}, 1000);
@@ -74,12 +75,36 @@ impl Fixture {
     fn wait_exit(&mut self) -> ExitStatus {
         wait_until(|| self.host.try_wait().unwrap())
     }
+
+    /// Waits until board.log holds `count` ready lines: the host restarts a
+    /// child only after it got ready, so killing one earlier ends the host.
+    fn wait_ready(&self, count: usize) {
+        let log = self.dir.join("board.log");
+        wait_until(|| {
+            std::fs::read_to_string(&log)
+                .ok()
+                .filter(|text| text.matches("server running at").count() >= count)
+        });
+    }
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.host.kill();
         let _ = self.host.wait();
+        // Without a Job Object (unix) the fake boards outlive the killed host.
+        #[cfg(unix)]
+        for n in 0.. {
+            let Ok(text) = std::fs::read_to_string(self.dir.join(format!("start-{n}.json"))) else {
+                break;
+            };
+            if let Some(pid) = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|r| r["pid"].as_u64())
+            {
+                let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            }
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -131,6 +156,7 @@ fn alive(pid: u64) -> bool {
 fn tc_host_01_killed_child_is_restarted() {
     let fixture = Fixture::start(&[], &[]);
     let first = fixture.start_record(0);
+    fixture.wait_ready(1);
     kill_pid(pid_of(&first));
     let second = fixture.start_record(1);
     assert_ne!(pid_of(&first), pid_of(&second));
@@ -150,6 +176,7 @@ fn tc_host_02_killed_host_takes_the_child_with_it() {
 fn tc_host_03_rotate_token_reaches_the_first_spawn_only() {
     let fixture = Fixture::start(&["--port", "4321", "--rotate-token", "--hide-token"], &[]);
     let first = fixture.start_record(0);
+    fixture.wait_ready(1);
     kill_pid(pid_of(&first));
     let second = fixture.start_record(1);
     assert_eq!(
@@ -193,10 +220,16 @@ fn board_log_gets_child_output_with_the_token_redacted() {
 }
 
 #[test]
-fn rpc_env_is_withheld_while_no_service_runs_in_rust() {
+fn rpc_env_reaches_node_even_without_rust_services() {
     let fixture = Fixture::start(&[], &[("PIXEL_AGENTS_RPC_SECRET", "inherited")]);
     let first = fixture.start_record(0);
-    assert_eq!(first["rpcEnv"], serde_json::json!([]));
+    assert_eq!(
+        (first["rpcEnv"].clone(), first["inheritedSecret"].clone()),
+        (
+            serde_json::json!(["PIXEL_AGENTS_RPC", "PIXEL_AGENTS_RPC_SECRET"]),
+            serde_json::json!(false)
+        )
+    );
 }
 
 #[test]
