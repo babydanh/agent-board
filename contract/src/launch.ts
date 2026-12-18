@@ -11,6 +11,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { type Fakes, fakeEnv, installFakes } from './fakes.js';
+
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_BOARD_CMD = 'node dist/cli.js';
 const READY_LINE = /Pixel Agents server running at \S+\s/;
@@ -28,6 +30,8 @@ export interface Board {
   pid: number;
   home: string;
   workspace: string;
+  /** The fake programs on the board's PATH, when the launch asked for any. */
+  fakes?: Fakes;
   /** stdout + stderr so far, with the token replaced by <token>. */
   output(): string;
   stop(): Promise<void>;
@@ -36,6 +40,14 @@ export interface Board {
 export interface LaunchOptions {
   /** Extra board flags, after the harness's own. */
   args?: string[];
+  /** Fake programs (contract/fakes/bin/<name>.cjs) to put first on the board's PATH. */
+  fakes?: string[];
+  /** Extra environment for the board, applied last (undefined removes a variable). */
+  env?: Record<string, string | undefined>;
+  /** Keep the browser reaper on (the harness turns it off by default). */
+  browserReaper?: boolean;
+  /** Seeds files into the temp home and workspace before the board starts. */
+  setup?: (dirs: { home: string; workspace: string }) => void;
 }
 
 export interface RunResult {
@@ -49,8 +61,16 @@ export function boardCommand(): string {
   return process.env.PIXEL_AGENTS_BOARD_CMD?.trim() || DEFAULT_BOARD_CMD;
 }
 
+/** The default command runs the CLI bundle; without it every board test would fail obscurely. */
+export function assertBoardBuilt(command: string, root = REPO_ROOT): void {
+  if (command !== DEFAULT_BOARD_CMD) return;
+  const cli = path.join(root, 'dist', 'cli.js');
+  if (!fs.existsSync(cli)) throw new Error(`${cli} is missing: run node esbuild.js first`);
+}
+
 /** Splits a command line on spaces, honouring double quotes; repo-relative paths become absolute. */
 function resolveCommand(command: string): { file: string; args: string[] } {
+  assertBoardBuilt(command);
   const parts = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
   const absolute = (part: string) => {
     const candidate = path.resolve(REPO_ROOT, part);
@@ -61,17 +81,42 @@ function resolveCommand(command: string): { file: string; args: string[] } {
   return { file: file === 'node' ? process.execPath : file, args };
 }
 
+/** A herdr endpoint nothing listens on, so the board never reaches the operator's herdr. */
+function unreachableHerdr(home: string): string {
+  return process.platform === 'win32'
+    ? `\\\\.\\pipe\\${path.basename(home)}-no-herdr`
+    : path.join(home, 'no-herdr.sock');
+}
+
 /** Isolated environment: the board sees only the temp home, never the operator's. */
 function boardEnv(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
+    APPDATA: path.join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: path.join(home, '.config'),
     // A missing OMP entry makes OMP reads fail fast instead of running the machine's real OMP.
     OMP_CLI_ENTRY: path.join(home, 'no-omp'),
+    HERDR_SOCKET_PATH: unreachableHerdr(home),
   };
   // Adds a debugLog field to server.json; not part of the contract.
   delete env.PIXEL_AGENTS_DEBUG_LOG;
+  // The operator's real keys and sessions never reach the board under test.
+  delete env.GROQ_API_KEY;
+  delete env.HERDR_SESSION;
+  return env;
+}
+
+/** boardEnv plus the launch's fakes and extra variables. */
+function launchEnv(home: string, options: LaunchOptions, fakes?: Fakes): NodeJS.ProcessEnv {
+  const base = boardEnv(home);
+  const env = fakes ? fakeEnv(base, fakes) : base;
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
   return env;
 }
 
@@ -152,10 +197,15 @@ export async function launch(options: LaunchOptions = {}): Promise<Board> {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-home-'));
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-ws-'));
   const { file, args } = resolveCommand(boardCommand());
+  const fakes = options.fakes?.length
+    ? installFakes(path.join(home, '.contract-fakes'), options.fakes)
+    : undefined;
+  options.setup?.({ home, workspace });
+  const reaperFlag = options.browserReaper ? [] : ['--no-browser-reaper'];
   const child = spawn(
     file,
-    [...args, '--workspace', workspace, '--no-browser-reaper', ...(options.args ?? [])],
-    { cwd: workspace, env: boardEnv(home), stdio: ['ignore', 'pipe', 'pipe'] },
+    [...args, '--workspace', workspace, ...reaperFlag, ...(options.args ?? [])],
+    { cwd: workspace, env: launchEnv(home, options, fakes), stdio: ['ignore', 'pipe', 'pipe'] },
   );
   let raw = '';
   let discovery: Discovery | null = null;
@@ -191,5 +241,15 @@ export async function launch(options: LaunchOptions = {}): Promise<Board> {
     );
   }
   const { port, pid, token } = discovery as unknown as Discovery;
-  return { url: `http://127.0.0.1:${port}`, port, pid, token, home, workspace, output, stop };
+  return {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    pid,
+    token,
+    home,
+    workspace,
+    fakes,
+    output,
+    stop,
+  };
 }

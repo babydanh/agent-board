@@ -1,0 +1,109 @@
+/**
+ * TC-CONTRACT-SNAPSHOT-01: companySnapshotRequest, the request that fans out
+ * to several services (company/clientCommands.ts): the herdr roster from the
+ * fake herdr, the reaper status (enabled, fake omp), the folder list and the
+ * folder's own snapshot, work items and squad. Re-recorded after each swap.
+ */
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { FakeHerdr } from '../fakes/fake-herdr.mjs';
+import { connect, expectReplies, type WsConn } from '../src/client.js';
+import { OMP_FAKE_ENTRY } from '../src/fakes.js';
+import { type Board, launch } from '../src/launch.js';
+import { type Exchange, readGolden, record, writeGolden } from '../src/record.js';
+
+const GOLDEN = fileURLToPath(new URL('../golden/company-snapshot/snapshot.jsonl', import.meta.url));
+const rid = (n: number) => `00000000-0000-4000-8000-0000000005${n.toString().padStart(2, '0')}`;
+const FAN_OUT = ['herdrAgents', 'browserReaperStatus', 'companyWorkspaces'];
+
+const EXCHANGES: Exchange[] = [
+  {
+    send: { type: 'companySnapshotRequest', requestId: rid(1) },
+    await: [...FAN_OUT, 'companyWorkItems', 'companySquad'],
+  },
+  {
+    send: { type: 'companySnapshotRequest', requestId: rid(2), workspacePath: '/fake/not-open' },
+    await: FAN_OUT,
+  },
+];
+
+let herdr: FakeHerdr;
+let board: Board;
+let conn: WsConn;
+
+async function start(): Promise<void> {
+  herdr = new FakeHerdr();
+  await herdr.listen();
+  board = await launch({
+    browserReaper: true,
+    fakes: ['omp'],
+    env: {
+      HERDR_SOCKET_PATH: herdr.endpoint,
+      OMP_CLI_ENTRY: OMP_FAKE_ENTRY,
+      BUN: process.execPath,
+    },
+    setup: ({ workspace }) =>
+      herdr.reply('agent.list', () => ({
+        agents: [
+          {
+            pane_id: 'w1:p1',
+            workspace_id: 'w1',
+            agent: 'claude',
+            agent_status: 'working',
+            name: 'fake-agent',
+            cwd: workspace,
+          },
+        ],
+      })),
+  });
+  await herdr.until(() => herdr.requestsTo('agent.list').length > 0);
+  conn = await connect(board);
+}
+
+async function stop(): Promise<void> {
+  conn?.close();
+  await board?.stop();
+  await herdr?.close();
+}
+
+beforeAll(start);
+afterAll(stop);
+
+describe('TC-CONTRACT-SNAPSHOT-01 companySnapshotRequest fan-out', () => {
+  it('replies match the golden recorded from the Node board', async () => {
+    if (process.env.CONTRACT_RECORD === '1') {
+      writeGolden(GOLDEN, await record(conn, EXCHANGES, board));
+      await stop();
+      await start();
+    }
+    const golden = readGolden(GOLDEN);
+    expect(golden.map((line) => line.send)).toEqual(EXCHANGES.map((e) => e.send));
+    expect(await expectReplies(conn, golden, board)).toEqual([]);
+  });
+
+  it('the golden carries every service the request fans out to', () => {
+    const [open, notOpen] = readGolden(GOLDEN).map((line) =>
+      line.replies.map((reply) => reply as Record<string, unknown>),
+    );
+    expect(open.map((reply) => reply.type)).toEqual([
+      'herdrAgents',
+      'browserReaperStatus',
+      'companyWorkspaces',
+      'companySnapshot',
+      'companyWorkItems',
+      'companySquad',
+    ]);
+    expect(open[0]).toMatchObject({ available: true, agents: [{ paneId: 'w1:p1' }] });
+    expect(open[1]).toEqual({
+      type: 'browserReaperStatus',
+      enabled: true,
+      browsers: [],
+      reapedCount: 0,
+      freedMb: 0,
+    });
+    expect(open[3]).toMatchObject({ requestId: rid(1), workspacePath: '<workspace>' });
+    expect(notOpen.at(-1)).toMatchObject({ ok: false, errorCode: 'workspace_not_open' });
+  });
+});
