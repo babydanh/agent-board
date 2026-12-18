@@ -3,7 +3,7 @@
 use std::path::Path;
 
 /// `dist/cli.js` as `stage-resources.mjs` stages it (`resources::BUNDLED_CLI_JS`).
-const STAGED_CLI_JS: &str = "gen/stage/board/node_modules/pixel-agents/dist/cli.js";
+const STAGED_CLI_JS: &str = "gen/stage/board/dist/cli.js";
 
 fn main() {
     // The bundled Node and board are staged into this gitignored folder by

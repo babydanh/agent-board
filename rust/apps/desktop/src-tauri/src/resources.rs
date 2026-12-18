@@ -11,9 +11,8 @@ pub const BUNDLED_NODE: &str = "node/node.exe";
 /// `node` inside the resource dir (staged by `stage-resources.mjs`).
 #[cfg(not(windows))]
 pub const BUNDLED_NODE: &str = "node/node";
-/// The board as `npm install` lays it out, so `dist/cli.js` finds its
-/// dependencies in the `node_modules` above it.
-pub const BUNDLED_CLI_JS: &str = "board/node_modules/pixel-agents/dist/cli.js";
+/// The packed board with its production `node_modules` next to `dist/`.
+pub const BUNDLED_CLI_JS: &str = "board/dist/cli.js";
 
 /// The repository's `dist/cli.js`, in a debug build only: that path is the
 /// build machine's, so a release build never reaches outside its bundle.
