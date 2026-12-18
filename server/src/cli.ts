@@ -21,6 +21,7 @@ import {
 import type { AssetCache, ReloadAssetsSideEffect } from './clientMessageHandler.js';
 import { browserReaperEnabled, createBrowserReaper } from './company/browserReaper.js';
 import { createBrowserReaperHostDeps } from './company/browserReaperProbes.js';
+import { useFolderPicker } from './company/clientCommands.js';
 import { resolveNativeLaunch } from './company/companyNativeLaunch.js';
 import {
   COMPANY_DEFAULT_WORKSPACE_PATH,
@@ -56,7 +57,13 @@ import { createLedgerService } from './ledger/ledgerRuntime.js';
 import { runProcess } from './ledger/processRunner.js';
 import { createProjectRuntime } from './projects/projectRuntime.js';
 import { claudeProvider, copyHookScript, hookProviderById } from './providers/index.js';
-import { takeRustRpcEnv } from './rust/services.js';
+import { RustRpcClient } from './rust/rpcClient.js';
+import {
+  FOLDER_PICKER_SERVICE,
+  isRustService,
+  rustFolderPicker,
+  takeRustRpcEnv,
+} from './rust/services.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
 import { isLoopbackHost, normalizeHostname, redactTokenQuery } from './wsAuth.js';
@@ -246,14 +253,24 @@ function reportTerminalStatus(
 
 async function main(): Promise<void> {
   // Removes PIXEL_AGENTS_RPC* (the host's RPC secret) before anything can spawn
-  // a child with process.env. Nothing uses the connection yet.
-  takeRustRpcEnv();
+  // a child with process.env.
+  const rust = takeRustRpcEnv();
   let args: CliArgs;
   try {
     args = parseArgs(process.argv.slice(2));
   } catch (err) {
     console.error(`[Pixel Agents] ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
+  }
+  // Services listed in PIXEL_AGENTS_RUST_SERVICES run in Rust only; their Node
+  // implementations are never used (design §5.3).
+  const rustRpc =
+    rust && rust.services.size > 0
+      ? await RustRpcClient.connect({ endpoint: rust.endpoint, secret: rust.secret })
+      : null;
+  if (rustRpc && isRustService(rust, FOLDER_PICKER_SERVICE)) {
+    useFolderPicker(rustFolderPicker(rustRpc));
+    console.log('[Pixel Agents] Folder picker served by the Rust host');
   }
 
   // dist/ contains both the CLI bundle and the assets/ + webview/ directories
@@ -395,6 +412,7 @@ async function main(): Promise<void> {
         browserReaper.stop();
         await server.stop();
         store.dispose();
+        rustRpc?.close();
       }
     })();
     return disposal;

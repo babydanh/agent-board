@@ -1,7 +1,27 @@
 /**
  * Environment the Rust host hands to Node (design §5.1, §5.7): the RPC
- * endpoint and secret, and which services run in Rust.
+ * endpoint and secret, and which services run in Rust; and the stubs of the
+ * services Rust serves.
+ *
+ * How a service moves to Rust (the folder picker set the pattern):
+ * 1. One name is the service's token in `PIXEL_AGENTS_RUST_SERVICES`
+ *    (case-insensitive) and its RPC prefix (`<name>.<member>`); the Rust side
+ *    uses the same constant (`pa-services`, registered by the host only when
+ *    listed).
+ * 2. Here: the interface Rust serves, its `StubSpec` (a kind and, for rpc,
+ *    a deadline per member, design §5.5, §5.8.5) and a factory that returns
+ *    the interface Node's consumers already use, doing in Node whatever must
+ *    stay in Node (for the picker: `resolveFolderPath`, §5.8.9).
+ * 3. `cli.ts` connects once when any service is listed and, for each listed
+ *    one, hands the factory's object to the consumer instead of constructing
+ *    the Node implementation, which then never runs (a test asserts it).
+ * 4. One conformance suite (`server/__tests__/conformance/<service>.test.ts`)
+ *    runs against the Node implementation and against stub + Rust.
  */
+import type { FolderPicker } from '../company/clientCommands.js';
+import { resolveFolderPath } from '../company/folderPicker.js';
+import type { RustRpcClient } from './rpcClient.js';
+import { createRustStub, type StubSpec } from './stub.js';
 
 export const RUST_RPC_ENV = 'PIXEL_AGENTS_RPC';
 export const RUST_RPC_SECRET_ENV = 'PIXEL_AGENTS_RPC_SECRET';
@@ -34,4 +54,33 @@ export function takeRustRpcEnv(env: NodeJS.ProcessEnv = process.env): RustRpcEnv
   for (const key of Object.keys(env)) if (key.startsWith(RUST_RPC_ENV)) delete env[key];
   if (!endpoint || !secret) return null;
   return { endpoint, secret, services: parseRustServices(env[RUST_SERVICES_ENV]) };
+}
+
+/** Whether the host serves `name` in Rust (`PIXEL_AGENTS_RUST_SERVICES`). */
+export function isRustService(rust: RustRpcEnv | null, name: string): boolean {
+  return rust?.services.has(name.toLowerCase()) ?? false;
+}
+
+/** The folder picker (`pa-services` `folder_picker`). */
+export const FOLDER_PICKER_SERVICE = 'folderPicker';
+
+/** What Rust serves: the raw path chosen, empty on cancel; Rust keeps the busy flag. */
+interface RustFolderPicker {
+  pickFolder(): Promise<string>;
+}
+
+const FOLDER_PICKER_SPEC: StubSpec<RustFolderPicker> = {
+  // No deadline: the dialog may stay open 15 min; only a lost pipe ends the call (§5.8.5).
+  members: { pickFolder: { kind: 'rpc', deadlineMs: null } },
+};
+
+/** The picker the client commands use when Rust serves it; Node checks and canonicalizes the path. */
+export function rustFolderPicker(client: RustRpcClient): FolderPicker {
+  const stub = createRustStub(FOLDER_PICKER_SERVICE, FOLDER_PICKER_SPEC, client);
+  return {
+    pickFolder: async () => {
+      const raw = await stub.pickFolder();
+      return raw === '' ? null : resolveFolderPath(raw);
+    },
+  };
 }
