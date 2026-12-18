@@ -6,6 +6,7 @@
 //! (`server/src/rust/services.ts`).
 
 pub mod folder_picker;
+pub mod usage;
 pub mod voice;
 
 use std::sync::Arc;
@@ -50,11 +51,16 @@ pub fn register_with(
     list: &str,
     settings: &Settings,
 ) -> pa_rpc::Registry {
+    // Taken before `with` consumes the registry: the usage reads call back into Node through it.
+    let hub = registry.hub();
     if is_listed(list, folder_picker::NAME) {
         registry = registry.with(
             folder_picker::NAME,
             Arc::new(folder_picker::FolderPicker::new()),
         );
+    }
+    if is_listed(list, usage::NAME) {
+        registry = registry.with(usage::NAME, Arc::new(usage::Usage::new(hub)));
     }
     if is_listed(list, voice::NAME) {
         registry = registry.with(
