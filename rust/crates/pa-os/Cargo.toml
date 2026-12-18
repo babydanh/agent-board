@@ -12,5 +12,15 @@ pa-protocol = { path = "../pa-protocol" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
+# Terminal snapshot spike (task 2.1): candidate emulators for examples/snapshot_probe.rs only.
+# Pinned exactly so the corpus scores are reproducible; drop the losers once 2.2 picks one.
+[dev-dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+vt100 = "=0.18.1"
+# wezterm-term is not published on crates.io; pin the upstream repo at a fixed commit (2026-12-18 main).
+wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "e832d45d26b047f17f607a567294bc98e1cbcf2e" }
+# Same commit; only for CursorVisibility, which wezterm-term does not re-export.
+wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e832d45d26b047f17f607a567294bc98e1cbcf2e" }
+
 [lints]
 workspace = true

@@ -1,0 +1,58 @@
+[?9001h[?1004h[?25l[?25l[2J[m[H$ ls --color[34m[1m
+dir0[m[32m[2Cscript0.sh  [mfile0.txt[34m[1m
+dir1[m[32m[2Cscript1.sh  [mfile1.txt[34m[1m
+dir2[m[32m[2Cscript2.sh  [mfile2.txt[34m[1m
+dir3[m[32m[2Cscript3.sh  [mfile3.txt[34m[1m
+dir4[m[32m[2Cscript4.sh  [mfile4.txt[34m[1m
+dir5[m[32m[2Cscript5.sh  [mfile5.txt[34m[1m
+dir6[m[32m[2Cscript6.sh  [mfile6.txt[34m[1m
+dir7[m[32m[2Cscript7.sh  [mfile7.txt[34m[1m
+dir8[m[32m[2Cscript8.sh  [mfile8.txt[34m[1m
+dir9[m[32m[2Cscript9.sh  [mfile9.txt
+$ fake-tui]0;C:\Program Files\nodejs\node.exe[?25h[?1049h[2J[7m[H FAKE TUI v1                                                                    [27m
+[K
+    ┌────────────────────────────────────────┐[K
+    │ item 0                                 │[K
+    │ item 1                                 │[K
+    │ item 2                                 │[K
+    │[48;5;24m[1m item 3                                 [m│[K
+    │ item 4                                 │[K
+    │ item 5                                 │[K
+    │ item 6                                 │[K
+    │ item 7                                 │[K
+    │ item 8                                 │[K
+    │ item 9                                 │[K
+    └────────────────────────────────────────┘[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[48;2;40;40;90m
+ q quit  ↑↓ move  enter open                                                    [24;133H[?1049l[m[H$ ls --color[K[34m[1m
+dir0[m  [32mscript0.sh  [mfile0.txt[K[34m[1m
+dir1[m  [32mscript1.sh  [mfile1.txt[K[34m[1m
+dir2[m  [32mscript2.sh  [mfile2.txt[K[34m[1m
+dir3[m  [32mscript3.sh  [mfile3.txt[K[34m[1m
+dir4[m  [32mscript4.sh  [mfile4.txt[K[34m[1m
+dir5[m  [32mscript5.sh  [mfile5.txt[K[34m[1m
+dir6[m  [32mscript6.sh  [mfile6.txt[K[34m[1m
+dir7[m  [32mscript7.sh  [mfile7.txt[K[34m[1m
+dir8[m  [32mscript8.sh  [mfile8.txt[K[34m[1m
+dir9[m  [32mscript9.sh  [mfile9.txt[K
+$ fake-tui[K
+$ echo done[K
+done[K
+$[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[15;3H[?25h
