@@ -1,0 +1,23 @@
+# Terminal snapshot spike probe (task 2.1, design §7). Kept OUT of the main
+# workspace so CI does not build its 130+ candidate crates; only
+# contract/terminal/compare.mjs builds it, on demand.
+[package]
+name = "snapshot-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[[bin]]
+name = "snapshot_probe"
+path = "src/main.rs"
+
+[dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+vt100 = "=0.18.1"
+# wezterm-term is not published on crates.io; pin the upstream repo at a fixed commit (2026-12-18 main).
+wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "e832d45d26b047f17f607a567294bc98e1cbcf2e" }
+# Same commit; only for CursorVisibility, which wezterm-term does not re-export.
+wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e832d45d26b047f17f607a567294bc98e1cbcf2e" }
+
+[workspace]

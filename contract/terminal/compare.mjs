@@ -4,7 +4,7 @@
 //   live      = the byte stream written into @xterm/headless (what the browser shows)
 //   reference = the Node serializer (@xterm/addon-serialize, as ptyHost.ts uses it)
 //               replayed into a fresh @xterm/headless (what a late attach shows today)
-//   candidate = rust/crates/pa-os/examples/snapshot_probe.rs output for one Rust
+//   candidate = rust/tools/snapshot-probe/src/main.rs output for one Rust
 //               emulator, replayed into a fresh @xterm/headless
 // and scores each candidate cell by cell against the reference and against live.
 // The gate takes, per file, the better of the two (see bestOf). When the
@@ -215,9 +215,9 @@ function buildProbe() {
     'cargo',
     [
       'build',
-      '-p',
-      'pa-os',
-      '--example',
+      '--manifest-path',
+      'tools/snapshot-probe/Cargo.toml',
+      '--bin',
       'snapshot_probe',
       '--message-format=json-render-diagnostics',
     ],
