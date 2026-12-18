@@ -1,0 +1,316 @@
+//! Is a board already running? Reads `~/.pixel-agents/server.json` (written
+//! by the Node board) and asks `GET /api/health` on its port and on ours.
+
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// The fields of `server.json` this app needs. `Debug` hides the token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ServerRecord {
+    pub port: u16,
+    pub pid: u32,
+    token: String,
+    /// `false` for an embedded VS Code server (no board UI).
+    pub serves_spa: bool,
+}
+
+/// A board that answers `/api/health`. `Debug` hides the token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RunningBoard {
+    pub port: u16,
+    /// The pid the board reported itself (the process to stop).
+    pub pid: u32,
+    /// Only when `server.json` names this very process.
+    token: Option<String>,
+}
+
+/// Outcome of the check before starting a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probe {
+    /// No board answers: start our own.
+    Free,
+    /// A board answers: attach to it or stop it.
+    Running(RunningBoard),
+}
+
+/// `~/.pixel-agents/server.json`, the pointer the Node board writes.
+const SERVER_JSON: [&str; 2] = [".pixel-agents", "server.json"];
+/// A loopback board answers at once; anything slower is not one.
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// A health reply is a few dozen bytes.
+const MAX_REPLY: u64 = 64 * 1024;
+
+/// Decides between starting a server and offering the board that answers.
+///
+/// `health` returns the pid a board on that port reports. The `server.json`
+/// port is asked first (an embedded VS Code server is not a board), then
+/// ours. The token is kept only when `server.json` names the very process
+/// that answered, so a stale record never leaks into a foreign URL.
+pub fn decide(
+    record: Option<&ServerRecord>,
+    own_port: u16,
+    health: impl Fn(u16) -> Option<u32>,
+) -> Probe {
+    let board = record.filter(|record| record.serves_spa);
+    let record_port = board.map(|record| record.port);
+    let own = Some(own_port).filter(|port| Some(*port) != record_port);
+    for port in record_port.into_iter().chain(own) {
+        let Some(pid) = health(port) else { continue };
+        let token = board
+            .filter(|record| record.port == port && record.pid == pid)
+            .map(|record| record.token.clone());
+        return Probe::Running(RunningBoard { port, pid, token });
+    }
+    Probe::Free
+}
+
+/// Reads `server.json` content; `None` when a contact field is missing or invalid.
+pub fn parse_record(text: &str) -> Option<ServerRecord> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let port = u16::try_from(value.get("port")?.as_u64()?)
+        .ok()
+        .filter(|port| *port > 0)?;
+    let pid = u32::try_from(value.get("pid")?.as_u64()?)
+        .ok()
+        .filter(|pid| *pid > 0)?;
+    let token = value
+        .get("token")?
+        .as_str()
+        .filter(|token| !token.is_empty())?;
+    // A record without the field predates it: its token is not trusted for a board URL.
+    let serves_spa = value
+        .get("servesSpa")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(ServerRecord {
+        port,
+        pid,
+        token: token.to_owned(),
+        serves_spa,
+    })
+}
+
+/// The pid from a raw `GET /api/health` HTTP reply (`200`, `status: "ok"`).
+pub fn parse_health(reply: &[u8]) -> Option<u32> {
+    let split = reply.windows(4).position(|window| window == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&reply[..split]).ok()?;
+    let mut status_line = head.lines().next()?.split_whitespace();
+    if !status_line.next()?.starts_with("HTTP/1.") || status_line.next()? != "200" {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(&reply[split + 4..]).ok()?;
+    if body.get("status")?.as_str()? != "ok" {
+        return None;
+    }
+    u32::try_from(body.get("pid")?.as_u64()?).ok()
+}
+
+/// Asks `http://127.0.0.1:<port>/api/health`; the pid of the board, if one answers.
+pub fn health_pid(port: u16) -> Option<u32> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok()?;
+    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(READ_TIMEOUT)).ok()?;
+    let request =
+        format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut reply = Vec::new();
+    stream.take(MAX_REPLY).read_to_end(&mut reply).ok()?;
+    parse_health(&reply)
+}
+
+/// `<home>/.pixel-agents/server.json`, if present and valid.
+pub fn read_record(home: &Path) -> Option<ServerRecord> {
+    let path = SERVER_JSON
+        .iter()
+        .fold(home.to_path_buf(), |path, part| path.join(part));
+    parse_record(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Reads `server.json` under `home` and asks the ports it names.
+pub fn probe(home: &Path, own_port: u16) -> Probe {
+    decide(read_record(home).as_ref(), own_port, health_pid)
+}
+
+impl Probe {
+    /// The board that answered, if any.
+    pub fn running(&self) -> Option<&RunningBoard> {
+        match self {
+            Self::Free => None,
+            Self::Running(board) => Some(board),
+        }
+    }
+}
+
+impl RunningBoard {
+    /// The URL the window opens; carries the token only when it is known.
+    /// Never log it.
+    pub fn url(&self) -> String {
+        match &self.token {
+            Some(token) => format!("http://127.0.0.1:{}/?token={token}", self.port),
+            None => format!("http://127.0.0.1:{}/", self.port),
+        }
+    }
+
+    /// Whether the URL is privileged (carries the token).
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+}
+
+impl std::fmt::Debug for ServerRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerRecord")
+            .field("port", &self.port)
+            .field("pid", &self.pid)
+            .field("serves_spa", &self.serves_spa)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RunningBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunningBoard")
+            .field("port", &self.port)
+            .field("pid", &self.pid)
+            .field("has_token", &self.has_token())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWN: u16 = 3197;
+
+    fn record(port: u16, pid: u32, serves_spa: bool) -> ServerRecord {
+        ServerRecord {
+            port,
+            pid,
+            token: "tok-123".to_owned(),
+            serves_spa,
+        }
+    }
+
+    fn silent(_: u16) -> Option<u32> {
+        None
+    }
+
+    #[test]
+    fn nothing_running_means_start() {
+        assert_eq!(decide(None, OWN, silent), Probe::Free);
+    }
+
+    #[test]
+    fn a_stale_record_whose_port_is_silent_means_start() {
+        assert_eq!(
+            decide(Some(&record(OWN, 42, true)), OWN, silent),
+            Probe::Free
+        );
+    }
+
+    #[test]
+    fn a_live_board_matching_the_record_is_offered_with_its_token() {
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42));
+        assert_eq!(
+            probe.running().map(RunningBoard::url).as_deref(),
+            Some("http://127.0.0.1:3197/?token=tok-123")
+        );
+    }
+
+    #[test]
+    fn a_live_board_on_another_port_from_the_record_is_offered() {
+        let probe = decide(Some(&record(4000, 7, true)), OWN, |port| {
+            (port == 4000).then_some(7)
+        });
+        assert_eq!(
+            probe.running().map(|board| (board.port, board.pid)),
+            Some((4000, 7))
+        );
+    }
+
+    #[test]
+    fn a_different_process_on_the_record_port_gets_no_token() {
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(99));
+        assert_eq!(
+            probe.running().map(RunningBoard::url).as_deref(),
+            Some("http://127.0.0.1:3197/")
+        );
+    }
+
+    #[test]
+    fn a_board_on_our_port_without_a_record_is_offered_without_token() {
+        let probe = decide(None, OWN, |port| (port == OWN).then_some(5));
+        assert_eq!(
+            probe.running().map(|board| (board.pid, board.url())),
+            Some((5, "http://127.0.0.1:3197/".to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_embedded_vscode_record_is_not_a_board() {
+        let probe = decide(Some(&record(5555, 42, false)), OWN, |port| {
+            (port == 5555).then_some(42)
+        });
+        assert_eq!(probe, Probe::Free);
+    }
+
+    #[test]
+    fn parses_the_server_json_written_by_node() {
+        let text =
+            r#"{"port":3197,"pid":42,"token":"abc","startedAt":1,"servesSpa":true,"protocol":1}"#;
+        assert_eq!(
+            parse_record(text).map(|r| (r.port, r.pid, r.serves_spa)),
+            Some((3197, 42, true))
+        );
+    }
+
+    #[test]
+    fn rejects_a_record_without_a_token() {
+        assert_eq!(parse_record(r#"{"port":3197,"pid":42,"token":""}"#), None);
+    }
+
+    #[test]
+    fn rejects_a_record_with_port_zero() {
+        assert_eq!(parse_record(r#"{"port":0,"pid":42,"token":"abc"}"#), None);
+    }
+
+    #[test]
+    fn reads_the_pid_from_a_health_reply() {
+        let reply = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"status\":\"ok\",\"uptime\":3,\"pid\":42}";
+        assert_eq!(parse_health(reply), Some(42));
+    }
+
+    #[test]
+    fn a_non_200_health_reply_is_not_a_board() {
+        let reply = b"HTTP/1.1 404 Not Found\r\n\r\n{\"status\":\"ok\",\"pid\":42}";
+        assert_eq!(parse_health(reply), None);
+    }
+
+    #[test]
+    fn a_health_reply_without_status_ok_is_not_a_board() {
+        let reply = b"HTTP/1.1 200 OK\r\n\r\n{\"pid\":42}";
+        assert_eq!(parse_health(reply), None);
+    }
+
+    #[test]
+    fn debug_output_never_shows_the_token() {
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42));
+        let shown = format!("{probe:?} {:?}", record(OWN, 42, true));
+        assert!(!shown.contains("tok-123"));
+    }
+
+    #[test]
+    fn health_of_a_closed_port_is_none() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert_eq!(health_pid(port), None);
+    }
+}

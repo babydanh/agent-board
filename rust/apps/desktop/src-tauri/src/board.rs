@@ -1,0 +1,301 @@
+//! Starts, restarts and stops the in-process host and points the window at
+//! the board. Before starting, a board that already answers (CLI, another
+//! app) is offered for attach or stop instead of starting a second server.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use pa_cli::HostArgs;
+use pa_cli::host;
+use tauri::async_runtime::{self, JoinHandle};
+use tauri::{AppHandle, Manager as _, Url};
+use tauri_plugin_dialog::{
+    DialogExt as _, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
+
+use crate::probe::{self, Probe, RunningBoard};
+use crate::{MAIN_WINDOW, resources, show_window};
+
+/// The port the app's own server binds (same as `board-start.ps1`).
+const BOARD_PORT: u16 = 3197;
+/// The Node bundle next to this source tree (dev fallback).
+const REPO_CLI_JS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../dist/cli.js");
+/// Node start-up, including the first workspace scan.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+/// A stopped board must free its port within this time.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const POLL_EVERY: Duration = Duration::from_millis(300);
+const TITLE: &str = "Agent Board";
+const ATTACH: &str = "Mở board đó";
+const STOP: &str = "Dừng board đó";
+const QUIT: &str = "Thoát";
+
+/// The app's own host, if it runs one (none while attached to another board).
+#[derive(Default)]
+pub struct Board {
+    host: Mutex<Option<JoinHandle<()>>>,
+    /// Set while a start/restart/quit runs, so a double click does nothing.
+    busy: AtomicBool,
+}
+
+enum Choice {
+    Attach,
+    Stop,
+    Quit,
+}
+
+/// First start, from `setup`.
+pub fn start(app: AppHandle) {
+    run_exclusive(app, |app| async move { open(&app).await });
+}
+
+/// Tray "Khởi động lại server": stops the app's own server (and its agents),
+/// then starts again through the same check as the first start.
+pub fn restart(app: AppHandle) {
+    run_exclusive(app, |app| async move {
+        stop_own(&app).await;
+        open(&app).await
+    });
+}
+
+/// Tray "Thoát": stops the app's own server, then exits.
+pub fn quit(app: AppHandle) {
+    run_exclusive(app, |app| async move {
+        stop_own(&app).await;
+        app.exit(0);
+        Ok(())
+    });
+}
+
+fn run_exclusive<F, Fut>(app: AppHandle, task: F)
+where
+    F: FnOnce(AppHandle) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), String>> + Send + 'static,
+{
+    if app.state::<Board>().busy.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    async_runtime::spawn(async move {
+        if let Err(message) = task(app.clone()).await {
+            alert(&app, &message);
+        }
+        app.state::<Board>().busy.store(false, Ordering::Release);
+    });
+}
+
+async fn open(app: &AppHandle) -> Result<(), String> {
+    let home = home()?;
+    let found = blocking(move || probe::probe(&home, BOARD_PORT)).await?;
+    let Probe::Running(board) = found else {
+        return launch(app).await;
+    };
+    match ask(app, &board).await? {
+        Choice::Attach => navigate(app, &board),
+        Choice::Stop => {
+            stop_foreign(board.pid, board.port).await?;
+            launch(app).await
+        }
+        Choice::Quit => {
+            app.exit(0);
+            Ok(())
+        }
+    }
+}
+
+async fn ask(app: &AppHandle, board: &RunningBoard) -> Result<Choice, String> {
+    let read_only = if board.has_token() {
+        ""
+    } else {
+        "\n(Không đọc được token của board đó: mở ra sẽ ở chế độ chỉ xem.)"
+    };
+    let text = format!(
+        "Một board đang chạy ở cổng {} (PID {}).\n\nMở board đó trong app, hay dừng nó để app tự chạy server?{read_only}",
+        board.port, board.pid
+    );
+    let app = app.clone();
+    let result = blocking(move || {
+        app.dialog()
+            .message(text)
+            .title(TITLE)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::YesNoCancelCustom(
+                ATTACH.to_owned(),
+                STOP.to_owned(),
+                QUIT.to_owned(),
+            ))
+            .blocking_show_with_result()
+    })
+    .await?;
+    Ok(match result {
+        MessageDialogResult::Yes => Choice::Attach,
+        MessageDialogResult::No => Choice::Stop,
+        MessageDialogResult::Custom(label) if label == ATTACH => Choice::Attach,
+        MessageDialogResult::Custom(label) if label == STOP => Choice::Stop,
+        // Closing the dialog leaves the other board alone.
+        _ => Choice::Quit,
+    })
+}
+
+/// Starts the host in-process and waits until the board answers on our port.
+async fn launch(app: &AppHandle) -> Result<(), String> {
+    let resource_dir = app.path().resource_dir().ok();
+    let paths = resources::resolve(resource_dir.as_deref(), Path::new(REPO_CLI_JS));
+    let config = host::Config {
+        node: paths.node,
+        script: paths.script,
+        args: HostArgs::parse(vec![
+            "--port".into(),
+            BOARD_PORT.to_string().into(),
+            "--hide-token".into(),
+        ]),
+        log: host::board_log_path(),
+        hide_console: true,
+    };
+    let ended = Arc::new(AtomicBool::new(false));
+    let watcher = (app.clone(), Arc::clone(&ended));
+    let handle = async_runtime::spawn(async move {
+        // Returns only when the host ends by itself: an abort drops this future.
+        let message = match host::run(config).await {
+            Ok(code) => format!("Server đã dừng (mã {code}). Xem board.log."),
+            Err(error) => format!("Không chạy được server: {error}. Xem board.log."),
+        };
+        watcher.1.store(true, Ordering::Release);
+        alert(&watcher.0, &message);
+    });
+    *lock_host(app) = Some(handle);
+    let board = wait_ready(&ended).await?;
+    navigate(app, &board)
+}
+
+async fn wait_ready(ended: &AtomicBool) -> Result<RunningBoard, String> {
+    let home = home()?;
+    let deadline = Instant::now() + READY_TIMEOUT;
+    while Instant::now() < deadline && !ended.load(Ordering::Acquire) {
+        let at = home.clone();
+        let found = blocking(move || probe::probe(&at, BOARD_PORT)).await?;
+        if let Some(board) = found
+            .running()
+            .filter(|board| board.port == BOARD_PORT && board.has_token())
+        {
+            return Ok(board.clone());
+        }
+        async_runtime::spawn_blocking(|| std::thread::sleep(POLL_EVERY))
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    if ended.load(Ordering::Acquire) {
+        // The host task already told the user why.
+        return Err("Server không khởi động được.".to_owned());
+    }
+    Err(format!(
+        "Board không trả lời ở cổng {BOARD_PORT} sau {}s. Xem board.log.",
+        READY_TIMEOUT.as_secs()
+    ))
+}
+
+/// Aborting the host task drops the board child (kill on drop) and, on
+/// Windows, its Job Object, which ends every agent it started.
+async fn stop_own(app: &AppHandle) {
+    let Some(handle) = lock_host(app).take() else {
+        return;
+    };
+    handle.abort();
+    let _ = handle.await;
+    let _ = wait_silent(BOARD_PORT).await;
+}
+
+/// Stops a board this app did not start (the user chose "Dừng board đó").
+async fn stop_foreign(pid: u32, port: u16) -> Result<(), String> {
+    blocking(move || terminate(pid)).await??;
+    if wait_silent(port).await? {
+        return Ok(());
+    }
+    Err(format!(
+        "Board ở cổng {port} vẫn chạy (có thể được tự khởi động lại). Hãy tắt nó rồi mở lại app."
+    ))
+}
+
+/// Whether the port went silent within `STOP_TIMEOUT`.
+async fn wait_silent(port: u16) -> Result<bool, String> {
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while Instant::now() < deadline {
+        if blocking(move || probe::health_pid(port)).await?.is_none() {
+            return Ok(true);
+        }
+        async_runtime::spawn_blocking(|| std::thread::sleep(POLL_EVERY))
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(false)
+}
+
+/// Ends the process by pid with the OS tool (argv, no shell).
+fn terminate(pid: u32) -> Result<(), String> {
+    let pid = pid.to_string();
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::CommandExt as _;
+        /// `CREATE_NO_WINDOW`: no console flash from taskkill.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("taskkill")
+            .args(["/PID", &pid, "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+    };
+    #[cfg(not(windows))]
+    let status = std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("Không dừng được board (PID {pid}): {status}.")),
+        Err(error) => Err(format!("Không dừng được board (PID {pid}): {error}.")),
+    }
+}
+
+/// Opens the board in the window. The URL carries the token: never log it.
+fn navigate(app: &AppHandle, board: &RunningBoard) -> Result<(), String> {
+    let url: Url = board
+        .url()
+        .parse()
+        .map_err(|error| format!("URL board không hợp lệ: {error}"))?;
+    let window = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or_else(|| "Không thấy cửa sổ chính.".to_owned())?;
+    window.navigate(url).map_err(|error| error.to_string())?;
+    show_window(app);
+    Ok(())
+}
+
+fn alert(app: &AppHandle, message: &str) {
+    app.dialog()
+        .message(message)
+        .title(TITLE)
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
+}
+
+fn lock_host(app: &AppHandle) -> std::sync::MutexGuard<'_, Option<JoinHandle<()>>> {
+    app.state::<Board>()
+        .inner()
+        .host
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `~` as Node's `os.homedir()` sees it (USERPROFILE first on Windows).
+fn home() -> Result<PathBuf, String> {
+    std::env::home_dir().ok_or_else(|| "Không tìm thấy thư mục home.".to_owned())
+}
+
+async fn blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| error.to_string())
+}

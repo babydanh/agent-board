@@ -56,3 +56,4 @@ tasks/
 
 # Rust
 rust/target
+rust/apps/desktop/src-tauri/gen/
