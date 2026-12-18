@@ -11,17 +11,22 @@
 //! Like the Node snapshot, it does not carry the scroll region, character sets,
 //! tab stops or the DECSC saved cursor; alacritty has no blink attribute.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::{Cell as AlCell, Flags};
+use alacritty_terminal::term::cell::{Cell as AlCell, Flags, Hyperlink};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color as AlColor, Processor};
 
 /// Scrollback kept by the mirror; the same as the Node mirror in `ptyHost.ts`.
 pub const SCROLLBACK: usize = 5000;
+
+/// Longest OSC 8 URI the snapshot writes back; a longer link is dropped.
+const MAX_LINK_BYTES: usize = 2048;
 
 const BOLD: u16 = 1;
 const DIM: u16 = 1 << 1;
@@ -168,7 +173,7 @@ struct Cell {
     text: String,
     width: u8,
     attrs: Attrs,
-    link: Option<String>,
+    link: Option<Arc<str>>,
 }
 
 impl Cell {
@@ -221,19 +226,55 @@ fn cell_text(text: &str) -> String {
 }
 
 /// A URI is written back inside an escape sequence, so one carrying control
-/// characters (which could end that sequence early) is dropped.
-fn safe_link(uri: &str) -> Option<String> {
-    (!uri.chars().any(char::is_control)).then(|| uri.to_owned())
+/// characters (which could end that sequence early) is dropped, and so is one
+/// over `MAX_LINK_BYTES`.
+fn is_safe_link(uri: &str) -> bool {
+    uri.len() <= MAX_LINK_BYTES && !uri.chars().any(char::is_control)
+}
+
+/// The snapshot link of each alacritty hyperlink, one `Arc<str>` per distinct
+/// URI, so a link repeated across the scrollback is not copied once per cell.
+#[derive(Default)]
+struct Links {
+    /// The last hyperlink seen and its answer: the cells of one OSC 8 link
+    /// share alacritty's allocation, so a run is matched by address. The
+    /// hyperlink is kept alive so that address cannot be reused meanwhile.
+    last: Option<(Hyperlink, Option<Arc<str>>)>,
+    uris: HashSet<Arc<str>>,
+}
+
+impl Links {
+    fn get(&mut self, link: Hyperlink) -> Option<Arc<str>> {
+        let same_run = |(seen, _): &&(Hyperlink, _)| std::ptr::eq(seen.uri(), link.uri());
+        if let Some((_, uri)) = self.last.as_ref().filter(same_run) {
+            return uri.clone();
+        }
+        let uri = is_safe_link(link.uri()).then(|| self.intern(link.uri()));
+        self.last = Some((link, uri.clone()));
+        uri
+    }
+
+    fn intern(&mut self, uri: &str) -> Arc<str> {
+        if let Some(known) = self.uris.get(uri) {
+            return Arc::clone(known);
+        }
+        let uri: Arc<str> = Arc::from(uri);
+        self.uris.insert(Arc::clone(&uri));
+        uri
+    }
 }
 
 fn screen(grid: &Grid<AlCell>) -> Screen {
     let history = i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
     let lines = i32::try_from(grid.screen_lines()).unwrap_or(i32::MAX);
     let columns = grid.columns();
+    let mut hyperlinks = Links::default();
     let rows = (-history..lines)
         .map(|line| {
             let row = &grid[Line(line)];
-            let cells: Vec<Cell> = (0..columns).map(|c| cell(&row[Column(c)])).collect();
+            let cells: Vec<Cell> = (0..columns)
+                .map(|c| cell(&row[Column(c)], &mut hyperlinks))
+                .collect();
             let wrapped = columns > 0 && row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
             Row { cells, wrapped }
         })
@@ -247,7 +288,7 @@ fn screen(grid: &Grid<AlCell>) -> Screen {
     }
 }
 
-fn cell(cell: &AlCell) -> Cell {
+fn cell(cell: &AlCell, links: &mut Links) -> Cell {
     let spacer = cell
         .flags
         .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
@@ -267,7 +308,7 @@ fn cell(cell: &AlCell) -> Cell {
         text: cell_text(&text),
         width,
         attrs: attrs(cell),
-        link: cell.hyperlink().and_then(|h| safe_link(h.uri())),
+        link: cell.hyperlink().and_then(|h| links.get(h)),
     }
 }
 
@@ -372,7 +413,7 @@ fn serialize(snapshot: &Snapshot) -> String {
 struct Writer {
     out: String,
     pen: Attrs,
-    link: Option<String>,
+    link: Option<Arc<str>>,
     width: usize,
     height: usize,
 }
@@ -430,7 +471,7 @@ impl Writer {
     }
 
     fn print(&mut self, cell: &Cell) {
-        self.set_link(cell.link.as_deref());
+        self.set_link(cell.link.as_ref());
         self.set_pen(cell.attrs);
         self.out.push_str(if cell.text.is_empty() {
             " "
@@ -439,12 +480,12 @@ impl Writer {
         });
     }
 
-    fn set_link(&mut self, link: Option<&str>) {
-        if self.link.as_deref() == link {
+    fn set_link(&mut self, link: Option<&Arc<str>>) {
+        if self.link.as_ref() == link {
             return;
         }
-        let _ = write!(self.out, "\x1b]8;;{}\x1b\\", link.unwrap_or_default());
-        self.link = link.map(str::to_owned);
+        let _ = write!(self.out, "\x1b]8;;{}\x1b\\", link.map_or("", |uri| &**uri));
+        self.link = link.cloned();
     }
 
     fn cursor(&mut self, screen: &Screen) {
@@ -558,6 +599,61 @@ mod tests {
             out.contains("\x1b]8;;https://example.invalid/x\x1b\\link\x1b]8;;\x1b\\"),
             "{out:?}"
         );
+    }
+
+    fn linked(uri: &str) -> Vec<u8> {
+        format!("\x1b]8;;{uri}\x1b\\link\x1b]8;;\x1b\\").into_bytes()
+    }
+
+    #[test]
+    fn snapshot_should_drop_a_link_whose_uri_is_over_2_kib() {
+        let uri = format!("https://example.invalid/{}", "a".repeat(2048));
+
+        let out = mirror(&linked(&uri)).snapshot();
+
+        assert!(
+            !out.contains("\x1b]8;;h"),
+            "snapshot of {} bytes",
+            out.len()
+        );
+    }
+
+    #[test]
+    fn snapshot_should_keep_a_link_whose_uri_is_exactly_2_kib() {
+        let prefix = "https://example.invalid/";
+        let uri = format!("{prefix}{}", "a".repeat(2048 - prefix.len()));
+
+        let out = mirror(&linked(&uri)).snapshot();
+
+        assert!(out.contains(&format!("\x1b]8;;{uri}\x1b\\link")));
+    }
+
+    #[test]
+    fn cells_of_one_link_should_share_one_uri_allocation() {
+        let mut live = mirror(&linked("https://example.invalid/x"));
+
+        let row = &live.capture().normal.rows[0];
+
+        match (&row.cells[0].link, &row.cells[3].link) {
+            (Some(first), Some(last)) => assert!(std::ptr::eq(first.as_ptr(), last.as_ptr())),
+            other => panic!("cells carry no link: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_link_sent_again_should_share_the_first_uri_allocation() {
+        let uri = "https://example.invalid/x";
+        let mut stream = linked(uri);
+        stream.extend_from_slice(b" ");
+        stream.extend(linked(uri));
+        let mut live = mirror(&stream);
+
+        let row = &live.capture().normal.rows[0];
+
+        match (&row.cells[0].link, &row.cells[5].link) {
+            (Some(first), Some(again)) => assert!(std::ptr::eq(first.as_ptr(), again.as_ptr())),
+            other => panic!("cells carry no link: {other:?}"),
+        }
     }
 
     #[test]
