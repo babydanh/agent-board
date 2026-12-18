@@ -225,6 +225,74 @@ async fn reverse_call_reaches_the_client_handler() {
     assert_eq!(reply, json!({ "folder": "C:/w" }));
 }
 
+/// Node-side callbacks that misbehave: one never answers, one throws.
+struct Unreliable;
+
+impl Service for Unreliable {
+    fn call(&self, method: &str, _params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let method = method.to_owned();
+        Box::pin(async move {
+            match method.as_str() {
+                "hang" => std::future::pending().await,
+                "throw" => Err(RpcError::service(
+                    "CompanyError",
+                    Some("usage_unavailable"),
+                    "usage is not available",
+                )),
+                other => Err(RpcError::MethodNotFound(other.to_owned())),
+            }
+        })
+    }
+}
+
+/// A server with no services and a client serving `node.*` with [`Unreliable`].
+async fn reverse_pair() -> (RpcServer, RpcClient, Hub) {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let hub = registry.hub();
+    let server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let client = RpcClient::connect(
+        &endpoint,
+        secret,
+        Registry::new().with("node", Arc::new(Unreliable)),
+    )
+    .await
+    .unwrap();
+    (server, client, hub)
+}
+
+#[tokio::test]
+async fn tc_rpc_08_reverse_call_past_its_deadline_is_a_typed_timeout() {
+    let (_server, _client, hub) = reverse_pair().await;
+    let started = Instant::now();
+    let error = hub
+        .call("node.hang", Value::Null, Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error, started.elapsed() < Duration::from_secs(2)),
+        (RpcError::Timeout(Duration::from_millis(100)), true)
+    );
+}
+
+#[tokio::test]
+async fn tc_rpc_08_throwing_reverse_handler_gives_a_typed_error() {
+    let (_server, _client, hub) = reverse_pair().await;
+    let error = hub
+        .call("node.throw", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        RpcError::service(
+            "CompanyError",
+            Some("usage_unavailable"),
+            "usage is not available"
+        )
+    );
+}
+
 #[tokio::test]
 async fn tc_rpc_05_reply_never_overtakes_an_earlier_notification() {
     let (_server, endpoint, secret) = start(ServeOptions::default());

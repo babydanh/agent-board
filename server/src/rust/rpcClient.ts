@@ -7,6 +7,8 @@
  */
 import * as net from 'node:net';
 
+import { CompanyError } from '../company/companyError.js';
+
 const HELLO_METHOD = 'rpc.hello';
 const RESYNC_METHOD = 'rpc.resync';
 const PROTOCOL_VERSION = 1;
@@ -17,6 +19,8 @@ const RECONNECT_INITIAL_MS = 100;
 const RECONNECT_MAX_MS = 5_000;
 /** Longest line accepted from Rust (mirrors the Rust side's frame limit). */
 const MAX_FRAME_CHARS = 16 * 1024 * 1024;
+/** Code of a rehydrated CompanyError whose Rust side sent none. */
+const COMPANY_ERROR_FALLBACK_CODE = 'rust_error';
 
 /** JSON-RPC error codes shared with `rust/crates/pa-rpc/src/error.rs`. */
 const WIRE_CODES = {
@@ -71,7 +75,8 @@ export interface RustRpcClientOptions {
 interface Pending {
   resolve(value: unknown): void;
   reject(error: Error): void;
-  timer: NodeJS.Timeout;
+  /** Absent for a call without a deadline. */
+  timer?: NodeJS.Timeout;
 }
 
 interface WireError {
@@ -101,7 +106,13 @@ export class RustRpcClient {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly resyncListeners = new Set<() => void>();
   private readonly handlers = new Map<string, ReverseHandler>();
-  private readonly errorFactories = new Map<string, RustErrorFactory>();
+  /** CompanyError is shared by several services (usage, folder picker, PTY host). */
+  private readonly errorFactories = new Map<string, RustErrorFactory>([
+    [
+      'CompanyError',
+      (message, code) => new CompanyError(code ?? COMPANY_ERROR_FALLBACK_CODE, message),
+    ],
+  ]);
 
   private constructor(private readonly options: RustRpcClientOptions) {}
 
@@ -112,18 +123,33 @@ export class RustRpcClient {
     return client;
   }
 
-  /** Calls `<service>.<method>` in Rust. */
-  call<T = unknown>(method: string, params: unknown = null, timeoutMs?: number): Promise<T> {
+  /**
+   * Calls `<service>.<method>` in Rust. `deadlineMs` omitted: the client
+   * default; null: no deadline, the call only fails when the pipe is lost.
+   */
+  call<T = unknown>(
+    method: string,
+    params: unknown = null,
+    deadlineMs?: number | null,
+  ): Promise<T> {
     const socket = this.socket;
     if (!socket)
       return Promise.reject(new RustRpcError('disconnected', 'rust rpc is not connected'));
     const id = this.nextId++;
-    const deadline = timeoutMs ?? this.options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+    const deadline =
+      deadlineMs === undefined
+        ? (this.options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS)
+        : deadlineMs;
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new RustRpcError('timeout', `rust rpc ${method} timed out after ${deadline} ms`));
-      }, deadline);
+      const timer =
+        deadline === null
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(
+                new RustRpcError('timeout', `rust rpc ${method} timed out after ${deadline} ms`),
+              );
+            }, deadline);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       write(socket, { jsonrpc: '2.0', id, method, params });
     });

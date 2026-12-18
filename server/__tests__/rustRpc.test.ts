@@ -13,9 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+import { CompanyError } from '../src/company/companyError.js';
 import { RustRpcClient, RustRpcError } from '../src/rust/rpcClient.js';
 import { parseRustServices, takeRustRpcEnv } from '../src/rust/services.js';
-import { createRustStub, stubReady } from '../src/rust/stub.js';
+import { createRustStub, stubReady, type StubSpec } from '../src/rust/stub.js';
 
 const RUST_DIR = fileURLToPath(new URL('../../rust', import.meta.url));
 const BUILD_TIMEOUT_MS = 600_000;
@@ -118,15 +119,42 @@ interface RosterApi {
   snapshot(): string[];
   startAgent(pane: string): Promise<{ pane: string }>;
   onChanged(listener: (event: { pane: string }) => void): () => void;
+  dispose(): void;
 }
 
-const ROSTER_SPEC = {
+const ECHO_SPEC: StubSpec<EchoApi> = {
+  members: {
+    say: { kind: 'rpc' },
+    sleep: { kind: 'rpc' },
+    fail: { kind: 'rpc' },
+    askNode: { kind: 'rpc' },
+  },
+};
+
+const ROSTER_SPEC: StubSpec<RosterApi> = {
   members: {
     snapshot: { kind: 'replica' },
     startAgent: { kind: 'rpc' },
     onChanged: { kind: 'event', notification: 'changed' },
+    dispose: { kind: 'detach' },
   },
-} as const;
+};
+
+/** Connects, retrying while the server still holds the previous (closing) peer. */
+async function connectWhenFree(endpoint: string, secret: string): Promise<RustRpcClient> {
+  let client: RustRpcClient | undefined;
+  await expect
+    .poll(
+      async () => {
+        client = await RustRpcClient.connect({ endpoint, secret }).catch(() => undefined);
+        return client !== undefined;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+  clients.push(client as RustRpcClient);
+  return client as RustRpcClient;
+}
 
 class TestUserError extends Error {
   constructor(
@@ -150,7 +178,7 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
 
   it('TC-STUB-01: a stub rpc member calls the Rust method', async () => {
     const { client } = await connected();
-    const echo = createRustStub<EchoApi>('echo', { members: { say: { kind: 'rpc' } } }, client);
+    const echo = createRustStub<EchoApi>('echo', ECHO_SPEC, client);
     expect(await echo.say('xin chào')).toBe('xin chào');
   });
 
@@ -166,7 +194,7 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
 
   it('TC-STUB-03: a lost pipe rejects the pending call with a typed error', async () => {
     const { client, echo } = await connected();
-    const stub = createRustStub<EchoApi>('echo', { members: { sleep: { kind: 'rpc' } } }, client);
+    const stub = createRustStub<EchoApi>('echo', ECHO_SPEC, client);
     const failure = stub.sleep(30_000).catch((error: unknown) => error);
     await killed(echo);
     const error = await failure;
@@ -187,7 +215,7 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
     const stub = createRustStub<EchoApi>(
       'echo',
       {
-        members: { fail: { kind: 'rpc' } },
+        ...ECHO_SPEC,
         errors: { TestUserError: (message, code) => new TestUserError(message, code) },
       },
       client,
@@ -197,17 +225,80 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
     await expect(failure).rejects.toMatchObject({ code: 'nope', message: 'echo refused' });
   });
 
-  it('a reverse call from Rust reaches the stub handler', async () => {
+  it('TC-STUB-07: a reverse call from Rust reaches the stub handler', async () => {
+    const { client } = await connected();
+    const stub = createRustStub<EchoApi>(
+      'echo',
+      { ...ECHO_SPEC, reverse: { whoami: (name: string) => `node:${name}` } },
+      client,
+    );
+    expect(await stub.askNode('herdr')).toBe('node:herdr');
+  });
+
+  it('TC-STUB-07: a throwing reverse handler reaches Rust as a typed CompanyError', async () => {
     const { client } = await connected();
     const stub = createRustStub<EchoApi>(
       'echo',
       {
-        members: { askNode: { kind: 'rpc' } },
-        reverse: { whoami: (name: string) => `node:${name}` },
+        ...ECHO_SPEC,
+        reverse: {
+          whoami: () => {
+            throw new CompanyError('usage_unavailable', 'no usage here');
+          },
+        },
       },
       client,
     );
-    expect(await stub.askNode('herdr')).toBe('node:herdr');
+    const failure = stub.askNode('usage');
+    await expect(failure).rejects.toBeInstanceOf(CompanyError);
+    await expect(failure).rejects.toMatchObject({
+      code: 'usage_unavailable',
+      message: 'no usage here',
+    });
+  });
+
+  it('a member deadlineMs overrides the client default', async () => {
+    const { client } = await connected();
+    const stub = createRustStub<EchoApi>(
+      'echo',
+      { members: { ...ECHO_SPEC.members, sleep: { kind: 'rpc', deadlineMs: 100 } } },
+      client,
+    );
+    const started = Date.now();
+    await expect(stub.sleep(5_000)).rejects.toMatchObject({ code: 'timeout' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('a member with deadlineMs null waits past the client default', async () => {
+    const endpoint = freshEndpoint();
+    const secret = randomBytes(32).toString('hex');
+    await startEcho(endpoint, secret);
+    const client = await RustRpcClient.connect({ endpoint, secret, callTimeoutMs: 50 });
+    clients.push(client);
+    const stub = createRustStub<EchoApi>(
+      'echo',
+      { members: { ...ECHO_SPEC.members, sleep: { kind: 'rpc', deadlineMs: null } } },
+      client,
+    );
+    await expect(stub.sleep(300)).resolves.toBeNull();
+  });
+
+  it('TC-STUB-08: dispose detaches the stub; a new connection is still served', async () => {
+    const { client, endpoint, secret } = await connected();
+    const roster = createRustStub<RosterApi>('roster', ROSTER_SPEC, client);
+    await stubReady(roster);
+    const seen: string[] = [];
+    roster.onChanged((event) => seen.push(event.pane));
+    roster.dispose();
+    await client.call('roster.startAgent', ['p1']);
+    expect(seen).toEqual([]);
+
+    client.close();
+    const next = await connectWhenFree(endpoint, secret);
+    const again = createRustStub<RosterApi>('roster', ROSTER_SPEC, next);
+    await stubReady(again);
+    await again.startAgent('p2');
+    expect(again.snapshot()).toEqual(['p1', 'p2']);
   });
 
   it('after a reconnect the replica is refetched', async () => {
@@ -225,6 +316,19 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
     await startEcho(endpoint, randomBytes(32).toString('hex'));
     const attempt = RustRpcClient.connect({ endpoint, secret: 'wrong' });
     await expect(attempt).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+});
+
+interface PairApi {
+  first(): Promise<void>;
+  second(): Promise<void>;
+}
+
+describe('StubSpec typing', () => {
+  it('TC-STUB-09: a StubSpec missing a member fails tsc', () => {
+    // @ts-expect-error -- `second` has no member kind
+    const partial: StubSpec<PairApi> = { members: { first: { kind: 'rpc' } } };
+    expect(Object.keys(partial.members)).toEqual(['first']);
   });
 });
 
