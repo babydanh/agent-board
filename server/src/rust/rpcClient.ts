@@ -5,6 +5,7 @@
  * handled strictly in arrival order, so a notification sent before a reply is
  * applied before that reply's promise settles.
  */
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import * as net from 'node:net';
 
 import { CompanyError } from '../company/companyError.js';
@@ -15,6 +16,8 @@ const PROTOCOL_VERSION = 1;
 const HELLO_ID = 0;
 const DEFAULT_CALL_TIMEOUT_MS = 10_000;
 const HELLO_TIMEOUT_MS = 5_000;
+/** Bytes of the hello nonce the server must sign with the secret. */
+const HELLO_NONCE_BYTES = 32;
 const RECONNECT_INITIAL_MS = 100;
 const RECONNECT_MAX_MS = 5_000;
 /** Longest line accepted from Rust (mirrors the Rust side's frame limit). */
@@ -208,12 +211,13 @@ export class RustRpcClient {
         () => fail(new RustRpcError('timeout', 'rust rpc handshake timed out')),
         HELLO_TIMEOUT_MS,
       );
+      const nonce = randomBytes(HELLO_NONCE_BYTES).toString('hex');
       socket.once('connect', () =>
         write(socket, {
           jsonrpc: '2.0',
           id: HELLO_ID,
           method: HELLO_METHOD,
-          params: { secret: this.options.secret, protocol: PROTOCOL_VERSION },
+          params: { secret: this.options.secret, protocol: PROTOCOL_VERSION, nonce },
         }),
       );
       socket.on('data', (chunk: string) => {
@@ -224,7 +228,7 @@ export class RustRpcClient {
             this.handleLine(socket, line);
             continue;
           }
-          const refusal = helloRefusal(line);
+          const refusal = helloRefusal(line, serverProof(this.options.secret, nonce));
           if (refusal) return fail(refusal);
           // close() may have run while this (re)connect was in its handshake.
           if (this.closed) return fail(new RustRpcError('disconnected', 'rust rpc client closed'));
@@ -360,13 +364,35 @@ function write(socket: net.Socket, frame: Record<string, unknown>): void {
   if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`);
 }
 
-/** The refusal carried by the hello reply, or null when it was accepted. */
-function helloRefusal(line: string): RustRpcError | null {
+/** What a server that knows the secret answers to `nonce`: hex HMAC-SHA256. */
+function serverProof(secret: string, nonce: string): string {
+  return createHmac('sha256', secret).update(nonce).digest('hex');
+}
+
+/** Constant-time equality of two strings (only the length can leak). */
+function sameSecretText(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+/**
+ * The refusal carried by the hello reply, or null when it was accepted and
+ * the server proved it knows the secret (so nothing from an impostor is trusted).
+ */
+function helloRefusal(line: string, expectedProof: string): RustRpcError | null {
   try {
     const frame = JSON.parse(line) as Frame;
-    if (frame.id === HELLO_ID && !frame.error) return null;
+    if (frame.id === HELLO_ID && !frame.error) {
+      const proof = (frame.result as { proof?: unknown } | null)?.proof;
+      if (typeof proof === 'string' && sameSecretText(proof, expectedProof)) return null;
+      return new RustRpcError('unauthorized', 'rust rpc server did not prove the secret');
+    }
     if (frame.error?.code === WIRE_CODES.unauthorized) {
       return new RustRpcError('unauthorized', 'rust rpc refused the secret');
+    }
+    if (frame.error?.code === WIRE_CODES.busy) {
+      return new RustRpcError('busy', 'rust rpc already serves another connection');
     }
   } catch {
     // Falls through to a protocol error.

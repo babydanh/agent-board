@@ -11,7 +11,7 @@ use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::codec::{self, Frame};
-use crate::{Hub, Notification, Registry, RpcError, RpcStream};
+use crate::{Notification, Registry, RpcError, RpcStream};
 
 /// Sent once after notifications were dropped: the peer must refetch full state.
 pub const RESYNC: &str = "rpc.resync";
@@ -113,14 +113,14 @@ pub(crate) struct Inbound {
 }
 
 impl Peer {
-    /// Starts the reader and writer tasks; `hub` (server side) learns the peer
-    /// before any request can run.
+    /// Starts the reader and writer tasks; `first` (the server's hello reply)
+    /// is written before any other frame.
     pub(crate) fn start(
         reader: BufReader<ReadHalf<RpcStream>>,
         writer: WriteHalf<RpcStream>,
         inbound: Inbound,
         limits: &Limits,
-        hub: Option<&Hub>,
+        first: Option<String>,
     ) -> Arc<Self> {
         let peer = Arc::new(Self {
             outbox: Outbox {
@@ -133,8 +133,8 @@ impl Peer {
             next_id: AtomicU64::new(1),
             tasks: Mutex::default(),
         });
-        if let Some(hub) = hub {
-            hub.attach(Arc::clone(&peer));
+        if let Some(frame) = first {
+            peer.outbox.push(frame);
         }
         let read = tokio::spawn(read_loop(
             Arc::clone(&peer),

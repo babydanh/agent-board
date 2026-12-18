@@ -312,6 +312,13 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
     await expect.poll(() => roster.snapshot(), { timeout: 10_000 }).toEqual(['b']);
   });
 
+  it('a second connection is refused as busy while the first is alive', async () => {
+    const { endpoint, secret } = await connected();
+    await expect(RustRpcClient.connect({ endpoint, secret })).rejects.toMatchObject({
+      code: 'busy',
+    });
+  });
+
   it('a wrong secret is refused at connect', async () => {
     const endpoint = freshEndpoint();
     await startEcho(endpoint, randomBytes(32).toString('hex'));
@@ -348,6 +355,8 @@ async function fakeRustServer(
   options: {
     holdHello?: (index: number) => boolean;
     onFrame?: (c: FakeConnection, f: WireFrame) => void;
+    /** Answer hellos as an impostor that does not know the secret. */
+    forgeProof?: boolean;
   } = {},
 ) {
   const endpoint = freshEndpoint();
@@ -362,7 +371,9 @@ async function fakeRustServer(
         const nonce = connection.hello?.params?.nonce;
         const proof =
           typeof nonce === 'string'
-            ? createHmac('sha256', secret).update(nonce).digest('hex')
+            ? createHmac('sha256', options.forgeProof ? 'guess' : secret)
+                .update(nonce)
+                .digest('hex')
             : undefined;
         connection.send({ jsonrpc: '2.0', id: 0, result: { protocol: 1, proof } });
       },
@@ -427,6 +438,13 @@ describe('Rust RPC client against a scripted server', () => {
     expect(await Promise.race([closed, sleep(2_000).then(() => false)])).toBe(true);
     await expect(client.call('echo.say', ['x'], 200)).rejects.toMatchObject({
       code: 'disconnected',
+    });
+  });
+
+  it('a server that cannot prove the secret is refused', async () => {
+    const fake = await fakeRustServer(secret, { forgeProof: true });
+    await expect(RustRpcClient.connect({ endpoint: fake.endpoint, secret })).rejects.toMatchObject({
+      code: 'unauthorized',
     });
   });
 

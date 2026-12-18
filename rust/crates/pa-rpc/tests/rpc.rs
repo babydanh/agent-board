@@ -408,7 +408,7 @@ async fn tc_rpc_06_queue_overflow_sends_resync_then_flows_again() {
         ..ServeOptions::default()
     });
     let mut raw = Raw::open(&endpoint).await;
-    raw.send(&json!({ "jsonrpc": "2.0", "id": 0, "method": "rpc.hello", "params": { "secret": secret.expose() } })).await;
+    raw.send(&json!({ "jsonrpc": "2.0", "id": 0, "method": "rpc.hello", "params": { "secret": secret.expose(), "nonce": "n" } })).await;
     assert!(raw.recv().await.unwrap().get("result").is_some());
     raw.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "probe.emit", "params": { "count": 50_000 } })).await;
 
@@ -474,6 +474,50 @@ async fn tc_rpc_07_socket_is_owner_only_and_cannot_be_rebound() {
         tokio::net::UnixListener::bind(path).is_err(),
         "a second listener bound the socket"
     );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_client_that_left_before_accept_does_not_wedge_the_pipe() {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    // The accept task has not run yet (current-thread runtime, no await so far),
+    // so its first connect() finds a client that already left (ERROR_NO_DATA).
+    drop(ClientOptions::new().open(endpoint.as_str()).unwrap());
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        drop(ClientOptions::new().open(endpoint.as_str()));
+    }
+    let client = RpcClient::connect(&endpoint, secret, Registry::new()).await;
+    let reply = client
+        .unwrap()
+        .call("probe.echo", json!(1), CALL_TIMEOUT)
+        .await;
+    assert_eq!(reply, Ok(json!(1)));
+}
+
+#[tokio::test]
+async fn a_second_client_is_refused_while_the_first_is_connected() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let _first = connect(&endpoint, &secret).await;
+    let second = RpcClient::connect(&endpoint, secret.clone(), Registry::new()).await;
+    assert_eq!(second.unwrap_err(), RpcError::Busy);
+}
+
+#[tokio::test]
+async fn a_new_client_is_admitted_once_the_first_left() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    drop(connect(&endpoint, &secret).await);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let client = loop {
+        match RpcClient::connect(&endpoint, secret.clone(), Registry::new()).await {
+            Ok(client) => break client,
+            Err(error) => assert!(Instant::now() < deadline, "still refused: {error:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let reply = client.call("probe.echo", json!(2), CALL_TIMEOUT).await;
+    assert_eq!(reply, Ok(json!(2)));
 }
 
 #[test]
