@@ -35,8 +35,66 @@ const QUIT: &str = "Thoát";
 #[derive(Default)]
 pub struct Board {
     host: Mutex<Option<JoinHandle<()>>>,
-    /// Set while a start/restart/quit runs, so a double click does nothing.
-    busy: AtomicBool,
+    /// The start/restart in flight, so a double click does nothing.
+    tasks: Exclusive,
+}
+
+/// At most one start/restart in flight; quit closes it for good and aborts
+/// the task in flight, so "Thoát" works while the app is busy.
+#[derive(Default)]
+struct Exclusive(Mutex<Slot>);
+
+#[derive(Default)]
+struct Slot {
+    running: Option<(u64, JoinHandle<()>)>,
+    next_id: u64,
+    closed: bool,
+}
+
+impl Exclusive {
+    /// Runs `spawn(id)` unless a task runs or quit began; the task calls
+    /// `finish(id)` when it ends.
+    fn try_start(&self, spawn: impl FnOnce(u64) -> JoinHandle<()>) -> bool {
+        let mut slot = self.lock();
+        if slot.closed || slot.running.is_some() {
+            return false;
+        }
+        let id = slot.next_id;
+        slot.next_id += 1;
+        // Spawned under the lock: a task that ends at once waits in `finish`
+        // until its handle is stored, so the slot never keeps a finished task.
+        slot.running = Some((id, spawn(id)));
+        true
+    }
+
+    /// Frees the slot if task `id` still holds it.
+    fn finish(&self, id: u64) {
+        let mut slot = self.lock();
+        if slot
+            .running
+            .as_ref()
+            .is_some_and(|(running, _)| *running == id)
+        {
+            slot.running = None;
+        }
+    }
+
+    /// Refuses new tasks and aborts the one in flight; `false` when quit
+    /// already began.
+    fn close(&self) -> bool {
+        let mut slot = self.lock();
+        if std::mem::replace(&mut slot.closed, true) {
+            return false;
+        }
+        if let Some((_, task)) = slot.running.take() {
+            task.abort();
+        }
+        true
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,41 +105,44 @@ enum Choice {
 }
 
 /// First start, from `setup`.
-pub fn start(app: AppHandle) {
+pub fn start(app: &AppHandle) {
     run_exclusive(app, |app| async move { open(&app).await });
 }
 
 /// Tray "Khởi động lại server": stops the app's own server (and its agents),
 /// then starts again through the same check as the first start.
-pub fn restart(app: AppHandle) {
+pub fn restart(app: &AppHandle) {
     run_exclusive(app, |app| async move {
         stop_own(&app).await;
         open(&app).await
     });
 }
 
-/// Tray "Thoát": stops the app's own server, then exits.
+/// Tray "Thoát": aborts a start/restart in flight, stops the app's own
+/// server, then exits. Works while busy; a second click does nothing.
 pub fn quit(app: AppHandle) {
-    run_exclusive(app, |app| async move {
+    if !app.state::<Board>().tasks.close() {
+        return;
+    }
+    async_runtime::spawn(async move {
         stop_own(&app).await;
         app.exit(0);
-        Ok(())
     });
 }
 
-fn run_exclusive<F, Fut>(app: AppHandle, task: F)
+fn run_exclusive<F, Fut>(app: &AppHandle, task: F)
 where
     F: FnOnce(AppHandle) -> Fut + Send + 'static,
     Fut: Future<Output = Result<(), String>> + Send + 'static,
 {
-    if app.state::<Board>().busy.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    async_runtime::spawn(async move {
-        if let Err(message) = task(app.clone()).await {
-            alert(&app, &message);
-        }
-        app.state::<Board>().busy.store(false, Ordering::Release);
+    let worker = app.clone();
+    app.state::<Board>().tasks.try_start(move |id| {
+        async_runtime::spawn(async move {
+            if let Err(message) = task(worker.clone()).await {
+                alert(&worker, &message);
+            }
+            worker.state::<Board>().tasks.finish(id);
+        })
     });
 }
 
@@ -295,7 +356,74 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
+
+    /// Reports when the task future is dropped (finished or aborted).
+    struct OnDrop(mpsc::Sender<()>);
+
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    fn endless(dropped: mpsc::Sender<()>) -> JoinHandle<()> {
+        // Owned by the future from the start, so dropping it even before its
+        // first poll reports.
+        let guard = OnDrop(dropped);
+        async_runtime::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        })
+    }
+
+    #[test]
+    fn a_second_start_while_one_runs_is_ignored() {
+        let tasks = Exclusive::default();
+        let (tx, _rx) = mpsc::channel();
+        let first = tasks.try_start(|_| endless(tx.clone()));
+        let second = tasks.try_start(|_| endless(tx));
+        assert!(first && !second);
+    }
+
+    #[test]
+    fn a_finished_task_frees_the_slot() {
+        let tasks = Exclusive::default();
+        let (tx, _rx) = mpsc::channel();
+        let mut first = None;
+        tasks.try_start(|id| {
+            first = Some(id);
+            endless(tx.clone())
+        });
+        tasks.finish(first.unwrap());
+        assert!(tasks.try_start(|_| endless(tx)));
+    }
+
+    #[test]
+    fn closing_aborts_the_task_in_flight() {
+        let tasks = Exclusive::default();
+        let (tx, rx) = mpsc::channel();
+        tasks.try_start(|_| endless(tx));
+        assert!(tasks.close());
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn nothing_starts_after_close() {
+        let tasks = Exclusive::default();
+        tasks.close();
+        let (tx, _rx) = mpsc::channel();
+        assert!(!tasks.try_start(|_| endless(tx)));
+    }
+
+    #[test]
+    fn quit_begins_only_once() {
+        let tasks = Exclusive::default();
+        let first = tasks.close();
+        assert!(first && !tasks.close());
+    }
 
     #[test]
     fn stop_is_chosen_for_a_verified_board() {

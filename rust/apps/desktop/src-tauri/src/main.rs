@@ -28,7 +28,7 @@ fn main() {
         .manage(board::Board::default())
         .setup(|app| {
             tray(app.handle())?;
-            board::start(app.handle().clone());
+            board::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -65,7 +65,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Agent Board")
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => show_window(app),
-            MENU_RESTART => board::restart(app.clone()),
+            MENU_RESTART => board::restart(app),
             MENU_QUIT => board::quit(app.clone()),
             _ => {}
         });
