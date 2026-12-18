@@ -21,8 +21,6 @@ use crate::{MAIN_WINDOW, resources, show_window};
 
 /// The port the app's own server binds (same as `board-start.ps1`).
 const BOARD_PORT: u16 = 3197;
-/// The Node bundle next to this source tree (dev fallback).
-const REPO_CLI_JS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../dist/cli.js");
 /// Node start-up, including the first workspace scan.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// A stopped board must free its port within this time.
@@ -155,7 +153,10 @@ fn choice(result: MessageDialogResult, can_stop: bool) -> Choice {
 /// Starts the host in-process and waits until the board answers on our port.
 async fn launch(app: &AppHandle) -> Result<(), String> {
     let resource_dir = app.path().resource_dir().ok();
-    let paths = resources::resolve(resource_dir.as_deref(), Path::new(REPO_CLI_JS));
+    let paths = resources::resolve(
+        resource_dir.as_deref(),
+        resources::DEV_CLI_JS.map(Path::new),
+    )?;
     let config = host::Config {
         node: paths.node,
         script: paths.script,
