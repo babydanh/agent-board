@@ -4,7 +4,7 @@
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -43,9 +43,10 @@ pub enum Probe {
 const SERVER_JSON: [&str; 2] = [".pixel-agents", "server.json"];
 /// A loopback board answers at once; anything slower is not one.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
-const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// The whole exchange, so a peer that dribbles bytes cannot stall the app.
+const HEALTH_DEADLINE: Duration = Duration::from_secs(3);
 /// A health reply is a few dozen bytes.
-const MAX_REPLY: u64 = 64 * 1024;
+const MAX_REPLY: usize = 64 * 1024;
 
 /// Decides between starting a server and offering the board that answers.
 ///
@@ -117,17 +118,36 @@ pub fn parse_health(reply: &[u8]) -> Option<u32> {
 }
 
 /// Asks `http://127.0.0.1:<port>/api/health`; the pid of the board, if one answers.
+/// Gives up after `HEALTH_DEADLINE` in total, not per read.
 pub fn health_pid(port: u16) -> Option<u32> {
+    let deadline = Instant::now() + HEALTH_DEADLINE;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok()?;
-    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
-    stream.set_write_timeout(Some(READ_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(time_left(deadline)?)).ok()?;
     let request =
         format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).ok()?;
     let mut reply = Vec::new();
-    stream.take(MAX_REPLY).read_to_end(&mut reply).ok()?;
+    let mut chunk = [0u8; 4096];
+    loop {
+        stream.set_read_timeout(Some(time_left(deadline)?)).ok()?;
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        reply.extend_from_slice(chunk.get(..read)?);
+        if reply.len() > MAX_REPLY {
+            return None;
+        }
+    }
     parse_health(&reply)
+}
+
+/// Time until `deadline`; `None` once it passed (a zero timeout is invalid).
+fn time_left(deadline: Instant) -> Option<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
 }
 
 /// `<home>/.pixel-agents/server.json`, if present and valid.
@@ -390,6 +410,29 @@ mod tests {
         let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), mine(42));
         let shown = format!("{probe:?} {:?}", record(OWN, 42, true));
         assert!(!shown.contains("tok-123"));
+    }
+
+    #[test]
+    fn a_reply_dribbled_byte_by_byte_is_cut_at_the_total_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            // Each byte comes well within any per-read timeout, for 8 s.
+            for _ in 0..80 {
+                if socket.write_all(b" ").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let started = std::time::Instant::now();
+        let answer = health_pid(port);
+        let took = started.elapsed();
+        assert!(
+            answer.is_none() && took < Duration::from_secs(4),
+            "{took:?}"
+        );
     }
 
     #[test]
