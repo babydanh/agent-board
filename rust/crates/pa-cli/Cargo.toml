@@ -11,9 +11,14 @@ name = "pixel-agents"
 path = "src/main.rs"
 
 [dependencies]
+pa-os = { path = "../pa-os" }
 pa-rpc = { path = "../pa-rpc" }
 pa-server = { path = "../pa-server" }
 pa-services = { path = "../pa-services" }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+serde_json = "1.0.154"
 
 [lints]
 workspace = true

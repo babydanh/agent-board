@@ -1,0 +1,355 @@
+//! Integration tests for the host-to-Node RPC (task 1.1, TC-RPC-01..07).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use pa_rpc::{
+    BoxFuture, Endpoint, Hub, Registry, RpcClient, RpcError, RpcServer, Secret, ServeOptions,
+    Service,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Test service: echo, slow calls, notification bursts and a roster-like start.
+struct Probe {
+    hub: Hub,
+}
+
+impl Service for Probe {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let hub = self.hub.clone();
+        let method = method.to_owned();
+        Box::pin(async move {
+            match method.as_str() {
+                "echo" => Ok(params),
+                "wait" => {
+                    let ms = params["ms"].as_u64().unwrap_or(0);
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    Ok(Value::Null)
+                }
+                "emit" => {
+                    let count = params["count"].as_u64().unwrap_or(0);
+                    for n in 0..count {
+                        hub.notify("probe.tick", &json!({ "n": n }));
+                    }
+                    Ok(json!({ "sent": count }))
+                }
+                "start" => {
+                    let pane = params["pane"].clone();
+                    hub.notify("probe.roster", &json!({ "pane": pane }));
+                    Ok(json!({ "pane": pane }))
+                }
+                "fail" => Err(RpcError::service(
+                    "HerdrError",
+                    Some("not_found"),
+                    "no such pane",
+                )),
+                other => Err(RpcError::MethodNotFound(other.to_owned())),
+            }
+        })
+    }
+}
+
+fn start(options: ServeOptions) -> (RpcServer, Endpoint, Secret) {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let hub = registry.hub();
+    let registry = registry.with("probe", Arc::new(Probe { hub }));
+    let server = RpcServer::serve_with(&endpoint, secret.clone(), registry, options).unwrap();
+    (server, endpoint, secret)
+}
+
+async fn connect(endpoint: &Endpoint, secret: &Secret) -> RpcClient {
+    RpcClient::connect(endpoint, secret.clone(), Registry::new())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn call_returns_the_service_result() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let client = connect(&endpoint, &secret).await;
+    let reply = client
+        .call("probe.echo", json!({ "a": 1 }), CALL_TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({ "a": 1 }));
+}
+
+#[tokio::test]
+async fn service_error_arrives_typed_with_class_and_code() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let client = connect(&endpoint, &secret).await;
+    let error = client
+        .call("probe.fail", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        RpcError::service("HerdrError", Some("not_found"), "no such pane")
+    );
+}
+
+#[tokio::test]
+async fn unknown_service_is_method_not_found() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let client = connect(&endpoint, &secret).await;
+    let error = client
+        .call("nobody.here", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RpcError::MethodNotFound(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn tc_rpc_01_wrong_secret_is_refused() {
+    let (_server, endpoint, _secret) = start(ServeOptions::default());
+    let wrong = Secret::generate().unwrap();
+    let error = RpcClient::connect(&endpoint, wrong, Registry::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error, RpcError::Unauthorized);
+}
+
+#[tokio::test]
+async fn tc_rpc_02_deadline_gives_a_typed_timeout() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let client = connect(&endpoint, &secret).await;
+    let started = Instant::now();
+    let error = client
+        .call(
+            "probe.wait",
+            json!({ "ms": 5_000 }),
+            Duration::from_millis(100),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, RpcError::Timeout(Duration::from_millis(100)));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn tc_rpc_03_ten_thousand_notifications_arrive_in_order() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let mut client = connect(&endpoint, &secret).await;
+    client
+        .call("probe.emit", json!({ "count": 10_000 }), CALL_TIMEOUT)
+        .await
+        .unwrap();
+    for expected in 0..10_000_u64 {
+        let note = client.next_notification().await.unwrap();
+        assert_eq!(
+            (note.method.as_str(), note.params["n"].as_u64()),
+            ("probe.tick", Some(expected))
+        );
+    }
+}
+
+#[tokio::test]
+async fn tc_rpc_04_peer_killed_mid_call_gives_a_typed_error() {
+    let (server, endpoint, secret) = start(ServeOptions::default());
+    let client = connect(&endpoint, &secret).await;
+    let killer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        server.shutdown();
+    });
+    let started = Instant::now();
+    let error = client
+        .call(
+            "probe.wait",
+            json!({ "ms": 30_000 }),
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap_err();
+    killer.await.unwrap();
+    assert_eq!(error, RpcError::Disconnected);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn tc_rpc_04_reverse_call_to_a_vanished_client_gives_a_typed_error() {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let hub = registry.hub();
+    let _server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let client = connect(&endpoint, &secret).await;
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let error = hub
+        .call("node.workspaceFor", Value::Null, Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, RpcError::Disconnected | RpcError::NotConnected),
+        "{error:?}"
+    );
+}
+
+/// Node-side callback used by the reverse-call test.
+struct Folders;
+
+impl Service for Folders {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let answer = match method {
+            "workspaceFor" => Ok(json!({ "folder": params["path"] })),
+            other => Err(RpcError::MethodNotFound(other.to_owned())),
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+#[tokio::test]
+async fn reverse_call_reaches_the_client_handler() {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let hub = registry.hub();
+    let _server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let _client = RpcClient::connect(
+        &endpoint,
+        secret,
+        Registry::new().with("node", Arc::new(Folders)),
+    )
+    .await
+    .unwrap();
+    let reply = hub
+        .call("node.workspaceFor", json!({ "path": "C:/w" }), CALL_TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({ "folder": "C:/w" }));
+}
+
+#[tokio::test]
+async fn tc_rpc_05_reply_never_overtakes_an_earlier_notification() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let mut client = connect(&endpoint, &secret).await;
+    for pane in 0..200 {
+        client
+            .call("probe.start", json!({ "pane": pane }), CALL_TIMEOUT)
+            .await
+            .unwrap();
+        let note = client
+            .try_next_notification()
+            .expect("roster notification before the reply");
+        assert_eq!(note.params["pane"], json!(pane));
+    }
+}
+
+/// Raw NDJSON connection, so the test controls when frames are read.
+struct Raw {
+    reader: BufReader<tokio::io::ReadHalf<pa_rpc::RpcStream>>,
+    writer: tokio::io::WriteHalf<pa_rpc::RpcStream>,
+}
+
+impl Raw {
+    async fn open(endpoint: &Endpoint) -> Raw {
+        let (read, writer) = tokio::io::split(endpoint.connect().await.unwrap());
+        Raw {
+            reader: BufReader::new(read),
+            writer,
+        }
+    }
+
+    async fn send(&mut self, frame: &Value) {
+        let mut line = serde_json::to_vec(frame).unwrap();
+        line.push(b'\n');
+        self.writer.write_all(&line).await.unwrap();
+    }
+
+    /// Next frame, or None at end of stream.
+    async fn recv(&mut self) -> Option<Value> {
+        let mut line = String::new();
+        let read = tokio::time::timeout(CALL_TIMEOUT, self.reader.read_line(&mut line))
+            .await
+            .unwrap()
+            .ok()?;
+        (read > 0).then(|| serde_json::from_str(&line).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn tc_rpc_06_queue_overflow_sends_resync_then_flows_again() {
+    let (_server, endpoint, secret) = start(ServeOptions {
+        queue_capacity: 8,
+        ..ServeOptions::default()
+    });
+    let mut raw = Raw::open(&endpoint).await;
+    raw.send(&json!({ "jsonrpc": "2.0", "id": 0, "method": "rpc.hello", "params": { "secret": secret.expose() } })).await;
+    assert!(raw.recv().await.unwrap().get("result").is_some());
+    raw.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "probe.emit", "params": { "count": 50_000 } })).await;
+
+    let (mut ticks, mut resync, mut replied) = (0, false, false);
+    while !(resync && replied) {
+        let frame = raw.recv().await.unwrap();
+        match frame["method"].as_str() {
+            Some("probe.tick") => ticks += 1,
+            Some("rpc.resync") => resync = true,
+            _ => replied |= frame["id"] == json!(1),
+        }
+    }
+    assert!(ticks < 50_000, "overflow dropped nothing: {ticks}");
+
+    raw.send(
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "probe.emit", "params": { "count": 3 } }),
+    )
+    .await;
+    let mut after = Vec::new();
+    while after.len() < 4 {
+        after.push(raw.recv().await.unwrap());
+    }
+    let methods: Vec<_> = after
+        .iter()
+        .map(|f| f["method"].as_str().unwrap_or("reply"))
+        .collect();
+    assert_eq!(methods, ["probe.tick", "probe.tick", "probe.tick", "reply"]);
+}
+
+#[tokio::test]
+async fn tc_rpc_07_first_frame_without_the_secret_is_refused_and_closed() {
+    let (_server, endpoint, _secret) = start(ServeOptions::default());
+    let mut raw = Raw::open(&endpoint).await;
+    raw.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "probe.echo", "params": {} }))
+        .await;
+    let reply = raw.recv().await.unwrap();
+    assert_eq!(reply["error"]["code"], json!(-32002));
+    assert!(
+        raw.recv().await.is_none(),
+        "connection stays open after a refused handshake"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn tc_rpc_07_second_creator_cannot_take_the_pipe_name() {
+    let (_server, endpoint, _secret) = start(ServeOptions::default());
+    let second = tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(endpoint.as_str());
+    assert!(second.is_err(), "a second first-instance pipe was created");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tc_rpc_07_socket_is_owner_only_and_cannot_be_rebound() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_server, endpoint, _secret) = start(ServeOptions::default());
+    let path = std::path::Path::new(endpoint.as_str());
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(path), mode(path.parent().unwrap())), (0o600, 0o700));
+    assert!(
+        tokio::net::UnixListener::bind(path).is_err(),
+        "a second listener bound the socket"
+    );
+}
+
+#[test]
+fn secret_debug_output_never_shows_the_value() {
+    let secret = Secret::generate().unwrap();
+    assert!(!format!("{secret:?}").contains(secret.expose()));
+}
