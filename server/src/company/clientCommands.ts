@@ -412,6 +412,22 @@ function numberField(msg: Record<string, unknown>, key: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/**
+ * Largest terminal a client may ask for. The PTY helper mirrors every screen
+ * cell, so an unbounded size (65535 x 65535 is over 100 GB) would take down
+ * the helper and every terminal in it. The Rust helper refuses the same sizes.
+ */
+const TERMINAL_MAX_COLS = 1000;
+const TERMINAL_MAX_ROWS = 500;
+
+/** A whole number from 1 to `max`, or null. */
+function terminalSizeField(msg: Record<string, unknown>, key: string, max: number): number | null {
+  const value = msg[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
+    ? value
+    : null;
+}
+
 function objectField(msg: Record<string, unknown>, key: string): Record<string, unknown> | null {
   const value = msg[key];
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -1690,10 +1706,25 @@ async function terminalAttach(
     fail(send, requestId, 'invalid_terminal_attach', 'Cần có sessionId và runEpoch.');
     return;
   }
+  const cols =
+    msg.cols === undefined || msg.cols === null
+      ? COMPANY_DEFAULT_TERMINAL_COLS
+      : terminalSizeField(msg, 'cols', TERMINAL_MAX_COLS);
+  const rows =
+    msg.rows === undefined || msg.rows === null
+      ? COMPANY_DEFAULT_TERMINAL_ROWS
+      : terminalSizeField(msg, 'rows', TERMINAL_MAX_ROWS);
+  if (cols === null || rows === null) {
+    fail(
+      send,
+      requestId,
+      'invalid_terminal_attach',
+      `cols và rows phải là số nguyên từ 1 đến ${TERMINAL_MAX_COLS} và ${TERMINAL_MAX_ROWS}.`,
+    );
+    return;
+  }
   const terminal = requireTerminal(requestId, services, send);
   if (!terminal) return;
-  const cols = numberField(msg, 'cols') ?? COMPANY_DEFAULT_TERMINAL_COLS;
-  const rows = numberField(msg, 'rows') ?? COMPANY_DEFAULT_TERMINAL_ROWS;
   let notifiedLeaseId: string | null = null;
   const handle = await terminal.attach(sessionId, runEpoch, cols, rows, (leaseId) => {
     notifiedLeaseId = leaseId;
@@ -1754,15 +1785,15 @@ async function terminalResize(
 ): Promise<void> {
   const sessionId = stringField(msg, 'sessionId');
   const runEpoch = numberField(msg, 'runEpoch');
-  const cols = numberField(msg, 'cols');
-  const rows = numberField(msg, 'rows');
+  const cols = terminalSizeField(msg, 'cols', TERMINAL_MAX_COLS);
+  const rows = terminalSizeField(msg, 'rows', TERMINAL_MAX_ROWS);
   const leaseId = stringField(msg, 'leaseId');
   if (!sessionId || runEpoch === null || cols === null || rows === null || !leaseId) {
     fail(
       send,
       requestId,
       'invalid_terminal_resize',
-      'Cần có sessionId, runEpoch, cols, rows và leaseId.',
+      `Cần có sessionId, runEpoch, leaseId và cols, rows là số nguyên từ 1 đến ${TERMINAL_MAX_COLS} và ${TERMINAL_MAX_ROWS}.`,
     );
     return;
   }

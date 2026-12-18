@@ -411,11 +411,23 @@ fn field<T: for<'de> Deserialize<'de>>(request: &Value, key: &str) -> Result<T, 
     T::deserialize(&request[key]).map_err(|err| HostError::failed(format!("{key}: {err}")))
 }
 
+/// Widest PTY the host starts or resizes to.
+const MAX_COLS: u16 = 1000;
+/// Tallest PTY the host starts or resizes to.
+const MAX_ROWS: u16 = 500;
+
+/// The mirror allocates cols x rows cells per screen, so an unbounded size
+/// (65535 x 65535 is over 100 GB) would abort the host and every PTY in it.
 fn check_size(cols: u16, rows: u16) -> Result<(), HostError> {
     if cols == 0 || rows == 0 {
         return Err(HostError::failed(
             "resizing must be done using positive cols and rows",
         ));
+    }
+    if cols > MAX_COLS || rows > MAX_ROWS {
+        return Err(HostError::failed(format!(
+            "cols and rows must not exceed {MAX_COLS} and {MAX_ROWS}"
+        )));
     }
     Ok(())
 }
@@ -969,6 +981,50 @@ mod tests {
 
         assert_eq!(killed, json!({"id": "2", "ok": true}));
         assert_eq!(exit["sessionId"], "s");
+    }
+
+    #[test]
+    fn resize_beyond_the_size_limit_should_fail_and_keep_the_session() {
+        let (host, rx) = host(4);
+        spawn_shell(&host, "1", "s");
+        let _ = reply(&rx, "1");
+
+        let _ =
+            host.handle_line(r#"{"id":"2","op":"resize","sessionId":"s","cols":1001,"rows":24}"#);
+        let wide = reply(&rx, "2");
+        let _ =
+            host.handle_line(r#"{"id":"3","op":"resize","sessionId":"s","cols":80,"rows":501}"#);
+        let tall = reply(&rx, "3");
+        let _ =
+            host.handle_line(r#"{"id":"4","op":"resize","sessionId":"s","cols":1000,"rows":500}"#);
+        let largest = reply(&rx, "4");
+        host.dispose();
+
+        assert_eq!(
+            (
+                wide["errorCode"].clone(),
+                tall["errorCode"].clone(),
+                largest
+            ),
+            (
+                json!("pty_request_failed"),
+                json!("pty_request_failed"),
+                json!({"id": "4", "ok": true})
+            )
+        );
+    }
+
+    #[test]
+    fn spawn_beyond_the_size_limit_should_fail_with_the_generic_code() {
+        let (host, rx) = host(4);
+        let (file, args) = shell();
+        let mut line: Value = serde_json::from_str(&spawn_line("1", "s", &file, &args))
+            .expect("spawn_line builds JSON");
+        line["spec"]["rows"] = json!(501);
+
+        let _ = host.handle_line(&line.to_string());
+
+        assert_eq!(reply(&rx, "1")["errorCode"], "pty_request_failed");
     }
 
     #[test]
