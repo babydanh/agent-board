@@ -1,0 +1,109 @@
+/**
+ * Fake external programs for the board under test. Each fake is a script in
+ * contract/fakes/bin/<name>.cjs; installFakes() puts a same-named entry point
+ * in a temp bin directory (a copy of a compiled shim exe on Windows, a sh
+ * script elsewhere), and fakeEnv() puts that directory first on PATH in the
+ * environment handed to the board only. The real PATH is never changed.
+ */
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FAKES_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fakes');
+const FAKES_BIN = path.join(FAKES_ROOT, 'bin');
+const SHIM_SOURCE = path.join(FAKES_ROOT, 'shim.cs');
+const CSC = path.join(
+  process.env.WINDIR ?? 'C:\\Windows',
+  'Microsoft.NET',
+  'Framework64',
+  'v4.0.30319',
+  'csc.exe',
+);
+
+const common = createRequire(import.meta.url)(path.join(FAKES_BIN, '_common.cjs')) as {
+  PNG_1X1_BASE64: string;
+};
+export const PNG_1X1 = Buffer.from(common.PNG_1X1_BASE64, 'base64');
+
+export interface FakeCall {
+  args: string[];
+}
+
+export interface Fakes {
+  /** Directory put first on the board's PATH. */
+  bin: string;
+  /** Directory of the fakes' config files and call log. */
+  state: string;
+  /** The calls made so far, in order, optionally of one program only. */
+  calls(name?: string): FakeCall[];
+  /** Scripted behaviour for one program, read by the fake at each call. */
+  configure(name: string, config: unknown): void;
+}
+
+/** Compiles the Windows shim once per shim source, shared by all test files. */
+function windowsShim(): string {
+  const source = fs.readFileSync(SHIM_SOURCE);
+  const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
+  const exe = path.join(os.tmpdir(), `pxl-contract-shim-${hash}.exe`);
+  if (fs.existsSync(exe)) return exe;
+  const scratch = `${exe}.${process.pid}.tmp.exe`;
+  execFileSync(CSC, ['/nologo', '/target:exe', `/out:${scratch}`, SHIM_SOURCE], {
+    windowsHide: true,
+  });
+  try {
+    fs.renameSync(scratch, exe);
+  } catch {
+    fs.rmSync(scratch, { force: true }); // another worker compiled it first
+  }
+  return exe;
+}
+
+function installEntry(bin: string, name: string): void {
+  if (!fs.existsSync(path.join(FAKES_BIN, `${name}.cjs`))) throw new Error(`no fake named ${name}`);
+  if (process.platform === 'win32') {
+    fs.copyFileSync(windowsShim(), path.join(bin, `${name}.exe`));
+    return;
+  }
+  const entry = path.join(bin, name);
+  const script = `#!/bin/sh\nexec "$CONTRACT_FAKES_NODE" "$CONTRACT_FAKES_DIR/${name}.cjs" "$@"\n`;
+  fs.writeFileSync(entry, script, { mode: 0o755 });
+}
+
+/** Installs the named fakes under root (bin/ and state/). */
+export function installFakes(root: string, names: readonly string[]): Fakes {
+  const bin = path.join(root, 'bin');
+  const state = path.join(root, 'state');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+  for (const name of names) installEntry(bin, name);
+  const log = path.join(state, 'calls.jsonl');
+  return {
+    bin,
+    state,
+    calls: (name) =>
+      (fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => JSON.parse(line) as { name: string; args: string[] })
+        .filter((call) => name === undefined || call.name === name)
+        .map(({ args }) => ({ args })),
+    configure: (name, config) =>
+      fs.writeFileSync(path.join(state, `${name}.json`), JSON.stringify(config)),
+  };
+}
+
+/** A copy of env with the fakes first on PATH (whatever the key's case) and their own variables. */
+export function fakeEnv(env: NodeJS.ProcessEnv, fakes: Fakes): NodeJS.ProcessEnv {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  return {
+    ...env,
+    [key]: [fakes.bin, env[key]].filter(Boolean).join(path.delimiter),
+    CONTRACT_FAKES_DIR: FAKES_BIN,
+    CONTRACT_FAKES_NODE: process.execPath,
+    CONTRACT_FAKES_STATE: fakes.state,
+  };
+}

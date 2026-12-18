@@ -182,6 +182,8 @@ export interface HttpResponse {
   contentType: string;
   headers: Record<string, string>;
   text: string;
+  /** The raw body. */
+  bytes: Uint8Array;
   /** Parsed body when it is JSON, else undefined. */
   json: unknown;
 }
@@ -189,6 +191,8 @@ export interface HttpResponse {
 export interface HttpOptions {
   authorization?: string;
   json?: unknown;
+  /** A raw body; give its content-type in headers. */
+  body?: Uint8Array;
   headers?: Record<string, string>;
 }
 
@@ -205,8 +209,10 @@ export async function httpRequest(
     method,
     headers,
     ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
+    ...(options.body === undefined ? {} : { body: options.body }),
   });
-  const text = await response.text();
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const text = new TextDecoder().decode(bytes);
   const contentType = response.headers.get('content-type') ?? '';
   let json: unknown;
   if (contentType.includes('application/json')) json = JSON.parse(text) as unknown;
@@ -215,6 +221,7 @@ export async function httpRequest(
     contentType,
     headers: Object.fromEntries(response.headers),
     text,
+    bytes,
     json,
   };
 }
