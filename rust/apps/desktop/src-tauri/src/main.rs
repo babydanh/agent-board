@@ -4,6 +4,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board;
+mod navigation;
+mod owner;
 mod probe;
 mod resources;
 
@@ -24,10 +26,18 @@ fn main() {
             show_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        // The window may show only the local wait page and the board it opened.
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("navigation-guard")
+                .on_navigation(|webview, url| {
+                    navigation::allowed(url, board::shown_port(webview.app_handle()))
+                })
+                .build(),
+        )
         .manage(board::Board::default())
         .setup(|app| {
             tray(app.handle())?;
-            board::start(app.handle().clone());
+            board::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -64,7 +74,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Agent Board")
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => show_window(app),
-            MENU_RESTART => board::restart(app.clone()),
+            MENU_RESTART => board::restart(app),
             MENU_QUIT => board::quit(app.clone()),
             _ => {}
         });
