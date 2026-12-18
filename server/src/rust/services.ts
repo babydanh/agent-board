@@ -25,6 +25,8 @@ import { join } from 'node:path';
 
 import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
+import type { OmpRunnerCommand } from '../company/ompRunner.js';
+import type { UsageControl } from '../company/usagePage.js';
 import { spokenText, type VoiceService } from '../voice/voiceRoutes.js';
 import type { RustRpcClient } from './rpcClient.js';
 import { createRustStub, type StubSpec } from './stub.js';
@@ -137,4 +139,47 @@ export function rustVoice(client: RustRpcClient): VoiceService {
       }
     },
   };
+}
+
+/** Usage reader (`pa-services` `usage`); `quotaService.ts` stays a TS library for the company code. */
+export const USAGE_SERVICE = 'usage';
+
+/** Node's answer to Rust's reverse call `usage.command`: the OMP command and the workspace it runs in. */
+interface UsageCommand {
+  file: string;
+  args: string[];
+  cwd: string;
+}
+
+const USAGE_MEMBERS: StubSpec<UsageControl>['members'] = {
+  // Rust's limits plus a margin (§5.8.5): one 20 s `omp usage`, two parallel 30 s history
+  // reads, one stats.db read, a Claude scan that may queue behind another.
+  limits: { kind: 'rpc', deadlineMs: 30_000 },
+  history: { kind: 'rpc', deadlineMs: 40_000 },
+  stats: { kind: 'rpc', deadlineMs: 30_000 },
+  claude: { kind: 'rpc', deadlineMs: 300_000 },
+};
+
+/**
+ * The usage reader the client commands use when Rust serves it. Rust asks Node for the OMP
+ * command on every read (`resolveNativeLaunch` stays in Node until 3.2); a throw here reaches
+ * Rust as an error it answers with `usage_unavailable` (§5.8.7).
+ */
+export function rustUsage(
+  client: RustRpcClient,
+  options: { command: () => OmpRunnerCommand; cwd: string },
+): UsageControl {
+  return createRustStub<UsageControl>(
+    USAGE_SERVICE,
+    {
+      members: USAGE_MEMBERS,
+      reverse: {
+        command: (): UsageCommand => {
+          const { file, args } = options.command();
+          return { file, args: [...args], cwd: options.cwd };
+        },
+      },
+    },
+    client,
+  );
 }

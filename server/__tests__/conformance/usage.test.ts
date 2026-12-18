@@ -11,11 +11,20 @@ import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { handleCompanyCommand } from '../../src/company/clientCommands.js';
 import { CompanyError } from '../../src/company/companyError.js';
 import type { OmpRunnerCommand } from '../../src/company/ompRunner.js';
 import { createUsageReader, type UsageControl } from '../../src/company/usagePage.js';
+import { rustUsage, USAGE_SERVICE } from '../../src/rust/services.js';
+import { BUILD_TIMEOUT_MS, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+
+// Passes through to Node's reader; the swap test checks it is never built.
+vi.mock('../../src/company/usagePage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/company/usagePage.js')>();
+  return { ...actual, createUsageReader: vi.fn(actual.createUsageReader) };
+});
 
 const FAKE_OMP = fileURLToPath(new URL('../../../contract/fakes/bin/omp.cjs', import.meta.url));
 /** The fake omp's `generatedAt`; every time in its payloads derives from it. */
@@ -326,4 +335,100 @@ function usageConformance(implementation: UsageImplementation): void {
   });
 }
 
+/** The serve example, with the fake home as its home and the fake omp's state. */
+function rustImplementation(): UsageImplementation {
+  let rust: RustServe | undefined;
+  return {
+    name: 'stub + Rust (pa-services usage)',
+    reference: false,
+    start: async (setup) => {
+      rust = await startServe(rustEnv(setup), USAGE_SERVICE);
+      return rustUsage(rust.client, { command: setup.command, cwd: setup.cwd });
+    },
+    stop: async () => {
+      await stopServe(rust);
+      rust = undefined;
+    },
+  };
+}
+
+function rustEnv(setup: UsageSetup): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: setup.home,
+    USERPROFILE: setup.home,
+    CONTRACT_FAKES_STATE: setup.state,
+  };
+}
+
 usageConformance(nodeImplementation());
+if (hasRust) usageConformance(rustImplementation());
+
+describe.runIf(hasRust)('swap: usage listed', () => {
+  let root: string;
+  let setup: UsageSetup;
+  let rust: RustServe | undefined;
+
+  beforeAll(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-conformance-usage-'));
+    for (const dir of ['home', 'state', 'workspace']) fs.mkdirSync(path.join(root, dir));
+    setup = {
+      home: path.join(root, 'home'),
+      state: path.join(root, 'state'),
+      cwd: path.join(root, 'workspace'),
+      command: () => ({ file: process.execPath, args: [FAKE_OMP] }),
+    };
+    rust = await startServe(rustEnv(setup), USAGE_SERVICE);
+  }, BUILD_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await stopServe(rust);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('TC-CONF-USAGE-09 a usage command is answered through Rust and never builds the Node reader', async () => {
+    const actual = await vi.importActual<typeof import('../../src/company/usagePage.js')>(
+      '../../src/company/usagePage.js',
+    );
+    vi.mocked(createUsageReader)
+      .mockClear()
+      .mockImplementation(() => {
+        throw new Error('the Node usage reader was built');
+      });
+    try {
+      const replies: unknown[] = [];
+      const requestId = 'conformance-usage-1';
+      handleCompanyCommand(
+        { type: 'usageLimitsRequest', requestId, force: false },
+        (reply) => replies.push(reply),
+        {
+          services: null,
+          privileged: true,
+          executionAllowed: true,
+          usage: rustUsage((rust as RustServe).client, { command: setup.command, cwd: setup.cwd }),
+        },
+      );
+      const deadline = Date.now() + 20_000;
+      while (replies.length === 0 && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(replies).toEqual([
+        expect.objectContaining({
+          type: 'usageLimits',
+          requestId,
+          status: 'available',
+          cached: false,
+        }),
+      ]);
+      expect(vi.mocked(createUsageReader)).not.toHaveBeenCalled();
+      const log = fs.readFileSync(path.join(setup.state, 'calls.jsonl'), 'utf-8');
+      expect(
+        log
+          .trim()
+          .split('\n')
+          .map((line) => (JSON.parse(line) as { args: string[] }).args.join(' ')),
+      ).toEqual(['usage --json --redact']);
+    } finally {
+      vi.mocked(createUsageReader).mockImplementation(actual.createUsageReader);
+    }
+  });
+});
