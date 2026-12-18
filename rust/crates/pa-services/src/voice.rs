@@ -3,8 +3,9 @@
 //! themselves stay in Node until P3).
 //!
 //! Bytes never travel on the RPC stream (design §5.8.6): Node writes the
-//! audio to a private temp file and passes its path, and the capture is
-//! written by cua-driver to a temp file whose path Rust returns. Reading the
+//! audio to a private temp file and passes its path, and names the temp file
+//! cua-driver writes the capture to. Node names both, so its `finally`
+//! removes them even when Rust's reply never arrives. Reading the
 //! Groq key and calling Groq are one call, so the key never leaves this
 //! process; nothing here logs the key, the audio or the words.
 //!
@@ -154,21 +155,18 @@ impl Voice {
         Ok(body)
     }
 
-    /// Captures the whole screen into a fresh temp PNG and returns its path;
-    /// the caller reads and removes it. On failure no file is left.
+    /// Captures the whole screen into `file` (named by Node, which reads and
+    /// removes it). On failure, or when this future is dropped because Node
+    /// went away, no file is left.
     ///
     /// # Errors
     /// cua-driver is missing, fails or runs past [`CAPTURE_TIMEOUT`].
-    pub async fn capture_screen(&self) -> Result<PathBuf, VoiceError> {
-        let file = std::env::temp_dir().join(format!("board-capture-{}.png", random_id()?));
-        let args = capture_args(&file);
-        let result = run(CAPTURE_PROGRAM, &args, CAPTURE_TIMEOUT).await;
-        if let Err(error) = result {
-            let _ = tokio::fs::remove_file(&file).await;
-            return Err(error);
-        }
-        owner_only(&file);
-        Ok(file)
+    pub async fn capture_screen(&self, file: &Path) -> Result<(), VoiceError> {
+        let partial = PartialFile::new(file);
+        run(CAPTURE_PROGRAM, &capture_args(file), CAPTURE_TIMEOUT).await?;
+        owner_only(file);
+        partial.keep();
+        Ok(())
     }
 }
 
@@ -182,8 +180,9 @@ impl Service for Voice {
                 Ok(body.map_or(Value::Null, Value::String))
             }),
             "captureScreen" => Box::pin(async move {
-                let file = voice.capture_screen().await?;
-                Ok(Value::String(file.to_string_lossy().into_owned()))
+                let file = capture_params(&params)?;
+                voice.capture_screen(&file).await?;
+                Ok(Value::Null)
             }),
             other => {
                 let missing = RpcError::MethodNotFound(other.to_owned());
@@ -201,6 +200,51 @@ fn transcribe_params(params: &Value) -> Result<(String, String), RpcError> {
         _ => Err(RpcError::InvalidParams(
             "transcribe takes [path, contentType]".to_owned(),
         )),
+    }
+}
+
+/// `[path]`: the absolute `board-capture-*.png` Node named for the capture.
+fn capture_params(params: &Value) -> Result<PathBuf, RpcError> {
+    let file = params.get(0).and_then(Value::as_str).map(PathBuf::from);
+    match file {
+        Some(file) if file.is_absolute() && is_capture_name(&file) => Ok(file),
+        _ => Err(RpcError::InvalidParams(
+            "captureScreen takes [absolute path of a board-capture-*.png]".to_owned(),
+        )),
+    }
+}
+
+fn is_capture_name(file: &Path) -> bool {
+    file.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("board-capture-"))
+        && file
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+}
+
+/// A capture file that is removed when dropped unless kept: a failed capture,
+/// or one whose call Node abandoned, leaves no partly written screen behind.
+struct PartialFile<'a> {
+    file: &'a Path,
+    keep: bool,
+}
+
+impl<'a> PartialFile<'a> {
+    fn new(file: &'a Path) -> Self {
+        Self { file, keep: false }
+    }
+
+    fn keep(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for PartialFile<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(self.file);
+        }
     }
 }
 
@@ -363,16 +407,6 @@ fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-/// 128 random bits as hex, for temp file names nobody can guess.
-fn random_id() -> Result<String, VoiceError> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| VoiceError("Không chụp được màn hình.".to_owned()))?;
-    Ok(bytes.iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    }))
-}
-
 /// Restricts the capture to its owner (Windows temp dirs are per-user already).
 #[cfg(unix)]
 fn owner_only(file: &Path) {
@@ -461,6 +495,46 @@ mod tests {
             b"boom\n",
         );
         assert_eq!(message, "Command failed: cua-driver call x\nboom\n");
+    }
+
+    #[test]
+    fn capture_params_should_refuse_a_missing_path() {
+        let error = capture_params(&json!([])).unwrap_err();
+        assert!(matches!(error, RpcError::InvalidParams(_)), "{error:?}");
+    }
+
+    #[test]
+    fn capture_params_should_refuse_a_file_that_is_not_a_board_capture() {
+        let file = std::env::temp_dir().join("notes.txt");
+        let error = capture_params(&json!([file.to_string_lossy()])).unwrap_err();
+        assert!(matches!(error, RpcError::InvalidParams(_)), "{error:?}");
+    }
+
+    #[test]
+    fn capture_params_should_accept_the_file_node_named() {
+        let file = std::env::temp_dir().join("board-capture-1.png");
+        assert_eq!(
+            capture_params(&json!([file.to_string_lossy()])).ok(),
+            Some(file)
+        );
+    }
+
+    #[test]
+    fn partial_file_should_be_removed_when_dropped() {
+        let file = std::env::temp_dir().join("board-capture-drop-test.png");
+        std::fs::write(&file, b"partial").unwrap();
+        drop(PartialFile::new(&file));
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn partial_file_should_stay_once_kept() {
+        let file = std::env::temp_dir().join("board-capture-keep-test.png");
+        std::fs::write(&file, b"whole").unwrap();
+        PartialFile::new(&file).keep();
+        let kept = file.exists();
+        let _ = std::fs::remove_file(&file);
+        assert!(kept);
     }
 
     #[tokio::test]

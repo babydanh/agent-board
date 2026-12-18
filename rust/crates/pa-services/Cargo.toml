@@ -10,7 +10,6 @@ publish.workspace = true
 pa-domain = { path = "../pa-domain" }
 pa-os = { path = "../pa-os" }
 chrono.workspace = true
-getrandom.workspace = true
 pa-rpc = { path = "../pa-rpc" }
 regex.workspace = true
 reqwest.workspace = true

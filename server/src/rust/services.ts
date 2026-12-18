@@ -103,8 +103,8 @@ export const VOICE_SERVICE = 'voice';
 interface RustVoice {
   /** Groq's reply body for the audio in `path`, or null when no Groq key is set. */
   transcribe(path: string, contentType: string): Promise<string | null>;
-  /** Path of a fresh PNG of the screen; the caller reads and removes it. */
-  captureScreen(): Promise<string>;
+  /** Writes a PNG of the screen to `path` (named by Node, which reads and removes it). */
+  captureScreen(path: string): Promise<null>;
 }
 
 const VOICE_SPEC: StubSpec<RustVoice> = {
@@ -131,8 +131,10 @@ export function rustVoice(client: RustRpcClient): VoiceService {
       }
     },
     captureScreen: async () => {
-      const file = await stub.captureScreen();
+      // Node names the file, so it is removed even when Rust's reply never arrives.
+      const file = join(tmpdir(), `board-capture-${randomUUID()}.png`);
       try {
+        await stub.captureScreen(file);
         return await readFile(file);
       } finally {
         await rm(file, { force: true });

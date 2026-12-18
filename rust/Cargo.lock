@@ -2538,7 +2538,6 @@ name = "pa-services"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "getrandom 0.3.4",
  "pa-domain",
  "pa-os",
  "pa-rpc",
