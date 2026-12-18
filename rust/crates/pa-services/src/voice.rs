@@ -25,6 +25,8 @@ use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use crate::usage::runner::read_capped;
+
 /// RPC prefix and `PIXEL_AGENTS_RUST_SERVICES` token of this service.
 pub const NAME: &str = "voice";
 
@@ -36,6 +38,9 @@ const GROQ_KEY_PREFIX: &str = "gsk_";
 /// Whisper writes English dev words said in a Vietnamese sentence by sound;
 /// naming them steers it (the same text as `voiceRoutes.ts` `WHISPER_VOCABULARY`).
 const WHISPER_VOCABULARY: &str = "Lập trình: commit, push, merge, rebase, branch, worktree, pull request, deploy, staging, production, repo, Board, agent, omp, Claude, API, backend, frontend, component, test, build, bug, fix, refactor.";
+/// `maxBuffer` of Node's voice `execFile`, per stream; also the most of Groq's reply read.
+const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const GROQ_TOO_LARGE: &str = "Groq trả về quá nhiều dữ liệu.";
 /// UTF-16 units of Groq's error body kept in the message, as `slice(0, 300)` does.
 const GROQ_DETAIL_UNITS: usize = 300;
 
@@ -140,10 +145,7 @@ impl Voice {
             .await
             .map_err(|error| fetch_failure(&error))?;
         let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|error| fetch_failure(&error))?;
+        let body = capped_body(response).await?;
         if !status.is_success() {
             // Groq's error body names the problem (bad key, rate limit); it never echoes the key.
             return Err(VoiceError(format!(
@@ -272,7 +274,7 @@ async fn groq_key() -> Option<String> {
     }
     let args = ["query", r"HKCU\Environment", "/v", GROQ_KEY_NAME].map(str::to_owned);
     let output = run("reg", &args, REG_TIMEOUT).await.ok()?;
-    registry_key(&String::from_utf8_lossy(&output))
+    registry_key(&output)
 }
 
 /// The value of `GROQ_API_KEY` in `reg query` output, when it has a key's shape
@@ -339,8 +341,34 @@ fn command_failed(program: &str, args: &[String], stderr: &[u8]) -> String {
     format!("{message}\n{}", String::from_utf8_lossy(stderr))
 }
 
+/// Groq's reply body, read up to [`MAX_OUTPUT_BYTES`].
+async fn capped_body(mut response: reqwest::Response) -> Result<String, VoiceError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| fetch_failure(&error))?
+    {
+        if body.len() + chunk.len() > MAX_OUTPUT_BYTES {
+            return Err(VoiceError(GROQ_TOO_LARGE.to_owned()));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// Runs `program` with `args` (no shell, no console window) and returns its stdout.
-async fn run(program: &str, args: &[String], timeout: Duration) -> Result<Vec<u8>, VoiceError> {
+async fn run(program: &str, args: &[String], timeout: Duration) -> Result<String, VoiceError> {
+    run_capped(program, args, timeout, MAX_OUTPUT_BYTES).await
+}
+
+/// [`run`] with `cap` bytes per stream: past it the run fails as Node's `maxBuffer` does.
+async fn run_capped(
+    program: &str,
+    args: &[String],
+    timeout: Duration,
+    cap: usize,
+) -> Result<String, VoiceError> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -355,17 +383,38 @@ async fn run(program: &str, args: &[String], timeout: Duration) -> Result<Vec<u8
     }
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|error| spawn_failure(program, &error))?;
-    let output = tokio::time::timeout(timeout, child.wait_with_output())
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(VoiceError(format!("{program}: no output pipes")));
+    };
+    let cap = u64::try_from(cap).unwrap_or(u64::MAX);
+    let work = async {
+        tokio::join!(
+            child.wait(),
+            read_capped(stdout, cap),
+            read_capped(stderr, cap)
+        )
+    };
+    // Dropping `work` on timeout drops the child, and `kill_on_drop` ends it.
+    let (status, out, err) = tokio::time::timeout(timeout, work)
         .await
-        .map_err(|_| VoiceError(command_failed(program, args, b"")))?
-        .map_err(|error| VoiceError(format!("{program}: {error}")))?;
-    if output.status.success() {
-        return Ok(output.stdout);
+        .map_err(|_| VoiceError(command_failed(program, args, b"")))?;
+    let status = status.map_err(|error| VoiceError(format!("{program}: {error}")))?;
+    for (stream, captured) in [("stdout", &out), ("stderr", &err)] {
+        if captured.overflow {
+            return Err(VoiceError(format!("{stream} maxBuffer length exceeded")));
+        }
     }
-    Err(VoiceError(command_failed(program, args, &output.stderr)))
+    if status.success() {
+        return Ok(out.text);
+    }
+    Err(VoiceError(command_failed(
+        program,
+        args,
+        err.text.as_bytes(),
+    )))
 }
 
 /// Node's spawn error text (`spawn cua-driver ENOENT` when it is not installed).
@@ -535,6 +584,93 @@ mod tests {
         let kept = file.exists();
         let _ = std::fs::remove_file(&file);
         assert!(kept);
+    }
+
+    fn test_exe() -> String {
+        std::env::current_exe().map_or_else(
+            |_| String::new(),
+            |path| path.to_string_lossy().into_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn run_should_fail_like_node_when_stdout_passes_the_cap() {
+        let args = ["--list".to_owned()];
+        let error = run_capped(&test_exe(), &args, Duration::from_secs(30), 16)
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, "stdout maxBuffer length exceeded");
+    }
+
+    #[tokio::test]
+    async fn run_should_return_stdout_under_the_cap() {
+        let args = ["--list".to_owned()];
+        let stdout = run(&test_exe(), &args, Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert!(stdout.contains(": test"));
+    }
+
+    /// Answers one HTTP request on loopback with `body`, after reading the whole request.
+    async fn serve_once(body: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/groq", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..read]);
+                if read == 0 || request_complete(&request) {
+                    break;
+                }
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            let _ = socket.write_all(&body).await;
+        });
+        url
+    }
+
+    fn request_complete(request: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(request);
+        let Some(end) = text.find("\r\n\r\n") else {
+            return false;
+        };
+        let length = text[..end]
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        request.len() >= end + 4 + length
+    }
+
+    #[tokio::test]
+    async fn groq_body_over_the_cap_should_be_refused() {
+        let url = serve_once(vec![b'x'; MAX_OUTPUT_BYTES + 1]).await;
+        let error = Voice::with_groq_url(&url)
+            .post(b"audio".to_vec(), "audio/webm", "gsk_test1")
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, GROQ_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn groq_body_under_the_cap_should_be_returned() {
+        let url = serve_once(br#"{"text":"ok"}"#.to_vec()).await;
+        let body = Voice::with_groq_url(&url)
+            .post(b"audio".to_vec(), "audio/webm", "gsk_test1")
+            .await
+            .unwrap();
+        assert_eq!(body, r#"{"text":"ok"}"#);
     }
 
     #[tokio::test]

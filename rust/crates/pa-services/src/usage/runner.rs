@@ -74,8 +74,11 @@ pub(crate) async fn run(file: &str, argv: &[String], cwd: &str, timeout: Duratio
         return spawn_failed;
     };
     let work = async {
-        let (status, out, err) =
-            tokio::join!(child.wait(), read_capped(stdout), read_capped(stderr));
+        let (status, out, err) = tokio::join!(
+            child.wait(),
+            read_capped(stdout, MAX_BUFFER),
+            read_capped(stderr, MAX_BUFFER)
+        );
         (status.ok().and_then(|status| status.code()), out, err)
     };
     // Dropping `work` on timeout drops the child, and `kill_on_drop` ends it.
@@ -98,22 +101,22 @@ pub(crate) async fn run(file: &str, argv: &[String], cwd: &str, timeout: Duratio
     }
 }
 
-/// What one stream gave: its text, and whether it was longer than `MAX_BUFFER`.
-struct Captured {
-    text: String,
-    overflow: bool,
+/// What one stream gave: its text, and whether it was longer than the cap.
+pub(crate) struct Captured {
+    pub(crate) text: String,
+    pub(crate) overflow: bool,
 }
 
-/// Reads at most `MAX_BUFFER` bytes. Past that the pipe is dropped, so a chatty child fails its
-/// next write and ends, and the result is marked.
-async fn read_capped(stream: impl AsyncRead + Unpin) -> Captured {
+/// Reads at most `cap` bytes (`maxBuffer`). Past that the pipe is dropped, so a chatty child
+/// fails its next write and ends, and the result is marked.
+pub(crate) async fn read_capped(stream: impl AsyncRead + Unpin, cap: u64) -> Captured {
     let mut bytes = Vec::new();
-    let mut limited = stream.take(MAX_BUFFER + 1);
+    let mut limited = stream.take(cap.saturating_add(1));
     // A read error keeps what arrived, as the callback of `execFile` would hand it over.
     let _ = limited.read_to_end(&mut bytes).await;
-    let overflow = u64::try_from(bytes.len()).is_ok_and(|len| len > MAX_BUFFER);
+    let overflow = u64::try_from(bytes.len()).is_ok_and(|len| len > cap);
     if overflow {
-        bytes.truncate(usize::try_from(MAX_BUFFER).unwrap_or(usize::MAX));
+        bytes.truncate(usize::try_from(cap).unwrap_or(usize::MAX));
     }
     Captured {
         text: String::from_utf8_lossy(&bytes).into_owned(),
