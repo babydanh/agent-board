@@ -6,6 +6,10 @@
 //! (`server/src/rust/services.ts`).
 
 pub mod folder_picker;
+pub mod usage;
+pub mod voice;
+
+use std::sync::Arc;
 
 /// Comma-separated names of the services Rust serves (default: none).
 pub const RUST_SERVICES_ENV: &str = "PIXEL_AGENTS_RUST_SERVICES";
@@ -18,17 +22,53 @@ pub fn is_listed(list: &str, name: &str) -> bool {
         .any(|item| item.trim().eq_ignore_ascii_case(name))
 }
 
+/// Where the services reach outside services; production uses the defaults.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// Groq's transcription endpoint (a fake on loopback in tests).
+    pub groq_url: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            groq_url: voice::GROQ_TRANSCRIBE_URL.to_owned(),
+        }
+    }
+}
+
 /// Adds every ported service named in `list` to `registry`. Names this crate
 /// does not serve are ignored: Node keeps its own implementation for them.
 #[must_use]
 pub fn register(registry: pa_rpc::Registry, list: &str) -> pa_rpc::Registry {
-    if !is_listed(list, folder_picker::NAME) {
-        return registry;
+    register_with(registry, list, &Settings::default())
+}
+
+/// [`register`] with explicit [`Settings`].
+#[must_use]
+pub fn register_with(
+    mut registry: pa_rpc::Registry,
+    list: &str,
+    settings: &Settings,
+) -> pa_rpc::Registry {
+    // Taken before `with` consumes the registry: the usage reads call back into Node through it.
+    let hub = registry.hub();
+    if is_listed(list, folder_picker::NAME) {
+        registry = registry.with(
+            folder_picker::NAME,
+            Arc::new(folder_picker::FolderPicker::new()),
+        );
     }
-    registry.with(
-        folder_picker::NAME,
-        std::sync::Arc::new(folder_picker::FolderPicker::new()),
-    )
+    if is_listed(list, usage::NAME) {
+        registry = registry.with(usage::NAME, Arc::new(usage::Usage::new(hub)));
+    }
+    if is_listed(list, voice::NAME) {
+        registry = registry.with(
+            voice::NAME,
+            Arc::new(voice::Voice::with_groq_url(&settings.groq_url)),
+        );
+    }
+    registry
 }
 
 #[cfg(test)]

@@ -62,7 +62,11 @@ import {
   FOLDER_PICKER_SERVICE,
   isRustService,
   rustFolderPicker,
+  rustUsage,
+  rustVoice,
   takeRustRpcEnv,
+  USAGE_SERVICE,
+  VOICE_SERVICE,
 } from './rust/services.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
@@ -272,6 +276,8 @@ async function main(): Promise<void> {
     useFolderPicker(rustFolderPicker(rustRpc));
     console.log('[Pixel Agents] Folder picker served by the Rust host');
   }
+  const voice = rustRpc && isRustService(rust, VOICE_SERVICE) ? rustVoice(rustRpc) : undefined;
+  if (voice) console.log('[Pixel Agents] Voice served by the Rust host');
 
   // dist/ contains both the CLI bundle and the assets/ + webview/ directories
   const distRoot = __dirname;
@@ -328,15 +334,22 @@ async function main(): Promise<void> {
   });
 
   // Usage page reads run the company's bundled OMP on demand only: no timers, no polling.
-  const usage = createUsageReader({
-    command: () =>
-      resolveNativeLaunch({
-        extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
-        helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
-      }).command,
-    cwd: args.workspace,
-    logger: (message) => console.log(`[Pixel Agents] ${message}`),
-  });
+  const usageCommand = () =>
+    resolveNativeLaunch({
+      extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
+      helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
+    }).command;
+  // Listed: Rust reads usage and asks Node for the OMP command (reverse rpc, design §5.8.7).
+  const usage =
+    rustRpc && isRustService(rust, USAGE_SERVICE)
+      ? rustUsage(rustRpc, { command: usageCommand, cwd: args.workspace })
+      : createUsageReader({
+          command: usageCommand,
+          cwd: args.workspace,
+          logger: (message) => console.log(`[Pixel Agents] ${message}`),
+        });
+  if (rustRpc && isRustService(rust, USAGE_SERVICE))
+    console.log('[Pixel Agents] Usage served by the Rust host');
 
   // Company folders: the initial one opens below; the board can open more and
   // switch between them. Only the active folder's traffic reaches the board.
@@ -535,6 +548,7 @@ async function main(): Promise<void> {
       herdr,
       browserReaper,
       usage,
+      voice,
       ptyManager,
       allowedHosts: args.allowedHosts,
       rotateToken: args.rotateToken,

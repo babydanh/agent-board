@@ -18,8 +18,16 @@
  * 4. One conformance suite (`server/__tests__/conformance/<service>.test.ts`)
  *    runs against the Node implementation and against stub + Rust.
  */
+import { randomUUID } from 'node:crypto';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
+import type { OmpRunnerCommand } from '../company/ompRunner.js';
+import type { UsageControl } from '../company/usagePage.js';
+import { spokenText, type VoiceService } from '../voice/voiceRoutes.js';
 import type { RustRpcClient } from './rpcClient.js';
 import { createRustStub, type StubSpec } from './stub.js';
 
@@ -83,4 +91,95 @@ export function rustFolderPicker(client: RustRpcClient): FolderPicker {
       return raw === '' ? null : resolveFolderPath(raw);
     },
   };
+}
+
+/** Voice (`pa-services` `voice`). */
+export const VOICE_SERVICE = 'voice';
+
+/**
+ * What Rust serves. Bytes move through temp files, never the RPC stream (design §5.8.6); the
+ * Groq key is read and used inside `transcribe`, so it never reaches Node.
+ */
+interface RustVoice {
+  /** Groq's reply body for the audio in `path`, or null when no Groq key is set. */
+  transcribe(path: string, contentType: string): Promise<string | null>;
+  /** Path of a fresh PNG of the screen; the caller reads and removes it. */
+  captureScreen(): Promise<string>;
+}
+
+const VOICE_SPEC: StubSpec<RustVoice> = {
+  members: {
+    // Rust's limits (5 s registry read + 60 s Groq; 20 s capture) plus a margin (§5.8.5).
+    transcribe: { kind: 'rpc', deadlineMs: 70_000 },
+    captureScreen: { kind: 'rpc', deadlineMs: 25_000 },
+  },
+};
+
+/** The voice the routes use when Rust serves it; Node keeps `spokenText` and the temp files' lifetime. */
+export function rustVoice(client: RustRpcClient): VoiceService {
+  const stub = createRustStub(VOICE_SERVICE, VOICE_SPEC, client);
+  return {
+    transcribe: async (audio, contentType) => {
+      const file = join(tmpdir(), `board-voice-${randomUUID()}`);
+      // Owner-only and never an existing file: the recording is the user's voice.
+      await writeFile(file, audio, { mode: 0o600, flag: 'wx' });
+      try {
+        const body = await stub.transcribe(file, contentType);
+        return body === null ? undefined : spokenText(JSON.parse(body));
+      } finally {
+        await rm(file, { force: true });
+      }
+    },
+    captureScreen: async () => {
+      const file = await stub.captureScreen();
+      try {
+        return await readFile(file);
+      } finally {
+        await rm(file, { force: true });
+      }
+    },
+  };
+}
+
+/** Usage reader (`pa-services` `usage`); `quotaService.ts` stays a TS library for the company code. */
+export const USAGE_SERVICE = 'usage';
+
+/** Node's answer to Rust's reverse call `usage.command`: the OMP command and the workspace it runs in. */
+interface UsageCommand {
+  file: string;
+  args: string[];
+  cwd: string;
+}
+
+const USAGE_MEMBERS: StubSpec<UsageControl>['members'] = {
+  // Rust's limits plus a margin (§5.8.5): one 20 s `omp usage`, two parallel 30 s history
+  // reads, one stats.db read, a Claude scan that may queue behind another.
+  limits: { kind: 'rpc', deadlineMs: 30_000 },
+  history: { kind: 'rpc', deadlineMs: 40_000 },
+  stats: { kind: 'rpc', deadlineMs: 30_000 },
+  claude: { kind: 'rpc', deadlineMs: 300_000 },
+};
+
+/**
+ * The usage reader the client commands use when Rust serves it. Rust asks Node for the OMP
+ * command on every read (`resolveNativeLaunch` stays in Node until 3.2); a throw here reaches
+ * Rust as an error it answers with `usage_unavailable` (§5.8.7).
+ */
+export function rustUsage(
+  client: RustRpcClient,
+  options: { command: () => OmpRunnerCommand; cwd: string },
+): UsageControl {
+  return createRustStub<UsageControl>(
+    USAGE_SERVICE,
+    {
+      members: USAGE_MEMBERS,
+      reverse: {
+        command: (): UsageCommand => {
+          const { file, args } = options.command();
+          return { file, args: [...args], cwd: options.cwd };
+        },
+      },
+    },
+    client,
+  );
 }

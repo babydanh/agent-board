@@ -104,6 +104,12 @@ pub(crate) struct Peer {
     pending: Mutex<Option<Pending>>,
     next_id: AtomicU64,
     tasks: Mutex<Vec<AbortHandle>>,
+    /// Calls the other end made that are still running, by a local key;
+    /// `None` once closed. `close` aborts them so a dropped connection drops
+    /// their futures (a picker's busy flag, a running probe) instead of
+    /// letting them run on with nobody to answer.
+    calls: Mutex<Option<HashMap<u64, AbortHandle>>>,
+    next_call: AtomicU64,
 }
 
 /// What the reader does with incoming frames.
@@ -132,6 +138,8 @@ impl Peer {
             // Id 0 is the handshake.
             next_id: AtomicU64::new(1),
             tasks: Mutex::default(),
+            calls: Mutex::new(Some(HashMap::new())),
+            next_call: AtomicU64::new(0),
         });
         if let Some(frame) = first {
             peer.outbox.push(frame);
@@ -201,6 +209,10 @@ impl Peer {
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
+        let calls = lock(&self.calls).take();
+        for (_, call) in calls.into_iter().flatten() {
+            call.abort();
+        }
     }
 
     fn dispatch(
@@ -216,12 +228,22 @@ impl Peer {
             return;
         };
         let call = registry.route(method, params);
+        let key = self.next_call.fetch_add(1, Ordering::Relaxed);
         let peer = Arc::clone(self);
-        tokio::spawn(async move {
+        // Held across the spawn so the task cannot remove its key before it is inserted.
+        let mut calls = lock(&self.calls);
+        let Some(running) = calls.as_mut() else {
+            return;
+        };
+        let task = tokio::spawn(async move {
             let result = call.await;
             peer.outbox.push(codec::response(&id, &result));
+            if let Some(running) = lock(&peer.calls).as_mut() {
+                running.remove(&key);
+            }
             drop(permit);
         });
+        running.insert(key, task.abort_handle());
     }
 }
 

@@ -37,48 +37,82 @@ const CAPTURE_MAX_DIMENSION = 1920;
 export const VOICE_NO_KEY_REASON =
   'Chưa có GROQ_API_KEY: tạo key ở console.groq.com/keys, đặt biến môi trường User GROQ_API_KEY rồi bấm mic lại.';
 
+/**
+ * What the voice routes run: Node's own (`createNodeVoice`) or, when the Rust host serves voice,
+ * its stub (`rustVoice`, design §5.8.6), which keeps the Groq key in Rust.
+ */
+export interface VoiceService {
+  /** What was said, or undefined when no Groq key is set; rejects with a reason the user reads. */
+  transcribe(audio: Buffer, contentType: string): Promise<string | undefined>;
+  captureScreen(): Promise<Buffer>;
+}
+
 export interface VoiceRoutesOptions {
   readonly token: string;
+  /** Replaces the three functions below. */
+  readonly voice?: VoiceService;
   /** The Groq key; the default reads the process env, then the Windows User env set after the board started. */
   readonly groqKey?: () => Promise<string | undefined>;
   readonly transcribe?: (audio: Buffer, contentType: string, key: string) => Promise<string>;
   readonly captureScreen?: () => Promise<Buffer>;
 }
 
-export function registerVoiceRoutes(app: FastifyInstance, options: VoiceRoutesOptions): void {
+/** Node's voice service; each function left out takes its default. */
+export function createNodeVoice(
+  options: Pick<VoiceRoutesOptions, 'groqKey' | 'transcribe' | 'captureScreen'> = {},
+): VoiceService {
   const groqKey = options.groqKey ?? readGroqKey;
   const transcribe = options.transcribe ?? transcribeWithGroq;
-  const captureScreen = options.captureScreen ?? captureWithCuaDriver;
+  return {
+    transcribe: async (audio, contentType) => {
+      const key = await groqKey();
+      return key === undefined ? undefined : transcribe(audio, contentType, key);
+    },
+    captureScreen: options.captureScreen ?? captureWithCuaDriver,
+  };
+}
+
+export function registerVoiceRoutes(app: FastifyInstance, options: VoiceRoutesOptions): void {
+  const voice = options.voice ?? createNodeVoice(options);
 
   // Raw audio bodies are parsed only inside this scope.
   void app.register(async (scope) => {
-    scope.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: MAX_AUDIO_BYTES }, (_request, body, done) => done(null, body));
+    scope.addContentTypeParser(
+      /^audio\//,
+      { parseAs: 'buffer', bodyLimit: MAX_AUDIO_BYTES },
+      (_request, body, done) => done(null, body),
+    );
 
     scope.post(VOICE_TRANSCRIBE_ROUTE, async (request, reply) => {
-      if (!bearerTokenValid(request.headers.authorization, options.token)) return reply.code(401).send({ error: 'unauthorized' });
+      if (!bearerTokenValid(request.headers.authorization, options.token))
+        return reply.code(401).send({ error: 'unauthorized' });
       const audio = request.body;
-      if (!Buffer.isBuffer(audio) || audio.length === 0) return reply.code(400).send({ error: 'Không nhận được âm thanh.' });
-      const key = await groqKey();
-      if (key === undefined) return reply.code(503).send({ error: VOICE_NO_KEY_REASON });
+      if (!Buffer.isBuffer(audio) || audio.length === 0)
+        return reply.code(400).send({ error: 'Không nhận được âm thanh.' });
+      let text: string | undefined;
       try {
-        const text = await transcribe(audio, request.headers['content-type'] ?? 'audio/webm', key);
-        // Only sizes are logged: the words are the user's.
-        request.log.info({ audioBytes: audio.length, textChars: text.length }, 'voice transcribed');
-        return reply.send({ text });
+        text = await voice.transcribe(audio, request.headers['content-type'] ?? 'audio/webm');
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'Không chép được giọng nói.';
         request.log.warn({ audioBytes: audio.length, reason }, 'voice transcribe failed');
         return reply.code(502).send({ error: reason });
       }
+      if (text === undefined) return reply.code(503).send({ error: VOICE_NO_KEY_REASON });
+      // Only sizes are logged: the words are the user's.
+      request.log.info({ audioBytes: audio.length, textChars: text.length }, 'voice transcribed');
+      return reply.send({ text });
     });
 
     scope.post(VOICE_CAPTURE_ROUTE, async (request, reply) => {
-      if (!bearerTokenValid(request.headers.authorization, options.token)) return reply.code(401).send({ error: 'unauthorized' });
+      if (!bearerTokenValid(request.headers.authorization, options.token))
+        return reply.code(401).send({ error: 'unauthorized' });
       let png: Buffer;
       try {
-        png = await captureScreen();
+        png = await voice.captureScreen();
       } catch (error) {
-        return reply.code(502).send({ error: error instanceof Error ? error.message : 'Không chụp được màn hình.' });
+        return reply
+          .code(502)
+          .send({ error: error instanceof Error ? error.message : 'Không chụp được màn hình.' });
       }
       return reply.type('image/png').send(png);
     });
@@ -96,15 +130,33 @@ async function readGroqKey(): Promise<string | undefined> {
   const fromEnv = process.env[GROQ_KEY_NAME]?.trim();
   if (fromEnv !== undefined && GROQ_KEY_SHAPE.test(fromEnv)) return fromEnv;
   if (process.platform !== 'win32') return undefined;
-  const output = await run('reg', ['query', 'HKCU\\Environment', '/v', GROQ_KEY_NAME], 5_000).catch(() => '');
+  const output = await run('reg', ['query', 'HKCU\\Environment', '/v', GROQ_KEY_NAME], 5_000).catch(
+    () => '',
+  );
   const value = new RegExp(`${GROQ_KEY_NAME}\\s+REG_\\w+\\s+(\\S+)`).exec(output)?.[1];
   return value !== undefined && GROQ_KEY_SHAPE.test(value) ? value : undefined;
 }
 
-async function transcribeWithGroq(audio: Buffer, contentType: string, key: string): Promise<string> {
+/** `url` is Groq's endpoint; tests point it at a fake on loopback. */
+export async function transcribeWithGroq(
+  audio: Buffer,
+  contentType: string,
+  key: string,
+  url = GROQ_TRANSCRIBE_URL,
+): Promise<string> {
   const form = new FormData();
-  const extension = contentType.includes('ogg') ? 'ogg' : contentType.includes('mp4') ? 'mp4' : contentType.includes('wav') ? 'wav' : 'webm';
-  form.append('file', new Blob([new Uint8Array(audio)], { type: contentType }), `prompt.${extension}`);
+  const extension = contentType.includes('ogg')
+    ? 'ogg'
+    : contentType.includes('mp4')
+      ? 'mp4'
+      : contentType.includes('wav')
+        ? 'wav'
+        : 'webm';
+  form.append(
+    'file',
+    new Blob([new Uint8Array(audio)], { type: contentType }),
+    `prompt.${extension}`,
+  );
   form.append('model', GROQ_MODEL);
   form.append('language', 'vi');
   // Segments carry no_speech_prob: Whisper writes a stock phrase ("Hãy subscribe cho kênh…") over silence.
@@ -113,7 +165,7 @@ async function transcribeWithGroq(audio: Buffer, contentType: string, key: strin
   // Whisper writes English dev words said in a Vietnamese sentence by sound ("commit" → "cầm mít");
   // a prompt naming them steers it to the spelling a developer means.
   form.append('prompt', WHISPER_VOCABULARY);
-  const response = await fetch(GROQ_TRANSCRIBE_URL, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}` },
     body: form,
@@ -127,7 +179,7 @@ async function transcribeWithGroq(audio: Buffer, contentType: string, key: strin
   return spokenText(await response.json());
 }
 
-const WHISPER_VOCABULARY =
+export const WHISPER_VOCABULARY =
   'Lập trình: commit, push, merge, rebase, branch, worktree, pull request, deploy, staging, production, repo, Board, agent, omp, Claude, API, backend, frontend, component, test, build, bug, fix, refactor.';
 
 /** Above this, Whisper itself judges a segment to hold no speech. */
@@ -151,17 +203,36 @@ const SILENCE_OUTROS: readonly RegExp[] = [
  * outro, nothing was said; otherwise the text stays whole, so a pause mid-sentence loses nothing.
  */
 export function spokenText(body: unknown): string {
-  const record = typeof body === 'object' && body !== null ? (body as { text?: unknown; segments?: unknown }) : {};
-  const segments = Array.isArray(record.segments) ? (record.segments as { text?: unknown; no_speech_prob?: unknown }[]) : [];
-  const texts = segments.flatMap((segment) => (typeof segment?.text === 'string' ? [segment.text.trim()] : []));
-  const text = (texts.length > 0 ? texts.join(' ') : typeof record.text === 'string' ? record.text : '').replace(/\s+/g, ' ').trim();
-  const speechless = segments.length > 0 && segments.every((segment) => typeof segment?.no_speech_prob === 'number' && segment.no_speech_prob > NO_SPEECH_LIMIT);
+  const record =
+    typeof body === 'object' && body !== null
+      ? (body as { text?: unknown; segments?: unknown })
+      : {};
+  const segments = Array.isArray(record.segments)
+    ? (record.segments as { text?: unknown; no_speech_prob?: unknown }[])
+    : [];
+  const texts = segments.flatMap((segment) =>
+    typeof segment?.text === 'string' ? [segment.text.trim()] : [],
+  );
+  const text = (
+    texts.length > 0 ? texts.join(' ') : typeof record.text === 'string' ? record.text : ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const speechless =
+    segments.length > 0 &&
+    segments.every(
+      (segment) =>
+        typeof segment?.no_speech_prob === 'number' && segment.no_speech_prob > NO_SPEECH_LIMIT,
+    );
   return speechless || SILENCE_OUTROS.some((outro) => outro.test(text)) ? '' : text;
 }
 
 async function captureWithCuaDriver(): Promise<Buffer> {
   const file = join(tmpdir(), `board-capture-${randomUUID()}.png`);
-  const args = JSON.stringify({ max_image_dimension: CAPTURE_MAX_DIMENSION, screenshot_out_file: file });
+  const args = JSON.stringify({
+    max_image_dimension: CAPTURE_MAX_DIMENSION,
+    screenshot_out_file: file,
+  });
   try {
     await run('cua-driver', ['call', 'get_desktop_state', args], CAPTURE_TIMEOUT_MS);
     return await readFile(file);
@@ -171,6 +242,11 @@ async function captureWithCuaDriver(): Promise<Buffer> {
 }
 
 async function run(file: string, args: readonly string[], timeoutMs: number): Promise<string> {
-  const { stdout } = await execFileAsync(file, [...args], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 });
+  const { stdout } = await execFileAsync(file, [...args], {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    windowsHide: true,
+    maxBuffer: 1024 * 1024,
+  });
   return stdout;
 }

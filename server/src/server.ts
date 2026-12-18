@@ -29,6 +29,7 @@ import type { ServerConfig, StandaloneAccess } from './serverConfig.js';
 import { isServerConfig, isServerTarget, sameStandaloneAccess } from './serverConfig.js';
 import { loadOrCreateStandaloneToken } from './serverToken.js';
 import type { PtySessionManager } from './terminal/ptySessionManager.js';
+import type { VoiceService } from './voice/voiceRoutes.js';
 import { normalizeHostname } from './wsAuth.js';
 
 export type { ServerConfig } from './serverConfig.js';
@@ -94,6 +95,8 @@ export class PixelAgentsServer {
     browserReaper?: BrowserReaperControl | null;
     /** Usage page reader; absent when this process runs none. */
     usage?: UsageControl | null;
+    /** What the voice routes run; absent = Node's own. */
+    voice?: VoiceService;
     ptyManager?: PtySessionManager;
     /** Project persistence and checkout discovery, supplied by the host composition root. */
     projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'>;
@@ -185,6 +188,7 @@ export class PixelAgentsServer {
       herdr: options?.herdr,
       browserReaper: options?.browserReaper,
       usage: options?.usage,
+      voice: options?.voice,
       ptyManager: options?.ptyManager,
       projects: options?.projects,
       getLocalGuard: () => localGuard?.snapshot() ?? null,
