@@ -28,7 +28,6 @@ const EXCHANGES: Exchange[] = [
   { send: { type: 'usageLimitsRequest', requestId: rid(6), force: false } },
 ];
 
-const DAY_MS = 86_400_000;
 /** Noon UTC on fixed days, a week apart, so no time zone merges two of them. */
 const BUCKETS = [Date.UTC(2026, 0, 5, 12), Date.UTC(2026, 0, 12, 12)];
 
@@ -86,7 +85,15 @@ function writeStatsDb(home: string): void {
   db.close();
 }
 
-/** Two assistant turns of one fake Claude session, an hour and a day old. */
+/** Local noon `days` days ago, so turns never share a local day whatever the clock says. */
+function ageOfLocalNoon(days: number): number {
+  const noon = new Date();
+  noon.setHours(12, 0, 0, 0);
+  noon.setDate(noon.getDate() - days);
+  return Date.now() - noon.getTime();
+}
+
+/** Two assistant turns of one fake Claude session, on two different local days. */
 function writeClaudeTranscript(home: string): void {
   const dir = path.join(home, '.claude', 'projects', '-fake-folder');
   fs.mkdirSync(dir, { recursive: true });
@@ -108,7 +115,7 @@ function writeClaudeTranscript(home: string): void {
     });
   fs.writeFileSync(
     path.join(dir, 'fake-session-1.jsonl'),
-    [turn(1, 3_600_000), turn(2, DAY_MS)].join('\n') + '\n',
+    [turn(1, ageOfLocalNoon(1)), turn(2, ageOfLocalNoon(2))].join('\n') + '\n',
   );
 }
 
