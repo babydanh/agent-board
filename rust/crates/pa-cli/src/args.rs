@@ -20,6 +20,7 @@ pub struct HostArgs {
 
 impl HostArgs {
     /// Reads argv (without the program name).
+    #[must_use]
     pub fn parse(argv: Vec<OsString>) -> Self {
         let mut rotate_at = Vec::new();
         let mut i = 0;
@@ -36,12 +37,14 @@ impl HostArgs {
     }
 
     /// Arguments for the first spawn: everything, unchanged.
+    #[must_use]
     pub fn first_spawn(&self) -> &[OsString] {
         &self.argv
     }
 
     /// Arguments for a restart: `--rotate-token` removed, so a restart never
     /// rotates the token again and open tabs keep their privileges.
+    #[must_use]
     pub fn restart(&self) -> Vec<OsString> {
         self.argv
             .iter()
