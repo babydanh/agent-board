@@ -107,3 +107,5 @@ jobs:
         run: node esbuild.js
       - name: Contract suite
         run: npm run test:contract
+      - name: Service conformance (Node and Rust implementations)
+        run: npm run test:server -- __tests__/conformance
