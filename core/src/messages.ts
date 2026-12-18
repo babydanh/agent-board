@@ -113,10 +113,6 @@ export type ServerMessage =
   | TerminalAttachedMessage
   | TerminalSnapshotMessage
   | TerminalDataMessage
-  | TerminalClosedMessage
-  | TerminalAttachedMessage
-  | TerminalSnapshotMessage
-  | TerminalDataMessage
   | TerminalClosedMessage;
 
 export type ClientMessage =

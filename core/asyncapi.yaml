@@ -202,11 +202,6 @@ components:
         - $ref: '#/components/schemas/TerminalSnapshotMessage'
         - $ref: '#/components/schemas/TerminalDataMessage'
         - $ref: '#/components/schemas/TerminalClosedMessage'
-        # Native terminal (per-session attachments only)
-        - $ref: '#/components/schemas/TerminalAttachedMessage'
-        - $ref: '#/components/schemas/TerminalSnapshotMessage'
-        - $ref: '#/components/schemas/TerminalDataMessage'
-        - $ref: '#/components/schemas/TerminalClosedMessage'
       discriminator: type
 
     ClientMessage:
