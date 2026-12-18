@@ -18,8 +18,14 @@
  * 4. One conformance suite (`server/__tests__/conformance/<service>.test.ts`)
  *    runs against the Node implementation and against stub + Rust.
  */
+import { randomUUID } from 'node:crypto';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
+import { spokenText, type VoiceService } from '../voice/voiceRoutes.js';
 import type { RustRpcClient } from './rpcClient.js';
 import { createRustStub, type StubSpec } from './stub.js';
 
@@ -81,6 +87,54 @@ export function rustFolderPicker(client: RustRpcClient): FolderPicker {
     pickFolder: async () => {
       const raw = await stub.pickFolder();
       return raw === '' ? null : resolveFolderPath(raw);
+    },
+  };
+}
+
+/** Voice (`pa-services` `voice`). */
+export const VOICE_SERVICE = 'voice';
+
+/**
+ * What Rust serves. Bytes move through temp files, never the RPC stream (design §5.8.6); the
+ * Groq key is read and used inside `transcribe`, so it never reaches Node.
+ */
+interface RustVoice {
+  /** Groq's reply body for the audio in `path`, or null when no Groq key is set. */
+  transcribe(path: string, contentType: string): Promise<string | null>;
+  /** Path of a fresh PNG of the screen; the caller reads and removes it. */
+  captureScreen(): Promise<string>;
+}
+
+const VOICE_SPEC: StubSpec<RustVoice> = {
+  members: {
+    // Rust's limits (5 s registry read + 60 s Groq; 20 s capture) plus a margin (§5.8.5).
+    transcribe: { kind: 'rpc', deadlineMs: 70_000 },
+    captureScreen: { kind: 'rpc', deadlineMs: 25_000 },
+  },
+};
+
+/** The voice the routes use when Rust serves it; Node keeps `spokenText` and the temp files' lifetime. */
+export function rustVoice(client: RustRpcClient): VoiceService {
+  const stub = createRustStub(VOICE_SERVICE, VOICE_SPEC, client);
+  return {
+    transcribe: async (audio, contentType) => {
+      const file = join(tmpdir(), `board-voice-${randomUUID()}`);
+      // Owner-only and never an existing file: the recording is the user's voice.
+      await writeFile(file, audio, { mode: 0o600, flag: 'wx' });
+      try {
+        const body = await stub.transcribe(file, contentType);
+        return body === null ? undefined : spokenText(JSON.parse(body));
+      } finally {
+        await rm(file, { force: true });
+      }
+    },
+    captureScreen: async () => {
+      const file = await stub.captureScreen();
+      try {
+        return await readFile(file);
+      } finally {
+        await rm(file, { force: true });
+      }
     },
   };
 }

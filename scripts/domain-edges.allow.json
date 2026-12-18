@@ -87,6 +87,11 @@
     "usage,UsageControl,server/src/httpServer.ts",
     "usage,UsageControl,server/src/server.ts",
     "voice,registerVoiceRoutes,server/src/httpServer.ts",
-    "voice,registerVoiceRoutes,server/src/httpServer.ts#call"
+    "voice,registerVoiceRoutes,server/src/httpServer.ts#call",
+    "voice,createNodeVoice,server/src/httpServer.ts",
+    "voice,VoiceService,server/src/httpServer.ts",
+    "voice,spokenText,server/src/rust/services.ts",
+    "voice,VoiceService,server/src/rust/services.ts",
+    "voice,VoiceService,server/src/server.ts"
   ]
 }

@@ -5,12 +5,10 @@
  * nothing else, so no real dialog can ever open. Windows runs the dialog; every other platform
  * refuses with folder_pick_unsupported and runs nothing.
  */
-import { type ChildProcess, execFile, spawn, spawnSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -29,19 +27,13 @@ import {
 } from '../../src/company/folderPicker.js';
 import { RustRpcClient } from '../../src/rust/rpcClient.js';
 import { FOLDER_PICKER_SERVICE, rustFolderPicker } from '../../src/rust/services.js';
+import { BUILD_TIMEOUT_MS, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 // Passes through to the real picker; the swap test checks it is never reached.
 vi.mock('../../src/company/folderPicker.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/company/folderPicker.js')>();
   return { ...actual, pickFolder: vi.fn(actual.pickFolder) };
 });
-
-const RUST_DIR = fileURLToPath(new URL('../../../rust', import.meta.url));
-const BUILD_TIMEOUT_MS = 600_000;
-const READY_TIMEOUT_MS = 15_000;
-/** PA_SERVICES_SERVE_BIN may name a prebuilt \`pa-services\` serve example. */
-const hasRust =
-  Boolean(process.env.PA_SERVICES_SERVE_BIN) || spawnSync('cargo', ['--version']).status === 0;
 
 /** The fake dialog's next answer; `holdUntil` keeps it open until that file exists. */
 interface DialogAnswer {
@@ -318,92 +310,20 @@ function folderPickerConformance(implementation: Implementation): void {
   });
 }
 
-/** Builds the pa-services serve example once and returns the executable path. */
-function buildServe(): Promise<string> {
-  const prebuilt = process.env.PA_SERVICES_SERVE_BIN;
-  if (prebuilt) return Promise.resolve(prebuilt);
-  return new Promise((resolve, reject) => {
-    execFile(
-      'cargo',
-      ['build', '-p', 'pa-services', '--example', 'serve', '--message-format=json'],
-      { cwd: RUST_DIR, maxBuffer: 64 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) return reject(new Error(`cargo build failed: ${stderr}`));
-        const artifact = stdout
-          .split('\n')
-          .filter(Boolean)
-          .map(
-            (line) =>
-              JSON.parse(line) as {
-                reason?: string;
-                target?: { name?: string };
-                executable?: string;
-              },
-          )
-          .find(
-            (m) => m.reason === 'compiler-artifact' && m.target?.name === 'serve' && m.executable,
-          );
-        if (!artifact?.executable)
-          return reject(new Error('cargo build did not report the serve executable'));
-        resolve(artifact.executable);
-      },
-    );
-  });
-}
-
-function freshEndpoint(): string {
-  if (process.platform === 'win32') return `\\\\.\\pipe\\pa-conformance-${randomUUID()}`;
-  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pa-rpc-')), 'rpc.sock');
-}
-
 /** Starts the serve example with only the folder picker listed and the dialog fakes on PATH. */
-async function startRust(
-  dialog: DialogFakes,
-): Promise<{ child: ChildProcess; client: RustRpcClient }> {
-  const endpoint = freshEndpoint();
-  const secret = randomBytes(32).toString('hex');
-  const child = spawn(await buildServe(), [], {
-    env: {
-      ...process.env,
-      ...dialog.env,
-      PIXEL_AGENTS_RPC: endpoint,
-      PIXEL_AGENTS_RPC_SECRET: secret,
-      PIXEL_AGENTS_RUST_SERVICES: FOLDER_PICKER_SERVICE,
-    },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('serve did not get ready')), READY_TIMEOUT_MS);
-    let out = '';
-    child.stdout?.on('data', (chunk: Buffer) => {
-      out += chunk.toString();
-      if (!out.includes('READY ')) return;
-      clearTimeout(timer);
-      resolve();
-    });
-    child.once('exit', (code) => reject(new Error(`serve exited early with ${code}`)));
-  });
-  return { child, client: await RustRpcClient.connect({ endpoint, secret }) };
-}
-
-async function stopRust(rust: { child: ChildProcess; client: RustRpcClient } | undefined) {
-  if (!rust) return;
-  rust.client.close();
-  if (rust.child.exitCode !== null) return;
-  const exited = new Promise((resolve) => rust.child.once('exit', resolve));
-  rust.child.kill();
-  await exited;
+function startRust(dialog: DialogFakes): Promise<RustServe> {
+  return startServe({ ...process.env, ...dialog.env }, FOLDER_PICKER_SERVICE);
 }
 
 function rustImplementation(): Implementation {
-  let rust: { child: ChildProcess; client: RustRpcClient } | undefined;
+  let rust: RustServe | undefined;
   return {
     name: 'stub + Rust (pa-services folder_picker)',
     start: async (dialog) => {
       rust = await startRust(dialog);
       return rustFolderPicker(rust.client);
     },
-    stop: () => stopRust(rust),
+    stop: () => stopServe(rust),
   };
 }
 
@@ -412,7 +332,7 @@ if (hasRust) folderPickerConformance(rustImplementation());
 
 describe.runIf(hasRust && process.platform === 'win32')('swap: folder picker listed', () => {
   let dialog: DialogFakes;
-  let rust: { child: ChildProcess; client: RustRpcClient } | undefined;
+  let rust: RustServe | undefined;
   let workspace: string;
 
   beforeAll(async () => {
@@ -423,7 +343,7 @@ describe.runIf(hasRust && process.platform === 'win32')('swap: folder picker lis
   }, BUILD_TIMEOUT_MS);
 
   afterAll(async () => {
-    await stopRust(rust);
+    await stopServe(rust);
     fs.rmSync(dialog.root, { recursive: true, force: true });
     fs.rmSync(workspace, { recursive: true, force: true });
   });

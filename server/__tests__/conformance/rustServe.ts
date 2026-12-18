@@ -1,0 +1,99 @@
+/**
+ * Runs the `pa-services` serve example for the conformance suites: builds it once, starts it
+ * with only the listed services and connects a Node RPC client to it.
+ */
+import { type ChildProcess, execFile, spawn, spawnSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { RustRpcClient } from '../../src/rust/rpcClient.js';
+
+const RUST_DIR = fileURLToPath(new URL('../../../rust', import.meta.url));
+export const BUILD_TIMEOUT_MS = 600_000;
+const READY_TIMEOUT_MS = 15_000;
+/** PA_SERVICES_SERVE_BIN may name a prebuilt `pa-services` serve example. */
+export const hasRust =
+  Boolean(process.env.PA_SERVICES_SERVE_BIN) || spawnSync('cargo', ['--version']).status === 0;
+
+/** A running serve example and the client connected to it. */
+export interface RustServe {
+  child: ChildProcess;
+  client: RustRpcClient;
+}
+
+/** Builds the pa-services serve example once and returns the executable path. */
+function buildServe(): Promise<string> {
+  const prebuilt = process.env.PA_SERVICES_SERVE_BIN;
+  if (prebuilt) return Promise.resolve(prebuilt);
+  return new Promise((resolve, reject) => {
+    execFile(
+      'cargo',
+      ['build', '-p', 'pa-services', '--example', 'serve', '--message-format=json'],
+      { cwd: RUST_DIR, maxBuffer: 64 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) return reject(new Error(`cargo build failed: ${stderr}`));
+        const artifact = stdout
+          .split('\n')
+          .filter(Boolean)
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                reason?: string;
+                target?: { name?: string };
+                executable?: string;
+              },
+          )
+          .find(
+            (m) => m.reason === 'compiler-artifact' && m.target?.name === 'serve' && m.executable,
+          );
+        if (!artifact?.executable)
+          return reject(new Error('cargo build did not report the serve executable'));
+        resolve(artifact.executable);
+      },
+    );
+  });
+}
+
+function freshEndpoint(): string {
+  if (process.platform === 'win32') return `\\\\.\\pipe\\pa-conformance-${randomUUID()}`;
+  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pa-rpc-')), 'rpc.sock');
+}
+
+/** Starts the serve example with `env` (plus its RPC settings), serving `services` only. */
+export async function startServe(env: NodeJS.ProcessEnv, services: string): Promise<RustServe> {
+  const endpoint = freshEndpoint();
+  const secret = randomBytes(32).toString('hex');
+  const child = spawn(await buildServe(), [], {
+    env: {
+      ...env,
+      PIXEL_AGENTS_RPC: endpoint,
+      PIXEL_AGENTS_RPC_SECRET: secret,
+      PIXEL_AGENTS_RUST_SERVICES: services,
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('serve did not get ready')), READY_TIMEOUT_MS);
+    let out = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      if (!out.includes('READY ')) return;
+      clearTimeout(timer);
+      resolve();
+    });
+    child.once('exit', (code) => reject(new Error(`serve exited early with ${code}`)));
+  });
+  return { child, client: await RustRpcClient.connect({ endpoint, secret }) };
+}
+
+export async function stopServe(rust: RustServe | undefined): Promise<void> {
+  if (!rust) return;
+  rust.client.close();
+  if (rust.child.exitCode !== null) return;
+  const exited = new Promise((resolve) => rust.child.once('exit', resolve));
+  rust.child.kill();
+  await exited;
+}

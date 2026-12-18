@@ -62,7 +62,9 @@ import {
   FOLDER_PICKER_SERVICE,
   isRustService,
   rustFolderPicker,
+  rustVoice,
   takeRustRpcEnv,
+  VOICE_SERVICE,
 } from './rust/services.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
@@ -272,6 +274,8 @@ async function main(): Promise<void> {
     useFolderPicker(rustFolderPicker(rustRpc));
     console.log('[Pixel Agents] Folder picker served by the Rust host');
   }
+  const voice = rustRpc && isRustService(rust, VOICE_SERVICE) ? rustVoice(rustRpc) : undefined;
+  if (voice) console.log('[Pixel Agents] Voice served by the Rust host');
 
   // dist/ contains both the CLI bundle and the assets/ + webview/ directories
   const distRoot = __dirname;
@@ -533,6 +537,7 @@ async function main(): Promise<void> {
       herdr,
       browserReaper,
       usage,
+      voice,
       ptyManager,
       allowedHosts: args.allowedHosts,
       rotateToken: args.rotateToken,

@@ -11,15 +11,28 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Fakes, installFakes, PNG_1X1 } from '../../../contract/src/fakes.js';
+import { AgentStateStore } from '../../src/agentStateStore.js';
+import { createHttpServer } from '../../src/httpServer.js';
+import { rustVoice, VOICE_SERVICE } from '../../src/rust/services.js';
 import {
   createNodeVoice,
   transcribeWithGroq,
+  VOICE_CAPTURE_ROUTE,
+  VOICE_NO_KEY_REASON,
+  VOICE_TRANSCRIBE_ROUTE,
   type VoiceService,
   WHISPER_VOCABULARY,
 } from '../../src/voice/voiceRoutes.js';
+import { BUILD_TIMEOUT_MS, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+
+// Passes through to Node's voice; the swap test checks it is never built.
+vi.mock('../../src/voice/voiceRoutes.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/voice/voiceRoutes.js')>();
+  return { ...actual, createNodeVoice: vi.fn(actual.createNodeVoice) };
+});
 
 const CONTRACT_FAKES = fileURLToPath(new URL('../../../contract/fakes/bin', import.meta.url));
 const GROQ_PATH = '/openai/v1/audio/transcriptions';
@@ -93,7 +106,7 @@ async function startFakeGroq(): Promise<FakeGroq> {
 }
 
 /** The fake programs and the environment that makes them the only ones found. */
-export interface VoiceFakes {
+interface VoiceFakes {
   root: string;
   fakes: Fakes;
   groq: FakeGroq;
@@ -137,7 +150,7 @@ async function installVoiceFakes(): Promise<VoiceFakes> {
 }
 
 /** One implementation under test; `groqKey` is GROQ_API_KEY in its environment (absent when undefined). */
-export interface VoiceImplementation {
+interface VoiceImplementation {
   name: string;
   start(fakes: VoiceFakes, groqKey: string | undefined): Promise<VoiceService>;
   stop(): Promise<void>;
@@ -177,7 +190,7 @@ function voiceFilesLeft(): string[] {
   return fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('board-voice-'));
 }
 
-export function voiceConformance(implementation: VoiceImplementation): void {
+function voiceConformance(implementation: VoiceImplementation): void {
   describe(`voice conformance: ${implementation.name}`, () => {
     let fakes: VoiceFakes;
 
@@ -326,4 +339,93 @@ export function voiceConformance(implementation: VoiceImplementation): void {
   });
 }
 
+/** The serve example's environment: the fakes, the fake Groq and `groqKey` as GROQ_API_KEY. */
+function rustEnv(fakes: VoiceFakes, groqKey: string | undefined): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...fakes.env,
+    PA_VOICE_GROQ_URL: fakes.groq.url,
+  };
+  delete env.GROQ_API_KEY;
+  if (groqKey !== undefined) env.GROQ_API_KEY = groqKey;
+  return env;
+}
+
+function rustImplementation(): VoiceImplementation {
+  let rust: RustServe | undefined;
+  return {
+    name: 'stub + Rust (pa-services voice)',
+    start: async (fakes, groqKey) => {
+      rust = await startServe(rustEnv(fakes, groqKey), VOICE_SERVICE);
+      return rustVoice(rust.client);
+    },
+    stop: async () => {
+      await stopServe(rust);
+      rust = undefined;
+    },
+  };
+}
+
 voiceConformance(nodeImplementation());
+if (hasRust) voiceConformance(rustImplementation());
+
+describe.runIf(hasRust)('swap: voice listed', () => {
+  const TOKEN = 'conformance-token';
+  let fakes: VoiceFakes;
+  let rust: RustServe | undefined;
+
+  beforeAll(async () => {
+    fakes = await installVoiceFakes();
+    rust = await startServe(rustEnv(fakes, undefined), VOICE_SERVICE);
+  }, BUILD_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await stopServe(rust);
+    await fakes.groq.close();
+    fs.rmSync(fakes.root, { recursive: true, force: true });
+  });
+
+  it('TC-CONF-VOICE-10 the board answers both routes through Rust and never builds the Node voice', async () => {
+    const actual = await vi.importActual<typeof import('../../src/voice/voiceRoutes.js')>(
+      '../../src/voice/voiceRoutes.js',
+    );
+    // Throws instead of running real programs if the swap ever regresses.
+    vi.mocked(createNodeVoice)
+      .mockClear()
+      .mockImplementation(() => {
+        throw new Error('the Node voice was built');
+      });
+    const { app } = await createHttpServer({
+      embedded: true,
+      token: TOKEN,
+      store: new AgentStateStore(),
+      voice: rustVoice((rust as RustServe).client),
+    });
+    try {
+      const authorization = `Bearer ${TOKEN}`;
+      const shot = await app.inject({
+        method: 'POST',
+        url: VOICE_CAPTURE_ROUTE,
+        headers: { authorization },
+      });
+      expect([shot.statusCode, shot.headers['content-type'], shot.rawPayload]).toEqual([
+        200,
+        'image/png',
+        PNG_1X1,
+      ]);
+      const spoken = await app.inject({
+        method: 'POST',
+        url: VOICE_TRANSCRIBE_ROUTE,
+        headers: { authorization, 'content-type': 'audio/webm' },
+        payload: AUDIO,
+      });
+      expect([spoken.statusCode, spoken.json()]).toEqual([503, { error: VOICE_NO_KEY_REASON }]);
+      expect(vi.mocked(createNodeVoice)).not.toHaveBeenCalled();
+      expect(fakes.fakes.calls('cua-driver')).toHaveLength(1);
+      expect(fakes.groq.requests).toEqual([]);
+    } finally {
+      await app.close();
+      vi.mocked(createNodeVoice).mockImplementation(actual.createNodeVoice);
+    }
+  });
+});

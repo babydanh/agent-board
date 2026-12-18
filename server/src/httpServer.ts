@@ -52,7 +52,7 @@ import { createShareTargets, type ShareTargets } from './share/targets.js';
 import type { PtySessionManager } from './terminal/ptySessionManager.js';
 import { registerTerminalRoutes } from './terminal/terminalRoutes.js';
 import type { AgentState } from './types.js';
-import { registerVoiceRoutes } from './voice/voiceRoutes.js';
+import { createNodeVoice, registerVoiceRoutes, type VoiceService } from './voice/voiceRoutes.js';
 import {
   bearerTokenValid,
   isAllowedWebSocketOrigin,
@@ -97,6 +97,8 @@ export interface HttpServerOptions {
   browserReaper?: BrowserReaperControl | null;
   /** Usage page reader; absent when this process runs none. */
   usage?: UsageControl | null;
+  /** What the voice routes run; absent = Node's own (`createNodeVoice`). */
+  voice?: VoiceService;
   /** Company folder list and switching; absent when the process holds one fixed workspace. */
   workspaces?: CompanyWorkspaceControl | null;
   /** Ledger board service. Live snapshots reach privileged sockets only; absent or null = no ledger. */
@@ -165,14 +167,20 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
   // Resolved first so every route and every socket sees the same store.
   if (!options.embedded) {
     const shares = options.shares ?? new ShareStore();
-    const shareTargets = options.shareTargets ?? createShareTargets({
-      ...(options.ptyManager === undefined ? {} : { ptyManager: options.ptyManager }),
-      herdr: options.herdr ?? null,
-      companyPeek: (sessionId) => {
-        const services = options.workspaces?.servicesHolding(sessionId) ?? options.getCompany?.() ?? options.company ?? null;
-        return services?.terminal?.peek?.(sessionId);
-      },
-    });
+    const shareTargets =
+      options.shareTargets ??
+      createShareTargets({
+        ...(options.ptyManager === undefined ? {} : { ptyManager: options.ptyManager }),
+        herdr: options.herdr ?? null,
+        companyPeek: (sessionId) => {
+          const services =
+            options.workspaces?.servicesHolding(sessionId) ??
+            options.getCompany?.() ??
+            options.company ??
+            null;
+          return services?.terminal?.peek?.(sessionId);
+        },
+      });
     registerShareRoutes(app, { shares, feedFor: (target) => shareTargets.feedFor(target) });
     options = { ...options, shares, shareTargets };
   }
@@ -193,7 +201,7 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
     guardRiskCounts: () => getFleetGuardRiskCounts(options.getLocalGuard),
     branchCollisions: () => getFleetBranchCollisionStatus(options.ledger ?? null),
   });
-  registerVoiceRoutes(app, { token: options.token });
+  registerVoiceRoutes(app, { token: options.token, voice: options.voice ?? createNodeVoice() });
 
   // ── Listen ──────────────────────────────────────────────────
 
@@ -222,10 +230,12 @@ function registerLibraryProofRoute(app: FastifyInstance, token: string): void {
 
     try {
       const proofPath = await resolveProofPath(request.params.proofId);
-      return reply.type(
-        LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION[extname(proofPath).toLowerCase()] ??
-        LIBRARY_PROOF_DEFAULT_MEDIA_TYPE,
-      ).send(createReadStream(proofPath));
+      return reply
+        .type(
+          LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION[extname(proofPath).toLowerCase()] ??
+            LIBRARY_PROOF_DEFAULT_MEDIA_TYPE,
+        )
+        .send(createReadStream(proofPath));
     } catch {
       return reply.code(404).send({ error: LIBRARY_PROOF_NOT_FOUND_REASON });
     }
