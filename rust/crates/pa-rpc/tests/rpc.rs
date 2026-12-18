@@ -525,3 +525,48 @@ fn secret_debug_output_never_shows_the_value() {
     let secret = Secret::generate().unwrap();
     assert!(!format!("{secret:?}").contains(secret.expose()));
 }
+
+/// Reports when a call starts and when its future is dropped.
+struct DropSignal(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+impl Drop for DropSignal {
+    fn drop(&mut self) {
+        let _ = self.0.send("dropped");
+    }
+}
+
+/// A call that never ends on its own.
+struct Stuck {
+    events: tokio::sync::mpsc::UnboundedSender<&'static str>,
+}
+
+impl Service for Stuck {
+    fn call(&self, _method: &str, _params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let events = self.events.clone();
+        Box::pin(async move {
+            let _guard = DropSignal(events.clone());
+            let _ = events.send("started");
+            std::future::pending().await
+        })
+    }
+}
+
+#[tokio::test]
+async fn tc_rpc_09_dropped_connection_drops_the_calls_in_flight() {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let registry = Registry::new().with("stuck", Arc::new(Stuck { events }));
+    let _server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let client = connect(&endpoint, &secret).await;
+    let caller = tokio::spawn(async move {
+        let _ = client
+            .call("stuck.forever", Value::Null, CALL_TIMEOUT)
+            .await;
+    });
+    assert_eq!(seen.recv().await, Some("started"));
+    // Aborting the caller drops the client, which closes the connection.
+    caller.abort();
+    let dropped = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await;
+    assert_eq!(dropped, Ok(Some("dropped")));
+}
