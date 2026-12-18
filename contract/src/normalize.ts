@@ -22,7 +22,7 @@ export interface Diff {
 
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g;
-const TIME_KEY = /(?:At|Time|Timestamp)$|^(?:ts|time|timestamp|uptime)$/;
+const TIME_KEY = /(?:At|Time|Timestamp)$|^(?:ts|time|timestamp|uptime|uptimeMs)$/;
 const VERSION_KEY = /^(?:version|extensionVersion)$/;
 const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
