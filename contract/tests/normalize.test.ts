@@ -70,6 +70,15 @@ describe('normalize', () => {
     ]);
   });
 
+  it('replaces local wall-clock times as the activity ledger writes them', () => {
+    expect(
+      normalize({ ts: '2026-12-18 20:24:59', note: 'at 2026-12-18 20:24:59 ok' }, ctx),
+    ).toEqual({
+      ts: '<local-time>',
+      note: 'at <local-time> ok',
+    });
+  });
+
   it('replaces a running uptime in milliseconds', () => {
     expect(normalize({ uptimeMs: 1234, durationMs: 604800000 }, ctx)).toEqual({
       uptimeMs: '<time>',

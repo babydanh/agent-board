@@ -21,6 +21,8 @@ export interface Diff {
 }
 
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+/** Local `YYYY-MM-DD HH:MM:SS`, the activity ledger's own time format. */
+const LOCAL_TIME = /\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b/g;
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g;
 const TIME_KEY = /(?:At|Time|Timestamp)$|^(?:ts|time|timestamp|uptime|uptimeMs)$/;
 const VERSION_KEY = /^(?:version|extensionVersion)$/;
@@ -44,7 +46,7 @@ function normalizeString(value: string, ctx: NormalizeContext): string {
   }
   if (ctx.port !== undefined) out = out.replace(new RegExp(`:${ctx.port}\\b`, 'g'), ':<port>');
   out = out.replace(UUID, (id) => (ctx.keep?.includes(id) ? id : '<uuid>'));
-  return out.replace(ISO_TIME, '<iso>');
+  return out.replace(ISO_TIME, '<iso>').replace(LOCAL_TIME, '<local-time>');
 }
 
 function normalizeKeyed(key: string, value: unknown, ctx: NormalizeContext): unknown {
