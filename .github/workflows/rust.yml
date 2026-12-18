@@ -49,6 +49,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: Generated protocol has no drift
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: .
+        run: |
+          npm ci --no-audit --no-fund
+          npm run asyncapi:generate:rust
+          git diff --exit-code -- rust/crates/pa-protocol
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
