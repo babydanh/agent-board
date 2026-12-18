@@ -69,6 +69,12 @@ describe('normalize', () => {
       },
     ]);
   });
+
+  it('replaces a calendar day under a day key, which changes with the clock', () => {
+    expect(normalize({ daily: [{ day: '2026-12-17', label: '2026-12-17' }] }, ctx)).toEqual({
+      daily: [{ day: '<day>', label: '2026-12-17' }],
+    });
+  });
 });
 
 describe('diff', () => {

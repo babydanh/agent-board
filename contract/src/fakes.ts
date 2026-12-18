@@ -24,6 +24,9 @@ const CSC = path.join(
   'csc.exe',
 );
 
+/** The fake omp entry point: set OMP_CLI_ENTRY to it and BUN to a Node executable. */
+export const OMP_FAKE_ENTRY = path.join(FAKES_BIN, 'omp.cjs');
+
 const common = createRequire(import.meta.url)(path.join(FAKES_BIN, '_common.cjs')) as {
   PNG_1X1_BASE64: string;
 };

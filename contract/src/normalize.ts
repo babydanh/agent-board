@@ -24,6 +24,7 @@ const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g;
 const TIME_KEY = /(?:At|Time|Timestamp)$|^(?:ts|time|timestamp|uptime)$/;
 const VERSION_KEY = /^(?:version|extensionVersion)$/;
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Every spelling a path can take in a reply: native, forward slashes, back slashes. */
 function spellings(dir: string): string[] {
@@ -53,6 +54,7 @@ function normalizeKeyed(key: string, value: unknown, ctx: NormalizeContext): unk
     if (TIME_KEY.test(key)) return '<time>';
   }
   if (typeof value === 'string' && VERSION_KEY.test(key)) return '<version>';
+  if (typeof value === 'string' && key === 'day' && CALENDAR_DAY.test(value)) return '<day>';
   return normalize(value, ctx);
 }
 
