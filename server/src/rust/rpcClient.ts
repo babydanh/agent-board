@@ -21,6 +21,8 @@ const RECONNECT_MAX_MS = 5_000;
 const MAX_FRAME_CHARS = 16 * 1024 * 1024;
 /** Code of a rehydrated CompanyError whose Rust side sent none. */
 const COMPANY_ERROR_FALLBACK_CODE = 'rust_error';
+/** Rust class that tells "no peer at all" apart from "the peer went away" under `closed`. */
+const NOT_CONNECTED_CLASS = 'RpcNotConnected';
 
 /** JSON-RPC error codes shared with `rust/crates/pa-rpc/src/error.rs`. */
 const WIRE_CODES = {
@@ -29,8 +31,10 @@ const WIRE_CODES = {
   methodNotFound: -32601,
   invalidParams: -32602,
   service: -32000,
+  timeout: -32001,
   unauthorized: -32002,
   busy: -32003,
+  closed: -32004,
 } as const;
 
 export type RustRpcErrorCode =
@@ -222,6 +226,8 @@ export class RustRpcClient {
           }
           const refusal = helloRefusal(line);
           if (refusal) return fail(refusal);
+          // close() may have run while this (re)connect was in its handshake.
+          if (this.closed) return fail(new RustRpcError('disconnected', 'rust rpc client closed'));
           authenticated = true;
           clearTimeout(timer);
           this.socket = socket;
@@ -322,6 +328,13 @@ export class RustRpcClient {
   private rehydrate(error: WireError): Error {
     const message = typeof error.message === 'string' ? error.message : 'rust rpc error';
     switch (error.code) {
+      case WIRE_CODES.timeout:
+        return new RustRpcError('timeout', message);
+      case WIRE_CODES.closed:
+        return new RustRpcError(
+          error.data?.class === NOT_CONNECTED_CLASS ? 'not_connected' : 'disconnected',
+          message,
+        );
       case WIRE_CODES.methodNotFound:
         return new RustRpcError('method_not_found', message);
       case WIRE_CODES.invalidParams:

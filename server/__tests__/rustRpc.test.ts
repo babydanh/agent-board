@@ -5,13 +5,14 @@
  * Skipped when cargo is not on PATH; PA_RPC_ECHO_BIN may name a prebuilt echo.
  */
 import { type ChildProcess, execFile, spawn, spawnSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { CompanyError } from '../src/company/companyError.js';
 import { RustRpcClient, RustRpcError } from '../src/rust/rpcClient.js';
@@ -318,6 +319,178 @@ describe.skipIf(!hasEcho)('Rust RPC client and stubs', () => {
     await expect(attempt).rejects.toMatchObject({ code: 'unauthorized' });
   });
 });
+
+interface WireFrame {
+  id?: unknown;
+  method?: string;
+  params?: { nonce?: unknown } & Record<string, unknown>;
+}
+
+/** One connection the fake Rust server accepted. */
+interface FakeConnection {
+  socket: net.Socket;
+  /** The hello frame, once received. */
+  hello?: WireFrame;
+  /** Frames after the hello, in arrival order. */
+  frames: WireFrame[];
+  /** Writes raw NDJSON lines in one chunk. */
+  send(...frames: object[]): void;
+  /** Answers the hello the way pa-rpc does (protocol and server proof). */
+  answerHello(): void;
+}
+
+/**
+ * A stand-in for the Rust server so tests control frame timing exactly.
+ * Hellos are answered at once unless `holdHello(n)` is true for the n-th connection.
+ */
+async function fakeRustServer(
+  secret: string,
+  options: {
+    holdHello?: (index: number) => boolean;
+    onFrame?: (c: FakeConnection, f: WireFrame) => void;
+  } = {},
+) {
+  const endpoint = freshEndpoint();
+  const connections: FakeConnection[] = [];
+  const server = net.createServer((socket) => {
+    const index = connections.length;
+    const connection: FakeConnection = {
+      socket,
+      frames: [],
+      send: (...frames) => socket.write(frames.map((f) => `${JSON.stringify(f)}\n`).join('')),
+      answerHello: () => {
+        const nonce = connection.hello?.params?.nonce;
+        const proof =
+          typeof nonce === 'string'
+            ? createHmac('sha256', secret).update(nonce).digest('hex')
+            : undefined;
+        connection.send({ jsonrpc: '2.0', id: 0, result: { protocol: 1, proof } });
+      },
+    };
+    connections.push(connection);
+    let buffer = '';
+    socket.setEncoding('utf8');
+    socket.on('error', () => undefined);
+    socket.on('data', (chunk: string) => {
+      const lines = (buffer + chunk).split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const frame = JSON.parse(line) as WireFrame;
+        if (!connection.hello) {
+          connection.hello = frame;
+          if (!options.holdHello?.(index)) connection.answerHello();
+          continue;
+        }
+        connection.frames.push(frame);
+        options.onFrame?.(connection, frame);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(endpoint, resolve));
+  fakeServers.push(server);
+  return { endpoint, connections };
+}
+
+const fakeServers: net.Server[] = [];
+
+describe('Rust RPC client against a scripted server', () => {
+  const secret = 'fake-secret';
+  afterEach(async () => {
+    for (const client of clients.splice(0)) client.close();
+    await Promise.all(
+      fakeServers.splice(0).map((server) => {
+        server.close();
+        return Promise.resolve();
+      }),
+    );
+  });
+
+  async function connectTo(endpoint: string): Promise<RustRpcClient> {
+    const client = await RustRpcClient.connect({ endpoint, secret });
+    clients.push(client);
+    return client;
+  }
+
+  it('close() during a reconnect handshake leaves the client closed', async () => {
+    const fake = await fakeRustServer(secret, { holdHello: (index) => index === 1 });
+    const client = await connectTo(fake.endpoint);
+    fake.connections[0].socket.destroy();
+    await expect
+      .poll(() => fake.connections[1]?.hello !== undefined, { timeout: 5_000 })
+      .toBe(true);
+    client.close();
+    const second = fake.connections[1];
+    const closed = new Promise<boolean>((resolve) =>
+      second.socket.once('close', () => resolve(true)),
+    );
+    second.answerHello();
+    expect(await Promise.race([closed, sleep(2_000).then(() => false)])).toBe(true);
+    await expect(client.call('echo.say', ['x'], 200)).rejects.toMatchObject({
+      code: 'disconnected',
+    });
+  });
+
+  it('a failed first replica fetch is logged, not an unhandled rejection', async () => {
+    const fake = await fakeRustServer(secret);
+    const client = await connectTo(fake.endpoint);
+    client.close();
+    const unhandled = vi.fn();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    process.on('unhandledRejection', unhandled);
+    try {
+      const roster = createRustStub<RosterApi>('roster', ROSTER_SPEC, client);
+      await sleep(50);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('rust roster'));
+      await expect(stubReady(roster)).rejects.toMatchObject({ code: 'disconnected' });
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      logged.mockRestore();
+    }
+  });
+
+  it('a replica snapshot older than an applied notification is ignored', async () => {
+    const fake = await fakeRustServer(secret, {
+      onFrame: (connection, frame) => {
+        if (frame.method !== 'roster.$replica') return;
+        // The reply (older state) and a newer notification arrive in one chunk.
+        connection.send(
+          { jsonrpc: '2.0', id: frame.id, result: { version: 1, state: { snapshot: ['old'] } } },
+          {
+            jsonrpc: '2.0',
+            method: 'roster.$replica',
+            params: { version: 2, state: { snapshot: ['new'] } },
+          },
+        );
+      },
+    });
+    const client = await connectTo(fake.endpoint);
+    const roster = createRustStub<RosterApi>('roster', ROSTER_SPEC, client);
+    await stubReady(roster);
+    await sleep(20);
+    expect(roster.snapshot()).toEqual(['new']);
+  });
+
+  it.each([
+    [-32001, 'timeout'],
+    [-32004, 'disconnected'],
+  ])('wire error %i is rehydrated with code %s', async (wireCode, code) => {
+    const fake = await fakeRustServer(secret, {
+      onFrame: (connection, frame) =>
+        connection.send({
+          jsonrpc: '2.0',
+          id: frame.id,
+          error: { code: wireCode, message: 'from rust', data: { class: 'RpcX', code: null } },
+        }),
+    });
+    const client = await connectTo(fake.endpoint);
+    await expect(client.call('echo.say', ['x'])).rejects.toMatchObject({ code });
+  });
+});
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 interface PairApi {
   first(): Promise<void>;

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pa_rpc::{
-    BoxFuture, Endpoint, Hub, Registry, RpcClient, RpcError, RpcServer, Secret, ServeOptions,
-    Service,
+    BoxFuture, Endpoint, Hub, Registry, Replica, RpcClient, RpcError, RpcServer, Secret,
+    ServeOptions, Service,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -289,6 +289,66 @@ async fn tc_rpc_08_throwing_reverse_handler_gives_a_typed_error() {
             "CompanyError",
             Some("usage_unavailable"),
             "usage is not available"
+        )
+    );
+}
+
+/// A replica service: `roster.$replica` and `roster.add` (publishes the new state).
+struct Roster {
+    replica: Replica,
+    panes: std::sync::Mutex<Vec<Value>>,
+}
+
+impl Service for Roster {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let result = match method {
+            "$replica" => Ok(self.replica.snapshot()),
+            "add" => {
+                let mut panes = self.panes.lock().unwrap();
+                panes.push(params);
+                self.replica.publish(json!({ "snapshot": *panes }));
+                Ok(Value::Null)
+            }
+            other => Err(RpcError::MethodNotFound(other.to_owned())),
+        };
+        Box::pin(async move { result })
+    }
+}
+
+#[tokio::test]
+async fn replica_versions_increase_and_the_snapshot_carries_the_latest() {
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let registry = Registry::new();
+    let replica = Replica::new(&registry.hub(), "roster", json!({ "snapshot": [] }));
+    let roster = Roster {
+        replica,
+        panes: std::sync::Mutex::default(),
+    };
+    let registry = registry.with("roster", Arc::new(roster));
+    let _server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let mut client = connect(&endpoint, &secret).await;
+
+    let before = client
+        .call("roster.$replica", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap();
+    client
+        .call("roster.add", json!("p1"), CALL_TIMEOUT)
+        .await
+        .unwrap();
+    let note = client.next_notification().await.unwrap();
+    let after = client
+        .call("roster.$replica", Value::Null, CALL_TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(
+        (before, note.method.as_str(), note.params, after),
+        (
+            json!({ "version": 0, "state": { "snapshot": [] } }),
+            "roster.$replica",
+            json!({ "version": 1, "state": { "snapshot": ["p1"] } }),
+            json!({ "version": 1, "state": { "snapshot": ["p1"] } }),
         )
     );
 }

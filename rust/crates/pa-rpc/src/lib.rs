@@ -8,6 +8,7 @@ mod codec;
 mod error;
 mod handshake;
 mod peer;
+mod replica;
 mod transport;
 
 use std::collections::HashMap;
@@ -25,6 +26,7 @@ use tokio::task::AbortHandle;
 pub use error::{RpcError, UNAUTHORIZED};
 pub use handshake::{HELLO, PROTOCOL_VERSION, Secret};
 pub use peer::RESYNC;
+pub use replica::{REPLICA_METHOD, Replica};
 pub use transport::{AsyncStream, Endpoint, RpcStream};
 
 use peer::{Inbound, Limits, Peer, lock};

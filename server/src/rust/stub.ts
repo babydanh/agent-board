@@ -19,6 +19,8 @@ import type { RustErrorFactory, RustRpcClient } from './rpcClient.js';
 
 /** Method and notification name of a service's replica state. */
 export const REPLICA_METHOD = '$replica';
+/** Below every replica version Rust sends (they start at 0). */
+const NO_VERSION = -1;
 
 export type MemberSpec =
   | {
@@ -64,7 +66,12 @@ export function createRustStub<T extends object>(
     context.detachers.add(unhandle);
   }
   if (spec.errors) client.registerErrors(spec.errors);
-  readiness.set(stub, startReplica(context, spec));
+  const ready = startReplica(context, spec);
+  // Nobody may await stubReady(); a failed first fetch must not crash Node.
+  ready.catch((error: unknown) =>
+    console.error(`[Pixel Agents] rust ${name} replica fetch failed: ${(error as Error).message}`),
+  );
+  readiness.set(stub, ready);
   return stub as T;
 }
 
@@ -110,16 +117,27 @@ function buildMember(context: StubContext, member: string, spec: MemberSpec): un
   }
 }
 
-/** Mirrors replica state; resolves after the first full snapshot. */
+/**
+ * Mirrors replica state; resolves after the first full snapshot. Rust sends
+ * `{version, state}` both ways; a snapshot reply is settled a microtask after
+ * later lines were handled, so one older than the applied version is dropped.
+ */
 function startReplica<T>(context: StubContext, spec: StubSpec<T>): Promise<void> {
   const { service, client, mirror, detachers } = context;
   const members = Object.values(spec.members) as MemberSpec[];
   if (!members.some((member) => member.kind === 'replica')) return Promise.resolve();
-  detachers.add(
-    client.onNotification(`${service}.${REPLICA_METHOD}`, (state) => Object.assign(mirror, state)),
-  );
+  let applied = NO_VERSION;
+  const apply = (payload: unknown) => {
+    const { version, state } = (payload ?? {}) as { version?: unknown; state?: unknown };
+    if (typeof version !== 'number' || version < applied) return;
+    applied = version;
+    Object.assign(mirror, state);
+  };
+  detachers.add(client.onNotification(`${service}.${REPLICA_METHOD}`, apply));
   const refetch = async () => {
-    Object.assign(mirror, await client.call(`${service}.${REPLICA_METHOD}`));
+    // A restarted Rust process counts from 0 again; lines after this request are newer anyway.
+    applied = NO_VERSION;
+    apply(await client.call(`${service}.${REPLICA_METHOD}`));
   };
   detachers.add(
     client.onResync(() => {

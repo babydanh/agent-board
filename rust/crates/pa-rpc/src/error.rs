@@ -14,6 +14,8 @@ const TIMEOUT: i64 = -32001;
 pub const UNAUTHORIZED: i64 = -32002;
 const BUSY: i64 = -32003;
 const CLOSED: i64 = -32004;
+/// Class that tells "no peer at all" apart from "the peer went away" under `CLOSED`.
+const NOT_CONNECTED_CLASS: &str = "RpcNotConnected";
 
 /// Every way an RPC call can fail. Service errors keep the class and code the
 /// TypeScript side uses to rebuild its own error classes.
@@ -73,9 +75,12 @@ impl RpcError {
     /// The JSON-RPC `error` object: `{code, message, data: {class, code}}`.
     pub(crate) fn to_wire(&self) -> Value {
         let (code, class, message) = match self {
-            Self::Timeout(_) => (TIMEOUT, "RpcTimeout", self.to_string()),
+            Self::Timeout(after) => {
+                let millis = u64::try_from(after.as_millis()).unwrap_or(u64::MAX);
+                return json!({ "code": TIMEOUT, "message": self.to_string(), "data": { "class": "RpcTimeout", "code": null, "timeoutMs": millis } });
+            }
             Self::Disconnected => (CLOSED, "RpcDisconnected", self.to_string()),
-            Self::NotConnected => (CLOSED, "RpcNotConnected", self.to_string()),
+            Self::NotConnected => (CLOSED, NOT_CONNECTED_CLASS, self.to_string()),
             Self::Unauthorized => (UNAUTHORIZED, "RpcUnauthorized", self.to_string()),
             Self::MethodNotFound(method) => (METHOD_NOT_FOUND, "MethodNotFound", method.clone()),
             Self::InvalidParams(detail) => (INVALID_PARAMS, "InvalidParams", detail.clone()),
@@ -96,6 +101,11 @@ impl RpcError {
     pub(crate) fn from_wire(error: &Value) -> Self {
         let message = error["message"].as_str().unwrap_or_default().to_owned();
         match error["code"].as_i64() {
+            Some(TIMEOUT) => Self::Timeout(Duration::from_millis(
+                error["data"]["timeoutMs"].as_u64().unwrap_or_default(),
+            )),
+            Some(CLOSED) if error["data"]["class"] == NOT_CONNECTED_CLASS => Self::NotConnected,
+            Some(CLOSED) => Self::Disconnected,
             Some(METHOD_NOT_FOUND) => Self::MethodNotFound(message),
             Some(INVALID_PARAMS) => Self::InvalidParams(message),
             Some(UNAUTHORIZED) => Self::Unauthorized,
@@ -110,5 +120,34 @@ impl RpcError {
                 message,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::RpcError;
+
+    #[test]
+    fn timeout_survives_the_wire() {
+        let error = RpcError::Timeout(Duration::from_millis(250));
+        assert_eq!(RpcError::from_wire(&error.to_wire()), error);
+    }
+
+    #[test]
+    fn disconnected_survives_the_wire() {
+        assert_eq!(
+            RpcError::from_wire(&RpcError::Disconnected.to_wire()),
+            RpcError::Disconnected
+        );
+    }
+
+    #[test]
+    fn not_connected_survives_the_wire() {
+        assert_eq!(
+            RpcError::from_wire(&RpcError::NotConnected.to_wire()),
+            RpcError::NotConnected
+        );
     }
 }
