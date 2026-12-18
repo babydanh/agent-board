@@ -344,7 +344,9 @@ async function main(): Promise<void> {
     broadcast: (message) => store.broadcast(message as unknown as Record<string, unknown>),
     openHost: openWorkspaceCompany,
     hostDefaults: {
-      helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
+      // PIXEL_AGENTS_PTY_HOST (e.g. the Rust company-pty-host) replaces the bundled helper.
+      helperPath:
+        process.env.PIXEL_AGENTS_PTY_HOST || path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
       extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
       herdr,
       ledger: { overlapScans: () => ledger.overlapScans(), watched: () => ledger.watched() },

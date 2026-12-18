@@ -828,6 +828,64 @@ describe('company client commands', () => {
     expect(detached).toEqual([[sessionId, leaseId]]);
   });
 
+  // The PTY helper's mirror allocates cols x rows cells: a size it cannot hold
+  // (65535 x 65535 is over 100 GB) must never reach it, on any helper.
+  it('refuses terminal sizes that are not whole numbers within the PTY limit', async () => {
+    const leaseId = randomUUID();
+    const terminal = fakeTerminal(leaseId);
+    const sessionId = randomUUID();
+    const ctx = context({ services: { ...services, terminal } });
+    const resize = (cols: number, rows: number) =>
+      handleCompanyCommand(
+        {
+          type: 'terminalResize',
+          requestId: randomUUID(),
+          sessionId,
+          runEpoch: 3,
+          cols,
+          rows,
+          leaseId,
+        },
+        send,
+        ctx,
+      );
+
+    resize(1001, 30);
+    resize(100, 501);
+    resize(100.5, 30);
+    resize(0, 30);
+    resize(1000, 500);
+    handleCompanyCommand(
+      {
+        type: 'terminalAttach',
+        requestId: randomUUID(),
+        sessionId,
+        runEpoch: 3,
+        cols: 65535,
+        rows: 65535,
+      },
+      send,
+      ctx,
+    );
+
+    await vi.waitFor(() => expect(results()).toHaveLength(6));
+    expect(
+      results()
+        .filter((result) => !result.ok)
+        .map((result) => result.errorCode)
+        .sort(),
+    ).toEqual([
+      'invalid_terminal_attach',
+      'invalid_terminal_resize',
+      'invalid_terminal_resize',
+      'invalid_terminal_resize',
+      'invalid_terminal_resize',
+    ]);
+    expect(terminal.calls).toEqual([
+      { method: 'resize', args: [sessionId, 3, 1000, 500, leaseId] },
+    ]);
+  });
+
   it('answers a model catalog request with catalog entries', async () => {
     handleCompanyCommand(
       { type: 'companyModelCatalogRequest', requestId: randomUUID() },

@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "pixel-agents"
 path = "src/main.rs"
 
+# The PTY helper (task 2.2), the same NDJSON protocol as dist/company-pty-host.js.
+[[bin]]
+name = "company-pty-host"
+path = "src/bin/company_pty_host.rs"
+
 [dependencies]
 pa-os = { path = "../pa-os" }
 pa-rpc = { path = "../pa-rpc" }
