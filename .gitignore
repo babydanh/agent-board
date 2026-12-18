@@ -53,3 +53,6 @@ agent-orchestrator.yaml
 .ao/
 .serena/
 tasks/
+
+# Rust
+rust/target

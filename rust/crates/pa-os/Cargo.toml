@@ -1,0 +1,13 @@
+[package]
+name = "pa-os"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pa-protocol = { path = "../pa-protocol" }
+
+[lints]
+workspace = true

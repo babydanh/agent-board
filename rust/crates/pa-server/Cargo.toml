@@ -1,0 +1,16 @@
+[package]
+name = "pa-server"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pa-protocol = { path = "../pa-protocol" }
+pa-domain = { path = "../pa-domain" }
+pa-os = { path = "../pa-os" }
+pa-services = { path = "../pa-services" }
+
+[lints]
+workspace = true

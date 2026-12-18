@@ -1,0 +1,19 @@
+[package]
+name = "pa-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pixel-agents"
+path = "src/main.rs"
+
+[dependencies]
+pa-rpc = { path = "../pa-rpc" }
+pa-server = { path = "../pa-server" }
+pa-services = { path = "../pa-services" }
+
+[lints]
+workspace = true
