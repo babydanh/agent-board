@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::owner::{self, Owner};
+
 /// The fields of `server.json` this app needs. `Debug` hides the token.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ServerRecord {
@@ -47,22 +49,26 @@ const MAX_REPLY: u64 = 64 * 1024;
 
 /// Decides between starting a server and offering the board that answers.
 ///
-/// `health` returns the pid a board on that port reports. The `server.json`
-/// port is asked first (an embedded VS Code server is not a board), then
-/// ours. The token is kept only when `server.json` names the very process
-/// that answered, so a stale record never leaks into a foreign URL.
+/// `health` returns the pid a board on that port reports; `owner` asks the
+/// OS which process owns the LISTEN socket there. The `server.json` port is
+/// asked first (an embedded VS Code server is not a board), then ours. The
+/// token is kept only when the socket owner, the `server.json` pid and the
+/// reported pid are one process of the current user, so neither a stale
+/// record nor a process that lies about its pid gets the token.
 pub fn decide(
     record: Option<&ServerRecord>,
     own_port: u16,
     health: impl Fn(u16) -> Option<u32>,
+    owner: impl Fn(u16) -> Option<Owner>,
 ) -> Probe {
     let board = record.filter(|record| record.serves_spa);
     let record_port = board.map(|record| record.port);
     let own = Some(own_port).filter(|port| Some(*port) != record_port);
     for port in record_port.into_iter().chain(own) {
         let Some(pid) = health(port) else { continue };
+        let verified = owner(port).is_some_and(|os| os.pid == pid && os.current_user);
         let token = board
-            .filter(|record| record.port == port && record.pid == pid)
+            .filter(|record| verified && record.port == port && record.pid == pid)
             .map(|record| record.token.clone());
         return Probe::Running(RunningBoard { port, pid, token });
     }
@@ -134,7 +140,12 @@ pub fn read_record(home: &Path) -> Option<ServerRecord> {
 
 /// Reads `server.json` under `home` and asks the ports it names.
 pub fn probe(home: &Path, own_port: u16) -> Probe {
-    decide(read_record(home).as_ref(), own_port, health_pid)
+    decide(
+        read_record(home).as_ref(),
+        own_port,
+        health_pid,
+        owner::listen_owner,
+    )
 }
 
 impl Probe {
@@ -202,22 +213,74 @@ mod tests {
         None
     }
 
+    fn unknown(_: u16) -> Option<Owner> {
+        None
+    }
+
+    /// The OS says `pid` of the current user owns every port.
+    fn mine(pid: u32) -> impl Fn(u16) -> Option<Owner> {
+        move |_| {
+            Some(Owner {
+                pid,
+                current_user: true,
+            })
+        }
+    }
+
+    fn token_url_with_owner(owner: Option<Owner>) -> Option<String> {
+        decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), |_| owner)
+            .running()
+            .map(RunningBoard::url)
+    }
+
+    #[test]
+    fn a_record_match_is_not_trusted_when_another_process_owns_the_socket() {
+        let owner = Some(Owner {
+            pid: 99,
+            current_user: true,
+        });
+        assert_eq!(
+            token_url_with_owner(owner).as_deref(),
+            Some("http://127.0.0.1:3197/")
+        );
+    }
+
+    #[test]
+    fn a_record_match_is_not_trusted_when_the_owner_is_another_user() {
+        let owner = Some(Owner {
+            pid: 42,
+            current_user: false,
+        });
+        assert_eq!(
+            token_url_with_owner(owner).as_deref(),
+            Some("http://127.0.0.1:3197/")
+        );
+    }
+
+    #[test]
+    fn a_record_match_is_not_trusted_when_the_socket_owner_is_unknown() {
+        assert_eq!(
+            token_url_with_owner(None).as_deref(),
+            Some("http://127.0.0.1:3197/")
+        );
+    }
+
     #[test]
     fn nothing_running_means_start() {
-        assert_eq!(decide(None, OWN, silent), Probe::Free);
+        assert_eq!(decide(None, OWN, silent, unknown), Probe::Free);
     }
 
     #[test]
     fn a_stale_record_whose_port_is_silent_means_start() {
         assert_eq!(
-            decide(Some(&record(OWN, 42, true)), OWN, silent),
+            decide(Some(&record(OWN, 42, true)), OWN, silent, unknown),
             Probe::Free
         );
     }
 
     #[test]
     fn a_live_board_matching_the_record_is_offered_with_its_token() {
-        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42));
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), mine(42));
         assert_eq!(
             probe.running().map(RunningBoard::url).as_deref(),
             Some("http://127.0.0.1:3197/?token=tok-123")
@@ -226,9 +289,12 @@ mod tests {
 
     #[test]
     fn a_live_board_on_another_port_from_the_record_is_offered() {
-        let probe = decide(Some(&record(4000, 7, true)), OWN, |port| {
-            (port == 4000).then_some(7)
-        });
+        let probe = decide(
+            Some(&record(4000, 7, true)),
+            OWN,
+            |port| (port == 4000).then_some(7),
+            mine(7),
+        );
         assert_eq!(
             probe.running().map(|board| (board.port, board.pid)),
             Some((4000, 7))
@@ -237,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_different_process_on_the_record_port_gets_no_token() {
-        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(99));
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(99), mine(99));
         assert_eq!(
             probe.running().map(RunningBoard::url).as_deref(),
             Some("http://127.0.0.1:3197/")
@@ -246,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_board_on_our_port_without_a_record_is_offered_without_token() {
-        let probe = decide(None, OWN, |port| (port == OWN).then_some(5));
+        let probe = decide(None, OWN, |port| (port == OWN).then_some(5), mine(5));
         assert_eq!(
             probe.running().map(|board| (board.pid, board.url())),
             Some((5, "http://127.0.0.1:3197/".to_owned()))
@@ -255,9 +321,12 @@ mod tests {
 
     #[test]
     fn an_embedded_vscode_record_is_not_a_board() {
-        let probe = decide(Some(&record(5555, 42, false)), OWN, |port| {
-            (port == 5555).then_some(42)
-        });
+        let probe = decide(
+            Some(&record(5555, 42, false)),
+            OWN,
+            |port| (port == 5555).then_some(42),
+            mine(42),
+        );
         assert_eq!(probe, Probe::Free);
     }
 
@@ -301,7 +370,7 @@ mod tests {
 
     #[test]
     fn debug_output_never_shows_the_token() {
-        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42));
+        let probe = decide(Some(&record(OWN, 42, true)), OWN, |_| Some(42), mine(42));
         let shown = format!("{probe:?} {:?}", record(OWN, 42, true));
         assert!(!shown.contains("tok-123"));
     }
