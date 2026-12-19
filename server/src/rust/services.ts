@@ -23,6 +23,8 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { BrowserReaperStatusMessage } from '../../../core/src/messages.js';
+import type { BrowserReaper } from '../company/browserReaper.js';
 import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
 import type { OmpRunnerCommand } from '../company/ompRunner.js';
@@ -184,4 +186,105 @@ export function rustUsage(
     },
     client,
   );
+}
+
+/** Browser reaper (`pa-services` `reaper`, task 2.8b). */
+export const REAPER_SERVICE = 'reaper';
+
+/** A browser in Rust's replica: `startedAtMs` instead of `uptimeMs`, computed on read (§5.8.3). */
+interface ReplicaBrowser {
+  projectDir: string;
+  pages: number;
+  idleSince: string | null;
+  startedAtMs: number;
+}
+
+type ReplicaStatus = Omit<BrowserReaperStatusMessage, 'browsers'> & { browsers: ReplicaBrowser[] };
+
+/** What Rust serves. `stop` only detaches this connection; the Rust reaper outlives it (§5.8.1). */
+interface ReaperWire {
+  status(): ReplicaStatus | undefined;
+  start(enabled: boolean): void;
+  stop(): void;
+  check(): Promise<void>;
+  reapNow(): Promise<void>;
+  onStatus(listener: () => void): () => void;
+}
+
+const REAPER_MEMBERS: StubSpec<ReaperWire>['members'] = {
+  status: { kind: 'replica' },
+  start: { kind: 'rpc', fireAndForget: true },
+  stop: { kind: 'detach' },
+  // A check runs omp (30 s each), DevTools probes (3 s) and a memory read (15 s) per browser,
+  // and one queued behind a running check waits for it (§5.8.5).
+  check: { kind: 'rpc', deadlineMs: 600_000 },
+  reapNow: { kind: 'rpc', deadlineMs: 600_000 },
+  onStatus: { kind: 'event', notification: 'status' },
+};
+
+export interface RustReaperOptions {
+  /** The off switch, decided in Node (`browserReaperEnabled`) and sent with `start`. */
+  enabled: boolean;
+  /** Rust's reverse call `reaper.resolveCommand`; a throw makes Rust skip that check (§5.8.7). */
+  resolveCommand: () => OmpRunnerCommand;
+  /** The workspace: the working directory for omp and the memory probe. */
+  cwd: string;
+  publish: (message: BrowserReaperStatusMessage) => void;
+  log: (message: string) => void;
+}
+
+/**
+ * The reaper `cli.ts` starts when Rust serves it. Rust checks, probes and stops browsers;
+ * `snapshot()` reads the replica and computes `uptimeMs` now, and each status Rust publishes
+ * is re-published from it.
+ */
+export function rustBrowserReaper(
+  client: RustRpcClient,
+  options: RustReaperOptions,
+): BrowserReaper {
+  const wire = createRustStub<ReaperWire>(
+    REAPER_SERVICE,
+    {
+      members: REAPER_MEMBERS,
+      reverse: {
+        resolveCommand: (): UsageCommand => {
+          const { file, args } = options.resolveCommand();
+          return { file, args: [...args], cwd: options.cwd };
+        },
+      },
+    },
+    client,
+  );
+  const snapshot = (): BrowserReaperStatusMessage => {
+    const status = wire.status();
+    const now = Date.now();
+    return {
+      type: 'browserReaperStatus',
+      // Node owns the switch (Rust gets it with `start`), as the Node reaper's is fixed at construction.
+      enabled: options.enabled,
+      browsers: (status?.browsers ?? []).map((browser) => ({
+        projectDir: browser.projectDir,
+        pages: browser.pages,
+        idleSince: browser.idleSince,
+        uptimeMs: Math.max(0, now - browser.startedAtMs),
+      })),
+      reapedCount: status?.reapedCount ?? 0,
+      freedMb: status?.freedMb ?? 0,
+    };
+  };
+  let listening = false;
+  return {
+    snapshot,
+    start: () => {
+      if (!listening) wire.onStatus(() => options.publish(snapshot()));
+      listening = true;
+      wire.start(options.enabled);
+      if (!options.enabled) {
+        options.log('Browser reaper is off; idle omp headless browsers are left running.');
+      }
+    },
+    stop: () => wire.stop(),
+    check: () => wire.check(),
+    reapNow: () => wire.reapNow(),
+  };
 }

@@ -6,6 +6,7 @@
 //! (`server/src/rust/services.ts`).
 
 pub mod folder_picker;
+pub mod reaper;
 pub mod usage;
 pub mod voice;
 
@@ -88,10 +89,13 @@ pub fn register_with(
         );
     }
     if is_listed(list, usage::NAME) {
-        registry = registry.with(usage::NAME, Arc::new(usage::Usage::new(hub)));
+        registry = registry.with(usage::NAME, Arc::new(usage::Usage::new(hub.clone())));
     }
     if is_listed(list, voice::NAME) {
         registry = registry.with(voice::NAME, Arc::new(voice::Voice::with_settings(settings)));
+    }
+    if is_listed(list, reaper::NAME) {
+        registry = registry.with(reaper::NAME, Arc::new(reaper::Reaper::new(hub)));
     }
     registry
 }

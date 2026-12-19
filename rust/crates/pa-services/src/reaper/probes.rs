@@ -1,0 +1,104 @@
+//! The reaper's boundaries on this machine (`browserReaperProbes.ts`): the OMP
+//! runs, the loopback `DevTools` fetch and the read-only process-tree memory read.
+//! Programs run by argv, never through a shell.
+
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::parse::{
+    LOOPBACK_HOST, parse_json, parse_ps_process_rows, parse_windows_process_rows,
+    tree_working_set_bytes,
+};
+use crate::usage::runner::{OmpCommand, RunResult, run};
+
+/// `BROWSER_REAPER_OMP_TIMEOUT_MS`.
+const OMP_TIMEOUT: Duration = Duration::from_secs(30);
+/// `BROWSER_REAPER_PROBE_TIMEOUT_MS`.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// `BROWSER_REAPER_MEMORY_TIMEOUT_MS`.
+const MEMORY_TIMEOUT: Duration = Duration::from_secs(15);
+/// Largest `DevTools` body read; a target list is a few KiB.
+const MAX_DEVTOOLS_BYTES: usize = 8 * 1024 * 1024;
+const WINDOWS_PROCESS_QUERY: &str = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize | ConvertTo-Json -Compress";
+
+/// `runOmp`: `command argv` in `cwd` (the workspace when `None`).
+pub(super) async fn run_omp(command: &OmpCommand, argv: &[String], cwd: Option<&str>) -> RunResult {
+    let mut full = command.args.clone();
+    full.extend_from_slice(argv);
+    run(
+        &command.file,
+        &full,
+        cwd.unwrap_or(&command.cwd),
+        OMP_TIMEOUT,
+    )
+    .await
+}
+
+/// `fetchLoopbackJson`: GET of `http://127.0.0.1:<port>/json/list`, parsed.
+///
+/// # Errors
+/// The connection, a non-2xx status, a body that is not JSON, or the deadline.
+pub(super) async fn fetch_page_list(port: u16) -> Result<Value, String> {
+    crate::voice::install_ring_provider();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(PROBE_TIMEOUT)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let url = format!("http://{LOOPBACK_HOST}:{port}/json/list");
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        if body.len() + chunk.len() > MAX_DEVTOOLS_BYTES {
+            return Err("DevTools answered more than 8 MiB".to_owned());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if !status.is_success() {
+        return Err(format!("DevTools answered HTTP {}", status.as_u16()));
+    }
+    parse_json(&String::from_utf8_lossy(&body))
+}
+
+/// `readProcessTreeMemoryBytes`: one process listing, then the tree sum; 0 when
+/// the listing is unavailable, so a failed read only under-reports what a reap frees.
+pub(super) async fn tree_memory_bytes(pid: i64, cwd: &str) -> f64 {
+    let (program, argv): (&str, Vec<String>) = if cfg!(windows) {
+        (
+            "powershell.exe",
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                WINDOWS_PROCESS_QUERY,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )
+    } else {
+        (
+            "ps",
+            ["-A", "-o", "pid=", "-o", "ppid=", "-o", "rss="]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+    };
+    let outcome = run(program, &argv, cwd, MEMORY_TIMEOUT).await;
+    if outcome.exit_code != Some(0) || outcome.timed_out {
+        return 0.0;
+    }
+    let rows = if cfg!(windows) {
+        parse_windows_process_rows(&outcome.stdout)
+    } else {
+        parse_ps_process_rows(&outcome.stdout)
+    };
+    #[expect(clippy::cast_precision_loss, reason = "a pid is far below 2^53")]
+    let root = pid as f64;
+    tree_working_set_bytes(&rows, root)
+}

@@ -450,7 +450,7 @@ fn http_client() -> Result<reqwest::Client, VoiceError> {
     deprecated,
     reason = "rustls 0.23.48 deprecated ring for lacking post-quantum key exchange; a classic TLS 1.3 call to Groq is fine until we move to aws-lc-rs"
 )]
-fn install_ring_provider() {
+pub(crate) fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 

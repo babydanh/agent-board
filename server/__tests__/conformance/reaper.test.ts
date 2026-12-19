@@ -19,6 +19,8 @@ import type { BrowserReaperStatusMessage } from '../../../core/src/messages.js';
 import { type BrowserReaper, createBrowserReaper } from '../../src/company/browserReaper.js';
 import { createBrowserReaperHostDeps } from '../../src/company/browserReaperProbes.js';
 import type { OmpRunnerCommand } from '../../src/company/ompRunner.js';
+import { REAPER_SERVICE, rustBrowserReaper } from '../../src/rust/services.js';
+import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 const CONTRACT_FAKES = fileURLToPath(new URL('../../../contract/fakes/bin', import.meta.url));
 const FAKE_OMP = path.join(CONTRACT_FAKES, 'omp.cjs');
@@ -351,4 +353,32 @@ function reaperConformance(implementation: ReaperImplementation): void {
   });
 }
 
+/** The serve example with the fakes' environment, behind the stub `cli.ts` builds. */
+function rustImplementation(): ReaperImplementation {
+  let rust: RustServe | undefined;
+  return {
+    name: 'stub + Rust (pa-services reaper)',
+    start: async (world, options) => {
+      rust = await startServe(fakeOnlyEnv(world), REAPER_SERVICE);
+      return rustBrowserReaper(rust.client, {
+        ...options,
+        cwd: world.workspace,
+        log: () => undefined,
+      });
+    },
+    stop: async () => {
+      await stopServe(rust);
+      rust = undefined;
+    },
+  };
+}
+
+/** process.env with the fakes' bin dir as the only PATH entry. */
+function fakeOnlyEnv(world: ReaperWorld): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env[pathKey(env)];
+  return { ...env, ...world.env };
+}
+
 reaperConformance(nodeImplementation());
+if (hasRust) reaperConformance(rustImplementation());
