@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use json::Obj;
@@ -144,6 +144,20 @@ fn tool_owner(tool: &str) -> Option<&'static str> {
         "company_qa_result" | "company_verify" => Some("qa"),
         "company_judge_result" | "company_report" => Some("judge"),
         "company_ask_user" => Some("*"),
+        // Node indexes a plain object, so a name its prototype carries is found, and as no
+        // role's name it is refused as another role's tool, not as an unknown one.
+        "__proto__"
+        | "__defineGetter__"
+        | "__defineSetter__"
+        | "__lookupGetter__"
+        | "__lookupSetter__"
+        | "constructor"
+        | "hasOwnProperty"
+        | "isPrototypeOf"
+        | "propertyIsEnumerable"
+        | "toLocaleString"
+        | "toString"
+        | "valueOf" => Some("Object.prototype"),
         _ => None,
     }
 }
@@ -207,6 +221,10 @@ pub enum RpcOutcome {
 pub trait RpcHandler: Send + Sync + 'static {
     /// Answers one request, given as the JSON text Node's handler would receive.
     fn call(&self, request: String) -> BoxFuture<RpcOutcome>;
+
+    /// Hears every change of the number of calls in flight, in order with the calls themselves
+    /// (it runs under the bridge's lock, so it must only queue, never wait).
+    fn pending(&self, _count: usize) {}
 }
 
 /// What the bridge tells its owner, in pipe order.
@@ -398,7 +416,6 @@ struct Inner {
     rpc: Arc<dyn RpcHandler>,
     state: Mutex<State>,
     deliveries: Mutex<Option<mpsc::Sender<Delivery>>>,
-    pending_count: watch::Sender<usize>,
 }
 
 mod host;
@@ -436,7 +453,6 @@ impl OmpBridge {
             rpc,
             state: Mutex::default(),
             deliveries: Mutex::new(Some(deliveries)),
-            pending_count: watch::Sender::new(0),
         });
         let accept = tokio::spawn(host::accept_loop(Arc::downgrade(&inner), listener));
         let timer = tokio::spawn(host::handshake_timer(Arc::downgrade(&inner), handshake));
@@ -451,12 +467,6 @@ impl OmpBridge {
     #[must_use]
     pub fn pending_rpcs(&self) -> usize {
         lock(&self.inner.state).pending.len()
-    }
-
-    /// Changes of [`OmpBridge::pending_rpcs`], for a replica.
-    #[must_use]
-    pub fn pending_watch(&self) -> watch::Receiver<usize> {
-        self.inner.pending_count.subscribe()
     }
 
     /// Delivers a prompt (the JSON of `OmpBridgeSendPrompt`) and resolves once the native session
@@ -524,7 +534,7 @@ impl OmpBridge {
 
 impl Inner {
     fn set_pending(&self, state: &State) {
-        self.pending_count.send_replace(state.pending.len());
+        self.rpc.pending(state.pending.len());
     }
 
     async fn deliver(&self, item: Delivery) {

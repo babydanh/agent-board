@@ -1,6 +1,7 @@
 //! The connection side: accepting the extension, reading its frames, answering its requests.
 
 use std::sync::{Arc, Weak};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -256,7 +257,13 @@ impl Inner {
             self.set_pending(&state);
             token
         };
-        let call = self.rpc.call(request);
+        // The handler's first step (handing the request on) runs now, so requests reach the
+        // owner in frame order, as Node calls its handler synchronously per frame.
+        let mut call = self.rpc.call(request);
+        if let Poll::Ready(outcome) = call.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            self.settle_call(id, token, answer_frame(id, Some(outcome)));
+            return;
+        }
         let task = tokio::spawn(run_call(Arc::downgrade(self), id.to_owned(), token, call));
         let mut state = lock(&self.state);
         match state.pending.get_mut(id) {
@@ -287,25 +294,28 @@ async fn run_call(inner: Weak<Inner>, id: String, token: u64, call: super::BoxFu
         Some(inner) => inner.config.rpc_timeout,
         None => return,
     };
-    let outcome = tokio::time::timeout(deadline, call).await;
-    let Some(inner) = inner.upgrade() else {
-        return;
-    };
-    let frame = match outcome {
-        Err(_) => rpc_error_frame(&id, "omp_bridge_rpc_timeout", text_of("rpc_timeout")),
-        Ok(RpcOutcome::Answered(result)) => Obj::new()
+    let outcome = tokio::time::timeout(deadline, call).await.ok();
+    if let Some(inner) = inner.upgrade() {
+        inner.settle_call(&id, token, answer_frame(&id, outcome));
+    }
+}
+
+/// The `rpc_result` frame of one call; None is the host's deadline passing.
+fn answer_frame(id: &str, outcome: Option<RpcOutcome>) -> String {
+    match outcome {
+        None => rpc_error_frame(id, "omp_bridge_rpc_timeout", text_of("rpc_timeout")),
+        Some(RpcOutcome::Answered(result)) => Obj::new()
             .num("v", PROTOCOL_VERSION)
             .str("t", "rpc_result")
-            .str("id", &id)
+            .str("id", id)
             .bool("ok", true)
             .raw("result", &result)
             .frame(),
-        Ok(RpcOutcome::Refused { code, message }) => rpc_error_frame(&id, &code, &message),
-        Ok(RpcOutcome::Failed) => {
-            rpc_error_frame(&id, "omp_bridge_rpc_failed", text_of("rpc_failed"))
+        Some(RpcOutcome::Refused { code, message }) => rpc_error_frame(id, &code, &message),
+        Some(RpcOutcome::Failed) => {
+            rpc_error_frame(id, "omp_bridge_rpc_failed", text_of("rpc_failed"))
         }
-    };
-    inner.settle_call(&id, token, frame);
+    }
 }
 
 /// Reads one connection's frames until it closes, the handshake fails or the bridge is disposed.
