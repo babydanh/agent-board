@@ -19,7 +19,7 @@ hmac = "0.13.0"
 libc = "0.2.191"
 portable-pty = "0.9.0"
 # Redaction of token-shaped text (usage page): ASCII classes plus Unicode \s.
-regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-perl"] }
 # Groq calls (voice): rustls over ring, no native-tls, no aws-lc build.
 reqwest = { version = "0.13.5", default-features = false, features = ["multipart", "rustls-no-provider"] }
 # Read-only reads of omp's stats.db (usage page); SQLite compiled in, no system library.

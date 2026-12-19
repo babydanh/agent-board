@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
@@ -22,6 +22,15 @@ const TITLE_HEAD_BYTES: u64 = 64 * 1024;
 /// Titles keep at most this many characters, as the sanitizer in omp-ngu.ts does.
 const TITLE_MAX_CHARS: usize = 80;
 const TITLE_MIN_CHARS: usize = 3;
+/// A run of JS `\s` (`sanitizeTitle` collapses each to one space). Not Rust's
+/// `char::is_whitespace`: that counts NEL (U+0085) but not BOM (U+FEFF).
+static TITLE_SPACE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]+").ok()
+});
+/// `TITLE_DROP_PATTERN` in sleepingSessions.ts. Not `char::is_alphanumeric`: that also keeps
+/// `Other_Alphabetic` marks (Thai vowel signs) and circled letters, which `\p{L}\p{N}` drops.
+static TITLE_DROP: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{N} .,:;()/_+-]").ok());
 const SID8_LENGTH: usize = 8;
 /// A session asleep with its pane closed is offered for this long.
 const CLOSED_SLEEP_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -673,11 +682,11 @@ fn first_user_text(message: Option<&Value>) -> String {
 
 /// Keeps letters, digits, spaces and `.,:;()/_+-`, at most 80 characters; under 3 is no title.
 fn sanitize_title(text: &str) -> String {
-    let spaced = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let kept: String = spaced
-        .chars()
-        .filter(|c| c.is_alphanumeric() || " .,:;()/_+-".contains(*c))
-        .collect();
+    let (Some(space), Some(drop)) = (TITLE_SPACE.as_ref(), TITLE_DROP.as_ref()) else {
+        return String::new();
+    };
+    let spaced = space.replace_all(text, " ");
+    let kept = drop.replace_all(&spaced, "");
     let title: String = kept.trim().chars().take(TITLE_MAX_CHARS).collect();
     let title = title.trim().to_owned();
     if title.encode_utf16().count() < TITLE_MIN_CHARS {
@@ -796,5 +805,29 @@ mod tests {
             .filter(|raw| !is_closed_record_of(raw, "f"))
             .collect();
         assert_eq!(render_entries(&kept), "[\n  {\"z\":1,\"a\":2}\n]\n");
+    }
+
+    // sanitize_title must match sanitizeTitle in sleepingSessions.ts (JS \s, \p{L}, \p{N}).
+    #[test]
+    fn a_title_should_drop_a_circled_letter_as_js_does() {
+        assert_eq!(sanitize_title("\u{24b6}bc def"), "bc def");
+    }
+
+    #[test]
+    fn a_title_should_drop_a_thai_vowel_sign_as_js_does() {
+        assert_eq!(
+            sanitize_title("\u{0e01}\u{0e34}\u{0e19} abc"),
+            "\u{0e01}\u{0e19} abc"
+        );
+    }
+
+    #[test]
+    fn a_title_should_drop_nel_rather_than_read_it_as_space() {
+        assert_eq!(sanitize_title("ab\u{0085}cd"), "abcd");
+    }
+
+    #[test]
+    fn a_title_should_read_a_bom_as_space() {
+        assert_eq!(sanitize_title("ab\u{feff}cd"), "ab cd");
     }
 }
