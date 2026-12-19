@@ -129,15 +129,17 @@ async function installVoiceFakes(): Promise<VoiceFakes> {
   for (const name of ['_common.cjs', 'cua-driver.cjs'])
     fs.copyFileSync(path.join(CONTRACT_FAKES, name), path.join(scripts, name));
   fs.writeFileSync(path.join(scripts, 'reg.cjs'), FAKE_REG);
+  const entry = (name: string) =>
+    path.join(fakes.bin, process.platform === 'win32' ? `${name}.exe` : name);
   const env: Record<string, string> = {
     // Only the fakes are on PATH: a missing fake can never fall through to a real program.
     [pathKey(process.env)]: fakes.bin,
     CONTRACT_FAKES_DIR: scripts,
     CONTRACT_FAKES_NODE: process.execPath,
     CONTRACT_FAKES_STATE: fakes.state,
+    // Rust runs the system reg.exe by absolute path; this points it at the fake.
+    PIXEL_AGENTS_REG_EXE: entry('reg'),
   };
-  const entry = (name: string) =>
-    path.join(fakes.bin, process.platform === 'win32' ? `${name}.exe` : name);
   return {
     root,
     fakes,

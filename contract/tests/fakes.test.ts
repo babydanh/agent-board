@@ -38,6 +38,11 @@ describe('fake programs on the launcher PATH', () => {
     expect(fakes.calls('cua-driver')).toEqual([{ args: ['call', 'get_desktop_state', json] }]);
   });
 
+  it("points the Rust services' absolute reg.exe at the installed fake", () => {
+    const entry = path.join(fakes.bin, process.platform === 'win32' ? 'reg.exe' : 'reg');
+    expect(fakeEnv(process.env, fakes).PIXEL_AGENTS_REG_EXE).toBe(entry);
+  });
+
   it('reg reports no value and fails, like reg.exe for a missing value', async () => {
     const result = await run('reg', ['query', 'HKCU\\Environment', '/v', 'GROQ_API_KEY'], {
       env: fakeEnv(process.env, fakes),

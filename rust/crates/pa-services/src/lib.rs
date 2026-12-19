@@ -9,6 +9,7 @@ pub mod folder_picker;
 pub mod usage;
 pub mod voice;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Comma-separated names of the services Rust serves (default: none).
@@ -22,17 +23,44 @@ pub fn is_listed(list: &str, name: &str) -> bool {
         .any(|item| item.trim().eq_ignore_ascii_case(name))
 }
 
+/// Replaces the `reg.exe` the voice service runs (the contract fakes set it).
+pub const REG_EXE_ENV: &str = "PIXEL_AGENTS_REG_EXE";
+
 /// Where the services reach outside services; production uses the defaults.
 #[derive(Debug, Clone)]
 pub struct Settings {
     /// Groq's transcription endpoint (a fake on loopback in tests).
     pub groq_url: String,
+    /// The `reg.exe` the Groq key is read with on Windows: the system one by
+    /// default, so a same-named program earlier on PATH cannot answer.
+    pub reg: PathBuf,
 }
 
 impl Default for Settings {
     fn default() -> Self {
+        Self::from_lookup(|_| None)
+    }
+}
+
+impl Settings {
+    /// The defaults with the program overrides found in the environment.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// The defaults with the program overrides `lookup` returns. The Groq URL
+    /// is never read from it: that endpoint receives the key.
+    #[must_use]
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let program = |env: &str, name: &str| {
+            lookup(env)
+                .filter(|value| !value.is_empty())
+                .map_or_else(|| pa_os::system::system_program(name), PathBuf::from)
+        };
         Self {
             groq_url: voice::GROQ_TRANSCRIBE_URL.to_owned(),
+            reg: program(REG_EXE_ENV, "reg.exe"),
         }
     }
 }
@@ -41,7 +69,7 @@ impl Default for Settings {
 /// does not serve are ignored: Node keeps its own implementation for them.
 #[must_use]
 pub fn register(registry: pa_rpc::Registry, list: &str) -> pa_rpc::Registry {
-    register_with(registry, list, &Settings::default())
+    register_with(registry, list, &Settings::from_env())
 }
 
 /// [`register`] with explicit [`Settings`].
@@ -63,17 +91,38 @@ pub fn register_with(
         registry = registry.with(usage::NAME, Arc::new(usage::Usage::new(hub)));
     }
     if is_listed(list, voice::NAME) {
-        registry = registry.with(
-            voice::NAME,
-            Arc::new(voice::Voice::with_groq_url(&settings.groq_url)),
-        );
+        registry = registry.with(voice::NAME, Arc::new(voice::Voice::with_settings(settings)));
     }
     registry
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_listed;
+    use super::{REG_EXE_ENV, Settings, is_listed};
+    use std::path::PathBuf;
+
+    #[test]
+    fn settings_should_take_reg_from_its_override() {
+        let settings = Settings::from_lookup(|name| {
+            (name == REG_EXE_ENV).then(|| "C:/fakes/reg.exe".to_owned())
+        });
+        assert_eq!(settings.reg, PathBuf::from("C:/fakes/reg.exe"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn settings_should_run_the_system_reg_by_default() {
+        assert_eq!(
+            Settings::from_lookup(|_| None).reg,
+            pa_os::system::system_program("reg.exe")
+        );
+    }
+
+    #[test]
+    fn settings_from_the_environment_should_never_move_the_groq_url() {
+        let settings = Settings::from_lookup(|_| Some("http://127.0.0.1:1/x".to_owned()));
+        assert_eq!(settings.groq_url, crate::voice::GROQ_TRANSCRIBE_URL);
+    }
 
     #[test]
     fn is_listed_should_match_case_insensitively() {

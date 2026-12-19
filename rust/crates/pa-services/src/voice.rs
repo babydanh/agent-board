@@ -25,6 +25,7 @@ use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use crate::Settings;
 use crate::usage::runner::read_capped;
 
 /// RPC prefix and `PIXEL_AGENTS_RUST_SERVICES` token of this service.
@@ -76,6 +77,7 @@ impl From<VoiceError> for RpcError {
 #[derive(Debug, Clone)]
 pub struct Voice {
     groq_url: String,
+    reg: PathBuf,
 }
 
 impl Default for Voice {
@@ -88,14 +90,15 @@ impl Voice {
     /// The production service, talking to Groq.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_groq_url(GROQ_TRANSCRIBE_URL)
+        Self::with_settings(&Settings::default())
     }
 
-    /// A service sending its audio to `groq_url` (tests use a fake on loopback).
+    /// A service using `settings` (tests send the audio to a fake Groq on loopback).
     #[must_use]
-    pub fn with_groq_url(groq_url: &str) -> Self {
+    pub fn with_settings(settings: &Settings) -> Self {
         Self {
-            groq_url: groq_url.to_owned(),
+            groq_url: settings.groq_url.clone(),
+            reg: settings.reg.clone(),
         }
     }
 
@@ -110,7 +113,7 @@ impl Voice {
         path: &Path,
         content_type: &str,
     ) -> Result<Option<String>, VoiceError> {
-        let Some(key) = groq_key().await else {
+        let Some(key) = groq_key(&self.reg).await else {
             return Ok(None);
         };
         let audio = tokio::fs::read(path)
@@ -258,9 +261,9 @@ fn is_groq_key(value: &str) -> bool {
 }
 
 /// The process env first; on Windows a key set as a User variable after the
-/// board started is read from the registry on every call, so a corrected key
-/// works without a restart.
-async fn groq_key() -> Option<String> {
+/// board started is read from the registry (with `reg`) on every call, so a
+/// corrected key works without a restart.
+async fn groq_key(reg: &Path) -> Option<String> {
     let from_env = std::env::var(GROQ_KEY_NAME).ok();
     if let Some(key) = from_env
         .as_deref()
@@ -273,7 +276,7 @@ async fn groq_key() -> Option<String> {
         return None;
     }
     let args = ["query", r"HKCU\Environment", "/v", GROQ_KEY_NAME].map(str::to_owned);
-    let output = run("reg", &args, REG_TIMEOUT).await.ok()?;
+    let output = run(&reg.to_string_lossy(), &args, REG_TIMEOUT).await.ok()?;
     registry_key(&output)
 }
 
@@ -376,11 +379,6 @@ async fn run_capped(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // Setting PATH makes Windows search it before System32, as Node does, so a
-    // program on PATH (the contract fakes) wins over a same-named system one.
-    if let Some(path) = std::env::var_os("PATH") {
-        command.env("PATH", path);
-    }
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     let mut child = command
@@ -656,20 +654,26 @@ mod tests {
     #[tokio::test]
     async fn groq_body_over_the_cap_should_be_refused() {
         let url = serve_once(vec![b'x'; MAX_OUTPUT_BYTES + 1]).await;
-        let error = Voice::with_groq_url(&url)
-            .post(b"audio".to_vec(), "audio/webm", "gsk_test1")
-            .await
-            .unwrap_err();
+        let error = Voice::with_settings(&Settings {
+            groq_url: url,
+            ..Settings::default()
+        })
+        .post(b"audio".to_vec(), "audio/webm", "gsk_test1")
+        .await
+        .unwrap_err();
         assert_eq!(error.0, GROQ_TOO_LARGE);
     }
 
     #[tokio::test]
     async fn groq_body_under_the_cap_should_be_returned() {
         let url = serve_once(br#"{"text":"ok"}"#.to_vec()).await;
-        let body = Voice::with_groq_url(&url)
-            .post(b"audio".to_vec(), "audio/webm", "gsk_test1")
-            .await
-            .unwrap();
+        let body = Voice::with_settings(&Settings {
+            groq_url: url,
+            ..Settings::default()
+        })
+        .post(b"audio".to_vec(), "audio/webm", "gsk_test1")
+        .await
+        .unwrap();
         assert_eq!(body, r#"{"text":"ok"}"#);
     }
 

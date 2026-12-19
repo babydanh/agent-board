@@ -60,10 +60,6 @@ pub(crate) async fn run(file: &str, argv: &[String], cwd: &str, timeout: Duratio
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // Setting PATH makes Windows search it before System32, as Node does (see voice.rs).
-    if let Some(path) = std::env::var_os("PATH") {
-        command.env("PATH", path);
-    }
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     // A spawn failure (missing file, bad cwd) is a result with no exit code, as in Node.
