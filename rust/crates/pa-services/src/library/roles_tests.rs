@@ -3,7 +3,9 @@ use std::cmp::Ordering;
 use serde_json::json;
 
 use super::error::LibraryError;
-use super::roles::{frontmatter, latest_version_cmp, replace_frontmatter_field, scan_roles};
+use super::roles::{
+    frontmatter, latest_version_cmp, replace_frontmatter_field, scan_roles, set_claude_role,
+};
 use super::test_support::TempDir;
 
 #[test]
@@ -129,4 +131,37 @@ fn scan_roles_should_mark_a_built_in_overridden_and_a_denied_role_disabled() {
     );
     assert_eq!(roles[1]["enabled"], false);
     assert_eq!(roles.len(), 3);
+}
+
+#[test]
+fn set_claude_role_should_keep_both_edits_when_two_threads_edit_one_role_at_once() {
+    let home = TempDir::new("roles");
+    let role = ".claude/agents/custom.md";
+    home.write(
+        role,
+        "---\nname: custom\ndescription: x\nmodel: sonnet\neffort: high\n---\nBody\n",
+    );
+    let text = home.text();
+    let pairs = [("opus", "low"), ("sonnet", "max")];
+    for round in 0..40 {
+        let (model, effort) = pairs[round % 2];
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                set_claude_role(&text, &json!({"name": "custom", "model": model})).expect("model");
+            });
+            scope.spawn(|| {
+                barrier.wait();
+                set_claude_role(&text, &json!({"name": "custom", "effort": effort}))
+                    .expect("effort");
+            });
+        });
+        let content = std::fs::read_to_string(home.path().join(role)).expect("role");
+        assert!(
+            content.contains(&format!("model: {model}\n"))
+                && content.contains(&format!("effort: {effort}\n")),
+            "round {round} lost an edit: {content}"
+        );
+    }
 }

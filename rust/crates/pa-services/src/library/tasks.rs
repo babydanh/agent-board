@@ -1,7 +1,7 @@
 //! The requests in flight: one task per request, owned by the socket that asked and by the Node
 //! generation it came from (design §12b.2 kind F).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -17,6 +17,8 @@ struct Entry {
 struct Registry {
     next: u64,
     running: HashMap<u64, Entry>,
+    /// Generations whose Node child ended: a frame of theirs read late starts nothing.
+    closed: BTreeSet<u64>,
 }
 
 /// The running request tasks.
@@ -38,16 +40,21 @@ fn lock(registry: &Mutex<Registry>) -> MutexGuard<'_, Registry> {
 }
 
 impl Tasks {
-    /// Runs `work` for `socket` of Node `generation` until it ends or its socket or generation closes.
+    /// Runs `work` for `socket` of Node `generation` until it ends or its socket or generation
+    /// closes. Refused (`false`, `work` dropped unrun) for a peer that announced no generation or
+    /// for a generation that has closed.
     pub(crate) fn spawn(
         &self,
         socket: String,
-        generation: u64,
+        generation: Option<u64>,
         work: impl Future<Output = ()> + Send + 'static,
-    ) {
+    ) -> bool {
         // The lock is held across the spawn: a task that ends at once waits for its entry to exist
-        // before it removes it, so none is left behind.
+        // before it removes it, so none is left behind; a concurrent close sees it or refuses it.
         let mut registry = lock(&self.registry);
+        let Some(generation) = generation.filter(|value| !registry.closed.contains(value)) else {
+            return false;
+        };
         registry.next += 1;
         let id = registry.next;
         let tasks = Arc::clone(&self.registry);
@@ -64,6 +71,7 @@ impl Tasks {
                 handle,
             },
         );
+        true
     }
 
     fn abort_where(&self, matches: impl Fn(&Entry) -> bool) {
@@ -83,6 +91,7 @@ impl Tasks {
 
     /// Aborts the requests of Node `generation` (it ended; its sockets are gone).
     pub(crate) fn close_generation(&self, generation: u64) {
+        lock(&self.registry).closed.insert(generation);
         self.abort_where(|entry| entry.generation == generation);
     }
 

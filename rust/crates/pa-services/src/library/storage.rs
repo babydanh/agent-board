@@ -950,6 +950,12 @@ impl Proofs {
         })
     }
 
+    /// Holds the id map (tests: proves a lookup does not run where it must not block).
+    #[cfg(test)]
+    pub(crate) fn hold_index(&self) -> std::sync::MutexGuard<'_, ProofIndex> {
+        self.index.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Forgets every id (a Node generation ended: a Node restart cleared them too).
     pub(crate) fn clear(&self) {
         *self.index.lock().unwrap_or_else(PoisonError::into_inner) = ProofIndex::new();

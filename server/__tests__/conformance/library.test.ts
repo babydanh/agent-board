@@ -19,7 +19,7 @@ import { librarySlice } from '../../src/clientMessageHandler.js';
 import { handleLibraryMessage } from '../../src/library/handler.js';
 import { registerWorkItemService } from '../../src/library/workItemRegistry.js';
 import { type LibrarySeam, rustLibrary } from '../../src/rust/library.js';
-import { RustRpcClient } from '../../src/rust/rpcClient.js';
+import { RustRpcClient, RustRpcError } from '../../src/rust/rpcClient.js';
 import { setRustSlices } from '../../src/rust/slices.js';
 import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
@@ -270,6 +270,19 @@ function socket(seam: LibrarySeam, socketId: string, privileged = true) {
       return inbox.slice(before, before + count);
     },
   };
+}
+
+/** `startServe` for `library`, its client reconnected as Node generation `generation` (the host
+ * always names one; Rust runs no request for a peer without it). */
+async function startLibraryServe(env: NodeJS.ProcessEnv, generation = 1): Promise<RustServe> {
+  const rust = await startServe(env, 'library');
+  rust.client.close();
+  const client = await RustRpcClient.connect({
+    endpoint: rust.endpoint,
+    secret: rust.secret,
+    generation,
+  });
+  return { ...rust, client };
 }
 
 function libraryConformance(implementation: LibraryImplementation): void {
@@ -1279,7 +1292,7 @@ function rustImplementation(): LibraryImplementation {
     start: async (world) => {
       // The stub's reverse calls read this process's registry; the Library itself runs in the child.
       restore = applyEnv(world.env);
-      rust = await startServe(world.env, 'library');
+      rust = await startLibraryServe(world.env);
       return (rustLibrary as NonNullable<typeof rustLibrary>)(rust.client);
     },
     registerArchive: async (service) => {
@@ -1319,7 +1332,7 @@ describe.runIf(hasRust)('swap: library listed', () => {
     );
     world.fakes.configure('claude', { mcpList: ['fs: fs-server - √ Connected'], sleepMs: 1500 });
     restore = applyEnv(world.env);
-    rust = await startServe(world.env, 'library');
+    rust = await startLibraryServe(world.env);
   }, 600_000);
 
   afterAll(async () => {
@@ -1383,6 +1396,32 @@ describe.runIf(hasRust)('swap: library listed', () => {
     expect(open.inbox).toEqual([]);
   });
 
+  it('TC-CONF-LIB-BLINK-02 a reply lost while the pipe was down becomes one correlated error after the reconnect', async () => {
+    const client = (rust as RustServe).client;
+    const seam = (rustLibrary as NonNullable<typeof rustLibrary>)(client);
+    const sock = socket(seam, 'blink-socket');
+    expect(sock.claims({ type: 'libraryMcpCheckRequest', requestId: rid(85), name: 'fs' })).toBe(
+      true,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The fake claude answers after 1.5 s: Rust's reply falls in a 3 s gap and is lost with the pipe.
+    const internals = client as unknown as {
+      reconnectDelay: number;
+      socket: { destroy(): void } | null;
+    };
+    const resynced = new Promise<void>((resolve) => {
+      const off = client.onResync(() => {
+        off();
+        resolve();
+      });
+    });
+    internals.reconnectDelay = 3_000;
+    internals.socket?.destroy();
+    await resynced;
+    await vi.waitFor(() => expect(sock.inbox).toHaveLength(1), { timeout: 5_000 });
+    expect(sock.inbox[0]).toMatchObject({ requestId: rid(85), ok: false, reason: GENERIC_FAILURE });
+  }, 20_000);
+
   it('TC-CONF-LIB-GEN-01 requests of a Node generation that ended are cancelled, with no reply', async () => {
     const serve = rust as RustServe;
     serve.client.close();
@@ -1400,5 +1439,72 @@ describe.runIf(hasRust)('swap: library listed', () => {
     await new Promise((resolve) => setTimeout(resolve, 2_200));
     expect(sock.inbox).toEqual([]);
     client.close();
+  });
+});
+
+/** A client the test drives: the stub's own bookkeeping, without Rust. */
+function fakeClient(answer: () => Promise<unknown>) {
+  const listeners = new Map<string, (params: unknown) => void>();
+  const resyncs: (() => void)[] = [];
+  const client = {
+    call: () => answer(),
+    onNotification(method: string, listener: (params: unknown) => void) {
+      listeners.set(method, listener);
+      return () => listeners.delete(method);
+    },
+    onResync(listener: () => void) {
+      resyncs.push(listener);
+      return () => undefined;
+    },
+    handle: () => () => undefined,
+  };
+  return {
+    seam: (rustLibrary as NonNullable<typeof rustLibrary>)(client as unknown as RustRpcClient),
+    reply: (socketId: string, message: Reply) =>
+      listeners.get('library.reply')?.({ socketId, message }),
+    resync: () => {
+      for (const listener of resyncs) listener();
+    },
+  };
+}
+
+const settleStub = () => new Promise((resolve) => setTimeout(resolve, 10));
+const preview = (n: number) => ({ type: 'librarySkillPreviewRequest', requestId: rid(n), id: 'x' });
+const previewReply = (n: number) => ({ type: 'librarySkillPreview', requestId: rid(n), ok: true });
+
+describe('library stub: one reply per request', () => {
+  it('TC-CONF-LIB-ONCE-01 a handle that timed out answers the error once and drops the late reply', async () => {
+    const fake = fakeClient(() => Promise.reject(new RustRpcError('timeout', 'timed out')));
+    const sock = socket(fake.seam, 'once-1');
+    expect(sock.claims(preview(86))).toBe(true);
+    await settleStub();
+    fake.reply('once-1', previewReply(86));
+    expect(sock.inbox).toHaveLength(1);
+    expect(sock.inbox[0]).toMatchObject({ requestId: rid(86), reason: GENERIC_FAILURE });
+  });
+
+  it('TC-CONF-LIB-ONCE-02 a handle lost with the pipe waits: the reply that still comes is the only one', async () => {
+    const fake = fakeClient(() => Promise.reject(new RustRpcError('disconnected', 'gone')));
+    const sock = socket(fake.seam, 'once-2');
+    expect(sock.claims(preview(87))).toBe(true);
+    await settleStub();
+    expect(sock.inbox).toEqual([]);
+    fake.reply('once-2', previewReply(87));
+    expect(sock.inbox).toEqual([previewReply(87)]);
+  });
+
+  it('TC-CONF-LIB-BLINK-01 a resync answers each request still without a reply once, and later replies are dropped', async () => {
+    const fake = fakeClient(() => Promise.resolve({}));
+    const sock = socket(fake.seam, 'blink-1');
+    expect(sock.claims(preview(88))).toBe(true);
+    expect(sock.claims(preview(89))).toBe(true);
+    await settleStub();
+    fake.reply('blink-1', previewReply(89));
+    fake.resync();
+    fake.resync();
+    fake.reply('blink-1', previewReply(88));
+    expect(sock.inbox).toHaveLength(2);
+    expect(sock.inbox[0]).toEqual(previewReply(89));
+    expect(sock.inbox[1]).toMatchObject({ requestId: rid(88), reason: GENERIC_FAILURE });
   });
 });

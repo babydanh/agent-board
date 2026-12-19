@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -673,11 +673,16 @@ fn set_enabled(home: &str, name: &str, enabled: bool) -> Result<(), LibraryError
     .map(|_| ())
 }
 
+/// One role change at a time in this process (read the role files, edit, write): Node ran them one
+/// after the other on its event loop. Taken before the settings lock, never after it.
+static ROLE_WRITES: Mutex<()> = Mutex::new(());
+
 /// `setClaudeRole(home, request)`.
 ///
 /// # Errors
 /// A user error for an unknown role, an invalid value or a file that is not the board's to change.
 pub(crate) fn set_claude_role(home: &str, request: &Value) -> Result<(), LibraryError> {
+    let _writing = ROLE_WRITES.lock().unwrap_or_else(PoisonError::into_inner);
     let name_value = request.get("name").unwrap_or(&Value::Null);
     if !truthy(name_value) {
         return Err(LibraryError::user("Không tìm thấy role."));

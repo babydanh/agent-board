@@ -1,7 +1,8 @@
 use std::cell::Cell;
 use std::fs;
+use std::time::Duration;
 
-use super::claude_settings::{holds_only_our_hooks, mutate, mutate_hooked};
+use super::claude_settings::{backup_once, holds_only_our_hooks, mutate, mutate_hooked};
 use super::error::LibraryError;
 use super::ojson::Json;
 use super::test_support::TempDir;
@@ -18,10 +19,30 @@ fn backup_file(home: &TempDir) -> std::path::PathBuf {
         .join("settings.json.pixel-agents.backup")
 }
 
+/// Node's temp file name (the hook installer's `SETTINGS_TMP_SUFFIX`).
 fn tmp_file(home: &TempDir) -> std::path::PathBuf {
     home.path()
         .join(".claude")
         .join("settings.json.pixel-agents-tmp")
+}
+
+/// Every temp file of a settings write left in `~/.claude`, Node's or Rust's.
+fn temp_files(home: &TempDir) -> Vec<String> {
+    fs::read_dir(home.path().join(".claude"))
+        .expect("dir")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.contains("pixel-agents-tmp"))
+        .collect()
+}
+
+/// A `before_verify` hook that sleeps `millis` on its first call only.
+fn pause_once(millis: u64) -> impl FnMut() {
+    let mut first = true;
+    move || {
+        if std::mem::take(&mut first) {
+            std::thread::sleep(Duration::from_millis(millis));
+        }
+    }
 }
 
 fn set_key(key: &'static str, value: f64) -> impl FnMut(&mut Json) -> Result<bool, LibraryError> {
@@ -126,7 +147,7 @@ fn mutate_should_redo_the_change_on_the_fresh_content_when_the_file_changes_befo
             .expect("json");
     assert_eq!(after["other"], 2);
     assert_eq!(after["b"], 3);
-    assert!(!tmp_file(&home).exists());
+    assert_eq!(temp_files(&home), Vec::<String>::new());
 }
 
 #[test]
@@ -145,7 +166,7 @@ fn mutate_should_give_up_when_the_file_keeps_changing_and_leave_no_temp_file() {
     let result = mutate_hooked(&home.text(), &mut set_key("b", 1.0), &mut intruder);
     assert!(matches!(result, Err(LibraryError::Other(_))));
     assert_eq!(writes.get(), 3);
-    assert!(!tmp_file(&home).exists());
+    assert_eq!(temp_files(&home), Vec::<String>::new());
 }
 
 #[test]
@@ -186,4 +207,66 @@ fn holds_only_our_hooks_should_refuse_user_content() {
         format!(r#"{{"hooks":{{"Stop":[{{"matcher":"","extra":1,"hooks":[{OUR}]}}]}}}}"#);
     assert!(!holds_only_our_hooks(&parsed(&extra_field)));
     assert!(!holds_only_our_hooks(&parsed(r#"{"hooks":{"Stop":[]}}"#)));
+}
+
+#[test]
+fn mutate_should_keep_both_changes_when_two_threads_write_at_once() {
+    let home = TempDir::new("settings");
+    home.write(".claude/settings.json", r#"{"x":0}"#);
+    let text = home.text();
+    let (first, second) = std::thread::scope(|scope| {
+        let first =
+            scope.spawn(|| mutate_hooked(&text, &mut set_key("a", 1.0), &mut pause_once(300)));
+        std::thread::sleep(Duration::from_millis(50));
+        let second =
+            scope.spawn(|| mutate_hooked(&text, &mut set_key("b", 2.0), &mut pause_once(600)));
+        (first.join().expect("first"), second.join().expect("second"))
+    });
+    assert_eq!((first, second), (Ok(true), Ok(true)));
+    let after: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(settings_file(&home)).expect("read"))
+            .expect("json");
+    assert_eq!(
+        (&after["a"], &after["b"]),
+        (&serde_json::json!(1), &serde_json::json!(2))
+    );
+}
+
+#[test]
+fn mutate_should_leave_the_temp_file_of_the_node_hook_installer_alone() {
+    let home = TempDir::new("settings");
+    home.write(".claude/settings.json", r#"{"a":1}"#);
+    home.write(".claude/settings.json.pixel-agents-tmp", "node is writing");
+    assert_eq!(mutate(&home.text(), &mut set_key("b", 2.0)), Ok(true));
+    assert_eq!(
+        fs::read_to_string(tmp_file(&home)).expect("node tmp"),
+        "node is writing"
+    );
+}
+
+#[test]
+fn backup_once_should_leave_no_backup_when_the_copy_fails() {
+    let home = TempDir::new("settings");
+    // A directory where the settings file should be: the backup is created, then the copy fails.
+    fs::create_dir_all(settings_file(&home)).expect("dir");
+    let path = settings_file(&home).to_string_lossy().into_owned();
+    assert!(backup_once(&path).is_err());
+    assert!(!backup_file(&home).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_once_should_give_the_backup_the_mode_of_the_original() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = TempDir::new("settings");
+    home.write(".claude/settings.json", r#"{"a":1}"#);
+    fs::set_permissions(settings_file(&home), fs::Permissions::from_mode(0o640)).expect("chmod");
+    let path = settings_file(&home).to_string_lossy().into_owned();
+    backup_once(&path).expect("backup");
+    let mode = fs::metadata(backup_file(&home))
+        .expect("backup")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o640);
 }

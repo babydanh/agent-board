@@ -42,6 +42,8 @@ mod paths_tests;
 #[cfg(test)]
 mod roles_tests;
 #[cfg(test)]
+mod service_tests;
+#[cfg(test)]
 mod skills_tests;
 #[cfg(test)]
 mod storage_tests;
@@ -137,29 +139,40 @@ impl Library {
         if params.get("privileged") != Some(&Value::Bool(true)) {
             return Ok(json!({}));
         }
-        let generation = self.hub.generation().unwrap_or(0);
+        // A peer without a generation is refused so Node answers the request at once; a generation
+        // that has closed gets `{}` and nothing runs (its Node child and sockets are gone).
+        let generation = self.hub.generation().ok_or(RpcError::NotConnected)?;
         let (state, hub) = (Arc::clone(&self.state), self.hub.clone());
-        self.tasks
-            .spawn(socket.clone(), generation, run(state, hub, socket, msg));
+        self.tasks.spawn(
+            socket.clone(),
+            Some(generation),
+            run(state, hub, socket, msg),
+        );
         Ok(json!({}))
     }
 
-    fn resolve_proof(&self, params: &Value) -> Result<Value, RpcError> {
+    /// Resolves on the blocking pool: the realpath and folder reads must not hold up the RPC read
+    /// loop, which runs the synchronous part of every call.
+    fn resolve_proof(&self, params: &Value) -> BoxFuture<Result<Value, RpcError>> {
+        let state = Arc::clone(&self.state);
         let proof_id = params
             .get("proofId")
             .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::InvalidParams("Tham số không hợp lệ.".to_owned()))?;
-        self.state
-            .proofs
-            .resolve(proof_id)
-            .map(Value::String)
-            .map_err(|error| {
+            .map(str::to_owned);
+        Box::pin(async move {
+            let proof_id = proof_id
+                .ok_or_else(|| RpcError::InvalidParams("Tham số không hợp lệ.".to_owned()))?;
+            let resolved = tokio::task::spawn_blocking(move || state.proofs.resolve(&proof_id))
+                .await
+                .unwrap_or_else(|_| Err(error::LibraryError::other("proof lookup ended early")));
+            resolved.map(Value::String).map_err(|error| {
                 let message = match error {
                     error::LibraryError::User(sentence) => sentence,
                     error::LibraryError::Other(_) => OPERATION_FAILED_REASON.to_owned(),
                 };
                 RpcError::service("LibraryUserError", None, message)
             })
+        })
     }
 }
 
@@ -182,6 +195,8 @@ async fn run(state: Arc<State>, hub: Hub, socket: String, msg: Value) {
         else {
             continue;
         };
+        // `NotConnected`/`Disconnected`: the pipe blinked and the reply is lost; the stub answers
+        // every request still without a reply when the client resyncs (design §12b.2).
         if matches!(error, RpcError::Timeout(_)) {
             // The budget stayed full: end this request with a reply that bypasses it.
             let failed = handler::error_message(&msg, &id, OPERATION_FAILED_REASON);
@@ -207,7 +222,7 @@ impl Service for Library {
                 }
                 Ok(Value::Null)
             }
-            "resolveProof" => self.resolve_proof(&params),
+            "resolveProof" => return self.resolve_proof(&params),
             other => Err(RpcError::MethodNotFound(other.to_owned())),
         };
         Box::pin(async move { answer })

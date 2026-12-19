@@ -8,7 +8,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use regex::Regex;
@@ -22,6 +22,10 @@ use super::paths;
 const BACKUP_SUFFIX: &str = ".pixel-agents.backup";
 /// `SETTINGS_TMP_SUFFIX`.
 const TMP_SUFFIX: &str = ".pixel-agents-tmp";
+/// One read-modify-write of the settings at a time in this process: Node ran them one after the
+/// other on its event loop, while here every request is its own task on the blocking pool.
+static SETTINGS_WRITES: Mutex<()> = Mutex::new(());
+
 /// `SETTINGS_MUTATE_ATTEMPTS`.
 const ATTEMPTS: u32 = 3;
 /// `SETTINGS_MUTATE_RETRY_DELAY_MS`.
@@ -86,6 +90,9 @@ pub(crate) fn mutate_hooked(
     change: &mut dyn FnMut(&mut Json) -> Result<bool, LibraryError>,
     before_verify: &mut dyn FnMut(),
 ) -> Result<bool, LibraryError> {
+    let _writing = SETTINGS_WRITES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let path = settings_path(home);
     let mut last: Option<LibraryError> = None;
     for attempt in 0..ATTEMPTS {
@@ -128,7 +135,8 @@ fn write(
     expected: Option<&str>,
     before_verify: &mut dyn FnMut(),
 ) -> Result<(), WriteError> {
-    let tmp = format!("{path}{TMP_SUFFIX}");
+    // Our own name: Node's hook installer, another process, uses the bare suffix for its temp file.
+    let tmp = format!("{path}{TMP_SUFFIX}-rs-{}", std::process::id());
     remove_if_present(&tmp);
     let dir = paths::dirname(path);
     if !Path::new(&dir).exists() {
@@ -217,6 +225,25 @@ fn write_private(path: &str, content: &[u8]) -> io::Result<()> {
     fs::write(path, content)
 }
 
+/// Creates `path` exclusively, readable by its owner only until its mode is set.
+#[cfg(unix)]
+fn create_new_private(path: &str) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(FRESH_FILE_MODE)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn create_new_private(path: &str) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
 /// Gives the temp file the mode of the file it replaces (a fresh file keeps 0600).
 #[cfg(unix)]
 fn apply_mode(path: &str, mode: Option<u32>) -> io::Result<()> {
@@ -236,20 +263,25 @@ fn apply_mode(_path: &str, _mode: Option<u32>) -> io::Result<()> {
     Ok(())
 }
 
-/// `backupClaudeSettingsOnce`: copy the file aside unless a backup exists; any failure fails the write.
-fn backup_once(path: &str) -> Result<(), LibraryError> {
+/// `backupClaudeSettingsOnce`: copy the file aside unless a backup exists, with the mode of the
+/// original (as `copyFileSync` gives it); any failure fails the write and leaves no backup.
+pub(crate) fn backup_once(path: &str) -> Result<(), LibraryError> {
     if !Path::new(path).exists() {
         return Ok(());
     }
     let backup = format!("{path}{BACKUP_SUFFIX}");
-    let created = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&backup);
+    let created = create_new_private(&backup);
     match created {
         Ok(mut target) => {
-            let mut source = fs::File::open(path)?;
-            io::copy(&mut source, &mut target)?;
+            let copied = fs::File::open(path)
+                .and_then(|mut source| io::copy(&mut source, &mut target))
+                .and_then(|_| apply_mode(&backup, existing_mode(path)));
+            if let Err(error) = copied {
+                // A half-written backup would count as the user's original from now on.
+                drop(target);
+                remove_if_present(&backup);
+                return Err(error.into());
+            }
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {

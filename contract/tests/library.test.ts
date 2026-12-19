@@ -13,8 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   collectReplies,
   connect,
-  httpRequest,
   type GoldenLine,
+  httpRequest,
   type Message,
   type WsConn,
 } from '../src/client.js';
@@ -322,3 +322,24 @@ describe('TC-CONTRACT-LIBRARY-03 the proof route', () => {
     expect(golden.map((line) => line.response.status)).toEqual([401, 401, 404]);
   });
 });
+
+// TC-CONTRACT-LIB-ATTACHED-01 (task 3.4, §12b.1.6): with library listed, a library request must have
+// been served by the Rust host, which prints its marker line on its own stdout.
+describe.runIf(listedRustServices().has('library'))('TC-CONTRACT-LIB-ATTACHED-01', () => {
+  it('with library listed the host printed its attached line after a library request', async () => {
+    await collectReplies(conn, {
+      send: { type: 'librarySkillPreviewRequest', requestId: rid(91), id: 'nope' },
+    });
+    expect(board.output()).toContain('pa-services: library attached');
+  });
+});
+
+function listedRustServices(): Set<string> {
+  const raw = process.env.PIXEL_AGENTS_RUST_SERVICES ?? '';
+  return new Set(
+    raw
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
+}
