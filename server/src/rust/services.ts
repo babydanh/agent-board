@@ -27,6 +27,14 @@ import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
 import type { OmpRunnerCommand } from '../company/ompRunner.js';
 import type { UsageControl } from '../company/usagePage.js';
+import {
+  createHerdrLink,
+  HerdrError,
+  type HerdrErrorCode,
+  type HerdrLink,
+  type HerdrLinkOptions,
+  isHerdrPaneId,
+} from '../herdr/herdrLink.js';
 import { spokenText, type VoiceService } from '../voice/voiceRoutes.js';
 import type { RustRpcClient } from './rpcClient.js';
 import { createRustStub, type StubSpec } from './stub.js';
@@ -182,4 +190,77 @@ export function rustUsage(
     },
     client,
   );
+}
+
+/** herdr link with its sleep registry (`pa-services` `herdr`, task 2.3). */
+export const HERDR_SERVICE = 'herdr';
+
+/** `HerdrLink.watch`'s refusal of a malformed pane id, as `herdrLink.ts` words it. */
+const INVALID_PANE_MESSAGE = 'Mã pane không hợp lệ.';
+
+const HERDR_MEMBERS: StubSpec<HerdrLink>['members'] = {
+  // HerdrLink.stop is not final (start after stop reconnects), so both reach Rust.
+  start: { kind: 'rpc', fireAndForget: true },
+  stop: { kind: 'rpc', fireAndForget: true },
+  snapshot: { kind: 'replica' },
+  onAgents: { kind: 'event', notification: 'agents' },
+  onScreen: { kind: 'event', notification: 'screen' },
+  watch: { kind: 'rpc', fireAndForget: true },
+  // Rust's own limits plus a margin (§5.8.5): 5 s per herdr call, 15 s for agent.read,
+  // up to 90 s of agent_not_ready retries for a prompt, 65 s for agent.start.
+  rescope: { kind: 'rpc', deadlineMs: 15_000 },
+  read: { kind: 'rpc', deadlineMs: 20_000 },
+  prompt: { kind: 'rpc', deadlineMs: 105_000 },
+  keys: { kind: 'rpc', deadlineMs: 10_000 },
+  focus: { kind: 'rpc', deadlineMs: 10_000 },
+  rename: { kind: 'rpc', deadlineMs: 10_000 },
+  info: { kind: 'rpc', deadlineMs: 20_000 },
+  wake: { kind: 'rpc', deadlineMs: 35_000 },
+  close: { kind: 'rpc', deadlineMs: 15_000 },
+  startAgent: { kind: 'rpc', deadlineMs: 190_000 },
+  startCli: { kind: 'rpc', deadlineMs: 35_000 },
+};
+
+/**
+ * The herdr link when Rust serves it. `snapshot()` reads the replica Rust keeps current (await
+ * `stubReady` before the first read); `workspaceFor` is a reverse call Rust makes into Node, and
+ * Rust reads a failed one as "no folder" (§5.8.7). `watch` checks the pane id here first, so a
+ * malformed one still throws synchronously (§5.8.4).
+ */
+export function rustHerdr(
+  client: RustRpcClient,
+  options: { workspaceFor: (cwd: string) => Promise<string | undefined> },
+): HerdrLink {
+  const link = createRustStub<HerdrLink>(
+    HERDR_SERVICE,
+    {
+      members: HERDR_MEMBERS,
+      reverse: {
+        workspaceFor: async (cwd: string) => (await options.workspaceFor(cwd)) ?? null,
+      },
+      errors: {
+        HerdrError: (message, code) =>
+          new HerdrError((code ?? 'herdr_rejected') as HerdrErrorCode, message),
+      },
+    },
+    client,
+  );
+  const watch = link.watch;
+  link.watch = (paneId, watching) => {
+    if (!isHerdrPaneId(paneId)) throw new HerdrError('invalid_request', INVALID_PANE_MESSAGE);
+    watch(paneId, watching);
+  };
+  return link;
+}
+
+/**
+ * The herdr link `cli.ts` uses: the Rust stub when `herdr` is listed and the host is connected,
+ * otherwise Node's own link, which is then the only one built (design §5.3).
+ */
+export function herdrLinkFor(
+  client: RustRpcClient | null,
+  listed: boolean,
+  options: HerdrLinkOptions & { workspaceFor: (cwd: string) => Promise<string | undefined> },
+): HerdrLink {
+  return client && listed ? rustHerdr(client, options) : createHerdrLink(options);
 }
