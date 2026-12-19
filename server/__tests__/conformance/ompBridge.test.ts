@@ -37,6 +37,7 @@ import ompBridgeExtension from '../../src/company/ompBridgeExtension.js';
 import { createOmpRunner } from '../../src/company/ompRunner.js';
 import type { PtySpawnSpec } from '../../src/company/ptyHost.js';
 import { rustOmpBridge } from '../../src/rust/ompBridge.js';
+import { RustRpcClient, RustRpcError } from '../../src/rust/rpcClient.js';
 import { BUILD_TIMEOUT_MS, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 /** One bridge implementation under test. */
@@ -45,6 +46,8 @@ interface Implementation {
   create(options: OmpBridgeOptions): OmpBridgeHandle;
   setup?(): Promise<void>;
   teardown?(): Promise<void>;
+  /** Rust only: drops the RPC pipe as a blip would; resolves once the client resynced. */
+  dropPipe?(): Promise<void>;
 }
 
 const nodeImplementation: Implementation = { name: 'node', create: createOmpBridge };
@@ -60,7 +63,7 @@ function rustImplementation(): Implementation {
     },
     setup: async () => {
       if (rustOmpBridge === undefined) throw new Error('rustOmpBridge is still the placeholder');
-      rust = await startServe(process.env, 'ompBridge');
+      rust = await startGenerationServe();
       factory = rustOmpBridge(rust.client);
     },
     teardown: async () => {
@@ -68,7 +71,47 @@ function rustImplementation(): Implementation {
       await stopServe(rust);
       rust = undefined;
     },
+    dropPipe: () => {
+      const client = rust?.client;
+      if (client === undefined) throw new Error('the Rust serve example is not running');
+      const resynced = new Promise<void>((resolve) => {
+        const off = client.onResync(() => {
+          off();
+          resolve();
+        });
+      });
+      (client as unknown as { socket: { destroy(): void } | null }).socket?.destroy();
+      return resynced;
+    },
   };
+}
+
+/** The generation the suite's Node client announces, as the host's Node child does. */
+const GENERATION = 1;
+const CONNECT_ATTEMPTS = 50;
+
+/**
+ * The serve example with its client connected again under a generation: the slice opens bridges
+ * only for a peer that announced one (as every Node child the host starts does).
+ */
+async function startGenerationServe(): Promise<RustServe> {
+  const serve = await startServe(process.env, 'ompBridge');
+  serve.client.close();
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const client = await RustRpcClient.connect({
+        endpoint: serve.endpoint,
+        secret: serve.secret,
+        generation: GENERATION,
+      });
+      return { ...serve, client };
+    } catch (error) {
+      // The server may not have seen the first connection close yet.
+      if (!(error instanceof RustRpcError) || error.code !== 'busy' || attempt >= CONNECT_ATTEMPTS)
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 }
 
 const IMPLEMENTATIONS: Implementation[] = [
@@ -299,7 +342,18 @@ function deferred<T>(): {
   return { promise, resolve, reject };
 }
 
-function openRawClient(endpoint: string): Promise<RawClient> {
+/**
+ * A raw peer on the bridge endpoint, connected once the endpoint is bound (the contract
+ * `OmpRunner.start` relies on; the Rust stub binds when its `ompBridge.open` call returns).
+ */
+async function openRawClient(
+  handle: Pick<OmpBridgeHandle, 'endpoint' | 'bound'>,
+): Promise<RawClient> {
+  await handle.bound;
+  return connectRawClient(handle.endpoint);
+}
+
+function connectRawClient(endpoint: string): Promise<RawClient> {
   const connected = deferred<RawClient>();
   const socket = net.createConnection(endpoint);
   const frames: Record<string, unknown>[] = [];
@@ -553,7 +607,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
   }
 
   async function authenticatedClient(handle: OmpBridgeHandle): Promise<RawClient> {
-    const client = await openRawClient(handle.endpoint);
+    const client = await openRawClient(handle);
     rawClients.push(client);
     client.send({
       ...HELLO,
@@ -638,7 +692,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
       () => undefined,
     );
 
-    const client = await openRawClient(handle.endpoint);
+    const client = await openRawClient(handle);
     rawClients.push(client);
     client.send({
       ...HELLO,
@@ -647,6 +701,13 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
       nonce: randomBytes(32).toString('hex'),
     });
     await client.closed;
+    // The refusal is reported before the channel drops; through Rust it travels on the RPC
+    // pipe, which the closed bridge pipe can overtake.
+    await waitFor(
+      () =>
+        events.some((event) => event.k === 'error' && event.code === 'omp_bridge_bad_handshake'),
+      'the bad-handshake report',
+    );
 
     expect(ready).toBe(false);
     expect(client.frames.filter((frame) => frame['t'] === 'ack')).toHaveLength(0);
@@ -655,13 +716,64 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
     ).toBe(true);
   });
 
+  it('TC-CONF-BRIDGE-FLOOD-01 delivers every event of a flood, in order', async () => {
+    const handle = startBridge();
+    const client = await openRawClient(handle);
+    rawClients.push(client);
+    client.send({ ...HELLO, sessionId: 'session-1', runEpoch: 7, nonce: handle.nonce });
+    await handle.ready;
+
+    const count = 3000;
+    for (let seq = 0; seq < count; seq++) {
+      client.send({
+        v: OMP_BRIDGE_PROTOCOL_VERSION,
+        t: 'event',
+        event: { k: 'text', seq, text: 'x'.repeat(256) },
+      });
+    }
+    const flooded = () => events.filter((event) => event.k === 'text');
+    await waitFor(() => flooded().length >= count, 'every flooded event');
+    expect(flooded().map((event) => (event as { seq?: number }).seq)).toEqual(
+      Array.from({ length: count }, (_, seq) => seq),
+    );
+    expect(events.filter((event) => event.k === 'error')).toEqual([]);
+  });
+
+  it.runIf(impl.dropPipe !== undefined)(
+    'TC-CONF-BRIDGE-RESYNC-01 never skips an event silently across an RPC pipe blip',
+    async () => {
+      const handle = startBridge();
+      const client = await openRawClient(handle);
+      rawClients.push(client);
+      client.send({ ...HELLO, sessionId: 'session-1', runEpoch: 7, nonce: handle.nonce });
+      await handle.ready;
+
+      const count = 200;
+      const blip = impl.dropPipe?.();
+      for (let seq = 0; seq < count; seq++) {
+        client.send({ v: OMP_BRIDGE_PROTOCOL_VERSION, t: 'event', event: { k: 'text', seq } });
+      }
+      await blip;
+      const lost = () =>
+        events.some((event) => event.k === 'error' && event.code === 'omp_bridge_disconnected');
+      const seqs = () =>
+        events
+          .filter((event) => event.k === 'text')
+          .map((event) => (event as { seq?: number }).seq);
+      await waitFor(() => seqs().length >= count || lost(), 'every event or the loss report');
+      // Whatever arrived arrived in order, and anything missing was reported, never skipped.
+      expect(seqs()).toEqual(Array.from({ length: seqs().length }, (_, seq) => seq));
+      if (seqs().length < count) expect(lost()).toBe(true);
+    },
+  );
+
   it('refuses a handshake for a different session or run epoch', async () => {
     for (const wrong of [
       { sessionId: 'session-2', runEpoch: 7 },
       { sessionId: 'session-1', runEpoch: 6 },
     ]) {
       const handle = startBridge();
-      const client = await openRawClient(handle.endpoint);
+      const client = await openRawClient(handle);
       rawClients.push(client);
       client.send({ ...HELLO, ...wrong, nonce: handle.nonce });
       await client.closed;
@@ -1127,6 +1239,9 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
     expect(overflow['ok']).toBe(false);
     expect(overflow['id']).toBe(`bulk-${OMP_BRIDGE_MAX_PENDING_RPCS - 1}`);
 
+    // Rust hands each request to Node over its RPC pipe, a second channel the overflow answer
+    // on the bridge pipe can overtake; the handler calls were all made before that answer.
+    await waitFor(() => seen.length >= OMP_BRIDGE_MAX_PENDING_RPCS, 'every admitted call');
     expect(seen).toHaveLength(OMP_BRIDGE_MAX_PENDING_RPCS);
     expect(handle.pendingRpcs).toBe(OMP_BRIDGE_MAX_PENDING_RPCS);
   });
@@ -1343,7 +1458,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
         return { allow: true, secret: 'must never reach an unauthenticated peer' };
       },
     });
-    const stranger = await openRawClient(handle.endpoint);
+    const stranger = await openRawClient(handle);
     rawClients.push(stranger);
 
     // No hello: an authorization request must be refused outright.
@@ -1462,7 +1577,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
 
   it('drops a malformed frame and keeps serving the connection', async () => {
     const handle = startBridge();
-    const client = await openRawClient(handle.endpoint);
+    const client = await openRawClient(handle);
     rawClients.push(client);
 
     client.sendRaw('{"v":1,"t":"hello",oops\n');
@@ -1479,7 +1594,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
 
   it('drops an oversized frame and resynchronizes on the next one', async () => {
     const handle = startBridge();
-    const client = await openRawClient(handle.endpoint);
+    const client = await openRawClient(handle);
     rawClients.push(client);
 
     client.sendRaw(
@@ -2443,7 +2558,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
     const handle = startBridge();
     expect(handle.bound).toBeInstanceOf(Promise);
     await handle.bound;
-    const client = await openRawClient(handle.endpoint);
+    const client = await openRawClient(handle);
     rawClients.push(client);
     expect(client.socket.destroyed).toBe(false);
   });
