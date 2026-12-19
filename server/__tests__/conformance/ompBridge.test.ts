@@ -48,6 +48,8 @@ interface Implementation {
   teardown?(): Promise<void>;
   /** Rust only: drops the RPC pipe as a blip would; resolves once the client resynced. */
   dropPipe?(): Promise<void>;
+  /** Rust only: what the host printed since it was ready. */
+  output?(): string;
 }
 
 const nodeImplementation: Implementation = { name: 'node', create: createOmpBridge };
@@ -55,6 +57,7 @@ const nodeImplementation: Implementation = { name: 'node', create: createOmpBrid
 function rustImplementation(): Implementation {
   let rust: RustServe | undefined;
   let factory: ((options: OmpBridgeOptions) => OmpBridgeHandle) | undefined;
+  let printed = '';
   return {
     name: 'rust',
     create: (options) => {
@@ -64,6 +67,9 @@ function rustImplementation(): Implementation {
     setup: async () => {
       if (rustOmpBridge === undefined) throw new Error('rustOmpBridge is still the placeholder');
       rust = await startGenerationServe();
+      rust.child.stdout?.on('data', (chunk: Buffer) => {
+        printed += chunk.toString();
+      });
       factory = rustOmpBridge(rust.client);
     },
     teardown: async () => {
@@ -83,6 +89,7 @@ function rustImplementation(): Implementation {
       (client as unknown as { socket: { destroy(): void } | null }).socket?.destroy();
       return resynced;
     },
+    output: () => printed,
   };
 }
 
@@ -715,6 +722,20 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
       events.some((event) => event.k === 'error' && event.code === 'omp_bridge_bad_handshake'),
     ).toBe(true);
   });
+
+  // The company-snapshot contract flow opens no bridge (no run starts), so the proof that a
+  // bridge was served by Rust is here (§12b.1.6, as TC-CONTRACT-SUP-ATTACHED-01 for 3.1).
+  it.runIf(impl.output !== undefined)(
+    'TC-CONF-BRIDGE-ATTACHED-01 the Rust host printed its attached line once a bridge opened',
+    async () => {
+      const handle = startBridge();
+      await handle.bound;
+      await waitFor(
+        () => impl.output?.().includes('pa-services: ompBridge attached') === true,
+        'the attached line',
+      );
+    },
+  );
 
   it('TC-CONF-BRIDGE-FLOOD-01 delivers every event of a flood, in order', async () => {
     const handle = startBridge();
