@@ -23,7 +23,15 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { BrowserReaperStatusMessage } from '../../../core/src/messages.js';
+import type {
+  BrowserReaperStatusMessage,
+  LedgerCoordinationMessage,
+  LedgerOverlapScan,
+  LedgerSnapshotMessage,
+  LedgerTimeline,
+  LedgerToolUsageMessage,
+  LedgerView,
+} from '../../../core/src/messages.js';
 import type { BrowserReaper } from '../company/browserReaper.js';
 import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
@@ -37,6 +45,14 @@ import {
   type HerdrLinkOptions,
   isHerdrPaneId,
 } from '../herdr/herdrLink.js';
+import type { FileDiffOutcome, SendOutcome } from '../ledger/commands.js';
+import { LEDGER_ACTIVITY_WINDOW_MS } from '../ledger/constants.js';
+import type { GitRepoScan } from '../ledger/git.js';
+import type {
+  LedgerFileHistoryOutcome,
+  LedgerService,
+  LedgerSnapshotListener,
+} from '../ledger/ledgerService.js';
 import { spokenText, type VoiceService } from '../voice/voiceRoutes.js';
 import type { RustRpcClient } from './rpcClient.js';
 import { createRustStub, type StubSpec } from './stub.js';
@@ -407,4 +423,137 @@ export function herdrLinkFor(
   options: HerdrLinkOptions & { workspaceFor: (cwd: string) => Promise<string | undefined> },
 ): HerdrLink {
   return client && listed ? rustHerdr(client, options) : createHerdrLink(options);
+}
+
+/** Ledger board service (`pa-services` `ledger`, task 2.4). */
+export const LEDGER_SERVICE = 'ledger';
+
+/** What Rust serves. `detach` drops this Node's listeners and reverse handlers only (§5.8.1). */
+interface LedgerWire {
+  getView(): Promise<LedgerView>;
+  overlapScans(): Promise<readonly LedgerOverlapScan[]>;
+  currentOverlapScans(): Promise<readonly LedgerOverlapScan[]>;
+  repoScan(repo: string): Promise<GitRepoScan>;
+  timeline(windowMinutes: number): Promise<LedgerTimeline>;
+  fileDiff(worktree: string, path: string): Promise<FileDiffOutcome>;
+  fileHistory(path: string): Promise<LedgerFileHistoryOutcome>;
+  coordination(requestId: string): Promise<LedgerCoordinationMessage>;
+  toolUsage(requestId: string, refresh: boolean): Promise<LedgerToolUsageMessage>;
+  sendMessage(sessionId: string, text: string): Promise<SendOutcome>;
+  rescope(): Promise<void>;
+  /** How many snapshot listeners this Node has; above 0 keeps Rust's 10 s poll alive. */
+  watch(subscribers: number): Promise<void>;
+  onSnapshot(listener: (message: LedgerSnapshotMessage) => void): () => void;
+  onLog(listener: (line: unknown) => void): () => void;
+  detach(): void;
+}
+
+const LEDGER_MEMBERS: StubSpec<LedgerWire>['members'] = {
+  // Rust's limits plus a margin (§5.8.5): a cold view waits for every repo's first git read
+  // (about six 15 s git calls per checkout), a diff for one 10 s git call, who.py for 15 s.
+  getView: { kind: 'rpc', deadlineMs: 300_000 },
+  overlapScans: { kind: 'rpc', deadlineMs: 300_000 },
+  currentOverlapScans: { kind: 'rpc', deadlineMs: 120_000 },
+  repoScan: { kind: 'rpc', deadlineMs: 300_000 },
+  timeline: { kind: 'rpc', deadlineMs: 30_000 },
+  fileDiff: { kind: 'rpc', deadlineMs: 300_000 },
+  fileHistory: { kind: 'rpc', deadlineMs: 30_000 },
+  coordination: { kind: 'rpc', deadlineMs: 300_000 },
+  toolUsage: { kind: 'rpc', deadlineMs: 30_000 },
+  sendMessage: { kind: 'rpc', deadlineMs: 30_000 },
+  rescope: { kind: 'rpc', deadlineMs: 120_000 },
+  watch: { kind: 'rpc', deadlineMs: 10_000 },
+  onSnapshot: { kind: 'event', notification: 'snapshot' },
+  // Rust's log lines; the host's stderr never reaches the board log, Node's console does.
+  onLog: { kind: 'event', notification: 'log' },
+  detach: { kind: 'detach' },
+};
+
+export interface RustLedgerOptions {
+  /** Rust's reverse call `ledger.extraRepoPaths`; a failure counts as none (§5.8.7). */
+  extraRepoPaths?: () => readonly string[];
+  /** Rust's reverse call `ledger.workspaceFor`; a failure counts as no folder (§5.8.7). */
+  workspaceFor?: (path: string) => Promise<string | undefined>;
+}
+
+/**
+ * The ledger when Rust serves it. `watched()` is computed here (§5.8.2): this Node's listeners,
+ * or one of its view requests within the activity window. Rust polls while this Node has
+ * listeners; their count is sent again whenever the client reconnects, since Rust stops its poll
+ * when it finds no Node. Members Node calls without awaiting (`rescope`, `subscribe`, its
+ * unsubscribe, `dispose`) never reject; their failures are logged. `dispose` only detaches this
+ * connection (§5.8.1): the Rust ledger serves the next Node.
+ */
+export function rustLedger(client: RustRpcClient, options: RustLedgerOptions): LedgerService {
+  const wire = createRustStub<LedgerWire>(
+    LEDGER_SERVICE,
+    {
+      members: LEDGER_MEMBERS,
+      reverse: {
+        extraRepoPaths: () => [...(options.extraRepoPaths?.() ?? [])],
+        workspaceFor: async (target: string) => (await options.workspaceFor?.(target)) ?? null,
+      },
+    },
+    client,
+  );
+  const listeners = new Set<LedgerSnapshotListener>();
+  let lastTouch: number | null = null;
+  const report = (member: string) => (error: unknown) =>
+    console.error(`[Pixel Agents] rust ledger.${member} failed: ${(error as Error).message}`);
+  const sendWatch = (): void => {
+    wire.watch(listeners.size).catch(report('watch'));
+  };
+  wire.onSnapshot((message) => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(message);
+      } catch (error) {
+        console.warn('[ledger] snapshot listener failed', error);
+      }
+    }
+  });
+  wire.onLog((line) => {
+    const { level, message } = (line ?? {}) as { level?: unknown; message?: unknown };
+    if (typeof message !== 'string') return;
+    (level === 'warn' ? console.warn : console.error)(`[ledger] ${message}`);
+  });
+  const stopResync = client.onResync(sendWatch);
+  // A new Node starts with no listeners, whatever the Node before it left counted.
+  sendWatch();
+  const touched = <T>(call: () => Promise<T>): Promise<T> => {
+    lastTouch = Date.now();
+    return call();
+  };
+  return {
+    getView: () => touched(() => wire.getView()),
+    overlapScans: () => wire.overlapScans(),
+    currentOverlapScans: () => wire.currentOverlapScans(),
+    repoScan: (repo) => wire.repoScan(repo),
+    watched: () =>
+      listeners.size > 0 ||
+      (lastTouch !== null && Date.now() - lastTouch < LEDGER_ACTIVITY_WINDOW_MS),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      sendWatch();
+      return () => {
+        if (listeners.delete(listener)) sendWatch();
+      };
+    },
+    timeline: (windowMinutes) => touched(() => wire.timeline(windowMinutes)),
+    rescope: () => {
+      wire.rescope().catch(report('rescope'));
+    },
+    fileDiff: (worktree, path) => touched(() => wire.fileDiff(worktree, path)),
+    fileHistory: (path) => touched(() => wire.fileHistory(path)),
+    coordination: (requestId) => touched(() => wire.coordination(requestId)),
+    toolUsage: (requestId, refresh) => touched(() => wire.toolUsage(requestId, refresh)),
+    sendMessage: (sessionId, text) => touched(() => wire.sendMessage(sessionId, text)),
+    dispose: () => {
+      stopResync();
+      listeners.clear();
+      // Best effort: a Node on its way out may have lost the pipe, and Rust resets on its own then.
+      wire.watch(0).catch(() => undefined);
+      wire.detach();
+    },
+  };
 }

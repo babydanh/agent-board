@@ -13,9 +13,10 @@ import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { LedgerSnapshotMessage } from '../../../core/src/messages.js';
+import { cliLedger } from '../../src/cli.js';
 import {
   LEDGER_OVERLAP_BASE,
   LEDGER_OVERLAP_BUDGET_SECONDS,
@@ -25,7 +26,7 @@ import {
 } from '../../src/ledger/constants.js';
 import { createGitRunner } from '../../src/ledger/git.js';
 import { openLedgerSource } from '../../src/ledger/ledgerDb.js';
-import { createWhoRunner } from '../../src/ledger/ledgerRuntime.js';
+import { createLedgerService, createWhoRunner } from '../../src/ledger/ledgerRuntime.js';
 import { type LedgerService, NodeLedgerService } from '../../src/ledger/ledgerService.js';
 import { formatLedgerTime } from '../../src/ledger/ledgerTime.js';
 import {
@@ -33,6 +34,15 @@ import {
   runProcess,
   type ScriptRunner,
 } from '../../src/ledger/processRunner.js';
+import { RustRpcClient } from '../../src/rust/rpcClient.js';
+import { LEDGER_SERVICE, rustLedger, type RustRpcEnv } from '../../src/rust/services.js';
+import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+
+// Passes through to Node's ledger; the swap test checks it is never built.
+vi.mock('../../src/ledger/ledgerRuntime.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/ledger/ledgerRuntime.js')>();
+  return { ...actual, createLedgerService: vi.fn(actual.createLedgerService) };
+});
 
 const FAKE_PYTHON = fileURLToPath(
   new URL('../../../contract/fakes/bin/python.cjs', import.meta.url),
@@ -639,4 +649,171 @@ function ledgerConformance(implementation: LedgerImplementation): void {
   });
 }
 
+/** The serve example's environment: the fake home, the fakes' state, and git and python by argv. */
+function rustEnv(setup: LedgerSetup, pollMs?: number): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: setup.home,
+    USERPROFILE: setup.home,
+    CONTRACT_FAKES_STATE: setup.state,
+    PA_LEDGER_GIT: JSON.stringify([process.execPath, setup.fakeGit]),
+    PA_LEDGER_PYTHON: JSON.stringify([process.execPath, FAKE_PYTHON]),
+    ...(pollMs === undefined ? {} : { PA_LEDGER_POLL_MS: String(pollMs) }),
+  };
+}
+
+function rustImplementation(): LedgerImplementation {
+  let rust: RustServe | undefined;
+  let service: LedgerService | undefined;
+  return {
+    name: 'stub + Rust (pa-services ledger)',
+    reference: false,
+    start: async (setup) => {
+      rust = await startServe(rustEnv(setup), LEDGER_SERVICE);
+      service = rustLedger(rust.client, {
+        extraRepoPaths: setup.extraRepoPaths,
+        workspaceFor: setup.workspaceFor,
+      });
+      return service;
+    },
+    stop: async () => {
+      service?.dispose();
+      service = undefined;
+      await stopServe(rust);
+      rust = undefined;
+    },
+  };
+}
+
 ledgerConformance(nodeImplementation());
+if (hasRust) ledgerConformance(rustImplementation());
+
+/** The host's RPC settings with `services` listed (the endpoint and secret are unused here). */
+function listed(services: string[]): RustRpcEnv {
+  return { endpoint: 'unused', secret: 'unused', services: new Set(services) };
+}
+
+/** A new connection to the serve example once it has let the closed one go. */
+async function reconnect(serve: RustServe): Promise<RustRpcClient> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return await RustRpcClient.connect({ endpoint: serve.endpoint, secret: serve.secret });
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
+
+describe.runIf(hasRust)('swap: ledger listed', () => {
+  let setup: LedgerSetup;
+  let rust: RustServe | undefined;
+  const options = () => ({
+    extraRepoPaths: setup.extraRepoPaths,
+    workspaceFor: setup.workspaceFor,
+  });
+
+  beforeAll(async () => {
+    setup = makeSetup();
+    // A short poll, so a tick finds the dropped connection before the client is back.
+    rust = await startServe(rustEnv(setup, 20), LEDGER_SERVICE);
+  }, 600_000);
+
+  afterAll(async () => {
+    await stopServe(rust);
+    fs.rmSync(setup.root, { recursive: true, force: true });
+  });
+
+  it('TC-CONF-LEDGER-17 ledger listed: cli.ts serves it from Rust and never builds the Node ledger', async () => {
+    vi.mocked(createLedgerService).mockClear();
+    const ledger = cliLedger(listed([LEDGER_SERVICE]), (rust as RustServe).client, options());
+    const view = await ledger.getView();
+    expect(view.database).toEqual({ state: 'ok' });
+    expect(vi.mocked(createLedgerService)).not.toHaveBeenCalled();
+    ledger.dispose();
+  });
+
+  it('TC-CONF-LEDGER-18 ledger not listed: cli.ts builds the Node ledger', () => {
+    const stand: LedgerService = { dispose: () => undefined } as unknown as LedgerService;
+    vi.mocked(createLedgerService).mockClear().mockReturnValueOnce(stand);
+    expect(cliLedger(listed(['usage']), (rust as RustServe).client, options())).toBe(stand);
+    expect(vi.mocked(createLedgerService)).toHaveBeenCalledTimes(1);
+  });
+
+  it('TC-CONF-LEDGER-19 dispose detaches one Node only: the respawned Node still gets the view', async () => {
+    const serve = rust as RustServe;
+    const first = rustLedger(serve.client, options());
+    await first.getView();
+    first.subscribe(() => undefined);
+    // Node exits through dispose(); the host starts a new Node, which connects again.
+    first.dispose();
+    serve.client.close();
+    const client = await reconnect(serve);
+    try {
+      const second = rustLedger(client, options());
+      const view = await second.getView();
+      expect(view.sessions.map((s) => s.sessionId)).toContain(SESSION_LIVE);
+      second.dispose();
+    } finally {
+      client.close();
+    }
+  });
+
+  it('TC-CONF-LEDGER-20 the same client reconnecting sends its subscription again, so the poll resumes', async () => {
+    const serve = rust as RustServe;
+    const client = await reconnect(serve);
+    const seen: LedgerSnapshotMessage[] = [];
+    try {
+      const ledger = rustLedger(client, options());
+      ledger.subscribe((message) => seen.push(message));
+      // A snapshot goes out when the content changes: a new row, seen by the poll alone.
+      const insert = (sessionId: string) => {
+        const db = new DatabaseSync(path.join(setup.home, '.omp', 'agent', 'activity.db'));
+        db.prepare(
+          'INSERT INTO sessions (session_id, agent_kind, agent_name, state) VALUES (?, ?, ?, ?)',
+        ).run(sessionId, 'main', sessionId, 'idle');
+        db.close();
+      };
+      const shows = (sessionId: string) => () =>
+        seen.at(-1)?.view.sessions.some((s) => s.sessionId === sessionId) ?? false;
+      insert('session-before');
+      await expect.poll(shows('session-before'), { timeout: 5_000 }).toBe(true);
+      // The pipe drops under the client; it reconnects by itself and resyncs.
+      (client as unknown as { socket: { destroy(): void } }).socket.destroy();
+      const answers = () =>
+        client.call('ledger.currentOverlapScans', []).then(
+          () => true,
+          () => false,
+        );
+      await expect.poll(answers, { timeout: 5_000 }).toBe(true);
+      insert('session-resync');
+      await expect.poll(shows('session-resync'), { timeout: 5_000 }).toBe(true);
+      ledger.dispose();
+    } finally {
+      client.close();
+    }
+  }, 20_000);
+
+  it('TC-CONF-LEDGER-21 rescope, subscribe and dispose never reject when the Rust host is gone', async () => {
+    const lost = await startServe(rustEnv(setup), LEDGER_SERVICE);
+    const ledger = rustLedger(lost.client, options());
+    await stopServe(lost);
+    const unhandled = vi.fn();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    process.on('unhandledRejection', unhandled);
+    try {
+      // cli.ts calls it as `ledger.rescope()` when the open folders change.
+      expect(() => ledger.rescope()).not.toThrow();
+      const off = ledger.subscribe(() => undefined);
+      off();
+      ledger.dispose();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('rust ledger.rescope'));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      logged.mockRestore();
+    }
+  });
+});
