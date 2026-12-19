@@ -30,7 +30,8 @@ use std::time::Duration;
 
 use pa_rpc::{BoxFuture, Hub, REPLICA_METHOD, Replica, RpcError, Service};
 use serde_json::{Value, json};
-use tokio::task::AbortHandle;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 use tracker::{Ended, Tracker};
 
@@ -44,7 +45,15 @@ pub struct Reaper {
 
 struct Inner {
     tracker: Tracker,
-    timer: Mutex<Option<AbortHandle>>,
+    interval: Duration,
+    timer: Mutex<Option<Ticker>>,
+}
+
+/// The running periodic check. Switching off asks it to stop between checks, never
+/// mid-check: aborting would kill an `omp ps stop` whose attempt is already counted.
+struct Ticker {
+    stop: Arc<Notify>,
+    task: JoinHandle<()>,
 }
 
 impl Reaper {
@@ -53,9 +62,15 @@ impl Reaper {
     #[must_use]
     pub fn new(hub: Hub, powershell: PathBuf) -> Self {
         let replica = Replica::new(&hub, NAME, json!({ "status": Tracker::initial_status() }));
+        Self::with_tracker(Tracker::new(hub, replica, powershell), CHECK_INTERVAL)
+    }
+
+    /// A reaper over `tracker` that checks every `interval`.
+    fn with_tracker(tracker: Tracker, interval: Duration) -> Self {
         Self {
             inner: Arc::new(Inner {
-                tracker: Tracker::new(hub, replica, powershell),
+                tracker,
+                interval,
                 timer: Mutex::new(None),
             }),
         }
@@ -68,25 +83,36 @@ impl Inner {
         self.tracker.set_enabled(enabled);
         let mut timer = self.timer.lock().unwrap_or_else(PoisonError::into_inner);
         if !enabled {
-            if let Some(handle) = timer.take() {
-                handle.abort();
+            if let Some(ticker) = timer.take() {
+                ticker.stop.notify_one();
             }
             return;
         }
-        if timer.as_ref().is_some_and(|handle| !handle.is_finished()) {
+        if timer
+            .as_ref()
+            .is_some_and(|ticker| !ticker.task.is_finished())
+        {
             return;
         }
+        let stop = Arc::new(Notify::new());
         let inner = Arc::clone(self);
-        *timer = Some(tokio::spawn(async move { inner.tick().await }).abort_handle());
+        let signal = Arc::clone(&stop);
+        let task = tokio::spawn(async move { inner.tick(&signal).await });
+        *timer = Some(Ticker { stop, task });
     }
 
     /// Checks every interval (the first after one interval, like `setInterval`)
-    /// until a check finds no Node attached.
-    async fn tick(&self) {
-        let start = tokio::time::Instant::now() + CHECK_INTERVAL;
-        let mut interval = tokio::time::interval_at(start, CHECK_INTERVAL);
+    /// until a check finds no Node attached or `stop` is signalled; a check in
+    /// progress always runs to its end.
+    async fn tick(&self, stop: &Notify) {
+        let start = tokio::time::Instant::now() + self.interval;
+        let mut interval = tokio::time::interval_at(start, self.interval);
         loop {
-            interval.tick().await;
+            tokio::select! {
+                biased;
+                () = stop.notified() => return,
+                _ = interval.tick() => {}
+            }
             if self.tracker.check(false).await == Ended::Detached {
                 return;
             }
@@ -128,7 +154,12 @@ impl Service for Reaper {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
+    use crate::usage::runner::{OmpCommand, RunResult};
+    use probes::{Pending, Probes};
+    use tracker::Clock;
 
     #[tokio::test]
     async fn a_check_without_node_should_end_as_detached() {
@@ -143,5 +174,94 @@ mod tests {
         reaper.inner.start(false);
         let snapshot = reaper.inner.tracker.replica_snapshot();
         assert_eq!(snapshot["state"]["status"]["enabled"], false);
+    }
+    /// A machine whose `omp ps stop` waits for the test, then records that it ran to its end.
+    #[derive(Default)]
+    struct SlowStop {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        finished: std::sync::atomic::AtomicBool,
+    }
+
+    fn daemon() -> Value {
+        json!({
+            "name": "omp.browser.headless", "state": "ready", "persist": false, "detached": false,
+            "id": "browser-1", "pid": 4_000_004, "startedAt": 0,
+            "readyMatch": "DevTools listening on ws://127.0.0.1:9222/devtools/browser/x",
+        })
+    }
+
+    impl Probes for SlowStop {
+        fn command(&self) -> Pending<'_, Result<Value, RpcError>> {
+            Box::pin(async { Ok(json!({ "file": "omp", "args": [], "cwd": "/w" })) })
+        }
+
+        fn omp<'a>(
+            &'a self,
+            _command: &'a OmpCommand,
+            argv: &'a [String],
+            _cwd: Option<&'a str>,
+        ) -> Pending<'a, RunResult> {
+            Box::pin(async move {
+                let stdout = match argv.get(1).map(String::as_str) {
+                    Some("--all") => {
+                        json!([{ "kind": "project", "projectDir": "/w", "daemons": [daemon()] }])
+                            .to_string()
+                    }
+                    Some("info") => daemon().to_string(),
+                    _ => {
+                        self.entered.notify_one();
+                        self.release.notified().await;
+                        self.finished.store(true, Ordering::SeqCst);
+                        String::new()
+                    }
+                };
+                RunResult {
+                    stdout,
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    timed_out: false,
+                }
+            })
+        }
+
+        fn page_list(&self, _port: u16) -> Pending<'_, Result<Value, String>> {
+            Box::pin(async { Ok(json!([])) })
+        }
+
+        fn tree_memory<'a>(&'a self, _pid: i64, _cwd: &'a str) -> Pending<'a, f64> {
+            Box::pin(async { 0.0 })
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_off_should_let_a_running_stop_finish() {
+        let hub = Hub::default();
+        let replica = Replica::new(&hub, NAME, json!({}));
+        let machine = Arc::new(SlowStop::default());
+        let now = Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let clock: Clock = {
+            let now = Arc::clone(&now);
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let probes: Arc<dyn Probes> = machine.clone();
+        let tracker = Tracker::with_probes(hub, replica, probes, clock);
+        let reaper = Reaper::with_tracker(tracker, Duration::from_millis(10));
+        reaper.inner.tracker.set_enabled(true);
+        reaper.inner.tracker.check(false).await;
+        now.store(i64::MAX / 2, Ordering::SeqCst);
+        reaper.inner.start(true);
+        tokio::time::timeout(Duration::from_secs(5), machine.entered.notified())
+            .await
+            .expect("the periodic check reaches the stop");
+        reaper.inner.start(false);
+        machine.release.notify_one();
+        for _ in 0..100 {
+            if machine.finished.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(machine.finished.load(Ordering::SeqCst));
     }
 }
