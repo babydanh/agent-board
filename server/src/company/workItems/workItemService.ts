@@ -55,11 +55,7 @@ import type { ClaudeMcpSource } from '../claudeCode/claudeMcpSource.js';
 import type { ClaudeRuns, ClaudeRunView } from '../claudeCode/claudeRuns.js';
 import { CompanyError } from '../companyError.js';
 import { BUNDLED_AGENTS, findAgent } from './agentCatalog.js';
-import {
-  type ConflictReport,
-  conflictsFor,
-  describeConflicts,
-} from './conflictModel.js';
+import { type ConflictReport, conflictsFor, describeConflicts } from './conflictModel.js';
 import { composeDispatchPrompt, DEFAULT_AGENT, type PromptEngine } from './dispatchPrompt.js';
 import {
   buildJudgePrompt,
@@ -71,7 +67,12 @@ import {
   parseJudgeReply,
   passedMessage,
 } from './judgeModel.js';
-import { GIB, isSquadSettings, parseSquadSettings, SQUAD_SETTINGS_DEFAULT } from './squadSettings.js';
+import {
+  GIB,
+  isSquadSettings,
+  parseSquadSettings,
+  SQUAD_SETTINGS_DEFAULT,
+} from './squadSettings.js';
 import type { CommandRunner, SquadWorktree, WorktreeRemoval } from './squadWorktree.js';
 import {
   cloudTodoPending,
@@ -199,7 +200,12 @@ export interface WorkItemRoster {
    * Opens an interactive agent (omp, Claude Code, agy) in a new herdr tab in `cwd` and resolves with
    * its pane, once the roster lists it. Absent = herdr cannot open one, and the board runs it instead.
    */
-  startAgent?(input: { readonly cwd: string; readonly kind: 'omp' | 'claude' | 'agy'; readonly name: string; readonly args: readonly string[] }): Promise<string>;
+  startAgent?(input: {
+    readonly cwd: string;
+    readonly kind: 'omp' | 'claude' | 'agy';
+    readonly name: string;
+    readonly args: readonly string[];
+  }): Promise<string>;
 }
 
 /** One omp session, as far as work items care. */
@@ -272,7 +278,11 @@ export interface WorkItemPorts {
   readonly sessions: WorkItemSessions;
   readonly persistence: WorkItemPersistence;
   readonly worktrees: WorkItemWorktrees;
-  readonly prepareWorktree?: (input: { readonly folder: string; readonly repo: string; readonly worktree: string }) => Promise<void>;
+  readonly prepareWorktree?: (input: {
+    readonly folder: string;
+    readonly repo: string;
+    readonly worktree: string;
+  }) => Promise<void>;
   publish(message: CompanyWorkItemsMessage): void;
   now(): number;
   newId(): string;
@@ -308,7 +318,11 @@ export interface WorkItemPorts {
     /** Fetches origin for the repo; false when git failed. */
     fetch(repo: string): Promise<boolean>;
     /** Undefined when the branch is gone; null when git could not answer (the last delivery stays). */
-    probe(repo: string, worktree: SquadWorktree, worktreePresent: boolean): Promise<DeliveryFacts | undefined | null>;
+    probe(
+      repo: string,
+      worktree: SquadWorktree,
+      worktreePresent: boolean,
+    ): Promise<DeliveryFacts | undefined | null>;
   };
 }
 
@@ -357,7 +371,8 @@ const MESSAGE = {
   worktreeDirty: 'Worktree còn thay đổi chưa commit nên chưa dọn.',
   worktreeUnmerged: 'Nhánh của worktree chưa merge vào origin/main nên chưa dọn.',
   worktreeRemoved: 'Đã dọn worktree.',
-  worktreeMaking: 'Đang tạo worktree riêng cho việc này (fetch, checkout, script chuẩn bị); repo lớn có thể mất vài phút. Việc sẽ tự gửi khi xong.',
+  worktreeMaking:
+    'Đang tạo worktree riêng cho việc này (fetch, checkout, script chuẩn bị); repo lớn có thể mất vài phút. Việc sẽ tự gửi khi xong.',
 } as const;
 
 /** Vietnamese refusals for a wait list, by the reason the core check gives. */
@@ -526,7 +541,8 @@ export class WorkItemService {
 
   /** Checks every item's branch again after `ms`, then keeps checking every few minutes. */
   private scheduleDeliveryCheck(ms: number): void {
-    if ((this.ports.delivery === undefined && this.ports.cloud === undefined) || this.disposed) return;
+    if ((this.ports.delivery === undefined && this.ports.cloud === undefined) || this.disposed)
+      return;
     this.deliveryTimer?.();
     this.deliveryTimer = this.ports.schedule(() => {
       this.deliveryTimer = null;
@@ -583,7 +599,8 @@ export class WorkItemService {
     for (const item of this.items.values()) {
       if (item.cloud?.state !== 'running') continue;
       const status = await this.cloudIssueStatus(item.cloud.issue);
-      if (status === undefined || status.state === 'running' || this.items.get(item.id) !== item) continue;
+      if (status === undefined || status.state === 'running' || this.items.get(item.id) !== item)
+        continue;
       item.cloud = {
         ...item.cloud,
         state: status.state,
@@ -591,10 +608,16 @@ export class WorkItemService {
         ...(status.logUrl === undefined ? {} : { logUrl: status.logUrl }),
       };
       if (status.state === 'finished') {
-        this.pushEvent(item, makeEvent(this.iso(), 'status', `Cloud hoàn tất Issue #${item.cloud.issue}.`));
+        this.pushEvent(
+          item,
+          makeEvent(this.iso(), 'status', `Cloud hoàn tất Issue #${item.cloud.issue}.`),
+        );
         completed.push(item);
       } else {
-        this.pushEvent(item, makeEvent(this.iso(), 'status', `Issue cloud #${item.cloud.issue} đã đóng.`));
+        this.pushEvent(
+          item,
+          makeEvent(this.iso(), 'status', `Issue cloud #${item.cloud.issue} đã đóng.`),
+        );
       }
       changed = true;
     }
@@ -612,15 +635,23 @@ export class WorkItemService {
     this.commit();
   }
 
-  private async cloudIssueStatus(issue: number): Promise<{
-    state: 'running' | 'finished' | 'closed';
-    summary?: string;
-    logUrl?: string;
-  } | undefined> {
+  private async cloudIssueStatus(issue: number): Promise<
+    | {
+        state: 'running' | 'finished' | 'closed';
+        summary?: string;
+        logUrl?: string;
+      }
+    | undefined
+  > {
     const comment = await this.readOrchestratorComments(issue);
     if (comment === undefined) return undefined;
     if (comment !== null) return { state: 'finished', ...comment };
-    const result = await this.runCloud('gh', ['api', `repos/${CLOUD_REPOSITORY}/issues/${issue}`], this.workspacePath, CLOUD_GH_TIMEOUT_MS);
+    const result = await this.runCloud(
+      'gh',
+      ['api', `repos/${CLOUD_REPOSITORY}/issues/${issue}`],
+      this.workspacePath,
+      CLOUD_GH_TIMEOUT_MS,
+    );
     if (result.code !== 0) return undefined;
     try {
       const record = JSON.parse(result.stdout) as { state?: unknown };
@@ -631,10 +662,14 @@ export class WorkItemService {
     }
   }
 
-  private async readOrchestratorComments(issue: number): Promise<{
-    summary: string;
-    logUrl?: string;
-  } | null | undefined> {
+  private async readOrchestratorComments(issue: number): Promise<
+    | {
+        summary: string;
+        logUrl?: string;
+      }
+    | null
+    | undefined
+  > {
     const result = await this.runCloud(
       'gh',
       ['api', '--paginate', '--slurp', `repos/${CLOUD_REPOSITORY}/issues/${issue}/comments`],
@@ -645,12 +680,29 @@ export class WorkItemService {
   }
 
   private async fetchOpenCloudIssues(): Promise<WorkItemCloudIssue[] | undefined> {
-    const result = await this.runCloud('gh', [
-      'issue', 'list', '-R', CLOUD_REPOSITORY, '--state', 'open', '--search', '[Handoff] in:title',
-      '--json', 'number,title,url,createdAt,body',
-    ], this.workspacePath, CLOUD_GH_TIMEOUT_MS);
+    const result = await this.runCloud(
+      'gh',
+      [
+        'issue',
+        'list',
+        '-R',
+        CLOUD_REPOSITORY,
+        '--state',
+        'open',
+        '--search',
+        '[Handoff] in:title',
+        '--json',
+        'number,title,url,createdAt,body',
+      ],
+      this.workspacePath,
+      CLOUD_GH_TIMEOUT_MS,
+    );
     if (result.code !== 0) return undefined;
-    const linked = new Set([...this.items.values()].flatMap((item) => item.cloud === undefined ? [] : [item.cloud.issue]));
+    const linked = new Set(
+      [...this.items.values()].flatMap((item) =>
+        item.cloud === undefined ? [] : [item.cloud.issue],
+      ),
+    );
     const issues = parseOpenCloudIssues(result.stdout, linked);
     if (issues === undefined) return undefined;
     for (const issue of issues) {
@@ -662,7 +714,8 @@ export class WorkItemService {
 
   private async runCloud(file: string, args: readonly string[], cwd: string, timeoutMs: number) {
     const port = this.ports.cloud;
-    if (port === undefined) throw new CompanyError('cloud_unavailable', 'Tính năng cloud chưa được cấu hình.');
+    if (port === undefined)
+      throw new CompanyError('cloud_unavailable', 'Tính năng cloud chưa được cấu hình.');
     return port.run(file, args, cwd, timeoutMs);
   }
 
@@ -875,39 +928,111 @@ export class WorkItemService {
     if (this.replay(command.requestId) !== undefined) return;
     const item = this.requireItem(command.id);
     const port = this.ports.cloud;
-    if (port === undefined) throw new CompanyError('cloud_unavailable', 'Tính năng cloud chưa được cấu hình.');
-    if (item.cloud !== undefined) throw new CompanyError('cloud_already_linked', 'Việc này đã có Issue cloud.');
+    if (port === undefined)
+      throw new CompanyError('cloud_unavailable', 'Tính năng cloud chưa được cấu hình.');
+    if (item.cloud !== undefined)
+      throw new CompanyError('cloud_already_linked', 'Việc này đã có Issue cloud.');
     if (item.status === 'queued' || item.status === 'running')
-      throw new CompanyError('work_item_busy', 'Chỉ có thể đẩy việc chưa chạy hoặc đã dừng lên cloud.');
+      throw new CompanyError(
+        'work_item_busy',
+        'Chỉ có thể đẩy việc chưa chạy hoặc đã dừng lên cloud.',
+      );
     const worktree = item.worktree;
-    if (worktree === undefined || item.worktreeRemoved === true || !this.ports.worktrees.exists(worktree))
+    if (
+      worktree === undefined ||
+      item.worktreeRemoved === true ||
+      !this.ports.worktrees.exists(worktree)
+    )
       throw new CompanyError('cloud_worktree_missing', 'Không còn worktree của việc để bàn giao.');
-    const status = await this.runCloud('git', ['status', '--porcelain', '--untracked-files=all'], worktree.path, CLOUD_GIT_TIMEOUT_MS);
-    if (status.code !== 0) throw new CompanyError('cloud_status_failed', status.stderr || status.stdout || 'Không đọc được trạng thái worktree.');
+    const status = await this.runCloud(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all'],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
+    if (status.code !== 0)
+      throw new CompanyError(
+        'cloud_status_failed',
+        status.stderr || status.stdout || 'Không đọc được trạng thái worktree.',
+      );
     const dirty = countUncommittedFiles(status.stdout);
-    if (dirty > 0) throw new CompanyError('cloud_worktree_dirty', `Worktree còn ${dirty} file chưa commit: commit hẹp đúng file của việc trước rồi mới đẩy lên cloud.`);
+    if (dirty > 0)
+      throw new CompanyError(
+        'cloud_worktree_dirty',
+        `Worktree còn ${dirty} file chưa commit: commit hẹp đúng file của việc trước rồi mới đẩy lên cloud.`,
+      );
     const at = this.iso();
-    const handoff = updateCloudHandoff(await port.readHandoff(worktree.path), this.wire(item, this.view()), at);
+    const handoff = updateCloudHandoff(
+      await port.readHandoff(worktree.path),
+      this.wire(item, this.view()),
+      at,
+    );
     await port.writeHandoff(worktree.path, handoff);
-    const add = await this.runCloud('git', ['add', '--', 'HANDOFF.md'], worktree.path, CLOUD_GIT_TIMEOUT_MS);
-    if (add.code !== 0) throw new CompanyError('cloud_handoff_commit_failed', add.stderr || add.stdout || 'Không thêm được HANDOFF.md.');
+    const add = await this.runCloud(
+      'git',
+      ['add', '--', 'HANDOFF.md'],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
+    if (add.code !== 0)
+      throw new CompanyError(
+        'cloud_handoff_commit_failed',
+        add.stderr || add.stdout || 'Không thêm được HANDOFF.md.',
+      );
     const message = `docs(handoff): bàn giao #${item.sequence} lên cloud`;
-    const commit = await this.runCloud('git', ['commit', '--only', '-m', message, '--', 'HANDOFF.md'], worktree.path, CLOUD_GIT_TIMEOUT_MS);
-    if (commit.code !== 0) throw new CompanyError('cloud_handoff_commit_failed', commit.stderr || commit.stdout || 'Không commit được HANDOFF.md.');
-    const clean = await this.runCloud('git', ['status', '--porcelain', '--untracked-files=all'], worktree.path, CLOUD_GIT_TIMEOUT_MS);
-    if (clean.code !== 0) throw new CompanyError('cloud_status_failed', clean.stderr || clean.stdout || 'Không xác nhận được worktree sạch.');
+    const commit = await this.runCloud(
+      'git',
+      ['commit', '--only', '-m', message, '--', 'HANDOFF.md'],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
+    if (commit.code !== 0)
+      throw new CompanyError(
+        'cloud_handoff_commit_failed',
+        commit.stderr || commit.stdout || 'Không commit được HANDOFF.md.',
+      );
+    const clean = await this.runCloud(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all'],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
+    if (clean.code !== 0)
+      throw new CompanyError(
+        'cloud_status_failed',
+        clean.stderr || clean.stdout || 'Không xác nhận được worktree sạch.',
+      );
     const remaining = countUncommittedFiles(clean.stdout);
-    if (remaining > 0) throw new CompanyError('cloud_worktree_dirty', `Worktree còn ${remaining} file chưa commit: commit hẹp đúng file của việc trước rồi mới đẩy lên cloud.`);
+    if (remaining > 0)
+      throw new CompanyError(
+        'cloud_worktree_dirty',
+        `Worktree còn ${remaining} file chưa commit: commit hẹp đúng file của việc trước rồi mới đẩy lên cloud.`,
+      );
     const title = `#${item.sequence} ${item.text.replace(/\s+/g, ' ').trim().slice(0, 80)}`;
-    const result = await this.runCloud('powershell.exe', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', port.fastHandoffScript,
-      '-TaskTitle', title, '-TodoPending', cloudTodoPending(this.wire(item, this.view())),
-    ], worktree.path, FAST_HANDOFF_TIMEOUT_MS);
+    const result = await this.runCloud(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        port.fastHandoffScript,
+        '-TaskTitle',
+        title,
+        '-TodoPending',
+        cloudTodoPending(this.wire(item, this.view())),
+      ],
+      worktree.path,
+      FAST_HANDOFF_TIMEOUT_MS,
+    );
     let issue: { issue: number; url: string };
     try {
       issue = parseFastHandoffResult(result);
     } catch (error) {
-      throw new CompanyError('cloud_handoff_failed', error instanceof Error ? error.message : String(error));
+      throw new CompanyError(
+        'cloud_handoff_failed',
+        error instanceof Error ? error.message : String(error),
+      );
     }
     item.cloud = {
       issue: issue.issue,
@@ -940,13 +1065,29 @@ export class WorkItemService {
   async closeCloudIssue(command: WorkItemCommand & { issue: number }): Promise<void> {
     if (this.replay(command.requestId) !== undefined) return;
     if (!this.cloudIssues.some((issue) => issue.issue === command.issue))
-      throw new CompanyError('cloud_issue_unknown', `Issue #${command.issue} không nằm trong cột Trên cloud.`);
-    const result = await this.runCloud('gh', [
-      'issue', 'close', String(command.issue), '-R', CLOUD_REPOSITORY,
-      '--comment', `Đóng từ Agent Board. Nhánh omp/issue-${command.issue} vẫn giữ.`,
-    ], this.workspacePath, CLOUD_GH_TIMEOUT_MS);
+      throw new CompanyError(
+        'cloud_issue_unknown',
+        `Issue #${command.issue} không nằm trong cột Trên cloud.`,
+      );
+    const result = await this.runCloud(
+      'gh',
+      [
+        'issue',
+        'close',
+        String(command.issue),
+        '-R',
+        CLOUD_REPOSITORY,
+        '--comment',
+        `Đóng từ Agent Board. Nhánh omp/issue-${command.issue} vẫn giữ.`,
+      ],
+      this.workspacePath,
+      CLOUD_GH_TIMEOUT_MS,
+    );
     if (result.code !== 0)
-      throw new CompanyError('cloud_issue_close_failed', `Không đóng được Issue #${command.issue}: ${(result.stderr || result.stdout).trim().slice(0, 200)}`);
+      throw new CompanyError(
+        'cloud_issue_close_failed',
+        `Không đóng được Issue #${command.issue}: ${(result.stderr || result.stdout).trim().slice(0, 200)}`,
+      );
     this.cloudIssues = this.cloudIssues.filter((issue) => issue.issue !== command.issue);
     this.remember(command.requestId, '');
     this.commit();
@@ -968,7 +1109,10 @@ export class WorkItemService {
         'work_item_awaited',
         awaitedMessage(waiters.map((waiter) => waiter.sequence)),
       );
-    const removable = item.worktree !== undefined && item.worktreeRemoved !== true && this.ports.worktrees.exists(item.worktree);
+    const removable =
+      item.worktree !== undefined &&
+      item.worktreeRemoved !== true &&
+      this.ports.worktrees.exists(item.worktree);
     if (removable && command.keepWorktree !== true && item.worktree !== undefined)
       await this.removeWorktreeOf(item, item.worktree);
     // The item may have been removed by another command while its worktree was removed.
@@ -983,20 +1127,38 @@ export class WorkItemService {
   /** Removes the worktree of an item being deleted; refuses, naming the cause, when that would lose work. */
   private async removeWorktreeOf(item: StoredWorkItem, worktree: SquadWorktree): Promise<void> {
     const path = worktree.path;
-    const pane = [...this.ports.roster.panes().panes, ...(this.ports.roster.sleeping?.() ?? [])]
-      .find((entry) => isInsideRepo(entry.cwd, path));
+    const pane = [
+      ...this.ports.roster.panes().panes,
+      ...(this.ports.roster.sleeping?.() ?? []),
+    ].find((entry) => isInsideRepo(entry.cwd, path));
     if (pane !== undefined)
-      throw new CompanyError('work_item_status', `Phiên herdr ${pane.paneId} còn mở (kể cả đang ngủ) trong worktree của việc này (${path}). Đóng phiên đó rồi bấm Xoá lại.`);
+      throw new CompanyError(
+        'work_item_status',
+        `Phiên herdr ${pane.paneId} còn mở (kể cả đang ngủ) trong worktree của việc này (${path}). Đóng phiên đó rồi bấm Xoá lại.`,
+      );
     await this.parkIdleSquadSessionsIn(path);
     const key = checkoutKey(path);
-    const live = this.ports.sessions.list().some(
-      (session) => session.cwd !== undefined && checkoutKey(session.cwd) === key &&
-        session.status !== 'parked' && observeSessionStatus(session.status) !== 'gone',
-    );
+    const live = this.ports.sessions
+      .list()
+      .some(
+        (session) =>
+          session.cwd !== undefined &&
+          checkoutKey(session.cwd) === key &&
+          session.status !== 'parked' &&
+          observeSessionStatus(session.status) !== 'gone',
+      );
     if (live) throw new CompanyError('work_item_status', MESSAGE.worktreeInUse);
     const outcome = await this.ports.worktrees.remove(item.repo ?? this.workspacePath, worktree);
-    if (outcome === 'dirty') throw new CompanyError('work_item_status', `${MESSAGE.worktreeDirty} Gộp hoặc xoá tay ${path} rồi xoá việc.`);
-    if (outcome === 'unmerged') throw new CompanyError('work_item_status', `${MESSAGE.worktreeUnmerged} Gộp hoặc xoá tay ${path} rồi xoá việc.`);
+    if (outcome === 'dirty')
+      throw new CompanyError(
+        'work_item_status',
+        `${MESSAGE.worktreeDirty} Gộp hoặc xoá tay ${path} rồi xoá việc.`,
+      );
+    if (outcome === 'unmerged')
+      throw new CompanyError(
+        'work_item_status',
+        `${MESSAGE.worktreeUnmerged} Gộp hoặc xoá tay ${path} rồi xoá việc.`,
+      );
   }
 
   /**
@@ -1006,7 +1168,12 @@ export class WorkItemService {
   private async parkIdleSquadSessionsIn(path: string): Promise<void> {
     const key = checkoutKey(path);
     for (const session of this.ports.sessions.list()) {
-      if (session.status !== 'idle' || session.cwd === undefined || checkoutKey(session.cwd) !== key) continue;
+      if (
+        session.status !== 'idle' ||
+        session.cwd === undefined ||
+        checkoutKey(session.cwd) !== key
+      )
+        continue;
       if (!this.squadSessionIds.includes(session.id)) continue;
       await this.ports.sessions.park(session.id);
     }
@@ -1038,14 +1205,19 @@ export class WorkItemService {
     if (this.replay(command.requestId) !== undefined) return;
     const item = this.requireItem(command.id);
     const sentBack = item.status === 'needs_input' && item.judge?.status === 'verdict';
-    if (item.status !== 'review' && !sentBack) throw new CompanyError('work_item_status', MESSAGE.status);
+    if (item.status !== 'review' && !sentBack)
+      throw new CompanyError('work_item_status', MESSAGE.status);
     this.remember(command.requestId, '');
     // Only a sent-back item still holds its pane, so the pane's last reply is still this item's.
     // A review item's pane may already run other work: its saved result stays.
     const paneId = sentBack && item.assignee.kind === 'herdr' ? item.assignee.paneId : undefined;
     const fresh = paneId === undefined ? undefined : await this.readResult(paneId);
     // The user may have marked or removed the item while its reply was read.
-    if (this.items.get(item.id) !== item || (item.status !== 'review' && item.status !== 'needs_input')) return;
+    if (
+      this.items.get(item.id) !== item ||
+      (item.status !== 'review' && item.status !== 'needs_input')
+    )
+      return;
     if (fresh !== undefined) item.result = fresh;
     if (item.status === 'needs_input') {
       const at = this.iso();
@@ -1082,7 +1254,8 @@ export class WorkItemService {
       throw new CompanyError('work_item_status', MESSAGE.worktreeInUse);
     const outcome = await this.ports.worktrees.remove(item.repo ?? this.workspacePath, worktree);
     if (outcome === 'dirty') throw new CompanyError('work_item_status', MESSAGE.worktreeDirty);
-    if (outcome === 'unmerged') throw new CompanyError('work_item_status', MESSAGE.worktreeUnmerged);
+    if (outcome === 'unmerged')
+      throw new CompanyError('work_item_status', MESSAGE.worktreeUnmerged);
     const at = this.iso();
     item.worktreeRemoved = true;
     item.updatedAt = at;
@@ -1469,26 +1642,57 @@ export class WorkItemService {
 
   private async pullCloudItem(item: StoredWorkItem, manual: boolean): Promise<void> {
     const cloud = item.cloud;
-    if (cloud === undefined) throw new CompanyError('cloud_pull_unavailable', 'Việc này chưa có Issue cloud.');
+    if (cloud === undefined)
+      throw new CompanyError('cloud_pull_unavailable', 'Việc này chưa có Issue cloud.');
     const worktree = item.worktree;
-    if (worktree === undefined || item.worktreeRemoved === true || !this.ports.worktrees.exists(worktree)) {
-      if (manual) throw new CompanyError('cloud_worktree_missing', 'Không còn worktree của việc để kéo kết quả.');
+    if (
+      worktree === undefined ||
+      item.worktreeRemoved === true ||
+      !this.ports.worktrees.exists(worktree)
+    ) {
+      if (manual)
+        throw new CompanyError(
+          'cloud_worktree_missing',
+          'Không còn worktree của việc để kéo kết quả.',
+        );
       return;
     }
     const branch = `omp/issue-${cloud.issue}`;
-    const fetch = await this.runCloud('git', ['fetch', 'origin', branch], worktree.path, CLOUD_GIT_TIMEOUT_MS);
+    const fetch = await this.runCloud(
+      'git',
+      ['fetch', 'origin', branch],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
     const fetchOutput = `${fetch.stderr}\n${fetch.stdout}`;
     if (fetch.code !== 0) {
       if (missingCloudBranch(fetchOutput)) {
-        await this.updateCloudState(item, { ...cloud, state: 'no_changes', reason: `Không có nhánh cloud mới để kéo (${branch}).` });
+        await this.updateCloudState(item, {
+          ...cloud,
+          state: 'no_changes',
+          reason: `Không có nhánh cloud mới để kéo (${branch}).`,
+        });
         return;
       }
-      if (manual) throw new CompanyError('cloud_fetch_failed', fetch.stderr || fetch.stdout || 'Không fetch được nhánh cloud.');
+      if (manual)
+        throw new CompanyError(
+          'cloud_fetch_failed',
+          fetch.stderr || fetch.stdout || 'Không fetch được nhánh cloud.',
+        );
       return;
     }
-    const status = await this.runCloud('git', ['status', '--porcelain', '--untracked-files=all'], worktree.path, CLOUD_GIT_TIMEOUT_MS);
+    const status = await this.runCloud(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all'],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
     if (status.code !== 0) {
-      if (manual) throw new CompanyError('cloud_status_failed', status.stderr || status.stdout || 'Không đọc được trạng thái worktree.');
+      if (manual)
+        throw new CompanyError(
+          'cloud_status_failed',
+          status.stderr || status.stdout || 'Không đọc được trạng thái worktree.',
+        );
       return;
     }
     const dirty = countUncommittedFiles(status.stdout, true);
@@ -1500,7 +1704,12 @@ export class WorkItemService {
       });
       return;
     }
-    const merge = await this.runCloud('git', ['-C', worktree.path, 'merge', '--ff-only', 'FETCH_HEAD'], worktree.path, CLOUD_GIT_TIMEOUT_MS);
+    const merge = await this.runCloud(
+      'git',
+      ['-C', worktree.path, 'merge', '--ff-only', 'FETCH_HEAD'],
+      worktree.path,
+      CLOUD_GIT_TIMEOUT_MS,
+    );
     if (merge.code !== 0) {
       const output = `${merge.stderr}\n${merge.stdout}`;
       if (/not possible to fast-forward|not a fast-forward|non-fast-forward/i.test(output)) {
@@ -1511,7 +1720,11 @@ export class WorkItemService {
         });
         return;
       }
-      if (manual) throw new CompanyError('cloud_merge_failed', merge.stderr || merge.stdout || 'Không merge được nhánh cloud.');
+      if (manual)
+        throw new CompanyError(
+          'cloud_merge_failed',
+          merge.stderr || merge.stdout || 'Không merge được nhánh cloud.',
+        );
       return;
     }
     const pulled = { ...cloud, state: 'pulled' as const };
@@ -1533,11 +1746,16 @@ export class WorkItemService {
 
   private cloudStateEvent(cloud: WorkItemCloud): string {
     switch (cloud.state) {
-      case 'no_changes': return `Không có thay đổi cloud mới cho Issue #${cloud.issue}.`;
-      case 'waiting_clean': return 'Worktree còn thay đổi; chưa kéo kết quả cloud.';
-      case 'diverged': return 'Nhánh cloud và nhánh máy đã rẽ nhánh; chưa kéo kết quả.';
-      case 'pulled': return `Đã kéo kết quả cloud về (omp/issue-${cloud.issue}).`;
-      default: return cloud.reason ?? `Trạng thái cloud: ${cloud.state}.`;
+      case 'no_changes':
+        return `Không có thay đổi cloud mới cho Issue #${cloud.issue}.`;
+      case 'waiting_clean':
+        return 'Worktree còn thay đổi; chưa kéo kết quả cloud.';
+      case 'diverged':
+        return 'Nhánh cloud và nhánh máy đã rẽ nhánh; chưa kéo kết quả.';
+      case 'pulled':
+        return `Đã kéo kết quả cloud về (omp/issue-${cloud.issue}).`;
+      default:
+        return cloud.reason ?? `Trạng thái cloud: ${cloud.state}.`;
     }
   }
 
@@ -1608,7 +1826,9 @@ export class WorkItemService {
   private engineOf(assignee: WorkItemAssignee): PromptEngine {
     if (assignee.kind === 'claude') return 'claude';
     if (assignee.kind !== 'herdr') return 'omp';
-    const kind = this.ports.roster.panes().panes.find((pane) => pane.paneId === assignee.paneId)?.kind;
+    const kind = this.ports.roster
+      .panes()
+      .panes.find((pane) => pane.paneId === assignee.paneId)?.kind;
     if (kind === undefined || kind === 'omp' || kind === 'unknown') return 'omp';
     return kind === 'claude' ? 'claude' : 'other';
   }
@@ -1736,9 +1956,13 @@ export class WorkItemService {
         this.items.get(candidate.id) !== candidate ||
         candidate.status !== 'queued' ||
         this.inFlightStarts.has(candidate.id)
-      ) continue;
+      )
+        continue;
       if (!this.isReady(candidate)) continue;
-      const decision = decideStart(this.schedulerItem(candidate), this.schedulerContext(this.view()));
+      const decision = decideStart(
+        this.schedulerItem(candidate),
+        this.schedulerContext(this.view()),
+      );
       if (decision.kind === 'wait') {
         if (this.held.delete(candidate.id)) this.ports.publish(this.snapshot());
         continue;
@@ -1796,11 +2020,15 @@ export class WorkItemService {
     const auto = item.assignee.kind === 'auto';
     if (decision.kind === 'claude' || decision.kind === 'agy') {
       // In-place items keep the chosen checkout; other editing runs receive an isolated worktree.
-      const cwd = decision.readOnly || item.inPlace === true
-        ? decision.cwd
-        : await this.isolatedCheckout(item, decision.cwd);
+      const cwd =
+        decision.readOnly || item.inPlace === true
+          ? decision.cwd
+          : await this.isolatedCheckout(item, decision.cwd);
       if (cwd === undefined) return;
-      if (auto) item.pendingPrompt = this.promptFor(item.text, item.acceptance, item.agent, { kind: decision.kind });
+      if (auto)
+        item.pendingPrompt = this.promptFor(item.text, item.acceptance, item.agent, {
+          kind: decision.kind,
+        });
       // With herdr linked the CLI runs as an interactive agent in its own tab: the user watches it
       // there, and the item follows that pane like any herdr agent. Without herdr it runs headless.
       const paneId = await this.openAgentPane(item, decision.kind, cwd, decision.readOnly);
@@ -1808,7 +2036,10 @@ export class WorkItemService {
       if (paneId !== undefined) {
         item.assignee = { kind: 'herdr', paneId };
         const cli = decision.kind === 'agy' ? 'Antigravity (agy)' : 'Claude Code';
-        this.pushEvent(item, makeEvent(this.iso(), 'assigned', `Mở ${cli} trong tab herdr ${paneId}.`));
+        this.pushEvent(
+          item,
+          makeEvent(this.iso(), 'assigned', `Mở ${cli} trong tab herdr ${paneId}.`),
+        );
       } else if (auto) {
         item.assignee = { kind: decision.kind };
         const cli = decision.kind === 'agy' ? 'Antigravity (agy)' : 'Claude Code (claude -p)';
@@ -1820,7 +2051,8 @@ export class WorkItemService {
       // items the user filed use board chat sessions: the item is the whole brief, so no contract
       // stands behind the session (a role session refuses any prompt without one). Editing items open
       // in their own worktree; read-only items stay in the repo.
-      const compactItem = item.assignee.kind === 'new-session' &&
+      const compactItem =
+        item.assignee.kind === 'new-session' &&
         item.squadRunId !== undefined &&
         this.ports.isCompactSquadProposal?.(item.squadRunId) === true;
       const chatItem = compactItem || item.squadRunId === undefined;
@@ -1830,7 +2062,14 @@ export class WorkItemService {
       if (paneId === null) return;
       if (paneId !== undefined) {
         item.assignee = { kind: 'herdr', paneId };
-        this.pushEvent(item, makeEvent(this.iso(), 'assigned', `Mở omp trong tab herdr ${paneId} (${checkoutName(cwd)}).`));
+        this.pushEvent(
+          item,
+          makeEvent(
+            this.iso(),
+            'assigned',
+            `Mở omp trong tab herdr ${paneId} (${checkoutName(cwd)}).`,
+          ),
+        );
       } else {
         let sessionId: string;
         try {
@@ -1938,7 +2177,8 @@ export class WorkItemService {
       return held === undefined ? wire : { ...wire, blocker: held, reason: blockerReason(held) };
     }
     const decision = decideStart(this.schedulerItem(item), this.schedulerContext(view));
-    if (decision.kind === 'wait') return { ...wire, blocker: decision.blocker, reason: decision.reason };
+    if (decision.kind === 'wait')
+      return { ...wire, blocker: decision.blocker, reason: decision.reason };
     if (held === undefined) return wire;
     return { ...wire, blocker: held, reason: blockerReason(held) };
   }
@@ -2006,9 +2246,11 @@ export class WorkItemService {
         checkout: item.inPlace === true ? item.repo : undefined,
       });
     }
-    const squadSessionsOpen = this.squadSessionIds.filter((id) =>
-      view.sessions.some((session) => id === session.id && observeSessionStatus(session.status) !== 'gone') ||
-      view.roster.panes.some((pane) => pane.paneId === id),
+    const squadSessionsOpen = this.squadSessionIds.filter(
+      (id) =>
+        view.sessions.some(
+          (session) => id === session.id && observeSessionStatus(session.status) !== 'gone',
+        ) || view.roster.panes.some((pane) => pane.paneId === id),
     ).length;
     const preparingSessions = [...this.inFlightStarts].filter(([id, decision]) => {
       if (decision.kind !== 'open') return false;
@@ -2053,7 +2295,10 @@ export class WorkItemService {
     const sessions = view.sessions.map((session): SchedulerMember => {
       const assignee: WorkItemAssignee = { kind: 'session', sessionId: session.id };
       const key = assigneeKey(assignee);
-      const observed = observeAssigneeSession(session.status, this.squadSessionIds.includes(session.id));
+      const observed = observeAssigneeSession(
+        session.status,
+        this.squadSessionIds.includes(session.id),
+      );
       return {
         key,
         assignee,
@@ -2270,7 +2515,8 @@ export class WorkItemService {
   /** The agent's last reply from its transcript when it can be read, else the screen's last lines. */
   private async readResult(paneId: string): Promise<string | undefined> {
     const reply = await this.ports.roster.lastReply?.(paneId).catch(() => undefined);
-    if (reply !== undefined && reply.trim() !== '') return clip(reply.trim(), WORK_ITEM_RESULT_MAX_CHARS);
+    if (reply !== undefined && reply.trim() !== '')
+      return clip(reply.trim(), WORK_ITEM_RESULT_MAX_CHARS);
     try {
       return summarizeScreen(await this.ports.roster.screenText(paneId));
     } catch {
@@ -2322,7 +2568,10 @@ export class WorkItemService {
     // Guarded before the first await: a pass while the baseline reply is read must not finish it.
     this.sending.add(item.id);
     const paneId = item.assignee.kind === 'herdr' ? item.assignee.paneId : undefined;
-    const previous = paneId === undefined ? undefined : await this.ports.roster.lastReply?.(paneId).catch(() => undefined);
+    const previous =
+      paneId === undefined
+        ? undefined
+        : await this.ports.roster.lastReply?.(paneId).catch(() => undefined);
     if (previous !== undefined) this.replyAtSend.set(item.id, previous);
     try {
       await this.send(item, item.pendingPrompt);
@@ -2384,13 +2633,16 @@ export class WorkItemService {
   }
 
   private cliRunsOpen(kind: 'claude' | 'agy'): number {
-    const paneKinds = new Map(this.ports.roster.panes().panes.map((pane) => [pane.paneId, pane.kind]));
+    const paneKinds = new Map(
+      this.ports.roster.panes().panes.map((pane) => [pane.paneId, pane.kind]),
+    );
     let open = 0;
     for (const item of this.items.values()) {
       if (!occupiesAgent(item.status)) continue;
       const assignee = item.assignee;
       if (assignee.kind === kind) open += 1;
-      else if (assignee.kind === 'herdr' && paneKinds.get(assignee.paneId ?? '') === kind) open += 1;
+      else if (assignee.kind === 'herdr' && paneKinds.get(assignee.paneId ?? '') === kind)
+        open += 1;
     }
     return open;
   }
@@ -2410,9 +2662,12 @@ export class WorkItemService {
     if (roster.startAgent === undefined || !roster.panes().available) return undefined;
     // An unattended omp in a large TypeScript worktree starts its own tsserver (about 1 GB each, measured on
     // the Backend); the agent checks types with the repo's own `tsc` anyway, so board runs go without LSP.
-    const args = kind === 'claude'
-      ? ['--permission-mode', readOnly ? 'plan' : this.settings.claudePermission]
-      : kind === 'omp' ? ['--no-lsp'] : [];
+    const args =
+      kind === 'claude'
+        ? ['--permission-mode', readOnly ? 'plan' : this.settings.claudePermission]
+        : kind === 'omp'
+          ? ['--no-lsp']
+          : [];
     try {
       return await roster.startAgent({ cwd, kind, name: `${kind}-${item.id.slice(0, 8)}`, args });
     } catch (error) {
@@ -2424,9 +2679,10 @@ export class WorkItemService {
   /** Starts the Claude Code run that carries a dispatched item. A follow-up resumes the session the run opened. */
   private startClaudeRun(item: StoredWorkItem, prompt: string): void {
     const mode = this.isReadOnly(item.agent) ? 'read' : 'edit';
-    const cwd = mode === 'read' || item.inPlace === true
-      ? (item.repo ?? this.workspacePath)
-      : item.worktree?.path;
+    const cwd =
+      mode === 'read' || item.inPlace === true
+        ? (item.repo ?? this.workspacePath)
+        : item.worktree?.path;
     if (cwd === undefined) throw new Error('Việc này chưa có worktree để Claude Code làm.');
     const sessionId = item.claudeRun?.sessionId;
     const started = this.ports.claude.start({
@@ -2462,12 +2718,17 @@ export class WorkItemService {
    */
   private startAgyRun(item: StoredWorkItem, prompt: string): void {
     const mode = this.isReadOnly(item.agent) ? 'read' : 'edit';
-    const cwd = mode === 'read' || item.inPlace === true
-      ? (item.repo ?? this.workspacePath)
-      : item.worktree?.path;
+    const cwd =
+      mode === 'read' || item.inPlace === true
+        ? (item.repo ?? this.workspacePath)
+        : item.worktree?.path;
     if (cwd === undefined) throw new Error('Việc này chưa có worktree để Antigravity làm.');
     const conversationId = item.agyRun?.conversationId;
-    const started = this.ports.agy.start({ cwd, prompt, ...(conversationId === undefined ? {} : { conversationId }) });
+    const started = this.ports.agy.start({
+      cwd,
+      prompt,
+      ...(conversationId === undefined ? {} : { conversationId }),
+    });
     this.agyRunIds.set(item.id, started.runId);
     item.agyRun = {
       mode,
@@ -2531,10 +2792,13 @@ export class WorkItemService {
     if (run === undefined) return;
     const opened = run.sessionId === undefined && view.started;
     const progressChanged = view.progress !== undefined && view.progress !== run.progress;
-    if (!opened && !progressChanged) return;
+    // A run started through the Rust stub has no pid at start; it arrives with a later view.
+    const pidArrived = item.claudeRunPid === undefined && view.pid !== undefined;
+    if (!opened && !progressChanged && !pidArrived) return;
     if (opened) run.sessionId = view.sessionId;
     if (view.progress !== undefined) run.progress = view.progress;
-    if (opened) this.commit();
+    if (pidArrived) item.claudeRunPid = view.pid;
+    if (opened || pidArrived) this.commit();
     else this.ports.publish(this.snapshot());
   }
 
@@ -2606,11 +2870,15 @@ export class WorkItemService {
   private observeAgyRun(item: StoredWorkItem, view: AgyRunView): void {
     const run = item.agyRun;
     if (run === undefined) return;
-    const conversationChanged = view.conversationId !== undefined && view.conversationId !== run.conversationId;
+    const conversationChanged =
+      view.conversationId !== undefined && view.conversationId !== run.conversationId;
     if (conversationChanged) run.conversationId = view.conversationId;
     const progressChanged = view.progress !== undefined && view.progress !== run.progress;
     if (progressChanged) run.progress = view.progress;
-    if (conversationChanged || progressChanged) this.ports.publish(this.snapshot());
+    // A run started through the Rust stub has no pid at start; it arrives with a later view.
+    const pidArrived = run.pid === undefined && view.pid !== undefined;
+    if (pidArrived) run.pid = view.pid;
+    if (conversationChanged || progressChanged || pidArrived) this.ports.publish(this.snapshot());
   }
 
   private settleAgyRun(item: StoredWorkItem, view: AgyRunView): void {
@@ -2623,7 +2891,11 @@ export class WorkItemService {
       if (view.conversationId !== undefined) item.agyRun.conversationId = view.conversationId;
     }
     if (view.state === 'finished') {
-      this.moveToReview(item, view.result === undefined ? undefined : clip(view.result, WORK_ITEM_RESULT_MAX_CHARS), 'Antigravity đã chạy xong.');
+      this.moveToReview(
+        item,
+        view.result === undefined ? undefined : clip(view.result, WORK_ITEM_RESULT_MAX_CHARS),
+        'Antigravity đã chạy xong.',
+      );
     } else if (view.state === 'timeout') {
       this.fail(item, 'Antigravity chạy quá lâu nên đã dừng.');
     } else if (view.state === 'killed') {
@@ -2673,7 +2945,14 @@ export class WorkItemService {
       // A folder that is not a git repo has nothing to isolate: the item runs in the folder itself,
       // instead of waiting for a worktree that can never be made.
       if (/not a git repository/i.test(detail)) {
-        this.pushEvent(item, makeEvent(this.iso(), 'note', 'Thư mục này không phải repo git: chạy ngay trong thư mục, không tạo worktree.'));
+        this.pushEvent(
+          item,
+          makeEvent(
+            this.iso(),
+            'note',
+            'Thư mục này không phải repo git: chạy ngay trong thư mục, không tạo worktree.',
+          ),
+        );
         return repo;
       }
       this.hold(item, { kind: 'worktree', detail });
@@ -2801,7 +3080,10 @@ export class WorkItemService {
       role: item.role,
       readOnly: this.isReadOnly(item.agent),
       // A result saved before colour codes were dropped still carries them; the judge reads plain text.
-      result: item.result === undefined ? undefined : clip(withoutTerminalEscapes(item.result), JUDGE_RESULT_MAX_CHARS),
+      result:
+        item.result === undefined
+          ? undefined
+          : clip(withoutTerminalEscapes(item.result), JUDGE_RESULT_MAX_CHARS),
       conflicts: report === undefined ? [] : describeConflicts(report),
       evidenceAsked: item.judgeEvidenceAsked === true,
     };
@@ -2842,14 +3124,24 @@ export class WorkItemService {
       return;
     }
     item.judge = { status: 'verdict', verdict: reply.verdict, reason: reply.reason, followUps };
-    this.setStatus(item, 'needs_input', clip(action.reason, WORK_ITEM_REASON_MAX_CHARS), action.reason);
+    this.setStatus(
+      item,
+      'needs_input',
+      clip(action.reason, WORK_ITEM_REASON_MAX_CHARS),
+      action.reason,
+    );
     this.notifySettled(item);
   }
 
   /** The judge passed the item: it is done, as if the user had said so, and its dependents may start. */
   private finishByJudge(item: StoredWorkItem, reason: string): void {
     const at = this.iso();
-    item.judge = { status: 'verdict', verdict: 'pass', reason, followUps: item.judge?.followUps ?? 0 };
+    item.judge = {
+      status: 'verdict',
+      verdict: 'pass',
+      reason,
+      followUps: item.judge?.followUps ?? 0,
+    };
     item.status = 'done';
     item.updatedAt = at;
     delete item.reason;
