@@ -204,7 +204,7 @@ type ReplicaStatus = Omit<BrowserReaperStatusMessage, 'browsers'> & { browsers: 
 /** What Rust serves. `stop` only detaches this connection; the Rust reaper outlives it (§5.8.1). */
 interface ReaperWire {
   status(): ReplicaStatus | undefined;
-  start(enabled: boolean): void;
+  start(enabled: boolean): Promise<void>;
   stop(): void;
   check(): Promise<void>;
   reapNow(): Promise<void>;
@@ -213,7 +213,7 @@ interface ReaperWire {
 
 const REAPER_MEMBERS: StubSpec<ReaperWire>['members'] = {
   status: { kind: 'replica' },
-  start: { kind: 'rpc', fireAndForget: true },
+  start: { kind: 'rpc', deadlineMs: 30_000 },
   stop: { kind: 'detach' },
   // A check runs omp (30 s each), DevTools probes (3 s) and a memory read (15 s) per browser,
   // and one queued behind a running check waits for it (§5.8.5).
@@ -273,18 +273,22 @@ export function rustBrowserReaper(
     };
   };
   let listening = false;
+  // Node's start takes effect at once; a check sent right after must not overtake it.
+  let started: Promise<void> = Promise.resolve();
   return {
     snapshot,
     start: () => {
       if (!listening) wire.onStatus(() => options.publish(snapshot()));
       listening = true;
-      wire.start(options.enabled);
+      started = wire.start(options.enabled).catch((error: unknown) => {
+        console.error(`[Pixel Agents] rust reaper.start failed: ${(error as Error).message}`);
+      });
       if (!options.enabled) {
         options.log('Browser reaper is off; idle omp headless browsers are left running.');
       }
     },
     stop: () => wire.stop(),
-    check: () => wire.check(),
-    reapNow: () => wire.reapNow(),
+    check: () => started.then(() => wire.check()),
+    reapNow: () => started.then(() => wire.reapNow()),
   };
 }

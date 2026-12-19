@@ -12,15 +12,23 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type Fakes, installFakes } from '../../../contract/src/fakes.js';
 import type { BrowserReaperStatusMessage } from '../../../core/src/messages.js';
+import { cliBrowserReaper } from '../../src/cli.js';
 import { type BrowserReaper, createBrowserReaper } from '../../src/company/browserReaper.js';
 import { createBrowserReaperHostDeps } from '../../src/company/browserReaperProbes.js';
 import type { OmpRunnerCommand } from '../../src/company/ompRunner.js';
-import { REAPER_SERVICE, rustBrowserReaper } from '../../src/rust/services.js';
+import { RustRpcClient } from '../../src/rust/rpcClient.js';
+import { REAPER_SERVICE, rustBrowserReaper, type RustRpcEnv } from '../../src/rust/services.js';
 import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+
+// Passes through to Node's reaper; the swap test checks it is never built.
+vi.mock('../../src/company/browserReaper.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/company/browserReaper.js')>();
+  return { ...actual, createBrowserReaper: vi.fn(actual.createBrowserReaper) };
+});
 
 const CONTRACT_FAKES = fileURLToPath(new URL('../../../contract/fakes/bin', import.meta.url));
 const FAKE_OMP = path.join(CONTRACT_FAKES, 'omp.cjs');
@@ -382,3 +390,94 @@ function fakeOnlyEnv(world: ReaperWorld): NodeJS.ProcessEnv {
 
 reaperConformance(nodeImplementation());
 if (hasRust) reaperConformance(rustImplementation());
+
+describe.runIf(hasRust)('swap: reaper listed', () => {
+  let world: ReaperWorld;
+  let rust: RustServe | undefined;
+  const published: BrowserReaperStatusMessage[] = [];
+  const options = () => ({
+    enabled: true,
+    resolveCommand: () => FAKE_OMP_COMMAND,
+    cwd: world.workspace,
+    publish: (message: BrowserReaperStatusMessage) => published.push(message),
+    log: () => undefined,
+    warn: () => undefined,
+  });
+
+  beforeAll(async () => {
+    world = await createWorld();
+    rust = await startServe(fakeOnlyEnv(world), REAPER_SERVICE);
+  }, 600_000);
+
+  afterAll(async () => {
+    await stopServe(rust);
+    await world?.close();
+  });
+
+  it('TC-CONF-REAPER-11 reaper listed: cli.ts serves it from Rust and never builds the Node reaper', async () => {
+    vi.mocked(createBrowserReaper).mockClear();
+    world.pages = 0;
+    world.list([world.daemon()]);
+    const reaper = cliBrowserReaper(
+      listed([REAPER_SERVICE]),
+      (rust as RustServe).client,
+      options(),
+    );
+    reaper.start();
+    await reaper.reapNow();
+    expect(vi.mocked(createBrowserReaper)).not.toHaveBeenCalled();
+    expect(world.ompCalls()).toEqual([
+      'ps --all --json',
+      INFO(world.workspace),
+      STOP(world.workspace),
+    ]);
+    expect(steady(published.at(-1))).toMatchObject({ browsers: [{ pages: 0, idle: true }] });
+    reaper.stop();
+  });
+
+  it('TC-CONF-REAPER-12 reaper not listed: cli.ts builds the Node reaper', () => {
+    vi.mocked(createBrowserReaper).mockClear();
+    cliBrowserReaper(listed(['usage']), (rust as RustServe).client, options()).stop();
+    expect(vi.mocked(createBrowserReaper)).toHaveBeenCalledTimes(1);
+  });
+
+  it('TC-CONF-REAPER-13 stop detaches one Node only: the next connection starts and checks again', async () => {
+    const serve = rust as RustServe;
+    const first = rustBrowserReaper(serve.client, options());
+    first.start();
+    first.stop();
+    serve.client.close();
+    const client = await reconnect(serve);
+    try {
+      world.list([]);
+      const before = world.ompCalls().length;
+      const second = rustBrowserReaper(client, options());
+      second.start();
+      await second.check();
+      expect(world.ompCalls().slice(before)).toEqual(['ps --all --json']);
+      // The Rust reaper outlived the first connection: the stop it sent then is counted now.
+      expect(second.snapshot()).toMatchObject({ browsers: [], reapedCount: 1, freedMb: 50 });
+      second.stop();
+    } finally {
+      client.close();
+    }
+  });
+});
+
+/** The host's RPC settings with `services` listed (the endpoint and secret are unused here). */
+function listed(services: string[]): RustRpcEnv {
+  return { endpoint: 'unused', secret: 'unused', services: new Set(services) };
+}
+
+/** A new connection to the serve example once it has let the closed one go. */
+async function reconnect(serve: RustServe): Promise<RustRpcClient> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return await RustRpcClient.connect({ endpoint: serve.endpoint, secret: serve.secret });
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}

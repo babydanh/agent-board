@@ -19,8 +19,15 @@ import {
   loadAllPets,
 } from './assetReload.js';
 import type { AssetCache, ReloadAssetsSideEffect } from './clientMessageHandler.js';
-import { browserReaperEnabled, createBrowserReaper } from './company/browserReaper.js';
-import { createBrowserReaperHostDeps } from './company/browserReaperProbes.js';
+import {
+  type BrowserReaper,
+  browserReaperEnabled,
+  createBrowserReaper,
+} from './company/browserReaper.js';
+import {
+  type BrowserReaperHostOptions,
+  createBrowserReaperHostDeps,
+} from './company/browserReaperProbes.js';
 import { useFolderPicker } from './company/clientCommands.js';
 import { resolveNativeLaunch } from './company/companyNativeLaunch.js';
 import {
@@ -62,6 +69,8 @@ import { RustRpcClient } from './rust/rpcClient.js';
 import {
   FOLDER_PICKER_SERVICE,
   isRustService,
+  REAPER_SERVICE,
+  rustBrowserReaper,
   rustFolderPicker,
   type RustRpcEnv,
   rustUsage,
@@ -274,6 +283,25 @@ export function cliUsageReader(
   });
 }
 
+/**
+ * The browser reaper. Listed: Rust checks, probes and stops browsers and asks Node for the OMP
+ * command (reverse rpc, design §5.8.7), so Node's reaper is never built; otherwise Node's.
+ */
+export function cliBrowserReaper(
+  rust: RustRpcEnv | null,
+  rustRpc: RustRpcClient | null,
+  options: BrowserReaperHostOptions & { enabled: boolean },
+): BrowserReaper {
+  if (rustRpc && isRustService(rust, REAPER_SERVICE)) {
+    console.log('[Pixel Agents] Browser reaper served by the Rust host');
+    return rustBrowserReaper(rustRpc, options);
+  }
+  return createBrowserReaper({
+    enabled: options.enabled,
+    deps: createBrowserReaperHostDeps(options),
+  });
+}
+
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -338,20 +366,18 @@ async function main(): Promise<void> {
   herdr.onScreen((message) => store.broadcast(message as unknown as Record<string, unknown>));
   // Stops omp's idle headless browsers. --no-browser-reaper or
   // PIXEL_AGENTS_BROWSER_REAPER=0 turns it off: then nothing is listed, probed or stopped.
-  const browserReaper = createBrowserReaper({
+  const browserReaper = cliBrowserReaper(rust, rustRpc, {
     enabled: browserReaperEnabled(args.browserReaper, process.env),
-    deps: createBrowserReaperHostDeps({
-      // The company host's own OMP resolver, given the same bundled paths as the company below.
-      resolveCommand: () =>
-        resolveNativeLaunch({
-          extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
-          helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
-        }).command,
-      cwd: args.workspace,
-      publish: (message) => store.broadcast(message as unknown as Record<string, unknown>),
-      log: (message) => console.log(`[Pixel Agents] ${message}`),
-      warn: (message) => console.warn(`[Pixel Agents] ${message}`),
-    }),
+    // The company host's own OMP resolver, given the same bundled paths as the company below.
+    resolveCommand: () =>
+      resolveNativeLaunch({
+        extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
+        helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
+      }).command,
+    cwd: args.workspace,
+    publish: (message) => store.broadcast(message as unknown as Record<string, unknown>),
+    log: (message) => console.log(`[Pixel Agents] ${message}`),
+    warn: (message) => console.warn(`[Pixel Agents] ${message}`),
   });
 
   // Usage page reads run the company's bundled OMP on demand only: no timers, no polling.
