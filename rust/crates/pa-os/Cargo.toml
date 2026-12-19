@@ -13,19 +13,27 @@ pa-protocol = { path = "../pa-protocol" }
 # Read-only reads of other programs' databases (src/sqlite.rs).
 rusqlite.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+# Digest of a chunked prompt body (src/omp_bridge/prompt.rs).
+sha2.workspace = true
 # Client end of herdr's named pipe / unix socket (src/pipe.rs).
-tokio = { workspace = true, features = ["net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 # Windows uses its own ConPTY (src/conpty.rs): portable-pty hardcodes pseudo console flags node-pty does not use.
 portable-pty.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The owner-only pipe DACL of the ompBridge endpoint, shared with pa-rpc's own pipe (one copy).
+pa-rpc = { path = "../pa-rpc" }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Reads a pipe's DACL back in the ompBridge tests.
+windows-sys = { workspace = true, features = ["Win32_Security_Authorization"] }
 
 [lints]
 workspace = true

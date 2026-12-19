@@ -48,7 +48,7 @@ contract/                    TS vitest suite against the running board + golden 
 server/src/rust/             TS side: rpcClient.ts + one stub per ported service (removed with server/ at the end)
 ```
 
-Layering is enforced by Cargo dependencies: `pa-protocol` and `pa-rpc` depend on serde/tokio only; `pa-domain` on `pa-protocol`; `pa-os` on `pa-protocol`; `pa-services` on domain + os + rpc; `pa-server` on all; only `pa-cli` and the Tauri app depend on `pa-server`. Domain code reaches the OS only through traits (`ProcessRunner`, `GitRunner`, `Clock`, `FileStore`) implemented in `pa-os`, mirroring the seams the TS code already injects.
+Layering is enforced by Cargo dependencies: `pa-protocol` and `pa-rpc` depend on serde/tokio only; `pa-domain` on `pa-protocol`; `pa-os` on `pa-protocol` (and, on Windows only, `pa-rpc` for its owner-only pipe DACL, so the ompBridge endpoint shares that one unsafe helper); `pa-services` on domain + os + rpc; `pa-server` on all; only `pa-cli` and the Tauri app depend on `pa-server`. Domain code reaches the OS only through traits (`ProcessRunner`, `GitRunner`, `Clock`, `FileStore`) implemented in `pa-os`, mirroring the seams the TS code already injects.
 
 Core crates: tokio, axum (ws), tower-http (ServeDir + SPA fallback, CORS), serde/serde_json, tracing, thiserror (anyhow only in binaries), rusqlite (bundled, read-only), portable-pty, the VT emulator chosen in §7, reqwest (rustls), windows-sys (job objects, named pipes), uuid, time. Every dependency is checked with botkeep `package_intel`/`dependency_audit` before it is added.
 

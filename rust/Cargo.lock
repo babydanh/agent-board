@@ -2496,10 +2496,12 @@ dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
  "pa-protocol",
+ "pa-rpc",
  "portable-pty",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "windows-sys 0.61.2",
 ]

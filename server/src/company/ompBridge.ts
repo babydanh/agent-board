@@ -470,6 +470,12 @@ export interface OmpBridgeHandle {
   readonly childEnv: Readonly<Record<string, string>>;
   /** Resolves only after the authenticated handshake; rejects on disposal. */
   readonly ready: Promise<void>;
+  /**
+   * Resolves once the endpoint accepts connections; `OmpRunner.start` awaits it before it spawns
+   * omp, whose extension retries its first connect only briefly. Optional for bridges that are
+   * bound when they are returned.
+   */
+  readonly bound?: Promise<void>;
   /** Correlated calls accepted and not yet answered. */
   readonly pendingRpcs: number;
   /**
@@ -1141,11 +1147,13 @@ class OmpBridge implements OmpBridgeHandle {
   readonly role: string;
   readonly childEnv: Readonly<Record<string, string>>;
   readonly ready: Promise<void>;
+  readonly bound: Promise<void>;
 
   private readonly server: net.Server;
   private readonly rpcHandler: OmpBridgeRpcHandler;
   private readonly rpcTimeoutMs: number;
   private readonly readyGate = deferred<void>();
+  private readonly boundGate = deferred<void>();
   private readonly handlers = new Set<OmpBridgeEventHandler>();
   private readonly pending = new Map<string, PendingCall>();
   private abortPending: PendingAbort | undefined;
@@ -1167,7 +1175,7 @@ class OmpBridge implements OmpBridgeHandle {
     this.rpcHandler = options.rpcHandler;
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? OMP_BRIDGE_DEFAULT_RPC_TIMEOUT_MS;
     this.nonce = options.nonce ?? randomBytes(32).toString('hex');
-    this.endpoint = resolveEndpoint(options, this.nonce);
+    this.endpoint = resolveOmpBridgeEndpoint(options, this.nonce);
     this.childEnv = Object.freeze({
       [OMP_BRIDGE_ENV.socket]: this.endpoint,
       [OMP_BRIDGE_ENV.token]: this.nonce,
@@ -1180,6 +1188,8 @@ class OmpBridge implements OmpBridgeHandle {
     // A bridge disposed before anyone awaits must not surface as an unhandled
     // rejection; callers awaiting `ready` still see the rejection.
     void this.ready.catch(() => undefined);
+    this.bound = this.boundGate.promise;
+    void this.bound.catch(() => undefined);
 
     this.handshakeTimer = setTimeout(() => {
       this.reportError('omp_bridge_handshake_timeout', ERROR_TEXT.handshake_timeout);
@@ -1189,9 +1199,11 @@ class OmpBridge implements OmpBridgeHandle {
     this.server = net.createServer((socket) => this.accept(socket));
     this.server.on('error', () => {
       this.reportError('omp_bridge_disconnected', ERROR_TEXT.disconnected);
+      this.boundGate.reject(new CompanyError('omp_bridge_disconnected', ERROR_TEXT.disconnected));
     });
     this.server.listen(this.endpoint, () => {
       if (process.platform !== 'win32') restrictToOwner(this.endpoint);
+      this.boundGate.resolve();
     });
   }
 
@@ -2027,8 +2039,11 @@ class OmpBridge implements OmpBridgeHandle {
   }
 }
 
-/** Named pipe on Windows, owner-only socket file inside the namespace on POSIX. */
-function resolveEndpoint(options: OmpBridgeOptions, nonce: string): string {
+/**
+ * Named pipe on Windows, owner-only socket file inside the namespace on POSIX. Exported for the
+ * Rust stub, which mints the endpoint in Node exactly as this bridge does.
+ */
+export function resolveOmpBridgeEndpoint(options: OmpBridgeOptions, nonce: string): string {
   if (options.endpoint) return options.endpoint;
   if (process.platform === 'win32') {
     return `\\\\.\\pipe\\pixel-agents-company-${nonce.slice(0, 32)}`;

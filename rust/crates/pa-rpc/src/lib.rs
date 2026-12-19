@@ -28,6 +28,8 @@ pub use error::{RpcError, UNAUTHORIZED};
 pub use handshake::{HELLO, PROTOCOL_VERSION, Secret};
 pub use peer::RESYNC;
 pub use replica::{REPLICA_METHOD, Replica};
+#[cfg(windows)]
+pub use transport::security;
 pub use transport::{AsyncStream, Endpoint, RpcStream};
 
 /// Keys a request of a service registered with [`Registry::with_ordered`]:
