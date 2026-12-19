@@ -55,6 +55,8 @@ impl Endpoint {
 }
 
 pub(crate) use platform::Listener;
+#[cfg(windows)]
+pub use platform::security;
 
 /// Unix socket placement, kept platform-free so its bounds are tested everywhere.
 #[cfg(any(unix, test))]
@@ -141,7 +143,9 @@ mod platform {
         }
     }
 
-    mod security {
+    /// Owner-only pipe instances, shared with the board's other pipe servers (the ompBridge
+    /// endpoint in `pa-os`) so this unsafe code exists once.
+    pub mod security {
         use std::io;
         use std::ptr::null_mut;
 
@@ -158,11 +162,14 @@ mod platform {
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
         /// Creates one pipe instance whose DACL grants access to the current user only.
+        ///
+        /// # Errors
+        /// When the descriptor cannot be built or the pipe cannot be created.
         #[expect(
             unsafe_code,
             reason = "named pipe creation with a raw security descriptor"
         )]
-        pub(super) fn create_instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+        pub fn create_instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
             let descriptor = OwnerOnly::new()?;
             let mut attributes = SECURITY_ATTRIBUTES {
                 nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>())
@@ -232,8 +239,11 @@ mod platform {
         }
 
         /// The current user's SID as a string, e.g. `S-1-5-21-...`.
+        ///
+        /// # Errors
+        /// When the process token cannot be read.
         #[expect(unsafe_code, reason = "reads the process token through Win32")]
-        fn current_user_sid() -> io::Result<String> {
+        pub fn current_user_sid() -> io::Result<String> {
             let mut handle: HANDLE = null_mut();
             // SAFETY: GetCurrentProcess returns a pseudo handle; `handle` receives a real one.
             if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut handle) } == 0 {

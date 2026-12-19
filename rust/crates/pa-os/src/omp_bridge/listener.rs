@@ -1,5 +1,6 @@
-//! The bridge endpoint: a named pipe on Windows (remote clients rejected, as Node's net server
-//! is bound to the local machine), an owner-only unix socket inside the namespace elsewhere.
+//! The bridge endpoint: a named pipe on Windows (every instance with an owner-only DACL, remote
+//! clients rejected, as Node's net server is bound to the local machine), an owner-only unix
+//! socket inside the namespace elsewhere.
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -16,7 +17,8 @@ pub(crate) use platform::Listener;
 mod platform {
     use std::io;
 
-    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+    use pa_rpc::security::create_instance;
+    use tokio::net::windows::named_pipe::NamedPipeServer;
 
     use super::BoxStream;
 
@@ -26,17 +28,10 @@ mod platform {
         next: Option<NamedPipeServer>,
     }
 
-    fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        ServerOptions::new()
-            .first_pipe_instance(first)
-            .reject_remote_clients(true)
-            .create(name)
-    }
-
     impl Listener {
         /// Binds the pipe name; fails when another process holds it.
         pub(crate) fn bind(endpoint: &str) -> io::Result<Self> {
-            let next = Some(instance(endpoint, true)?);
+            let next = Some(create_instance(endpoint, true)?);
             Ok(Self {
                 name: endpoint.to_owned(),
                 next,
@@ -48,13 +43,13 @@ mod platform {
         pub(crate) async fn accept(&mut self) -> io::Result<BoxStream> {
             let pipe = match self.next.take() {
                 Some(pipe) => pipe,
-                None => instance(&self.name, false)?,
+                None => create_instance(&self.name, false)?,
             };
             if let Err(error) = pipe.connect().await {
-                self.next = Some(instance(&self.name, false).unwrap_or(pipe));
+                self.next = Some(create_instance(&self.name, false).unwrap_or(pipe));
                 return Err(error);
             }
-            self.next = instance(&self.name, false).ok();
+            self.next = create_instance(&self.name, false).ok();
             Ok(Box::new(pipe))
         }
     }

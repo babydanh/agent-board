@@ -24,10 +24,16 @@ tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] 
 portable-pty.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The owner-only pipe DACL of the ompBridge endpoint, shared with pa-rpc's own pipe (one copy).
+pa-rpc = { path = "../pa-rpc" }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Reads a pipe's DACL back in the ompBridge tests.
+windows-sys = { workspace = true, features = ["Win32_Security_Authorization"] }
 
 [lints]
 workspace = true

@@ -215,3 +215,90 @@ async fn dispose_answers_calls_in_flight_and_closes_the_owner_channel() {
     );
     assert_eq!(next_delivery(&mut rx).await, None);
 }
+
+/// The DACL of the pipe instance a client handle is connected to, as SDDL.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "reads a pipe's security descriptor through Win32"
+)]
+fn dacl(pipe: &tokio::net::windows::named_pipe::NamedPipeClient) -> String {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+
+    let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: the handle stays open for the call; the descriptor it allocates is freed below.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    assert_eq!(status, 0, "GetSecurityInfo failed");
+    let mut text: *mut u16 = null_mut();
+    let mut len = 0_u32;
+    // SAFETY: `descriptor` is valid; `text` receives a LocalAlloc'd string of `len` units.
+    let converted = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &raw mut text,
+            &raw mut len,
+        )
+    };
+    assert_ne!(converted, 0, "the descriptor converts to SDDL");
+    // SAFETY: `len` units were written at `text`; both allocations are freed exactly once.
+    let sddl = String::from_utf16_lossy(unsafe {
+        std::slice::from_raw_parts(text, usize::try_from(len).unwrap_or_default())
+    });
+    unsafe {
+        LocalFree(text.cast());
+        LocalFree(descriptor);
+    }
+    sddl.trim_end_matches('\0').to_owned()
+}
+
+/// Whether the DACL is protected, and the SID of each of its entries.
+#[cfg(windows)]
+fn trustees(sddl: &str) -> (bool, Vec<String>) {
+    let sids = sddl
+        .split('(')
+        .skip(1)
+        .filter_map(|ace| ace.trim_end_matches(')').rsplit(';').next())
+        .map(str::to_owned)
+        .collect();
+    (sddl.starts_with("D:P"), sids)
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn every_pipe_instance_grants_the_current_user_only() {
+    use tokio::net::windows::named_pipe::ClientOptions;
+
+    let endpoint = endpoint();
+    let mut listener = super::listener::Listener::bind(&endpoint).expect("binds");
+    let first = ClientOptions::new().open(&endpoint).expect("first client");
+    let _accepted = listener.accept().await.expect("accepts");
+    // The instance created after the first was handed over.
+    let second = ClientOptions::new().open(&endpoint).expect("second client");
+    let sid = pa_rpc::security::current_user_sid().expect("the user's sid");
+    let expected = (true, vec![sid]);
+    assert_eq!(
+        [trustees(&dacl(&first)), trustees(&dacl(&second))],
+        [expected.clone(), expected]
+    );
+}
