@@ -14,6 +14,7 @@ const TIMEOUT: i64 = -32001;
 pub const UNAUTHORIZED: i64 = -32002;
 const BUSY: i64 = -32003;
 const CLOSED: i64 = -32004;
+const OVERFLOW: i64 = -32005;
 /// Class that tells "no peer at all" apart from "the peer went away" under `CLOSED`.
 const NOT_CONNECTED_CLASS: &str = "RpcNotConnected";
 
@@ -39,9 +40,15 @@ pub enum RpcError {
     /// The params did not fit the method.
     #[error("invalid rpc params: {0}")]
     InvalidParams(String),
-    /// Too many calls in flight on this connection.
+    /// The server already serves another peer (second hello).
     #[error("too many rpc calls in flight")]
     Busy,
+    /// A keyed request did not fit its ordered queue; the queue was failed.
+    #[error("rpc ordered queue overflowed for {key}")]
+    Overflow {
+        /// The ordered key (e.g. a terminal id).
+        key: String,
+    },
     /// A frame that is not JSON-RPC 2.0.
     #[error("rpc protocol error: {0}")]
     Protocol(String),
@@ -85,6 +92,9 @@ impl RpcError {
             Self::MethodNotFound(method) => (METHOD_NOT_FOUND, "MethodNotFound", method.clone()),
             Self::InvalidParams(detail) => (INVALID_PARAMS, "InvalidParams", detail.clone()),
             Self::Busy => (BUSY, "RpcBusy", self.to_string()),
+            Self::Overflow { key } => {
+                return json!({ "code": OVERFLOW, "message": self.to_string(), "data": { "class": "RpcOverflow", "code": null, "key": key } });
+            }
             Self::Protocol(detail) => (INVALID_REQUEST, "RpcProtocol", detail.clone()),
             Self::Service {
                 class,
@@ -110,6 +120,9 @@ impl RpcError {
             Some(INVALID_PARAMS) => Self::InvalidParams(message),
             Some(UNAUTHORIZED) => Self::Unauthorized,
             Some(BUSY) => Self::Busy,
+            Some(OVERFLOW) => Self::Overflow {
+                key: error["data"]["key"].as_str().unwrap_or_default().to_owned(),
+            },
             Some(PARSE_ERROR | INVALID_REQUEST) => Self::Protocol(message),
             _ => Self::Service {
                 class: error["data"]["class"]
@@ -141,6 +154,14 @@ mod tests {
             RpcError::from_wire(&RpcError::Disconnected.to_wire()),
             RpcError::Disconnected
         );
+    }
+
+    #[test]
+    fn overflow_survives_the_wire() {
+        let error = RpcError::Overflow {
+            key: "t1".to_owned(),
+        };
+        assert_eq!(RpcError::from_wire(&error.to_wire()), error);
     }
 
     #[test]

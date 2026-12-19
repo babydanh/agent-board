@@ -30,6 +30,14 @@ pub use peer::RESYNC;
 pub use replica::{REPLICA_METHOD, Replica};
 pub use transport::{AsyncStream, Endpoint, RpcStream};
 
+/// Keys a request of a service registered with [`Registry::with_ordered`]:
+/// called with the method (the part after `<name>.`) and its params;
+/// `None` means not ordered (admission order only).
+pub type OrderKey = fn(&str, &Value) -> Option<String>;
+
+/// Called with the key whose ordered queue overflowed (it closes that handle).
+pub type OverflowHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 use handshake::Hello;
 use peer::{Inbound, Limits, Peer, lock};
 use transport::Listener;
@@ -52,10 +60,24 @@ pub struct Notification {
     pub params: Value,
 }
 
+/// How one service orders its keyed requests.
+struct Ordered {
+    key: OrderKey,
+    on_overflow: OverflowHook,
+}
+
+/// Where an ordered request queues.
+pub(crate) struct OrderedRoute {
+    pub(crate) service: String,
+    pub(crate) key: String,
+    pub(crate) on_overflow: OverflowHook,
+}
+
 /// Services by name, plus the [`Hub`] they use to reach connected peers.
 #[derive(Clone, Default)]
 pub struct Registry {
     services: HashMap<String, Arc<dyn Service>>,
+    ordered: HashMap<String, Arc<Ordered>>,
     hub: Hub,
 }
 
@@ -73,13 +95,43 @@ impl Registry {
         self
     }
 
+    /// Adds `service` under `name` with FIFO-to-completion per key: requests
+    /// for which `key` returns a key wait in that key's queue and run one at a
+    /// time in arrival order (their synchronous part included); only the head
+    /// holds an in-flight permit, so a stuck key blocks only itself. A request
+    /// that would overflow its key's byte cap runs `on_overflow` and fails,
+    /// with the queued ones, as [`RpcError::Overflow`].
+    #[must_use]
+    pub fn with_ordered(
+        mut self,
+        name: &str,
+        service: Arc<dyn Service>,
+        key: OrderKey,
+        on_overflow: OverflowHook,
+    ) -> Self {
+        self.ordered
+            .insert(name.to_owned(), Arc::new(Ordered { key, on_overflow }));
+        self.with(name, service)
+    }
+
     /// The hub that notifies and calls the peers of the server serving this registry.
     #[must_use]
     pub fn hub(&self) -> Hub {
         self.hub.clone()
     }
 
-    fn route(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+    pub(crate) fn order_key(&self, method: &str, params: &Value) -> Option<OrderedRoute> {
+        let (name, rest) = method.split_once('.')?;
+        let ordered = self.ordered.get(name)?;
+        let key = (ordered.key)(rest, params)?;
+        Some(OrderedRoute {
+            service: name.to_owned(),
+            key,
+            on_overflow: Arc::clone(&ordered.on_overflow),
+        })
+    }
+
+    pub(crate) fn route(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
         let service = method
             .split_once('.')
             .and_then(|(name, rest)| Some((self.services.get(name)?, rest)));
@@ -107,7 +159,49 @@ impl Hub {
         }
     }
 
-    /// Reverse call into the connected peer.
+    /// Queues a lossless notification: it is never dropped, and the returned
+    /// future waits until the connection's lossless byte budget has room
+    /// (backpressure). Run it outside RPC handlers.
+    ///
+    /// # Errors
+    /// `NotConnected` without a peer, `Disconnected` when the connection
+    /// closes while waiting, `Timeout(deadline)` past `deadline` (`None`: no deadline).
+    pub fn notify_lossless(
+        &self,
+        method: &str,
+        params: &Value,
+        deadline: Option<Duration>,
+    ) -> BoxFuture<Result<(), RpcError>> {
+        let frame = codec::notification(method, params);
+        let peer = self.live();
+        Box::pin(async move {
+            let peer = peer.ok_or(RpcError::NotConnected)?;
+            let push = peer.push_lossless(frame);
+            match deadline {
+                None => push.await,
+                Some(after) => tokio::time::timeout(after, push)
+                    .await
+                    .map_err(|_| RpcError::Timeout(after))?,
+            }
+        })
+    }
+
+    /// The generation the connected peer announced in its hello.
+    #[must_use]
+    pub fn generation(&self) -> Option<u64> {
+        self.live().and_then(|peer| peer.generation())
+    }
+
+    /// Answers `null` to the requests queued behind `key` of the ordered
+    /// service `name` without running them; other keys keep running.
+    pub fn drop_ordered(&self, name: &str, key: &str) {
+        if let Some(peer) = self.live() {
+            peer.drop_ordered(name, key);
+        }
+    }
+
+    /// Reverse call into the connected peer. A call made from a request's
+    /// future gives its in-flight permit back while it waits.
     ///
     /// # Errors
     /// `NotConnected` without a peer, `Timeout` past `timeout`, `Disconnected`
@@ -119,7 +213,7 @@ impl Hub {
         timeout: Duration,
     ) -> Result<Value, RpcError> {
         let peer = self.live().ok_or(RpcError::NotConnected)?;
-        peer.call(method, &params, timeout).await
+        peer::parked(peer.call(method, &params, timeout)).await
     }
 
     fn live(&self) -> Option<Arc<Peer>> {
@@ -138,6 +232,7 @@ impl Hub {
         inbound: Inbound,
         limits: &Limits,
         hello_reply: String,
+        generation: Option<u64>,
     ) -> Option<WriteHalf<RpcStream>> {
         let mut slot = lock(&self.peer);
         if slot.as_ref().is_some_and(|peer| !peer.is_closed()) {
@@ -149,6 +244,7 @@ impl Hub {
             inbound,
             limits,
             Some(hello_reply),
+            generation,
         ));
         None
     }
@@ -165,12 +261,22 @@ impl Hub {
 pub struct ServeOptions {
     /// Notifications queued per connection before the overflow/resync path.
     pub queue_capacity: usize,
-    /// Calls running at once per connection; more are answered `Busy`.
+    /// Calls running at once per connection. Every request is admitted (its
+    /// synchronous part runs in read order); later futures wait for a permit.
     pub max_in_flight: usize,
     /// Longest accepted frame in bytes.
     pub max_frame_bytes: usize,
     /// Time a new connection has to complete the handshake.
     pub handshake_timeout: Duration,
+    /// Bytes of lossless notifications queued before their producers wait.
+    pub lossless_budget_bytes: usize,
+    /// Bytes queued behind the running request of one ordered key.
+    pub ordered_key_cap_bytes: usize,
+    /// Bytes of admitted requests waiting for a permit before the connection
+    /// is closed as a protocol fault (ordered queues do not count).
+    pub pending_bytes_cap: usize,
+    /// Sent as `closeWaitMs` in the hello reply when set.
+    pub close_wait: Option<Duration>,
 }
 
 impl Default for ServeOptions {
@@ -181,6 +287,10 @@ impl Default for ServeOptions {
             // Attachments reach 8 MiB of base64 on the browser side; leave headroom.
             max_frame_bytes: 16 * 1024 * 1024,
             handshake_timeout: Duration::from_secs(5),
+            lossless_budget_bytes: 32 * 1024 * 1024,
+            ordered_key_cap_bytes: 16 * 1024 * 1024,
+            pending_bytes_cap: 256 * 1024 * 1024,
+            close_wait: None,
         }
     }
 }
@@ -191,6 +301,9 @@ impl ServeOptions {
             queue_capacity: self.queue_capacity,
             max_in_flight: self.max_in_flight,
             max_frame_bytes: self.max_frame_bytes,
+            lossless_budget_bytes: self.lossless_budget_bytes,
+            ordered_key_cap_bytes: self.ordered_key_cap_bytes,
+            pending_bytes_cap: self.pending_bytes_cap,
         }
     }
 }
@@ -281,11 +394,15 @@ async fn admit(stream: RpcStream, secret: Secret, registry: Registry, options: S
     let mut reader = BufReader::new(read);
     let hello = tokio::time::timeout(
         options.handshake_timeout,
-        handshake::read_hello(&mut reader, &secret),
+        handshake::read_hello(&mut reader, &secret, options.close_wait),
     )
     .await;
-    let (id, reply) = match hello {
-        Ok(Some(Hello::Accepted { id, reply })) => (id, reply),
+    let (id, reply, generation) = match hello {
+        Ok(Some(Hello::Accepted {
+            id,
+            reply,
+            generation,
+        })) => (id, reply, generation),
         Ok(Some(Hello::Refused { id })) => {
             return handshake::refuse(&mut writer, &id, RpcError::Unauthorized).await;
         }
@@ -297,7 +414,15 @@ async fn admit(stream: RpcStream, secret: Secret, registry: Registry, options: S
         notifications: None,
     };
     let hello_reply = codec::response(&id, &Ok(reply));
-    if let Some(mut writer) = hub.attach(reader, writer, inbound, &options.limits(), hello_reply) {
+    let attached = hub.attach(
+        reader,
+        writer,
+        inbound,
+        &options.limits(),
+        hello_reply,
+        generation,
+    );
+    if let Some(mut writer) = attached {
         handshake::refuse(&mut writer, &id, RpcError::Busy).await;
     }
 }
@@ -323,13 +448,35 @@ impl RpcClient {
         secret: Secret,
         handlers: Registry,
     ) -> Result<Self, RpcError> {
+        Self::open(endpoint, secret, handlers, None).await
+    }
+
+    /// [`RpcClient::connect`], announcing `generation` in the hello.
+    ///
+    /// # Errors
+    /// As [`RpcClient::connect`].
+    pub async fn connect_as(
+        endpoint: &Endpoint,
+        secret: Secret,
+        handlers: Registry,
+        generation: u64,
+    ) -> Result<Self, RpcError> {
+        Self::open(endpoint, secret, handlers, Some(generation)).await
+    }
+
+    async fn open(
+        endpoint: &Endpoint,
+        secret: Secret,
+        handlers: Registry,
+        generation: Option<u64>,
+    ) -> Result<Self, RpcError> {
         let stream = endpoint
             .connect()
             .await
             .map_err(|_| RpcError::NotConnected)?;
         let (read, mut writer) = tokio::io::split(stream);
         let mut reader = BufReader::new(read);
-        handshake::offer(&mut reader, &mut writer, &secret, HELLO_TIMEOUT).await?;
+        handshake::offer(&mut reader, &mut writer, &secret, generation, HELLO_TIMEOUT).await?;
         let (sink, notifications) = mpsc::unbounded_channel();
         let inbound = Inbound {
             registry: handlers,
@@ -340,6 +487,7 @@ impl RpcClient {
             writer,
             inbound,
             &ServeOptions::default().limits(),
+            None,
             None,
         );
         Ok(Self {

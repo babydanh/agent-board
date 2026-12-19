@@ -97,15 +97,24 @@ pub(crate) fn random_hex(bytes: usize) -> io::Result<String> {
 
 /// The server's verdict on the first frame of a connection.
 pub(crate) enum Hello {
-    /// Right secret: answer `id` with `reply` (protocol and proof).
-    Accepted { id: Value, reply: Value },
+    /// Right secret: answer `id` with `reply` (protocol and proof); the
+    /// client's generation, when it announced one.
+    Accepted {
+        id: Value,
+        reply: Value,
+        generation: Option<u64>,
+    },
     /// Wrong or missing secret or nonce, or not a hello at all.
     Refused { id: Value },
 }
 
 /// Server side: reads and checks the first frame. `None` when the stream
 /// closed or sent an unreadable (e.g. oversized) line; nothing is answered then.
-pub(crate) async fn read_hello<R>(reader: &mut R, secret: &Secret) -> Option<Hello>
+pub(crate) async fn read_hello<R>(
+    reader: &mut R,
+    secret: &Secret,
+    close_wait: Option<Duration>,
+) -> Option<Hello>
 where
     R: AsyncBufRead + Unpin,
 {
@@ -119,11 +128,19 @@ where
         .filter(|nonce| !nonce.is_empty() && nonce.len() <= MAX_NONCE_CHARS)
         .filter(|_| method == HELLO && secret.matches(offered))
         .and_then(|nonce| secret.proof(nonce));
+    let generation = params["generation"].as_u64();
     Some(match proof {
-        Some(proof) => Hello::Accepted {
-            id,
-            reply: json!({ "protocol": PROTOCOL_VERSION, "proof": proof }),
-        },
+        Some(proof) => {
+            let mut reply = json!({ "protocol": PROTOCOL_VERSION, "proof": proof });
+            if let Some(wait) = close_wait {
+                reply["closeWaitMs"] = json!(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
+            }
+            Hello::Accepted {
+                id,
+                reply,
+                generation,
+            }
+        }
         None => Hello::Refused { id },
     })
 }
@@ -136,11 +153,13 @@ pub(crate) async fn refuse<W: AsyncWrite + Unpin>(writer: &mut W, id: &Value, er
         .await;
 }
 
-/// Client side: sends `rpc.hello` with a fresh nonce and checks the server's proof.
+/// Client side: sends `rpc.hello` with a fresh nonce (and `generation`)
+/// and checks the server's proof.
 pub(crate) async fn offer<R, W>(
     reader: &mut R,
     writer: &mut W,
     secret: &Secret,
+    generation: Option<u64>,
     timeout: Duration,
 ) -> Result<(), RpcError>
 where
@@ -148,11 +167,12 @@ where
     W: AsyncWrite + Unpin,
 {
     let nonce = random_hex(NONCE_BYTES).map_err(|error| RpcError::Protocol(error.to_string()))?;
-    let hello = codec::request(
-        0,
-        HELLO,
-        &json!({ "secret": secret.expose(), "protocol": PROTOCOL_VERSION, "nonce": nonce }),
-    );
+    let mut params =
+        json!({ "secret": secret.expose(), "protocol": PROTOCOL_VERSION, "nonce": nonce });
+    if let Some(generation) = generation {
+        params["generation"] = json!(generation);
+    }
+    let hello = codec::request(0, HELLO, &params);
     writer
         .write_all(hello.as_bytes())
         .await
@@ -213,6 +233,7 @@ mod tests {
             &mut BufReader::new(read),
             &mut write,
             &secret,
+            None,
             Duration::from_secs(5),
         )
         .await;
