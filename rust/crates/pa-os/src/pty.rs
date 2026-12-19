@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{ErrorKind, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -35,6 +36,9 @@ pub const PTY_CEILING: usize = 28;
 const EXIT_QUIET: Duration = Duration::from_millis(150);
 /// Upper bound on that drain, and on waiting for the reader once the PTY closed.
 const EXIT_DRAIN_CAP: Duration = Duration::from_secs(2);
+/// Input bytes one PTY keeps queued while its child does not read them; a `write` past it is
+/// refused with `pty_input_overflow` (node-pty queues without bound).
+pub const INPUT_QUEUE_CAP: usize = 1024 * 1024;
 
 /// Where frames go: the helper's stdout, one JSON object per line.
 pub type FrameSink = Box<dyn Write + Send>;
@@ -63,6 +67,17 @@ pub(crate) struct SpawnSpec {
         expect(dead_code, reason = "ConPTY has no TERM; node-pty ignores it too")
     )]
     pub term: String,
+    /// Start the child inside its own kill-on-close job (Windows), assigned before it runs;
+    /// killing the PTY then kills everything it started. Off for the Node helper's clients.
+    #[serde(default)]
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "on Unix the PTY's session leader takes its process group down"
+        )
+    )]
+    pub contain: bool,
 }
 
 /// A failed request: `errorCode` and the message `String(err)` gives in Node.
@@ -200,10 +215,75 @@ struct Session {
     /// what lets the reader see EOF after the child exited.
     pty: Mutex<Option<sys::Pty>>,
     /// Writes go through a queue so a child that stops reading its input
-    /// cannot stall the request loop.
-    input: Sender<Vec<u8>>,
+    /// cannot stall the request loop; the queue is bounded by [`INPUT_QUEUE_CAP`].
+    input: InputQueue,
     killer: sys::Killer,
     last_output: Mutex<Instant>,
+    /// The job the child started in; killing the PTY kills the job's processes too.
+    #[cfg(windows)]
+    job: Option<crate::job::KillOnCloseJob>,
+}
+
+impl Session {
+    /// Kills the child and, when it runs in a job, everything it started.
+    fn kill(&self) {
+        self.killer.kill();
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+    }
+}
+
+/// The request loop's side of a PTY's input.
+struct InputQueue {
+    tx: Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+    cap: usize,
+}
+
+/// The input thread's side: what it takes no longer counts against the cap.
+struct InputFeed {
+    rx: Receiver<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+fn input_queue(cap: usize) -> (InputQueue, InputFeed) {
+    let (tx, rx) = mpsc::channel();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let feed = InputFeed {
+        rx,
+        queued: Arc::clone(&queued),
+    };
+    (InputQueue { tx, queued, cap }, feed)
+}
+
+impl InputQueue {
+    /// Queues `bytes`, or refuses them when the queue would pass its cap.
+    fn push(&self, bytes: Vec<u8>) -> Result<(), HostError> {
+        let len = bytes.len();
+        let before = self.queued.fetch_add(len, Ordering::SeqCst);
+        if before.saturating_add(len) > self.cap {
+            self.queued.fetch_sub(len, Ordering::SeqCst);
+            return Err(HostError::host(
+                "pty_input_overflow",
+                &format!("PTY input queue is full ({} bytes).", self.cap),
+            ));
+        }
+        // A closed queue means the PTY is going away; its exit event follows.
+        if self.tx.send(bytes).is_err() {
+            self.queued.fetch_sub(len, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
+impl InputFeed {
+    fn recv(&self) -> Option<Vec<u8>> {
+        let bytes = self.rx.recv().ok()?;
+        self.queued.fetch_sub(bytes.len(), Ordering::SeqCst);
+        Some(bytes)
+    }
 }
 
 struct Mirror {
@@ -267,7 +347,7 @@ impl PtyHost {
     pub fn dispose(&self) {
         let sessions: Vec<_> = lock(&self.shared.sessions).drain().collect();
         for (_, session) in sessions {
-            session.killer.kill();
+            session.kill();
         }
     }
 
@@ -294,8 +374,7 @@ impl PtyHost {
                     .shared
                     .session(&field::<String>(request, "sessionId")?)?;
                 let data = field::<String>(request, "data")?;
-                // A closed queue means the PTY is going away; its exit event follows.
-                let _ = session.input.send(data.into_bytes());
+                session.input.push(data.into_bytes())?;
                 Ok(Some(OkFrame::plain(id)))
             }
             "resize" => {
@@ -341,7 +420,7 @@ impl PtyHost {
         let Some(session) = lock(&self.shared.sessions).remove(session_id) else {
             return;
         };
-        session.killer.kill();
+        session.kill();
     }
 
     fn spawn(&self, session_id: &str, spec: &SpawnSpec) -> Result<u32, HostError> {
@@ -374,7 +453,7 @@ fn start_session(
     shared: &Arc<Shared>,
     session_id: &str,
 ) -> Arc<Session> {
-    let (input, queue) = mpsc::channel();
+    let (input, queue) = input_queue(INPUT_QUEUE_CAP);
     let session = Arc::new(Session {
         mirror: Mutex::new(Mirror {
             term: TermMirror::new(spec.cols, spec.rows),
@@ -385,6 +464,8 @@ fn start_session(
         input,
         killer: spawned.child.killer(),
         last_output: Mutex::new(Instant::now()),
+        #[cfg(windows)]
+        job: spawned.job,
     });
     // The output thread holds `output_alive`; its drop tells the exit waiter it ended.
     let (output_alive, output_ended) = mpsc::channel::<()>();
@@ -487,8 +568,8 @@ fn publish(shared: &Shared, mirror: &mut Mirror, session_id: &str, text: &str) {
     });
 }
 
-fn pump_input(queue: &Receiver<Vec<u8>>, mut writer: Box<dyn Write + Send>) {
-    for bytes in queue {
+fn pump_input(queue: &InputFeed, mut writer: Box<dyn Write + Send>) {
+    while let Some(bytes) = queue.recv() {
         if writer
             .write_all(&bytes)
             .and_then(|()| writer.flush())
@@ -710,7 +791,7 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use serde_json::{Value, json};
 
-    use super::{Control, PtyHost, Utf8Stream};
+    use super::{Control, PtyHost, Utf8Stream, input_queue};
 
     /// Every wait below ends on a real frame; this only turns a hang into a failure.
     const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
@@ -1105,5 +1186,38 @@ mod tests {
         let _ = stream.decode(&"ệ".as_bytes()[..2]);
 
         assert_eq!(stream.finish(), "\u{fffd}");
+    }
+
+    #[test]
+    fn input_queue_should_refuse_bytes_past_its_cap_until_some_are_taken() {
+        let (queue, feed) = input_queue(10);
+        assert!(queue.push(vec![b'a'; 6]).is_ok());
+        let refused = queue.push(vec![b'b'; 6]).err().map(|err| err.code);
+        assert_eq!(refused, Some("pty_input_overflow"));
+        assert_eq!(feed.recv().map(|bytes| bytes.len()), Some(6));
+        assert!(queue.push(vec![b'c'; 6]).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_contained_spawn_should_start_inside_its_own_job() {
+        let spec = super::SpawnSpec {
+            file: crate::system::system_program("cmd.exe")
+                .to_string_lossy()
+                .into_owned(),
+            args: vec!["/d".to_owned(), "/c".to_owned(), "exit 0".to_owned()],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            env: env(),
+            cols: 80,
+            rows: 24,
+            term: String::new(),
+            contain: true,
+        };
+        let spawned = super::sys::spawn(&spec).expect("spawn");
+        let inside = spawned
+            .job
+            .as_ref()
+            .map(|job| job.contains(spawned.pid).expect("IsProcessInJob"));
+        assert_eq!(inside, Some(true));
     }
 }

@@ -25,13 +25,14 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject,
+    ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
+use crate::job::KillOnCloseJob;
 use crate::pty::SpawnSpec;
 
 /// A child started on a fresh pseudo console.
@@ -42,6 +43,8 @@ pub(crate) struct Spawned {
     pub writer: Box<dyn Write + Send>,
     pub pty: Pty,
     pub child: Child,
+    /// The kill-on-close job the child started in (`SpawnSpec::contain`).
+    pub job: Option<KillOnCloseJob>,
 }
 
 /// The pseudo console; dropping it closes it, which ends the output pipe.
@@ -153,17 +156,42 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
     let (pty_input, input) = pipe()?;
     let (output, pty_output) = pipe()?;
     let pty = Pty::new(spec.cols, spec.rows, &pty_input, &pty_output)?;
-    let (pid, process) = create_process(spec, &program, &pty)?;
+    let (pid, process, thread) = create_process(spec, &program, &pty)?;
+    let job = if spec.contain {
+        Some(contain(&process, &thread)?)
+    } else {
+        None
+    };
     // The pseudo console holds its own copies; ours must go, or the reader
     // never sees EOF once the console closes.
-    drop((pty_input, pty_output));
+    drop((pty_input, pty_output, thread));
     Ok(Spawned {
         pid,
         reader: Box::new(File::from(output)),
         writer: Box::new(File::from(input)),
         pty,
         child: Child(Arc::new(process)),
+        job,
     })
+}
+
+/// Puts the child, started suspended, into a fresh kill-on-close job and only then lets it
+/// run, so nothing it starts is born outside the job. On any failure the child is killed.
+#[expect(unsafe_code, reason = "Win32 thread resume and process termination")]
+fn contain(process: &OwnedHandle, thread: &OwnedHandle) -> io::Result<KillOnCloseJob> {
+    let kill = |error: io::Error| {
+        // SAFETY: `process` is an open process handle for the call.
+        let _ = unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+        error
+    };
+    let job = KillOnCloseJob::new()
+        .and_then(|job| job.assign(process).map(|()| job))
+        .map_err(|error| kill(io::Error::other(format!("job assignment failed: {error}"))))?;
+    // SAFETY: `thread` is the child's primary thread, open for the call.
+    if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+        return Err(kill(io::Error::last_os_error()));
+    }
+    Ok(job)
 }
 
 /// The executable node-pty would start: the file as given when it exists,
@@ -199,7 +227,11 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
 }
 
 #[expect(unsafe_code, reason = "Win32 process creation on a pseudo console")]
-fn create_process(spec: &SpawnSpec, program: &Path, pty: &Pty) -> io::Result<(u32, OwnedHandle)> {
+fn create_process(
+    spec: &SpawnSpec,
+    program: &Path,
+    pty: &Pty,
+) -> io::Result<(u32, OwnedHandle, OwnedHandle)> {
     let application = wide(program.as_os_str())?;
     let mut command_line = wide(OsStr::new(&command_line(&spec.file, &spec.args)))?;
     let mut environment = environment_block(spec)?;
@@ -230,7 +262,9 @@ fn create_process(spec: &SpawnSpec, program: &Path, pty: &Pty) -> io::Result<(u3
             null(),
             null(),
             0,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT
+                | if spec.contain { CREATE_SUSPENDED } else { 0 },
             environment.as_mut_ptr().cast::<c_void>(),
             cwd.as_ptr(),
             &raw const startup.StartupInfo,
@@ -247,8 +281,7 @@ fn create_process(spec: &SpawnSpec, program: &Path, pty: &Pty) -> io::Result<(u3
             OwnedHandle::from_raw_handle(info.hThread),
         )
     };
-    drop(thread);
-    Ok((info.dwProcessId, process))
+    Ok((info.dwProcessId, process, thread))
 }
 
 /// A one-entry `PROC_THREAD_ATTRIBUTE_LIST` naming the pseudo console.

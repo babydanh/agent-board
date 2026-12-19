@@ -97,7 +97,7 @@ import {
   setRustSlices,
 } from './rust/slices.js';
 import { stubReady } from './rust/stub.js';
-import { rustTerminal } from './rust/terminal.js';
+import { type PtySessionManagerPort, rustTerminal } from './rust/terminal.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
 import { isLoopbackHost, normalizeHostname, redactTokenQuery } from './wsAuth.js';
@@ -250,7 +250,7 @@ function copyHookScriptOrReport(packageRoot: string, context = ''): boolean {
  * warning (there is no shell surface to warn about).
  */
 function reportTerminalStatus(
-  ptyManager: PtySessionManager,
+  ptyManager: PtySessionManagerPort,
   host: string,
   enabledByFlag: boolean,
 ): void {
@@ -506,11 +506,10 @@ async function main(): Promise<void> {
   // never opens a terminal never pays for it. With --no-terminal, a disabled
   // manager reports "unavailable" through the same plumbing (availability
   // broadcast, session route, launcher), so nothing downstream special-cases it.
-  const ptyManager = rustSlice('terminal', rustTerminal, () =>
-    args.terminal
-      ? new PtySessionManager()
-      : PtySessionManager.disabled(TERMINAL_DISABLED_BY_FLAG_REASON),
-  );
+  // --no-terminal wins over a listed `terminal` token: no shell surface either way.
+  const ptyManager = args.terminal
+    ? rustSlice('terminal', rustTerminal, () => new PtySessionManager())
+    : PtySessionManager.disabled(TERMINAL_DISABLED_BY_FLAG_REASON);
   let acceptingCompany = true;
   let disposal: Promise<void> | null = null;
   const dispose = (): Promise<void> => {
