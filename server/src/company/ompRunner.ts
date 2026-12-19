@@ -147,6 +147,8 @@ export class OmpRunner {
       });
       this.unsubscribeBridge = this.bridge.onEvent((event) => this.emit({ kind: 'native', event }));
       this.unsubscribePty = this.options.ptyClient.onEvent((event) => this.handlePtyEvent(event));
+      // The extension retries its first connect only briefly, so omp starts once the bridge listens.
+      await this.bridge.bound;
 
       this.processIdentity = await this.options.ptyClient.spawnPty(
         this.ptySessionId,
