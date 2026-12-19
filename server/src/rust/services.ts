@@ -231,6 +231,7 @@ export interface RustReaperOptions {
   cwd: string;
   publish: (message: BrowserReaperStatusMessage) => void;
   log: (message: string) => void;
+  warn: (message: string) => void;
 }
 
 /**
@@ -275,6 +276,14 @@ export function rustBrowserReaper(
   let listening = false;
   // Node's start takes effect at once; a check sent right after must not overtake it.
   let started: Promise<void> = Promise.resolve();
+  let warned = false;
+  // As the Node reaper, a check never rejects: callers fire it with `void` (clientMessageHandler).
+  const settle = (call: Promise<void>): Promise<void> =>
+    call.catch((error: unknown) => {
+      if (warned) return;
+      warned = true;
+      options.warn(`Browser reaper check failed: ${(error as Error).message}`);
+    });
   return {
     snapshot,
     start: () => {
@@ -288,7 +297,7 @@ export function rustBrowserReaper(
       }
     },
     stop: () => wire.stop(),
-    check: () => started.then(() => wire.check()),
-    reapNow: () => started.then(() => wire.reapNow()),
+    check: () => settle(started.then(() => wire.check())),
+    reapNow: () => settle(started.then(() => wire.reapNow())),
   };
 }

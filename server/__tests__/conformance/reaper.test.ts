@@ -372,6 +372,7 @@ function rustImplementation(): ReaperImplementation {
         ...options,
         cwd: world.workspace,
         log: () => undefined,
+        warn: () => undefined,
       });
     },
     stop: async () => {
@@ -461,6 +462,22 @@ describe.runIf(hasRust)('swap: reaper listed', () => {
     } finally {
       client.close();
     }
+  });
+
+  it('TC-CONF-REAPER-14 a check on a lost connection resolves and warns, as the Node reaper never rejects', async () => {
+    // The swap suite's own client: closed by TC-13 already, closed here when run alone.
+    const { client } = rust as RustServe;
+    client.close();
+    const warned: string[] = [];
+    const reaper = rustBrowserReaper(client, {
+      ...options(),
+      warn: (message: string) => warned.push(message),
+    });
+    reaper.start();
+    await expect(reaper.check()).resolves.toBeUndefined();
+    await expect(reaper.reapNow()).resolves.toBeUndefined();
+    expect(warned).toEqual([expect.stringContaining('Browser reaper check failed')]);
+    reaper.stop();
   });
 });
 
