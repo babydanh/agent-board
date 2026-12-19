@@ -190,6 +190,18 @@ fn write_mcp_file(path: &std::path::Path, json: &str) -> std::io::Result<()> {
     options.open(path)?.write_all(json.as_bytes())
 }
 
+/// After the config file was written: whether the run was stopped meanwhile, in which case the
+/// file is removed here by its path, since nothing else removes it now (a stop that came during
+/// the write already took the path, found no file yet and removed nothing).
+fn stopped_while_writing(cell: &RunCell, path: &std::path::Path) -> bool {
+    if cell.is_running() {
+        return false;
+    }
+    lock(&cell.mcp_file).take();
+    let _ = std::fs::remove_file(path);
+    true
+}
+
 /// Runs one run to its end: the config file, the spawn, the reads, the timer and the close.
 pub(super) async fn drive(cell: Arc<RunCell>, settings: Arc<RunnersSettings>, launch: Launch) {
     if !cell.is_running() {
@@ -204,9 +216,7 @@ pub(super) async fn drive(cell: Arc<RunCell>, settings: Arc<RunnersSettings>, la
             });
             return;
         }
-        if !cell.is_running() {
-            // Stopped while the file was being written: nothing else removes it now.
-            cell.remove_mcp_file();
+        if stopped_while_writing(&cell, path) {
             return;
         }
     }
@@ -320,4 +330,35 @@ pub(super) fn claude_machine(session_id: &str) -> Machine {
 /// The machine of a new agy run.
 pub(super) fn agy_machine(conversation_id: Option<&str>) -> Machine {
     Machine::Agy(agy::run::Run::new(conversation_id))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use pa_rpc::Registry;
+
+    use super::{
+        Kind, RunCell, claude_machine, lock, mcp_config_path, stopped_while_writing, write_mcp_file,
+    };
+
+    #[test]
+    fn a_stop_that_came_while_the_config_was_written_should_still_remove_the_file() {
+        let dir = std::env::temp_dir().join(format!("pa-runners-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = mcp_config_path(&dir, "run-1");
+        let cell = RunCell::new(
+            Registry::new().hub(),
+            Kind::Claude,
+            "run-1".to_owned(),
+            claude_machine("session-1"),
+        );
+        // What drive does before the write; the stop lands before the file exists.
+        *lock(&cell.mcp_file) = Some(path.clone());
+        cell.kill();
+        write_mcp_file(&path, "{}").unwrap();
+        let stopped = stopped_while_writing(&cell, &path);
+        let left = path.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((stopped, left), (true, false), "(stopped, file left)");
+    }
 }
