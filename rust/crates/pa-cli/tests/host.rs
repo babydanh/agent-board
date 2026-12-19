@@ -20,7 +20,8 @@ const n = fs.readdirSync(dir).filter((f) => f.startsWith('start-')).length;
 const rpcEnv = Object.keys(process.env).filter((k) => k.startsWith('PIXEL_AGENTS_RPC')).sort();
 const inheritedSecret = process.env.PIXEL_AGENTS_RPC_SECRET === 'inherited';
 const generation = process.env.PIXEL_AGENTS_RPC_GENERATION;
-fs.writeFileSync(path.join(dir, 'start-' + n + '.json'), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), rpcEnv, inheritedSecret, generation }));
+const hostPid = process.env.PIXEL_AGENTS_RPC_HOST_PID;
+fs.writeFileSync(path.join(dir, 'start-' + n + '.json'), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), rpcEnv, inheritedSecret, generation, hostPid }));
 if (process.env.FAKE_EXIT) process.exit(Number(process.env.FAKE_EXIT));
 if (process.env.FAKE_EXIT_AT === String(n)) {
   console.error('rust_service_not_ported: workItems');
@@ -234,6 +235,7 @@ fn rpc_env_reaches_node_even_without_rust_services() {
             serde_json::json!([
                 "PIXEL_AGENTS_RPC",
                 "PIXEL_AGENTS_RPC_GENERATION",
+                "PIXEL_AGENTS_RPC_HOST_PID",
                 "PIXEL_AGENTS_RPC_SECRET"
             ]),
             serde_json::json!(false)
@@ -250,8 +252,19 @@ fn rpc_env_reaches_node_when_a_service_runs_in_rust() {
         serde_json::json!([
             "PIXEL_AGENTS_RPC",
             "PIXEL_AGENTS_RPC_GENERATION",
+            "PIXEL_AGENTS_RPC_HOST_PID",
             "PIXEL_AGENTS_RPC_SECRET"
         ])
+    );
+}
+
+#[test]
+fn rpc_env_names_the_host_pid_not_an_inherited_one() {
+    let fixture = Fixture::start(&[], &[("PIXEL_AGENTS_RPC_HOST_PID", "1")]);
+    let first = fixture.start_record(0);
+    assert_eq!(
+        first["hostPid"],
+        serde_json::json!(fixture.host.id().to_string())
     );
 }
 

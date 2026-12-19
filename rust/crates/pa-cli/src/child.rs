@@ -49,9 +49,10 @@ const LOG_MODE: u32 = 0o600;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// RPC variables the host owns; inherited copies are never passed on.
-const RPC_ENV: [&str; 3] = [
+const RPC_ENV: [&str; 4] = [
     "PIXEL_AGENTS_RPC",
     "PIXEL_AGENTS_RPC_SECRET",
+    "PIXEL_AGENTS_RPC_HOST_PID",
     GENERATION_ENV,
 ];
 /// The generation of this spawn; Node sends it in its RPC hello.
@@ -84,7 +85,7 @@ pub struct Config {
     /// `dist/cli.js`.
     pub script: PathBuf,
     pub args: HostArgs,
-    /// `PIXEL_AGENTS_RPC*` for the child (endpoint and secret); `cli.ts` deletes
+    /// `PIXEL_AGENTS_RPC*` for the child (endpoint, secret, host pid); `cli.ts` deletes
     /// them from its env at startup so agent children never inherit them.
     pub rpc_env: Vec<(&'static str, String)>,
     /// `board.log`; `None` disables the copy.

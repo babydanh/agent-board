@@ -63,6 +63,9 @@ pub async fn run(config: Config) -> io::Result<i32> {
     let rpc_env = vec![
         ("PIXEL_AGENTS_RPC", endpoint.as_str().to_owned()),
         ("PIXEL_AGENTS_RPC_SECRET", secret.expose().to_owned()),
+        // Node asks this host about a rust-instance.lock naming this pid; its
+        // parent pid can be a shim (node.cmd) instead.
+        ("PIXEL_AGENTS_RPC_HOST_PID", std::process::id().to_string()),
     ];
     child::supervise(child::Config {
         node: config.node,
