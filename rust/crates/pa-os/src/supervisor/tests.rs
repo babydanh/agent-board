@@ -66,6 +66,11 @@ struct FakeOs {
     table: Mutex<HashMap<u32, ProbeResult>>,
     links: Mutex<Vec<ParentLink>>,
     terminations: Mutex<Vec<u32>>,
+    /// Every signal as (pid or group id, signal).
+    signals: Mutex<Vec<(u32, Signal)>>,
+    /// What a pid reports after SIGTERM instead of exiting: the same identity
+    /// (it ignores TERM) or a stranger's (it exited and the PID was reused).
+    after_term: Mutex<HashMap<u32, ProbeResult>>,
 }
 
 impl FakeOs {
@@ -77,6 +82,12 @@ impl FakeOs {
     }
     fn terminations(&self) -> Vec<u32> {
         lock(&self.terminations).clone()
+    }
+    fn on_term(&self, pid: u32, result: ProbeResult) {
+        lock(&self.after_term).insert(pid, result);
+    }
+    fn signals(&self) -> Vec<(u32, Signal)> {
+        lock(&self.signals).clone()
     }
 }
 
@@ -90,13 +101,18 @@ impl ProcessOs for FakeOs {
     fn parent_links(&self) -> io::Result<Vec<ParentLink>> {
         Ok(lock(&self.links).clone())
     }
-    fn signal(&self, target: SignalTarget, _signal: Signal) -> io::Result<()> {
+    fn signal(&self, target: SignalTarget, signal: Signal) -> io::Result<()> {
         let pid = match target {
             SignalTarget::Process { pid, .. } | SignalTarget::Group(pid) => pid,
         };
         lock(&self.terminations).push(pid);
+        lock(&self.signals).push((pid, signal));
+        let after = match signal {
+            Signal::Terminate => lock(&self.after_term).get(&pid).cloned(),
+            Signal::Kill => None,
+        };
         // A delivered kill ends the process, which is what the OS reports next.
-        lock(&self.table).insert(pid, ProbeResult::Absent);
+        lock(&self.table).insert(pid, after.unwrap_or(ProbeResult::Absent));
         Ok(())
     }
 }
@@ -1397,4 +1413,49 @@ async fn dispose_should_skip_a_run_whose_exit_is_reported_while_another_shuts_do
     assert_eq!(report.terminated, ["run-first"]);
     assert_eq!(report.skipped, ["run-second"]);
     assert_clean_baseline(&supervisor);
+}
+
+// ── escalation (review 3.1 P2) ──────────────────────────────────────────
+
+fn group_leader(pid: u32, start: u64) -> ProbeResult {
+    ProbeResult::Running(ProcessIdentity {
+        pid,
+        image_name: "omp".to_owned(),
+        start_time_ms: Some(start),
+        process_group_id: Some(pid),
+    })
+}
+
+fn short_grace() -> Harness {
+    Harness::with(&[], RecordingPorts::default(), |options| {
+        options.terminate_grace = Duration::from_millis(40);
+    })
+}
+
+#[tokio::test]
+async fn kill_should_force_kill_a_descendant_that_ignores_the_polite_signal() {
+    let h = short_grace();
+    h.os.fact(3400, running(3400, "omp.exe", Some(1_000)));
+    h.os.fact(3401, running(3401, "node.exe", Some(1_500)));
+    h.os.link(3401, 3400);
+    // The root exits on TERM; its child does not.
+    h.os.on_term(3401, running(3401, "node.exe", Some(1_500)));
+    h.register("run-stubborn-child", 3400, 1, Some(1_000));
+
+    h.supervisor.kill("run-stubborn-child", 1).await.unwrap();
+
+    assert!(h.os.signals().contains(&(3401, Signal::Kill)));
+}
+
+#[tokio::test]
+async fn kill_should_not_force_kill_a_group_whose_leader_pid_was_reused_during_the_grace() {
+    let h = short_grace();
+    h.os.fact(3500, group_leader(3500, 1_000));
+    // The leader exits on TERM and a stranger of the same image takes its PID.
+    h.os.on_term(3500, group_leader(3500, 9_000));
+    h.register_image("run-reused-leader", 3500, 1, "omp", Some(1_000));
+
+    h.supervisor.kill("run-reused-leader", 1).await.unwrap();
+
+    assert_eq!(h.os.signals(), [(3500, Signal::Terminate)]);
 }

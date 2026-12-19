@@ -576,9 +576,40 @@ impl ProcessSupervisor {
             SignalTarget::Group,
         );
         self.send(root, &descendants, Signal::Terminate);
-        if !self.wait_for_gone(pid).await {
-            self.send(root, &descendants, Signal::Kill);
-            self.wait_for_gone(pid).await;
+        if self.wait_for_gone(reference, &descendants).await {
+            return;
+        }
+        // Escalate only on what is still provably ours. A root that exited
+        // (or whose PID was reused) during the grace takes its group with it:
+        // the group id may name a stranger's group by now.
+        let survivors: Vec<_> = descendants
+            .iter()
+            .copied()
+            .filter(|&(pid, start)| self.still_running(pid, start))
+            .collect();
+        let root = (self.verify(reference) == Verdict::Owned).then_some(root);
+        self.send_kill(root, &survivors);
+        self.wait_for_gone(reference, &survivors).await;
+    }
+
+    fn send_kill(&self, root: Option<SignalTarget>, survivors: &[(u32, u64)]) {
+        if let Some(root) = root {
+            let _ = self.os.signal(root, Signal::Kill);
+        }
+        for &(pid, start_time_ms) in survivors {
+            let _ = self
+                .os
+                .signal(SignalTarget::Process { pid, start_time_ms }, Signal::Kill);
+        }
+    }
+
+    /// Whether `pid` still runs as the process that started at `start_time_ms`.
+    fn still_running(&self, pid: u32, start_time_ms: u64) -> bool {
+        match self.os.probe(pid) {
+            ProbeResult::Running(identity) => identity
+                .start_time_ms
+                .is_some_and(|start| os::same_start_time(start, start_time_ms)),
+            ProbeResult::Absent | ProbeResult::Unknown(_) => false,
         }
     }
 
@@ -593,10 +624,18 @@ impl ProcessSupervisor {
         }
     }
 
-    async fn wait_for_gone(&self, pid: u32) -> bool {
+    /// Waits until the root no longer runs as ours (exited, or its PID now
+    /// belongs to a stranger) and no descendant still runs; false at the
+    /// terminate grace.
+    async fn wait_for_gone(&self, root: &OwnedProcessRef, descendants: &[(u32, u64)]) -> bool {
         let deadline = Instant::now() + self.terminate_grace;
         loop {
-            if self.os.probe(pid) == ProbeResult::Absent {
+            let root_gone = matches!(self.verify(root), Verdict::Gone | Verdict::Conflict);
+            if root_gone
+                && !descendants
+                    .iter()
+                    .any(|&(pid, start)| self.still_running(pid, start))
+            {
                 return true;
             }
             if Instant::now() >= deadline {
