@@ -18,7 +18,7 @@ import {
 } from './constants.js';
 import { createGitRunner } from './git.js';
 import { openLedgerSource } from './ledgerDb.js';
-import { LedgerService } from './ledgerService.js';
+import { type LedgerService, type LedgerTreeReader, NodeLedgerService } from './ledgerService.js';
 import { type ProcessRunner, runProcess, type ScriptRunner } from './processRunner.js';
 
 export interface LedgerRuntimeOptions {
@@ -35,7 +35,7 @@ export function createLedgerService(options: LedgerRuntimeOptions = {}): LedgerS
   const overlapScript = path.join(home, ...LEDGER_OVERLAP_SCRIPT_SEGMENTS);
   const toolUsageScript = path.join(home, ...LEDGER_TOOL_USAGE_SCRIPT_SEGMENTS);
   const whoScript = path.join(home, ...LEDGER_WHO_SCRIPT_SEGMENTS);
-  return new LedgerService({
+  return new NodeLedgerService({
     source: openLedgerSource(dbPath),
     git: createGitRunner(runProcess),
     overlap: pythonRunner(overlapScript),
@@ -47,6 +47,19 @@ export function createLedgerService(options: LedgerRuntimeOptions = {}): LedgerS
     toolUsage: pythonRunner(toolUsageScript),
     toolUsageFile: path.join(home, ...LEDGER_TOOL_USAGE_FILE_SEGMENTS),
   });
+}
+
+/**
+ * The project tree's own read-only activity.db reader and git runner, independent of the ledger
+ * service (which may run in Rust). Call `close()` on shutdown.
+ */
+export function openLedgerTreeReader(): LedgerTreeReader {
+  const source = openLedgerSource(path.join(os.homedir(), ...LEDGER_DB_SEGMENTS));
+  return {
+    projectTreeSource: source,
+    projectTreeGit: createGitRunner(runProcess),
+    close: () => source.close(),
+  };
 }
 
 /** Runs one of the operator's python scripts. The argv never goes through a shell. */

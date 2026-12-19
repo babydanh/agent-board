@@ -76,6 +76,45 @@ export interface LedgerServiceOptions {
   readonly toolUsageFile?: string;
 }
 
+/**
+ * The ledger board service as its consumers see it: the Node class below, or the Rust stub when
+ * the host serves the ledger (design §5.5, §5.8). The project tree's live reader is not part of
+ * it: that is the separate `LedgerTreeReader` (§5.8.10).
+ */
+export interface LedgerService {
+  /** Latest view; marks the ledger watched. */
+  getView(): Promise<LedgerView>;
+  /** Overlap scans of the open repos, without marking the ledger watched. */
+  overlapScans(): Promise<readonly LedgerOverlapScan[]>;
+  /** Overlap scans as currently known, without waiting for unread repos. */
+  currentOverlapScans(): Promise<readonly LedgerOverlapScan[]>;
+  /** One repo's git scan from the shared cache. */
+  repoScan(repo: string): Promise<GitRepoScan>;
+  /** Whether a board is looking at the ledger: a subscriber, or a request within the activity window. */
+  watched(): boolean;
+  /** Registers a snapshot listener; returns the unsubscribe function. */
+  subscribe(listener: LedgerSnapshotListener): () => void;
+  timeline(windowMinutes: number): Promise<LedgerTimeline>;
+  /** Re-tags the view against the open folders; never rejects. */
+  rescope(): void;
+  fileDiff(worktree: string, path: string): Promise<commands.FileDiffOutcome>;
+  fileHistory(path: string): Promise<LedgerFileHistoryOutcome>;
+  coordination(requestId: string): Promise<LedgerCoordinationMessage>;
+  toolUsage(requestId: string, refresh: boolean): Promise<LedgerToolUsageMessage>;
+  sendMessage(sessionId: string, text: string): Promise<commands.SendOutcome>;
+  dispose(): void;
+}
+
+/**
+ * The project tree's read-only pair: a synchronous activity.db reader and the git runner, live
+ * in-process objects that never cross to Rust (design §5.8.10). Close it on shutdown.
+ */
+export interface LedgerTreeReader {
+  readonly projectTreeSource: LedgerSource;
+  readonly projectTreeGit: GitRunner;
+  close(): void;
+}
+
 interface GitEntry {
   readonly repo: string;
   scan: GitRepoScan | null;
@@ -85,7 +124,7 @@ interface GitEntry {
   rerun: boolean;
 }
 
-export class LedgerService {
+export class NodeLedgerService implements LedgerService {
   private readonly listeners = new Set<LedgerSnapshotListener>();
   private readonly gitEntries = new Map<string, GitEntry>();
   private busyRepos: { readonly at: number; readonly keys: ReadonlySet<string> } | null = null;
@@ -108,16 +147,6 @@ export class LedgerService {
         if (this.isActive()) this.refreshInBackground();
       },
     });
-  }
-
-  /** Read-only project-tree seam: shares the source instance owned by the ledger. */
-  get projectTreeSource(): LedgerSource {
-    return this.options.source;
-  }
-
-  /** Read-only project-tree seam: shares the configured git runner. */
-  get projectTreeGit(): GitRunner {
-    return this.options.git;
   }
 
   /** Latest view. Waits only for repos that have never been read; cached scans are reused. */
@@ -412,7 +441,9 @@ export class LedgerService {
       if (force) entry.rerun = true;
       return entry.inFlight;
     }
-    const ttl = this.busyRepoKeys().has(ledgerPathKey(entry.repo)) ? LEDGER_GIT_REFRESH_MS : LEDGER_GIT_IDLE_REFRESH_MS;
+    const ttl = this.busyRepoKeys().has(ledgerPathKey(entry.repo))
+      ? LEDGER_GIT_REFRESH_MS
+      : LEDGER_GIT_IDLE_REFRESH_MS;
     const fresh = entry.readAt !== null && this.options.now() - entry.readAt < ttl;
     if (!force && fresh) return Promise.resolve();
     entry.inFlight = this.readGitEntry(entry).finally(() => {
@@ -427,10 +458,13 @@ export class LedgerService {
   /** Repos an agent touched lately, re-read once per poll at most: one ledger query, no git. */
   private busyRepoKeys(): ReadonlySet<string> {
     const nowMs = this.options.now();
-    if (this.busyRepos !== null && nowMs - this.busyRepos.at < LEDGER_POLL_INTERVAL_MS) return this.busyRepos.keys;
+    if (this.busyRepos !== null && nowMs - this.busyRepos.at < LEDGER_POLL_INTERVAL_MS)
+      return this.busyRepos.keys;
     const keys = new Set<string>();
     try {
-      for (const event of this.options.source.eventRows(formatLedgerTime(nowMs - LEDGER_GIT_BUSY_WINDOW_MS))) {
+      for (const event of this.options.source.eventRows(
+        formatLedgerTime(nowMs - LEDGER_GIT_BUSY_WINDOW_MS),
+      )) {
         if (event.repo !== null && event.repo !== '') keys.add(ledgerPathKey(event.repo));
       }
     } catch {

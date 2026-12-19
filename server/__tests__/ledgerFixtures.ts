@@ -17,8 +17,9 @@ import type {
 } from '../src/ledger/ledgerDb.js';
 import {
   type LedgerScheduler,
-  LedgerService,
+  type LedgerService,
   type LedgerTimerHandle,
+  NodeLedgerService,
 } from '../src/ledger/ledgerService.js';
 import { formatLedgerTime } from '../src/ledger/ledgerTime.js';
 import type { ProcessOptions, ProcessResult, ScriptRunner } from '../src/ledger/processRunner.js';
@@ -313,7 +314,7 @@ export function makeService(options: ServiceHarnessOptions = {}): ServiceHarness
   const overlap = fakeScript({ stdout: EMPTY_OVERLAP_JSON });
   const who = fakeScript({ stdout: 'Đã gửi tới …89abcdef\n' });
   const schedule = new FakeScheduler();
-  const service = new LedgerService({
+  const service = new NodeLedgerService({
     source,
     git,
     overlap: overlap.run,

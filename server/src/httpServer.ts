@@ -40,7 +40,7 @@ import {
 import { getFleetBranchCollisionStatus, getFleetGuardRiskCounts } from './fleet/handler.js';
 import { transcriptFile } from './herdr/agentReply.js';
 import type { HerdrLink } from './herdr/herdrLink.js';
-import type { LedgerService } from './ledger/ledgerService.js';
+import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
 import { resolveProofPath } from './library/storage.js';
 import { handleProjectMessage, type ProjectCommandContext } from './projects/handler.js';
 import { buildProjectTreeSnapshot, herdrProjectSessions } from './projects/projectTree.js';
@@ -103,6 +103,8 @@ export interface HttpServerOptions {
   workspaces?: CompanyWorkspaceControl | null;
   /** Ledger board service. Live snapshots reach privileged sockets only; absent or null = no ledger. */
   ledger?: LedgerService | null;
+  /** The project tree's own read-only activity.db reader and git runner (design §5.8.10); the tree needs it and `ledger`. */
+  ledgerTree?: LedgerTreeReader | null;
   getLocalGuard?: () => GitGuardReport | null;
   /** PTY terminals for standalone-launched agents. Absent = terminal feature off
    *  (VS Code embedded mode, where the editor owns terminals). */
@@ -253,12 +255,12 @@ async function sessionFacts(fileOrId: string): Promise<TranscriptFacts> {
 
 /** Project tree inputs from the ledger's caches, unless the caller supplied its own. */
 function projectTreeFromLedger(options: HttpServerOptions): Pick<ProjectCommandContext, 'tree'> {
-  const ledger = options.ledger;
-  if (options.projects?.tree !== undefined || ledger === undefined || ledger === null) return {};
+  const { ledger, ledgerTree } = options;
+  if (options.projects?.tree !== undefined || !ledger || !ledgerTree) return {};
   return {
     tree: {
-      ledger: ledger.projectTreeSource,
-      git: ledger.projectTreeGit,
+      ledger: ledgerTree.projectTreeSource,
+      git: ledgerTree.projectTreeGit,
       isAlive: processAlive,
       readRepo: (repo) => ledger.repoScan(repo),
       overlapScans: () => ledger.currentOverlapScans(),

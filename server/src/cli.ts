@@ -60,7 +60,7 @@ import {
   WILDCARD_HOSTNAMES,
 } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
-import { createLedgerService } from './ledger/ledgerRuntime.js';
+import { createLedgerService, openLedgerTreeReader } from './ledger/ledgerRuntime.js';
 import { runProcess } from './ledger/processRunner.js';
 import { createProjectRuntime } from './projects/projectRuntime.js';
 import { claudeProvider, copyHookScript, hookProviderById } from './providers/index.js';
@@ -440,10 +440,13 @@ async function main(): Promise<void> {
         .map((entry) => entry.path),
     workspaceFor: (target) => folderScope.folderOf(target),
   });
+  // The project tree reads activity.db and git on its own, whoever serves the ledger (design §5.8.10).
+  const ledgerTree = openLedgerTreeReader();
   // Project tree (sidebar): one store and the services its commands run on.
   const projects = createProjectRuntime({
     company,
     ledger,
+    ledgerTree,
     runProcess,
     herdr,
   });
@@ -469,6 +472,7 @@ async function main(): Promise<void> {
         await company.dispose();
       } finally {
         ledger.dispose();
+        ledgerTree.close();
         runtime.dispose();
         herdr.stop();
         browserReaper.stop();
@@ -587,6 +591,7 @@ async function main(): Promise<void> {
       isCompanyExecutionAllowed: () => acceptingCompany,
       workspaces: company,
       ledger,
+      ledgerTree,
       projects: {
         store: projects.store,
         services: projects.services,
