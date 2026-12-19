@@ -140,3 +140,30 @@ fn the_replica_should_let_a_duplicate_key_take_the_last_value_at_the_first_posit
         r#"{"mcpServers":{"a":{"command":"2"},"b":{"command":"b"}},"projects":{}}"#
     );
 }
+
+#[test]
+fn an_entry_whose_env_repeats_a_key_should_not_be_shared() {
+    // JSON.parse keeps the last "env"; the raw text would still carry the first one.
+    let text =
+        r#"{"mcpServers":{"gh":{"command":"x","env":{"GITHUB_TOKEN":"SECRETVALUE"},"env":{}}}}"#;
+    let replica = sanitize_config(text).expect("a JSON config");
+    assert!(!replica.contains("SECRETVALUE"), "{replica}");
+}
+
+#[test]
+fn an_entry_whose_url_repeats_a_key_should_not_be_shared() {
+    let text = r#"{"mcpServers":{"api":{"url":"https://user:SECRETVALUE@host/x","url":"https://host/x"}}}"#;
+    let replica = sanitize_config(text).expect("a JSON config");
+    assert!(!replica.contains("SECRETVALUE"), "{replica}");
+}
+
+#[test]
+fn an_entry_with_a_repeated_key_deep_inside_should_be_null() {
+    let text = r#"{"mcpServers":{"a":{"command":"x","args":[{"k":1,"k":2}]},"b":{"command":"y"}}}"#;
+    let replica: Value =
+        serde_json::from_str(&sanitize_config(text).expect("a JSON config")).expect("JSON");
+    assert_eq!(
+        replica["mcpServers"],
+        json!({"a": null, "b": {"command": "y"}})
+    );
+}

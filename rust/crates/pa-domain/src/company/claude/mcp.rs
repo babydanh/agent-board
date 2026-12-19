@@ -10,7 +10,7 @@
 use std::fmt;
 
 use serde::Deserialize;
-use serde::de::{Deserializer, MapAccess, Visitor};
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
@@ -131,6 +131,72 @@ impl<'de> Deserialize<'de> for Pairs {
     }
 }
 
+/// Any JSON value whose objects, at every depth, name each key once; a repeated key fails it.
+struct UniqueKeys;
+
+impl<'de> Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct UniqueVisitor;
+        impl<'de> Visitor<'de> for UniqueVisitor {
+            type Value = UniqueKeys;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON value")
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<UniqueKeys, E> {
+                Ok(UniqueKeys)
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<UniqueKeys, E> {
+                Ok(UniqueKeys)
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<UniqueKeys, E> {
+                Ok(UniqueKeys)
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<UniqueKeys, E> {
+                Ok(UniqueKeys)
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<UniqueKeys, E> {
+                Ok(UniqueKeys)
+            }
+
+            fn visit_unit<E>(self) -> Result<UniqueKeys, E> {
+                Ok(UniqueKeys)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<UniqueKeys, A::Error> {
+                while seq.next_element::<UniqueKeys>()?.is_some() {}
+                Ok(UniqueKeys)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<UniqueKeys, A::Error> {
+                let mut seen = std::collections::HashSet::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if !seen.insert(key) {
+                        map.next_value::<IgnoredAny>()?;
+                        return Err(de::Error::custom("a repeated key"));
+                    }
+                    map.next_value::<UniqueKeys>()?;
+                }
+                Ok(UniqueKeys)
+            }
+        }
+        deserializer.deserialize_any(UniqueVisitor)
+    }
+}
+
+/// Whether an entry's raw text may be copied as it is: JSON whose objects repeat no key (the text
+/// of a repeated key is not what `JSON.parse` keeps, so the check on the parsed value would not
+/// cover it) and whose parsed value is shareable.
+fn is_shareable_text(text: &str) -> bool {
+    serde_json::from_str::<UniqueKeys>(text).is_ok()
+        && serde_json::from_str::<Value>(text).is_ok_and(|value| is_shareable_entry(&value))
+}
+
 fn pairs_of(text: &str) -> Vec<(String, Box<RawValue>)> {
     serde_json::from_str::<Pairs>(text).map_or_else(|_| Vec::new(), |pairs| pairs.0)
 }
@@ -148,9 +214,7 @@ fn servers_json(owner: &str) -> String {
     let members: Vec<String> = servers
         .iter()
         .map(|(name, entry)| {
-            let shareable =
-                serde_json::from_str::<Value>(entry.get()).is_ok_and(|v| is_shareable_entry(&v));
-            let body = if shareable {
+            let body = if is_shareable_text(entry.get()) {
                 minify_json(entry.get())
             } else {
                 "null".to_owned()
