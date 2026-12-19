@@ -26,7 +26,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { type RustFolderState, rustFolderState } from '../rust/slices.js';
+import { type RustFolderState, rustFolderState, rustHostPid } from '../rust/slices.js';
 import { CompanyError } from './companyError.js';
 import { companyNamespaceDir, resolveWorkspaceKey } from './companyStore.js';
 import {
@@ -66,7 +66,7 @@ export interface RustHostProbe {
 
 export interface CompanyOwnershipOptions {
   /**
-   * Omitted: the connected Rust host (this process's parent) when slices are served, else none.
+   * Omitted: the connected Rust host (`PIXEL_AGENTS_RPC_HOST_PID`) when slices are served, else none.
    * `null`: no host to ask.
    */
   readonly rustHost?: RustHostProbe | null;
@@ -208,8 +208,9 @@ export class CompanyOwnership {
   private rustHost(): RustHostProbe | null {
     if (this.options.rustHost !== undefined) return this.options.rustHost;
     const folderState = rustFolderState();
-    // The Rust host spawns this Node process, so its pid is our parent's.
-    return folderState === null ? null : { pid: process.ppid, folderState };
+    // The host passes its own pid: our parent pid can be a shim (node.cmd), not the host.
+    const pid = rustHostPid();
+    return folderState === null || pid === null ? null : { pid, folderState };
   }
 
   /** True while this instance holds the owner role. */

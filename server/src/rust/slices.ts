@@ -129,6 +129,11 @@ export function rustSlice<T>(
   return stubs.get(name) as T;
 }
 
+/** The connected Rust host's pid (`PIXEL_AGENTS_RPC_HOST_PID`), or null when it is unknown. */
+export function rustHostPid(): number | null {
+  return registry.env?.hostPid ?? null;
+}
+
 /**
  * The Rust host's view of a folder, or null when no host serves slices: `CompanyOwnership` asks it
  * when `rust-instance.lock` names the host it is connected to.

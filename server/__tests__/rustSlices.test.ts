@@ -614,10 +614,20 @@ describe('owner dispose and the open path with Rust work items and squad', () =>
     fakes.squad = () => Promise.reject(stillSaving('squad start timed out', squadSaved.promise));
     const ownership = new CompanyOwnership();
     const release = vi.spyOn(ownership, 'release');
-    // The open path rethrows its first cleanup failure before the open's own error (unchanged rule).
-    await expect(openOwner(await freshWorkspace(), ownership)).rejects.toThrow(
-      'work items still saving',
+    // The open's own error is thrown; the first cleanup failure (still saving) is its cause.
+    const opened = await openOwner(await freshWorkspace(), ownership).then(
+      () => null,
+      (error: unknown) => error as Error & { cause?: Error & { settled?: unknown } },
     );
+    expect({
+      message: opened?.message,
+      cause: opened?.cause?.message,
+      causeStillSaving: opened?.cause?.settled instanceof Promise,
+    }).toEqual({
+      message: 'squad start timed out',
+      cause: 'work items still saving',
+      causeStillSaving: true,
+    });
     const afterOpen = {
       release: release.mock.calls.length,
       workItems: workItemsDispose.mock.calls.length,
@@ -722,6 +732,37 @@ describe('CompanyOwnership and the Rust folder lock', () => {
     await expect(ownership.acquire(workspace)).rejects.toMatchObject({
       code: 'work_items_closing',
     });
+  });
+
+  it('TC-SLICE-08: takeRustRpcEnv reads the host pid and removes it with the other RPC variables', () => {
+    const env: NodeJS.ProcessEnv = {
+      PIXEL_AGENTS_RPC: 'endpoint',
+      PIXEL_AGENTS_RPC_SECRET: 'secret',
+      PIXEL_AGENTS_RPC_HOST_PID: '4242',
+    };
+    const rust = takeRustRpcEnv(env);
+    expect({ hostPid: rust?.hostPid, leftover: Object.keys(env) }).toEqual({
+      hostPid: 4242,
+      leftover: [],
+    });
+  });
+
+  it('TC-SLICE-08: by default the host named by PIXEL_AGENTS_RPC_HOST_PID is asked, not the parent pid', async () => {
+    const workspace = await freshWorkspace();
+    const lock = writeLock(await namespaceOf(workspace), process.pid);
+    const asked: string[] = [];
+    const client = {
+      call: (method: string) => {
+        asked.push(method);
+        fs.rmSync(lock, { force: true });
+        return Promise.resolve('none');
+      },
+    } as unknown as RustRpcClientType;
+    slices.setRustSlices({ ...envListing(), hostPid: process.pid }, client);
+    const ownership = new CompanyOwnership();
+    const role = await ownership.acquire(workspace);
+    await ownership.release();
+    expect({ role, asked }).toEqual({ role: 'owner', asked: ['slices.folderState'] });
   });
 
   it('TC-SLICE-08: the connected host answers live and acquire is a follower', async () => {

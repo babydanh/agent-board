@@ -62,6 +62,8 @@ export const RUST_RPC_SECRET_ENV = 'PIXEL_AGENTS_RPC_SECRET';
 export const RUST_SERVICES_ENV = 'PIXEL_AGENTS_RUST_SERVICES';
 /** The Rust host's spawn counter for this Node child; sent back in the RPC hello. */
 export const RUST_RPC_GENERATION_ENV = 'PIXEL_AGENTS_RPC_GENERATION';
+/** The Rust host's own pid (Node's parent pid can be a shim such as `node.cmd`). */
+export const RUST_RPC_HOST_PID_ENV = 'PIXEL_AGENTS_RPC_HOST_PID';
 
 export interface RustRpcEnv {
   endpoint: string;
@@ -70,6 +72,8 @@ export interface RustRpcEnv {
   services: ReadonlySet<string>;
   /** This child's generation, absent when the host did not set one. */
   generation?: number;
+  /** The host's pid, absent when the host did not set one. */
+  hostPid?: number;
 }
 
 /** `PIXEL_AGENTS_RUST_SERVICES`: comma-separated service names, trimmed, lowercased, deduplicated. */
@@ -90,6 +94,7 @@ export function takeRustRpcEnv(env: NodeJS.ProcessEnv = process.env): RustRpcEnv
   const endpoint = env[RUST_RPC_ENV];
   const secret = env[RUST_RPC_SECRET_ENV];
   const generation = Number(env[RUST_RPC_GENERATION_ENV]);
+  const hostPid = Number(env[RUST_RPC_HOST_PID_ENV]);
   for (const key of Object.keys(env)) if (key.startsWith(RUST_RPC_ENV)) delete env[key];
   if (!endpoint || !secret) return null;
   return {
@@ -97,6 +102,7 @@ export function takeRustRpcEnv(env: NodeJS.ProcessEnv = process.env): RustRpcEnv
     secret,
     services: parseRustServices(env[RUST_SERVICES_ENV]),
     ...(Number.isSafeInteger(generation) && generation > 0 ? { generation } : {}),
+    ...(Number.isSafeInteger(hostPid) && hostPid > 0 ? { hostPid } : {}),
   };
 }
 

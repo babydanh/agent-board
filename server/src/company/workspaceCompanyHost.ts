@@ -968,6 +968,18 @@ function settledOf(error: unknown): Promise<unknown> | undefined {
 }
 
 /**
+ * The open's own error, with the first cleanup failure (e.g. a Rust close still saving) as its
+ * `cause`, so the cleanup never hides why the open failed. An error that already has a cause keeps
+ * it; the lock release still waits for every `settled` either way.
+ */
+function withCleanupCause(error: unknown, cleanupFailure: unknown): unknown {
+  if (cleanupFailure === undefined) return error;
+  if (!(error instanceof Error)) return new Error(String(error), { cause: cleanupFailure });
+  if (error.cause === undefined) error.cause = cleanupFailure;
+  return error;
+}
+
+/**
  * Hand the lock on now, or only once every failed step's `settled` has resolved: until then a
  * Rust close may still write the folder, so no other board may own it.
  */
@@ -1254,7 +1266,7 @@ async function openOwnerCompanyHost(
       await broker?.dispose();
     });
     await releaseAfterSettled(cleanup, ownership);
-    throw cleanup.failure ?? error;
+    throw withCleanupCause(error, cleanup.failure);
   }
 
   const ownerCoordinator = coordinator;
