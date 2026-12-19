@@ -106,4 +106,23 @@ describe('TC-CONTRACT-SNAPSHOT-01 companySnapshotRequest fan-out', () => {
     expect(open[3]).toMatchObject({ requestId: rid(1), workspacePath: '<workspace>' });
     expect(notOpen.at(-1)).toMatchObject({ ok: false, errorCode: 'workspace_not_open' });
   });
+
+  // TC-CONTRACT-SUP-ATTACHED-01 (task 3.1, §12b.1.6): opening the workspace builds a
+  // CompanyRuntime, so with supervisor listed the Rust host must have served it.
+  it.runIf(listedRustServices().has('supervisor'))(
+    'with supervisor listed the host printed its attached line',
+    () => {
+      expect(board.output()).toContain('pa-services: supervisor attached');
+    },
+  );
 });
+
+function listedRustServices(): Set<string> {
+  const raw = process.env.PIXEL_AGENTS_RUST_SERVICES ?? '';
+  return new Set(
+    raw
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
+}
