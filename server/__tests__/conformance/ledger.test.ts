@@ -795,6 +795,33 @@ describe.runIf(hasRust)('swap: ledger listed', () => {
     }
   }, 20_000);
 
+  it('TC-CONF-LEDGER-22 the same client reconnecting gets a snapshot again, even with the content unchanged', async () => {
+    const serve = rust as RustServe;
+    const client = await reconnect(serve);
+    const seen: LedgerSnapshotMessage[] = [];
+    try {
+      // No open folders: a reverse call lost with the pipe answers what Node would, so the view
+      // content stays the same across the drop.
+      const ledger = rustLedger(client, {});
+      ledger.subscribe((message) => seen.push(message));
+      // A new row changes the content, so the first snapshot goes out whatever came before.
+      const db = new DatabaseSync(path.join(setup.home, '.omp', 'agent', 'activity.db'));
+      db.prepare(
+        'INSERT INTO sessions (session_id, agent_kind, agent_name, state) VALUES (?, ?, ?, ?)',
+      ).run('session-unchanged', 'main', 'session-unchanged', 'idle');
+      db.close();
+      await expect.poll(() => seen.length, { timeout: 5_000 }).toBeGreaterThan(0);
+      // A snapshot sent while the pipe was down is lost: the resync must bring the view back.
+      (client as unknown as { socket: { destroy(): void } }).socket.destroy();
+      const before = seen.length;
+      // The client reconnects by itself; the resync re-sends the listener count.
+      await expect.poll(() => seen.length, { timeout: 5_000 }).toBeGreaterThan(before);
+      ledger.dispose();
+    } finally {
+      client.close();
+    }
+  }, 20_000);
+
   it('TC-CONF-LEDGER-21 rescope, subscribe and dispose never reject when the Rust host is gone', async () => {
     const lost = await startServe(rustEnv(setup), LEDGER_SERVICE);
     const ledger = rustLedger(lost.client, options());

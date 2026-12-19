@@ -266,11 +266,13 @@ impl Inner {
         true
     }
 
-    /// Node's listener count; above 0 keeps the poll alive.
+    /// Node's listener count; above 0 keeps the poll alive and makes the next refresh notify,
+    /// since a snapshot sent while Node was away (or before it listened) never reached it.
     pub(crate) fn watch(self: &Arc<Self>, watchers: usize) {
         let mut state = self.state();
         state.watchers = watchers;
         if watchers > 0 {
+            state.last_content = None;
             self.ensure_timer(&mut state);
         } else if !state.active(now_ms()) {
             state.stop_timer();
