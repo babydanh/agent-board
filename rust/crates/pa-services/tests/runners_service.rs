@@ -602,3 +602,110 @@ async fn an_unknown_method_should_not_be_found() {
         Err(RpcError::MethodNotFound(_))
     ));
 }
+
+fn read_pids(path: &Path) -> Option<(u32, u32)> {
+    let pids: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let pid = |key: &str| pids[key].as_u64().and_then(|pid| u32::try_from(pid).ok());
+    Some((pid("self")?, pid("child")?))
+}
+
+fn prompt_dirs(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("squad-leader-")
+        })
+        .count()
+}
+
+#[tokio::test]
+async fn a_turn_whose_peer_left_should_still_be_stopped_and_cleaned_up_by_the_generation_close() {
+    let Rig {
+        _server,
+        client,
+        runners,
+        dir,
+    } = boot("turnpeer", 1, |_| ()).await;
+    let pid_file = dir.join("pids.json");
+    let script = json!({ "spawnChild": true, "hold": true, "pidFile": pid_file.to_string_lossy() });
+    let turn = json!({
+        "id": "t-1", "kind": "omp", "cwd": dir.to_string_lossy(), "prompt": script.to_string(),
+        "command": { "file": fake_cli().to_string_lossy(), "args": [] }, "model": "p/m",
+    });
+    let (root, child) = {
+        let call = client.call("runners.turn", turn, WAIT);
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                answer = &mut call => panic!("the turn ended early: {answer:?}"),
+                () = tokio::time::sleep(Duration::from_millis(50)) => {
+                    if let Some(pids) = read_pids(&pid_file) {
+                        break pids;
+                    }
+                }
+            }
+        }
+    };
+    // Node's pipe goes; the host closes that Node's generation once its process has ended.
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    runners.close_generation(1);
+    let (root_gone, child_gone) = (
+        gone_within(root, Duration::from_secs(10)).await,
+        gone_within(child, Duration::from_secs(10)).await,
+    );
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    while prompt_dirs(&dir) > 0 && tokio::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        (root_gone, child_gone, prompt_dirs(&dir)),
+        (true, true, 0),
+        "(omp gone, its child gone, prompt directories left)"
+    );
+}
+
+#[tokio::test]
+async fn a_closed_generation_should_start_no_run_and_no_turn() {
+    let rig = boot("closedgen", 1, |_| ()).await;
+    rig.runners.close_generation(1);
+    let claude = json!({ "runId": "run-1", "cwd": rig.dir.to_string_lossy(), "prompt": "{}", "mode": "read", "permission": "plan", "allowedTools": [], "sessionId": "s", "resume": false, "maxTurns": "1", "maxBudgetUsd": "1", "mcpConfig": "{}" });
+    let agy = json!({ "runId": "run-2", "cwd": rig.dir.to_string_lossy(), "prompt": "{}" });
+    let answers = (
+        rig.call("claudeStart", claude).await,
+        rig.call("agyStart", agy).await,
+        rig.call("turn", claude_turn("t-1", &json!({}))).await,
+    );
+    assert_eq!(
+        answers,
+        (
+            Err(RpcError::NotConnected),
+            Err(RpcError::NotConnected),
+            Err(RpcError::NotConnected)
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_peer_without_a_generation_should_start_no_run() {
+    let dir = scratch("nogen");
+    let registry = Registry::new();
+    let runners = Arc::new(Runners::new(registry.hub(), settings(&dir)));
+    let registry = registry.with(NAME, runners);
+    let endpoint = Endpoint::fresh().unwrap();
+    let secret = Secret::generate().unwrap();
+    let _server = RpcServer::serve(&endpoint, secret.clone(), registry).unwrap();
+    let client = RpcClient::connect(&endpoint, secret, Registry::new())
+        .await
+        .unwrap();
+    let agy = json!({ "runId": "run-1", "cwd": dir.to_string_lossy(), "prompt": "{}" });
+    assert_eq!(
+        client.call("runners.agyStart", agy, WAIT).await,
+        Err(RpcError::NotConnected)
+    );
+}

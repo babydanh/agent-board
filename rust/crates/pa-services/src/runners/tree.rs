@@ -6,14 +6,25 @@
 //! dying. If the job cannot be made or joined (the host sits in a job that forbids nesting) the tree is
 //! stopped with `taskkill /T` as Node does. POSIX: the process leads its own process group, and a
 //! stop signals the group with SIGTERM, then the pid itself, as `killClaudeTree` does.
+//!
+//! A tree dropped while neither stopped nor released (its owner went away mid-run) is stopped too:
+//! on Windows the job goes with it; without a job, and on POSIX, it is signalled (POSIX: SIGTERM to
+//! the group, SIGKILL after a grace). The programs that signal run on tokio's blocking pool, never
+//! on the caller's thread, which may be a route's synchronous part.
 
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+#[cfg(not(windows))]
+use std::time::Duration;
 
 use tokio::process::{Child, Command};
+
+/// How long a dropped POSIX tree has after SIGTERM before its group gets SIGKILL.
+#[cfg(not(windows))]
+const DROP_KILL_GRACE: Duration = Duration::from_secs(2);
 
 /// A started process: the tokio child (stdio piped) and the handle that stops its tree.
 #[derive(Debug)]
@@ -31,18 +42,34 @@ pub struct Tree(Arc<Shared>);
 #[derive(Debug)]
 struct Shared {
     pid: u32,
+    /// Stopped or released: the tree is no longer this handle's to stop.
+    ended: Mutex<bool>,
     /// The job that holds the tree, until a stop or a release.
     #[cfg(windows)]
     job: Mutex<Option<pa_os::job::KillOnCloseJob>>,
     /// Whether a job held the tree, so a missing one means "already stopped", not "never had one".
     #[cfg(windows)]
     contained: bool,
-    #[cfg(not(windows))]
-    stopped: Mutex<bool>,
+}
+
+impl Shared {
+    /// Marks the tree ended; whether it was still live until now.
+    fn end(&self) -> bool {
+        !std::mem::replace(&mut *guard(&self.ended), true)
+    }
 }
 
 fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `work` (a program that signals a tree) on tokio's blocking pool inside a runtime, so the
+/// caller never waits on it; outside a runtime it runs here.
+fn off_thread(work: impl FnOnce() + Send + 'static) {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => drop(runtime.spawn_blocking(work)),
+        Err(_) => work(),
+    }
 }
 
 /// Starts `program` with `args` in `cwd` (no shell) with piped stdio.
@@ -85,6 +112,7 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
         child,
         tree: Tree(Arc::new(Shared {
             pid,
+            ended: Mutex::new(false),
             job: Mutex::new(job),
             contained,
         })),
@@ -102,7 +130,7 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
         child,
         tree: Tree(Arc::new(Shared {
             pid,
-            stopped: Mutex::new(false),
+            ended: Mutex::new(false),
         })),
     })
 }
@@ -170,18 +198,34 @@ impl Tree {
 #[cfg(windows)]
 impl Shared {
     fn kill(&self) {
+        let live = self.end();
         let job = guard(&self.job).take();
         match job {
             Some(job) => drop(job),
-            None if !self.contained => taskkill(self.pid),
+            None if live && !self.contained => {
+                let pid = self.pid;
+                off_thread(move || taskkill(pid));
+            }
             None => {}
         }
     }
 
     fn release(&self) {
+        self.end();
         if let Some(job) = guard(&self.job).take() {
             // Deliberate leak of one kernel handle per released run; see `release`.
             std::mem::forget(job);
+        }
+    }
+}
+
+/// A job still held is dropped with the tree and kills it; a tree that never had one is stopped here.
+#[cfg(windows)]
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if self.end() && !self.contained {
+            let pid = self.pid;
+            off_thread(move || taskkill(pid));
         }
     }
 }
@@ -201,20 +245,38 @@ fn taskkill(pid: u32) {
 #[cfg(not(windows))]
 impl Shared {
     fn kill(&self) {
-        let mut stopped = guard(&self.stopped);
-        if *stopped {
-            return;
-        }
-        *stopped = true;
-        let pid = self.pid.to_string();
-        // The group the process leads first; the pid itself when the group is gone.
-        if !signal(&["-TERM", "--", &format!("-{pid}")]) {
-            signal(&["-TERM", &pid]);
+        if self.end() {
+            let pid = self.pid;
+            off_thread(move || terminate(pid));
         }
     }
 
     fn release(&self) {
-        *guard(&self.stopped) = true;
+        self.end();
+    }
+}
+
+/// Nobody stopped or released the tree: its owner went away mid-run, so nothing else will.
+#[cfg(not(windows))]
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if self.end() {
+            let pid = self.pid;
+            off_thread(move || {
+                terminate(pid);
+                std::thread::sleep(DROP_KILL_GRACE);
+                signal(&["-KILL", "--", &format!("-{pid}")]);
+            });
+        }
+    }
+}
+
+/// SIGTERM to the group the process leads; to the pid itself when the group is gone.
+#[cfg(not(windows))]
+fn terminate(pid: u32) {
+    let pid = pid.to_string();
+    if !signal(&["-TERM", "--", &format!("-{pid}")]) {
+        signal(&["-TERM", &pid]);
     }
 }
 

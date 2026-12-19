@@ -26,7 +26,7 @@ pub mod tree;
 mod turn;
 mod wire;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -125,6 +125,10 @@ type RunKey = (u64, Kind, String);
 struct State {
     runs: Mutex<HashMap<RunKey, Arc<RunCell>>>,
     turns: Mutex<HashMap<(u64, String), Arc<Cancel>>>,
+    /// Generations whose Node ended: a frame of theirs still read starts nothing. Locked after
+    /// `runs` or `turns`, never before, so a start either sees its generation closed or is in the
+    /// map the close drains.
+    closed: Mutex<BTreeSet<u64>>,
     auth: auth::AuthProbe,
     mcp: Arc<mcp::McpReplica>,
 }
@@ -134,6 +138,7 @@ impl State {
     fn close_generation(&self, generation: u64) {
         let runs: Vec<Arc<RunCell>> = {
             let mut all = lock(&self.runs);
+            lock(&self.closed).insert(generation);
             let keys: Vec<RunKey> = all
                 .keys()
                 .filter(|key| key.0 == generation)
@@ -156,6 +161,10 @@ impl State {
         for cancel in turns {
             cancel.cancel();
         }
+    }
+
+    fn is_closed(&self, generation: u64) -> bool {
+        lock(&self.closed).contains(&generation)
     }
 }
 
@@ -182,6 +191,7 @@ impl Runners {
             state: Arc::new(State {
                 runs: Mutex::default(),
                 turns: Mutex::default(),
+                closed: Mutex::default(),
                 auth: auth::AuthProbe::default(),
                 mcp,
             }),
@@ -200,7 +210,7 @@ impl Runners {
             .cloned()
     }
 
-    /// Adds a run and starts its task; a repeated id is refused.
+    /// Adds a run and starts its task; a repeated id, or a generation that has closed, is refused.
     fn launch(
         &self,
         generation: u64,
@@ -212,6 +222,9 @@ impl Runners {
         let cell = RunCell::new(self.hub.clone(), kind, id.to_owned(), machine);
         {
             let mut runs = lock(&self.state.runs);
+            if self.state.is_closed(generation) {
+                return Err(RpcError::NotConnected);
+            }
             let key = (generation, kind, id.to_owned());
             if runs.contains_key(&key) {
                 return Err(RpcError::InvalidParams(format!("run {id} already exists")));
@@ -310,16 +323,34 @@ impl Runners {
         };
         let cancel = Cancel::new();
         let key = (generation, turn.id.clone());
-        lock(&self.state.turns).insert(key.clone(), Arc::clone(&cancel));
+        {
+            let mut turns = lock(&self.state.turns);
+            if self.state.is_closed(generation) {
+                return Box::pin(async { Err(RpcError::NotConnected) });
+            }
+            turns.insert(key.clone(), Arc::clone(&cancel));
+        }
         let guard = TurnGuard {
             state: Arc::clone(&self.state),
             key,
         };
         let (hub, settings) = (self.hub.clone(), Arc::clone(&self.settings));
-        Box::pin(async move {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        // The turn runs on its own task, as a run does: a peer that leaves aborts only this call's
+        // wait, and the turn stays registered (so its generation's close still stops it) until it ended.
+        tokio::spawn(async move {
             let result = turn::run_turn(hub, settings, turn, cancel).await;
             drop(guard);
-            result
+            let _ = answer.send(result);
+        });
+        Box::pin(async move {
+            answered.await.unwrap_or_else(|_| {
+                Err(RpcError::service(
+                    "Error",
+                    None,
+                    "the turn ended without an answer".to_owned(),
+                ))
+            })
         })
     }
 
@@ -332,7 +363,7 @@ impl Runners {
     }
 }
 
-/// Removes a turn from the registry when its call ends, however it ends.
+/// Removes a turn from the registry when its task ends, however it ends.
 struct TurnGuard {
     state: Arc<State>,
     key: (u64, String),
@@ -358,7 +389,13 @@ impl Service for Runners {
             // The process evidence the contract tests look for (design 12b.7).
             println!("pa-services: {NAME} attached");
         }
-        let generation = self.hub.generation().unwrap_or(0);
+        if method == REPLICA_METHOD {
+            return ready(Ok(self.state.mcp.snapshot()));
+        }
+        // A peer that announced no generation owns nothing here (as the supervisor slice).
+        let Some(generation) = self.hub.generation() else {
+            return ready(Err(RpcError::NotConnected));
+        };
         match method {
             "claudeStart" => ready(self.claude_start(generation, params)),
             "agyStart" => ready(self.agy_start(generation, params)),
@@ -376,7 +413,6 @@ impl Service for Runners {
                     async move { Ok(state.auth.check(generation, check.force, &settings).await) },
                 )
             }
-            REPLICA_METHOD => ready(Ok(self.state.mcp.snapshot())),
             other => ready(Err(RpcError::MethodNotFound(other.to_owned()))),
         }
     }

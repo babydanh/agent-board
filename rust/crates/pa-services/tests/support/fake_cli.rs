@@ -3,7 +3,7 @@
 //! It reads a script (JSON) from stdin, or from the file named by an argument that starts with
 //! `@` (the omp print-mode prompt file), and plays it: lines on stdout, text on stderr, an exit
 //! code. A script may also echo its argv and its `--mcp-config` file, start a child that outlives
-//! it, or hold until it is killed. Run as `auth status` it answers by its own file name (a copy
+//! it (its own pid and the child's go to `pidFile` when named), or hold until it is killed. Run as `auth status` it answers by its own file name (a copy
 //! named `...-in` is signed in, `...-out` is not) and notes each call in `<exe>.calls`. Never
 //! installed; only the tests spawn it.
 
@@ -51,6 +51,10 @@ fn main() {
                 .ok()
         });
         let pid = child.map(|c| c.id());
+        if let Some(path) = script["pidFile"].as_str() {
+            let pids = json!({ "self": std::process::id(), "child": pid });
+            let _ = std::fs::write(path, pids.to_string());
+        }
         say(&mut out, &json!({ "childPid": pid }).to_string());
         let text = format!("child {}", pid.unwrap_or(0));
         let progress = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": text }] } });

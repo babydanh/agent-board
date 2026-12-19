@@ -145,7 +145,7 @@ async fn omp_turn(
     let who = turn.label.as_deref().unwrap_or(LEADER_LABEL);
     let dir = make_prompt_dir(&settings.temp_dir, &turn.prompt)
         .map_err(|error| RpcError::service("Error", None, error.to_string()))?;
-    let prompt_path = dir.join("prompt.md");
+    let prompt_path = dir.0.join("prompt.md");
     let args = omp::leader_args(
         &command.args,
         model,
@@ -177,8 +177,7 @@ async fn omp_turn(
     let on_stdout: Option<&mut (dyn FnMut(&str) + Send)> =
         if turn.live { Some(&mut listener) } else { None };
     let done = exec(spec, cancel, on_stdout).await;
-    // Removed whatever the outcome: the prompt may hold anything the user typed.
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(dir);
     Ok(omp_result(
         &done,
         &command.file,
@@ -233,11 +232,22 @@ fn live_json(live: &omp::Live) -> Value {
     }
 }
 
+/// A turn's prompt directory, removed when dropped, so whatever ends the turn (its answer, an error,
+/// its task going away) removes it: the prompt may hold anything the user typed.
+struct PromptDir(PathBuf);
+
+impl Drop for PromptDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A new `squad-leader-*` directory with the prompt in `prompt.md` (readable by this user only on POSIX).
-fn make_prompt_dir(temp_dir: &Path, prompt: &str) -> std::io::Result<PathBuf> {
+fn make_prompt_dir(temp_dir: &Path, prompt: &str) -> std::io::Result<PromptDir> {
     let random = super::exec::random_name(12);
     let dir = temp_dir.join(format!("squad-leader-{random}"));
     std::fs::create_dir(&dir)?;
+    let dir = PromptDir(dir);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -246,11 +256,7 @@ fn make_prompt_dir(temp_dir: &Path, prompt: &str) -> std::io::Result<PathBuf> {
         options.mode(0o600);
     }
     let written = options
-        .open(dir.join("prompt.md"))
+        .open(dir.0.join("prompt.md"))
         .and_then(|mut file| file.write_all(prompt.as_bytes()));
-    if let Err(error) = written {
-        let _ = std::fs::remove_dir_all(&dir);
-        return Err(error);
-    }
-    Ok(dir)
+    written.map(|()| dir)
 }
