@@ -22,6 +22,9 @@ export const hasRust =
 export interface RustServe {
   child: ChildProcess;
   client: RustRpcClient;
+  /** For a second connection after the first closed (connection-scoped members). Never log the secret. */
+  endpoint: string;
+  secret: string;
 }
 
 /** Builds the pa-services serve example once and returns the executable path. */
@@ -86,7 +89,7 @@ export async function startServe(env: NodeJS.ProcessEnv, services: string): Prom
     });
     child.once('exit', (code) => reject(new Error(`serve exited early with ${code}`)));
   });
-  return { child, client: await RustRpcClient.connect({ endpoint, secret }) };
+  return { child, client: await RustRpcClient.connect({ endpoint, secret }), endpoint, secret };
 }
 
 export async function stopServe(rust: RustServe | undefined): Promise<void> {

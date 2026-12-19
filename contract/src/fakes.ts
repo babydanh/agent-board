@@ -99,14 +99,29 @@ export function installFakes(root: string, names: readonly string[]): Fakes {
   };
 }
 
+/**
+ * Programs the Rust services run by absolute system path instead of PATH, and the variable that
+ * points each at another file (`pa-services` `Settings::from_env`).
+ */
+const SYSTEM_PROGRAM_ENV: Readonly<Record<string, string>> = {
+  reg: 'PIXEL_AGENTS_REG_EXE',
+  powershell: 'PIXEL_AGENTS_POWERSHELL_EXE',
+};
+
 /** A copy of env with the fakes first on PATH (whatever the key's case) and their own variables. */
 export function fakeEnv(env: NodeJS.ProcessEnv, fakes: Fakes): NodeJS.ProcessEnv {
   const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const overrides: Record<string, string> = {};
+  for (const [name, variable] of Object.entries(SYSTEM_PROGRAM_ENV)) {
+    const entry = path.join(fakes.bin, process.platform === 'win32' ? `${name}.exe` : name);
+    if (fs.existsSync(entry)) overrides[variable] = entry;
+  }
   return {
     ...env,
     [key]: [fakes.bin, env[key]].filter(Boolean).join(path.delimiter),
     CONTRACT_FAKES_DIR: FAKES_BIN,
     CONTRACT_FAKES_NODE: process.execPath,
     CONTRACT_FAKES_STATE: fakes.state,
+    ...overrides,
   };
 }

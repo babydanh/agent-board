@@ -19,7 +19,7 @@ mod payload;
 mod quota;
 mod reader;
 mod redact;
-mod runner;
+pub(crate) mod runner;
 mod stats;
 
 /// RPC prefix and `PIXEL_AGENTS_RUST_SERVICES` token of this service.

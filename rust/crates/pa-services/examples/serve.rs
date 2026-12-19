@@ -21,7 +21,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(_) => Endpoint::fresh()?,
     };
     let listed = std::env::var(pa_services::RUST_SERVICES_ENV).unwrap_or_default();
-    let mut settings = pa_services::Settings::default();
+    let mut settings = pa_services::Settings::from_env();
     if let Ok(url) = std::env::var("PA_VOICE_GROQ_URL") {
         settings.groq_url = url;
     }

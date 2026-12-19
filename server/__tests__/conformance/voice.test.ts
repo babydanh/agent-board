@@ -16,6 +16,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { type Fakes, installFakes, PNG_1X1 } from '../../../contract/src/fakes.js';
 import { AgentStateStore } from '../../src/agentStateStore.js';
 import { createHttpServer } from '../../src/httpServer.js';
+import type { RustRpcClient } from '../../src/rust/rpcClient.js';
 import { rustVoice, VOICE_SERVICE } from '../../src/rust/services.js';
 import {
   createNodeVoice,
@@ -128,15 +129,17 @@ async function installVoiceFakes(): Promise<VoiceFakes> {
   for (const name of ['_common.cjs', 'cua-driver.cjs'])
     fs.copyFileSync(path.join(CONTRACT_FAKES, name), path.join(scripts, name));
   fs.writeFileSync(path.join(scripts, 'reg.cjs'), FAKE_REG);
+  const entry = (name: string) =>
+    path.join(fakes.bin, process.platform === 'win32' ? `${name}.exe` : name);
   const env: Record<string, string> = {
     // Only the fakes are on PATH: a missing fake can never fall through to a real program.
     [pathKey(process.env)]: fakes.bin,
     CONTRACT_FAKES_DIR: scripts,
     CONTRACT_FAKES_NODE: process.execPath,
     CONTRACT_FAKES_STATE: fakes.state,
+    // Rust runs the system reg.exe by absolute path; this points it at the fake.
+    PIXEL_AGENTS_REG_EXE: entry('reg'),
   };
-  const entry = (name: string) =>
-    path.join(fakes.bin, process.platform === 'win32' ? `${name}.exe` : name);
   return {
     root,
     fakes,
@@ -185,6 +188,9 @@ const SPOKEN = {
   segments: [{ text: ' sửa nút đăng nhập', no_speech_prob: 0.01 }],
 };
 const AUDIO = Buffer.from('fake-audio-bytes');
+/** The capture file Node names: `board-capture-<uuid>.png` in its temp dir. */
+const CAPTURE_NAME =
+  /^board-capture-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/;
 
 function voiceFilesLeft(): string[] {
   return fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('board-voice-'));
@@ -280,7 +286,8 @@ function voiceConformance(implementation: VoiceImplementation): void {
         expect(Object.keys(request)).toEqual(['max_image_dimension', 'screenshot_out_file']);
         expect(request.max_image_dimension).toBe(1920);
         const out = request.screenshot_out_file as string;
-        expect(path.isAbsolute(out) && out.endsWith('.png')).toBe(true);
+        expect(path.dirname(out)).toBe(os.tmpdir());
+        expect(path.basename(out)).toMatch(CAPTURE_NAME);
         expect(fs.existsSync(out)).toBe(false);
       });
 
@@ -427,5 +434,28 @@ describe.runIf(hasRust)('swap: voice listed', () => {
       await app.close();
       vi.mocked(createNodeVoice).mockImplementation(actual.createNodeVoice);
     }
+  });
+});
+
+describe('rust voice stub: capture file lifetime', () => {
+  it('TC-CONF-VOICE-11 Node names the capture file and removes it when Rust never answers', async () => {
+    const calls: unknown[][] = [];
+    // Rust wrote the capture, then the reply was lost (deadline or a dropped pipe).
+    const client = {
+      call: async (method: string, args: unknown[]) => {
+        calls.push([method, ...args]);
+        fs.writeFileSync(args[0] as string, PNG_1X1);
+        throw new Error('rpc connection closed');
+      },
+    } as unknown as RustRpcClient;
+    await expect(rustVoice(client).captureScreen()).rejects.toThrow('rpc connection closed');
+    expect(calls).toHaveLength(1);
+    const [method, file] = calls[0] as [string, string];
+    expect(method).toBe('voice.captureScreen');
+    expect([path.dirname(file), CAPTURE_NAME.test(path.basename(file))]).toEqual([
+      os.tmpdir(),
+      true,
+    ]);
+    expect(fs.existsSync(file)).toBe(false);
   });
 });

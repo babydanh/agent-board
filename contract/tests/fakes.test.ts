@@ -19,7 +19,7 @@ let root: string;
 let fakes: Fakes;
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-fakes-'));
-  fakes = installFakes(root, ['cua-driver', 'reg']);
+  fakes = installFakes(root, ['cua-driver', 'reg', 'powershell']);
 });
 afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true });
@@ -36,6 +36,19 @@ describe('fake programs on the launcher PATH', () => {
     });
     expect(fs.readFileSync(out)).toEqual(PNG_1X1);
     expect(fakes.calls('cua-driver')).toEqual([{ args: ['call', 'get_desktop_state', json] }]);
+  });
+
+  it("points the Rust services' absolute reg.exe at the installed fake", () => {
+    const entry = path.join(fakes.bin, process.platform === 'win32' ? 'reg.exe' : 'reg');
+    expect(fakeEnv(process.env, fakes).PIXEL_AGENTS_REG_EXE).toBe(entry);
+  });
+
+  it("points the Rust reaper's absolute powershell.exe at the installed fake", () => {
+    const entry = path.join(
+      fakes.bin,
+      process.platform === 'win32' ? 'powershell.exe' : 'powershell',
+    );
+    expect(fakeEnv(process.env, fakes).PIXEL_AGENTS_POWERSHELL_EXE).toBe(entry);
   });
 
   it('reg reports no value and fails, like reg.exe for a missing value', async () => {

@@ -13,11 +13,12 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { cliUsageReader } from '../../src/cli.js';
 import { handleCompanyCommand } from '../../src/company/clientCommands.js';
 import { CompanyError } from '../../src/company/companyError.js';
 import type { OmpRunnerCommand } from '../../src/company/ompRunner.js';
 import { createUsageReader, type UsageControl } from '../../src/company/usagePage.js';
-import { rustUsage, USAGE_SERVICE } from '../../src/rust/services.js';
+import { type RustRpcEnv, rustUsage, USAGE_SERVICE } from '../../src/rust/services.js';
 import { BUILD_TIMEOUT_MS, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 // Passes through to Node's reader; the swap test checks it is never built.
@@ -333,6 +334,47 @@ function usageConformance(implementation: UsageImplementation): void {
       parity('unavailable', seen);
     });
   });
+
+  describe(`usage conformance: ${implementation.name}, history and clients both run first`, () => {
+    let root: string;
+    let usage: UsageControl;
+
+    beforeAll(async () => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-conformance-usage-'));
+      for (const dir of ['home', 'state', 'workspace']) fs.mkdirSync(path.join(root, dir));
+      // History prints no JSON while clients fails: the run failure must win over the parse.
+      const omp = path.join(root, 'omp-clients-down.cjs');
+      fs.writeFileSync(
+        omp,
+        [
+          "if (process.argv[3] === 'clients') {",
+          "  process.stderr.write('clients down\\n');",
+          '  process.exitCode = 3;',
+          "} else process.stdout.write('not json');",
+        ].join('\n'),
+      );
+      usage = await implementation.start({
+        home: path.join(root, 'home'),
+        state: path.join(root, 'state'),
+        cwd: path.join(root, 'workspace'),
+        command: () => ({ file: process.execPath, args: [omp] }),
+      });
+    }, 600_000);
+
+    afterAll(async () => {
+      await implementation.stop();
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it('TC-CONF-USAGE-10 history: a failed run is reported before either output is parsed', async () => {
+      const seen = failure(await usage.history(7, false).catch((e: unknown) => e));
+      expect(seen).toEqual({
+        code: 'usage_read_failed',
+        message: 'Không đọc được dữ liệu sử dụng token: usage clients thoát với mã 3: clients down',
+      });
+      parity('history run first', seen);
+    });
+  });
 }
 
 /** The serve example, with the fake home as its home and the fake omp's state. */
@@ -405,7 +447,11 @@ describe.runIf(hasRust)('swap: usage listed', () => {
           services: null,
           privileged: true,
           executionAllowed: true,
-          usage: rustUsage((rust as RustServe).client, { command: setup.command, cwd: setup.cwd }),
+          // The reader cli.ts builds when the host lists usage.
+          usage: cliUsageReader(listed([USAGE_SERVICE]), (rust as RustServe).client, {
+            command: setup.command,
+            cwd: setup.cwd,
+          }),
         },
       );
       const deadline = Date.now() + 20_000;
@@ -431,4 +477,18 @@ describe.runIf(hasRust)('swap: usage listed', () => {
       vi.mocked(createUsageReader).mockImplementation(actual.createUsageReader);
     }
   });
+
+  it('TC-CONF-USAGE-11 usage not listed: cli.ts builds the Node reader', () => {
+    vi.mocked(createUsageReader).mockClear();
+    cliUsageReader(listed(['voice']), (rust as RustServe).client, {
+      command: setup.command,
+      cwd: setup.cwd,
+    });
+    expect(vi.mocked(createUsageReader)).toHaveBeenCalledTimes(1);
+  });
 });
+
+/** The host's RPC settings with `services` listed (the endpoint and secret are unused here). */
+function listed(services: string[]): RustRpcEnv {
+  return { endpoint: 'unused', secret: 'unused', services: new Set(services) };
+}

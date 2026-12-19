@@ -72,10 +72,18 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Reader {
     /// A reader that reaches Node through `hub`; the home folder is the user's.
     pub(crate) fn new(hub: Hub) -> Self {
-        let clock = system_clock();
+        Self::with_clock(
+            hub,
+            system_clock(),
+            std::env::home_dir().unwrap_or_default(),
+        )
+    }
+
+    /// A reader on `clock` that reads the files under `home`.
+    fn with_clock(hub: Hub, clock: Clock, home: PathBuf) -> Self {
         Self {
             hub,
-            home: std::env::home_dir().unwrap_or_default(),
+            home,
             quota: Mutex::new(QuotaState::default()),
             limits: ReadCache::new(LIMITS_WINDOWS, clock.clone()),
             history: ReadCache::new(HISTORY_WINDOWS, clock.clone()),
@@ -198,8 +206,10 @@ impl Reader {
             self.run_omp(history_argv(days), "usage history"),
             self.run_omp(clients_argv(days), "usage clients"),
         );
-        let (since_at, entries) = parse_history_payload(&history?)?;
-        let clients = parse_clients_payload(&clients?)?;
+        // Both runs are checked before either output is parsed, as Node's Promise.all.
+        let (history, clients) = (history?, clients?);
+        let (since_at, entries) = parse_history_payload(&history)?;
+        let clients = parse_clients_payload(&clients)?;
         Ok(json!({
             "generatedAt": self.iso(),
             "sinceAt": since_at,
@@ -259,6 +269,9 @@ impl Reader {
     /// One bounded scan pass, then the window's totals per account. Only names are read from the
     /// home folder.
     async fn read_claude(&self, days: i64) -> Result<Value, UsageError> {
+        // The scanner stays locked for the pass and the totals, so a queued request sees its
+        // result; its window starts when it runs, as in Node.
+        let mut scanner = self.scanner.lock().await;
         let now = self.now();
         let since_ms = window_start_ms(days, now);
         let options = ScanOptions {
@@ -268,8 +281,6 @@ impl Reader {
             budget_bytes: CLAUDE_SCAN_BUDGET_BYTES,
             chunk_bytes: CLAUDE_CHUNK_BYTES,
         };
-        // The scanner stays locked for the pass and the totals, so a queued request sees its result.
-        let mut scanner = self.scanner.lock().await;
         let progress = scanner.scan(&options, CLAUDE_MAX_DEPTH).await;
         let session_map = tokio::fs::read(self.home.join(".claude-session-acc.json")).await;
         let session_map = session_map.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
@@ -330,4 +341,46 @@ async fn home_names(home: &std::path::Path) -> Vec<String> {
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use super::*;
+
+    const QUEUED_AT: i64 = 1_790_914_741_315;
+    const SCANNED_AT: i64 = QUEUED_AT + 3 * 86_400_000;
+
+    #[tokio::test]
+    async fn claude_read_queued_behind_a_scan_should_take_its_window_when_it_runs() {
+        let home = super::super::testing::TempDir::new();
+        let now = Arc::new(AtomicI64::new(QUEUED_AT));
+        let clock: Clock = {
+            let now = Arc::clone(&now);
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let reader = Arc::new(Reader::with_clock(
+            Hub::default(),
+            clock,
+            home.path().to_path_buf(),
+        ));
+        let scan = reader.scanner.lock().await;
+        let queued = tokio::spawn({
+            let reader = Arc::clone(&reader);
+            async move { reader.read_claude(7).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        now.store(SCANNED_AT, Ordering::SeqCst);
+        drop(scan);
+        let reply = queued
+            .await
+            .expect("the read ends")
+            .expect("an empty home reads");
+        assert_eq!(
+            reply["sinceAt"],
+            iso_from_ms(window_start_ms(7, SCANNED_AT))
+        );
+    }
 }

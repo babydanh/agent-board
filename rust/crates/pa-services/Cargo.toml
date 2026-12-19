@@ -10,7 +10,6 @@ publish.workspace = true
 pa-domain = { path = "../pa-domain" }
 pa-os = { path = "../pa-os" }
 chrono.workspace = true
-getrandom.workspace = true
 pa-rpc = { path = "../pa-rpc" }
 regex.workspace = true
 reqwest.workspace = true
@@ -22,7 +21,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "sync"] }
 
 [lints]
 workspace = true

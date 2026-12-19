@@ -23,6 +23,8 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { BrowserReaperStatusMessage } from '../../../core/src/messages.js';
+import type { BrowserReaper } from '../company/browserReaper.js';
 import type { FolderPicker } from '../company/clientCommands.js';
 import { resolveFolderPath } from '../company/folderPicker.js';
 import type { OmpRunnerCommand } from '../company/ompRunner.js';
@@ -103,8 +105,8 @@ export const VOICE_SERVICE = 'voice';
 interface RustVoice {
   /** Groq's reply body for the audio in `path`, or null when no Groq key is set. */
   transcribe(path: string, contentType: string): Promise<string | null>;
-  /** Path of a fresh PNG of the screen; the caller reads and removes it. */
-  captureScreen(): Promise<string>;
+  /** Writes a PNG of the screen to `path` (named by Node, which reads and removes it). */
+  captureScreen(path: string): Promise<null>;
 }
 
 const VOICE_SPEC: StubSpec<RustVoice> = {
@@ -131,8 +133,10 @@ export function rustVoice(client: RustRpcClient): VoiceService {
       }
     },
     captureScreen: async () => {
-      const file = await stub.captureScreen();
+      // Node names the file, so it is removed even when Rust's reply never arrives.
+      const file = join(tmpdir(), `board-capture-${randomUUID()}.png`);
       try {
+        await stub.captureScreen(file);
         return await readFile(file);
       } finally {
         await rm(file, { force: true });
@@ -182,4 +186,138 @@ export function rustUsage(
     },
     client,
   );
+}
+
+/** Browser reaper (`pa-services` `reaper`, task 2.8b). */
+export const REAPER_SERVICE = 'reaper';
+
+/** A browser in Rust's replica: `startedAtMs` instead of `uptimeMs`, computed on read (§5.8.3). */
+interface ReplicaBrowser {
+  projectDir: string;
+  pages: number;
+  idleSince: string | null;
+  startedAtMs: number;
+}
+
+type ReplicaStatus = Omit<BrowserReaperStatusMessage, 'browsers'> & { browsers: ReplicaBrowser[] };
+
+/** What Rust serves. `stop` only detaches this connection; the Rust reaper outlives it (§5.8.1). */
+interface ReaperWire {
+  status(): ReplicaStatus | undefined;
+  start(enabled: boolean): Promise<void>;
+  stop(): void;
+  check(): Promise<void>;
+  reapNow(): Promise<void>;
+  onStatus(listener: () => void): () => void;
+  onLog(listener: (line: unknown) => void): () => void;
+}
+
+const REAPER_MEMBERS: StubSpec<ReaperWire>['members'] = {
+  status: { kind: 'replica' },
+  start: { kind: 'rpc', deadlineMs: 30_000 },
+  stop: { kind: 'detach' },
+  // A check runs omp (30 s each), DevTools probes (3 s) and a memory read (15 s) per browser,
+  // and one queued behind a running check waits for it (§5.8.5).
+  check: { kind: 'rpc', deadlineMs: 600_000 },
+  reapNow: { kind: 'rpc', deadlineMs: 600_000 },
+  onStatus: { kind: 'event', notification: 'status' },
+  // Rust's log lines; the host's stderr never reaches the board log, Node's console does.
+  onLog: { kind: 'event', notification: 'log' },
+};
+
+export interface RustReaperOptions {
+  /** The off switch, decided in Node (`browserReaperEnabled`) and sent with `start`. */
+  enabled: boolean;
+  /** Rust's reverse call `reaper.resolveCommand`; a throw makes Rust skip that check (§5.8.7). */
+  resolveCommand: () => OmpRunnerCommand;
+  /** The workspace: the working directory for omp and the memory probe. */
+  cwd: string;
+  publish: (message: BrowserReaperStatusMessage) => void;
+  log: (message: string) => void;
+  warn: (message: string) => void;
+}
+
+/**
+ * The reaper `cli.ts` starts when Rust serves it. Rust checks, probes and stops browsers;
+ * `snapshot()` reads the replica and computes `uptimeMs` now, and each status Rust publishes
+ * is re-published from it.
+ */
+export function rustBrowserReaper(
+  client: RustRpcClient,
+  options: RustReaperOptions,
+): BrowserReaper {
+  const wire = createRustStub<ReaperWire>(
+    REAPER_SERVICE,
+    {
+      members: REAPER_MEMBERS,
+      reverse: {
+        resolveCommand: (): UsageCommand => {
+          const { file, args } = options.resolveCommand();
+          return { file, args: [...args], cwd: options.cwd };
+        },
+      },
+    },
+    client,
+  );
+  const snapshot = (): BrowserReaperStatusMessage => {
+    const status = wire.status();
+    const now = Date.now();
+    return {
+      type: 'browserReaperStatus',
+      // Node owns the switch (Rust gets it with `start`), as the Node reaper's is fixed at construction.
+      enabled: options.enabled,
+      browsers: (status?.browsers ?? []).map((browser) => ({
+        projectDir: browser.projectDir,
+        pages: browser.pages,
+        idleSince: browser.idleSince,
+        uptimeMs: Math.max(0, now - browser.startedAtMs),
+      })),
+      reapedCount: status?.reapedCount ?? 0,
+      freedMb: status?.freedMb ?? 0,
+    };
+  };
+  let listening = false;
+  // Node's start takes effect at once; a check sent right after must not overtake it.
+  let started: Promise<void> = Promise.resolve();
+  let warned = false;
+  let stopResync: (() => void) | undefined;
+  const sendStart = (): void => {
+    started = wire.start(options.enabled).catch((error: unknown) => {
+      console.error(`[Pixel Agents] rust reaper.start failed: ${(error as Error).message}`);
+    });
+  };
+  // As the Node reaper, a check never rejects: callers fire it with `void` (clientMessageHandler).
+  const settle = (call: Promise<void>): Promise<void> =>
+    call.catch((error: unknown) => {
+      if (warned) return;
+      warned = true;
+      options.warn(`Browser reaper check failed: ${(error as Error).message}`);
+    });
+  return {
+    snapshot,
+    start: () => {
+      if (!listening) {
+        wire.onStatus(() => options.publish(snapshot()));
+        wire.onLog((line) => {
+          const { level, message } = (line ?? {}) as { level?: unknown; message?: unknown };
+          if (typeof message !== 'string') return;
+          (level === 'warn' ? options.warn : options.log)(message);
+        });
+      }
+      listening = true;
+      sendStart();
+      // Rust's periodic check ends when it finds no Node; this client reconnecting restarts it.
+      stopResync ??= client.onResync(sendStart);
+      if (!options.enabled) {
+        options.log('Browser reaper is off; idle omp headless browsers are left running.');
+      }
+    },
+    stop: () => {
+      stopResync?.();
+      stopResync = undefined;
+      wire.stop();
+    },
+    check: () => settle(started.then(() => wire.check())),
+    reapNow: () => settle(started.then(() => wire.reapNow())),
+  };
 }
