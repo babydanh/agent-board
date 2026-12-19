@@ -2495,6 +2495,7 @@ dependencies = [
  "base64 0.23.1",
  "pa-protocol",
  "portable-pty",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

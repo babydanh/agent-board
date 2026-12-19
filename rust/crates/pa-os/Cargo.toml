@@ -10,6 +10,8 @@ publish.workspace = true
 alacritty_terminal.workspace = true
 base64.workspace = true
 pa-protocol = { path = "../pa-protocol" }
+# Read-only reads of other programs' databases (src/sqlite.rs).
+rusqlite.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Client end of herdr's named pipe / unix socket (src/pipe.rs).
