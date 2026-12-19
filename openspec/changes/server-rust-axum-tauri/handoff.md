@@ -2,7 +2,7 @@
 
 <!-- Read before continuing the branch. Update before reporting done or ending a session. -->
 
-Cập nhật: 2026-12-19 01:20 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
+Cập nhật: 2026-12-19 10:50 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
 
 ## Mục tiêu
 
@@ -16,19 +16,23 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
   - Evidence on the merged tree (2026-12-18): `cargo fmt --check` 0; `cargo clippy --workspace --all-targets --locked -D warnings` 0; `cargo test --workspace` 122 passed; `npm run test:server -- rustRpc.test.ts` 24 passed; `npm run test:contract` 82 passed / 2 skipped both against Node and with `PIXEL_AGENTS_BOARD_CMD=V:/cargo-target/pixel-agents/release/pixel-agents.exe`; `pwsh -File scripts/board-start.test.ps1` all passed; NSIS bundle `V:/cargo-target/pixel-agents/release/bundle/nsis/Agent Board_0.1.0_x64-setup.exe` (35.3 MiB) built by the fix agent.
   - P2 merged 2026-12-19: 2.1 terminal spike (alacritty_terminal 0.26 passes; probe moved to rust/tools/snapshot-probe outside the workspace), 2.2 Rust company-pty-host (security review P1 env-shadowing + P2 size cap + P3 OSC 8 fixed before merge), 2.8a folder picker, voice, usage (reviewer + security-reviewer: no P0-P2).
   - Evidence on the merged tree (4732d231): cargo fmt 0, clippy -D warnings 0, cargo test --workspace 340 passed; server vitest (conformance, rustRpc, terminal, voiceRoutes) 182 passed / 2 skipped; domain-edges 94 edges ok; openspec validate --strict ok; test:contract 82/2 against Node and against the release host with PIXEL_AGENTS_RUST_SERVICES=folderPicker,voice,usage + PIXEL_AGENTS_PTY_HOST.
-- Đang dở: lane rs-svc-reaper (voice/usage review P3 follow-ups, then 2.8b reaper) and lane rs-svc-herdr (2.3) run in parallel; both touch cli.ts/services.ts/Cargo.lock, merge one at a time. User checks: 1.4 host for a day, 1.5 TC-APP-01/02/04, one day of daily use with folderPicker,voice,usage listed and PIXEL_AGENTS_PTY_HOST set. CI has never run: the branch is not pushed.
-- Tiếp theo: merge reaper and herdr after reviewer (+security-reviewer for herdr), then 2.4 ledger, then 2.R and P3.
+  - Merged 2026-12-19: 2.8b browser reaper (+ voice/usage review P3 follow-ups; review fixes: no rejecting void calls, reaper.log notification, restart on resync, no redirects, absolute-only PIXEL_AGENTS_REG_EXE / PIXEL_AGENTS_POWERSHELL_EXE) and 2.3 herdr link (review fixes: rescope never rejects, PowerShell quote doubles typographic quotes in Node and Rust, title filter = JS).
+  - Evidence on the merged tree (2262e171): cargo fmt 0, clippy -D warnings 0, cargo test --workspace 440 passed; server vitest (conformance, rustRpc, herdrLink, terminal, voiceRoutes, companyCommands) 398 passed / 2 skipped; domain-edges 103 ok; openspec --strict ok; test:contract 84/2 against Node and the release host with folderPicker,voice,usage,reaper,herdr + PIXEL_AGENTS_PTY_HOST.
+- Đang dở: lane rs-svc-ledger (2.4). Linux clippy for pa-services cannot run here (ring/libsqlite3-sys need a Linux C compiler): only CI can check it, and the branch is not pushed. User checks: 1.4, 1.5, one day of daily use with all services listed.
+- Tiếp theo: review + merge 2.4, then 2.R per service (user), then P3 (3.0 slice plan).
 
 ## Đã thử
 
-| Cách                                                                        | Kết quả                       | Vì sao / bằng chứng                                                                                                                 |
-| --------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Plan v1: Rust front door routing by message type                            | thất bại (review blocked)     | in-process coupling cli.ts:322-364, fan-out companySnapshotRequest, privilege tiers                                                 |
-| Plan v2: async stubs only                                                   | thất bại (review blocked)     | sync getters/live objects need replicas; fixed in v3                                                                                |
-| Running rustRpc/contract tests after a merge without rebuilding dist/cli.js | thất bại (1 false red)        | tests run the prebuilt bundle; always `node esbuild.js` first                                                                       |
-| Trusting a lane's "contract green through the host" claim                   | thất bại (P1 found in review) | `cli.ts` always passed the bundled PTY helper, so the env swap never ran; ask lanes for process/log evidence the Rust side ran      |
-| Usage contract fixture 1 h / 1 day before now                               | thất bại after midnight       | both turns fell on one local day; fixed to local noon of two days (ea7918fc)                                                        |
-| `npm run build:webview` in worktrees                                        | thất bại                      | pre-existing tsc -b errors (BoardShell.tsx, CloudTerminal.tsx, transport/index.ts, cloudRows.test.ts); agents used `npx vite build` |
+| Cách                                                                        | Kết quả                                  | Vì sao / bằng chứng                                                                                                                 |
+| --------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Plan v1: Rust front door routing by message type                            | thất bại (review blocked)                | in-process coupling cli.ts:322-364, fan-out companySnapshotRequest, privilege tiers                                                 |
+| Plan v2: async stubs only                                                   | thất bại (review blocked)                | sync getters/live objects need replicas; fixed in v3                                                                                |
+| Running rustRpc/contract tests after a merge without rebuilding dist/cli.js | thất bại (1 false red)                   | tests run the prebuilt bundle; always `node esbuild.js` first                                                                       |
+| Trusting a lane's "contract green through the host" claim                   | thất bại (P1 found in review)            | `cli.ts` always passed the bundled PTY helper, so the env swap never ran; ask lanes for process/log evidence the Rust side ran      |
+| Usage contract fixture 1 h / 1 day before now                               | thất bại after midnight                  | both turns fell on one local day; fixed to local noon of two days (ea7918fc)                                                        |
+| `void` calls through a stub                                                 | thất bại (review P2 in reaper and herdr) | Node members never rejected; stub rpc rejects on disconnect → unhandled rejection kills Node; catch in the stub                     |
+| Auto-merging two lanes that both append to services.ts                      | xung đột xen kẽ                          | resolve as ours per hunk + append the other lane's whole block from stage :3                                                        |
+| `npm run build:webview` in worktrees                                        | thất bại                                 | pre-existing tsc -b errors (BoardShell.tsx, CloudTerminal.tsx, transport/index.ts, cloudRows.test.ts); agents used `npx vite build` |
 
 ## Ràng buộc đang có
 
