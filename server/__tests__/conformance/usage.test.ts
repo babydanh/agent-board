@@ -13,11 +13,12 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { cliUsageReader } from '../../src/cli.js';
 import { handleCompanyCommand } from '../../src/company/clientCommands.js';
 import { CompanyError } from '../../src/company/companyError.js';
 import type { OmpRunnerCommand } from '../../src/company/ompRunner.js';
 import { createUsageReader, type UsageControl } from '../../src/company/usagePage.js';
-import { rustUsage, USAGE_SERVICE } from '../../src/rust/services.js';
+import { type RustRpcEnv, rustUsage, USAGE_SERVICE } from '../../src/rust/services.js';
 import { BUILD_TIMEOUT_MS, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 // Passes through to Node's reader; the swap test checks it is never built.
@@ -446,7 +447,11 @@ describe.runIf(hasRust)('swap: usage listed', () => {
           services: null,
           privileged: true,
           executionAllowed: true,
-          usage: rustUsage((rust as RustServe).client, { command: setup.command, cwd: setup.cwd }),
+          // The reader cli.ts builds when the host lists usage.
+          usage: cliUsageReader(listed([USAGE_SERVICE]), (rust as RustServe).client, {
+            command: setup.command,
+            cwd: setup.cwd,
+          }),
         },
       );
       const deadline = Date.now() + 20_000;
@@ -472,4 +477,18 @@ describe.runIf(hasRust)('swap: usage listed', () => {
       vi.mocked(createUsageReader).mockImplementation(actual.createUsageReader);
     }
   });
+
+  it('TC-CONF-USAGE-11 usage not listed: cli.ts builds the Node reader', () => {
+    vi.mocked(createUsageReader).mockClear();
+    cliUsageReader(listed(['voice']), (rust as RustServe).client, {
+      command: setup.command,
+      cwd: setup.cwd,
+    });
+    expect(vi.mocked(createUsageReader)).toHaveBeenCalledTimes(1);
+  });
 });
+
+/** The host's RPC settings with `services` listed (the endpoint and secret are unused here). */
+function listed(services: string[]): RustRpcEnv {
+  return { endpoint: 'unused', secret: 'unused', services: new Set(services) };
+}

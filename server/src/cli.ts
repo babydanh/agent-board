@@ -29,7 +29,8 @@ import {
   COMPANY_PTY_HOST_FILENAME,
 } from './company/constants.js';
 import { FolderScope } from './company/folderScope.js';
-import { createUsageReader } from './company/usagePage.js';
+import type { OmpRunnerCommand } from './company/ompRunner.js';
+import { createUsageReader, type UsageControl } from './company/usagePage.js';
 import { openWorkspaceCompany } from './company/workspaceCompanyHost.js';
 import { CompanyWorkspaceRegistry } from './company/workspaceRegistry.js';
 import {
@@ -62,6 +63,7 @@ import {
   FOLDER_PICKER_SERVICE,
   isRustService,
   rustFolderPicker,
+  type RustRpcEnv,
   rustUsage,
   rustVoice,
   takeRustRpcEnv,
@@ -253,6 +255,25 @@ function reportTerminalStatus(
   }
 }
 
+/**
+ * The usage page's reader. Listed: Rust reads usage and asks Node for the OMP command
+ * (reverse rpc, design §5.8.7), so Node's reader is never built; otherwise Node's.
+ */
+export function cliUsageReader(
+  rust: RustRpcEnv | null,
+  rustRpc: RustRpcClient | null,
+  options: { command: () => OmpRunnerCommand; cwd: string },
+): UsageControl {
+  if (rustRpc && isRustService(rust, USAGE_SERVICE)) {
+    console.log('[Pixel Agents] Usage served by the Rust host');
+    return rustUsage(rustRpc, options);
+  }
+  return createUsageReader({
+    ...options,
+    logger: (message) => console.log(`[Pixel Agents] ${message}`),
+  });
+}
+
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -339,17 +360,7 @@ async function main(): Promise<void> {
       extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
       helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
     }).command;
-  // Listed: Rust reads usage and asks Node for the OMP command (reverse rpc, design §5.8.7).
-  const usage =
-    rustRpc && isRustService(rust, USAGE_SERVICE)
-      ? rustUsage(rustRpc, { command: usageCommand, cwd: args.workspace })
-      : createUsageReader({
-          command: usageCommand,
-          cwd: args.workspace,
-          logger: (message) => console.log(`[Pixel Agents] ${message}`),
-        });
-  if (rustRpc && isRustService(rust, USAGE_SERVICE))
-    console.log('[Pixel Agents] Usage served by the Rust host');
+  const usage = cliUsageReader(rust, rustRpc, { command: usageCommand, cwd: args.workspace });
 
   // Company folders: the initial one opens below; the board can open more and
   // switch between them. Only the active folder's traffic reaches the board.
