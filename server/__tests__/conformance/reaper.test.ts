@@ -490,6 +490,33 @@ describe.runIf(hasRust)('swap: reaper listed', () => {
     expect(warned).toEqual([expect.stringContaining('Browser reaper check failed')]);
     reaper.stop();
   });
+
+  it('TC-CONF-REAPER-15 the same client reconnecting sends start again, so the periodic check resumes', async () => {
+    const serve = rust as RustServe;
+    serve.client.close();
+    const client = await reconnect(serve);
+    const mine: BrowserReaperStatusMessage[] = [];
+    try {
+      const reaper = rustBrowserReaper(client, {
+        ...options(),
+        publish: (message: BrowserReaperStatusMessage) => mine.push(message),
+      });
+      reaper.start();
+      await expect.poll(() => mine.length).toBe(1);
+      // The pipe drops under the client; it reconnects by itself and resyncs.
+      (client as unknown as { socket: { destroy(): void } }).socket.destroy();
+      const answers = () =>
+        client.call('reaper.$replica').then(
+          () => true,
+          () => false,
+        );
+      await expect.poll(answers, { timeout: 5_000 }).toBe(true);
+      await expect.poll(() => mine.length, { timeout: 5_000 }).toBe(2);
+      reaper.stop();
+    } finally {
+      client.close();
+    }
+  }, 20_000);
 });
 
 /** The host's RPC settings with `services` listed (the endpoint and secret are unused here). */

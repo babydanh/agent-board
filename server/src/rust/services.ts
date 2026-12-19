@@ -280,6 +280,12 @@ export function rustBrowserReaper(
   // Node's start takes effect at once; a check sent right after must not overtake it.
   let started: Promise<void> = Promise.resolve();
   let warned = false;
+  let stopResync: (() => void) | undefined;
+  const sendStart = (): void => {
+    started = wire.start(options.enabled).catch((error: unknown) => {
+      console.error(`[Pixel Agents] rust reaper.start failed: ${(error as Error).message}`);
+    });
+  };
   // As the Node reaper, a check never rejects: callers fire it with `void` (clientMessageHandler).
   const settle = (call: Promise<void>): Promise<void> =>
     call.catch((error: unknown) => {
@@ -299,14 +305,18 @@ export function rustBrowserReaper(
         });
       }
       listening = true;
-      started = wire.start(options.enabled).catch((error: unknown) => {
-        console.error(`[Pixel Agents] rust reaper.start failed: ${(error as Error).message}`);
-      });
+      sendStart();
+      // Rust's periodic check ends when it finds no Node; this client reconnecting restarts it.
+      stopResync ??= client.onResync(sendStart);
       if (!options.enabled) {
         options.log('Browser reaper is off; idle omp headless browsers are left running.');
       }
     },
-    stop: () => wire.stop(),
+    stop: () => {
+      stopResync?.();
+      stopResync = undefined;
+      wire.stop();
+    },
     check: () => settle(started.then(() => wire.check())),
     reapNow: () => settle(started.then(() => wire.reapNow())),
   };

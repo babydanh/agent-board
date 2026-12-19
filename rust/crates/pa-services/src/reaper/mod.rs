@@ -14,7 +14,8 @@
 //! command is the reverse call `reaper.resolveCommand`
 //! on every check (§5.8.7: a failure skips that check). `stop` never reaches
 //! Rust: it detaches Node's connection (§5.8.1). The periodic check ends at the
-//! first tick that finds no Node to ask and starts again with the next `start`.
+//! first tick that finds no Node to ask and starts again with the next `start`, which
+//! Node also re-sends after its client reconnects.
 
 mod parse;
 mod probes;
