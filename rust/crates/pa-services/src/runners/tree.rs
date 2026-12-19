@@ -17,10 +17,15 @@ use std::io;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-#[cfg(not(windows))]
 use std::time::Duration;
 
 use tokio::process::{Child, Command};
+
+/// How often, and how many times, a released job is checked for being empty before it is kept.
+#[cfg(windows)]
+const RELEASE_CHECK_EVERY: Duration = Duration::from_millis(50);
+#[cfg(windows)]
+const RELEASE_CHECKS: u32 = 40;
 
 /// How long a dropped POSIX tree has after SIGTERM before its group gets SIGKILL.
 #[cfg(not(windows))]
@@ -93,7 +98,7 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
     use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
     command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-    let child = command.spawn()?;
+    let mut child = command.spawn()?;
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("the process ended before it started"))?;
@@ -102,9 +107,9 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
         .ok();
     // Resumed whether or not the job took it: a suspended process would hang the run.
     if let Err(error) = resume_main_thread(pid) {
-        if let Some(job) = job {
-            drop(job);
-        }
+        // Never left suspended, whether or not a job holds it.
+        let _ = child.start_kill();
+        drop(job);
         return Err(error);
     }
     let contained = job.is_some();
@@ -188,8 +193,8 @@ impl Tree {
     }
 
     /// The process ended on its own: its children are left running, as Node leaves them. On
-    /// Windows the job is kept open for the host's lifetime (so the host dying still stops them);
-    /// it is never dropped here, because dropping it would kill them.
+    /// Windows a job that still holds a process is kept open for the host's lifetime (so the host
+    /// dying still stops them), because dropping it would kill them; an empty one is closed.
     pub fn release(&self) {
         self.0.release();
     }
@@ -212,11 +217,28 @@ impl Shared {
 
     fn release(&self) {
         self.end();
-        if let Some(job) = guard(&self.job).take() {
-            // Deliberate leak of one kernel handle per released run; see `release`.
-            std::mem::forget(job);
-        }
+        let Some(job) = guard(&self.job).take() else {
+            return;
+        };
+        // The console host Windows gives the root (CREATE_NO_WINDOW) sits in the job for a moment
+        // after the root ended, so the job is watched off this thread for a short while.
+        off_thread(move || close_once_empty(job));
     }
+}
+
+/// Closes `job` once it holds no process, which kills nobody: nothing is left in it to start a
+/// process into it. A job still holding one after the wait (a child that outlived the root) is
+/// leaked on purpose, one kernel handle per such run; see `Tree::release`.
+#[cfg(windows)]
+fn close_once_empty(job: pa_os::job::KillOnCloseJob) {
+    for _ in 0..RELEASE_CHECKS {
+        if job.active_processes().is_ok_and(|count| count == 0) {
+            drop(job);
+            return;
+        }
+        std::thread::sleep(RELEASE_CHECK_EVERY);
+    }
+    std::mem::forget(job);
 }
 
 /// A job still held is dropped with the tree and kills it; a tree that never had one is stopped here.
