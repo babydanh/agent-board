@@ -17,9 +17,17 @@
 //! `pausing`/`stopping` transition of `pause`/`kill` happens before a
 //! later request is read (the future is polled once at admission). That is
 //! why a `notifyExit` sent while a pause waits for quiescence ends the pause
-//! as Node's does (TC-CONF-SUP-ORDER-01).
+//! as Node's does (TC-CONF-SUP-ORDER-01). Synchronous parts never read the
+//! OS: `registerRun` lists the run at once and reads its lineage on the
+//! blocking pool, and every ownership check waits for that read (Node's
+//! `settleCapture`); its answer carries the `startTime` it recorded, which
+//! the stub sends back when it registers the run again after a reconnect.
+//!
+//! An instance is created only for the generation of the connected peer and
+//! never for one that has closed, so a frame read after its Node child ended
+//! cannot leave a supervisor nobody disposes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
@@ -56,11 +64,18 @@ struct Instance {
     supervisor: Arc<ProcessSupervisor>,
 }
 
+/// Instances by `supervisorId`, and the generations already closed.
+#[derive(Default)]
+struct State {
+    instances: HashMap<String, Instance>,
+    closed: BTreeSet<u64>,
+}
+
 /// Supervisor instances by `supervisorId`.
 pub struct Supervisors {
     hub: Hub,
     os: Arc<dyn ProcessOs>,
-    instances: Mutex<HashMap<String, Instance>>,
+    state: Mutex<State>,
 }
 
 impl Supervisors {
@@ -76,7 +91,7 @@ impl Supervisors {
         Self {
             hub,
             os,
-            instances: Mutex::default(),
+            state: Mutex::default(),
         }
     }
 
@@ -84,7 +99,9 @@ impl Supervisors {
     /// ports fail at once, so each owned tree is killed after the grace.
     pub fn close_generation(&self, generation: u64) -> BoxFuture<()> {
         let ended: Vec<Arc<ProcessSupervisor>> = {
-            let mut instances = lock(&self.instances);
+            let mut state = lock(&self.state);
+            state.closed.insert(generation);
+            let instances = &mut state.instances;
             let ids: Vec<String> = instances
                 .iter()
                 .filter(|(_, instance)| instance.generation == generation)
@@ -107,17 +124,29 @@ impl Supervisors {
         })
     }
 
-    /// The instance of `id`, created for the connected generation on first use.
-    fn instance(&self, id: &str) -> Arc<ProcessSupervisor> {
-        let mut instances = lock(&self.instances);
-        let instance = instances.entry(id.to_owned()).or_insert_with(|| Instance {
-            generation: self.hub.generation().unwrap_or(0),
-            supervisor: Arc::new(ProcessSupervisor::new(SupervisorOptions {
-                os: Some(Arc::clone(&self.os)),
-                ..SupervisorOptions::default()
-            })),
-        });
-        Arc::clone(&instance.supervisor)
+    /// The instance of `id` and its generation, created for the connected
+    /// generation on first use.
+    ///
+    /// # Errors
+    /// `NotConnected` without a peer that announced a generation, or when
+    /// that generation has closed (a frame read after its Node child ended).
+    fn instance(&self, id: &str) -> Result<(Arc<ProcessSupervisor>, u64), RpcError> {
+        let generation = self.hub.generation().ok_or(RpcError::NotConnected)?;
+        let mut state = lock(&self.state);
+        if state.closed.contains(&generation) {
+            return Err(RpcError::NotConnected);
+        }
+        let instance = state
+            .instances
+            .entry(id.to_owned())
+            .or_insert_with(|| Instance {
+                generation,
+                supervisor: Arc::new(ProcessSupervisor::new(SupervisorOptions {
+                    os: Some(Arc::clone(&self.os)),
+                    ..SupervisorOptions::default()
+                })),
+            });
+        Ok((Arc::clone(&instance.supervisor), instance.generation))
     }
 
     /// The synchronous part of one call; the future only waits.
@@ -127,17 +156,24 @@ impl Supervisors {
         params: &Value,
     ) -> Result<BoxFuture<Result<Value, RpcError>>, RpcError> {
         let id = text(params, "supervisorId")?;
-        let supervisor = self.instance(id);
+        let (supervisor, generation) = self.instance(id)?;
         Ok(match method {
             "create" => ready(Ok(Value::Null)),
             "registerRun" => {
-                let input = self.register_input(id, params)?;
-                ready(
-                    supervisor
-                        .register_run(input)
-                        .map(|r| record_json(&r))
-                        .map_err(|error| company(&error)),
-                )
+                let input = self.register_input(id, generation, params)?;
+                let (record, capture) = supervisor
+                    .register_run_deferred(input)
+                    .map_err(|error| company(&error))?;
+                // The lineage read probes the OS (a `ps` spawn on macOS): off the read loop.
+                let read = tokio::task::spawn_blocking(move || capture.capture());
+                Box::pin(async move {
+                    let reference = read.await.map_err(|error| {
+                        RpcError::service("CompanyError", None, error.to_string())
+                    })?;
+                    let mut answer = record_json(&record);
+                    answer["startTime"] = json!(reference.start_time_ms);
+                    Ok(answer)
+                })
             }
             "getRun" => {
                 let record = supervisor.get_run(text(params, "runId")?);
@@ -190,6 +226,7 @@ impl Supervisors {
                 );
                 // The probe reads the OS (a `ps` spawn on macOS): off the read loop.
                 Box::pin(async move {
+                    supervisor.settle_run(&run_id).await;
                     let verdict = tokio::task::spawn_blocking(move || {
                         supervisor.verify_run_ownership(&run_id, epoch)
                     })
@@ -210,7 +247,12 @@ impl Supervisors {
         })
     }
 
-    fn register_input(&self, id: &str, params: &Value) -> Result<RegisterRun, RpcError> {
+    fn register_input(
+        &self,
+        id: &str,
+        generation: u64,
+        params: &Value,
+    ) -> Result<RegisterRun, RpcError> {
         let run_id = text(params, "runId")?.to_owned();
         let pid = u32::try_from(number(params, "pid")?)
             .map_err(|_| RpcError::InvalidParams("pid out of range".to_owned()))?;
@@ -218,7 +260,7 @@ impl Supervisors {
             params["ports"].as_bool().unwrap_or(false).then(|| {
                 Arc::new(NodePorts {
                     hub: self.hub.clone(),
-                    generation: self.hub.generation().unwrap_or(0),
+                    generation,
                     supervisor_id: id.to_owned(),
                     run_id: run_id.clone(),
                 }) as Arc<dyn RunPorts>
@@ -269,7 +311,7 @@ impl NodePorts {
             // call gives its in-flight permit back while it waits.
             tokio::task::yield_now().await;
             // A port of an ended generation must never reach the next Node child.
-            if self.hub.generation().unwrap_or(0) != self.generation {
+            if self.hub.generation() != Some(self.generation) {
                 return Err(PortError::from(RpcError::NotConnected));
             }
             let mut params = json!({

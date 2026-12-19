@@ -1727,3 +1727,95 @@ fn tool_path_should_fall_back_to_usr_bin() {
 fn tool_path_should_not_fall_back_to_path_lookup() {
     assert_eq!(procfs::tool_path("ps", &procfs::TOOL_DIRS, |_| false), None);
 }
+
+// ── Deferred lineage read (the RPC slice registers in its read loop) ──────
+
+fn deferred_input(run_id: &str, pid: u32, start: Option<u64>) -> RegisterRun {
+    RegisterRun {
+        run_id: run_id.to_owned(),
+        session_id: "session".to_owned(),
+        run_epoch: 1,
+        pid,
+        image_name: "omp.exe".to_owned(),
+        start_time_ms: start,
+        ports: None,
+    }
+}
+
+fn deferred_supervisor(facts: &[(u32, ProbeResult)]) -> (Arc<ProcessSupervisor>, Arc<FakeOs>) {
+    let os = Arc::new(FakeOs::default());
+    for (pid, fact) in facts {
+        os.fact(*pid, fact.clone());
+    }
+    let supervisor = Arc::new(ProcessSupervisor::new(SupervisorOptions {
+        os: Some(os.clone()),
+        ..SupervisorOptions::default()
+    }));
+    (supervisor, os)
+}
+
+#[tokio::test]
+async fn a_kill_before_the_deferred_lineage_read_should_wait_for_it_and_kill() {
+    let (supervisor, os) = deferred_supervisor(&[(500, running(500, "omp.exe", Some(1_000)))]);
+    let (record, capture) = supervisor
+        .register_run_deferred(deferred_input("run-deferred", 500, None))
+        .unwrap();
+    assert_eq!(record.state, RunState::Starting);
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        capture.capture()
+    });
+    let killed = supervisor.kill("run-deferred", 1).await.unwrap();
+    assert_eq!(reader.join().unwrap().start_time_ms, Some(1_000));
+    assert_eq!(
+        (killed.state, os.terminations().contains(&500)),
+        (RunState::Stopped, true)
+    );
+}
+
+#[tokio::test]
+async fn a_deferred_read_should_keep_the_start_time_it_was_given() {
+    let (supervisor, _os) = deferred_supervisor(&[(500, running(500, "omp.exe", Some(9_000)))]);
+    let (_, capture) = supervisor
+        .register_run_deferred(deferred_input("run-given", 500, Some(1_000)))
+        .unwrap();
+    assert_eq!(capture.capture().start_time_ms, Some(1_000));
+    let refused = supervisor.kill("run-given", 1).await.unwrap_err();
+    assert_eq!(refused.code(), "ownership_conflict");
+}
+
+#[tokio::test]
+async fn a_deferred_read_finishing_after_the_exit_should_track_nothing() {
+    let (supervisor, _os) = deferred_supervisor(&[(500, running(500, "omp.exe", Some(1_000)))]);
+    let (_, capture) = supervisor
+        .register_run_deferred(deferred_input("run-exited", 500, None))
+        .unwrap();
+    supervisor.notify_exit("run-exited", ExitDetail::default());
+    let _ = capture.capture();
+    assert_clean_baseline(&supervisor);
+}
+
+#[tokio::test]
+async fn a_dropped_pending_read_should_not_hold_the_checks() {
+    let (supervisor, _os) = deferred_supervisor(&[(500, running(500, "omp.exe", Some(1_000)))]);
+    let (_, capture) = supervisor
+        .register_run_deferred(deferred_input("run-dropped", 500, Some(1_000)))
+        .unwrap();
+    drop(capture);
+    let verdict =
+        tokio::time::timeout(Duration::from_secs(5), supervisor.settle_run("run-dropped")).await;
+    assert!(verdict.is_ok());
+}
+
+#[test]
+fn a_deferred_registration_of_a_supervised_run_should_be_refused() {
+    let (supervisor, _os) = deferred_supervisor(&[]);
+    let _pending = supervisor
+        .register_run_deferred(deferred_input("run-twice", 500, None))
+        .unwrap();
+    let refused = supervisor
+        .register_run_deferred(deferred_input("run-twice", 500, None))
+        .err()
+        .map(|error| error.code());
+    assert_eq!(refused, Some("company_run_already_registered"));
+}
