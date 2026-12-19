@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const FAKES_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fakes');
 const FAKES_BIN = path.join(FAKES_ROOT, 'bin');
@@ -23,6 +23,30 @@ const CSC = path.join(
   'v4.0.30319',
   'csc.exe',
 );
+
+/** One file per P3 slice, `contract/fakes/slices/<slice>.ts`, so slice lanes never edit this file. */
+const SLICE_FAKES_DIR = path.join(FAKES_ROOT, 'slices');
+
+/** What one slice adds to the fakes: the fake programs its contract tests install. */
+export interface SliceFakes {
+  readonly programs: readonly string[];
+}
+
+/** Every slice's fakes file, keyed by file name (the slice), found by a directory scan. */
+export async function loadSliceFakes(): Promise<Record<string, SliceFakes>> {
+  const files = fs
+    .readdirSync(SLICE_FAKES_DIR)
+    .filter((name) => name.endsWith('.ts'))
+    .sort();
+  const loaded: Record<string, SliceFakes> = {};
+  for (const name of files) {
+    const module = (await import(pathToFileURL(path.join(SLICE_FAKES_DIR, name)).href)) as {
+      fakes?: SliceFakes;
+    };
+    if (module.fakes) loaded[name.slice(0, -'.ts'.length)] = module.fakes;
+  }
+  return loaded;
+}
 
 /** The fake omp entry point: set OMP_CLI_ENTRY to it and BUN to a Node executable. */
 export const OMP_FAKE_ENTRY = path.join(FAKES_BIN, 'omp.cjs');

@@ -12,11 +12,12 @@
 import type { TerminalPeek } from '../company/clientCommands.js';
 import { FLEET_TERMINAL_ID_BASE } from '../fleet/constants.js';
 import type { HerdrLink } from '../herdr/herdrLink.js';
-import type { PtySessionManager } from '../terminal/ptySessionManager.js';
+import type { PtySessionManagerPort } from '../rust/terminal.js';
 import type { ShareFeed } from './shareRoutes.js';
 import type { ShareTarget } from './shareStore.js';
 
-export const SHARE_REASON_NOT_CLOUD = 'Chỉ share được phiên cloud, phiên omp của board hoặc pane herdr, không share terminal của máy này.';
+export const SHARE_REASON_NOT_CLOUD =
+  'Chỉ share được phiên cloud, phiên omp của board hoặc pane herdr, không share terminal của máy này.';
 export const SHARE_REASON_NO_TERMINAL = 'Phiên này không còn chạy nên không share được.';
 
 /** A herdr screen watch lapses 30 s after its last renewal; renewing well inside that keeps it open. */
@@ -31,11 +32,11 @@ const HERDR_MIN_ROWS = 24;
 const HERDR_MAX_ROWS = 300;
 /** Clear the screen and scrollback, then home the cursor: every herdr update repaints from the top. */
 const REPAINT = '\x1b[2J\x1b[3J\x1b[H';
- 
+
 const ANSI_PATTERN = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 export interface ShareTargetSources {
-  readonly ptyManager?: Pick<PtySessionManager, 'has' | 'get'>;
+  readonly ptyManager?: Pick<PtySessionManagerPort, 'has' | 'get'>;
   readonly herdr?: Pick<HerdrLink, 'snapshot' | 'read' | 'watch' | 'onScreen' | 'onAgents'> | null;
   /** A read-only view of an omp session's live terminal, or undefined when it has none. */
   readonly companyPeek?: (sessionId: string) => TerminalPeek | undefined;
@@ -55,7 +56,10 @@ function toTerminalLines(text: string): string {
 /** Size that fits a screen of text: wide enough for its longest visible line, tall enough for all of it. */
 function sizeFor(text: string): { cols: number; rows: number } {
   const lines = text.split(/\r?\n/);
-  const widest = lines.reduce((max, line) => Math.max(max, [...line.replace(ANSI_PATTERN, '')].length), 0);
+  const widest = lines.reduce(
+    (max, line) => Math.max(max, [...line.replace(ANSI_PATTERN, '')].length),
+    0,
+  );
   return {
     cols: Math.min(Math.max(widest, HERDR_MIN_COLS), HERDR_MAX_COLS),
     rows: Math.min(Math.max(lines.length, HERDR_MIN_ROWS), HERDR_MAX_ROWS),
@@ -124,9 +128,13 @@ export function createShareTargets(sources: ShareTargetSources): ShareTargets {
       switch (target.kind) {
         case 'cloud':
           if (target.terminalId <= FLEET_TERMINAL_ID_BASE) return SHARE_REASON_NOT_CLOUD;
-          return sources.ptyManager?.has(target.terminalId) === true ? null : SHARE_REASON_NO_TERMINAL;
+          return sources.ptyManager?.has(target.terminalId) === true
+            ? null
+            : SHARE_REASON_NO_TERMINAL;
         case 'company':
-          return sources.companyPeek?.(target.sessionId) === undefined ? SHARE_REASON_NO_TERMINAL : null;
+          return sources.companyPeek?.(target.sessionId) === undefined
+            ? SHARE_REASON_NO_TERMINAL
+            : null;
         case 'herdr':
           return herdrHas(target.paneId) ? null : SHARE_REASON_NO_TERMINAL;
       }
@@ -134,11 +142,15 @@ export function createShareTargets(sources: ShareTargetSources): ShareTargets {
     feedFor(target) {
       switch (target.kind) {
         case 'cloud':
-          return target.terminalId <= FLEET_TERMINAL_ID_BASE ? undefined : sources.ptyManager?.get(target.terminalId);
+          return target.terminalId <= FLEET_TERMINAL_ID_BASE
+            ? undefined
+            : sources.ptyManager?.get(target.terminalId);
         case 'company':
           return sources.companyPeek?.(target.sessionId);
         case 'herdr':
-          return sources.herdr && herdrHas(target.paneId) ? herdrFeed(sources.herdr, target.paneId) : undefined;
+          return sources.herdr && herdrHas(target.paneId)
+            ? herdrFeed(sources.herdr, target.paneId)
+            : undefined;
       }
     },
   };

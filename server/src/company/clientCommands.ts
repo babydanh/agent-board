@@ -47,6 +47,8 @@ import {
   type HerdrLink,
   isHerdrKey,
 } from '../herdr/herdrLink.js';
+import type { SquadServicePort } from '../rust/squad.js';
+import type { WorkItemServicePort } from '../rust/workItems.js';
 import type { BrowserReaperControl } from './browserReaper.js';
 import { readClaudeTranscriptLog } from './claudeCode/claudeTranscriptLog.js';
 import type {
@@ -75,11 +77,9 @@ import {
   SESSION_LOG_MAX_LIMIT,
   sessionLogDirectory,
 } from './sessionLog.js';
-import type { SquadService } from './squad/squadService.js';
 import type { UsageControl } from './usagePage.js';
 import { isSquadSettings } from './workItems/squadSettings.js';
 import { isItemRole, isWorkItemAssignee, type WorkItemDraft } from './workItems/workItemModel.js';
-import type { WorkItemService } from './workItems/workItemService.js';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspaceFiles.js';
 
 /** Opens a folder dialog on the board's machine: the canonical folder chosen, or null on cancel. */
@@ -160,9 +160,9 @@ export interface CompanyCommandServices {
   /** One managed session's description; a live run is asked, otherwise its record answers. */
   sessionInfo(sessionId: string): Promise<AgentInfo>;
   /** The folder's manual work items; absent on a follower, which cannot change them. */
-  workItems?: WorkItemService;
+  workItems?: WorkItemServicePort;
   /** The folder's squad leader; absent on a follower, which cannot start a squad. */
-  squad?: SquadService;
+  squad?: SquadServicePort;
 }
 
 /**

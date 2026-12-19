@@ -25,23 +25,28 @@ import {
   listDirectories,
 } from './directories.js';
 import { collectDirectorySuggestions } from './directorySuggestions.js';
-import { handleFleetMessage } from './fleet/handler.js';
+import { type FleetCommandContext, handleFleetMessage } from './fleet/handler.js';
 import type { HerdrLink } from './herdr/herdrLink.js';
 import { hostDirectory } from './hostDirectory.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
 import { handleLedgerMessage } from './ledger/handler.js';
 import type { LedgerService } from './ledger/ledgerService.js';
 import { handleLibraryMessage } from './library/handler.js';
+import { resolveProofPath } from './library/storage.js';
 import { handleProjectMessage, type ProjectCommandContext } from './projects/handler.js';
 import { herdrProjectSessions } from './projects/projectTree.js';
 import type { ConsentEffects } from './providers/hook/consentExecutor.js';
 import { applyConsentChoice } from './providers/hook/consentExecutor.js';
 import { hooksConsentRequest } from './providers/hook/consentGate.js';
 import { claudeProvider, hookProviderById, hookProviders } from './providers/index.js';
+import { rustFleet } from './rust/fleet.js';
+import { type LibrarySeam, rustLibrary } from './rust/library.js';
+import { rustProjects } from './rust/projects.js';
+import { type MessageFamily, rustSlice } from './rust/slices.js';
+import type { PtySessionManagerPort } from './rust/terminal.js';
 import { handleShareMessage } from './share/handler.js';
 import type { ShareStore } from './share/shareStore.js';
 import type { ShareTargets } from './share/targets.js';
-import type { PtySessionManager } from './terminal/ptySessionManager.js';
 import { launchStandaloneAgent } from './terminal/standaloneAgentLauncher.js';
 
 type WsSend = (message: Record<string, unknown>) => void;
@@ -71,6 +76,8 @@ export interface AssetCache {
 }
 
 export interface ClientMessageContext {
+  /** This socket's id, unique per `/ws` connection: slices that keep state per socket (F kind) key on it. */
+  socketId: string;
   store: AgentStateStore;
   runtime?: AgentRuntime;
   cache: AssetCache | null;
@@ -114,7 +121,7 @@ export interface ClientMessageContext {
   companyViewMode?: () => CompanyViewMode;
   /** PTY terminals for standalone-launched agents. Absent in VS Code embedded
    *  mode, where the editor owns terminal lifecycle. */
-  ptyManager?: PtySessionManager;
+  ptyManager?: PtySessionManagerPort;
   /** Ledger board service for this process; null or absent when the ledger is not wired. */
   ledger?: LedgerService | null;
   getLocalGuard?: () => GitGuardReport | null;
@@ -123,6 +130,40 @@ export interface ClientMessageContext {
   shareTargets?: ShareTargets;
   /** Project persistence and checkout discovery; request privilege is supplied per socket. */
   projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'>;
+}
+
+// ── Message families a slice may serve in Rust (F kind, design §12b.2) ──
+
+const NODE_LIBRARY: LibrarySeam = {
+  handle: handleLibraryMessage,
+  resolveProofPath,
+  socketClosed: () => undefined,
+};
+
+/** The library family and its proof files: Rust when `library` is listed, else today's handlers. */
+export function librarySlice(): LibrarySeam {
+  return rustSlice('library', rustLibrary, () => NODE_LIBRARY);
+}
+
+function fleetFamily(): MessageFamily<FleetCommandContext> {
+  return rustSlice<MessageFamily<FleetCommandContext>>('fleet', rustFleet, () => ({
+    handle: handleFleetMessage,
+    socketClosed: () => undefined,
+  }));
+}
+
+/** The project family; the project runtime itself is the same slice's, built in `cli.ts`. */
+export function projectFamily(): MessageFamily<ProjectCommandContext> {
+  return rustSlice<MessageFamily<ProjectCommandContext>>('projects', rustProjects, () => ({
+    handle: handleProjectMessage,
+    socketClosed: () => undefined,
+  }));
+}
+
+/** A `/ws` socket closed: every family that keeps per-socket state forgets it. */
+export function socketClosed(socketId: string): void {
+  const families: MessageFamily<unknown>[] = [librarySlice(), fleetFamily(), projectFamily()];
+  for (const family of families) family.socketClosed(socketId);
 }
 
 // ── Setting key constants (mirror adapters/vscode/constants.ts) ──
@@ -205,8 +246,9 @@ export function handleClientMessage(
   }
 
   if (
-    handleLibraryMessage(msg, (message) => send(message as unknown as Record<string, unknown>), {
+    librarySlice().handle(msg, (message) => send(message as unknown as Record<string, unknown>), {
       privileged: ctx.privileged === true,
+      socketId: ctx.socketId,
     })
   ) {
     return;
@@ -224,11 +266,12 @@ export function handleClientMessage(
   }
 
   if (
-    handleFleetMessage(msg, (message) => send(message as unknown as Record<string, unknown>), {
+    fleetFamily().handle(msg, (message) => send(message as unknown as Record<string, unknown>), {
       ledger: ctx.ledger ?? null,
       ptyManager: ctx.ptyManager ?? null,
       getLocalGuard: ctx.getLocalGuard,
       privileged: ctx.privileged === true,
+      socketId: ctx.socketId,
     })
   ) {
     return;
@@ -247,11 +290,12 @@ export function handleClientMessage(
   }
 
   if (
-    handleProjectMessage(msg, (message) => send(message as unknown as Record<string, unknown>), {
+    projectFamily().handle(msg, (message) => send(message as unknown as Record<string, unknown>), {
       ...ctx.projects,
       privileged: ctx.privileged === true,
       agents: ctx.store.values(),
       herdrSessions: () => herdrProjectSessions(ctx.herdr?.snapshot()),
+      socketId: ctx.socketId,
     })
   ) {
     return;

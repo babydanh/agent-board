@@ -1,4 +1,6 @@
 import type { RoleProfile } from '../../../core/src/company.js';
+import { rustOmpBridge } from '../rust/ompBridge.js';
+import { rustSlice } from '../rust/slices.js';
 import { CompanyError } from './companyError.js';
 import {
   COMPANY_DEFAULT_TERMINAL_COLS,
@@ -135,7 +137,8 @@ export class OmpRunner {
     this.runEpoch = input.runEpoch;
     this.ptySessionId = `${input.sessionId}:${input.runEpoch}`;
     try {
-      const createBridge = this.options.createBridge ?? createOmpBridge;
+      const createBridge =
+        this.options.createBridge ?? rustSlice('ompBridge', rustOmpBridge, () => createOmpBridge);
       this.bridge = createBridge({
         sessionId: input.sessionId,
         runEpoch: input.runEpoch,

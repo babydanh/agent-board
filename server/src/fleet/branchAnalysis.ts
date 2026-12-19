@@ -1,8 +1,12 @@
-import type { FleetBranchAnalysis, FleetBranchOverlap, LedgerView } from '../../../core/src/messages.js';
+import type {
+  FleetBranchAnalysis,
+  FleetBranchOverlap,
+  LedgerView,
+} from '../../../core/src/messages.js';
 import type { GitRunner } from '../ledger/git.js';
 import { compareProjectBranches } from '../projects/branchCompareEngine.js';
+import type { CloudControlPort } from '../rust/fleet.js';
 import { githubRepositoryFromOrigin } from './branchPullRequests.js';
-import type { CloudControl } from './cloudControl.js';
 import { FLEET_STALE_AFTER_MS } from './constants.js';
 import type { FleetHubResponse } from './hubClient.js';
 
@@ -23,7 +27,7 @@ export interface FleetBranchAnalysisSnapshot {
 
 export interface FleetBranchAnalysisDeps {
   readonly git: GitRunner;
-  readonly cloud: CloudControl;
+  readonly cloud: CloudControlPort;
 }
 
 export interface FleetBranchAnalysisService {
@@ -74,7 +78,12 @@ interface PairAnalysis {
   readonly mergeClean: boolean | null;
 }
 
-const EMPTY_SNAPSHOT: FleetBranchAnalysisSnapshot = { analyses: [], pending: false, pairs: 0, conflicts: 0 };
+const EMPTY_SNAPSHOT: FleetBranchAnalysisSnapshot = {
+  analyses: [],
+  pending: false,
+  pairs: 0,
+  conflicts: 0,
+};
 
 export function createFleetBranchAnalysisService(): FleetBranchAnalysisService {
   let snapshot = EMPTY_SNAPSHOT;
@@ -83,7 +92,7 @@ export function createFleetBranchAnalysisService(): FleetBranchAnalysisService {
   let callbacks: (() => void)[] = [];
   const branchCache = new Map<string, BranchFiles>();
   const pairCache = new Map<string, boolean | null>();
-  const remoteRunners = new WeakMap<CloudControl, Map<string, Promise<GitRunner>>>();
+  const remoteRunners = new WeakMap<CloudControlPort, Map<string, Promise<GitRunner>>>();
 
   return {
     getSnapshot: () => snapshot,
@@ -97,7 +106,12 @@ export function createFleetBranchAnalysisService(): FleetBranchAnalysisService {
       if (completedKey === key) return;
       pendingKey = key;
       callbacks = onComplete === undefined ? [] : [onComplete];
-      snapshot = { analyses: [], pending: true, pairs: snapshot.pairs, conflicts: snapshot.conflicts };
+      snapshot = {
+        analyses: [],
+        pending: true,
+        pairs: snapshot.pairs,
+        conflicts: snapshot.conflicts,
+      };
       void analyze(localView, response, deps, branchCache, pairCache, remoteRunners)
         .then((result) => {
           if (pendingKey !== key) return;
@@ -126,19 +140,27 @@ async function analyze(
   deps: FleetBranchAnalysisDeps,
   branchCache: Map<string, BranchFiles>,
   pairCache: Map<string, boolean | null>,
-  remoteRunners: WeakMap<CloudControl, Map<string, Promise<GitRunner>>>,
+  remoteRunners: WeakMap<CloudControlPort, Map<string, Promise<GitRunner>>>,
 ): Promise<FleetBranchAnalysisSnapshot> {
   const candidates = selectCandidates(await collectCandidates(localView, response, deps.git));
   const analyzed: AnalyzedBranch[] = [];
   await runLimited(candidates, BRANCH_CONCURRENCY, async (candidate) => {
     let git = candidate.git;
-    if (!hasCachedSummary(candidate, branchCache) && git === undefined && candidate.machine !== undefined) {
+    if (
+      !hasCachedSummary(candidate, branchCache) &&
+      git === undefined &&
+      candidate.machine !== undefined
+    ) {
       git = await remoteGitRunner(deps.cloud, candidate.machine, remoteRunners);
     }
     const files = await analyzeAgainstMain(candidate, git, branchCache);
     if (files === null) return;
     const changedFiles = [...new Set([...files.committedFiles, ...candidate.dirtyFiles])].sort();
-    analyzed.push({ candidate: git === undefined ? candidate : { ...candidate, git }, files, changedFiles });
+    analyzed.push({
+      candidate: git === undefined ? candidate : { ...candidate, git },
+      files,
+      changedFiles,
+    });
   });
   analyzed.sort((left, right) => left.candidate.id.localeCompare(right.candidate.id));
 
@@ -161,7 +183,8 @@ async function analyze(
   const pairs: PairAnalysis[] = [];
   await runLimited(pairInputs, BRANCH_CONCURRENCY, async ({ left, right, files }) => {
     const committedOverlap = files.some(
-      (file) => left.files.committedFiles.includes(file) && right.files.committedFiles.includes(file),
+      (file) =>
+        left.files.committedFiles.includes(file) && right.files.committedFiles.includes(file),
     );
     const mergeClean = committedOverlap
       ? await comparePair(left, right, pairCache, deps.cloud, remoteRunners)
@@ -175,31 +198,39 @@ async function analyze(
       mergeClean,
     });
   });
-  pairs.sort((left, right) => left.leftId.localeCompare(right.leftId) || left.rightId.localeCompare(right.rightId));
+  pairs.sort(
+    (left, right) =>
+      left.leftId.localeCompare(right.leftId) || left.rightId.localeCompare(right.rightId),
+  );
 
   const analyses = analyzed.map(({ candidate, changedFiles }) => {
     const overlaps: FleetBranchOverlap[] = pairs.flatMap((pair) => {
       if (pair.leftId === candidate.id) {
-        return [{ branch: pair.rightBranch, files: pair.files.slice(0, 20), mergeClean: pair.mergeClean }];
+        return [
+          { branch: pair.rightBranch, files: pair.files.slice(0, 20), mergeClean: pair.mergeClean },
+        ];
       }
       if (pair.rightId === candidate.id) {
-        return [{ branch: pair.leftBranch, files: pair.files.slice(0, 20), mergeClean: pair.mergeClean }];
+        return [
+          { branch: pair.leftBranch, files: pair.files.slice(0, 20), mergeClean: pair.mergeClean },
+        ];
       }
       return [];
     });
     const conflict = overlaps.find((overlap) => overlap.mergeClean === false);
     const unverifiedOverlap = overlaps.find((overlap) => overlap.mergeClean === null);
-    const suggestion = conflict !== undefined
-      ? `Xử lý xung đột với nhánh ${conflict.branch}`
-      : unverifiedOverlap !== undefined
-        ? `Kiểm tra xung đột với nhánh ${unverifiedOverlap.branch}`
-        : candidate.dirtyFiles.length > 0
-          ? 'Commit thay đổi trước khi push'
-          : (candidate.unpushed ?? candidate.ahead) > 0
-            ? 'Push nhánh'
-            : changedFiles.length === 0
-              ? 'Chưa có thay đổi so với origin/main'
-              : 'Gộp qua merge-lane';
+    const suggestion =
+      conflict !== undefined
+        ? `Xử lý xung đột với nhánh ${conflict.branch}`
+        : unverifiedOverlap !== undefined
+          ? `Kiểm tra xung đột với nhánh ${unverifiedOverlap.branch}`
+          : candidate.dirtyFiles.length > 0
+            ? 'Commit thay đổi trước khi push'
+            : (candidate.unpushed ?? candidate.ahead) > 0
+              ? 'Push nhánh'
+              : changedFiles.length === 0
+                ? 'Chưa có thay đổi so với origin/main'
+                : 'Gộp qua merge-lane';
     return {
       id: candidate.id,
       repo: candidate.repo,
@@ -229,11 +260,21 @@ async function collectCandidates(
 ): Promise<BranchCandidate[]> {
   const candidates: BranchCandidate[] = [];
   for (const repo of localView?.repos ?? []) {
-    const origin = await git.run(repo.repo, ['remote', 'get-url', 'origin'], GIT_OPTIONS).catch(() => null);
-    const githubRepo = githubRepositoryFromOrigin(origin?.ok && !origin.truncated ? origin.stdout.trim() : '');
+    const origin = await git
+      .run(repo.repo, ['remote', 'get-url', 'origin'], GIT_OPTIONS)
+      .catch(() => null);
+    const githubRepo = githubRepositoryFromOrigin(
+      origin?.ok && !origin.truncated ? origin.stdout.trim() : '',
+    );
     const repoKey = githubRepo === null ? `local:${repo.repo}` : githubRepo;
     for (const worktree of repo.worktrees) {
-      if (worktree.isMain || worktree.branch === null || worktree.branch === '' || worktree.gitError !== undefined) continue;
+      if (
+        worktree.isMain ||
+        worktree.branch === null ||
+        worktree.branch === '' ||
+        worktree.gitError !== undefined
+      )
+        continue;
       candidates.push({
         id: `local:${worktree.path}:${worktree.branch}`,
         repoKey,
@@ -261,7 +302,9 @@ async function collectCandidates(
         repo: repo.repo ?? repo.path,
         repoPath: repo.path,
         branch: repo.branch,
-        ...(typeof repo.head === 'string' && SHA_PATTERN.test(repo.head) ? { head: repo.head } : {}),
+        ...(typeof repo.head === 'string' && SHA_PATTERN.test(repo.head)
+          ? { head: repo.head }
+          : {}),
         ...(typeof repo.origin_main === 'string' && SHA_PATTERN.test(repo.origin_main)
           ? { originMain: repo.origin_main }
           : {}),
@@ -297,15 +340,17 @@ function selectCandidates(candidates: readonly BranchCandidate[]): BranchCandida
 }
 
 function hasCachedSummary(candidate: BranchCandidate, cache: Map<string, BranchFiles>): boolean {
-  return candidate.head !== undefined &&
+  return (
+    candidate.head !== undefined &&
     candidate.originMain !== undefined &&
-    cache.has(`${candidate.head}\0${candidate.originMain}`);
+    cache.has(`${candidate.head}\0${candidate.originMain}`)
+  );
 }
 
 async function remoteGitRunner(
-  cloud: CloudControl,
+  cloud: CloudControlPort,
   machine: string,
-  remoteRunners: WeakMap<CloudControl, Map<string, Promise<GitRunner>>>,
+  remoteRunners: WeakMap<CloudControlPort, Map<string, Promise<GitRunner>>>,
 ): Promise<GitRunner | undefined> {
   const runners = remoteRunners.get(cloud) ?? new Map<string, Promise<GitRunner>>();
   remoteRunners.set(cloud, runners);
@@ -341,10 +386,20 @@ async function analyzeAgainstMain(
   if (cached !== undefined) return cached;
   try {
     const result = await compareProjectBranches(
-      { type: 'projectBranchCompareRequest', requestId: 'fleet-branch-analysis', repo: candidate.repoPath, branchA: BASE_REF, branchB: candidate.branch },
+      {
+        type: 'projectBranchCompareRequest',
+        requestId: 'fleet-branch-analysis',
+        repo: candidate.repoPath,
+        branchA: BASE_REF,
+        branchB: candidate.branch,
+      },
       { git, knownRepos: [candidate.repoPath] },
     );
-    const actual = { head: result.b.head, base: result.a.head, committedFiles: result.files.filter((file) => file.inB).map((file) => file.path) };
+    const actual = {
+      head: result.b.head,
+      base: result.a.head,
+      committedFiles: result.files.filter((file) => file.inB).map((file) => file.path),
+    };
     remember(cache, `${actual.head}\0${actual.base}`, actual);
     return actual;
   } catch {
@@ -356,8 +411,8 @@ async function comparePair(
   left: AnalyzedBranch,
   right: AnalyzedBranch,
   cache: Map<string, boolean | null>,
-  cloud: CloudControl,
-  remoteRunners: WeakMap<CloudControl, Map<string, Promise<GitRunner>>>,
+  cloud: CloudControlPort,
+  remoteRunners: WeakMap<CloudControlPort, Map<string, Promise<GitRunner>>>,
 ): Promise<boolean | null> {
   const heads = [left.files.head, right.files.head].sort();
   const key = `${left.candidate.repoKey}\0${heads[0]}\0${heads[1]}`;
@@ -390,10 +445,19 @@ async function comparePair(
   return null;
 }
 
-async function resolveSha(git: GitRunner, repo: string, ref: string, reported?: string): Promise<string | null> {
+async function resolveSha(
+  git: GitRunner,
+  repo: string,
+  ref: string,
+  reported?: string,
+): Promise<string | null> {
   if (reported !== undefined && SHA_PATTERN.test(reported)) return reported;
   try {
-    const result = await git.run(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], GIT_OPTIONS);
+    const result = await git.run(
+      repo,
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
+      GIT_OPTIONS,
+    );
     const sha = result.stdout.trim();
     return result.ok && !result.truncated && SHA_PATTERN.test(sha) ? sha : null;
   } catch {
@@ -405,7 +469,10 @@ function mainModules(files: readonly string[]): { name: string; count: number }[
   const counts = new Map<string, number>();
   for (const file of files) {
     const segments = file.split('/').filter(Boolean);
-    const name = segments.length === 1 ? '(gốc)' : segments.slice(0, Math.min(2, segments.length - 1)).join('/');
+    const name =
+      segments.length === 1
+        ? '(gốc)'
+        : segments.slice(0, Math.min(2, segments.length - 1)).join('/');
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return [...counts]
@@ -418,13 +485,26 @@ function inputKey(localView: LedgerView | null, response: FleetHubResponse): str
   return JSON.stringify([
     localView?.generatedAt ?? '',
     (localView?.repos ?? []).flatMap((repo) =>
-      repo.worktrees.map((worktree) => [repo.repo, worktree.path, worktree.branch, worktree.head, worktree.dirtyCount]),
+      repo.worktrees.map((worktree) => [
+        repo.repo,
+        worktree.path,
+        worktree.branch,
+        worktree.head,
+        worktree.dirtyCount,
+      ]),
     ),
     response.now,
     response.machines.map((machine) => [
       machine.agent_id,
       machine.received_at,
-      machine.repos.map((repo) => [repo.path, repo.branch, repo.head ?? '', repo.origin_main ?? '', repo.ahead, repo.dirty_files]),
+      machine.repos.map((repo) => [
+        repo.path,
+        repo.branch,
+        repo.head ?? '',
+        repo.origin_main ?? '',
+        repo.ahead,
+        repo.dirty_files,
+      ]),
     ]),
   ]);
 }
@@ -439,7 +519,11 @@ function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   }
 }
 
-async function runLimited<T>(items: readonly T[], concurrency: number, action: (item: T) => Promise<void>): Promise<void> {
+async function runLimited<T>(
+  items: readonly T[],
+  concurrency: number,
+  action: (item: T) => Promise<void>,
+): Promise<void> {
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(items.length, concurrency) }, async () => {

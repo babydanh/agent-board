@@ -60,12 +60,16 @@ import { createRustStub, type StubSpec } from './stub.js';
 export const RUST_RPC_ENV = 'PIXEL_AGENTS_RPC';
 export const RUST_RPC_SECRET_ENV = 'PIXEL_AGENTS_RPC_SECRET';
 export const RUST_SERVICES_ENV = 'PIXEL_AGENTS_RUST_SERVICES';
+/** The Rust host's spawn counter for this Node child; sent back in the RPC hello. */
+export const RUST_RPC_GENERATION_ENV = 'PIXEL_AGENTS_RPC_GENERATION';
 
 export interface RustRpcEnv {
   endpoint: string;
   /** Never log it. */
   secret: string;
   services: ReadonlySet<string>;
+  /** This child's generation, absent when the host did not set one. */
+  generation?: number;
 }
 
 /** `PIXEL_AGENTS_RUST_SERVICES`: comma-separated service names, trimmed, lowercased, deduplicated. */
@@ -85,9 +89,43 @@ export function parseRustServices(raw: string | undefined): ReadonlySet<string> 
 export function takeRustRpcEnv(env: NodeJS.ProcessEnv = process.env): RustRpcEnv | null {
   const endpoint = env[RUST_RPC_ENV];
   const secret = env[RUST_RPC_SECRET_ENV];
+  const generation = Number(env[RUST_RPC_GENERATION_ENV]);
   for (const key of Object.keys(env)) if (key.startsWith(RUST_RPC_ENV)) delete env[key];
   if (!endpoint || !secret) return null;
-  return { endpoint, secret, services: parseRustServices(env[RUST_SERVICES_ENV]) };
+  return {
+    endpoint,
+    secret,
+    services: parseRustServices(env[RUST_SERVICES_ENV]),
+    ...(Number.isSafeInteger(generation) && generation > 0 ? { generation } : {}),
+  };
+}
+
+/** A replica of Node state that travels inside calls (RR kind, design §12b.2). */
+export interface NodeReplica {
+  version: number;
+}
+
+/** A B reply that may carry the replica it changed. */
+export interface WithReplica<R, S extends NodeReplica> {
+  result: R;
+  replica?: S;
+}
+
+let replicaCounter = 0;
+
+/** One process-wide, monotonic replica version, issued when the replica's source is read. */
+export function nextReplicaVersion(): number {
+  replicaCounter += 1;
+  return replicaCounter;
+}
+
+/** Wraps a B reply with the replica read now, versioned at read time. */
+export function withReplica<R, S extends NodeReplica>(
+  result: R,
+  read: () => Omit<S, 'version'>,
+): WithReplica<R, S> {
+  const version = nextReplicaVersion();
+  return { result, replica: { ...read(), version } as S };
 }
 
 /** Whether the host serves `name` in Rust (`PIXEL_AGENTS_RUST_SERVICES`). */

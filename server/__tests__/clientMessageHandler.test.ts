@@ -71,7 +71,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
   // Tokened by default: these suites pin what a message DOES; the read-only
   // gate for untokened clients has its own suite below.
   function freshCtx(cache: AssetCache | null = null): ClientMessageContext {
-    return { store, cache, privileged: true };
+    return { socketId: 'test-socket', store, cache, privileged: true };
   }
 
   beforeEach(() => {
@@ -448,7 +448,7 @@ describe('clientMessageHandler: saveAgentSeats palette sync', () => {
   // Tokened by default: these suites pin what a message DOES; the read-only
   // gate for untokened clients has its own suite below.
   function freshCtx(cache: AssetCache | null = null): ClientMessageContext {
-    return { store, cache, privileged: true };
+    return { socketId: 'test-socket', store, cache, privileged: true };
   }
 
   beforeEach(() => {
@@ -766,7 +766,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
    *  every happy path below is what a client that opened the CLI's URL sees.
    *  The untokened cases pass `privileged: false` explicitly. */
   function ctx(overrides: Partial<ClientMessageContext> = {}): ClientMessageContext {
-    return { store, cache: null, privileged: true, ...overrides };
+    return { socketId: 'test-socket', store, cache: null, privileged: true, ...overrides };
   }
 
   function dispatch(msg: Record<string, unknown>, context: ClientMessageContext): void {
@@ -1313,6 +1313,7 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
     fs.mkdirSync(directory);
     const before = snapshotHome();
     const untokened: ClientMessageContext = {
+      socketId: 'test-socket',
       store,
       cache: null,
       privileged: false,
@@ -1362,6 +1363,7 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
 
   it('answers a refused toggle with the real state so the control snaps back', () => {
     handleClientMessage({ type: 'setShowAreas', enabled: true }, (m) => sent.push(m), {
+      socketId: 'test-socket',
       store,
       cache: null,
       privileged: false,
@@ -1374,13 +1376,14 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
     handleClientMessage(
       { type: 'saveAreaMappings', mappings: { Lab: ['x'] } },
       (m) => sent.push(m),
-      { store, cache: null, privileged: false },
+      { socketId: 'test-socket', store, cache: null, privileged: false },
     );
     expect(sent).toEqual([{ type: 'areaMappingsLoaded', mappings: {} }]);
   });
 
   it('still loads the office', () => {
     handleClientMessage({ type: 'webviewReady' }, (m) => sent.push(m), {
+      socketId: 'test-socket',
       store,
       cache: null,
       privileged: false,
@@ -1392,6 +1395,7 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
 
   it('tells the client FIRST whether it is read-only, so it never draws the controls', () => {
     handleClientMessage({ type: 'webviewReady' }, (m) => sent.push(m), {
+      socketId: 'test-socket',
       store,
       cache: null,
       privileged: false,
@@ -1400,6 +1404,7 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
 
     sent = [];
     handleClientMessage({ type: 'webviewReady' }, (m) => sent.push(m), {
+      socketId: 'test-socket',
       store,
       cache: null,
       privileged: true,
