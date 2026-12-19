@@ -77,6 +77,14 @@ pub(crate) fn parse_ps_line(line: &str) -> Option<PsLine> {
     })
 }
 
+/// Image basename from the text of the `/proc/<pid>/exe` link. The kernel
+/// appends " (deleted)" once the executable was unlinked or replaced (an
+/// upgrade while it runs); the image is still the one it started as.
+pub(crate) fn exe_image_name(link: &str) -> &str {
+    let path = link.strip_suffix(" (deleted)").unwrap_or(link);
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 fn take_token<'a>(rest: &mut &'a str) -> Option<&'a str> {
     let trimmed = rest.trim_start();
     if trimmed.is_empty() {

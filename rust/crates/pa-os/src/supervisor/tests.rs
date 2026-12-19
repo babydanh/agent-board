@@ -55,6 +55,7 @@ fn running(pid: u32, image: &str, start: Option<u64>) -> ProbeResult {
     ProbeResult::Running(ProcessIdentity {
         pid,
         image_name: image.to_owned(),
+        image_name_truncated: false,
         start_time_ms: start,
         process_group_id: None,
     })
@@ -1021,6 +1022,7 @@ async fn kill_should_signal_the_group_when_the_process_leads_its_own() {
         ProbeResult::Running(ProcessIdentity {
             pid: 3200,
             image_name: "omp".to_owned(),
+            image_name_truncated: false,
             start_time_ms: Some(1_000),
             process_group_id: Some(3200),
         }),
@@ -1421,6 +1423,7 @@ fn group_leader(pid: u32, start: u64) -> ProbeResult {
     ProbeResult::Running(ProcessIdentity {
         pid,
         image_name: "omp".to_owned(),
+        image_name_truncated: false,
         start_time_ms: Some(start),
         process_group_id: Some(pid),
     })
@@ -1458,4 +1461,50 @@ async fn kill_should_not_force_kill_a_group_whose_leader_pid_was_reused_during_t
     h.supervisor.kill("run-reused-leader", 1).await.unwrap();
 
     assert_eq!(h.os.signals(), [(3500, Signal::Terminate)]);
+}
+
+// ── /proc image names (review 3.1 P2) ───────────────────────────────────
+
+#[test]
+fn exe_image_name_should_strip_the_deleted_marker() {
+    assert_eq!(procfs::exe_image_name("/opt/omp/bin/omp (deleted)"), "omp");
+}
+
+#[test]
+fn exe_image_name_should_take_the_basename_of_a_live_link() {
+    assert_eq!(procfs::exe_image_name("/usr/bin/node"), "node");
+}
+
+fn comm_identity(pid: u32, comm: &str, truncated: bool) -> ProbeResult {
+    ProbeResult::Running(ProcessIdentity {
+        pid,
+        image_name: comm.to_owned(),
+        image_name_truncated: truncated,
+        start_time_ms: Some(1_000),
+        process_group_id: None,
+    })
+}
+
+#[test]
+fn verify_should_compare_only_the_comm_prefix_when_the_exe_is_unreadable() {
+    let h = Harness::new(&[(3600, comm_identity(3600, "omp-company-bri", true))]);
+    let reference = h.supervisor.track(3600, "omp-company-bridge", Some(1_000));
+
+    assert_eq!(h.supervisor.verify(&reference), Verdict::Owned);
+}
+
+#[test]
+fn verify_should_not_match_a_comm_that_differs_within_its_prefix() {
+    let h = Harness::new(&[(3601, comm_identity(3601, "omp-company-xyz", true))]);
+    let reference = h.supervisor.track(3601, "omp-company-bridge", Some(1_000));
+
+    assert_eq!(h.supervisor.verify(&reference), Verdict::Conflict);
+}
+
+#[test]
+fn verify_should_compare_a_full_image_name_in_full() {
+    let h = Harness::new(&[(3602, comm_identity(3602, "omp-company-bri", false))]);
+    let reference = h.supervisor.track(3602, "omp-company-bridge", Some(1_000));
+
+    assert_eq!(h.supervisor.verify(&reference), Verdict::Conflict);
 }

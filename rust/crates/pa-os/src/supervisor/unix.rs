@@ -14,7 +14,7 @@ use super::os::{
     Containment, ParentLink, ProbeResult, ProcessIdentity, Signal, SignalTarget, basename,
     same_start_time,
 };
-use super::procfs::{parse_proc_stat, parse_ps_line};
+use super::procfs::{exe_image_name, parse_proc_stat, parse_ps_line};
 use crate::system::system_program;
 
 /// Clock ticks per second of `/proc` start times (`USER_HZ`), 100 on every
@@ -48,19 +48,19 @@ fn probe_procfs(pid: u32) -> ProbeResult {
     if matches!(stat.state, 'Z' | 'X') {
         return ProbeResult::Absent;
     }
-    // A deleted executable leaves no link; comm is still a real image name.
-    let image_name = fs::read_link(format!("/proc/{pid}/exe"))
+    // An unreadable link (another user's or a non-dumpable process, a kernel
+    // thread) leaves only comm, which the kernel cuts to 15 bytes.
+    let exe = fs::read_link(format!("/proc/{pid}/exe"))
         .ok()
-        .and_then(|exe| {
-            exe.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or(stat.comm);
+        .map(|exe| exe_image_name(&exe.to_string_lossy()).to_owned());
+    let image_name_truncated = exe.is_none();
+    let image_name = exe.unwrap_or(stat.comm);
     let start_time_ms = boot_time_seconds()
         .map(|boot| boot * 1_000 + stat.start_ticks * (1_000 / CLOCK_TICKS_PER_SECOND));
     ProbeResult::Running(ProcessIdentity {
         pid,
         image_name,
+        image_name_truncated,
         start_time_ms,
         process_group_id: Some(stat.process_group_id),
     })
@@ -106,6 +106,7 @@ fn probe_ps(pid: u32) -> ProbeResult {
     ProbeResult::Running(ProcessIdentity {
         pid,
         image_name: basename(&ps.command).to_owned(),
+        image_name_truncated: false,
         start_time_ms: now_ms.map(|now| now.saturating_sub(ps.elapsed_seconds * 1_000)),
         process_group_id: Some(ps.process_group_id),
     })

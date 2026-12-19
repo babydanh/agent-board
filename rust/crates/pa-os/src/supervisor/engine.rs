@@ -281,7 +281,7 @@ impl Drop for DisposeGuard<'_> {
 /// Without a start time on both sides, a recycled PID running the same image
 /// is indistinguishable from ours: that is a refusal, not a yes.
 fn judge(image_name: &str, recorded_start: Option<u64>, identity: &ProcessIdentity) -> Verdict {
-    let image_matches = os::same_image(image_name, &identity.image_name);
+    let image_matches = os::same_image(image_name, identity);
     match (recorded_start, identity.start_time_ms) {
         (Some(recorded), Some(observed))
             if os::same_start_time(recorded, observed) && image_matches =>

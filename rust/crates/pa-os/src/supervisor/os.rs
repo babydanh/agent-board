@@ -16,6 +16,9 @@ pub struct ProcessIdentity {
     pub pid: u32,
     /// Executable basename.
     pub image_name: String,
+    /// `image_name` is the kernel's `comm`, cut to 15 bytes, because the
+    /// executable path could not be read: only that prefix can be compared.
+    pub image_name_truncated: bool,
     /// Start time in ms since the Unix epoch, when the platform reports one.
     pub start_time_ms: Option<u64>,
     /// POSIX process group; `None` on Windows.
@@ -145,9 +148,21 @@ pub(crate) fn basename(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Basenames, case-insensitive (Windows volumes are).
-pub(crate) fn same_image(left: &str, right: &str) -> bool {
-    basename(left).eq_ignore_ascii_case(basename(right))
+/// Bytes of a Linux `comm` (`TASK_COMM_LEN` less its terminator).
+const COMM_BYTES: usize = 15;
+
+/// Whether `recorded` names the image `identity` runs; basenames,
+/// case-insensitive (Windows volumes are). A truncated `comm` only proves
+/// its prefix.
+pub(crate) fn same_image(recorded: &str, identity: &ProcessIdentity) -> bool {
+    let recorded = basename(recorded).as_bytes();
+    let observed = basename(&identity.image_name).as_bytes();
+    let recorded = if identity.image_name_truncated {
+        recorded.get(..COMM_BYTES).unwrap_or(recorded)
+    } else {
+        recorded
+    };
+    recorded.eq_ignore_ascii_case(observed)
 }
 
 pub(crate) fn same_start_time(left: u64, right: u64) -> bool {

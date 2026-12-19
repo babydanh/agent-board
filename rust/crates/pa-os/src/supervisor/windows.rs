@@ -137,6 +137,7 @@ pub(super) fn probe(pid: u32) -> ProbeResult {
         Ok(image_name) => ProbeResult::Running(ProcessIdentity {
             pid,
             image_name,
+            image_name_truncated: false,
             // An unreadable start time stays None, which keeps the verdict at Unproven.
             start_time_ms: creation_time_ms(&process).ok(),
             process_group_id: None,
