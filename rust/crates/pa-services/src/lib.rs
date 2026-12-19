@@ -24,7 +24,10 @@ pub fn is_listed(list: &str, name: &str) -> bool {
         .any(|item| item.trim().eq_ignore_ascii_case(name))
 }
 
-/// Replaces the `reg.exe` the voice service runs (the contract fakes set it).
+/// Replaces the `reg.exe` the voice service runs. The contract fakes set it, and
+/// the production host reads it too (it runs the same `register`), so only an
+/// absolute path is taken: a relative one would resolve against the working
+/// directory or PATH, which is what the system path guards against.
 pub const REG_EXE_ENV: &str = "PIXEL_AGENTS_REG_EXE";
 
 /// Where the services reach outside services; production uses the defaults.
@@ -50,14 +53,16 @@ impl Settings {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
-    /// The defaults with the program overrides `lookup` returns. The Groq URL
-    /// is never read from it: that endpoint receives the key.
+    /// The defaults with the program overrides `lookup` returns; an override
+    /// that is not an absolute path is ignored. The Groq URL is never read from
+    /// it: that endpoint receives the key.
     #[must_use]
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let program = |env: &str, name: &str| {
             lookup(env)
-                .filter(|value| !value.is_empty())
-                .map_or_else(|| pa_os::system::system_program(name), PathBuf::from)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| pa_os::system::system_program(name))
         };
         Self {
             groq_url: voice::GROQ_TRANSCRIBE_URL.to_owned(),
@@ -103,14 +108,21 @@ pub fn register_with(
 #[cfg(test)]
 mod tests {
     use super::{REG_EXE_ENV, Settings, is_listed};
-    use std::path::PathBuf;
 
     #[test]
     fn settings_should_take_reg_from_its_override() {
+        let fake = std::env::temp_dir().join("fakes").join("reg.exe");
         let settings = Settings::from_lookup(|name| {
-            (name == REG_EXE_ENV).then(|| "C:/fakes/reg.exe".to_owned())
+            (name == REG_EXE_ENV).then(|| fake.to_string_lossy().into_owned())
         });
-        assert_eq!(settings.reg, PathBuf::from("C:/fakes/reg.exe"));
+        assert_eq!(settings.reg, fake);
+    }
+
+    #[test]
+    fn settings_should_ignore_a_relative_reg_override() {
+        let settings =
+            Settings::from_lookup(|name| (name == REG_EXE_ENV).then(|| "fakes/reg.exe".to_owned()));
+        assert_eq!(settings.reg, pa_os::system::system_program("reg.exe"));
     }
 
     #[cfg(windows)]
