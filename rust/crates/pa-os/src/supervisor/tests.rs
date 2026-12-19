@@ -1647,3 +1647,62 @@ async fn kill_should_not_stall_other_tasks_on_a_slow_probe() {
     assert!(killed.is_ok());
     assert!(latency < Duration::from_millis(150), "{latency:?}");
 }
+
+// ── containment vs a concurrent detach (review 3.1 P3) ──────────────────
+
+/// A job that records being disarmed.
+#[derive(Debug)]
+struct FakeJob(Arc<std::sync::atomic::AtomicBool>);
+
+impl Containment for FakeJob {
+    fn terminate(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn disarm(&self) -> io::Result<()> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// A fake OS whose `contain` races a detach: the supervisor turns follower
+/// while the job is being created.
+#[derive(Default)]
+struct DetachingOs {
+    fake: FakeOs,
+    reporter: ExitReporter,
+    disarmed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ProcessOs for DetachingOs {
+    fn probe(&self, pid: u32) -> ProbeResult {
+        self.fake.probe(pid)
+    }
+    fn signal(&self, target: SignalTarget, signal: Signal) -> io::Result<()> {
+        self.fake.signal(target, signal)
+    }
+    fn contain(&self, _pid: u32, _start_time_ms: u64) -> io::Result<Option<Box<dyn Containment>>> {
+        if let Some(supervisor) = self.reporter.supervisor.get().and_then(Weak::upgrade) {
+            supervisor.detach_follower();
+        }
+        Ok(Some(Box::new(FakeJob(self.disarmed.clone()))))
+    }
+}
+
+#[test]
+fn track_should_not_keep_a_job_when_the_supervisor_turned_follower_meanwhile() {
+    let os = Arc::new(DetachingOs::default());
+    os.fake.fact(4200, running(4200, "omp.exe", Some(1_000)));
+    let supervisor = Arc::new(ProcessSupervisor::new(SupervisorOptions {
+        os: Some(os.clone()),
+        ..SupervisorOptions::default()
+    }));
+    os.reporter
+        .supervisor
+        .set(Arc::downgrade(&supervisor))
+        .unwrap();
+
+    supervisor.track(4200, "omp.exe", Some(1_000));
+
+    assert_eq!(supervisor.resources().contained_trees, 0);
+    assert!(os.disarmed.load(std::sync::atomic::Ordering::SeqCst));
+}

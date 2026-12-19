@@ -31,11 +31,17 @@ impl Tracked {
     /// first, and leaked if it cannot be (a leaked handle kills nothing).
     /// Only an implicit drop (the supervisor dying) fires kill-on-close.
     fn release(self) {
-        if let Some(containment) = self.containment
-            && containment.disarm().is_err()
-        {
-            std::mem::forget(containment);
+        if let Some(containment) = self.containment {
+            release_containment(containment);
         }
+    }
+}
+
+/// Drops a containment without killing its tree: disarmed first, and leaked
+/// if it cannot be.
+fn release_containment(containment: Box<dyn Containment>) {
+    if containment.disarm().is_err() {
+        std::mem::forget(containment);
     }
 }
 
@@ -447,12 +453,19 @@ impl ProcessSupervisor {
                 .or_else(|| live.and_then(|identity| identity.start_time_ms)),
             process_group_id: live.and_then(|identity| identity.process_group_id),
         };
-        let containment = self.contain_if_proven(&reference, live);
+        let mut containment = self.contain_if_proven(&reference, live);
+        let mut inner = self.lock();
+        // A detach may have made this supervisor a follower while the job was
+        // being created; a follower holds no job.
+        if inner.role != Role::Owner
+            && let Some(job) = containment.take()
+        {
+            release_containment(job);
+        }
         let tracked = Tracked {
             reference: reference.clone(),
             containment,
         };
-        let mut inner = self.lock();
         if let Some(previous) = inner.tracked.insert(pid, tracked) {
             previous.release();
         }
