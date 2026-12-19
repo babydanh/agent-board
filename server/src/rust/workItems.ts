@@ -3,16 +3,19 @@
  * Seam: `startWorkItems` (`workspaceCompanyHost.ts`).
  */
 import type {
+  CompanyRole,
   CompanyWorkItemsMessage,
   SquadSettings,
   WorkItem,
   WorkItemAssignee,
   WorkItemVerdict,
 } from '../../../core/src/messages.js';
-import type { WorkItemDraft } from '../company/workItems/workItemModel.js';
+import { CompanyError } from '../company/companyError.js';
+import { isFinished, type WorkItemDraft } from '../company/workItems/workItemModel.js';
+import { squadWorkstreamKey } from '../company/workItems/workItemScheduler.js';
 import type { WorkItemCommand } from '../company/workItems/workItemService.js';
 import type { WorkItemWiring, WorkItemWiringOptions } from '../company/workItems/workItemWiring.js';
-import type { RustRpcClient } from './rpcClient.js';
+import { type RustRpcClient, RustRpcError } from './rpcClient.js';
 
 /** The item fields a create or an assign may name. */
 type ItemFields = Pick<WorkItemDraft, 'repo' | 'role' | 'areas' | 'agent'>;
@@ -62,6 +65,437 @@ export interface WorkItemServicePort {
   scheduleReconcile(): void;
 }
 
-export const rustWorkItems:
-  | ((client: RustRpcClient) => (options: WorkItemWiringOptions) => Promise<WorkItemWiring>)
-  | undefined = undefined;
+/** What the stub sends Rust of the coordinator's state (design §12b.2 RR). */
+interface NodeReplica {
+  readonly version: number;
+  readonly sessions: readonly {
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly status: string;
+    readonly role: string;
+    readonly cwd?: string;
+    readonly sessionFile?: string;
+  }[];
+  readonly compactProposals: readonly string[];
+}
+
+/** Rust's state of one folder: what the board receives, the archived items and the settings. */
+interface FolderState {
+  readonly version: number;
+  readonly message: CompanyWorkItemsMessage;
+  readonly archived: WorkItem[];
+  readonly settings: SquadSettings;
+}
+
+/** One RR version counter per Node process, never reset (design §12b.2 RR item 1). */
+let replicaCounter = 0;
+
+/** Rust waits this long for a closing folder past `CLOSE_WAIT` before `work_items_closing`. */
+const START_MARGIN_MS = 5_000;
+/** Used when the hello reply named no `CLOSE_WAIT`. */
+const CLOSE_WAIT_FALLBACK_MS = 15_000;
+/** Transport failures after which a `dispose` is sent again (never a service error). */
+const TRANSPORT_CODES: ReadonlySet<string> = new Set(['disconnected', 'not_connected', 'timeout']);
+
+/** One open folder of one client. */
+interface Folder {
+  readonly options: WorkItemWiringOptions;
+  state: FolderState | undefined;
+  /** The last replica sent, without its version; cleared when a call that carried one failed. */
+  lastSent: string | undefined;
+  readonly changeListeners: Set<() => void>;
+  readonly settledListeners: Set<(item: WorkItem) => void>;
+  readonly judges: Map<string, AbortController>;
+  /** A `scheduleReconcile` the pipe lost, sent again at the next resync. */
+  reconcileLost: boolean;
+}
+
+/** What one client's stubs share: open folders by namespace dir and the disposes not answered yet. */
+interface ClientState {
+  readonly folders: Map<string, Folder>;
+  readonly closing: Map<string, () => void>;
+}
+
+const clients = new WeakMap<RustRpcClient, ClientState>();
+
+function isTransport(error: unknown): boolean {
+  return error instanceof RustRpcError && TRANSPORT_CODES.has(error.code);
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The coordinator's sessions and the compact proposals of the folder's items, as Rust reads them. */
+function readReplica(folder: Folder, extraProposal?: string): Omit<NodeReplica, 'version'> {
+  const { coordinator, isCompactSquadProposal } = folder.options;
+  const sessions = coordinator.snapshot().sessions.map((session) => {
+    const sessionFile = coordinator.sessionFile?.(session.id);
+    return {
+      id: session.id,
+      code: session.code,
+      name: session.name,
+      status: session.status,
+      role: session.role,
+      ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+      ...(sessionFile === undefined ? {} : { sessionFile }),
+    };
+  });
+  const runs = new Set<string>();
+  for (const item of [...(folder.state?.message.items ?? []), ...(folder.state?.archived ?? [])]) {
+    if (item.squadRunId !== undefined) runs.add(item.squadRunId);
+  }
+  if (extraProposal !== undefined) runs.add(extraProposal);
+  const compactProposals = [...runs].filter((id) => isCompactSquadProposal?.(id) === true).sort();
+  return { sessions, compactProposals };
+}
+
+function fresh(replica: Omit<NodeReplica, 'version'>): NodeReplica {
+  replicaCounter += 1;
+  return { version: replicaCounter, ...replica };
+}
+
+/** The replica when it differs from the last one sent (§12b.2 RR item 3), else undefined. */
+function changedReplica(folder: Folder, extraProposal?: string): NodeReplica | undefined {
+  const replica = readReplica(folder, extraProposal);
+  const text = JSON.stringify(replica);
+  if (text === folder.lastSent) return undefined;
+  folder.lastSent = text;
+  return fresh(replica);
+}
+
+/** Applies Rust's state when newer, then tells Node as `commit()` does: publish, then listeners. */
+function applyState(folder: Folder, state: FolderState | undefined): void {
+  if (
+    state === undefined ||
+    (folder.state !== undefined && state.version <= folder.state.version)
+  ) {
+    return;
+  }
+  folder.state = state;
+  folder.options.publish(state.message);
+  for (const listener of [...folder.changeListeners]) listener();
+}
+
+function folderOf(shared: ClientState, params: unknown): Folder {
+  const namespaceDir = (params as { namespaceDir?: unknown } | null)?.namespaceDir;
+  const folder = typeof namespaceDir === 'string' ? shared.folders.get(namespaceDir) : undefined;
+  if (folder === undefined) throw new Error('work items folder is closed');
+  return folder;
+}
+
+/** B handlers: what Rust reaches of Node's coordinator, judge and runtime, per folder. */
+function reverse(shared: ClientState): Record<string, (params: unknown) => Promise<unknown>> {
+  const withReplica = async (folder: Folder, run: () => Promise<unknown>) => {
+    const result = await run();
+    return { result: result ?? null, replica: fresh(readReplica(folder)) };
+  };
+  return {
+    submit: async (params) => {
+      const folder = folderOf(shared, params);
+      const { sessionId, text, mode, requestId } = params as Record<string, string>;
+      return withReplica(folder, () =>
+        folder.options.coordinator.submitPrompt({
+          requestId,
+          text,
+          delivery: 'prompt',
+          targetSessionId: sessionId,
+          mode: mode as 'chat' | 'company',
+        }),
+      );
+    },
+    openChat: async (params) => {
+      const folder = folderOf(shared, params);
+      const { cwd, role, workstreamKey } = params as Record<string, string>;
+      return withReplica(folder, () =>
+        folder.options.coordinator.openNewChat({ cwd, role: role as CompanyRole, workstreamKey }),
+      );
+    },
+    park: async (params) => {
+      const folder = folderOf(shared, params);
+      const { sessionId } = params as Record<string, string>;
+      return withReplica(folder, () => folder.options.coordinator.parkSquadSession(sessionId));
+    },
+    wake: async (params) => {
+      const folder = folderOf(shared, params);
+      const { sessionId } = params as Record<string, string>;
+      return withReplica(folder, () => wake(folder.options.coordinator, sessionId));
+    },
+    setLiveRunnerLimits: async (params) => {
+      const folder = folderOf(shared, params);
+      const { live, retained } = params as Record<string, number>;
+      folder.options.setLiveRunnerLimits?.(live, retained);
+      return null;
+    },
+    prepareWorktree: async (params) => {
+      const folder = folderOf(shared, params);
+      const { folder: root, repo, worktree } = params as Record<string, string>;
+      const prepare = folder.options.prepareWorktree;
+      if (prepare !== undefined) await prepare({ folder: root, repo, worktree });
+      return null;
+    },
+    judge: async (params) => {
+      const folder = folderOf(shared, params);
+      const { id, prompt } = params as Record<string, string>;
+      const controller = new AbortController();
+      folder.judges.set(id, controller);
+      try {
+        return { result: await folder.options.judge.run(prompt, controller.signal) };
+      } finally {
+        folder.judges.delete(id);
+      }
+    },
+    judgeCancel: async (params) => {
+      const { namespaceDir, id } = params as Record<string, string>;
+      shared.folders.get(namespaceDir)?.judges.get(id)?.abort();
+      return null;
+    },
+  };
+}
+
+/** Wakes a parked session as Node's wiring does: the same chat reopened in its checkout. */
+async function wake(coordinator: WorkItemWiringOptions['coordinator'], sessionId: string) {
+  const session = coordinator.snapshot().sessions.find((entry) => entry.id === sessionId);
+  if (session?.status !== 'parked' || session.cwd === undefined) return;
+  const reopened = await coordinator.openNewChat({
+    cwd: session.cwd,
+    role: session.role,
+    workstreamKey: squadWorkstreamKey(session.role, session.cwd),
+  });
+  if (reopened !== sessionId) throw new Error('Phiên đã đậu chưa mở lại được.');
+}
+
+function clientState(client: RustRpcClient): ClientState {
+  const known = clients.get(client);
+  if (known !== undefined) return known;
+  const shared: ClientState = { folders: new Map(), closing: new Map() };
+  clients.set(client, shared);
+  for (const [method, handler] of Object.entries(reverse(shared))) {
+    client.handle(`workItems.${method}`, handler);
+  }
+  client.onNotification('workItems.state', (params) => {
+    const { namespaceDir, ...state } = params as FolderState & { namespaceDir: string };
+    const folder = shared.folders.get(namespaceDir);
+    if (folder !== undefined) applyState(folder, state);
+  });
+  client.onNotification('workItems.itemSettled', (params) => {
+    const { namespaceDir, item } = params as { namespaceDir: string; item: WorkItem };
+    const folder = shared.folders.get(namespaceDir);
+    for (const listener of [...(folder?.settledListeners ?? [])]) listener(item);
+  });
+  client.onResync(() => {
+    for (const resend of [...shared.closing.values()]) resend();
+    for (const [namespaceDir, folder] of shared.folders) attach(client, namespaceDir, folder);
+  });
+  return shared;
+}
+
+/** At resync: Rust gets the replica again and answers its state; a lost reconcile is sent again. */
+function attach(client: RustRpcClient, namespaceDir: string, folder: Folder): void {
+  const replica = readReplica(folder);
+  folder.lastSent = JSON.stringify(replica);
+  client
+    .call<FolderState>('workItems.$nodeReplica', { namespaceDir, ...fresh(replica) })
+    .then((state) => applyState(folder, state))
+    .catch((error: unknown) => {
+      folder.lastSent = undefined;
+      console.warn(`[Pixel Agents] rust workItems.$nodeReplica failed: ${message(error)}`);
+    });
+  if (!folder.reconcileLost) return;
+  folder.reconcileLost = false;
+  scheduleReconcile(client, namespaceDir, folder);
+}
+
+/** Void (§12b.1 rule 3): always carries a fresh replica; one the pipe lost is sent at the next resync. */
+function scheduleReconcile(client: RustRpcClient, namespaceDir: string, folder: Folder): void {
+  const replica = readReplica(folder);
+  folder.lastSent = JSON.stringify(replica);
+  client
+    .call('workItems.scheduleReconcile', { namespaceDir, replica: fresh(replica) })
+    .catch((error: unknown) => {
+      folder.lastSent = undefined;
+      if (isTransport(error)) folder.reconcileLost = true;
+      else
+        console.warn(`[Pixel Agents] rust workItems.scheduleReconcile failed: ${message(error)}`);
+    });
+}
+
+/**
+ * Closes the folder in Rust (§12b.4.8 (4), (7)): resolves on a `{flushed}` answer; re-sends on a
+ * transport error and at each resync; past `CLOSE_WAIT` rejects with an error carrying `settled`,
+ * which resolves on the late answer.
+ */
+function closeFolder(
+  client: RustRpcClient,
+  shared: ClientState,
+  namespaceDir: string,
+): Promise<void> {
+  let answered!: () => void;
+  const settled = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  let done = false;
+  const send = (): void => {
+    if (done) return;
+    client.call<{ flushed?: boolean }>('workItems.dispose', { namespaceDir }, null).then(
+      (reply) => {
+        if (done) return;
+        done = true;
+        shared.closing.delete(namespaceDir);
+        if (reply?.flushed === false) {
+          console.warn('[Pixel Agents] rust workItems: the last save of a closed folder failed');
+        }
+        answered();
+      },
+      (error: unknown) => {
+        if (done || isTransport(error)) return;
+        done = true;
+        shared.closing.delete(namespaceDir);
+        console.warn(`[Pixel Agents] rust workItems.dispose failed: ${message(error)}`);
+        answered();
+      },
+    );
+  };
+  shared.closing.set(namespaceDir, send);
+  send();
+  const waitMs = client.closeWaitMs > 0 ? client.closeWaitMs : CLOSE_WAIT_FALLBACK_MS;
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const error = new Error('work items are still being saved') as Error & {
+        settled: Promise<void>;
+      };
+      error.settled = settled;
+      reject(error);
+    }, waitMs);
+    void settled.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/** The port over one Rust folder: reads from the mirror, commands as calls carrying the replica. */
+function port(client: RustRpcClient, namespaceDir: string, folder: Folder): WorkItemServicePort {
+  const call = async <T>(member: string, args: unknown[], proposal?: string): Promise<T> => {
+    const replica = changedReplica(folder, proposal);
+    try {
+      return await client.call<T>(
+        `workItems.${member}`,
+        { namespaceDir, args, ...(replica === undefined ? {} : { replica }) },
+        null,
+      );
+    } catch (error) {
+      if (replica !== undefined) folder.lastSent = undefined;
+      throw error;
+    }
+  };
+  const state = (): FolderState => {
+    if (folder.state === undefined) throw new Error('work items are not loaded');
+    return folder.state;
+  };
+  const listen = <L>(set: Set<L>, listener: L) => {
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+    };
+  };
+  return {
+    snapshot: () => state().message,
+    get: (id) =>
+      state().message.items.find((item) => item.id === id) ??
+      state().archived.find((item) => item.id === id),
+    findOpen: (sequence) =>
+      state().message.items.find((item) => item.sequence === sequence && !isFinished(item.status)),
+    archivedItems: () => [...state().archived],
+    currentSettings: () => ({ ...state().settings }),
+    onChange: (listener) => listen(folder.changeListeners, listener),
+    onItemSettled: (listener) => listen(folder.settledListeners, listener),
+    create: (command) => call('create', [command]),
+    createWorkItems: (drafts, options) =>
+      call('createWorkItems', [drafts, options], options.squadRunId),
+    assign: (command) => call('assign', [command]),
+    followUp: (command) => call('followUp', [command]),
+    mark: (command) => call('mark', [command]),
+    pushToCloud: (command) => call('pushToCloud', [command]),
+    pullCloud: (command) => call('pullCloud', [command]),
+    closeCloudIssue: (command) => call('closeCloudIssue', [command]),
+    cancel: (command) => call('cancel', [command]),
+    note: (command) => call('note', [command]),
+    judgeAgain: (command) => call('judgeAgain', [command]),
+    cleanWorktree: (command) => call('cleanWorktree', [command]),
+    setDependencies: (command) => call('setDependencies', [command]),
+    setRole: (command) => call('setRole', [command]),
+    setSettings: (command) => call('setSettings', [command]),
+    restore: (id) => call('restore', [id]),
+    checkClaude: () => call('checkClaude', []),
+    reconcileNow: () => call('reconcileNow', []),
+    refreshDeliveries: () => call('refreshDeliveries', []),
+    scheduleReconcile: () => scheduleReconcile(client, namespaceDir, folder),
+  };
+}
+
+/**
+ * The stub of `startWorkItems` (Giao of task 3.7): the folder's instance lives in Rust, which owns
+ * its `work-items.json`, timers, herdr roster, ledger reads and claude/agy runs; Node keeps the
+ * coordinator, the judge runner and the runtime limits, which Rust reaches by reverse calls.
+ */
+function startRustWorkItems(
+  client: RustRpcClient,
+): (options: WorkItemWiringOptions) => Promise<WorkItemWiring> {
+  return async (options) => {
+    const shared = clientState(client);
+    const { namespaceDir } = options;
+    if (shared.folders.has(namespaceDir)) {
+      throw new CompanyError('work_items_already_open', 'Việc của thư mục này đang mở.');
+    }
+    const folder: Folder = {
+      options,
+      state: undefined,
+      lastSent: undefined,
+      changeListeners: new Set(),
+      settledListeners: new Set(),
+      judges: new Map(),
+      reconcileLost: false,
+    };
+    shared.folders.set(namespaceDir, folder);
+    const replica = readReplica(folder);
+    folder.lastSent = JSON.stringify(replica);
+    const waitMs = (client.closeWaitMs > 0 ? client.closeWaitMs : CLOSE_WAIT_FALLBACK_MS) * 2;
+    try {
+      const state = await client.call<FolderState>(
+        'workItems.start',
+        {
+          namespaceDir,
+          workspacePath: options.workspacePath,
+          herdr: options.herdr !== undefined,
+          prepareWorktree: options.prepareWorktree !== undefined,
+          replica: fresh(replica),
+        },
+        waitMs + START_MARGIN_MS,
+      );
+      applyState(folder, state);
+    } catch (error) {
+      shared.folders.delete(namespaceDir);
+      // A start that failed or timed out may still have built its instance (§12b.4.8 (7)).
+      const closing = closeFolder(client, shared, namespaceDir);
+      const failed = error as Error & { settled?: Promise<void> };
+      failed.settled = closing.catch((late: { settled?: Promise<void> }) => late.settled);
+      throw failed;
+    }
+    return {
+      service: port(client, namespaceDir, folder),
+      dispose: () => {
+        shared.folders.delete(namespaceDir);
+        for (const controller of folder.judges.values()) controller.abort();
+        folder.changeListeners.clear();
+        folder.settledListeners.clear();
+        return closeFolder(client, shared, namespaceDir);
+      },
+    };
+  };
+}
+
+export const rustWorkItems: (
+  client: RustRpcClient,
+) => (options: WorkItemWiringOptions) => Promise<WorkItemWiring> = startRustWorkItems;
