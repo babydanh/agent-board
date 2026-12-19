@@ -24,6 +24,7 @@ mod tracker;
 /// RPC prefix and `PIXEL_AGENTS_RUST_SERVICES` token of this service.
 pub const NAME: &str = "reaper";
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -47,13 +48,14 @@ struct Inner {
 }
 
 impl Reaper {
-    /// A reaper that asks Node for the OMP command and publishes through `hub`.
+    /// A reaper that asks Node for the OMP command and publishes through `hub`;
+    /// on Windows it reads process memory with `powershell`.
     #[must_use]
-    pub fn new(hub: Hub) -> Self {
+    pub fn new(hub: Hub, powershell: PathBuf) -> Self {
         let replica = Replica::new(&hub, NAME, json!({ "status": Tracker::initial_status() }));
         Self {
             inner: Arc::new(Inner {
-                tracker: Tracker::new(hub, replica),
+                tracker: Tracker::new(hub, replica, powershell),
                 timer: Mutex::new(None),
             }),
         }
@@ -130,14 +132,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_check_without_node_should_end_as_detached() {
-        let reaper = Reaper::new(Hub::default());
+        let reaper = Reaper::new(Hub::default(), PathBuf::from("powershell.exe"));
         reaper.inner.tracker.set_enabled(true);
         assert_eq!(reaper.inner.tracker.check(false).await, Ended::Detached);
     }
 
     #[tokio::test]
     async fn start_should_publish_the_status_with_its_switch() {
-        let reaper = Reaper::new(Hub::default());
+        let reaper = Reaper::new(Hub::default(), PathBuf::from("powershell.exe"));
         reaper.inner.start(false);
         let snapshot = reaper.inner.tracker.replica_snapshot();
         assert_eq!(snapshot["state"]["status"]["enabled"], false);

@@ -3,6 +3,7 @@
 //! pending reaps and the counters the status shows.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -72,6 +73,8 @@ struct State {
 pub(super) struct Tracker {
     hub: Hub,
     replica: Replica,
+    /// The memory read's program on Windows (`Settings::powershell`).
+    powershell: PathBuf,
     enabled: AtomicBool,
     /// Checks run one at a time: held across omp runs, never across the reverse call.
     state: tokio::sync::Mutex<State>,
@@ -85,10 +88,11 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Tracker {
-    pub(super) fn new(hub: Hub, replica: Replica) -> Self {
+    pub(super) fn new(hub: Hub, replica: Replica, powershell: PathBuf) -> Self {
         Self {
             hub,
             replica,
+            powershell,
             enabled: AtomicBool::new(false),
             state: tokio::sync::Mutex::new(State::default()),
             warned: Mutex::new(HashSet::new()),
@@ -307,7 +311,7 @@ impl Tracker {
             return;
         };
         if tracked.pending.is_none() {
-            let rss_bytes = tree_memory_bytes(tracked.pid, &command.cwd).await;
+            let rss_bytes = tree_memory_bytes(&self.powershell, tracked.pid, &command.cwd).await;
             #[expect(clippy::cast_precision_loss, reason = "epoch ms are far below 2^53")]
             let uptime_ms = (now_ms() as f64 - tracked.started_at).max(0.0);
             if let Some(entry) = state.tracked.get_mut(id) {

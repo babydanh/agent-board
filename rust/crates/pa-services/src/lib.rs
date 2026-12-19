@@ -30,6 +30,11 @@ pub fn is_listed(list: &str, name: &str) -> bool {
 /// directory or PATH, which is what the system path guards against.
 pub const REG_EXE_ENV: &str = "PIXEL_AGENTS_REG_EXE";
 
+/// Replaces the `powershell.exe` the reaper's memory read runs on Windows, under
+/// the same rule as [`REG_EXE_ENV`]: the contract fakes set it, and only an
+/// absolute path is taken.
+pub const POWERSHELL_EXE_ENV: &str = "PIXEL_AGENTS_POWERSHELL_EXE";
+
 /// Where the services reach outside services; production uses the defaults.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -38,6 +43,9 @@ pub struct Settings {
     /// The `reg.exe` the Groq key is read with on Windows: the system one by
     /// default, so a same-named program earlier on PATH cannot answer.
     pub reg: PathBuf,
+    /// The `powershell.exe` the reaper reads process memory with on Windows:
+    /// the system one by default, for the same reason.
+    pub powershell: PathBuf,
 }
 
 impl Default for Settings {
@@ -67,6 +75,7 @@ impl Settings {
         Self {
             groq_url: voice::GROQ_TRANSCRIBE_URL.to_owned(),
             reg: program(REG_EXE_ENV, "reg.exe"),
+            powershell: program(POWERSHELL_EXE_ENV, r"WindowsPowerShell\v1.0\powershell.exe"),
         }
     }
 }
@@ -100,14 +109,17 @@ pub fn register_with(
         registry = registry.with(voice::NAME, Arc::new(voice::Voice::with_settings(settings)));
     }
     if is_listed(list, reaper::NAME) {
-        registry = registry.with(reaper::NAME, Arc::new(reaper::Reaper::new(hub)));
+        registry = registry.with(
+            reaper::NAME,
+            Arc::new(reaper::Reaper::new(hub, settings.powershell.clone())),
+        );
     }
     registry
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{REG_EXE_ENV, Settings, is_listed};
+    use super::{POWERSHELL_EXE_ENV, REG_EXE_ENV, Settings, is_listed};
 
     #[test]
     fn settings_should_take_reg_from_its_override() {
@@ -116,6 +128,24 @@ mod tests {
             (name == REG_EXE_ENV).then(|| fake.to_string_lossy().into_owned())
         });
         assert_eq!(settings.reg, fake);
+    }
+
+    #[test]
+    fn settings_should_take_powershell_from_its_override() {
+        let fake = std::env::temp_dir().join("fakes").join("powershell.exe");
+        let settings = Settings::from_lookup(|name| {
+            (name == POWERSHELL_EXE_ENV).then(|| fake.to_string_lossy().into_owned())
+        });
+        assert_eq!(settings.powershell, fake);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn settings_should_run_the_system_powershell_by_default() {
+        assert_eq!(
+            Settings::from_lookup(|_| None).powershell,
+            pa_os::system::system_program(r"WindowsPowerShell\v1.0\powershell.exe")
+        );
     }
 
     #[test]

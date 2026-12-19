@@ -83,6 +83,11 @@ async function createWorld(): Promise<ReaperWorld> {
       CONTRACT_FAKES_DIR: CONTRACT_FAKES,
       CONTRACT_FAKES_NODE: process.execPath,
       CONTRACT_FAKES_STATE: fakes.state,
+      // The Rust reaper runs the system powershell.exe unless pointed at an absolute fake.
+      PIXEL_AGENTS_POWERSHELL_EXE: path.join(
+        fakes.bin,
+        process.platform === 'win32' ? 'powershell.exe' : 'powershell',
+      ),
     },
     daemon: (host = '127.0.0.1') => ({
       name: 'omp.browser.headless',

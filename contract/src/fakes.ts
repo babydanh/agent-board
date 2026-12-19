@@ -105,6 +105,7 @@ export function installFakes(root: string, names: readonly string[]): Fakes {
  */
 const SYSTEM_PROGRAM_ENV: Readonly<Record<string, string>> = {
   reg: 'PIXEL_AGENTS_REG_EXE',
+  powershell: 'PIXEL_AGENTS_POWERSHELL_EXE',
 };
 
 /** A copy of env with the fakes first on PATH (whatever the key's case) and their own variables. */

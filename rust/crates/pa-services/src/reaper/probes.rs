@@ -2,6 +2,7 @@
 //! runs, the loopback `DevTools` fetch and the read-only process-tree memory read.
 //! Programs run by argv, never through a shell.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -70,10 +71,12 @@ pub(super) async fn fetch_page_list(port: u16) -> Result<Value, String> {
 
 /// `readProcessTreeMemoryBytes`: one process listing, then the tree sum; 0 when
 /// the listing is unavailable, so a failed read only under-reports what a reap frees.
-pub(super) async fn tree_memory_bytes(pid: i64, cwd: &str) -> f64 {
-    let (program, argv): (&str, Vec<String>) = if cfg!(windows) {
+/// `powershell` is the system one (`Settings::powershell`), never a PATH lookup;
+/// elsewhere `ps` is found on PATH, as Node finds it.
+pub(super) async fn tree_memory_bytes(powershell: &Path, pid: i64, cwd: &str) -> f64 {
+    let (program, argv): (String, Vec<String>) = if cfg!(windows) {
         (
-            "powershell.exe",
+            powershell.to_string_lossy().into_owned(),
             [
                 "-NoProfile",
                 "-NonInteractive",
@@ -85,13 +88,13 @@ pub(super) async fn tree_memory_bytes(pid: i64, cwd: &str) -> f64 {
         )
     } else {
         (
-            "ps",
+            "ps".to_owned(),
             ["-A", "-o", "pid=", "-o", "ppid=", "-o", "rss="]
                 .map(str::to_owned)
                 .to_vec(),
         )
     };
-    let outcome = run(program, &argv, cwd, MEMORY_TIMEOUT).await;
+    let outcome = run(&program, &argv, cwd, MEMORY_TIMEOUT).await;
     if outcome.exit_code != Some(0) || outcome.timed_out {
         return 0.0;
     }
