@@ -6,5 +6,6 @@ mod conpty;
 pub mod job;
 pub mod pipe;
 pub mod pty;
+pub mod sqlite;
 pub mod system;
 pub mod term_mirror;

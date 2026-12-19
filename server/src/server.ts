@@ -23,7 +23,7 @@ import {
 import { LocalGuardScanner } from './fleet/localGuard.js';
 import type { HerdrLink } from './herdr/herdrLink.js';
 import { createHttpServer } from './httpServer.js';
-import type { LedgerService } from './ledger/ledgerService.js';
+import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
 import type { ProjectCommandContext } from './projects/handler.js';
 import type { ServerConfig, StandaloneAccess } from './serverConfig.js';
 import { isServerConfig, isServerTarget, sameStandaloneAccess } from './serverConfig.js';
@@ -87,6 +87,8 @@ export class PixelAgentsServer {
     workspaces?: CompanyWorkspaceControl | null;
     /** Cây git board service; absent or null when the ledger is not wired. */
     ledger?: LedgerService | null;
+    /** The project tree's read-only activity.db reader and git runner; absent = no project tree from the ledger. */
+    ledgerTree?: LedgerTreeReader | null;
     /** Bundled local git-guard entry point and optional roots override. */
     gitGuardScriptPath?: string;
     gitGuardRoots?: readonly string[];
@@ -185,6 +187,7 @@ export class PixelAgentsServer {
       isCompanyExecutionAllowed: options?.isCompanyExecutionAllowed,
       workspaces: options?.workspaces,
       ledger: options?.ledger,
+      ledgerTree: options?.ledgerTree,
       herdr: options?.herdr,
       browserReaper: options?.browserReaper,
       usage: options?.usage,

@@ -5,7 +5,7 @@ import type { CompanyWorkspaceRegistry } from '../company/workspaceRegistry.js';
 import { sharedCloudControl } from '../fleet/handler.js';
 import type { HerdrLink } from '../herdr/herdrLink.js';
 import { ledgerPathKey } from '../ledger/ledgerPath.js';
-import type { LedgerService } from '../ledger/ledgerService.js';
+import type { LedgerService, LedgerTreeReader } from '../ledger/ledgerService.js';
 import type { ProcessRunner } from '../ledger/processRunner.js';
 import { LibraryUserError } from '../library/libraryError.js';
 import { createProjectBranchCompareServices } from './branchCompare.js';
@@ -24,11 +24,16 @@ import {
   resolveProjectSettings,
 } from './settingsLayers.js';
 
-type ProjectFolders = Pick<CompanyWorkspaceRegistry, 'entries' | 'servicesFor' | 'servicesHolding' | 'ensure'>;
+type ProjectFolders = Pick<
+  CompanyWorkspaceRegistry,
+  'entries' | 'servicesFor' | 'servicesHolding' | 'ensure'
+>;
 
 export interface ProjectRuntimeInput {
   readonly company: ProjectFolders;
   readonly ledger: LedgerService;
+  /** The tree's own read-only activity.db reader and git runner (design §5.8.10). */
+  readonly ledgerTree: LedgerTreeReader;
   readonly runProcess: ProcessRunner;
   /** Opens native and lane-wrapped interactive CLI sessions in Herdr tabs, and finds agents already running. */
   readonly herdr: Pick<HerdrLink, 'startAgent' | 'startCli' | 'snapshot'>;
@@ -49,13 +54,13 @@ export interface ProjectRuntime {
 
 /** Composition root of the Project tree: one store, one tree loader, every service wired to the real runtime. */
 export function createProjectRuntime(input: ProjectRuntimeInput): ProjectRuntime {
-  const { company, ledger, runProcess, herdr } = input;
+  const { company, ledger, ledgerTree, runProcess, herdr } = input;
   const store = new ProjectStore();
   // Settings and worktree setup only need Project/group/folder nodes: skip the git scan.
   const loadTree = (): Promise<ProjectTreeSnapshot> =>
     buildProjectTreeSnapshot(store, {
-      ledger: ledger.projectTreeSource,
-      git: ledger.projectTreeGit,
+      ledger: ledgerTree.projectTreeSource,
+      git: ledgerTree.projectTreeGit,
       sessionsOnly: true,
     });
 
@@ -68,12 +73,21 @@ export function createProjectRuntime(input: ProjectRuntimeInput): ProjectRuntime
         return service === undefined ? [] : [{ folder: entry.path, service }];
       }),
   });
-  const settingsDeps: ProjectModuleDeps<ProjectSettingsServices> = { store, loadTree, services: settings };
+  const settingsDeps: ProjectModuleDeps<ProjectSettingsServices> = {
+    store,
+    loadTree,
+    services: settings,
+  };
 
   const effectivePrepareFor = async (folder: string): Promise<ProjectPrepareScript | undefined> => {
     const key = ledgerPathKey(folder);
     const { nodes } = await loadTree();
-    const node = nodes.find((candidate) => candidate.kind === 'folder' && candidate.path !== undefined && ledgerPathKey(candidate.path) === key);
+    const node = nodes.find(
+      (candidate) =>
+        candidate.kind === 'folder' &&
+        candidate.path !== undefined &&
+        ledgerPathKey(candidate.path) === key,
+    );
     if (node === undefined) return undefined;
     return (await resolveProjectSettings(node.id, settingsDeps)).worktreePrepare;
   };
@@ -85,15 +99,17 @@ export function createProjectRuntime(input: ProjectRuntimeInput): ProjectRuntime
     boardSessionFor: (nativeSessionId) => {
       for (const entry of company.entries()) {
         if (!entry.open) continue;
-        const found = company.servicesFor(entry.path)?.coordinator.sessionForNative?.(nativeSessionId);
+        const found = company
+          .servicesFor(entry.path)
+          ?.coordinator.sessionForNative?.(nativeSessionId);
         if (found !== null && found !== undefined) return found;
       }
       return undefined;
     },
     warm: async () => {
       await buildProjectTreeSnapshot(store, {
-        ledger: ledger.projectTreeSource,
-        git: ledger.projectTreeGit,
+        ledger: ledgerTree.projectTreeSource,
+        git: ledgerTree.projectTreeGit,
         isAlive: processAlive,
         readRepo: (repo) => ledger.repoScan(repo),
         overlapScans: () => ledger.currentOverlapScans(),
@@ -101,8 +117,9 @@ export function createProjectRuntime(input: ProjectRuntimeInput): ProjectRuntime
     },
     services: {
       settings,
-      diff: createProjectDiffServices({ runProcess, ledger: ledger.projectTreeSource }),
-      cloudImage: (machine, fileName, dataBase64) => sharedCloudControl().uploadImage(machine, fileName, dataBase64),
+      diff: createProjectDiffServices({ runProcess, ledger: ledgerTree.projectTreeSource }),
+      cloudImage: (machine, fileName, dataBase64) =>
+        sharedCloudControl().uploadImage(machine, fileName, dataBase64),
       mergePreview: createProjectMergePreviewServices({ runProcess }),
       branchCompare: createProjectBranchCompareServices({ runProcess }),
       comments: createProjectCommentServices({
@@ -110,7 +127,12 @@ export function createProjectRuntime(input: ProjectRuntimeInput): ProjectRuntime
         sendBoardPrompt: async (sessionId, text) => {
           const services = company.servicesHolding(sessionId);
           if (services === null) throw new LibraryUserError('Phiên này không còn trên board.');
-          await services.coordinator.submitPrompt({ requestId: randomUUID(), text, targetSessionId: sessionId, delivery: 'prompt' });
+          await services.coordinator.submitPrompt({
+            requestId: randomUUID(),
+            text,
+            targetSessionId: sessionId,
+            delivery: 'prompt',
+          });
         },
       }),
       session: createProjectSessionRuntime({

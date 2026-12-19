@@ -60,7 +60,12 @@ import {
   WILDCARD_HOSTNAMES,
 } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
-import { createLedgerService } from './ledger/ledgerRuntime.js';
+import {
+  createLedgerService,
+  type LedgerRuntimeOptions,
+  openLedgerTreeReader,
+} from './ledger/ledgerRuntime.js';
+import type { LedgerService } from './ledger/ledgerService.js';
 import { runProcess } from './ledger/processRunner.js';
 import { createProjectRuntime } from './projects/projectRuntime.js';
 import { claudeProvider, copyHookScript, hookProviderById } from './providers/index.js';
@@ -70,9 +75,11 @@ import {
   HERDR_SERVICE,
   herdrLinkFor,
   isRustService,
+  LEDGER_SERVICE,
   REAPER_SERVICE,
   rustBrowserReaper,
   rustFolderPicker,
+  rustLedger,
   type RustRpcEnv,
   rustUsage,
   rustVoice,
@@ -304,6 +311,23 @@ export function cliBrowserReaper(
   });
 }
 
+/**
+ * The Cây git ledger. Listed: Rust polls activity.db, git and the overlap scans and asks Node for
+ * the extra repo folders and the open folder of a path (reverse rpc, design §5.8.7), so Node's
+ * ledger is never built; otherwise Node's. The project tree keeps its own reader either way.
+ */
+export function cliLedger(
+  rust: RustRpcEnv | null,
+  rustRpc: RustRpcClient | null,
+  options: LedgerRuntimeOptions,
+): LedgerService {
+  if (rustRpc && isRustService(rust, LEDGER_SERVICE)) {
+    console.log('[Pixel Agents] Ledger served by the Rust host');
+    return rustLedger(rustRpc, options);
+  }
+  return createLedgerService(options);
+}
+
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -432,7 +456,7 @@ async function main(): Promise<void> {
     },
   });
   // Cây git board: scans the repos seen in recent activity plus the open company folders.
-  const ledger = createLedgerService({
+  const ledger = cliLedger(rust, rustRpc, {
     extraRepoPaths: () =>
       company
         .entries()
@@ -440,10 +464,13 @@ async function main(): Promise<void> {
         .map((entry) => entry.path),
     workspaceFor: (target) => folderScope.folderOf(target),
   });
+  // The project tree reads activity.db and git on its own, whoever serves the ledger (design §5.8.10).
+  const ledgerTree = openLedgerTreeReader();
   // Project tree (sidebar): one store and the services its commands run on.
   const projects = createProjectRuntime({
     company,
     ledger,
+    ledgerTree,
     runProcess,
     herdr,
   });
@@ -469,6 +496,7 @@ async function main(): Promise<void> {
         await company.dispose();
       } finally {
         ledger.dispose();
+        ledgerTree.close();
         runtime.dispose();
         herdr.stop();
         browserReaper.stop();
@@ -587,6 +615,7 @@ async function main(): Promise<void> {
       isCompanyExecutionAllowed: () => acceptingCompany,
       workspaces: company,
       ledger,
+      ledgerTree,
       projects: {
         store: projects.store,
         services: projects.services,

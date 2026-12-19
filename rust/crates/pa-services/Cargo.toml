@@ -16,7 +16,8 @@ regex.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
-serde.workspace = true
+# derive: the ledger's git scans and command outcomes serialize as Node shapes them.
+serde = { workspace = true, features = ["derive"] }
 # raw_value: the herdr sleep registry writes back the entries it keeps exactly as read.
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2.workspace = true

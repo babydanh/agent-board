@@ -13,6 +13,9 @@
 //! the link's timers then run on a manual clock the test drives through the
 //! `herdrClock` service (`herdrClock.scheduled`/`removed` notifications,
 //! `herdrClock.fire [delayMs]` and `herdrClock.sync []`).
+//!
+//! The ledger suite adds `PA_LEDGER_GIT` and `PA_LEDGER_PYTHON` (JSON argv of the
+//! fake git and the fake python) and `PA_LEDGER_POLL_MS` (a shorter poll).
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -117,6 +120,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Ok(git) = std::env::var("PA_HERDR_GIT") {
         settings.herdr.git = serde_json::from_str(&git)?;
+    }
+    if let Ok(git) = std::env::var("PA_LEDGER_GIT") {
+        settings.ledger.git = serde_json::from_str(&git)?;
+    }
+    if let Ok(python) = std::env::var("PA_LEDGER_PYTHON") {
+        settings.ledger.python = serde_json::from_str(&python)?;
+    }
+    if let Ok(poll) = std::env::var("PA_LEDGER_POLL_MS") {
+        settings.ledger.poll_interval = Some(Duration::from_millis(poll.parse()?));
     }
     if std::env::var("PA_HERDR_MANUAL_CLOCK").is_ok_and(|value| value == "1") {
         let clock = Arc::new(ManualClock {
