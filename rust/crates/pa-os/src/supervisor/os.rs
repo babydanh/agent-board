@@ -1,0 +1,191 @@
+//! The OS seam of the supervisor: identity probes, parent links, signals and
+//! tree containment. [`NativeOs`] is the real one; tests inject a fake.
+
+use std::collections::HashSet;
+use std::fmt::Debug;
+use std::io;
+
+/// Slack when comparing start times. Exact sources (Win32, `/proc`) report the
+/// same value every time; this absorbs the one-second resolution of `ps`.
+pub const START_TIME_TOLERANCE_MS: u64 = 2_000;
+
+/// What the OS says about a running process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    /// Process id.
+    pub pid: u32,
+    /// Executable basename.
+    pub image_name: String,
+    /// Start time in ms since the Unix epoch, when the platform reports one.
+    pub start_time_ms: Option<u64>,
+    /// POSIX process group; `None` on Windows.
+    pub process_group_id: Option<u32>,
+}
+
+/// Outcome of a probe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeResult {
+    /// The process runs.
+    Running(ProcessIdentity),
+    /// No such process (or it has exited and only a handle or zombie remains).
+    Absent,
+    /// The OS would not say; carries the reason.
+    Unknown(String),
+}
+
+/// One parent-PID edge of the process table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParentLink {
+    /// Child process id.
+    pub pid: u32,
+    /// The PID the OS names as its parent (which may since have been reused).
+    pub parent_pid: u32,
+}
+
+/// How hard to ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// SIGTERM; on Windows there is no polite form, so this already kills.
+    Terminate,
+    /// SIGKILL / `TerminateProcess`.
+    Kill,
+}
+
+/// What to signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalTarget {
+    /// One process, only while it still has this start time.
+    Process {
+        /// Process id.
+        pid: u32,
+        /// Start time it must still have; checked right before the signal.
+        start_time_ms: u64,
+    },
+    /// A POSIX process group (unsupported on Windows).
+    Group(u32),
+}
+
+/// A kernel-held container for one tree (a Windows Job Object). Dropping it
+/// while armed kills every process inside.
+pub trait Containment: Send + Sync + Debug {
+    /// Kills every process in the container.
+    ///
+    /// # Errors
+    /// When the OS refuses.
+    fn terminate(&self) -> io::Result<()>;
+    /// Turns kill-on-close off, so dropping it leaves the tree running.
+    ///
+    /// # Errors
+    /// When the OS refuses.
+    fn disarm(&self) -> io::Result<()>;
+}
+
+/// Everything the supervisor asks of the operating system.
+pub trait ProcessOs: Send + Sync {
+    /// Identity of `pid` right now.
+    fn probe(&self, pid: u32) -> ProbeResult;
+    /// The parent edges of the whole process table.
+    ///
+    /// # Errors
+    /// When the table cannot be read; the supervisor then kills no descendants.
+    fn parent_links(&self) -> io::Result<Vec<ParentLink>> {
+        Ok(Vec::new())
+    }
+    /// Sends `signal` to `target`.
+    ///
+    /// # Errors
+    /// When the target is gone, changed identity, or the OS refuses.
+    fn signal(&self, target: SignalTarget, signal: Signal) -> io::Result<()>;
+    /// Puts the process in a fresh kill-on-close container, only while it
+    /// still has `start_time_ms`. `None` where the platform has no such thing.
+    ///
+    /// # Errors
+    /// When the process changed identity or cannot be assigned.
+    fn contain(&self, _pid: u32, _start_time_ms: u64) -> io::Result<Option<Box<dyn Containment>>> {
+        Ok(None)
+    }
+    /// This process' own POSIX group, which is never a kill target.
+    fn own_process_group(&self) -> Option<u32> {
+        None
+    }
+}
+
+/// The real operating system.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NativeOs;
+
+#[cfg(unix)]
+use super::unix as platform;
+#[cfg(windows)]
+use super::windows as platform;
+
+impl ProcessOs for NativeOs {
+    fn probe(&self, pid: u32) -> ProbeResult {
+        if pid == 0 {
+            return ProbeResult::Absent;
+        }
+        platform::probe(pid)
+    }
+    fn parent_links(&self) -> io::Result<Vec<ParentLink>> {
+        platform::parent_links()
+    }
+    fn signal(&self, target: SignalTarget, signal: Signal) -> io::Result<()> {
+        platform::signal(target, signal)
+    }
+    fn contain(&self, pid: u32, start_time_ms: u64) -> io::Result<Option<Box<dyn Containment>>> {
+        platform::contain(pid, start_time_ms)
+    }
+    fn own_process_group(&self) -> Option<u32> {
+        platform::own_process_group()
+    }
+}
+
+/// The last path component, on either separator.
+pub(crate) fn basename(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Basenames, case-insensitive (Windows volumes are).
+pub(crate) fn same_image(left: &str, right: &str) -> bool {
+    basename(left).eq_ignore_ascii_case(basename(right))
+}
+
+pub(crate) fn same_start_time(left: u64, right: u64) -> bool {
+    left.abs_diff(right) <= START_TIME_TOLERANCE_MS
+}
+
+/// Descendants of a verified root, by parent chain: a child counts only when
+/// it started no earlier than its parent. Returns `(pid, start time)` pairs.
+pub(crate) fn descendants(
+    os: &dyn ProcessOs,
+    root_pid: u32,
+    root_start_ms: u64,
+) -> Vec<(u32, u64)> {
+    let Ok(links) = os.parent_links() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut seen = HashSet::from([root_pid]);
+    let mut frontier = vec![(root_pid, root_start_ms)];
+    while let Some((parent, parent_start)) = frontier.pop() {
+        for link in links.iter().filter(|link| link.parent_pid == parent) {
+            if !seen.insert(link.pid) {
+                continue;
+            }
+            let ProbeResult::Running(identity) = os.probe(link.pid) else {
+                continue;
+            };
+            // A child cannot predate its parent: an older "child" means the
+            // parent PID was recycled after it was born, so it is a stranger.
+            let Some(start) = identity
+                .start_time_ms
+                .filter(|start| *start >= parent_start)
+            else {
+                continue;
+            };
+            found.push((link.pid, start));
+            frontier.push((link.pid, start));
+        }
+    }
+    found
+}
