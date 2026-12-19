@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "revision": 7,
+  "nextSequence": 1,
+  "extra": "dropped",
+  "items": [
+    {
+      "claudeRunPid": 4242,
+      "restoredAt": "2026-05-02T00:00:00.000Z",
+      "claudeRunId": "run-1",
+      "agyRun": {
+        "mode": "edit",
+        "startedAt": "2026-05-01T09:00:00.000Z",
+        "pid": 77,
+        "progress": "x",
+        "conversationId": "c1",
+        "interrupted": true
+      },
+      "claudeRun": {
+        "mode": "read",
+        "startedAt": "2026-05-01T09:00:00.000Z",
+        "sessionId": "11111111-2222-4333-8444-555555555555",
+        "progress": "p",
+        "interrupted": false
+      },
+      "inPlace": true,
+      "cloud": {
+        "reason": "r",
+        "logUrl": "https://l",
+        "summary": "s",
+        "startedAt": "2026-05-01T08:00:00.000Z",
+        "state": "running",
+        "repo": "V:/r",
+        "branch": "b",
+        "url": "https://u",
+        "issue": 3,
+        "junk": 1
+      },
+      "delivery": {
+        "nextStep": "n",
+        "inMain": false,
+        "inStaging": null,
+        "commitsAhead": 2,
+        "dirtyFiles": 0,
+        "stage": "branch",
+        "branch": "squad-1",
+        "checkedAt": "2026-05-01T10:00:00.000Z"
+      },
+      "worktreeRemoved": true,
+      "judgeEvidenceAsked": true,
+      "judge": {
+        "error": "e",
+        "reason": "why",
+        "verdict": "fail",
+        "followUps": 5,
+        "status": "running"
+      },
+      "worktree": {
+        "branch": " squad-1 ",
+        "path": " V:/w/squad-1 "
+      },
+      "agent": "scout",
+      "areas": [
+        "Web\\UI/",
+        "web/ui",
+        7,
+        ""
+      ],
+      "role": "qa",
+      "repo": " V:/repo ",
+      "squadRunId": "AAAAAAAA-2222-4333-8444-555555555555",
+      "result": "res",
+      "reason": "rea",
+      "dispatchedAt": "2026-05-01T08:30:00.000Z",
+      "acceptance": "  done when  ",
+      "pendingPrompt": "owed",
+      "history": [
+        {
+          "message": "m",
+          "kind": "note",
+          "at": "2026-05-01T08:00:00.000Z"
+        },
+        {
+          "kind": "bogus",
+          "at": "2026-05-01T08:00:00.000Z"
+        },
+        {
+          "kind": "created",
+          "at": "2026-05-01T08:00:00.000Z"
+        }
+      ],
+      "updatedAt": "2026-05-01T08:00:00.000Z",
+      "createdAt": "2026-05-01T08:00:00.000Z",
+      "waitSequences": {
+        "bbbbbbbb-2222-4333-8444-555555555555": 4,
+        "other": 9
+      },
+      "dependsOn": [
+        "bbbbbbbb-2222-4333-8444-555555555555"
+      ],
+      "priority": 1,
+      "sequence": 5,
+      "status": "review",
+      "assignee": {
+        "sessionId": "s-1",
+        "kind": "session",
+        "paneId": "x"
+      },
+      "text": "Việc \"một\"\n\ttab",
+      "id": "aaaaaaaa-2222-4333-8444-555555555555",
+      "unknown": true
+    },
+    {
+      "id": "cccccccc-2222-4333-8444-555555555555",
+      "text": "Cũ",
+      "assignee": {
+        "kind": "herdr",
+        "paneId": "wA:p1"
+      },
+      "status": "queued",
+      "sequence": 2,
+      "createdAt": "2026-05-01T08:00:00.000Z",
+      "updatedAt": "2026-05-01T08:00:00.000Z",
+      "history": [],
+      "agent": "reviewer"
+    }
+  ],
+  "roles": [
+    {
+      "updatedAt": "2026-05-01T08:00:00.000Z",
+      "description": "Chuyên QA",
+      "agent": {
+        "paneId": "wA:p1",
+        "kind": "herdr"
+      }
+    }
+  ],
+  "settings": {
+    "claudeWorkerMcp": [
+      "gh"
+    ],
+    "minFreeRamGb": 1.5,
+    "maxParallel": 6,
+    "brain": "claude"
+  },
+  "squadSessionIds": [
+    "s-1",
+    "s-2",
+    "s-1",
+    7
+  ],
+  "squadSessionRepos": {
+    "10": "x",
+    "s-2": " V:/repo ",
+    "s-1": "V:/a",
+    "zzz": "V:/b"
+  }
+}

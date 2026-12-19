@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "revision": 7,
+  "nextSequence": 6,
+  "items": [
+    {
+      "id": "aaaaaaaa-2222-4333-8444-555555555555",
+      "text": "Việc \"một\"\n\ttab",
+      "assignee": {
+        "kind": "session",
+        "sessionId": "s-1"
+      },
+      "status": "review",
+      "sequence": 5,
+      "priority": 1,
+      "dependsOn": [
+        "bbbbbbbb-2222-4333-8444-555555555555"
+      ],
+      "waitSequences": {
+        "bbbbbbbb-2222-4333-8444-555555555555": 4
+      },
+      "createdAt": "2026-05-01T08:00:00.000Z",
+      "updatedAt": "2026-05-01T08:00:00.000Z",
+      "history": [
+        {
+          "at": "2026-05-01T08:00:00.000Z",
+          "kind": "note",
+          "message": "m"
+        },
+        {
+          "at": "2026-05-01T08:00:00.000Z",
+          "kind": "created"
+        }
+      ],
+      "pendingPrompt": "owed",
+      "acceptance": "done when",
+      "dispatchedAt": "2026-05-01T08:30:00.000Z",
+      "reason": "rea",
+      "result": "res",
+      "squadRunId": "AAAAAAAA-2222-4333-8444-555555555555",
+      "repo": "V:/repo",
+      "role": "qa",
+      "areas": [
+        "web/ui"
+      ],
+      "agent": "scout",
+      "worktree": {
+        "path": "V:/w/squad-1",
+        "branch": "squad-1"
+      },
+      "judge": {
+        "status": "interrupted",
+        "followUps": 2,
+        "verdict": "fail",
+        "reason": "why",
+        "error": "e"
+      },
+      "judgeEvidenceAsked": true,
+      "worktreeRemoved": true,
+      "delivery": {
+        "checkedAt": "2026-05-01T10:00:00.000Z",
+        "branch": "squad-1",
+        "stage": "branch",
+        "dirtyFiles": 0,
+        "commitsAhead": 2,
+        "inStaging": null,
+        "inMain": false,
+        "nextStep": "n"
+      },
+      "cloud": {
+        "issue": 3,
+        "url": "https://u",
+        "branch": "b",
+        "repo": "V:/r",
+        "state": "running",
+        "startedAt": "2026-05-01T08:00:00.000Z",
+        "summary": "s",
+        "logUrl": "https://l",
+        "reason": "r"
+      },
+      "inPlace": true,
+      "claudeRun": {
+        "mode": "read",
+        "startedAt": "2026-05-01T09:00:00.000Z",
+        "sessionId": "11111111-2222-4333-8444-555555555555"
+      },
+      "agyRun": {
+        "mode": "edit",
+        "startedAt": "2026-05-01T09:00:00.000Z",
+        "pid": 77,
+        "interrupted": true
+      },
+      "claudeRunId": "run-1",
+      "restoredAt": "2026-05-02T00:00:00.000Z",
+      "claudeRunPid": 4242
+    },
+    {
+      "id": "cccccccc-2222-4333-8444-555555555555",
+      "text": "Cũ",
+      "assignee": {
+        "kind": "herdr",
+        "paneId": "wA:p1"
+      },
+      "status": "queued",
+      "sequence": 2,
+      "priority": 2,
+      "dependsOn": [],
+      "waitSequences": {},
+      "createdAt": "2026-05-01T08:00:00.000Z",
+      "updatedAt": "2026-05-01T08:00:00.000Z",
+      "history": [],
+      "pendingPrompt": "Cũ\n\nLàm việc này bằng subagent omp `reviewer` (tool task, agent: reviewer), rồi tổng hợp kết quả và báo lại.\n\nLuật làm việc: làm trên worktree hoặc nhánh riêng theo luật của repo, không push thẳng lên main. Khi xong, báo lại danh sách file đã sửa, các lệnh đã chạy và mã thoát của từng lệnh.\n\nViệc này do Đội giao và chạy không có người trực: không hỏi lại người dùng, không đưa lựa chọn A/B, không dùng tool hỏi (ask), không mở plan chờ duyệt. Người dùng đã duyệt việc này rồi: làm trọn từ đầu tới cuối cho tới khi đạt yêu cầu và có test chứng minh. Luật repo bảo dừng sau bước đề xuất (OpenSpec propose, plan) thì coi như đã được duyệt: đề xuất xong làm tiếp luôn, không dừng chờ. Thiếu thông tin thì tự tra trong code; chỗ phải quyết thì chọn hướng an toàn, làm tiếp và ghi rõ giả định trong báo cáo. Việc không đảo ngược được (push hay gộp vào main, deploy, xoá dữ liệu, đụng secret) thì không tự làm: ghi vào báo cáo để người dùng quyết.",
+      "areas": [],
+      "agent": "reviewer",
+      "judgeEvidenceAsked": false
+    }
+  ],
+  "roles": [
+    {
+      "agent": {
+        "kind": "herdr",
+        "paneId": "wA:p1"
+      },
+      "description": "Chuyên QA",
+      "updatedAt": "2026-05-01T08:00:00.000Z"
+    }
+  ],
+  "settings": {
+    "maxParallel": 6,
+    "maxSquadSessions": 12,
+    "maxPerRepo": 4,
+    "minFreeRamGb": 1.5,
+    "minFreeDiskGb": 10,
+    "autoJudge": true,
+    "compactSquad": true,
+    "autoApproveNext": false,
+    "engineLeader": "claude",
+    "engineJudge": "claude",
+    "claudeModelLeader": "opus",
+    "claudeModelJudge": "sonnet",
+    "engineWorker": "omp",
+    "maxClaudeRuns": 2,
+    "maxAgyRuns": 2,
+    "claudeMaxTurns": 40,
+    "claudeMaxBudgetUsd": 3,
+    "claudePermission": "auto",
+    "claudeAllowedTools": [
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git add*)",
+      "Bash(git commit*)",
+      "Bash(npm test*)",
+      "Bash(npm run *)",
+      "Bash(npx tsc*)",
+      "Bash(npx vitest*)",
+      "Bash(npx eslint*)",
+      "Bash(bun test*)",
+      "Bash(pnpm *)",
+      "Bash(flutter test*)",
+      "Bash(flutter analyze*)",
+      "Bash(dart *)",
+      "Bash(python *)"
+    ],
+    "claudeWorkerMcp": [
+      "gh"
+    ]
+  },
+  "squadSessionIds": [
+    "s-1",
+    "s-2"
+  ],
+  "squadSessionRepos": {
+    "s-1": "V:/a",
+    "s-2": "V:/repo"
+  }
+}
