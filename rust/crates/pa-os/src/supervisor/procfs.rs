@@ -1,4 +1,22 @@
-//! Parsers for `/proc/<pid>/stat` and `ps` output; pure, so they are tested on every platform.
+//! Parsers for `/proc/<pid>/stat` and `ps` output, and the POSIX tool
+//! lookup; pure, so they are tested on every platform.
+
+use std::path::{Path, PathBuf};
+
+/// Where the POSIX side looks for `kill` and `ps`, in order.
+pub(crate) const TOOL_DIRS: [&str; 2] = ["/bin", "/usr/bin"];
+
+/// The first `<dir>/<name>` of `dirs` that `exists`. Never a bare name: a
+/// PATH lookup could run a same-named program planted earlier on PATH.
+pub(crate) fn tool_path(
+    name: &str,
+    dirs: &[&str],
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|dir| PathBuf::from(format!("{dir}/{name}")))
+        .find(|path| exists(path))
+}
 
 /// The fields of `/proc/<pid>/stat` the supervisor reads.
 #[derive(Debug, Clone, PartialEq, Eq)]

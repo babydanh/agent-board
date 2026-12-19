@@ -1,6 +1,7 @@
 //! POSIX side of the supervisor: `/proc` where it exists (Linux), `ps`
 //! elsewhere (macOS), signals through `kill`. Everything external is an argv
-//! spawn bounded by [`super::COMMAND_TIMEOUT`]; there are no C bindings.
+//! spawn of an absolute path (`/bin`, then `/usr/bin`) bounded by
+//! [`super::COMMAND_TIMEOUT`]; there are no C bindings.
 
 use std::fs;
 use std::io::{self, Read};
@@ -15,8 +16,19 @@ use super::os::{
     Containment, ParentLink, ProbeResult, ProcessIdentity, Signal, SignalTarget, StartTimeSource,
     basename, same_start_time,
 };
-use super::procfs::{exe_image_name, parse_proc_stat, parse_ps_line};
-use crate::system::system_program;
+use super::procfs::{TOOL_DIRS, exe_image_name, parse_proc_stat, parse_ps_line, tool_path};
+
+/// `kill` or `ps` by absolute path.
+fn tool(name: &str) -> io::Result<Command> {
+    tool_path(name, &TOOL_DIRS, Path::is_file)
+        .map(Command::new)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{name} is in neither /bin nor /usr/bin"),
+            )
+        })
+}
 
 /// Clock ticks per second of `/proc` start times (`USER_HZ`), 100 on every
 /// Linux ABI the board runs on. Both sides of a comparison use it.
@@ -90,12 +102,9 @@ fn boot_time_seconds() -> Option<u64> {
 /// the start time is derived at one-second resolution (hence the tolerance).
 fn probe_ps(pid: u32) -> ProbeResult {
     let pid_arg = pid.to_string();
-    let output = match run_bounded(Command::new(system_program("ps")).args([
-        "-o",
-        "pid=,ppid=,pgid=,stat=,etime=,comm=",
-        "-p",
-        &pid_arg,
-    ])) {
+    let output = match tool("ps").and_then(|mut ps| {
+        run_bounded(ps.args(["-o", "pid=,ppid=,pgid=,stat=,etime=,comm=", "-p", &pid_arg]))
+    }) {
         Ok(output) => output,
         Err(error) => return ProbeResult::Unknown(format!("ps failed: {error}")),
     };
@@ -157,7 +166,7 @@ fn procfs_links() -> io::Result<Vec<ParentLink>> {
 }
 
 fn ps_links() -> io::Result<Vec<ParentLink>> {
-    let output = run_bounded(Command::new(system_program("ps")).args(["-A", "-o", "pid=,ppid="]))?;
+    let output = run_bounded(tool("ps")?.args(["-A", "-o", "pid=,ppid="]))?;
     let text = String::from_utf8_lossy(&output.stdout);
     Ok(text
         .lines()
@@ -195,7 +204,7 @@ pub(super) fn signal(target: SignalTarget, signal: Signal) -> io::Result<()> {
         }
         SignalTarget::Group(group) => format!("-{group}"),
     };
-    let output = run_bounded(Command::new(system_program("kill")).args(["-s", name, "--", &id]))?;
+    let output = run_bounded(tool("kill")?.args(["-s", name, "--", &id]))?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
             "kill exited with {}",

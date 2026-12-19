@@ -35,7 +35,8 @@
 //! Explicit operations never kill more than Node did: releasing a PID, reaping
 //! an exit, detaching a follower and the end of a dispose *disarm* the job (the
 //! tree keeps running) before dropping it. Only the supervisor's own death
-//! fires kill-on-close.
+//! fires kill-on-close, with one exception: a job Windows refuses to disarm is
+//! leaked still armed, so its tree dies when this process exits.
 //!
 //! The API is synchronous where it only reads the OS and async where it waits
 //! (ports, grace periods). The sync calls read the OS on the caller's thread;

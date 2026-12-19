@@ -1706,3 +1706,24 @@ fn track_should_not_keep_a_job_when_the_supervisor_turned_follower_meanwhile() {
     assert_eq!(supervisor.resources().contained_trees, 0);
     assert!(os.disarmed.load(std::sync::atomic::Ordering::SeqCst));
 }
+
+// ── POSIX tools by absolute path (review 3.1 P3) ────────────────────────
+
+#[test]
+fn tool_path_should_prefer_bin() {
+    let found = procfs::tool_path("kill", &procfs::TOOL_DIRS, |_| true);
+    assert_eq!(found, Some(std::path::PathBuf::from("/bin/kill")));
+}
+
+#[test]
+fn tool_path_should_fall_back_to_usr_bin() {
+    let found = procfs::tool_path("ps", &procfs::TOOL_DIRS, |path| {
+        path == std::path::Path::new("/usr/bin/ps")
+    });
+    assert_eq!(found, Some(std::path::PathBuf::from("/usr/bin/ps")));
+}
+
+#[test]
+fn tool_path_should_not_fall_back_to_path_lookup() {
+    assert_eq!(procfs::tool_path("ps", &procfs::TOOL_DIRS, |_| false), None);
+}

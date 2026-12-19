@@ -27,9 +27,10 @@ struct Tracked {
 }
 
 impl Tracked {
-    /// Drops the entry WITHOUT killing anything: the containment is disarmed
-    /// first, and leaked if it cannot be (a leaked handle kills nothing).
-    /// Only an implicit drop (the supervisor dying) fires kill-on-close.
+    /// Drops the entry without killing its tree now: the containment is
+    /// disarmed first. One that cannot be disarmed is leaked, and a leaked
+    /// handle stays armed: the kernel closes it when this process exits, and
+    /// the tree dies then, as it would had the entry never been released.
     fn release(self) {
         if let Some(containment) = self.containment {
             release_containment(containment);
