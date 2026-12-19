@@ -2,16 +2,76 @@
 //! runs, the loopback `DevTools` fetch and the read-only process-tree memory read.
 //! Programs run by argv, never through a shell.
 
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::Duration;
 
-use serde_json::Value;
+use pa_rpc::{Hub, RpcError};
+use serde_json::{Value, json};
 
 use super::parse::{
     LOOPBACK_HOST, parse_json, parse_ps_process_rows, parse_windows_process_rows,
     tree_working_set_bytes,
 };
 use crate::usage::runner::{OmpCommand, RunResult, run};
+
+/// A boundary call in flight; it may borrow its arguments.
+pub(super) type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Everything a check reaches outside the reaper. Production: [`HostProbes`];
+/// the tracker's tests script it.
+pub(super) trait Probes: Send + Sync {
+    /// Node's answer to `reaper.resolveCommand`.
+    fn command(&self) -> Pending<'_, Result<Value, RpcError>>;
+    /// `runOmp`: `command argv` in `cwd` (the workspace when `None`).
+    fn omp<'a>(
+        &'a self,
+        command: &'a OmpCommand,
+        argv: &'a [String],
+        cwd: Option<&'a str>,
+    ) -> Pending<'a, RunResult>;
+    /// The loopback `DevTools` target list on `port`.
+    fn page_list(&self, port: u16) -> Pending<'_, Result<Value, String>>;
+    /// The working-set bytes of the process tree under `pid`.
+    fn tree_memory<'a>(&'a self, pid: i64, cwd: &'a str) -> Pending<'a, f64>;
+}
+
+/// This machine: Node over `hub`, the real omp, `DevTools` and process listing.
+pub(super) struct HostProbes {
+    pub(super) hub: Hub,
+    /// The memory read's program on Windows (`Settings::powershell`).
+    pub(super) powershell: PathBuf,
+}
+
+/// Longest wait for Node's answer to `reaper.resolveCommand`.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+
+impl Probes for HostProbes {
+    fn command(&self) -> Pending<'_, Result<Value, RpcError>> {
+        Box::pin(
+            self.hub
+                .call("reaper.resolveCommand", json!([]), COMMAND_TIMEOUT),
+        )
+    }
+
+    fn omp<'a>(
+        &'a self,
+        command: &'a OmpCommand,
+        argv: &'a [String],
+        cwd: Option<&'a str>,
+    ) -> Pending<'a, RunResult> {
+        Box::pin(run_omp(command, argv, cwd))
+    }
+
+    fn page_list(&self, port: u16) -> Pending<'_, Result<Value, String>> {
+        Box::pin(fetch_page_list(port))
+    }
+
+    fn tree_memory<'a>(&'a self, pid: i64, cwd: &'a str) -> Pending<'a, f64> {
+        Box::pin(tree_memory_bytes(&self.powershell, pid, cwd))
+    }
+}
 
 /// `BROWSER_REAPER_OMP_TIMEOUT_MS`.
 const OMP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -24,7 +84,7 @@ const MAX_DEVTOOLS_BYTES: usize = 8 * 1024 * 1024;
 const WINDOWS_PROCESS_QUERY: &str = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize | ConvertTo-Json -Compress";
 
 /// `runOmp`: `command argv` in `cwd` (the workspace when `None`).
-pub(super) async fn run_omp(command: &OmpCommand, argv: &[String], cwd: Option<&str>) -> RunResult {
+async fn run_omp(command: &OmpCommand, argv: &[String], cwd: Option<&str>) -> RunResult {
     let mut full = command.args.clone();
     full.extend_from_slice(argv);
     run(
@@ -40,7 +100,7 @@ pub(super) async fn run_omp(command: &OmpCommand, argv: &[String], cwd: Option<&
 ///
 /// # Errors
 /// The connection, a non-2xx status, a body that is not JSON, or the deadline.
-pub(super) async fn fetch_page_list(port: u16) -> Result<Value, String> {
+async fn fetch_page_list(port: u16) -> Result<Value, String> {
     crate::voice::install_ring_provider();
     // A 3xx is an answer, never followed (CWE-918): Node's http.get does not follow either.
     let client = reqwest::Client::builder()
@@ -73,7 +133,7 @@ pub(super) async fn fetch_page_list(port: u16) -> Result<Value, String> {
 /// the listing is unavailable, so a failed read only under-reports what a reap frees.
 /// `powershell` is the system one (`Settings::powershell`), never a PATH lookup;
 /// elsewhere `ps` is found on PATH, as Node finds it.
-pub(super) async fn tree_memory_bytes(powershell: &Path, pid: i64, cwd: &str) -> f64 {
+async fn tree_memory_bytes(powershell: &Path, pid: i64, cwd: &str) -> f64 {
     let (program, argv): (String, Vec<String>) = if cfg!(windows) {
         (
             powershell.to_string_lossy().into_owned(),
