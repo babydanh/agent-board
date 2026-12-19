@@ -57,6 +57,7 @@ fn running(pid: u32, image: &str, start: Option<u64>) -> ProbeResult {
         image_name: image.to_owned(),
         image_name_truncated: false,
         start_time_ms: start,
+        start_time_source: StartTimeSource::FileTime,
         process_group_id: None,
     })
 }
@@ -1024,6 +1025,7 @@ async fn kill_should_signal_the_group_when_the_process_leads_its_own() {
             image_name: "omp".to_owned(),
             image_name_truncated: false,
             start_time_ms: Some(1_000),
+            start_time_source: StartTimeSource::FileTime,
             process_group_id: Some(3200),
         }),
     )]);
@@ -1425,6 +1427,7 @@ fn group_leader(pid: u32, start: u64) -> ProbeResult {
         image_name: "omp".to_owned(),
         image_name_truncated: false,
         start_time_ms: Some(start),
+        start_time_source: StartTimeSource::FileTime,
         process_group_id: Some(pid),
     })
 }
@@ -1481,6 +1484,7 @@ fn comm_identity(pid: u32, comm: &str, truncated: bool) -> ProbeResult {
         image_name: comm.to_owned(),
         image_name_truncated: truncated,
         start_time_ms: Some(1_000),
+        start_time_source: StartTimeSource::FileTime,
         process_group_id: None,
     })
 }
@@ -1507,4 +1511,63 @@ fn verify_should_compare_a_full_image_name_in_full() {
     let reference = h.supervisor.track(3602, "omp-company-bridge", Some(1_000));
 
     assert_eq!(h.supervisor.verify(&reference), Verdict::Conflict);
+}
+
+// ── start-time tolerance per source (review 3.1 P2/P3) ──────────────────
+
+fn timed(pid: u32, start: u64, source: StartTimeSource) -> ProbeResult {
+    ProbeResult::Running(ProcessIdentity {
+        pid,
+        image_name: "omp".to_owned(),
+        image_name_truncated: false,
+        start_time_ms: Some(start),
+        start_time_source: source,
+        process_group_id: None,
+    })
+}
+
+#[test]
+fn verify_should_hold_a_win32_start_time_to_the_millisecond() {
+    let h = Harness::new(&[(3800, timed(3800, 1_500, StartTimeSource::FileTime))]);
+    let reference = h.supervisor.track(3800, "omp", Some(1_000));
+
+    assert_eq!(h.supervisor.verify(&reference), Verdict::Conflict);
+}
+
+#[test]
+fn verify_should_allow_ps_rounding() {
+    let h = Harness::new(&[(3801, timed(3801, 2_900, StartTimeSource::PsElapsed))]);
+    let reference = h.supervisor.track(3801, "omp", Some(1_000));
+
+    assert_eq!(h.supervisor.verify(&reference), Verdict::Owned);
+}
+
+#[tokio::test]
+async fn kill_should_take_a_ps_child_whose_rounded_start_precedes_its_parent() {
+    let h = Harness::new(&[
+        (3700, timed(3700, 10_000, StartTimeSource::PsElapsed)),
+        (3701, timed(3701, 9_500, StartTimeSource::PsElapsed)),
+    ]);
+    h.os.link(3701, 3700);
+    h.register_image("run-ps-tree", 3700, 1, "omp", Some(10_000));
+
+    h.supervisor.kill("run-ps-tree", 1).await.unwrap();
+
+    assert!(h.terminations().contains(&3701));
+}
+
+#[tokio::test]
+async fn kill_should_order_descendants_against_the_roots_fresh_start_time() {
+    // Recorded 1000 is within the /proc tolerance of the real start 1900; the
+    // "child" started at 1500, before the root: a recycled-PID stranger.
+    let h = Harness::new(&[
+        (3900, timed(3900, 1_900, StartTimeSource::ProcTicks)),
+        (3901, timed(3901, 1_500, StartTimeSource::ProcTicks)),
+    ]);
+    h.os.link(3901, 3900);
+    h.register_image("run-fresh-root", 3900, 1, "omp", Some(1_000));
+
+    h.supervisor.kill("run-fresh-root", 1).await.unwrap();
+
+    assert_eq!(h.terminations(), [3900]);
 }

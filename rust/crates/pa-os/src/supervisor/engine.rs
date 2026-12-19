@@ -284,7 +284,8 @@ fn judge(image_name: &str, recorded_start: Option<u64>, identity: &ProcessIdenti
     let image_matches = os::same_image(image_name, identity);
     match (recorded_start, identity.start_time_ms) {
         (Some(recorded), Some(observed))
-            if os::same_start_time(recorded, observed) && image_matches =>
+            if os::same_start_time(recorded, observed, identity.start_time_source)
+                && image_matches =>
         {
             Verdict::Owned
         }
@@ -491,16 +492,25 @@ impl ProcessSupervisor {
     /// own fields when the PID is no longer tracked; never on a fresh reading.
     #[must_use]
     pub fn verify(&self, reference: &OwnedProcessRef) -> Verdict {
+        self.prove(reference)
+            .map_or_else(|verdict| verdict, |_| Verdict::Owned)
+    }
+
+    /// [`Self::verify`], keeping the live identity when it is `Owned`.
+    fn prove(&self, reference: &OwnedProcessRef) -> Result<ProcessIdentity, Verdict> {
         if reference.pid == 0 {
-            return Verdict::Gone;
+            return Err(Verdict::Gone);
         }
         let identity = match self.os.probe(reference.pid) {
             ProbeResult::Running(identity) => identity,
-            ProbeResult::Absent => return Verdict::Gone,
-            ProbeResult::Unknown(_) => return Verdict::Unproven,
+            ProbeResult::Absent => return Err(Verdict::Gone),
+            ProbeResult::Unknown(_) => return Err(Verdict::Unproven),
         };
         let recorded = self.recorded(reference);
-        judge(&recorded.image_name, recorded.start_time_ms, &identity)
+        match judge(&recorded.image_name, recorded.start_time_ms, &identity) {
+            Verdict::Owned => Ok(identity),
+            refused => Err(refused),
+        }
     }
 
     fn recorded(&self, reference: &OwnedProcessRef) -> OwnedProcessRef {
@@ -515,15 +525,15 @@ impl ProcessSupervisor {
         if self.lock().role == Role::Follower {
             return Verdict::Unproven;
         }
-        match self.verify(reference) {
-            Verdict::Owned => {}
-            Verdict::Gone => {
+        let root = match self.prove(reference) {
+            Ok(root) => root,
+            Err(Verdict::Gone) => {
                 self.lock().untrack(reference.pid);
                 return Verdict::Gone;
             }
-            refused => return refused,
-        }
-        self.signal_tree(&self.recorded(reference)).await;
+            Err(refused) => return refused,
+        };
+        self.signal_tree(&self.recorded(reference), &root).await;
         self.lock().untrack(reference.pid);
         Verdict::Terminated
     }
@@ -551,13 +561,14 @@ impl ProcessSupervisor {
     /// Takes down a tree already proven ours: the job (Windows), the group
     /// (POSIX group leader) or the root itself, plus every descendant proven
     /// by the parent chain; polite first, forced after the terminate grace.
-    async fn signal_tree(&self, reference: &OwnedProcessRef) {
-        let Some(start_time_ms) = reference.start_time_ms else {
+    /// `root` is the identity just read that proved it ours.
+    async fn signal_tree(&self, reference: &OwnedProcessRef, root: &ProcessIdentity) {
+        let Some(start_time_ms) = root.start_time_ms else {
             return;
         };
         let pid = reference.pid;
         // Read before anything dies: a dead parent can no longer vouch for its children.
-        let descendants = os::descendants(self.os.as_ref(), pid, start_time_ms);
+        let descendants = os::descendants(self.os.as_ref(), root);
         if let Some(containment) = self
             .lock()
             .tracked
@@ -575,7 +586,7 @@ impl ProcessSupervisor {
             SignalTarget::Process { pid, start_time_ms },
             SignalTarget::Group,
         );
-        self.send(root, &descendants, Signal::Terminate);
+        self.send(Some(root), &descendants, Signal::Terminate);
         if self.wait_for_gone(reference, &descendants).await {
             return;
         }
@@ -588,35 +599,26 @@ impl ProcessSupervisor {
             .filter(|&(pid, start)| self.still_running(pid, start))
             .collect();
         let root = (self.verify(reference) == Verdict::Owned).then_some(root);
-        self.send_kill(root, &survivors);
+        self.send(root, &survivors, Signal::Kill);
         self.wait_for_gone(reference, &survivors).await;
-    }
-
-    fn send_kill(&self, root: Option<SignalTarget>, survivors: &[(u32, u64)]) {
-        if let Some(root) = root {
-            let _ = self.os.signal(root, Signal::Kill);
-        }
-        for &(pid, start_time_ms) in survivors {
-            let _ = self
-                .os
-                .signal(SignalTarget::Process { pid, start_time_ms }, Signal::Kill);
-        }
     }
 
     /// Whether `pid` still runs as the process that started at `start_time_ms`.
     fn still_running(&self, pid: u32, start_time_ms: u64) -> bool {
         match self.os.probe(pid) {
-            ProbeResult::Running(identity) => identity
-                .start_time_ms
-                .is_some_and(|start| os::same_start_time(start, start_time_ms)),
+            ProbeResult::Running(identity) => identity.start_time_ms.is_some_and(|start| {
+                os::same_start_time(start_time_ms, start, identity.start_time_source)
+            }),
             ProbeResult::Absent | ProbeResult::Unknown(_) => false,
         }
     }
 
-    fn send(&self, root: SignalTarget, descendants: &[(u32, u64)], signal: Signal) {
+    fn send(&self, root: Option<SignalTarget>, descendants: &[(u32, u64)], signal: Signal) {
         // Failures are expected (a target already gone, a job that killed it
         // first); the probe in wait_for_gone is the authority.
-        let _ = self.os.signal(root, signal);
+        if let Some(root) = root {
+            let _ = self.os.signal(root, signal);
+        }
         for &(pid, start_time_ms) in descendants {
             let _ = self
                 .os
@@ -942,22 +944,20 @@ impl ProcessSupervisor {
             };
             reference
         };
-        let verdict = self.verify(&reference);
-        match verdict {
-            Verdict::Owned => self.signal_tree(&reference).await,
-            Verdict::Gone => {}
-            refused => return refused,
-        }
+        let verdict = match self.prove(&reference) {
+            Ok(root) => {
+                self.signal_tree(&reference, &root).await;
+                Verdict::Terminated
+            }
+            Err(Verdict::Gone) => Verdict::Gone,
+            Err(refused) => return refused,
+        };
         let mut inner = self.lock();
         inner.untrack(reference.pid);
         if let Some(entry) = inner.held_mut(hold.serial) {
             entry.pid = None;
         }
-        if verdict == Verdict::Owned {
-            Verdict::Terminated
-        } else {
-            Verdict::Gone
-        }
+        verdict
     }
 
     async fn wait_for_quiescence(

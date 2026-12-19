@@ -6,13 +6,14 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::COMMAND_TIMEOUT;
 use super::os::{
-    Containment, ParentLink, ProbeResult, ProcessIdentity, Signal, SignalTarget, basename,
-    same_start_time,
+    Containment, ParentLink, ProbeResult, ProcessIdentity, Signal, SignalTarget, StartTimeSource,
+    basename, same_start_time,
 };
 use super::procfs::{exe_image_name, parse_proc_stat, parse_ps_line};
 use crate::system::system_program;
@@ -62,17 +63,27 @@ fn probe_procfs(pid: u32) -> ProbeResult {
         image_name,
         image_name_truncated,
         start_time_ms,
+        start_time_source: StartTimeSource::ProcTicks,
         process_group_id: Some(stat.process_group_id),
     })
 }
 
+/// Read once: the kernel derives `btime` from the wall clock, so two reads
+/// can differ by a second, and start times of one process table must be
+/// comparable exactly (parent before child).
 fn boot_time_seconds() -> Option<u64> {
+    static BOOT_TIME: OnceLock<u64> = OnceLock::new();
+    if let Some(boot) = BOOT_TIME.get() {
+        return Some(*boot);
+    }
     let stat = fs::read_to_string("/proc/stat").ok()?;
-    stat.lines()
+    let boot = stat
+        .lines()
         .find_map(|line| line.strip_prefix("btime"))?
         .trim()
         .parse()
-        .ok()
+        .ok()?;
+    Some(*BOOT_TIME.get_or_init(|| boot))
 }
 
 /// macOS and other systems without `/proc`: `ps` gives an elapsed time, so
@@ -108,6 +119,7 @@ fn probe_ps(pid: u32) -> ProbeResult {
         image_name: basename(&ps.command).to_owned(),
         image_name_truncated: false,
         start_time_ms: now_ms.map(|now| now.saturating_sub(ps.elapsed_seconds * 1_000)),
+        start_time_source: StartTimeSource::PsElapsed,
         process_group_id: Some(ps.process_group_id),
     })
 }
@@ -168,9 +180,9 @@ pub(super) fn signal(target: SignalTarget, signal: Signal) -> io::Result<()> {
             // Without a handle to pin the PID, identity is re-read right before the signal.
             match probe(pid) {
                 ProbeResult::Running(identity)
-                    if identity
-                        .start_time_ms
-                        .is_some_and(|start| same_start_time(start, start_time_ms)) =>
+                    if identity.start_time_ms.is_some_and(|start| {
+                        same_start_time(start_time_ms, start, identity.start_time_source)
+                    }) =>
                 {
                     pid.to_string()
                 }

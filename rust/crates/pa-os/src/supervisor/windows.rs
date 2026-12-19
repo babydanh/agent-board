@@ -30,8 +30,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::os::{
-    Containment, ParentLink, ProbeResult, ProcessIdentity, Signal, SignalTarget, basename,
-    same_start_time,
+    Containment, ParentLink, ProbeResult, ProcessIdentity, Signal, SignalTarget, StartTimeSource,
+    basename, same_start_time,
 };
 
 /// 100 ns intervals between 1601-01-01 (FILETIME) and 1970-01-01.
@@ -108,7 +108,11 @@ fn has_exited(process: &OwnedHandle) -> bool {
 /// Opens `pid` and checks, on that handle, that it still has `start_time_ms`.
 fn open_verified(pid: u32, access: u32, start_time_ms: u64) -> io::Result<OwnedHandle> {
     let process = open(pid, access | PROCESS_QUERY_LIMITED_INFORMATION)?;
-    if !same_start_time(creation_time_ms(&process)?, start_time_ms) {
+    if !same_start_time(
+        start_time_ms,
+        creation_time_ms(&process)?,
+        StartTimeSource::FileTime,
+    ) {
         return Err(io::Error::other(format!(
             "PID {pid} now belongs to another process"
         )));
@@ -140,6 +144,7 @@ pub(super) fn probe(pid: u32) -> ProbeResult {
             image_name_truncated: false,
             // An unreadable start time stays None, which keeps the verdict at Unproven.
             start_time_ms: creation_time_ms(&process).ok(),
+            start_time_source: StartTimeSource::FileTime,
             process_group_id: None,
         }),
         Err(error) => ProbeResult::Unknown(format!("cannot read the image of PID {pid}: {error}")),

@@ -61,7 +61,7 @@ use std::time::{Duration, SystemTime};
 pub use engine::ProcessSupervisor;
 pub use os::{
     Containment, NativeOs, ParentLink, ProbeResult, ProcessIdentity, ProcessOs,
-    START_TIME_TOLERANCE_MS, Signal, SignalTarget,
+    START_TIME_TOLERANCE_MS, Signal, SignalTarget, StartTimeSource,
 };
 
 /// Cooperative bridge shutdown budget before a forced owned-tree kill.

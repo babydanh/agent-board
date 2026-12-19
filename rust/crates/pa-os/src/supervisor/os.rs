@@ -5,9 +5,46 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 use std::io;
 
-/// Slack when comparing start times. Exact sources (Win32, `/proc`) report the
-/// same value every time; this absorbs the one-second resolution of `ps`.
+/// Start-time slack of the coarsest source, `ps` (one-second resolution);
+/// see [`StartTimeSource::tolerance_ms`] for the others.
 pub const START_TIME_TOLERANCE_MS: u64 = 2_000;
+
+/// Where a start time was read, which bounds how far two readings of one
+/// process can differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartTimeSource {
+    /// Win32 creation `FILETIME`, cut to milliseconds.
+    FileTime,
+    /// `/proc` start ticks offset by the boot time.
+    ProcTicks,
+    /// `ps` elapsed seconds subtracted from the wall clock.
+    PsElapsed,
+}
+
+impl StartTimeSource {
+    /// Largest difference between two readings of one process' start time,
+    /// possibly taken by different processes (a persisted record).
+    #[must_use]
+    pub const fn tolerance_ms(self) -> u64 {
+        match self {
+            // Exact, cut to ms; one ms covers a writer that rounded instead.
+            Self::FileTime => 1,
+            // The ticks are exact; the whole-second boot time two processes
+            // read can differ by one.
+            Self::ProcTicks => 1_000,
+            Self::PsElapsed => START_TIME_TOLERANCE_MS,
+        }
+    }
+
+    /// Slack when ordering a child against its parent, both read now by
+    /// this process: only `ps` rounding can make a child look older.
+    const fn ordering_tolerance_ms(self) -> u64 {
+        match self {
+            Self::FileTime | Self::ProcTicks => 0,
+            Self::PsElapsed => START_TIME_TOLERANCE_MS,
+        }
+    }
+}
 
 /// What the OS says about a running process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +58,8 @@ pub struct ProcessIdentity {
     pub image_name_truncated: bool,
     /// Start time in ms since the Unix epoch, when the platform reports one.
     pub start_time_ms: Option<u64>,
+    /// How `start_time_ms` was read.
+    pub start_time_source: StartTimeSource,
     /// POSIX process group; `None` on Windows.
     pub process_group_id: Option<u32>,
 }
@@ -165,23 +204,24 @@ pub(crate) fn same_image(recorded: &str, identity: &ProcessIdentity) -> bool {
     recorded.eq_ignore_ascii_case(observed)
 }
 
-pub(crate) fn same_start_time(left: u64, right: u64) -> bool {
-    left.abs_diff(right) <= START_TIME_TOLERANCE_MS
+/// Whether `observed`, read from `source`, is the start time `expected`.
+pub(crate) fn same_start_time(expected: u64, observed: u64, source: StartTimeSource) -> bool {
+    expected.abs_diff(observed) <= source.tolerance_ms()
 }
 
-/// Descendants of a verified root, by parent chain: a child counts only when
-/// it started no earlier than its parent. Returns `(pid, start time)` pairs.
-pub(crate) fn descendants(
-    os: &dyn ProcessOs,
-    root_pid: u32,
-    root_start_ms: u64,
-) -> Vec<(u32, u64)> {
+/// Descendants of a verified root, read just now, by parent chain: a child
+/// counts only when it started no earlier than its parent (within the
+/// source's ordering slack). Returns `(pid, start time)` pairs.
+pub(crate) fn descendants(os: &dyn ProcessOs, root: &ProcessIdentity) -> Vec<(u32, u64)> {
+    let Some(root_start_ms) = root.start_time_ms else {
+        return Vec::new();
+    };
     let Ok(links) = os.parent_links() else {
         return Vec::new();
     };
     let mut found = Vec::new();
-    let mut seen = HashSet::from([root_pid]);
-    let mut frontier = vec![(root_pid, root_start_ms)];
+    let mut seen = HashSet::from([root.pid]);
+    let mut frontier = vec![(root.pid, root_start_ms)];
     while let Some((parent, parent_start)) = frontier.pop() {
         for link in links.iter().filter(|link| link.parent_pid == parent) {
             if !seen.insert(link.pid) {
@@ -192,9 +232,10 @@ pub(crate) fn descendants(
             };
             // A child cannot predate its parent: an older "child" means the
             // parent PID was recycled after it was born, so it is a stranger.
+            let slack = identity.start_time_source.ordering_tolerance_ms();
             let Some(start) = identity
                 .start_time_ms
-                .filter(|start| *start >= parent_start)
+                .filter(|start| start.saturating_add(slack) >= parent_start)
             else {
                 continue;
             };
