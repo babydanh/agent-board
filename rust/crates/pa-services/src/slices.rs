@@ -31,6 +31,11 @@ pub const GENERATION_CLOSE: Duration = Duration::from_secs(30);
 /// The per-folder lock file Rust keeps while a slice instance of that folder lives.
 pub const LOCK_FILE: &str = "rust-instance.lock";
 
+/// Age after which an unparsable lock file counts as a torn write and is
+/// reclaimed; younger, a writer may still be mid-write. Node's
+/// `COMPANY_LOCK_TORN_DESCRIPTOR_MS` (`server/src/company/constants.ts`).
+const TORN_LOCK_FILE: Duration = Duration::from_secs(5);
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -222,8 +227,8 @@ pub struct FolderLock;
 
 impl FolderLock {
     /// Takes a share of `namespace_dir`'s lock, creating the file with the
-    /// first share. A file naming a dead pid, or this host's own stale file,
-    /// is reclaimed.
+    /// first share. A file naming a dead pid, this host's own stale file, or
+    /// an unparsable file older than the torn-write window is reclaimed.
     ///
     /// # Errors
     /// `AlreadyExists` while another live process holds the file, or the
@@ -315,7 +320,7 @@ fn create_lock_file(dir: &Path) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let stale = match read_lock_file(&path) {
                     Some((pid, nonce)) => !pid_alive(pid) || nonce == me.nonce,
-                    None => false,
+                    None => is_torn(&path),
                 };
                 if !stale {
                     return Err(io::Error::new(
@@ -334,6 +339,15 @@ fn create_lock_file(dir: &Path) -> io::Result<()> {
     ))
 }
 
+/// Whether an unparsable lock file is older than `TORN_LOCK_FILE`.
+fn is_torn(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age > TORN_LOCK_FILE)
+}
+
 /// Removes the folder's lock file only when it is this host's own.
 fn remove_own_lock_file(dir: &Path) {
     let path = dir.join(LOCK_FILE);
@@ -347,7 +361,10 @@ fn remove_own_lock_file(dir: &Path) {
 /// of this host (a removal that failed) is removed first.
 #[must_use]
 pub fn folder_state(namespace_dir: &Path) -> &'static str {
-    let state = shares()
+    // Held through the removal, as in `share` and `Drop`: a share taken in
+    // between would otherwise lose the file it just created.
+    let all = shares();
+    let state = all
         .get(namespace_dir)
         .map(|entry| (entry.count, entry.closing));
     match state {

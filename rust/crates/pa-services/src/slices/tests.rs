@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 
 use pa_rpc::{BoxFuture, Endpoint, Registry, RpcClient, RpcError, RpcServer, Secret, Service};
 use serde_json::{Value, json};
@@ -87,6 +87,62 @@ fn tc_slice_10_a_file_of_another_live_holder_is_refused() {
     std::fs::write(dir.join(LOCK_FILE), other.to_string()).unwrap();
     let error = FolderLock::share(&dir).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+}
+
+#[test]
+fn tc_slice_10_a_fresh_unparsable_file_is_refused() {
+    let dir = temp_dir("torn-fresh");
+    std::fs::write(dir.join(LOCK_FILE), "").unwrap();
+    let error = FolderLock::share(&dir).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+}
+
+#[test]
+fn tc_slice_10_an_unparsable_file_older_than_the_torn_window_is_reclaimed() {
+    let dir = temp_dir("torn-old");
+    let path = dir.join(LOCK_FILE);
+    std::fs::write(&path, "{\"pid\":").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let share = FolderLock::share(&dir).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    drop(share);
+    assert!(
+        text.contains(&format!("\"pid\":{}", std::process::id())),
+        "{text}"
+    );
+}
+
+#[test]
+fn tc_slice_10_folder_state_never_removes_the_file_of_a_share_taken_meanwhile() {
+    let dir = temp_dir("race");
+    let stop = Arc::new(AtomicBool::new(false));
+    let probers: Vec<_> = (0..8)
+        .map(|_| {
+            let (dir, stop) = (dir.clone(), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = folder_state(&dir);
+                }
+            })
+        })
+        .collect();
+    let mut missing = 0;
+    for _ in 0..2_000 {
+        let share = FolderLock::share(&dir).unwrap();
+        missing += usize::from(!dir.join(LOCK_FILE).exists());
+        drop(share);
+    }
+    stop.store(true, Ordering::Relaxed);
+    for prober in probers {
+        prober.join().unwrap();
+    }
+    assert_eq!(missing, 0, "a held share lost its lock file");
 }
 
 #[test]
