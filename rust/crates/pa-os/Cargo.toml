@@ -13,9 +13,11 @@ pa-protocol = { path = "../pa-protocol" }
 # Read-only reads of other programs' databases (src/sqlite.rs).
 rusqlite.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+# Digest of a chunked prompt body (src/omp_bridge/prompt.rs).
+sha2.workspace = true
 # Client end of herdr's named pipe / unix socket (src/pipe.rs).
-tokio = { workspace = true, features = ["net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 # Windows uses its own ConPTY (src/conpty.rs): portable-pty hardcodes pseudo console flags node-pty does not use.
