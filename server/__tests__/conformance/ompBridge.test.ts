@@ -48,6 +48,12 @@ interface Implementation {
   teardown?(): Promise<void>;
   /** Rust only: drops the RPC pipe as a blip would; resolves once the client resynced. */
   dropPipe?(): Promise<void>;
+  /**
+   * Rust only: from now on the RPC pipe's frames reach the client's socket but are never read,
+   * and the pipe drops once a frame containing `marker` came in (frames Rust queued just before
+   * the pipe broke); resolves once the client resynced.
+   */
+  losePipeAfter?(marker: string): Promise<void>;
   /** Rust only: what the host printed since it was ready. */
   output?(): string;
 }
@@ -87,6 +93,26 @@ function rustImplementation(): Implementation {
         });
       });
       (client as unknown as { socket: { destroy(): void } | null }).socket?.destroy();
+      return resynced;
+    },
+    losePipeAfter: (marker) => {
+      const client = rust?.client;
+      const socket = (client as unknown as { socket: net.Socket | null } | undefined)?.socket;
+      if (client === undefined || !socket) throw new Error('the Rust serve example is not running');
+      const resynced = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no frame with ${marker} came`)), 5000);
+        const off = client.onResync(() => {
+          clearTimeout(timer);
+          off();
+          resolve();
+        });
+      });
+      socket.removeAllListeners('data');
+      let unread = '';
+      socket.on('data', (chunk: string) => {
+        unread += chunk;
+        if (unread.includes(marker)) socket.destroy();
+      });
       return resynced;
     },
     output: () => printed,
@@ -785,6 +811,52 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
       // Whatever arrived arrived in order, and anything missing was reported, never skipped.
       expect(seqs()).toEqual(Array.from({ length: seqs().length }, (_, seq) => seq));
       if (seqs().length < count) expect(lost()).toBe(true);
+    },
+  );
+
+  it.runIf(impl.losePipeAfter !== undefined)(
+    'TC-CONF-BRIDGE-RESYNC-02 a handshake timeout lost with the RPC pipe still settles ready',
+    async () => {
+      const handle = startBridge({ handshakeTimeoutMs: 500 });
+      let settled: unknown = 'pending';
+      void handle.ready.then(
+        () => {
+          settled = 'resolved';
+        },
+        (error: unknown) => {
+          settled = error;
+        },
+      );
+      await handle.bound;
+      // The timeout's error event and the closed frame are queued, then the pipe breaks.
+      await impl.losePipeAfter?.('"ompBridge.closed"');
+      await waitFor(() => settled !== 'pending', 'ready to settle after the resync');
+      expect(settled).toMatchObject({ code: 'omp_bridge_disposed' });
+      expect(events).toContainEqual(
+        expect.objectContaining({ k: 'error', code: 'omp_bridge_disconnected' }),
+      );
+    },
+  );
+
+  it.runIf(impl.losePipeAfter !== undefined)(
+    'TC-CONF-BRIDGE-RESYNC-03 a last event lost with the RPC pipe is reported after the resync',
+    async () => {
+      const handle = startBridge();
+      const client = await openRawClient(handle);
+      rawClients.push(client);
+      client.send({ ...HELLO, sessionId: 'session-1', runEpoch: 7, nonce: handle.nonce });
+      await handle.ready;
+
+      // A turn's last event, with nothing after it to reveal the gap.
+      const lost = impl.losePipeAfter?.('"ompBridge.event"');
+      client.send({ v: OMP_BRIDGE_PROTOCOL_VERSION, t: 'event', event: { k: 'text', seq: 0 } });
+      await lost;
+      await waitFor(
+        () =>
+          events.some((event) => event.k === 'error' && event.code === 'omp_bridge_disconnected'),
+        'the loss report after the resync',
+      );
+      expect(events.filter((event) => event.k === 'text')).toEqual([]);
     },
   );
 

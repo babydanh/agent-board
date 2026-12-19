@@ -7,11 +7,15 @@
  * The stub mints the nonce, the endpoint and the child environment exactly as Node's bridge does
  * and returns at once; `ompBridge.open` binds the endpoint in Rust and its reply resolves
  * `bound`. Rust tells the stub `ompBridge.ready`, `ompBridge.event` (the event as the JSON text
- * the extension wrote) and `ompBridge.closed`, numbered per bridge: a repeated number (sent again
- * after a reconnect) is dropped and a missing one is reported as the channel lost, so an event is
- * never silently skipped. The extension's requests reach `rpcHandler` as the reverse call
- * `ompBridge.rpc`, answered with the decision or the refusal Node's bridge would write.
- * `pendingRpcs` mirrors `ompBridge.pending` and is re-read at every resync. Prompts, abort,
+ * the extension wrote) and `ompBridge.closed`, numbered per bridge: a repeated number is dropped
+ * and a missing one is reported as the channel lost. Rust queues each of them on the connection
+ * that is up; one queued just before that connection broke is gone with it, and nothing after it
+ * may reveal the gap. So at every resync the stub asks `ompBridge.status` (`{pending, n, closed}`):
+ * `n` above the last number taken is a delivery lost with the pipe (reported as the channel
+ * lost, which disposes the bridge), and `closed` ends the bridge here (`ready` rejects as Node's
+ * does when its bridge closes before the handshake). The extension's requests reach `rpcHandler`
+ * as the reverse call `ompBridge.rpc`, answered with the decision or the refusal Node's bridge
+ * would write. `pendingRpcs` mirrors `ompBridge.pending` and the status. Prompts, abort,
  * questions and the two reads are calls; a lost pipe rejects them as the bridge being closed.
  * `dispose` never rejects: a dispose the pipe lost is sent again after the reconnect.
  */
@@ -78,6 +82,13 @@ function deferred<T>(): {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/** What Rust knows of one bridge, re-read at every resync. */
+interface BridgeStatus {
+  pending?: unknown;
+  n?: unknown;
+  closed?: unknown;
 }
 
 /** What Node's handler answered, as `pa-services` writes it to the extension. */
@@ -228,6 +239,23 @@ class OmpBridgeStub implements OmpBridgeHandle {
     if (!this.disposed && typeof count === 'number') this.pending = count;
   }
 
+  /**
+   * Rust's record at a resync. Every delivery queued on this connection before the answer has
+   * been taken by now, so a higher number was lost with the previous connection.
+   */
+  statusFrom(status: BridgeStatus | null | undefined): void {
+    if (this.disposed || !status) return;
+    if (typeof status.n === 'number' && status.n > this.delivered) {
+      this.lose();
+      return;
+    }
+    if (status.closed === true) {
+      this.close();
+      return;
+    }
+    this.pendingFrom(status.pending);
+  }
+
   /** Answers one extension request with Node's handler. */
   async serveRpc(requestText: unknown): Promise<RpcReply> {
     if (this.disposed || typeof requestText !== 'string') return { ok: false };
@@ -258,8 +286,9 @@ class OmpBridgeStub implements OmpBridgeHandle {
       return;
     }
     if (this.disposed) return;
-    this.client.call<number>(`${OMP_BRIDGE_SERVICE}.pendingRpcs`, { id: this.id }).then(
-      (count) => this.pendingFrom(count),
+    // A failed read is retried at the next resync (a failed call means the pipe dropped again).
+    this.client.call<BridgeStatus>(`${OMP_BRIDGE_SERVICE}.status`, { id: this.id }).then(
+      (status) => this.statusFrom(status),
       () => undefined,
     );
   }
