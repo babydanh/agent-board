@@ -5,8 +5,11 @@
  * (`workspaceCompanyHost.ts`). Stub kinds (design §12b.2):
  * - runs are handles (H): Node mints the run id, so `start` answers at once with a local running
  *   view; Rust's views arrive as `runners.claudeView` / `runners.agyView` notifications (the pid in
- *   the first one) and the one that ends the run closes the handle. `kill` and `forget` are void
- *   calls and never reject (§12b.1 rule 3);
+ *   the first one) and the one that ends the run closes the handle; an ended run's view is final,
+ *   as in Node, so no later view reopens it. `kill` and `forget` are void calls and never reject
+ *   (§12b.1 rule 3): one the pipe lost is sent again after the reconnect, and each resync squares
+ *   Rust's runs with Node's (Rust's running run that Node ended is killed, one Node does not know
+ *   is forgotten);
  * - the auth probe is a call, the Claude MCP source a replica of the sanitized config;
  * - a leader turn is a call without a deadline plus a cancel (X) for its AbortSignal and a live
  *   notification per call id.
@@ -61,13 +64,15 @@ const AUTH_CHECK_DEADLINE_MS = 30_000;
 
 const warnedClients = new WeakSet<RustRpcClient>();
 
+function warnOnce(client: RustRpcClient, method: string, error: unknown): void {
+  if (warnedClients.has(client)) return;
+  warnedClients.add(client);
+  console.warn(`[Pixel Agents] rust ${method} failed: ${(error as Error).message}`);
+}
+
 /** A void call never rejects: a lost connection is warned once and ignored (§12b.1 rule 3). */
 function voidCall(client: RustRpcClient, method: string, params: unknown): void {
-  client.call(method, params).catch((error: unknown) => {
-    if (warnedClients.has(client)) return;
-    warnedClients.add(client);
-    console.warn(`[Pixel Agents] rust ${method} failed: ${(error as Error).message}`);
-  });
+  client.call(method, params).catch((error: unknown) => warnOnce(client, method, error));
 }
 
 interface RunView {
@@ -111,22 +116,55 @@ function runStub<V extends RunView, S>(
   onChange(listener: () => void): () => void;
 } {
   const entries = new Map<string, Entry<V>>();
+  /** Kills and forgets Rust has not answered, by run id; a forget covers a kill. */
+  const unsent = new Map<string, string>();
 
   const fire = (entry: Entry<V>): void => {
     for (const listener of [...entry.listeners]) listener();
   };
   const hear = (view: V): void => {
     const entry = entries.get(view.runId);
-    if (entry === undefined) return;
+    // An ended run stays as it ended (Node's `end` is final): a late view, such as a resync's
+    // answer computed before the run ended, never reopens it, nor overrides a local kill.
+    if (entry?.view.state !== 'running') return;
     entry.view = view;
     fire(entry);
   };
+  /** A kill or forget: void, and kept to be sent again until Rust answered it. */
+  const stop = (method: string, runId: string): void => {
+    client.call(method, { runId }).then(
+      () => {
+        if (unsent.get(runId) === method) unsent.delete(runId);
+      },
+      (error: unknown) => {
+        if (method === spec.forgetMethod || !unsent.has(runId)) unsent.set(runId, method);
+        warnOnce(client, method, error);
+      },
+    );
+  };
+  /** Rust's runs squared with Node's: a run Node ended is stopped there, one Node forgot is dropped. */
+  const reconcile = (views: readonly V[]): void => {
+    for (const view of views) {
+      const entry = entries.get(view.runId);
+      if (entry === undefined) {
+        if (!unsent.has(view.runId)) stop(spec.forgetMethod, view.runId);
+      } else if (view.state === 'running' && entry.view.state !== 'running') {
+        if (!unsent.has(view.runId)) stop(spec.killMethod, view.runId);
+      }
+    }
+  };
   client.onNotification(spec.viewMethod, (params) => hear(params as V));
   client.onResync(() => {
+    for (const [runId, method] of [...unsent]) {
+      unsent.delete(runId);
+      stop(method, runId);
+    }
     client
       .call<Record<string, V[]>>('runners.views')
       .then((all) => {
-        for (const view of all[spec.listKey] ?? []) hear(view);
+        const views = all[spec.listKey] ?? [];
+        for (const view of views) hear(view);
+        reconcile(views);
       })
       .catch((error: unknown) => {
         console.warn(`[Pixel Agents] rust runners.views failed: ${(error as Error).message}`);
@@ -155,14 +193,14 @@ function runStub<V extends RunView, S>(
       kill(runId) {
         const entry = owned(runId);
         if (entry?.view.state !== 'running') return;
-        voidCall(client, spec.killMethod, { runId });
+        stop(spec.killMethod, runId);
         entry.view = spec.killed(entry.view);
         fire(entry);
       },
       forget(runId) {
         const entry = owned(runId);
         if (entry === undefined) return;
-        voidCall(client, spec.forgetMethod, { runId });
+        stop(spec.forgetMethod, runId);
         entries.delete(runId);
         if (spec.notifyOnForget) fire(entry);
       },

@@ -911,3 +911,132 @@ describe('stub + a lost Rust peer', () => {
     expect(sent).toEqual([]);
   });
 });
+
+/** The stub over a peer whose answers, notifications and reconnects the test drives. */
+describe('stub + a scripted Rust peer', () => {
+  interface Sent {
+    readonly method: string;
+    readonly params: unknown;
+  }
+  const scripted = () => {
+    const listeners = new Map<string, Set<(params: unknown) => void>>();
+    const resyncs: (() => void)[] = [];
+    const sent: Sent[] = [];
+    let answer = (_method: string): Promise<unknown> => Promise.resolve({});
+    const client = {
+      registerErrors: () => undefined,
+      onNotification: (method: string, listener: (params: unknown) => void) => {
+        const set = listeners.get(method) ?? new Set();
+        set.add(listener);
+        listeners.set(method, set);
+        return () => set.delete(listener);
+      },
+      onResync: (listener: () => void) => {
+        resyncs.push(listener);
+        return () => undefined;
+      },
+      call: (method: string, params: unknown) => {
+        sent.push({ method, params });
+        return answer(method);
+      },
+    } as unknown as RustRpcClient;
+    return {
+      client,
+      sent,
+      answer(next: (method: string) => Promise<unknown>): void {
+        answer = next;
+      },
+      notify(method: string, params: unknown): void {
+        for (const listener of listeners.get(method) ?? []) listener(params);
+      },
+      resync(): void {
+        for (const listener of resyncs) listener();
+      },
+    };
+  };
+  const seamOf = (client: RustRpcClient): RunnersSeam => {
+    const seam = rustRunners?.(client);
+    if (!seam) throw new Error('rustRunners is not defined');
+    return seam;
+  };
+  const view = (runId: string, state: string, extra: Record<string, unknown> = {}) => ({
+    runId,
+    state,
+    sessionId: SESSION,
+    started: true,
+    ...extra,
+  });
+  const lostPipe = (): Promise<never> => Promise.reject(new Error('rust rpc connection closed'));
+
+  it('TC-CONF-RUN-23 a view that comes after the run ended never reopens it', async () => {
+    const peer = scripted();
+    const runs = seamOf(peer.client).claudeRuns();
+    const ended = runs.start({ ...START, cwd: os.tmpdir() });
+    peer.notify('runners.claudeView', view(ended.runId, 'finished', { result: 'Xong' }));
+    // The answer to a resync's views, computed before the run ended and read after it.
+    peer.answer((method) =>
+      Promise.resolve(
+        method === 'runners.views' ? { claude: [view(ended.runId, 'running')], agy: [] } : null,
+      ),
+    );
+    peer.resync();
+    await sleep(20);
+    const killed = runs.start({ ...START, cwd: os.tmpdir() });
+    runs.kill(killed.runId);
+    peer.notify('runners.claudeView', view(killed.runId, 'running', { pid: 4242 }));
+    expect([runs.view(ended.runId)?.state, runs.view(killed.runId)?.state]).toEqual([
+      'finished',
+      'killed',
+    ]);
+  });
+
+  it('TC-CONF-RUN-24 a kill or forget the pipe lost is sent again after the reconnect', async () => {
+    const peer = scripted();
+    const runs = seamOf(peer.client).claudeRuns();
+    const first = runs.start({ ...START, cwd: os.tmpdir() });
+    const second = runs.start({ ...START, cwd: os.tmpdir() });
+    peer.answer(lostPipe);
+    runs.kill(first.runId);
+    runs.forget(second.runId);
+    await sleep(20);
+    peer.answer((method) =>
+      Promise.resolve(method === 'runners.views' ? { claude: [], agy: [] } : null),
+    );
+    peer.sent.length = 0;
+    peer.resync();
+    await sleep(20);
+    expect(peer.sent.filter((call) => call.method !== 'runners.views')).toEqual([
+      { method: 'runners.claudeKill', params: { runId: first.runId } },
+      { method: 'runners.claudeForget', params: { runId: second.runId } },
+    ]);
+  });
+
+  it('TC-CONF-RUN-25 a resync stops the runs Rust still runs that Node ended or never knew', async () => {
+    const peer = scripted();
+    const runs = seamOf(peer.client).agyRuns();
+    // The start reached Rust and the process runs, but its answer was lost: Node shows it failed.
+    peer.answer(lostPipe);
+    const lost = runs.start({ cwd: os.tmpdir(), prompt: 'p' });
+    await until('failed', () => runs.view(lost.runId)?.state === 'failed' || undefined, 3000);
+    peer.answer((method) =>
+      Promise.resolve(
+        method === 'runners.views'
+          ? {
+              claude: [],
+              agy: [
+                { runId: lost.runId, state: 'running', started: true },
+                { runId: 'stray', state: 'running', started: true },
+              ],
+            }
+          : null,
+      ),
+    );
+    peer.sent.length = 0;
+    peer.resync();
+    await sleep(20);
+    expect(peer.sent.filter((call) => call.method !== 'runners.views')).toEqual([
+      { method: 'runners.agyKill', params: { runId: lost.runId } },
+      { method: 'runners.agyForget', params: { runId: 'stray' } },
+    ]);
+  });
+});
