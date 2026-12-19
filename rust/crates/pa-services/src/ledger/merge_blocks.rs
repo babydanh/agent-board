@@ -132,12 +132,8 @@ fn read_briefs(directory: &Path, repo: &str, now_ms: i64) -> Vec<Brief> {
         return Vec::new();
     };
     let mut newest: HashMap<String, Brief> = HashMap::new();
-    for entry in entries.flatten().take(BRIEFS_MAX) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stamp) = CONFLICT_FILE.captures(&name).and_then(|found| found.get(1)) else {
-            continue;
-        };
-        let Some(at_ms) = local_stamp(stamp.as_str()) else {
+    for (stamp, name) in newest_brief_names(entries) {
+        let Some(at_ms) = local_stamp(&stamp) else {
             continue;
         };
         if now_ms - at_ms > SEVEN_DAYS_MS || at_ms > now_ms {
@@ -189,6 +185,21 @@ fn read_briefs(directory: &Path, repo: &str, now_ms: i64) -> Vec<Brief> {
     let mut briefs: Vec<Brief> = newest.into_values().collect();
     briefs.sort_by(|a, b| locale_cmp(&a.block.branch, &b.block.branch));
     briefs
+}
+
+/// The brief names of a folder as (stamp, name), newest stamp first, at most `BRIEFS_MAX`.
+fn newest_brief_names(entries: std::fs::ReadDir) -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let stamp = CONFLICT_FILE.captures(&name)?.get(1)?.as_str().to_owned();
+            Some((stamp, name))
+        })
+        .collect();
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    names.truncate(BRIEFS_MAX);
+    names
 }
 
 fn read_capped(file: &Path) -> Option<String> {
@@ -266,6 +277,63 @@ mod tests {
     fn resolve_should_fold_parent_segments() {
         let resolved = resolve("/a/b", "../c");
         assert!(resolved.ends_with("c") && !resolved.to_string_lossy().contains(".."));
+    }
+
+    fn brief_folder(name: &str) -> PathBuf {
+        let common =
+            std::env::temp_dir().join(format!("pa-merge-blocks-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&common);
+        std::fs::create_dir_all(common.join("merge-lane")).unwrap();
+        common
+    }
+
+    fn write_brief(common: &Path, branch: &str, stamp: &str) {
+        let file = common
+            .join("merge-lane")
+            .join(format!("conflict-{branch}-{stamp}.md"));
+        std::fs::write(
+            file,
+            format!("# Xung dot khi rebase `{branch}` len main\n## a.ts\n"),
+        )
+        .unwrap();
+    }
+
+    fn branches(common: &Path) -> Vec<String> {
+        let now_ms = local_stamp("20261219-120000").unwrap();
+        let mut cache = MergeBlockCache::default();
+        let blocks = cache.read("r", Some(common), now_ms);
+        std::fs::remove_dir_all(common).unwrap();
+        blocks.into_iter().map(|block| block.branch).collect()
+    }
+
+    #[test]
+    fn other_files_should_not_count_against_the_brief_cap() {
+        let common = brief_folder("junk");
+        for index in 0..=BRIEFS_MAX {
+            std::fs::write(
+                common
+                    .join("merge-lane")
+                    .join(format!("a-note-{index:04}.txt")),
+                "x",
+            )
+            .unwrap();
+        }
+        write_brief(&common, "feat", "20261219-110000");
+        assert_eq!(branches(&common), vec!["feat".to_owned()]);
+    }
+
+    #[test]
+    fn the_newest_briefs_should_be_read_when_a_folder_has_more_than_the_cap() {
+        let common = brief_folder("newest");
+        for index in 0..BRIEFS_MAX {
+            write_brief(
+                &common,
+                "a",
+                &format!("20261219-1{:02}{:02}", index / 60, index % 60),
+            );
+        }
+        write_brief(&common, "b", "20261219-115959");
+        assert!(branches(&common).contains(&"b".to_owned()));
     }
 
     #[test]
