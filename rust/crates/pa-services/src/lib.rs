@@ -5,15 +5,27 @@
 //! listed ones, and Node swaps in a stub for exactly those
 //! (`server/src/rust/services.ts`).
 
+pub mod fleet;
 pub mod folder_picker;
 pub mod herdr;
 pub mod ledger;
+pub mod library;
+pub mod omp_bridge;
+pub mod projects;
 pub mod reaper;
+pub mod runners;
+pub mod slices;
+pub mod squad;
+pub mod supervisor;
+pub mod terminal;
 pub mod usage;
 pub mod voice;
+pub mod work_items;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use slices::{SliceHandles, SliceHooks};
 
 /// Comma-separated names of the services Rust serves (default: none).
 pub const RUST_SERVICES_ENV: &str = "PIXEL_AGENTS_RUST_SERVICES";
@@ -98,6 +110,57 @@ pub fn register(registry: pa_rpc::Registry, list: &str) -> pa_rpc::Registry {
 /// [`register`] with explicit [`Settings`].
 #[must_use]
 pub fn register_with(
+    registry: pa_rpc::Registry,
+    list: &str,
+    settings: &Settings,
+) -> pa_rpc::Registry {
+    register_slices_with(registry, list, settings).0
+}
+
+/// [`register`], plus the hooks the host runs when a Node generation ends.
+#[must_use]
+pub fn register_slices(registry: pa_rpc::Registry, list: &str) -> (pa_rpc::Registry, SliceHooks) {
+    register_slices_with(registry, list, &Settings::from_env())
+}
+
+/// A slice module's registration function.
+type RegisterSlice = fn(pa_rpc::Registry, &mut SliceHandles) -> pa_rpc::Registry;
+
+/// The P3 slices in dependency order, so a slice finds the handles of the
+/// slices it requires (design §12b.3).
+const SLICES: [(&str, RegisterSlice); 9] = [
+    (supervisor::NAME, supervisor::register),
+    (omp_bridge::NAME, omp_bridge::register),
+    (runners::NAME, runners::register),
+    (library::NAME, library::register),
+    (terminal::NAME, terminal::register),
+    (fleet::NAME, fleet::register),
+    (projects::NAME, projects::register),
+    (work_items::NAME, work_items::register),
+    (squad::NAME, squad::register),
+];
+
+/// [`register_slices`] with explicit [`Settings`]: the P2 services, the
+/// shared `slices` service and every listed P3 slice.
+#[must_use]
+pub fn register_slices_with(
+    registry: pa_rpc::Registry,
+    list: &str,
+    settings: &Settings,
+) -> (pa_rpc::Registry, SliceHooks) {
+    let mut registry = slices::register(register_services(registry, list, settings));
+    let mut handles = SliceHandles::default();
+    for (name, register) in SLICES {
+        if is_listed(list, name) {
+            handles.registering(name);
+            registry = register(registry, &mut handles);
+        }
+    }
+    (registry, handles.into_hooks())
+}
+
+/// The P2 services named in `list`.
+fn register_services(
     mut registry: pa_rpc::Registry,
     list: &str,
     settings: &Settings,

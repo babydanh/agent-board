@@ -4,6 +4,7 @@
 mod conpty;
 #[cfg(windows)]
 pub mod job;
+pub mod omp_bridge;
 pub mod pipe;
 pub mod pty;
 pub mod sqlite;
