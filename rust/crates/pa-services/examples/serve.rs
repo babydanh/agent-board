@@ -7,11 +7,97 @@
 //! Groq the voice suite runs on loopback). Prints `READY <endpoint>` once
 //! listening and exits when stdin closes, so a dead test runner never leaves
 //! it behind.
+//!
+//! The herdr suite adds `PA_HERDR_SLEEP_REGISTRY` (registry file),
+//! `PA_HERDR_GIT` (JSON argv of the fake git) and `PA_HERDR_MANUAL_CLOCK=1`:
+//! the link's timers then run on a manual clock the test drives through the
+//! `herdrClock` service (`herdrClock.scheduled`/`removed` notifications,
+//! `herdrClock.fire [delayMs]` and `herdrClock.sync []`).
 
+use std::collections::BTreeMap;
 use std::error::Error;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use pa_rpc::{Endpoint, Registry, RpcServer, Secret};
+use pa_rpc::{BoxFuture, Endpoint, Hub, Registry, RpcError, RpcServer, Secret, Service};
+use pa_services::herdr::{Callback, Cancel, Scheduler};
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const CLOCK_SERVICE: &str = "herdrClock";
+
+/// The last id handed out, and the live timers by id with their delay in ms.
+type Timers = (u64, BTreeMap<u64, (u128, Callback)>);
+
+/// Timers that run only when the test fires their delay.
+struct ManualClock {
+    hub: Hub,
+    live: Mutex<Timers>,
+}
+
+impl ManualClock {
+    fn take(&self, id: u64) -> Option<Callback> {
+        let entry = self
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
+            .remove(&id);
+        entry.map(|(_, callback)| {
+            self.hub
+                .notify(&format!("{CLOCK_SERVICE}.removed"), &json!({ "id": id }));
+            callback
+        })
+    }
+}
+
+/// The link's handle on the clock; cancels reach back through it.
+struct ClockHandle(Arc<ManualClock>);
+
+impl Scheduler for ClockHandle {
+    fn schedule(&self, delay: Duration, callback: Callback) -> Cancel {
+        let delay_ms = delay.as_millis();
+        let id = {
+            let mut live = self.0.live.lock().unwrap_or_else(PoisonError::into_inner);
+            live.0 += 1;
+            let id = live.0;
+            live.1.insert(id, (delay_ms, callback));
+            // Sent under the lock, so a cancel's `removed` can never overtake it.
+            self.0.hub.notify(
+                &format!("{CLOCK_SERVICE}.scheduled"),
+                &json!({ "id": id, "delayMs": delay_ms }),
+            );
+            id
+        };
+        let clock = Arc::clone(&self.0);
+        Cancel::new(move || drop(clock.take(id)))
+    }
+}
+
+/// `fire [delayMs]` runs the callbacks live with that delay; `sync []` only answers.
+struct ClockService(Arc<ManualClock>);
+
+impl Service for ClockService {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        if method == "fire" {
+            let delay = params.get(0).and_then(Value::as_u64).map(u128::from);
+            let due: Vec<u64> = {
+                let live = self.0.live.lock().unwrap_or_else(PoisonError::into_inner);
+                live.1
+                    .iter()
+                    .filter(|(_, (ms, _))| Some(*ms) == delay)
+                    .map(|(id, _)| *id)
+                    .collect()
+            };
+            for id in due {
+                if let Some(callback) = self.0.take(id) {
+                    callback();
+                }
+            }
+        }
+        Box::pin(async { Ok(Value::Null) })
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -25,7 +111,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Ok(url) = std::env::var("PA_VOICE_GROQ_URL") {
         settings.groq_url = url;
     }
-    let registry = pa_services::register_with(Registry::new(), &listed, &settings);
+    let mut registry = Registry::new();
+    if let Ok(file) = std::env::var("PA_HERDR_SLEEP_REGISTRY") {
+        settings.herdr.sleep_registry_file = Some(file.into());
+    }
+    if let Ok(git) = std::env::var("PA_HERDR_GIT") {
+        settings.herdr.git = serde_json::from_str(&git)?;
+    }
+    if std::env::var("PA_HERDR_MANUAL_CLOCK").is_ok_and(|value| value == "1") {
+        let clock = Arc::new(ManualClock {
+            hub: registry.hub(),
+            live: Mutex::new((0, BTreeMap::new())),
+        });
+        settings.herdr.scheduler = Some(Arc::new(ClockHandle(Arc::clone(&clock))));
+        registry = registry.with(CLOCK_SERVICE, Arc::new(ClockService(clock)));
+    }
+    let registry = pa_services::register_with(registry, &listed, &settings);
     let _server = RpcServer::serve(&endpoint, secret, registry)?;
 
     let mut stdout = tokio::io::stdout();

@@ -1202,6 +1202,11 @@ function herdrConformance(implementation: HerdrImplementation): void {
       link.start();
       await roster;
       await firstReconcile;
+      // Rust runs git as its own process, so a lookup may settle a moment after the roster: wait
+      // until both are cached, each with its 30-second expiry on the clock.
+      await vi.waitFor(async () => {
+        expect(await clock.liveCount(30_000)).toBe(2);
+      });
       expect(git.callsIn(repoRoot)).toBe(1);
       expect(git.callsIn(outside)).toBe(1);
 
@@ -1234,8 +1239,10 @@ function herdrConformance(implementation: HerdrImplementation): void {
       const done = nextAgents(link, (message) => message.agents[0]?.status === 'done');
       await clock.fire(150);
       await done;
-      expect(git.callsIn(repoRoot)).toBe(2);
-      expect(git.callsIn(outside)).toBe(2);
+      await vi.waitFor(() => {
+        expect(git.callsIn(repoRoot)).toBe(2);
+        expect(git.callsIn(outside)).toBe(2);
+      });
     });
 
     it('TC-CONF-HERDR-41 renames an agent with a herdr-valid name, targeting its pane', async () => {

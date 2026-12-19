@@ -6,6 +6,7 @@
 //! (`server/src/rust/services.ts`).
 
 pub mod folder_picker;
+pub mod herdr;
 pub mod usage;
 pub mod voice;
 
@@ -27,12 +28,15 @@ pub fn is_listed(list: &str, name: &str) -> bool {
 pub struct Settings {
     /// Groq's transcription endpoint (a fake on loopback in tests).
     pub groq_url: String,
+    /// Where the herdr link reaches herdr, git and the omp files.
+    pub herdr: herdr::HerdrSettings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             groq_url: voice::GROQ_TRANSCRIBE_URL.to_owned(),
+            herdr: herdr::HerdrSettings::default(),
         }
     }
 }
@@ -57,6 +61,12 @@ pub fn register_with(
         registry = registry.with(
             folder_picker::NAME,
             Arc::new(folder_picker::FolderPicker::new()),
+        );
+    }
+    if is_listed(list, herdr::NAME) {
+        registry = registry.with(
+            herdr::NAME,
+            Arc::new(herdr::Herdr::new(hub.clone(), &settings.herdr)),
         );
     }
     if is_listed(list, usage::NAME) {

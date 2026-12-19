@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 pa-domain = { path = "../pa-domain" }
 pa-os = { path = "../pa-os" }
+pa-protocol = { path = "../pa-protocol" }
 chrono.workspace = true
 getrandom.workspace = true
 pa-rpc = { path = "../pa-rpc" }
@@ -17,7 +18,9 @@ reqwest.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
 serde.workspace = true
-serde_json = "1.0.154"
+# raw_value: the herdr sleep registry writes back the entries it keeps exactly as read.
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 
