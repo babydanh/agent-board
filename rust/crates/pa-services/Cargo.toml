@@ -24,6 +24,18 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 
+# The stand-in for the claude, agy and omp command lines the runners' integration tests spawn
+# (cargo hands its path to tests/ as CARGO_BIN_EXE_pa-fake-cli). Never installed.
+[[bin]]
+name = "pa-fake-cli"
+path = "tests/support/fake_cli.rs"
+test = false
+doc = false
+
+[target.'cfg(windows)'.dependencies]
+# runners/tree.rs: a process starts suspended and is put in its Job Object before its first instruction.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "sync"] }
 
