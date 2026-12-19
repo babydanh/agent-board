@@ -101,18 +101,27 @@ interface Chunk {
 
 interface DataListener {
   fn: (chunk: string) => void;
-  /** Registration order: a snapshot releases the listeners registered before it was asked. */
+  /** Registration order: a re-fetch releases the listeners registered before it was asked. */
   since: number;
+  /** The first `snapshot()` asked after it registered: only that answer releases it. */
+  boundTo?: number;
+  /** Where the chunks `exited()` gave it while it held begin (none: unset). */
+  flushedFrom?: number;
   holding: boolean;
   watermark: number;
   held: Chunk[];
 }
+
+/** Where a proxy's `terminal.create` is: unanswered, answered, or lost with the pipe. */
+type CreateState = 'pending' | 'answered' | 'lost';
 
 type Pending = { kind: 'write'; data: string } | { kind: 'resize'; cols: number; rows: number };
 
 interface ExitFrame {
   exitCode?: unknown;
   error?: unknown;
+  /** The terminal's final output offset (list and snapshot of an ended terminal). */
+  offset?: unknown;
 }
 
 /** What the proxies share: the client and the registration counter. */
@@ -139,6 +148,8 @@ class RustPtySession implements PtySessionPort {
   #overflowed = false;
   /** A dispose Rust has not confirmed yet; re-sent after a reconnect. */
   #disposeWanted = false;
+  /** A resync's list speaks only for proxies whose create had settled when it was asked. */
+  createState: CreateState = 'pending';
 
   constructor(
     readonly agentId: number,
@@ -203,12 +214,23 @@ class RustPtySession implements PtySessionPort {
   snapshot(): Promise<string> {
     if (this.#exit) return Promise.resolve('');
     const asked = this.wire.nextSeq();
+    for (const listener of this.#data) listener.boundTo ??= asked;
+    const bound = [...this.#data].filter((listener) => listener.boundTo === asked);
     return this.#fetch().then((answer) => {
+      // Ended while it waited: exited() already gave the waiting listeners the chunks they held;
+      // a screen that covers any of them would show that output twice.
+      if (this.#exit) {
+        const doubled = bound.some(
+          (listener) =>
+            listener.flushedFrom !== undefined && (answer?.offset ?? 0) > listener.flushedFrom,
+        );
+        return doubled ? '' : (answer?.data ?? '');
+      }
       if (answer === null) {
-        this.#release(asked, this.#stream);
+        this.#release((listener) => listener.boundTo === asked, this.#stream);
         return '';
       }
-      this.#release(asked, answer.offset);
+      this.#release((listener) => listener.boundTo === asked, answer.offset);
       return answer.data;
     });
   }
@@ -269,14 +291,33 @@ class RustPtySession implements PtySessionPort {
     this.#refetching = true;
     for (const listener of this.#data) listener.holding = true;
     const asked = this.wire.nextSeq();
+    const before = (listener: DataListener) => listener.since < asked;
     void this.#fetch().then((answer) => {
       this.#refetching = false;
-      if (answer === null) return this.#release(asked, this.#stream);
+      if (answer === null) return this.#release(before, this.#stream);
       if (answer.offset > this.#stream) this.#stream = answer.offset;
-      const replay = { data: answer.data, cols: this.cols, rows: this.rows };
-      for (const listener of [...this.#replays]) listener(replay);
-      this.#release(asked, answer.offset);
+      this.#redraw(answer.data);
+      this.#release(before, answer.offset);
     });
+  }
+
+  /**
+   * The resync's list says the terminal ended. Output it sent just before may have been lost
+   * with the pipe: then the snapshot of the ended terminal (its kept tail) is fetched first.
+   */
+  ended(frame: ExitFrame): void {
+    if (typeof frame.offset === 'number' && frame.offset > this.#stream) return this.refetch();
+    this.exited(exitOf(frame), errorOf(frame));
+  }
+
+  /** A create lost with the pipe that Rust does not list: refused there first, then ended. */
+  abandon(): void {
+    if (this.#exit) return;
+    this.wire.client
+      .call('terminal.dispose', { id: this.agentId, serial: this.serial })
+      .then(() => this.exited(SPAWN_FAILED_EXIT))
+      // Lost again: the next resync's list decides.
+      .catch(() => undefined);
   }
 
   /** Ends the proxy once; later frames, snapshots and lists change nothing. */
@@ -286,6 +327,8 @@ class RustPtySession implements PtySessionPort {
     // A socket still attaching gets what it was holding before the exit.
     for (const listener of this.#data) {
       if (!listener.holding) continue;
+      const first = listener.held[0];
+      if (first) listener.flushedFrom = first.offset - Buffer.byteLength(first.data, 'utf8');
       for (const chunk of listener.held) listener.fn(chunk.data);
     }
     this.#exit = exit;
@@ -350,9 +393,11 @@ class RustPtySession implements PtySessionPort {
       const answer = await this.wire.client.call<{
         data?: unknown;
         offset?: unknown;
+        tail?: unknown;
         exited?: ExitFrame;
       } | null>('terminal.snapshot', { id: this.agentId, serial: this.serial });
       if (answer?.exited) {
+        this.#catchUp(answer.offset, answer.tail);
         this.exited(exitOf(answer.exited), errorOf(answer.exited));
         return null;
       }
@@ -363,10 +408,30 @@ class RustPtySession implements PtySessionPort {
     }
   }
 
-  /** Releases the listeners registered before `asked` at the snapshot's `offset`. */
-  #release(asked: number, offset: number): void {
+  /**
+   * The output of an ended terminal that never arrived (lost with the pipe): the missing bytes
+   * from its kept tail when the tail covers them, else the whole tail as a redraw.
+   */
+  #catchUp(offset: unknown, tail: unknown): void {
+    if (typeof offset !== 'number' || typeof tail !== 'string' || offset <= this.#stream) return;
+    const bytes = Buffer.from(tail, 'utf8');
+    const missing = offset - this.#stream;
+    if (missing <= bytes.length) {
+      return this.data({ data: bytes.subarray(bytes.length - missing).toString('utf8'), offset });
+    }
+    this.#stream = offset;
+    this.#redraw(tail);
+  }
+
+  #redraw(data: string): void {
+    const replay = { data, cols: this.cols, rows: this.rows };
+    for (const listener of [...this.#replays]) listener(replay);
+  }
+
+  /** Releases the holding listeners `which` picks at the snapshot's `offset`. */
+  #release(which: (listener: DataListener) => boolean, offset: number): void {
     for (const listener of this.#data) {
-      if (!listener.holding || listener.since > asked) continue;
+      if (!listener.holding || !which(listener)) continue;
       listener.holding = false;
       listener.watermark = Math.max(listener.watermark, offset);
       const held = listener.held;
@@ -434,6 +499,7 @@ export const rustTerminal: ((client: RustRpcClient) => PtySessionManagerPort) | 
       wire,
     );
     if (typeof pid === 'number') session.learnPid(pid);
+    session.createState = 'answered';
     sessions.get(id)?.dispose();
     sessions.set(id, session);
     track(session);
@@ -447,29 +513,39 @@ export const rustTerminal: ((client: RustRpcClient) => PtySessionManagerPort) | 
   client.onResync(() => {
     for (const session of handles.values()) session.flush();
     for (const session of handles.values()) session.sendDispose();
+    // A create still unanswered may be queued in Rust behind other calls while the list is
+    // answered at once: the list cannot speak for it (nor for later creates).
+    const settled = [...handles.values()].filter((session) => session.createState !== 'pending');
     client
       .call<{ live?: Handle[]; exited?: (Handle & ExitFrame)[] }>('terminal.list', {})
-      .then((answer) => reconcile(answer))
+      .then((answer) => reconcile(answer, settled))
       .catch((error: unknown) => warn(`resync failed: ${(error as Error).message}`));
   });
-  const reconcile = (answer: { live?: Handle[]; exited?: (Handle & ExitFrame)[] }): void => {
+  const reconcile = (
+    answer: { live?: Handle[]; exited?: (Handle & ExitFrame)[] },
+    settled: RustPtySession[],
+  ): void => {
     const live = new Map<string, Handle & { pid?: unknown }>();
     for (const entry of answer.live ?? [])
       if (typeof entry.serial === 'string') live.set(entry.serial, entry);
     const ended = new Map<string, ExitFrame>();
     for (const entry of answer.exited ?? [])
       if (typeof entry.serial === 'string') ended.set(entry.serial, entry);
-    for (const session of [...handles.values()]) {
+    for (const session of settled) {
+      if (session.hasExited) continue;
       const exit = ended.get(session.serial);
       if (exit) {
-        session.exited(exitOf(exit), errorOf(exit));
+        session.ended(exit);
         continue;
       }
       const entry = live.get(session.serial);
       if (!entry) {
-        session.exited(SPAWN_FAILED_EXIT);
+        // A lost create could still be booked by the old connection: refuse it in Rust first.
+        if (session.createState === 'lost') session.abandon();
+        else session.exited(SPAWN_FAILED_EXIT);
         continue;
       }
+      session.createState = 'answered';
       if (typeof entry.pid === 'number') session.learnPid(entry.pid);
       session.refetch();
     }
@@ -510,13 +586,18 @@ export const rustTerminal: ((client: RustRpcClient) => PtySessionManagerPort) | 
           CREATE_DEADLINE_MS,
         )
         .then((answer) => {
+          session.createState = 'answered';
           // No pid: the create was dropped by a dispose that came first; nothing runs.
           if (typeof answer?.pid === 'number') session.learnPid(answer.pid);
           else session.exited(SPAWN_FAILED_EXIT);
         })
         .catch((error: unknown) => {
           // Lost with the pipe: Rust may have spawned it; the resync's list decides.
-          if (error instanceof RustRpcError && error.code === 'disconnected') return;
+          if (error instanceof RustRpcError && error.code === 'disconnected') {
+            session.createState = 'lost';
+            return;
+          }
+          session.createState = 'answered';
           warn(`agent ${options.agentId} spawn failed: ${(error as Error).message}`);
           session.exited(SPAWN_FAILED_EXIT);
         });

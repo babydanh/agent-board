@@ -67,6 +67,13 @@ impl Outlet for HubOutlet {
             let _ = self.hub.notify_lossless_close("terminal.exit", frame);
         }
     }
+
+    fn log(&self, generation: u64, message: &str) {
+        if self.hub.generation() == Some(generation) {
+            self.hub
+                .notify("terminal.log", &json!({ "message": message }));
+        }
+    }
 }
 
 /// The `terminal` service.
@@ -92,6 +99,10 @@ impl Outlet for SharedOutlet {
 
     fn exit(&self, generation: u64, frame: &Value) {
         self.0.exit(generation, frame);
+    }
+
+    fn log(&self, generation: u64, message: &str) {
+        self.0.log(generation, message);
     }
 }
 

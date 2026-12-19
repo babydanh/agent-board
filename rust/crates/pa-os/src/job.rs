@@ -6,11 +6,13 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null;
 
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject,
+    SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+};
 
 /// An anonymous job whose processes are killed when it is dropped (or when
 /// this process dies and the kernel closes the handle).
@@ -64,11 +66,56 @@ impl KillOnCloseJob {
         }
         // SAFETY: `raw` is a fresh, valid handle that nothing else owns; dropping closes it.
         let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        self.assign(&process)
+    }
+
+    /// Puts the process behind `process` (a suspended one, say) into the job.
+    ///
+    /// # Errors
+    /// When the process cannot be assigned.
+    #[expect(unsafe_code, reason = "Win32 job assignment")]
+    pub fn assign(&self, process: &OwnedHandle) -> io::Result<()> {
         // SAFETY: both handles are valid and stay open for the call.
         if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process.as_raw_handle()) } == 0
         {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    /// Whether the process with this id runs in the job.
+    ///
+    /// # Errors
+    /// When the process cannot be opened or queried.
+    #[expect(unsafe_code, reason = "Win32 process open and job query")]
+    pub fn contains(&self, pid: u32) -> io::Result<bool> {
+        // SAFETY: OpenProcess has no pointer arguments; null means failure.
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a fresh, valid handle that nothing else owns; dropping closes it.
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut inside = 0;
+        // SAFETY: both handles are valid for the call; `inside` is a valid out-pointer.
+        if unsafe {
+            IsProcessInJob(
+                process.as_raw_handle(),
+                self.0.as_raw_handle(),
+                &raw mut inside,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(inside != 0)
+    }
+
+    /// Kills every process in the job now (exit code 1); the job stays usable.
+    #[expect(unsafe_code, reason = "Win32 job termination")]
+    pub fn terminate(&self) {
+        // SAFETY: the job handle is valid while `self` lives. A failure leaves the processes
+        // to the kill-on-close drop.
+        let _ = unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
     }
 }

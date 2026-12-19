@@ -24,8 +24,13 @@ use serde_json::{Value, json};
 const TERM_NAME: &str = "xterm-256color";
 /// Ended terminals whose exit is kept for the stub's reconciliation after a pipe blink.
 const EXITED_KEPT: usize = 256;
+/// The last output bytes a terminal keeps, so the stub can catch up on what a pipe blink lost
+/// just before the exit (`EXITED_KEPT` tombstones of at most this much each).
+pub(crate) const TAIL_KEPT: usize = 16 * 1024;
 /// The `error` of a terminal ended because its input queue overflowed.
 pub(crate) const INPUT_OVERFLOW: &str = "terminal_input_overflow";
+/// The `error` of the tombstone a failed spawn leaves for the stub's reconciliation.
+const SPAWN_FAILED: &str = "terminal_spawn_failed";
 
 /// Where the engine sends a terminal's output and its exit.
 pub(crate) trait Outlet: Send + Sync + 'static {
@@ -33,6 +38,8 @@ pub(crate) trait Outlet: Send + Sync + 'static {
     fn data(&self, generation: u64, frame: &Value);
     /// The one frame that ends a terminal `{id, serial, exitCode, error?}`.
     fn exit(&self, generation: u64, frame: &Value);
+    /// A warning for the Node generation's log.
+    fn log(&self, generation: u64, message: &str);
 }
 
 /// What `terminal.create` asks for.
@@ -82,13 +89,13 @@ struct Term {
     pid: Option<u32>,
     /// UTF-8 bytes of output sent so far.
     offset: u64,
+    /// The last [`TAIL_KEPT`] bytes of that output.
+    tail: String,
     /// A dispose or a generation close came before the spawn finished.
     kill_requested: bool,
     error: Option<&'static str>,
-    /// Kills the whole process tree when dropped (Windows; on Unix the PTY's session leader
-    /// takes its process group down with SIGHUP when the PTY closes).
-    #[cfg(windows)]
-    job: Option<pa_os::job::KillOnCloseJob>,
+    /// Input the program did not read was dropped once already (warned once).
+    input_dropped: bool,
 }
 
 /// How a terminal ended.
@@ -98,6 +105,9 @@ struct Exited {
     serial: String,
     exit_code: u64,
     error: Option<&'static str>,
+    /// The terminal's final offset and the output just before it.
+    offset: u64,
+    tail: String,
 }
 
 /// `reserve` of a terminal whose `dispose` came first (its create was still queued).
@@ -186,10 +196,10 @@ impl Engine {
                 serial: spec.serial.clone(),
                 pid: None,
                 offset: 0,
+                tail: String::new(),
                 kill_requested: false,
                 error: None,
-                #[cfg(windows)]
-                job: None,
+                input_dropped: false,
             },
         );
         Ok(Ticket { key, replaces })
@@ -213,6 +223,10 @@ impl Engine {
                     "cols": spec.cols,
                     "rows": spec.rows,
                     "term": TERM_NAME,
+                    // Windows: started suspended inside its own kill-on-close job, so a kill
+                    // takes everything it started; on Unix the PTY's session leader takes its
+                    // process group down with SIGHUP when the PTY closes.
+                    "contain": true,
                 },
             }),
             None,
@@ -225,20 +239,12 @@ impl Engine {
             let message = reply["message"].as_str().unwrap_or("spawn failed");
             return Err(message.to_owned());
         };
-        #[cfg(windows)]
-        let job = pa_os::job::KillOnCloseJob::new()
-            .and_then(|job| job.assign_pid(pid).map(|()| job))
-            .ok();
         let kill = {
             let mut state = lock(&self.shared.state);
             let closed = state.closed.contains(&ticket_generation(&ticket.key));
             match state.terms.get_mut(&ticket.key) {
                 Some(term) => {
                     term.pid = Some(pid);
-                    #[cfg(windows)]
-                    {
-                        term.job = job;
-                    }
                     term.kill_requested || closed
                 }
                 // Exited already: nothing left to kill.
@@ -251,16 +257,23 @@ impl Engine {
         Ok(pid)
     }
 
-    /// Drops a reservation whose spawn failed.
+    /// Drops a reservation whose spawn failed, leaving its exit (code 1) for a stub whose
+    /// create reply was lost with the pipe.
     fn forget(&self, key: &str, id: i64) {
         let mut state = lock(&self.shared.state);
-        if let Some(term) = state.terms.remove(key)
-            && state
-                .current
-                .get(&(term.generation, id))
-                .is_some_and(|k| k == key)
+        let Some(mut term) = state.terms.remove(key) else {
+            return;
+        };
+        if state
+            .current
+            .get(&(term.generation, id))
+            .is_some_and(|k| k == key)
         {
             state.current.remove(&(term.generation, id));
+        }
+        if !state.closed.contains(&term.generation) {
+            term.error = Some(SPAWN_FAILED);
+            remember_exit(&mut state, key, &term, 1);
         }
     }
 
@@ -270,9 +283,33 @@ impl Engine {
         if !lock(&self.shared.state).terms.contains_key(&key) {
             return;
         }
-        self.request(
+        let reply = self.request(
             &json!({"op": "write", "sessionId": key, "data": data}),
             None,
+        );
+        if reply["errorCode"] == "pty_input_overflow" {
+            self.input_dropped(&key);
+        }
+    }
+
+    /// Input the program did not read filled its queue: this write was dropped; warns once.
+    fn input_dropped(&self, key: &str) {
+        let (generation, id) = {
+            let mut state = lock(&self.shared.state);
+            let Some(term) = state.terms.get_mut(key) else {
+                return;
+            };
+            if std::mem::replace(&mut term.input_dropped, true) {
+                return;
+            }
+            (term.generation, term.id)
+        };
+        let cap = pa_os::pty::INPUT_QUEUE_CAP / 1024;
+        self.shared.outlet.log(
+            generation,
+            &format!(
+                "[Pixel Agents] Terminal: agent {id}: input the program did not read passed {cap} KiB and was dropped"
+            ),
         );
     }
 
@@ -288,12 +325,13 @@ impl Engine {
         );
     }
 
-    /// `{data, offset}` of a live terminal, `{exited: {exitCode, error}}` of an ended one, or
-    /// `{unknown: true}` (blocking).
+    /// `{data, offset}` of a live terminal, `{exited: {exitCode, error}, offset, tail}` of an
+    /// ended one (`tail`: its last output, at most [`TAIL_KEPT`] bytes), or `{unknown: true}`
+    /// (blocking).
     pub(crate) fn snapshot(&self, generation: u64, serial: &str) -> Value {
         let key = term_key(generation, serial);
         if let Some(exited) = lock(&self.shared.state).exited.get(&key) {
-            return json!({"exited": exit_status(exited)});
+            return ended_snapshot(exited);
         }
         let reply = self.request(
             &json!({"op": "snapshot", "sessionId": key}),
@@ -306,10 +344,10 @@ impl Engine {
         match decoded {
             Some(data) => json!({"data": data, "offset": reply["offset"]}),
             // Ended between the two looks: its exit has been recorded by now.
-            None => lock(&self.shared.state).exited.get(&key).map_or_else(
-                || json!({"unknown": true}),
-                |e| json!({"exited": exit_status(e)}),
-            ),
+            None => lock(&self.shared.state)
+                .exited
+                .get(&key)
+                .map_or_else(|| json!({"unknown": true}), ended_snapshot),
         }
     }
 
@@ -369,14 +407,6 @@ impl Engine {
     /// Kills a terminal and its process tree (blocking).
     pub(crate) fn kill(&self, key: &str) {
         self.request(&json!({"op": "kill", "sessionId": key}), None);
-        #[cfg(windows)]
-        {
-            let job = lock(&self.shared.state)
-                .terms
-                .get_mut(key)
-                .and_then(|term| term.job.take());
-            drop(job);
-        }
     }
 
     /// Ends the terminal whose input queue overflowed, with [`INPUT_OVERFLOW`] (blocking).
@@ -455,6 +485,7 @@ impl Engine {
                 let mut status = exit_status(exited);
                 status["id"] = json!(exited.id);
                 status["serial"] = json!(exited.serial);
+                status["offset"] = json!(exited.offset);
                 status
             })
             .collect();
@@ -492,6 +523,11 @@ fn ticket_generation(key: &str) -> u64 {
     key.split_once(':')
         .and_then(|(generation, _)| generation.parse().ok())
         .unwrap_or(u64::MAX)
+}
+
+/// The snapshot of an ended terminal: its exit, its final offset and the output kept before it.
+fn ended_snapshot(exited: &Exited) -> Value {
+    json!({"exited": exit_status(exited), "offset": exited.offset, "tail": exited.tail})
 }
 
 fn exit_status(exited: &Exited) -> Value {
@@ -551,6 +587,7 @@ impl Shared {
                 return;
             };
             term.offset += text.len() as u64;
+            keep_tail(&mut term.tail, &text);
             (term.generation, term.id, term.serial.clone(), term.offset)
         };
         let (generation, id, serial, offset) = out;
@@ -586,10 +623,7 @@ impl Shared {
         if let Some(error) = ended.error {
             status["error"] = json!(error);
         }
-        let generation = ended.generation;
-        // Dropping the term drops its job: whatever the process left behind dies with it.
-        drop(ended);
-        self.outlet.exit(generation, &status);
+        self.outlet.exit(ended.generation, &status);
     }
 
     fn reply(&self, mut frame: Value) {
@@ -608,6 +642,19 @@ impl Shared {
     }
 }
 
+/// Appends `text` to `tail` and keeps at most its last [`TAIL_KEPT`] bytes, cut on a char boundary.
+pub(crate) fn keep_tail(tail: &mut String, text: &str) {
+    tail.push_str(text);
+    if tail.len() <= TAIL_KEPT {
+        return;
+    }
+    let mut cut = tail.len() - TAIL_KEPT;
+    while !tail.is_char_boundary(cut) {
+        cut += 1;
+    }
+    tail.drain(..cut);
+}
+
 fn remember_exit(state: &mut State, key: &str, term: &Term, exit_code: u64) {
     state.exited.insert(
         key.to_owned(),
@@ -617,6 +664,8 @@ fn remember_exit(state: &mut State, key: &str, term: &Term, exit_code: u64) {
             serial: term.serial.clone(),
             exit_code,
             error: term.error,
+            offset: term.offset,
+            tail: term.tail.clone(),
         },
     );
     state.exited_order.push_back(key.to_owned());

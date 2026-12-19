@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
-import { RustRpcClient } from '../../src/rust/rpcClient.js';
+import { RustRpcClient, RustRpcError } from '../../src/rust/rpcClient.js';
 import { rustSlice, setRustSlices } from '../../src/rust/slices.js';
 import {
   type PtySessionManagerPort,
@@ -553,4 +553,181 @@ describe.skipIf(!hasRust)('terminal stub + rust: --no-terminal', () => {
       }
     }
   }, 60_000);
+});
+
+describe.skipIf(!hasRust)('terminal stub + rust: a resync while a create waits in Rust', () => {
+  let serve: RustServe | undefined;
+  afterAll(async () => {
+    await stopServe(serve);
+  });
+
+  it('TC-CONF-TERM-RESYNC-01 a create still queued in Rust when the resync lists the terminals is not ended; its pid arrives', async () => {
+    // One in-flight permit, held by serve.hold: the create waits for it while the list is admitted.
+    serve = await startServe({ ...process.env, PA_SERVE_IN_FLIGHT: '1' }, 'terminal');
+    const client = await connectAs(serve, 5);
+    const manager = (rustTerminal as NonNullable<typeof rustTerminal>)(client);
+    const held = client.call('serve.hold', [1_500], null);
+    const session = manager.create(program(401, LONG));
+    const resynced = new Promise<void>((resolve) => {
+      const off = client.onResync(() => {
+        off();
+        resolve();
+      });
+    });
+    const resyncAnswered = client.call('serve.resync', [], null);
+    await resynced;
+    await held;
+    await resyncAnswered;
+    // Answered after the stub's list (one permit, first come first served): the list is in.
+    await client.call('terminal.list', {}, null);
+    await vi.waitFor(() => expect(session.pid).toBeGreaterThan(0), WAIT);
+    expect(session.hasExited).toBe(false);
+    expect(manager.has(401)).toBe(true);
+    manager.dispose(401);
+    await vi.waitFor(() => expect(session.hasExited).toBe(true), WAIT);
+    client.close();
+  });
+});
+
+describe.skipIf(!hasRust)('terminal stub + rust: an exit lost with the pipe', () => {
+  it('TC-CONF-TERM-TAIL-01 output and exit lost in a blink: the resync delivers the last bytes before the exit', async () => {
+    rust ??= await startServe(process.env, 'terminal');
+    const client = await connectAs(rust, 6);
+    const manager = (rustTerminal as NonNullable<typeof rustTerminal>)(client);
+    const trigger = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pa-term-tail-')), 'go');
+    const code = [
+      "process.stdout.write('tc-tail-start\\r\\n');",
+      "const fs = require('node:fs');",
+      'const timer = setInterval(() => {',
+      '  if (!fs.existsSync(process.argv[1])) return;',
+      '  clearInterval(timer);',
+      "  process.stdout.write('tc-tail-final\\r\\n');",
+      '  setTimeout(() => process.exit(5), 100);',
+      '}, 20);',
+    ].join(' ');
+    const session = manager.create(program(402, code, [trigger]));
+    const socket = attach(session);
+    await vi.waitFor(() => expect(strip(socket.text())).toContain('tc-tail-start'), WAIT);
+    const internals = client as unknown as {
+      reconnectDelay: number;
+      socket: { destroy(): void } | null;
+    };
+    internals.reconnectDelay = BLINK_MS;
+    internals.socket?.destroy();
+    await vi.waitFor(() => expect(client.connected).toBe(false), WAIT);
+    fs.writeFileSync(trigger, '');
+    await vi.waitFor(() => expect(session.hasExited).toBe(true), WAIT);
+    expect(session.exitStatus?.exitCode).toBe(5);
+    expect(strip(socket.text())).toContain('tc-tail-final');
+    client.close();
+  });
+});
+
+/** A client whose every call waits until the test answers it (the stub alone, no Rust). */
+function scriptedClient() {
+  interface Call {
+    method: string;
+    params: Record<string, unknown>;
+    resolve(value: unknown): void;
+    reject(error: unknown): void;
+  }
+  const calls: Call[] = [];
+  const notifications = new Map<string, (params: unknown) => void>();
+  const resyncs = new Set<() => void>();
+  const fake = {
+    connected: true,
+    call: (method: string, params: Record<string, unknown>) =>
+      new Promise((resolve, reject) => calls.push({ method, params, resolve, reject })),
+    onNotification(method: string, listener: (params: unknown) => void) {
+      notifications.set(method, listener);
+      return () => notifications.delete(method);
+    },
+    onResync(listener: () => void) {
+      resyncs.add(listener);
+      return () => resyncs.delete(listener);
+    },
+  };
+  return {
+    client: fake as unknown as RustRpcClient,
+    /** Takes the oldest unanswered call of `method`. */
+    take(method: string): Call {
+      const index = calls.findIndex((call) => call.method === method);
+      if (index < 0) throw new Error(`no ${method} call`);
+      return calls.splice(index, 1)[0];
+    },
+    has: (method: string) => calls.some((call) => call.method === method),
+    notify: (method: string, params: unknown) => notifications.get(method)?.(params),
+    resync: () => [...resyncs].forEach((listener) => listener()),
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const SCRIPTED = { agentId: 1, command: 'x', args: [], cwd: '.' };
+
+describe('terminal stub on a scripted client: hand-offs the timing of Rust cannot force', () => {
+  const live = async () => {
+    const script = scriptedClient();
+    const manager = (rustTerminal as NonNullable<typeof rustTerminal>)(script.client);
+    const session = manager.create(SCRIPTED);
+    script.take('terminal.create').resolve({ pid: 42 });
+    await settle();
+    return { script, manager, session };
+  };
+  const data = (data: string, offset: number) => ({ id: 1, serial: 'n1', data, offset });
+
+  it('TC-CONF-TERM-ATTACH-02 two sockets whose snapshots answer in reverse order each get every byte once', async () => {
+    const { script, session } = await live();
+    const first = attach(session);
+    const askedFirst = script.take('terminal.snapshot');
+    script.notify('terminal.data', data('hello', 5));
+    const second = attach(session);
+    const askedSecond = script.take('terminal.snapshot');
+    script.notify('terminal.data', data('world', 10));
+    askedSecond.resolve({ data: 'helloworld', offset: 10 });
+    await settle();
+    askedFirst.resolve({ data: '', offset: 0 });
+    await settle();
+    expect(first.text()).toBe('helloworld');
+    expect(second.text()).toBe('helloworld');
+  });
+
+  it('TC-CONF-TERM-ATTACH-03 an exit while a socket waits for its snapshot doubles no output', async () => {
+    const { script, session } = await live();
+    const socket = attach(session);
+    const asked = script.take('terminal.snapshot');
+    script.notify('terminal.data', data('hello', 5));
+    script.notify('terminal.exit', { id: 1, serial: 'n1', exitCode: 0 });
+    asked.resolve({ data: 'hello', offset: 5 });
+    await settle();
+    expect(socket.text()).toBe('hello');
+    expect(socket.exit()).toEqual({ type: 'exit', exitCode: 0 });
+  });
+
+  it('TC-CONF-TERM-ATTACH-04 an exit while a socket waits for its snapshot, with no output held, keeps the screen', async () => {
+    const { script, session } = await live();
+    script.notify('terminal.data', data('before', 6));
+    const socket = attach(session);
+    const asked = script.take('terminal.snapshot');
+    script.notify('terminal.exit', { id: 1, serial: 'n1', exitCode: 0 });
+    asked.resolve({ data: 'before', offset: 6 });
+    await settle();
+    expect(socket.text()).toBe('before');
+  });
+
+  it('TC-CONF-TERM-RESYNC-02 a create lost with the pipe and not listed is refused in Rust before the proxy ends', async () => {
+    const script = scriptedClient();
+    const manager = (rustTerminal as NonNullable<typeof rustTerminal>)(script.client);
+    const session = manager.create(SCRIPTED);
+    script.take('terminal.create').reject(new RustRpcError('disconnected', 'lost'));
+    await settle();
+    script.resync();
+    script.take('terminal.list').resolve({ live: [], exited: [] });
+    await settle();
+    expect(session.hasExited).toBe(false);
+    const dispose = script.take('terminal.dispose');
+    expect(dispose.params).toEqual({ id: 1, serial: 'n1' });
+    dispose.resolve(null);
+    await settle();
+    expect(session.hasExited).toBe(true);
+  });
 });

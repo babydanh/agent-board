@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::engine::{CreateSpec, Engine, Outlet};
+use super::engine::{CreateSpec, Engine, Outlet, TAIL_KEPT, keep_tail};
 
 /// What the engine sent out, in order.
 #[derive(Debug)]
@@ -27,6 +27,8 @@ impl Outlet for Collect {
             .lock()
             .map(|tx| tx.send(Event::Exit(generation, frame.clone())));
     }
+
+    fn log(&self, _generation: u64, _message: &str) {}
 }
 
 fn engine() -> (Arc<Engine>, Receiver<Event>) {
@@ -300,5 +302,76 @@ fn snapshot_of_an_ended_terminal_should_answer_its_exit() {
         snapshot["exited"]["exitCode"].as_u64(),
         Some(3),
         "{snapshot}"
+    );
+}
+
+#[test]
+fn a_spawn_that_fails_should_leave_an_exit_for_the_resync() {
+    let (engine, _rx) = engine();
+    let missing = std::env::temp_dir().join("pa-no-such-program-engine");
+    let spec = CreateSpec {
+        file: missing.to_string_lossy().into_owned(),
+        args: Vec::new(),
+        ..spec(11, "s1", "")
+    };
+    let ticket = engine.reserve(1, &spec).expect("reserve");
+    assert!(engine.spawn(&ticket, &spec).is_err());
+    let list = engine.list(1);
+    assert_eq!(
+        (
+            list["exited"][0]["serial"].as_str(),
+            list["exited"][0]["exitCode"].as_u64()
+        ),
+        (Some("s1"), Some(1)),
+        "{list}"
+    );
+}
+
+/// The offset of the last data frame before the exit.
+fn final_offset(rx: &Receiver<Event>) -> u64 {
+    let mut offset = 0;
+    for event in until_exit(rx, Duration::from_secs(15)) {
+        if let Event::Data(frame) = event {
+            offset = frame["offset"].as_u64().unwrap_or(offset);
+        }
+    }
+    offset
+}
+
+#[test]
+fn snapshot_of_an_ended_terminal_should_keep_its_last_output_and_offset() {
+    let (engine, rx) = engine();
+    start(&engine, 1, &spec(12, "s1", ECHO_EXIT_3));
+    let offset = final_offset(&rx);
+    let snapshot = engine.snapshot(1, "s1");
+    assert_eq!(snapshot["offset"].as_u64(), Some(offset), "{snapshot}");
+    assert!(
+        snapshot["tail"]
+            .as_str()
+            .is_some_and(|tail| tail.contains("tc-hello") && tail.len() as u64 == offset),
+        "{snapshot}"
+    );
+}
+
+#[test]
+fn list_should_carry_the_final_offset_of_an_ended_terminal() {
+    let (engine, rx) = engine();
+    start(&engine, 1, &spec(13, "s1", ECHO_EXIT_3));
+    let offset = final_offset(&rx);
+    let list = engine.list(1);
+    assert_eq!(list["exited"][0]["offset"].as_u64(), Some(offset), "{list}");
+}
+
+#[test]
+fn keep_tail_should_keep_at_most_the_last_bytes_on_a_char_boundary() {
+    let mut tail = String::new();
+    for _ in 0..(TAIL_KEPT / 2 + 7) {
+        keep_tail(&mut tail, "é");
+    }
+    keep_tail(&mut tail, "z");
+    assert!(
+        tail.len() <= TAIL_KEPT && tail.len() >= TAIL_KEPT - 1 && tail.ends_with("éz"),
+        "{}",
+        tail.len()
     );
 }

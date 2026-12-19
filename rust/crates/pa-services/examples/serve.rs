@@ -19,7 +19,9 @@
 //! runs the slices' generation-closed hooks as the host does when a Node
 //! child exits. The hello reply carries `closeWaitMs` as the host's does.
 //!
-//! The terminal suite adds `PA_SERVE_ORDERED_KEY_CAP` (bytes of one ordered key's queue).
+//! The terminal suite adds `PA_SERVE_ORDERED_KEY_CAP` (bytes of one ordered key's queue),
+//! `PA_SERVE_IN_FLIGHT` (in-flight permits of the connection), `serve.hold [ms]` (a call that
+//! holds a permit that long) and `serve.resync []` (sends `rpc.resync`).
 //!
 //! The ledger suite adds `PA_LEDGER_GIT` and `PA_LEDGER_PYTHON` (JSON argv of the
 //! fake git and the fake python) and `PA_LEDGER_POLL_MS` (a shorter poll).
@@ -112,13 +114,22 @@ impl Service for ClockService {
     }
 }
 
-/// `closeGeneration [generation]`: runs the slices' hooks for that generation.
-struct ServeControl(Arc<SliceHooks>);
+/// `closeGeneration [generation]`: runs the slices' hooks for that generation; `hold [ms]`
+/// answers after that long; `resync []` sends `rpc.resync`.
+struct ServeControl(Arc<SliceHooks>, Hub);
 
 impl Service for ServeControl {
     fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
         let generation = params.get(0).and_then(Value::as_u64);
         match (method, generation) {
+            ("hold", Some(ms)) => Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                Ok(Value::Null)
+            }),
+            ("resync", None) => {
+                self.1.notify(pa_rpc::RESYNC, &Value::Null);
+                Box::pin(async { Ok(Value::Null) })
+            }
             ("closeGeneration", Some(generation)) => {
                 let close = self.0.close_generation(generation);
                 Box::pin(async move {
@@ -172,7 +183,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         registry = registry.with(CLOCK_SERVICE, Arc::new(ClockService(clock)));
     }
     let (registry, hooks) = pa_services::register_slices_with(registry, &listed, &settings);
-    let registry = registry.with("serve", Arc::new(ServeControl(Arc::new(hooks))));
+    let hub = registry.hub();
+    let registry = registry.with("serve", Arc::new(ServeControl(Arc::new(hooks), hub)));
     let mut options = ServeOptions {
         close_wait: Some(CLOSE_WAIT),
         ..ServeOptions::default()
@@ -180,6 +192,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // The terminal suite shrinks the per-key input queue to make it overflow.
     if let Ok(cap) = std::env::var("PA_SERVE_ORDERED_KEY_CAP") {
         options.ordered_key_cap_bytes = cap.parse()?;
+    }
+    if let Ok(permits) = std::env::var("PA_SERVE_IN_FLIGHT") {
+        options.max_in_flight = permits.parse()?;
     }
     let _server = RpcServer::serve_with(&endpoint, secret, registry, options)?;
 
