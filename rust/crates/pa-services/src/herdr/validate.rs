@@ -142,13 +142,26 @@ pub(crate) fn cli_command(command: &str) -> Result<(), HerdrError> {
     Ok(())
 }
 
-/// PowerShell single-quoted text, `'` doubled.
+/// What PowerShell reads as a single quote: `'` and U+2018, U+2019, U+201A, U+201B.
+const PS_SINGLE_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+
+/// PowerShell single-quoted text: each single quote doubled as itself, which PowerShell
+/// reads as that one character, so no quote can end the string.
 pub(crate) fn ps_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for ch in text.chars() {
+        if PS_SINGLE_QUOTES.contains(&ch) {
+            quoted.push(ch);
+        }
+        quoted.push(ch);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// `closedWakeCommand`: the line a new tab runs to reopen a session whose pane the
-/// sleep closed. Every value is single-quoted with `'` doubled.
+/// sleep closed. Every value goes through `ps_quote`.
 pub(crate) fn closed_wake_command(
     stub: &str,
     plan: &ClosedSleepWake,
@@ -219,6 +232,15 @@ mod tests {
         assert_eq!(
             closed_wake_command("C:/stub.ps1", &plan, Some("đi 'nào'")),
             "& 'C:/stub.ps1' -Agent claude -File 'C:/s/it''s.jsonl' -Ngay -Fresh -Prompt 'đi ''nào'''"
+        );
+    }
+
+    #[test]
+    fn ps_quote_should_double_every_powershell_single_quote() {
+        let quotes = "'\u{2018}\u{2019}\u{201a}\u{201b}";
+        assert_eq!(
+            ps_quote(&format!("x{quotes}; calc")),
+            "'x''\u{2018}\u{2018}\u{2019}\u{2019}\u{201a}\u{201a}\u{201b}\u{201b}; calc'"
         );
     }
 }

@@ -529,6 +529,22 @@ function herdrConformance(implementation: HerdrImplementation): void {
       expect(fake.requestsTo('agent.start')).toEqual([]);
     });
 
+    it('TC-CONF-HERDR-78 quotes every PowerShell single quote in a wrapped CLI path', async () => {
+      fake.reply('tab.create', () => ({ root_pane: { pane_id: 'wA:p30' } }));
+      fake.reply('pane.send_text', () => ({ type: 'ok' }));
+      fake.reply('pane.send_keys', () => ({ type: 'ok' }));
+
+      await link.startCli({
+        cwd: 'C:\\work',
+        name: 'codex-fix',
+        command: "C:\\a'\u2018\u2019\u201a\u201b\\codex.cmd",
+      });
+
+      expect(fake.requestsTo('pane.send_text')[0]?.params.text).toBe(
+        "& 'C:\\a''\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b\\codex.cmd'",
+      );
+    });
+
     it('TC-CONF-HERDR-02 publishes the roster after the ping and agent.list handshake', async () => {
       fake.reply('agent.list', () => ({
         agents: [
@@ -1675,6 +1691,32 @@ function herdrConformance(implementation: HerdrImplementation): void {
         expect(fake.requestsTo('pane.send_keys').map((request) => request.params)).toEqual([
           { pane_id: 'wD:p20', keys: ['enter'] },
         ]);
+      });
+
+      // PowerShell also ends a single-quoted string at U+2018, U+2019, U+201A and U+201B.
+      it.each([
+        [
+          'TC-CONF-HERDR-76 keeps a typographic apostrophe in the prompt',
+          'don\u2019t',
+          "'don\u2019\u2019t'",
+        ],
+        [
+          'TC-CONF-HERDR-77 cannot be escaped through a typographic quote in the prompt',
+          'x\u2019; Start-Process calc; \u2019',
+          "'x\u2019\u2019; Start-Process calc; \u2019\u2019'",
+        ],
+      ])('%s', async (_name, prompt, quoted) => {
+        await writeRegistry([deep()]);
+        fake.reply('pane.list', () => ({ panes: [] }));
+        fake.reply('tab.create', () => ({ root_pane: { pane_id: 'wD:p20' } }));
+        fake.reply('pane.send_text', () => ({ type: 'ok' }));
+        fake.reply('pane.send_keys', () => ({ type: 'ok' }));
+
+        await link.wake(ID, prompt);
+
+        expect(fake.requestsTo('pane.send_text')[0]?.params.text).toBe(
+          `& '${stub()}' -Agent omp -File '${SESSION_FILE}' -Ngay -Prompt ${quoted}`,
+        );
       });
 
       it('TC-CONF-HERDR-65 drops the woken session from the registry, keeping every other entry as written', async () => {
