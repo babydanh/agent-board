@@ -134,10 +134,10 @@ impl Tracker {
 
     /// Sets the off switch and publishes the status, as Node's `start` does.
     pub(super) fn set_enabled(&self, enabled: bool) {
+        let mut shown = locked(&self.shown);
         self.enabled.store(enabled, Ordering::SeqCst);
-        let mut status = locked(&self.shown).clone();
-        status["enabled"] = enabled.into();
-        self.publish(&status);
+        let status = shown.clone();
+        self.publish_locked(&mut shown, status);
     }
 
     /// One check; `manual` ("Dọn ngay") stops every zero-page browser without the grace.
@@ -483,11 +483,20 @@ impl Tracker {
         })
     }
 
-    /// The replica first, then the event, so Node's listeners read the new state.
     fn publish(&self, status: &Value) {
-        *locked(&self.shown) = status.clone();
+        let mut shown = locked(&self.shown);
+        self.publish_locked(&mut shown, status.clone());
+    }
+
+    /// Runs under the `shown` lock, so a switch and a check never publish out of
+    /// order, and reads the switch there, so a status computed before a switch-off
+    /// still goes out as off. The replica first, then the event, so Node's listeners
+    /// read the new state.
+    fn publish_locked(&self, shown: &mut Value, mut status: Value) {
+        status["enabled"] = self.enabled.load(Ordering::SeqCst).into();
         self.replica.publish(json!({ "status": status }));
-        self.hub.notify(STATUS_NOTIFICATION, status);
+        self.hub.notify(STATUS_NOTIFICATION, &status);
+        *shown = status;
     }
 
     fn warn_once(&self, key: &str, message: &str) {
@@ -747,5 +756,62 @@ mod tests {
             world.calls(),
             ["ps --all", "ps info", "ps stop", "ps info", "ps stop"]
         );
+    }
+    fn counted(reaped: u64) -> Value {
+        json!({
+            "type": "browserReaperStatus",
+            "enabled": true,
+            "browsers": [],
+            "reapedCount": reaped,
+            "freedMb": 0,
+        })
+    }
+
+    #[test]
+    fn a_status_computed_before_switching_off_should_publish_as_off() {
+        let world = World::new(Vec::new());
+        let computed_while_on = counted(1);
+        world.tracker.set_enabled(false);
+        world.tracker.publish(&computed_while_on);
+        assert_eq!(
+            world.tracker.replica_snapshot()["state"]["status"]["enabled"],
+            false
+        );
+    }
+
+    #[test]
+    fn switching_should_never_publish_an_older_status_over_a_newer_one() {
+        const ROUNDS: u64 = 20_000;
+        let tracker = Arc::new(World::new(Vec::new()).tracker);
+        let checks = {
+            let tracker = Arc::clone(&tracker);
+            std::thread::spawn(move || {
+                for reaped in 1..=ROUNDS {
+                    tracker.publish(&counted(reaped));
+                }
+            })
+        };
+        let switches = {
+            let tracker = Arc::clone(&tracker);
+            std::thread::spawn(move || {
+                for round in 0..ROUNDS {
+                    tracker.set_enabled(round % 2 == 0);
+                }
+            })
+        };
+        let mut seen = 0;
+        let mut went_back = 0;
+        while !checks.is_finished() || !switches.is_finished() {
+            let reaped = tracker.replica_snapshot()["state"]["status"]["reapedCount"]
+                .as_u64()
+                .unwrap_or(0);
+            if reaped < seen {
+                went_back += 1;
+            }
+            seen = seen.max(reaped);
+        }
+        checks.join().expect("the checks end");
+        switches.join().expect("the switches end");
+        assert_eq!(went_back, 0);
     }
 }
