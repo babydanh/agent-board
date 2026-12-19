@@ -7,7 +7,7 @@ use crate::company::store::FileStore;
 
 /// Node's `path.resolve` without the process cwd: `.` and `..` folded, separators normalized.
 /// An absolute `rel` replaces `base`; a relative result keeps its leading `..`.
-pub(super) fn lexical_resolve(base: Option<&Path>, rel: &Path) -> PathBuf {
+pub(crate) fn lexical_resolve(base: Option<&Path>, rel: &Path) -> PathBuf {
     let joined = match base {
         Some(base) if !rel.is_absolute() => base.join(rel),
         _ => rel.to_path_buf(),

@@ -4,6 +4,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// File operations the company store, session log and readers need, each with Node's
 /// durability (synced writes, atomic rename). A missing file is an `io::ErrorKind::NotFound`.
@@ -62,6 +63,21 @@ pub trait FileStore {
     /// # Errors
     /// Any IO error.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// Names (not paths) of the entries of a directory, in the order the OS lists them.
+    ///
+    /// # Errors
+    /// Any IO error; `NotFound` for a missing directory.
+    fn list_dir(&self, path: &Path) -> io::Result<Vec<String>>;
+    /// Last modification time of a file or directory.
+    ///
+    /// # Errors
+    /// Any IO error.
+    fn modified(&self, path: &Path) -> io::Result<SystemTime>;
+    /// Deletes a file.
+    ///
+    /// # Errors
+    /// Any IO error; `NotFound` for a missing file.
+    fn remove_file(&self, path: &Path) -> io::Result<()>;
 }
 
 impl<T: FileStore + ?Sized> FileStore for &T {
@@ -100,5 +116,14 @@ impl<T: FileStore + ?Sized> FileStore for &T {
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         (**self).rename(from, to)
+    }
+    fn list_dir(&self, path: &Path) -> io::Result<Vec<String>> {
+        (**self).list_dir(path)
+    }
+    fn modified(&self, path: &Path) -> io::Result<SystemTime> {
+        (**self).modified(path)
+    }
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        (**self).remove_file(path)
     }
 }

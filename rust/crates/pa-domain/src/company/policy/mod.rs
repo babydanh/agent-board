@@ -37,7 +37,7 @@
 //! - "refuses a write that escapes through a junction or symlink"
 
 mod args;
-mod paths;
+pub(crate) mod paths;
 #[cfg(test)]
 mod tests;
 
