@@ -11,7 +11,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Fakes, installFakes } from '../../../contract/src/fakes.js';
 import { agyWorkerArgs } from '../../src/company/agyCode/agyCli.js';
@@ -42,6 +42,9 @@ const SESSION = '6f1c2b1e-0000-4000-8000-000000000001';
 const MCP_CONFIG = '{"mcpServers":{"github":{"command":"gh-mcp"}}}';
 const SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' } } };
 const WAIT_MS = 15_000;
+
+// Every case starts a serve process (and cargo checks its build first), which is slow under load.
+vi.setConfig({ testTimeout: 60_000 });
 
 const RUN_TIMEOUT = 'Claude Code chạy quá lâu và đã bị dừng.';
 const RUN_MISSING = 'Không tìm thấy lệnh claude. Cài Claude Code rồi chạy lại.';
