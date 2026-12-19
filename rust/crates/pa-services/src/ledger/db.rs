@@ -78,7 +78,7 @@ pub(crate) struct NoticeRow {
 const SESSIONS_SQL: &str = "SELECT session_id, pid, cwd, agent_kind, agent_name, parent_id, ended_at, state, heartbeat \
     FROM sessions ORDER BY (ended_at IS NULL) DESC, COALESCE(heartbeat, last_seen) DESC";
 const EVENTS_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
-    branch, intent FROM events WHERE ts >= ?1 ORDER BY ts, id";
+    branch, intent FROM events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2";
 const MAIN_WRITES_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
     branch, intent FROM events WHERE is_main_checkout = 1 AND kind IN ('edit', 'write') \
     AND ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2";
@@ -174,11 +174,16 @@ impl Source {
             .collect()
     }
 
+    /// The newest `ROWS_MAX` events since `since`, oldest first: a busy day drops its oldest rows, never its newest.
     pub(crate) fn event_rows(&mut self, since: &str) -> Vec<EventRow> {
-        self.read(EVENTS_SQL, &[Value::Text(since.to_owned())])
-            .iter()
-            .map(event_row)
-            .collect()
+        self.read(
+            EVENTS_SQL,
+            &[Value::Text(since.to_owned()), limit(ROWS_MAX)],
+        )
+        .iter()
+        .rev()
+        .map(event_row)
+        .collect()
     }
 
     pub(crate) fn main_write_rows(&mut self, since: &str) -> Vec<EventRow> {
@@ -402,5 +407,30 @@ mod tests {
         drop(source);
         std::fs::remove_dir_all(dir).unwrap();
         assert!(rows.is_empty() && state == LedgerDatabaseStatusState::Unreadable);
+    }
+
+    #[test]
+    fn event_rows_should_keep_the_newest_event_when_a_day_has_more_than_rows_max() {
+        let (dir, file) = fixture("events-cap");
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, ts TEXT, session_id TEXT, kind TEXT, tool TEXT, \
+             path TEXT, path_key TEXT, repo TEXT, checkout TEXT, is_main_checkout INTEGER, branch TEXT, intent TEXT); \
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {}) \
+             INSERT INTO events (id, ts, session_id, kind) \
+             SELECT i, printf('2026-01-01 %06d', i), 's1', 'edit' FROM n;",
+            ROWS_MAX + 1
+        ))
+        .unwrap();
+        drop(db);
+        let mut source = Source::new(file);
+        let rows = source.event_rows("2000-01-01 00:00:00");
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        let ids = (
+            rows.first().map(|row| row.id),
+            rows.last().map(|row| row.id),
+        );
+        assert_eq!(ids, (Some(2), Some(i64::try_from(ROWS_MAX).unwrap() + 1)));
     }
 }
