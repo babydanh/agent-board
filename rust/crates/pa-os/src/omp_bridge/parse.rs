@@ -451,6 +451,39 @@ impl<'a> Line<'a> {
     }
 }
 
+/// An `rpc` frame that is valid JSON nested deeper than `serde_json` parses (128 levels), which
+/// JavaScript's JSON.parse accepts: its fields and its params' fields, each as far as it parses
+/// alone (reading raw text has no depth limit; a field too deep is left out).
+pub(crate) struct DeepRpc {
+    pub(crate) frame: Map<String, Value>,
+    pub(crate) params: Map<String, Value>,
+}
+
+/// The frame [`Line::parse`] refused, read as a [`DeepRpc`]; None when it is not JSON or not
+/// an `rpc` frame with object params.
+pub(crate) fn deep_rpc(text: &str) -> Option<DeepRpc> {
+    let parsable = without_lone_surrogates(text);
+    let fields: HashMap<String, &RawValue> = serde_json::from_str(&parsable).ok()?;
+    let frame = shallow(&fields);
+    if frame.get("t").and_then(Value::as_str) != Some("rpc") {
+        return None;
+    }
+    let params: HashMap<String, &RawValue> =
+        serde_json::from_str(fields.get("params")?.get()).ok()?;
+    Some(DeepRpc {
+        frame,
+        params: shallow(&params),
+    })
+}
+
+/// The fields that parse on their own.
+fn shallow(fields: &HashMap<String, &RawValue>) -> Map<String, Value> {
+    fields
+        .iter()
+        .filter_map(|(key, raw)| Some((key.clone(), serde_json::from_str(raw.get()).ok()?)))
+        .collect()
+}
+
 /// Byte ranges (within the whole text) of each field of the object at range.
 fn spans(text: &str, range: Range<usize>) -> HashMap<String, Range<usize>> {
     let Some(object) = text.get(range.clone()) else {
@@ -544,6 +577,26 @@ mod tests {
     fn an_empty_board_answer_is_not_a_decision() {
         let answers = json!([{"id": "q1", "selectedOptions": [], "multi": false}]);
         assert_eq!(question_answers(Some(&answers)), None);
+    }
+
+    #[test]
+    fn an_rpc_nested_to_the_frame_cap_is_read_without_recursing() {
+        // About a 256 KiB frame of brackets: raw reading must not use the stack per level.
+        let depth = 120_000;
+        let text = format!(
+            r#"{{"v":1,"t":"rpc","id":"r","params":{{"sessionId":"s","input":{}1{}}}}}"#,
+            "[".repeat(depth),
+            "]".repeat(depth)
+        );
+        let read = super::deep_rpc(&text).map(|rpc| {
+            let session = rpc.params.get("sessionId").cloned();
+            (
+                rpc.frame.get("id").cloned(),
+                session,
+                rpc.params.contains_key("input"),
+            )
+        });
+        assert_eq!(read, Some((Some(json!("r")), Some(json!("s")), false)));
     }
 
     #[test]

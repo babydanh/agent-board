@@ -216,6 +216,26 @@ async fn dispose_answers_calls_in_flight_and_closes_the_owner_channel() {
     assert_eq!(next_delivery(&mut rx).await, None);
 }
 
+#[tokio::test]
+async fn an_rpc_nested_past_serde_depth_is_answered_with_a_code_not_left_waiting() {
+    let (bridge, mut rx, endpoint) = bound(quiet());
+    let mut client = connect(&endpoint).await;
+    send(&mut client, &hello(&"n".repeat(64), "7")).await;
+    next_line(&mut client).await;
+    next_delivery(&mut rx).await;
+    // JSON.parse takes this; serde_json stops at 128 levels.
+    let deep = format!("{}1{}", "[".repeat(200), "]".repeat(200));
+    let rpc = format!(
+        r#"{{"v":1,"t":"rpc","id":"r5","method":"authorize_tool","params":{{"sessionId":"s1","runEpoch":7,"toolCallId":"c","toolName":"read","input":{{"deep":{deep}}}}}}}"#
+    );
+    send(&mut client, &rpc).await;
+    assert_eq!(
+        next_line(&mut client).await,
+        "{\"v\":1,\"t\":\"rpc_result\",\"id\":\"r5\",\"ok\":false,\"error\":{\"code\":\"omp_bridge_rpc_failed\",\"message\":\"the host failed a correlated call\"}}\n"
+    );
+    bridge.dispose();
+}
+
 /// The DACL of the pipe instance a client handle is connected to, as SDDL.
 #[cfg(windows)]
 #[expect(

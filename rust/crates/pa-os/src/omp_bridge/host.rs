@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use super::frame::{FrameFault, FrameReader};
 use super::json::Obj;
 use super::listener::{BoxStream, Listener};
-use super::parse::{Identity, Line, js_len, non_empty, rpc_request};
+use super::parse::{Identity, Line, deep_rpc, js_len, non_empty, rpc_request};
 use super::requests::Read;
 use super::{
     Conn, Delivery, Flow, Inner, MAX_PENDING_RPCS, MAX_REQUEST_ID, Orphans, Out, PROTOCOL_VERSION,
@@ -116,7 +116,7 @@ impl Inner {
 
     async fn receive_line(self: &Arc<Self>, conn_id: u64, text: &str) -> Flow {
         let Some(line) = Line::parse(text) else {
-            self.report_key("malformed_frame").await;
+            self.receive_unparsed(text).await;
             return Flow::Continue;
         };
         let Some(frame) = line.value.as_object() else {
@@ -145,6 +145,33 @@ impl Inner {
             _ => self.report_key("unknown_frame").await,
         }
         Flow::Continue
+    }
+
+    /// A line `serde_json` refused. An authenticated `rpc` nested past its depth limit is one Node
+    /// would serve, so it is answered with the host's failure code instead of leaving the extension
+    /// waiting for its own timeout (Decision: the limit stays, a deeper parse could overflow the
+    /// stack); anything else is malformed, as in Node.
+    async fn receive_unparsed(&self, text: &str) {
+        let rpc = deep_rpc(text).filter(|rpc| {
+            super::parse::same_number(rpc.frame.get("v"), PROTOCOL_VERSION)
+                && same_run(&rpc.params, &self.config)
+        });
+        let id = rpc
+            .as_ref()
+            .and_then(|rpc| non_empty(rpc.frame.get("id")))
+            .filter(|id| js_len(id) <= MAX_REQUEST_ID);
+        let key = id.map(|id| {
+            let state = lock(&self.state);
+            match (state.authenticated, state.pending.contains_key(id)) {
+                (false, _) => None,
+                (true, true) => Some("duplicate_request_id"),
+                (true, false) => Some("rpc_failed"),
+            }
+        });
+        match (id, key.flatten()) {
+            (Some(id), Some(key)) => self.answer_error(id, key),
+            _ => self.report_key("malformed_frame").await,
+        }
     }
 
     async fn receive_hello(&self, conn_id: u64, frame: &Map<String, Value>) -> Flow {
