@@ -2,7 +2,7 @@
 
 <!-- Read before continuing the branch. Update before reporting done or ending a session. -->
 
-Cập nhật: 2026-12-19 20:40 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
+Cập nhật: 2026-12-19 22:50 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
 
 ## Mục tiêu
 
@@ -21,8 +21,9 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
   - Merged 2026-12-19: 2.4 ledger (review fixes: newest 200k events kept, briefs filtered+sorted before the cap, snapshot re-sent after resync, truncated on either stream, brief reads in spawn_blocking). P2 automated part complete.
   - Evidence on the merged tree: cargo fmt 0, clippy -D warnings 0, cargo test --workspace 506 passed; server vitest (conformance, rustRpc, herdrLink, ledger, terminal, voiceRoutes, companyCommands) 591 passed / 2 skipped; domain-edges 112 ok; openspec --strict ok; test:contract 84/2 against Node and the release host with folderPicker,voice,usage,reaper,herdr,ledger + PIXEL_AGENTS_PTY_HOST.
   - Merged 2026-12-19: 3.1(a) Rust process supervisor library (dc0ff314; review P1 notify_exit-mid-kill + P2s fixed); 3.0 P3 slice plan (75abccd8; design §12b, tasks 3.0b-3.11; 5 critic rounds, last 0 P0/P1). Decision: work-items/squad dispose = Node parity + a wait for the close task (the custom fence produced a new P1 every round); Rust refusing commands after dispose (work_items_disposed) accepted. Evidence after the supervisor merge: cargo fmt/clippy 0, cargo test --workspace 565 passed 1 ignored, supervisor tests 59 x2, openspec ok.
-- Đang dở: lane rs-seams (branch rs/seams, task 3.0b: pa-rpc generation/lossless/ordered, host close_generation, slice seams, FolderLock). Must stay alone before any new slice lane. Linux/macOS only on CI (branch not pushed). User checks: 1.4, 1.5, 2.R.
-- Tiếp theo: review + merge 3.0b, then wave 1 lanes per §12b (rs-supervisor 3.1(b) -> 3.2, rs-runners 3.3, rs-library 3.4 -> 3.5a -> 3.5b).
+  - Merged 2026-12-19: 3.0b P3 seams (merge of rs/seams on top of 6ae2ceb3; 3 reviews GỘP ĐƯỢC, fix round for 1 P2 + 6 P3: Hub::notify_lossless_close bypasses the lossless budget, ordered-key worker drop-guard on panic, folder_state holds shares() through the lock-file removal, torn rust-instance.lock reclaimed after 5 s like Node, host pid via PIXEL_AGENTS_RPC_HOST_PID instead of process.ppid, failed open throws the original error with cleanup in cause, Giao 3.0b/3.3-3.8 match the real seam types). Evidence on the merged tree: cargo fmt 0, clippy -D warnings 0, cargo test --workspace 618 passed / 1 ignored, release build 0; esbuild 0; tsc --noEmit 0; eslint (47 changed TS files) 0; server vitest (conformance, rustRpc, herdrLink, companyCommands, companyTerminal, voiceRoutes, ledger, rustSlices, companyOwnership, workspaceCompanyHost, companyWorkspaceRegistry, clientMessageHandler, consentFlow) 767 passed / 2 skipped with PIXEL_AGENTS_PTY_HOST; domain-edges 112 ok; openspec --strict ok; test:contract 84/2 against Node and against the release host with the six P2 tokens + PIXEL_AGENTS_PTY_HOST.
+- Đang dở: none. Carry into wave-1 briefs: ordered per-key queues are not counted in pending_bytes_cap (the first slice that wires with_ordered must cap concurrent keys); Node ignores processStartTime in rust-instance.lock (recycled pid blocks fail-closed, noted in 3.7); the TC-SLICE-03 race test for folder_state is probabilistic. Linux/macOS only on CI (branch not pushed). User checks: 1.4, 1.5, 2.R.
+- Tiếp theo: wave 1 lanes per §12b, each from feat/rust-server after the 3.0b merge (rs-supervisor 3.1(b) -> 3.2, rs-runners 3.3, rs-library 3.4 -> 3.5a -> 3.5b). Each brief asks "is this object per folder / per Node generation / per socket?".
 
 ## Đã thử
 
@@ -49,6 +50,7 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
 
 - Thêm: design §5.8 (lifecycle members are connection-scoped; per-member deadlines; voice via temp files; one authenticated RPC peer; HMAC proof from the host).
 - Thêm: the desktop app trusts a running board only when the OS socket owner = server.json pid = reported pid (Windows only so far).
+- Thêm (3.0b): Node exit code 78 = configuration refusal (Requires missing / slice not ported), never restarted by the host; the host passes PIXEL_AGENTS_RPC_GENERATION and PIXEL_AGENTS_RPC_HOST_PID, both stripped by takeRustRpcEnv before agent children spawn.
 
 ## Câu hỏi còn mở
 
