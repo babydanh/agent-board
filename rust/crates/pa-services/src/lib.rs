@@ -7,6 +7,7 @@
 
 pub mod folder_picker;
 pub mod herdr;
+pub mod ledger;
 pub mod reaper;
 pub mod usage;
 pub mod voice;
@@ -49,6 +50,8 @@ pub struct Settings {
     pub powershell: PathBuf,
     /// Where the herdr link reaches herdr, git and the omp files.
     pub herdr: herdr::HerdrSettings,
+    /// Where the ledger reads activity.db and which git and python it runs.
+    pub ledger: ledger::LedgerSettings,
 }
 
 impl Default for Settings {
@@ -80,6 +83,7 @@ impl Settings {
             reg: program(REG_EXE_ENV, "reg.exe"),
             powershell: program(POWERSHELL_EXE_ENV, r"WindowsPowerShell\v1.0\powershell.exe"),
             herdr: herdr::HerdrSettings::default(),
+            ledger: ledger::LedgerSettings::default(),
         }
     }
 }
@@ -110,6 +114,12 @@ pub fn register_with(
         registry = registry.with(
             herdr::NAME,
             Arc::new(herdr::Herdr::new(hub.clone(), &settings.herdr)),
+        );
+    }
+    if is_listed(list, ledger::NAME) {
+        registry = registry.with(
+            ledger::NAME,
+            Arc::new(ledger::Ledger::new(hub.clone(), &settings.ledger)),
         );
     }
     if is_listed(list, usage::NAME) {
