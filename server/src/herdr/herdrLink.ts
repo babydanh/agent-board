@@ -481,7 +481,8 @@ class HerdrLinkImpl implements HerdrLink {
       file: options.sleepRegistryFile ?? path.join(os.homedir(), '.omp', 'agent', 'omp-ngu.json'),
       warn: options.warn ?? ((message: string) => console.warn(message)),
     });
-    this.wakeStubFile = options.wakeStubFile ?? path.join(os.homedir(), '.omp', 'scripts', 'cho-omp.ps1');
+    this.wakeStubFile =
+      options.wakeStubFile ?? path.join(os.homedir(), '.omp', 'scripts', 'cho-omp.ps1');
   }
 
   start(): void {
@@ -580,7 +581,11 @@ class HerdrLinkImpl implements HerdrLink {
         await this.call('agent.prompt', { target: paneId, text }, PROMPT_TIMEOUT_MS);
         return;
       } catch (error) {
-        if (!(error instanceof AgentNotReadyError) || attempt * PROMPT_READY_RETRY_MS >= PROMPT_READY_WAIT_MS) throw error;
+        if (
+          !(error instanceof AgentNotReadyError) ||
+          attempt * PROMPT_READY_RETRY_MS >= PROMPT_READY_WAIT_MS
+        )
+          throw error;
       }
       await new Promise<void>((resolve) => this.scheduler.schedule(resolve, PROMPT_READY_RETRY_MS));
     }
@@ -638,9 +643,14 @@ class HerdrLinkImpl implements HerdrLink {
   async startAgent(input: HerdrAgentStart): Promise<string> {
     assertAgentName(input.name);
     if (input.prompt !== undefined) assertPrompt(input.prompt);
-    const created = await this.call('tab.create', { cwd: input.cwd, label: input.name, focus: false });
+    const created = await this.call('tab.create', {
+      cwd: input.cwd,
+      label: input.name,
+      focus: false,
+    });
     const paneId = nonEmptyString(jsonField(jsonField(created, 'root_pane'), 'pane_id'));
-    if (paneId === undefined) throw new HerdrError('invalid_request', 'herdr không trả về pane của tab mới.');
+    if (paneId === undefined)
+      throw new HerdrError('invalid_request', 'herdr không trả về pane của tab mới.');
     try {
       await this.call(
         'agent.start',
@@ -666,13 +676,19 @@ class HerdrLinkImpl implements HerdrLink {
 
   async startCli(input: HerdrCliStart): Promise<string> {
     assertAgentName(input.name);
-    if (/[\r\n\0]/.test(input.command)) throw new HerdrError('invalid_request', 'Đường dẫn CLI không hợp lệ.');
+    if (/[\r\n\0]/.test(input.command))
+      throw new HerdrError('invalid_request', 'Đường dẫn CLI không hợp lệ.');
     if (input.prompt !== undefined) assertPrompt(input.prompt);
-    const created = await this.call('tab.create', { cwd: input.cwd, label: input.name, focus: false });
+    const created = await this.call('tab.create', {
+      cwd: input.cwd,
+      label: input.name,
+      focus: false,
+    });
     const paneId = nonEmptyString(jsonField(jsonField(created, 'root_pane'), 'pane_id'));
-    if (paneId === undefined) throw new HerdrError('invalid_request', 'herdr không trả về pane của tab mới.');
+    if (paneId === undefined)
+      throw new HerdrError('invalid_request', 'herdr không trả về pane của tab mới.');
     try {
-      const command = `& '${input.command.replaceAll("'", "''")}'`;
+      const command = `& ${psQuote(input.command)}`;
       await this.call('pane.send_text', { pane_id: paneId, text: command });
       await this.call('pane.send_keys', { pane_id: paneId, keys: ['enter'] });
       const prompt = input.prompt?.trim();
@@ -751,7 +767,8 @@ class HerdrLinkImpl implements HerdrLink {
       created = await this.call('tab.create', tab);
     }
     const newPane = nonEmptyString(jsonField(jsonField(created, 'root_pane'), 'pane_id'));
-    if (newPane === undefined) throw new HerdrError('invalid_request', 'herdr không trả về pane của tab mới.');
+    if (newPane === undefined)
+      throw new HerdrError('invalid_request', 'herdr không trả về pane của tab mới.');
     await this.call('pane.send_text', {
       pane_id: newPane,
       text: closedWakeCommand(this.wakeStubFile, plan, prompt),
@@ -1524,23 +1541,31 @@ function assertPrompt(text: string): void {
   }
 }
 
+/** What PowerShell reads as a single quote: `'` and U+2018, U+2019, U+201A, U+201B. */
+const PS_SINGLE_QUOTES = /['\u2018\u2019\u201a\u201b]/g;
+
+/** PowerShell single-quoted text: each single quote doubled as itself, so none can end the string. */
+function psQuote(text: string): string {
+  return `'${text.replace(PS_SINGLE_QUOTES, (quote) => quote + quote)}'`;
+}
+
 /**
  * The PowerShell line a new tab runs to reopen a session whose pane the sleep closed. Every value
- * sits in a single-quoted string with `'` doubled, so a path or prompt cannot break out of it; the
- * prompt is one line without control characters (assertWakePrompt).
+ * goes through psQuote, which doubles `'` and the typographic single quotes PowerShell also
+ * accepts, so a path or prompt cannot break out of it; the prompt is one line without control
+ * characters (assertWakePrompt).
  */
 export function closedWakeCommand(stub: string, plan: ClosedSleepWake, prompt?: string): string {
-  const quote = (text: string): string => `'${text.replace(/'/g, "''")}'`;
   return [
     '&',
-    quote(stub),
+    psQuote(stub),
     '-Agent',
     plan.agent,
     '-File',
-    quote(plan.file),
+    psQuote(plan.file),
     '-Ngay',
     ...(plan.fresh ? ['-Fresh'] : []),
-    ...(prompt !== undefined ? ['-Prompt', quote(prompt)] : []),
+    ...(prompt !== undefined ? ['-Prompt', psQuote(prompt)] : []),
   ].join(' ');
 }
 

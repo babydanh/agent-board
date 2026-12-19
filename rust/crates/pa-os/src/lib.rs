@@ -4,6 +4,7 @@
 mod conpty;
 #[cfg(windows)]
 pub mod job;
+pub mod pipe;
 pub mod pty;
 pub mod system;
 pub mod term_mirror;

@@ -60,7 +60,6 @@ import {
   WILDCARD_HOSTNAMES,
 } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
-import { createHerdrLink } from './herdr/herdrLink.js';
 import { createLedgerService } from './ledger/ledgerRuntime.js';
 import { runProcess } from './ledger/processRunner.js';
 import { createProjectRuntime } from './projects/projectRuntime.js';
@@ -68,6 +67,8 @@ import { claudeProvider, copyHookScript, hookProviderById } from './providers/in
 import { RustRpcClient } from './rust/rpcClient.js';
 import {
   FOLDER_PICKER_SERVICE,
+  HERDR_SERVICE,
+  herdrLinkFor,
   isRustService,
   REAPER_SERVICE,
   rustBrowserReaper,
@@ -79,6 +80,7 @@ import {
   USAGE_SERVICE,
   VOICE_SERVICE,
 } from './rust/services.js';
+import { stubReady } from './rust/stub.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
 import { isLoopbackHost, normalizeHostname, redactTokenQuery } from './wsAuth.js';
@@ -361,7 +363,15 @@ async function main(): Promise<void> {
   const folderScope = new FolderScope();
   // herdr is an optional side channel: when its socket is absent the board
   // shows herdr as unavailable and the rest of the server runs unchanged.
-  const herdr = createHerdrLink({ workspaceFor: (cwd) => folderScope.folderOf(cwd) });
+  // Listed: Rust runs the link and asks Node which open folder holds a cwd (reverse rpc).
+  const herdrInRust = rustRpc !== null && isRustService(rust, HERDR_SERVICE);
+  const herdr = herdrLinkFor(rustRpc, herdrInRust, {
+    workspaceFor: (cwd) => folderScope.folderOf(cwd),
+  });
+  if (herdrInRust) {
+    await stubReady(herdr);
+    console.log('[Pixel Agents] herdr link served by the Rust host');
+  }
   herdr.onAgents((message) => store.broadcast(message as unknown as Record<string, unknown>));
   herdr.onScreen((message) => store.broadcast(message as unknown as Record<string, unknown>));
   // Stops omp's idle headless browsers. --no-browser-reaper or

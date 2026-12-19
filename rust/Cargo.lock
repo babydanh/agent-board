@@ -2497,6 +2497,7 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 
@@ -2540,6 +2541,7 @@ dependencies = [
  "chrono",
  "pa-domain",
  "pa-os",
+ "pa-protocol",
  "pa-rpc",
  "regex",
  "reqwest",
@@ -2547,6 +2549,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -6,6 +6,7 @@
 //! (`server/src/rust/services.ts`).
 
 pub mod folder_picker;
+pub mod herdr;
 pub mod reaper;
 pub mod usage;
 pub mod voice;
@@ -46,6 +47,8 @@ pub struct Settings {
     /// The `powershell.exe` the reaper reads process memory with on Windows:
     /// the system one by default, for the same reason.
     pub powershell: PathBuf,
+    /// Where the herdr link reaches herdr, git and the omp files.
+    pub herdr: herdr::HerdrSettings,
 }
 
 impl Default for Settings {
@@ -76,6 +79,7 @@ impl Settings {
             groq_url: voice::GROQ_TRANSCRIBE_URL.to_owned(),
             reg: program(REG_EXE_ENV, "reg.exe"),
             powershell: program(POWERSHELL_EXE_ENV, r"WindowsPowerShell\v1.0\powershell.exe"),
+            herdr: herdr::HerdrSettings::default(),
         }
     }
 }
@@ -100,6 +104,12 @@ pub fn register_with(
         registry = registry.with(
             folder_picker::NAME,
             Arc::new(folder_picker::FolderPicker::new()),
+        );
+    }
+    if is_listed(list, herdr::NAME) {
+        registry = registry.with(
+            herdr::NAME,
+            Arc::new(herdr::Herdr::new(hub.clone(), &settings.herdr)),
         );
     }
     if is_listed(list, usage::NAME) {
