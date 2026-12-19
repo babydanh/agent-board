@@ -1,11 +1,12 @@
 'use strict';
-/** Fake agy for the board Library: `models` prints config.models (lines) and exits config.exit. */
-const { start } = require('./_common.cjs');
-
-const { args, config } = start('agy');
-if (args[0] === 'models') {
+/**
+ * Fake agy. `models` is the board Library's call: it prints config.models (lines) and exits
+ * config.exit. Anything else is a runners call: see _cli.cjs for those config keys.
+ */
+if (process.argv[2] === 'models') {
+  const { start } = require('./_common.cjs');
+  const { config } = start('agy');
   process.stdout.write((config.models ?? []).join('\n') + '\n');
   process.exit(config.exit ?? 0);
 }
-process.stderr.write('fake agy: unsupported arguments ' + args.join(' ') + '\n');
-process.exit(2);
+require('./_cli.cjs').play('agy');
