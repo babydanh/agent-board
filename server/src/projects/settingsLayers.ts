@@ -15,9 +15,13 @@ import type {
 } from '../../../core/src/messages.js';
 import { DurableJsonFile } from '../company/durableJsonFile.js';
 import { isRecord } from '../company/typeGuards.js';
-import { isSquadSettings, SQUAD_SETTINGS_BOUNDS, SQUAD_SETTINGS_DEFAULT } from '../company/workItems/squadSettings.js';
-import type { WorkItemService } from '../company/workItems/workItemService.js';
+import {
+  isSquadSettings,
+  SQUAD_SETTINGS_BOUNDS,
+  SQUAD_SETTINGS_DEFAULT,
+} from '../company/workItems/squadSettings.js';
 import { LibraryUserError } from '../library/libraryError.js';
+import type { WorkItemServicePort } from '../rust/workItems.js';
 import type { ProjectTreeSnapshot } from './projectTree.js';
 import type { ProjectModuleDeps } from './services.js';
 
@@ -42,11 +46,13 @@ export interface ProjectSettingsServices {
 
 export interface ProjectSettingsRuntime {
   globalSettings(): Promise<Partial<ProjectSettingsValues>>;
-  workItemServices(): Iterable<{ readonly folder: string; readonly service: WorkItemService }>;
+  workItemServices(): Iterable<{ readonly folder: string; readonly service: WorkItemServicePort }>;
 }
 
 /** Adapt active folder work-item services to layered settings reads and scheduler updates. */
-export function createProjectSettingsServices(runtime: ProjectSettingsRuntime): ProjectSettingsServices {
+export function createProjectSettingsServices(
+  runtime: ProjectSettingsRuntime,
+): ProjectSettingsServices {
   return {
     globalSettings: async () => ({
       engineLeader: SQUAD_SETTINGS_DEFAULT.engineLeader,
@@ -60,11 +66,13 @@ export function createProjectSettingsServices(runtime: ProjectSettingsRuntime): 
       maxAgyRuns: SQUAD_SETTINGS_DEFAULT.maxAgyRuns,
       ...(await runtime.globalSettings()),
     }),
-    folderSettingsTargets: () => [...runtime.workItemServices()].map(({ folder, service }) => ({
-      folder,
-      current: () => service.currentSettings(),
-      apply: (settings: SquadSettings) => service.setSettings({ requestId: randomUUID(), settings }),
-    })),
+    folderSettingsTargets: () =>
+      [...runtime.workItemServices()].map(({ folder, service }) => ({
+        folder,
+        current: () => service.currentSettings(),
+        apply: (settings: SquadSettings) =>
+          service.setSettings({ requestId: randomUUID(), settings }),
+      })),
   };
 }
 const EMPTY_FILE: ProjectSettingsFile = { version: 1, projects: {}, folderOverrides: {} };
@@ -79,21 +87,40 @@ function settingsFile(): DurableJsonFile<ParsedProjectSettingsFile> {
   return settingsFileInstance;
 }
 const SETTING_FIELDS: readonly ProjectSettingField[] = [
-  'engineLeader', 'engineJudge', 'engineWorker', 'claudeModelLeader', 'claudeModelJudge',
-  'maxParallel', 'maxPerRepo', 'minFreeDiskGb', 'maxClaudeRuns', 'maxAgyRuns', 'worktreePrepare',
+  'engineLeader',
+  'engineJudge',
+  'engineWorker',
+  'claudeModelLeader',
+  'claudeModelJudge',
+  'maxParallel',
+  'maxPerRepo',
+  'minFreeDiskGb',
+  'maxClaudeRuns',
+  'maxAgyRuns',
+  'worktreePrepare',
 ];
 const SQUAD_FIELDS: readonly Exclude<ProjectSettingField, 'worktreePrepare'>[] =
-  SETTING_FIELDS.filter((field): field is Exclude<ProjectSettingField, 'worktreePrepare'> => field !== 'worktreePrepare');
+  SETTING_FIELDS.filter(
+    (field): field is Exclude<ProjectSettingField, 'worktreePrepare'> =>
+      field !== 'worktreePrepare',
+  );
 
 /** Reapply inherited values after a folder moves between Projects or global settings change. */
-export async function refreshProjectSettings(deps: ProjectModuleDeps<ProjectSettingsServices>): Promise<void> {
+export async function refreshProjectSettings(
+  deps: ProjectModuleDeps<ProjectSettingsServices>,
+): Promise<void> {
   await applyEffectiveFolderSettings(deps);
 }
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,63}$/;
 
 function parseSettingsFile(raw: unknown): ParsedProjectSettingsFile {
   if (raw === null) return { ...EMPTY_FILE, corrupt: false };
-  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.projects) || !isRecord(raw.folderOverrides)) {
+  if (
+    !isRecord(raw) ||
+    raw.version !== 1 ||
+    !isRecord(raw.projects) ||
+    !isRecord(raw.folderOverrides)
+  ) {
     return { ...EMPTY_FILE, corrupt: true };
   }
   return {
@@ -114,33 +141,61 @@ function validSetting(field: ProjectSettingField, value: unknown): boolean {
     case 'claudeModelJudge':
       return typeof value === 'string' && MODEL_PATTERN.test(value);
     case 'maxParallel':
-      return typeof value === 'number' && Number.isInteger(value) &&
-        value >= SQUAD_SETTINGS_BOUNDS.maxParallel.min && value <= SQUAD_SETTINGS_BOUNDS.maxParallel.max;
+      return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= SQUAD_SETTINGS_BOUNDS.maxParallel.min &&
+        value <= SQUAD_SETTINGS_BOUNDS.maxParallel.max
+      );
     case 'maxPerRepo':
-      return typeof value === 'number' && Number.isInteger(value) &&
-        value >= SQUAD_SETTINGS_BOUNDS.maxPerRepo.min && value <= SQUAD_SETTINGS_BOUNDS.maxPerRepo.max;
+      return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= SQUAD_SETTINGS_BOUNDS.maxPerRepo.min &&
+        value <= SQUAD_SETTINGS_BOUNDS.maxPerRepo.max
+      );
     case 'minFreeDiskGb':
-      return typeof value === 'number' && Number.isFinite(value) &&
+      return (
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
         value >= SQUAD_SETTINGS_BOUNDS.minFreeDiskGb.min &&
-        value <= SQUAD_SETTINGS_BOUNDS.minFreeDiskGb.max;
+        value <= SQUAD_SETTINGS_BOUNDS.minFreeDiskGb.max
+      );
     case 'maxClaudeRuns':
-      return typeof value === 'number' && Number.isInteger(value) &&
-        value >= SQUAD_SETTINGS_BOUNDS.maxClaudeRuns.min && value <= SQUAD_SETTINGS_BOUNDS.maxClaudeRuns.max;
+      return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= SQUAD_SETTINGS_BOUNDS.maxClaudeRuns.min &&
+        value <= SQUAD_SETTINGS_BOUNDS.maxClaudeRuns.max
+      );
     case 'maxAgyRuns':
-      return typeof value === 'number' && Number.isInteger(value) &&
-        value >= SQUAD_SETTINGS_BOUNDS.maxAgyRuns.min && value <= SQUAD_SETTINGS_BOUNDS.maxAgyRuns.max;
+      return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= SQUAD_SETTINGS_BOUNDS.maxAgyRuns.min &&
+        value <= SQUAD_SETTINGS_BOUNDS.maxAgyRuns.max
+      );
     case 'worktreePrepare': {
       if (!isRecord(value)) return false;
       const argv = value['argv'];
       const timeoutMs = value['timeoutMs'];
       if (!Array.isArray(argv)) return false;
       const argumentsList: unknown[] = argv;
-      return argumentsList.length > 0 && argumentsList.length <= 128 &&
-        argumentsList.every((arg) => typeof arg === 'string' && arg.length <= 4096 && !arg.includes('\0')) &&
+      return (
+        argumentsList.length > 0 &&
+        argumentsList.length <= 128 &&
+        argumentsList.every(
+          (arg) => typeof arg === 'string' && arg.length <= 4096 && !arg.includes('\0'),
+        ) &&
         // The program is spawned by exact name: a pasted trailing newline made it a file that does not exist.
-        typeof argumentsList[0] === 'string' && argumentsList[0].length > 0 && argumentsList[0].trim() === argumentsList[0] &&
-        typeof timeoutMs === 'number' && Number.isInteger(timeoutMs) &&
-        timeoutMs >= 1_000 && timeoutMs <= 600_000;
+        typeof argumentsList[0] === 'string' &&
+        argumentsList[0].length > 0 &&
+        argumentsList[0].trim() === argumentsList[0] &&
+        typeof timeoutMs === 'number' &&
+        Number.isInteger(timeoutMs) &&
+        timeoutMs >= 1_000 &&
+        timeoutMs <= 600_000
+      );
     }
   }
 }
@@ -159,7 +214,10 @@ function treeNodes(tree: ProjectTreeSnapshot): Map<string, ProjectTreeNode> {
   return new Map(tree.nodes.map((node) => [node.id, node]));
 }
 
-function projectIdFor(nodeId: string, nodes: ReadonlyMap<string, ProjectTreeNode>): string | undefined {
+function projectIdFor(
+  nodeId: string,
+  nodes: ReadonlyMap<string, ProjectTreeNode>,
+): string | undefined {
   let node = nodes.get(nodeId);
   while (node !== undefined) {
     if (node.kind === 'project') return node.id;
@@ -186,7 +244,8 @@ function legacyFolderOverrides(
     for (const field of SQUAD_FIELDS) {
       const existing = current[field as keyof SquadSettings];
       const fallback = SQUAD_SETTINGS_DEFAULT[field as keyof SquadSettings];
-      if (existing !== fallback && validSetting(field, existing)) Object.assign(overrides, { [field]: existing });
+      if (existing !== fallback && validSetting(field, existing))
+        Object.assign(overrides, { [field]: existing });
     }
     return overrides;
   }
@@ -212,7 +271,11 @@ async function migrateLegacyFolders(
     folderOverrides,
     corrupt: false,
   };
-  await settingsFile().save({ version: migrated.version, projects: migrated.projects, folderOverrides: migrated.folderOverrides });
+  await settingsFile().save({
+    version: migrated.version,
+    projects: migrated.projects,
+    folderOverrides: migrated.folderOverrides,
+  });
   return migrated;
 }
 
@@ -224,10 +287,19 @@ export async function getProjectSettings(
   const tree = await deps.loadTree();
   const nodes = treeNodes(tree);
   const node = request.nodeId === undefined ? undefined : nodes.get(request.nodeId);
-  if (request.nodeId !== undefined && node === undefined) throw new LibraryUserError('Không tìm thấy Project hoặc thư mục.');
-  const projectId = node === undefined ? undefined : node.kind === 'project' ? node.id : projectIdFor(node.id, nodes);
+  if (request.nodeId !== undefined && node === undefined)
+    throw new LibraryUserError('Không tìm thấy Project hoặc thư mục.');
+  const projectId =
+    node === undefined
+      ? undefined
+      : node.kind === 'project'
+        ? node.id
+        : projectIdFor(node.id, nodes);
   const folderPath = node?.kind === 'folder' ? folderPathFor(node) : undefined;
-  const file = await migrateLegacyFolders(await settingsFile().load(), deps.services.folderSettingsTargets());
+  const file = await migrateLegacyFolders(
+    await settingsFile().load(),
+    deps.services.folderSettingsTargets(),
+  );
   const global = cleanOverrides(await deps.services.globalSettings());
   const project = projectId === undefined ? {} : cleanOverrides(file.projects[projectId]);
   const folder = folderPath === undefined ? {} : cleanOverrides(file.folderOverrides[folderPath]);
@@ -259,7 +331,10 @@ export async function resolveProjectSettings(
   nodeId: string,
   deps: ProjectModuleDeps<ProjectSettingsServices>,
 ): Promise<ProjectSettingsValues> {
-  const result = await getProjectSettings({ type: 'projectSettingsRequest', requestId: '', nodeId }, deps);
+  const result = await getProjectSettings(
+    { type: 'projectSettingsRequest', requestId: '', nodeId },
+    deps,
+  );
   return result.values;
 }
 
@@ -268,21 +343,31 @@ export async function setProjectSettings(
   request: ProjectSettingsSetMessage,
   deps: ProjectModuleDeps<ProjectSettingsServices>,
 ): Promise<void> {
-  if (!validSetting(request.field, request.value)) throw new LibraryUserError('Giá trị cài đặt không hợp lệ.');
+  if (!validSetting(request.field, request.value))
+    throw new LibraryUserError('Giá trị cài đặt không hợp lệ.');
   const tree = await deps.loadTree();
   const nodes = treeNodes(tree);
   const node = nodes.get(request.nodeId);
   if (node === undefined) throw new LibraryUserError('Không tìm thấy Project hoặc thư mục.');
-  const file = await migrateLegacyFolders(await settingsFile().load(), deps.services.folderSettingsTargets());
+  const file = await migrateLegacyFolders(
+    await settingsFile().load(),
+    deps.services.folderSettingsTargets(),
+  );
   const projects = { ...file.projects };
   const folderOverrides = { ...file.folderOverrides };
   if (request.scope === 'project') {
     const projectId = node.kind === 'project' ? node.id : projectIdFor(node.id, nodes);
     if (projectId === undefined) throw new LibraryUserError('Không tìm thấy Project.');
-    projects[projectId] = { ...cleanOverrides(projects[projectId]), [request.field]: request.value };
+    projects[projectId] = {
+      ...cleanOverrides(projects[projectId]),
+      [request.field]: request.value,
+    };
   } else {
     const folder = folderPathFor(node);
-    folderOverrides[folder] = { ...cleanOverrides(folderOverrides[folder]), [request.field]: request.value };
+    folderOverrides[folder] = {
+      ...cleanOverrides(folderOverrides[folder]),
+      [request.field]: request.value,
+    };
   }
   await settingsFile().save({ version: 1, projects, folderOverrides });
   await applyEffectiveFolderSettings(deps);
@@ -297,7 +382,10 @@ export async function clearProjectSettings(
   const nodes = treeNodes(tree);
   const node = nodes.get(request.nodeId);
   if (node === undefined) throw new LibraryUserError('Không tìm thấy Project hoặc thư mục.');
-  const file = await migrateLegacyFolders(await settingsFile().load(), deps.services.folderSettingsTargets());
+  const file = await migrateLegacyFolders(
+    await settingsFile().load(),
+    deps.services.folderSettingsTargets(),
+  );
   const projects = { ...file.projects };
   const folderOverrides = { ...file.folderOverrides };
   if (request.scope === 'project') {
@@ -321,14 +409,19 @@ function withoutField(
   return next;
 }
 
-async function applyEffectiveFolderSettings(deps: ProjectModuleDeps<ProjectSettingsServices>): Promise<void> {
+async function applyEffectiveFolderSettings(
+  deps: ProjectModuleDeps<ProjectSettingsServices>,
+): Promise<void> {
   const targets = [...deps.services.folderSettingsTargets()];
   const file = await migrateLegacyFolders(await settingsFile().load(), targets);
   const global = cleanOverrides(await deps.services.globalSettings());
   const tree = await deps.loadTree();
   const nodes = treeNodes(tree);
-  const folderByPath = new Map(tree.nodes.filter((node) => node.kind === 'folder' && typeof node.path === 'string')
-    .map((node) => [path.resolve(node.path as string), node]));
+  const folderByPath = new Map(
+    tree.nodes
+      .filter((node) => node.kind === 'folder' && typeof node.path === 'string')
+      .map((node) => [path.resolve(node.path as string), node]),
+  );
   for (const target of targets) {
     const folder = path.resolve(target.folder);
     const folderNode = folderByPath.get(folder);
@@ -346,4 +439,3 @@ async function applyEffectiveFolderSettings(deps: ProjectModuleDeps<ProjectSetti
     if (isSquadSettings(next)) await target.apply(next);
   }
 }
-

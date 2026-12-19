@@ -411,7 +411,19 @@ export class CompanyWorkspaceRegistry implements CompanyWorkspaceControl {
       if (this.activeKey === open.key) this.activeKey = null;
     }
     this.publishWorkspaces();
-    if (open !== undefined) await open.host.dispose();
+    if (open === undefined) return;
+    try {
+      await open.host.dispose();
+    } catch (error) {
+      // The folder is already off the list; a Rust close still saving its work items says so plainly.
+      if ((error as { settled?: unknown } | null)?.settled instanceof Promise) {
+        throw new CompanyError(
+          'workspace_still_saving',
+          'Đã gỡ thư mục khỏi danh sách; việc của thư mục vẫn đang được lưu, hãy mở lại sau.',
+        );
+      }
+      throw error;
+    }
   }
 
   private async openFolder(target: ResolvedFolder): Promise<OpenFolder> {

@@ -57,6 +57,8 @@ import type {
   UsageRecord,
 } from '../../../core/src/company.js';
 import type { CompanySessionInsight, ServerMessage } from '../../../core/src/messages.js';
+import { rustSlice } from '../rust/slices.js';
+import { rustSupervisor } from '../rust/supervisor.js';
 import type { CompanyTerminalGateway } from './clientCommands.js';
 import type {
   CompanySessionAction,
@@ -407,7 +409,8 @@ function checkManifestName(workspaceRoot: string, expectedName: string): Prerequ
 const DEFAULT_DEPS: CompanyRuntimeDeps = {
   startPtyClient: (options) => PtyClient.start(options),
   createRunner: (options) => createOmpRunner(options),
-  createSupervisor: () => new ProcessSupervisor(),
+  createSupervisor: () =>
+    rustSlice('supervisor', rustSupervisor, () => () => new ProcessSupervisor())(),
   resolveLaunch: (input) => resolveNativeLaunch(input),
   readOmpModels: (command, cwd) => readOmpModelsCatalog({ command, cwd }),
   now: () => new Date().toISOString(),
@@ -2604,7 +2607,9 @@ class NativeCompanyRuntime implements CompanyRuntime {
   private async answerNativeQuestion(
     run: ActiveRun,
     request: Extract<OmpBridgeRpcRequest, { method: 'answer_question' }>,
-  ): Promise<{ status: 'recorded' } | { status: 'already_resolved'; answers: OmpBridgeQuestionAnswer[] }> {
+  ): Promise<
+    { status: 'recorded' } | { status: 'already_resolved'; answers: OmpBridgeQuestionAnswer[] }
+  > {
     const question = this.state().questions[request.questionId];
     if (
       question !== undefined &&
@@ -2620,7 +2625,10 @@ class NativeCompanyRuntime implements CompanyRuntime {
     }
     if (question.status !== 'pending') {
       // The board won: its answer goes back in the native tool's own shape, question by question.
-      return { status: 'already_resolved', answers: nativeAnswers(question, recordedAnswers(question)) };
+      return {
+        status: 'already_resolved',
+        answers: nativeAnswers(question, recordedAnswers(question)),
+      };
     }
     this.terminalAnswers.add(question.id);
     try {
@@ -2634,10 +2642,14 @@ class NativeCompanyRuntime implements CompanyRuntime {
             selectedIndices: request.answer.selectedOptions.map((label) =>
               Math.max(
                 0,
-                (question.questions[0]?.options ?? []).findIndex((option) => option.label === label),
+                (question.questions[0]?.options ?? []).findIndex(
+                  (option) => option.label === label,
+                ),
               ),
             ),
-            ...(request.answer.customInput === undefined ? {} : { text: request.answer.customInput }),
+            ...(request.answer.customInput === undefined
+              ? {}
+              : { text: request.answer.customInput }),
             isOther: request.answer.customInput !== undefined,
           },
         },
@@ -3828,11 +3840,16 @@ function modelRoleOf(role: CompanyRole, workstreamId: string): CompanyRole {
 /** What a resolved question recorded, per question id. The record is loosely typed; the engine wrote it from a checked answer. */
 function recordedAnswers(question: Question): QuestionAnswerInput['answers'] {
   const answers: unknown = question.answer?.['answers'];
-  return typeof answers === 'object' && answers !== null ? (answers as QuestionAnswerInput['answers']) : {};
+  return typeof answers === 'object' && answers !== null
+    ? (answers as QuestionAnswerInput['answers'])
+    : {};
 }
 
 /** A board answer as the native ask reads it: the chosen labels and any typed text, per question. */
-function nativeAnswers(question: Question, answers: QuestionAnswerInput['answers']): OmpBridgeQuestionAnswer[] {
+function nativeAnswers(
+  question: Question,
+  answers: QuestionAnswerInput['answers'],
+): OmpBridgeQuestionAnswer[] {
   return question.questions.flatMap((prompt) => {
     const given = answers[prompt.id];
     if (given === undefined) return [];
@@ -3840,7 +3857,8 @@ function nativeAnswers(question: Question, answers: QuestionAnswerInput['answers
       const label = prompt.options[index]?.label;
       return label === undefined ? [] : [label];
     });
-    const customInput = given.text !== undefined && given.text.trim() !== '' ? given.text : undefined;
+    const customInput =
+      given.text !== undefined && given.text.trim() !== '' ? given.text : undefined;
     if (selectedOptions.length === 0 && customInput === undefined) return [];
     return [
       {

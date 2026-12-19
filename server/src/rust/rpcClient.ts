@@ -77,6 +77,8 @@ export interface RustRpcClientOptions {
   callTimeoutMs?: number;
   /** Reconnect with backoff after the connection drops (default true). */
   reconnect?: boolean;
+  /** This Node child's generation (`PIXEL_AGENTS_RPC_GENERATION`), sent in the hello. */
+  generation?: number;
 }
 
 interface Pending {
@@ -113,6 +115,7 @@ export class RustRpcClient {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly resyncListeners = new Set<() => void>();
   private readonly handlers = new Map<string, ReverseHandler>();
+  private helloCloseWaitMs = 0;
   /** CompanyError is shared by several services (usage, folder picker, PTY host). */
   private readonly errorFactories = new Map<string, RustErrorFactory>([
     [
@@ -128,6 +131,16 @@ export class RustRpcClient {
     const client = new RustRpcClient(options);
     await client.open();
     return client;
+  }
+
+  /** Whether an authenticated connection is open now (a call made while false rejects `disconnected`). */
+  get connected(): boolean {
+    return this.socket !== null;
+  }
+
+  /** How long Rust waits for a folder's close (`CLOSE_WAIT`, from the hello reply); 0 when not sent. */
+  get closeWaitMs(): number {
+    return this.helloCloseWaitMs;
   }
 
   /**
@@ -217,7 +230,14 @@ export class RustRpcClient {
           jsonrpc: '2.0',
           id: HELLO_ID,
           method: HELLO_METHOD,
-          params: { secret: this.options.secret, protocol: PROTOCOL_VERSION, nonce },
+          params: {
+            secret: this.options.secret,
+            protocol: PROTOCOL_VERSION,
+            nonce,
+            ...(this.options.generation === undefined
+              ? {}
+              : { generation: this.options.generation }),
+          },
         }),
       );
       socket.on('data', (chunk: string) => {
@@ -233,6 +253,7 @@ export class RustRpcClient {
           // close() may have run while this (re)connect was in its handshake.
           if (this.closed) return fail(new RustRpcError('disconnected', 'rust rpc client closed'));
           authenticated = true;
+          this.helloCloseWaitMs = helloCloseWait(line);
           clearTimeout(timer);
           this.socket = socket;
           this.reconnectDelay = RECONNECT_INITIAL_MS;
@@ -398,6 +419,13 @@ function helloRefusal(line: string, expectedProof: string): RustRpcError | null 
     // Falls through to a protocol error.
   }
   return new RustRpcError('protocol', 'unexpected rust rpc hello reply');
+}
+
+/** `closeWaitMs` of an accepted hello reply; 0 when absent. */
+function helloCloseWait(line: string): number {
+  const result = (JSON.parse(line) as Frame).result as { closeWaitMs?: unknown } | null;
+  const value = result?.closeWaitMs;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 /** A thrown TS error as a JSON-RPC service error carrying its class and code. */

@@ -24,13 +24,13 @@ import { directoryNameForLaunch } from '../directories.js';
 import { startFileWatching } from '../fileWatcher.js';
 import { directoryNameFor, hostDirectory } from '../hostDirectory.js';
 import { assignPaletteIfNeeded } from '../paletteAssigner.js';
+import type { PtySessionManagerPort } from '../rust/terminal.js';
 import type { AgentState } from '../types.js';
-import type { PtySessionManager } from './ptySessionManager.js';
 
 export interface LaunchStandaloneAgentDeps {
   store: AgentStateStore;
   runtime: AgentRuntime;
-  ptyManager: PtySessionManager;
+  ptyManager: PtySessionManagerPort;
   provider: HookProvider;
 }
 

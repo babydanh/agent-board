@@ -14,6 +14,11 @@
 //! `herdrClock` service (`herdrClock.scheduled`/`removed` notifications,
 //! `herdrClock.fire [delayMs]` and `herdrClock.sync []`).
 //!
+//! Every listed P3 slice is registered too (`register_slices_with`); the
+//! suites end a generation with `serve.closeGeneration [generation]`, which
+//! runs the slices' generation-closed hooks as the host does when a Node
+//! child exits. The hello reply carries `closeWaitMs` as the host's does.
+//!
 //! The ledger suite adds `PA_LEDGER_GIT` and `PA_LEDGER_PYTHON` (JSON argv of the
 //! fake git and the fake python) and `PA_LEDGER_POLL_MS` (a shorter poll).
 
@@ -22,8 +27,11 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use pa_rpc::{BoxFuture, Endpoint, Hub, Registry, RpcError, RpcServer, Secret, Service};
+use pa_rpc::{
+    BoxFuture, Endpoint, Hub, Registry, RpcError, RpcServer, Secret, ServeOptions, Service,
+};
 use pa_services::herdr::{Callback, Cancel, Scheduler};
+use pa_services::slices::{CLOSE_WAIT, SliceHooks};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -102,6 +110,29 @@ impl Service for ClockService {
     }
 }
 
+/// `closeGeneration [generation]`: runs the slices' hooks for that generation.
+struct ServeControl(Arc<SliceHooks>);
+
+impl Service for ServeControl {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let generation = params.get(0).and_then(Value::as_u64);
+        match (method, generation) {
+            ("closeGeneration", Some(generation)) => {
+                let close = self.0.close_generation(generation);
+                Box::pin(async move {
+                    close.await;
+                    Ok(Value::Null)
+                })
+            }
+            _ => Box::pin(async move {
+                Err(RpcError::InvalidParams(
+                    "serve.closeGeneration takes [generation]".to_owned(),
+                ))
+            }),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let secret = Secret::new(std::env::var("PIXEL_AGENTS_RPC_SECRET")?);
@@ -138,8 +169,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         settings.herdr.scheduler = Some(Arc::new(ClockHandle(Arc::clone(&clock))));
         registry = registry.with(CLOCK_SERVICE, Arc::new(ClockService(clock)));
     }
-    let registry = pa_services::register_with(registry, &listed, &settings);
-    let _server = RpcServer::serve(&endpoint, secret, registry)?;
+    let (registry, hooks) = pa_services::register_slices_with(registry, &listed, &settings);
+    let registry = registry.with("serve", Arc::new(ServeControl(Arc::new(hooks))));
+    let options = ServeOptions {
+        close_wait: Some(CLOSE_WAIT),
+        ..ServeOptions::default()
+    };
+    let _server = RpcServer::serve_with(&endpoint, secret, registry, options)?;
 
     let mut stdout = tokio::io::stdout();
     stdout

@@ -67,8 +67,10 @@ import {
 } from './ledger/ledgerRuntime.js';
 import type { LedgerService } from './ledger/ledgerService.js';
 import { runProcess } from './ledger/processRunner.js';
-import { createProjectRuntime } from './projects/projectRuntime.js';
+import { handleProjectMessage } from './projects/handler.js';
+import { createProjectRuntime, type ProjectRuntimeInput } from './projects/projectRuntime.js';
 import { claudeProvider, copyHookScript, hookProviderById } from './providers/index.js';
+import { type ProjectRuntimePort, type ProjectsSeam, rustProjects } from './rust/projects.js';
 import { RustRpcClient } from './rust/rpcClient.js';
 import {
   FOLDER_PICKER_SERVICE,
@@ -87,7 +89,15 @@ import {
   USAGE_SERVICE,
   VOICE_SERVICE,
 } from './rust/services.js';
+import {
+  checkRustSlices,
+  portedRustSlices,
+  RUST_CONFIG_EXIT_CODE,
+  rustSlice,
+  setRustSlices,
+} from './rust/slices.js';
 import { stubReady } from './rust/stub.js';
+import { rustTerminal } from './rust/terminal.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
 import { isLoopbackHost, normalizeHostname, redactTokenQuery } from './wsAuth.js';
@@ -328,12 +338,28 @@ export function cliLedger(
   return createLedgerService(options);
 }
 
+/** Node's projects slice: today's runtime and message handler, nothing kept per socket. */
+function nodeProjects(input: ProjectRuntimeInput): ProjectsSeam {
+  return {
+    runtime: () => createProjectRuntime(input),
+    handle: handleProjectMessage,
+    socketClosed: () => undefined,
+  };
+}
+
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
   // Removes PIXEL_AGENTS_RPC* (the host's RPC secret) before anything can spawn
   // a child with process.env.
   const rust = takeRustRpcEnv();
+  // A token list the slices cannot serve stops here, before anything is built (design §12b.3).
+  try {
+    checkRustSlices(rust, portedRustSlices());
+  } catch (err) {
+    console.error(`[Pixel Agents] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(RUST_CONFIG_EXIT_CODE);
+  }
   let args: CliArgs;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -345,8 +371,13 @@ async function main(): Promise<void> {
   // implementations are never used (design §5.3).
   const rustRpc =
     rust && rust.services.size > 0
-      ? await RustRpcClient.connect({ endpoint: rust.endpoint, secret: rust.secret })
+      ? await RustRpcClient.connect({
+          endpoint: rust.endpoint,
+          secret: rust.secret,
+          generation: rust.generation,
+        })
       : null;
+  setRustSlices(rust, rustRpc);
   if (rustRpc && isRustService(rust, FOLDER_PICKER_SERVICE)) {
     useFolderPicker(rustFolderPicker(rustRpc));
     console.log('[Pixel Agents] Folder picker served by the Rust host');
@@ -467,21 +498,19 @@ async function main(): Promise<void> {
   // The project tree reads activity.db and git on its own, whoever serves the ledger (design §5.8.10).
   const ledgerTree = openLedgerTreeReader();
   // Project tree (sidebar): one store and the services its commands run on.
-  const projects = createProjectRuntime({
-    company,
-    ledger,
-    ledgerTree,
-    runProcess,
-    herdr,
-  });
+  const projects: ProjectRuntimePort = rustSlice('projects', rustProjects, () =>
+    nodeProjects({ company, ledger, ledgerTree, runProcess, herdr }),
+  ).runtime({ company, agents: () => store.values() });
   // Terminals for agents this server launches. Construction is cheap -- the
   // native module is resolved (and probed) lazily on first use, so a user who
   // never opens a terminal never pays for it. With --no-terminal, a disabled
   // manager reports "unavailable" through the same plumbing (availability
   // broadcast, session route, launcher), so nothing downstream special-cases it.
-  const ptyManager = args.terminal
-    ? new PtySessionManager()
-    : PtySessionManager.disabled(TERMINAL_DISABLED_BY_FLAG_REASON);
+  const ptyManager = rustSlice('terminal', rustTerminal, () =>
+    args.terminal
+      ? new PtySessionManager()
+      : PtySessionManager.disabled(TERMINAL_DISABLED_BY_FLAG_REASON),
+  );
   let acceptingCompany = true;
   let disposal: Promise<void> | null = null;
   const dispose = (): Promise<void> => {

@@ -25,10 +25,10 @@ import type { HerdrLink } from './herdr/herdrLink.js';
 import { createHttpServer } from './httpServer.js';
 import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
 import type { ProjectCommandContext } from './projects/handler.js';
+import type { PtySessionManagerPort } from './rust/terminal.js';
 import type { ServerConfig, StandaloneAccess } from './serverConfig.js';
 import { isServerConfig, isServerTarget, sameStandaloneAccess } from './serverConfig.js';
 import { loadOrCreateStandaloneToken } from './serverToken.js';
-import type { PtySessionManager } from './terminal/ptySessionManager.js';
 import type { VoiceService } from './voice/voiceRoutes.js';
 import { normalizeHostname } from './wsAuth.js';
 
@@ -99,7 +99,7 @@ export class PixelAgentsServer {
     usage?: UsageControl | null;
     /** What the voice routes run; absent = Node's own. */
     voice?: VoiceService;
-    ptyManager?: PtySessionManager;
+    ptyManager?: PtySessionManagerPort;
     /** Project persistence and checkout discovery, supplied by the host composition root. */
     projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'>;
     /** Extra privileged Host names (standalone; see wsAuth.privilegedHostnames). */

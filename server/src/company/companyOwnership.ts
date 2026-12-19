@@ -26,6 +26,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { type RustFolderState, rustFolderState, rustHostPid } from '../rust/slices.js';
 import { CompanyError } from './companyError.js';
 import { companyNamespaceDir, resolveWorkspaceKey } from './companyStore.js';
 import {
@@ -51,6 +52,29 @@ export interface CompanyOwnerDescriptor {
 
 export type CompanyOwnershipRole = 'owner' | 'follower';
 
+/**
+ * The Rust host's per-folder lock (design §12b.4.8), in the descriptor's format. Rust alone writes and
+ * removes it; `acquire` only reads it.
+ */
+export const RUST_INSTANCE_LOCK_FILE = 'rust-instance.lock';
+
+/** The Rust host this process is connected to, asked about a lock that names its pid. */
+export interface RustHostProbe {
+  readonly pid: number;
+  folderState(namespaceDir: string): Promise<RustFolderState>;
+}
+
+export interface CompanyOwnershipOptions {
+  /**
+   * Omitted: the connected Rust host (`PIXEL_AGENTS_RPC_HOST_PID`) when slices are served, else none.
+   * `null`: no host to ask.
+   */
+  readonly rustHost?: RustHostProbe | null;
+}
+
+const RUST_FOLDER_CLOSING_MESSAGE =
+  'Thư mục này vẫn đang lưu việc của lần mở trước. Hãy thử lại sau ít phút; nếu vẫn vậy, hãy khởi động lại board.';
+
 /** Start of THIS process in ms since epoch. */
 function ownProcessStartTime(): number {
   return Date.now() - Math.round(process.uptime() * 1000);
@@ -67,11 +91,23 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+/** The pid a `rust-instance.lock` names, or null when the file is torn or not a lock. */
+function parseLockPid(text: string): number | null {
+  try {
+    const pid = (JSON.parse(text) as { pid?: unknown } | null)?.pid;
+    return typeof pid === 'number' ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return delay(ms);
 }
 
 export class CompanyOwnership {
+  constructor(private readonly options: CompanyOwnershipOptions = {}) {}
+
   private held = false;
   private descriptorPath: string | null = null;
   private descriptorNonce: string | null = null;
@@ -88,13 +124,26 @@ export class CompanyOwnership {
       companyNamespaceDir(await resolveWorkspaceKey(workspaceKey)),
       COMPANY_OWNER_DESCRIPTOR_FILE,
     );
-    await fs.promises.mkdir(path.dirname(descriptorPath), { recursive: true });
+    const namespaceDir = path.dirname(descriptorPath);
+    await fs.promises.mkdir(namespaceDir, { recursive: true });
+    // A live or closing Rust instance of this folder is a writer too (design §12b.4.8).
+    if (await this.rustInstanceHolds(namespaceDir)) return 'follower';
 
     for (let attempt = 0; attempt < COMPANY_LOCK_DESCRIPTOR_RETRIES; attempt += 1) {
       if (await this.createDescriptor(descriptorPath)) {
         this.held = true;
         this.descriptorPath = descriptorPath;
-        return 'owner';
+        // Read again after the create: a Rust start between the two reads must not leave two writers.
+        let rustHolds: boolean;
+        try {
+          rustHolds = await this.rustInstanceHolds(namespaceDir);
+        } catch (error) {
+          await this.release();
+          throw error;
+        }
+        if (!rustHolds) return 'owner';
+        await this.release();
+        return 'follower';
       }
       const existing = await this.readDescriptor(descriptorPath);
       if (existing) {
@@ -128,6 +177,40 @@ export class CompanyOwnership {
     const existing = await this.readDescriptor(descriptorPath);
     if (!existing || existing.instanceNonce !== nonce) return;
     await fs.promises.rm(descriptorPath, { force: true });
+  }
+
+  /**
+   * Whether `rust-instance.lock` names a live Rust instance of this folder. A dead pid is no lock
+   * (Rust reclaims the file on its next start; this never deletes it). When the pid is the host this
+   * process is connected to, the host says whether the folder is live, closing (refused with the
+   * still-saving message) or gone (it removes its own stale file).
+   */
+  private async rustInstanceHolds(namespaceDir: string): Promise<boolean> {
+    const lockPath = path.join(namespaceDir, RUST_INSTANCE_LOCK_FILE);
+    let text: string;
+    try {
+      text = await fs.promises.readFile(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    const pid = parseLockPid(text);
+    if (pid === null) return !(await this.isStaleUnparsableDescriptor(lockPath));
+    if (!isProcessAlive(pid)) return false;
+    const host = this.rustHost();
+    if (host === null || host.pid !== pid) return true;
+    const state = await host.folderState(namespaceDir);
+    if (state === 'closing') {
+      throw new CompanyError('work_items_closing', RUST_FOLDER_CLOSING_MESSAGE);
+    }
+    return state === 'live';
+  }
+
+  private rustHost(): RustHostProbe | null {
+    if (this.options.rustHost !== undefined) return this.options.rustHost;
+    const folderState = rustFolderState();
+    // The host passes its own pid: our parent pid can be a shim (node.cmd), not the host.
+    const pid = rustHostPid();
+    return folderState === null || pid === null ? null : { pid, folderState };
   }
 
   /** True while this instance holds the owner role. */

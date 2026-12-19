@@ -1,9 +1,19 @@
-import type { FleetSnapshotMessage, GitGuardReport, LedgerView, ServerMessage } from '../../../core/src/messages.js';
+import type {
+  FleetSnapshotMessage,
+  GitGuardReport,
+  LedgerView,
+  ServerMessage,
+} from '../../../core/src/messages.js';
 import { createGitRunner, type GitRunner } from '../ledger/git.js';
-import { type ProcessRunner,runProcess } from '../ledger/processRunner.js';
-import type { PtySessionManager } from '../terminal/ptySessionManager.js';
+import { type ProcessRunner, runProcess } from '../ledger/processRunner.js';
+import { type CloudControlPort, type FleetSeam, rustFleet } from '../rust/fleet.js';
+import { rustSlice } from '../rust/slices.js';
+import type { PtySessionManagerPort } from '../rust/terminal.js';
 import { createAskWatch } from './askWatch.js';
-import { createFleetBranchAnalysisService, type FleetBranchAnalysisSnapshot } from './branchAnalysis.js';
+import {
+  createFleetBranchAnalysisService,
+  type FleetBranchAnalysisSnapshot,
+} from './branchAnalysis.js';
 import {
   createFleetPullRequestLookup,
   type FleetBranchActionName,
@@ -12,7 +22,11 @@ import {
 } from './branchPullRequests.js';
 import { buildCleanupPlan, startCleanup } from './cleanupService.js';
 import { CloudControl, CloudControlError } from './cloudControl.js';
-import { createFleetCommandService, type FleetCommandInput, type FleetCommandService } from './commandQueue.js';
+import {
+  createFleetCommandService,
+  type FleetCommandInput,
+  type FleetCommandService,
+} from './commandQueue.js';
 import {
   FLEET_CLEANUP_MAX_JUNK,
   FLEET_CLEANUP_MAX_STAGING,
@@ -32,7 +46,13 @@ import {
 } from './constants.js';
 import { collectFleetBranchPullRequests } from './fleetBranchStatus.js';
 import { buildFleetSnapshot, splitLocalReporters } from './fleetSnapshot.js';
-import { createFleetHubClient, type FleetHubClient, type FleetHubMachine, type FleetHubResponse, FleetUnavailableError } from './hubClient.js';
+import {
+  createFleetHubClient,
+  type FleetHubClient,
+  type FleetHubMachine,
+  type FleetHubResponse,
+  FleetUnavailableError,
+} from './hubClient.js';
 import { createPromptWatch } from './promptWatch.js';
 import { readExpectedSkillVersion } from './skillVersion.js';
 
@@ -43,19 +63,19 @@ const defaultCommandService = createFleetCommandService();
 const defaultPullRequestGit = createGitRunner(runProcess);
 const defaultPullRequests = createFleetPullRequestLookup();
 const defaultBranchAnalysis = createFleetBranchAnalysisService();
-let defaultCloudControl: CloudControl | null = null;
+let defaultCloudControl: CloudControlPort | null = null;
 // Which cloud sessions wait on a menu: one watch per cloud control, peeking in the background through it.
-const askWatches = new WeakMap<CloudControl, ReturnType<typeof createAskWatch>>();
-const promptWatches = new WeakMap<CloudControl, ReturnType<typeof createPromptWatch>>();
+const askWatches = new WeakMap<CloudControlPort, ReturnType<typeof createAskWatch>>();
+const promptWatches = new WeakMap<CloudControlPort, ReturnType<typeof createPromptWatch>>();
 
 export interface FleetCommandContext {
   readonly fleet?: FleetHubClient;
   readonly commands?: FleetCommandService;
-  readonly cloud?: CloudControl;
+  readonly cloud?: CloudControlPort;
   readonly ledger: { getView: () => Promise<LedgerView> } | null;
   readonly git?: GitRunner;
   readonly pullRequests?: FleetPullRequestLookup;
-  readonly ptyManager?: PtySessionManager | null;
+  readonly ptyManager?: PtySessionManagerPort | null;
   readonly getLocalGuard?: () => GitGuardReport | null;
   readonly processRunner?: ProcessRunner;
   readonly privileged: boolean;
@@ -82,8 +102,13 @@ export async function getFleetBranchCollisionStatus(
   ledger: FleetCommandContext['ledger'],
 ): Promise<FleetBranchAnalysisSnapshot> {
   const localRead = ledger?.getView().catch(() => null) ?? Promise.resolve(null);
-  const localView = Promise.race([localRead, new Promise<null>((resolve) => setTimeout(resolve, LEDGER_WAIT_MS, null))]);
-  const fleetRead = defaultFleetHubClient.fetchFleet().catch(() => ({ now: Date.now(), machines: [] }));
+  const localView = Promise.race([
+    localRead,
+    new Promise<null>((resolve) => setTimeout(resolve, LEDGER_WAIT_MS, null)),
+  ]);
+  const fleetRead = defaultFleetHubClient
+    .fetchFleet()
+    .catch(() => ({ now: Date.now(), machines: [] }));
   const [view, response] = await Promise.all([localView, fleetRead]);
   defaultBranchAnalysis.schedule(view, response, {
     git: defaultPullRequestGit,
@@ -185,7 +210,16 @@ export function handleFleetMessage(
     const session = typeof msg.session === 'string' ? msg.session : '';
     cloudOf(context)
       .readHistory(machine, session)
-      .then((history) => send({ type: 'fleetHistory', requestId, machine, session, text: history.text, truncated: history.truncated }))
+      .then((history) =>
+        send({
+          type: 'fleetHistory',
+          requestId,
+          machine,
+          session,
+          text: history.text,
+          truncated: history.truncated,
+        }),
+      )
       .catch((error: unknown) => send(failure(requestId, error)));
     return true;
   }
@@ -203,7 +237,15 @@ export function handleFleetMessage(
   }
   if (msg.type === 'fleetCleanupPlanRequest') {
     buildCleanupPlan(context.fleet ?? defaultFleetHubClient)
-      .then((plan) => send({ type: 'fleetCleanupPlan', requestId, staging: plan.staging, junk: plan.junk, kept: plan.kept }))
+      .then((plan) =>
+        send({
+          type: 'fleetCleanupPlan',
+          requestId,
+          staging: plan.staging,
+          junk: plan.junk,
+          kept: plan.kept,
+        }),
+      )
       .catch((error: unknown) => send(commandFailure(requestId, error)));
     return true;
   }
@@ -222,11 +264,21 @@ export function handleFleetMessage(
   const fleet = context.fleet ?? defaultFleetHubClient;
   // A cold ledger view can take over a minute; show the machines without local overlaps rather than wait.
   const ledgerView = context.ledger?.getView().catch(() => null) ?? Promise.resolve(null);
-  const localView = Promise.race([ledgerView, new Promise<null>((resolve) => setTimeout(resolve, LEDGER_WAIT_MS, null))]);
+  const localView = Promise.race([
+    ledgerView,
+    new Promise<null>((resolve) => setTimeout(resolve, LEDGER_WAIT_MS, null)),
+  ]);
   Promise.all([fleet.fetchFleet(), localView])
     .then(async ([hubResponse, view]) => {
       const { cloud: response, reporters } = splitLocalReporters(hubResponse);
-      const snapshot = await snapshotWithPullRequests(requestId, response, view, context.getLocalGuard?.() ?? null, context, reporters);
+      const snapshot = await snapshotWithPullRequests(
+        requestId,
+        response,
+        view,
+        context.getLocalGuard?.() ?? null,
+        context,
+        reporters,
+      );
       send(startBranchAnalysis(snapshot, view, response, context, send));
     })
     .catch(async (error: unknown) => {
@@ -234,13 +286,27 @@ export function handleFleetMessage(
       const unavailable = error instanceof FleetUnavailableError;
       const localGuard = context.getLocalGuard?.() ?? null;
       // A hub that answered an error (asleep, cooling down) still leaves the running machines readable over InstaBox.
-      const rescued = unavailable ? null : await cloudOf(context).readRunningTmux().catch(() => null);
+      const rescued = unavailable
+        ? null
+        : await cloudOf(context)
+            .readRunningTmux()
+            .catch(() => null);
       if (localGuard !== null || rescued !== null) {
         const response = rescued ?? { now: Date.now(), machines: [] };
-        const snapshot = await snapshotWithPullRequests(requestId, response, view, localGuard, context);
+        const snapshot = await snapshotWithPullRequests(
+          requestId,
+          response,
+          view,
+          localGuard,
+          context,
+        );
         send({
           ...startBranchAnalysis(snapshot, view, response, context, send),
-          hubError: unavailable ? FLEET_REASON_UNAVAILABLE : rescued !== null ? FLEET_REASON_HUB_FALLBACK : FLEET_REASON_COMMAND_FAILED,
+          hubError: unavailable
+            ? FLEET_REASON_UNAVAILABLE
+            : rescued !== null
+              ? FLEET_REASON_HUB_FALLBACK
+              : FLEET_REASON_COMMAND_FAILED,
         });
         return;
       }
@@ -263,14 +329,28 @@ async function snapshotWithPullRequests(
   context: FleetCommandContext,
   reporters: readonly FleetHubMachine[] = [],
 ): Promise<FleetSnapshotMessage> {
-  const snapshot = promptWatchOf(context).annotate(askWatchOf(context).annotate(buildFleetSnapshot(requestId, response, localView, localGuard, readExpectedSkillVersion(), reporters)));
+  const snapshot = promptWatchOf(context).annotate(
+    askWatchOf(context).annotate(
+      buildFleetSnapshot(
+        requestId,
+        response,
+        localView,
+        localGuard,
+        readExpectedSkillVersion(),
+        reporters,
+      ),
+    ),
+  );
   try {
     const status = await collectFleetBranchPullRequests(localView, response, {
       git: context.git ?? defaultPullRequestGit,
       pullRequests: context.pullRequests ?? defaultPullRequests,
     });
     const cloudPullRequests = new Map(
-      status.cloudBranches.map((branch) => [`${branch.machine}\0${branch.path}\0${branch.branch}`, branch.pullRequest]),
+      status.cloudBranches.map((branch) => [
+        `${branch.machine}\0${branch.path}\0${branch.branch}`,
+        branch.pullRequest,
+      ]),
     );
     return {
       ...snapshot,
@@ -278,7 +358,9 @@ async function snapshotWithPullRequests(
       machines: snapshot.machines.map((machine) => ({
         ...machine,
         repos: machine.repos.map((repo) => {
-          const pullRequest = cloudPullRequests.get(`${machine.agentId}\0${repo.path ?? ''}\0${repo.branch}`);
+          const pullRequest = cloudPullRequests.get(
+            `${machine.agentId}\0${repo.path ?? ''}\0${repo.branch}`,
+          );
           return pullRequest === undefined ? repo : { ...repo, pullRequest };
         }),
       })),
@@ -333,11 +415,13 @@ function promptWatchOf(context: FleetCommandContext): ReturnType<typeof createPr
 }
 
 /** The board's one CloudControl, for server modules outside the fleet commands. */
-export function sharedCloudControl(): CloudControl {
-  return cloudOf({ ledger: null, privileged: true });
+export function sharedCloudControl(): CloudControlPort {
+  return rustSlice<Pick<FleetSeam, 'cloud'>>('fleet', rustFleet, () => ({
+    cloud: () => cloudOf({ ledger: null, privileged: true }),
+  })).cloud();
 }
 
-function cloudOf(context: FleetCommandContext): CloudControl {
+function cloudOf(context: FleetCommandContext): CloudControlPort {
   if (context.cloud) return context.cloud;
   if (defaultCloudControl === null) {
     const created = new CloudControl();
@@ -403,7 +487,14 @@ function readDiff(
         return;
       }
       const diff = await cloudOf(context).readDiff(machine, path);
-      send({ type: 'fleetDiff', requestId, machine, path, text: diff.text, truncated: diff.truncated });
+      send({
+        type: 'fleetDiff',
+        requestId,
+        machine,
+        path,
+        text: diff.text,
+        truncated: diff.truncated,
+      });
     })
     .catch((error: unknown) => send(failure(requestId, error)));
 }
@@ -436,7 +527,8 @@ function sendCloudComment(
     .fetchFleet()
     .then(async (response) => {
       const report = response.machines.find((entry) => entry.agent_id === machine);
-      const fresh = report !== undefined && response.now - report.received_at <= FLEET_STALE_AFTER_MS;
+      const fresh =
+        report !== undefined && response.now - report.received_at <= FLEET_STALE_AFTER_MS;
       const repo = report?.repos.find((entry) => entry.path === path && entry.branch === branch);
       const reportedSession = report?.tmux?.find(
         (entry) =>
@@ -466,13 +558,25 @@ function runLocalBranchAction(
   send: (message: ServerMessage) => void,
   context: FleetCommandContext,
 ): void {
-  const actions: readonly FleetBranchActionName[] = ['push', 'create-draft', 'ready', 'delete-remote'];
-  const action = typeof msg.action === 'string' && actions.includes(msg.action as FleetBranchActionName)
-    ? msg.action as FleetBranchActionName
-    : undefined;
+  const actions: readonly FleetBranchActionName[] = [
+    'push',
+    'create-draft',
+    'ready',
+    'delete-remote',
+  ];
+  const action =
+    typeof msg.action === 'string' && actions.includes(msg.action as FleetBranchActionName)
+      ? (msg.action as FleetBranchActionName)
+      : undefined;
   const checkout = typeof msg.checkout === 'string' ? msg.checkout : '';
   const branch = typeof msg.branch === 'string' ? msg.branch : '';
-  if (action === undefined || checkout === '' || checkout.length > 2000 || branch === '' || branch.length > 255) {
+  if (
+    action === undefined ||
+    checkout === '' ||
+    checkout.length > 2000 ||
+    branch === '' ||
+    branch.length > 255
+  ) {
     send(commandResult(requestId, 'failed', FLEET_REASON_BAD_INPUT));
     return;
   }
@@ -480,19 +584,27 @@ function runLocalBranchAction(
     send(commandResult(requestId, 'unavailable', 'Dữ liệu nhánh cục bộ chưa khả dụng.'));
     return;
   }
-  void context.ledger.getView()
+  void context.ledger
+    .getView()
     .then(async (view) => {
       const reported = view.repos.some((repo) =>
         repo.worktrees.some((worktree) => worktree.path === checkout && worktree.branch === branch),
       );
       if (!reported) {
-        send(commandResult(requestId, 'failed', 'Checkout không nằm trong danh sách nhánh cục bộ.'));
+        send(
+          commandResult(requestId, 'failed', 'Checkout không nằm trong danh sách nhánh cục bộ.'),
+        );
         return;
       }
-      const result = await runFleetBranchAction({ action, checkout, branch }, { run: context.processRunner });
-      send(result.ok
-        ? { type: 'fleetCommandResult', requestId, ok: true, code: 'success' }
-        : commandResult(requestId, 'failed', result.reason));
+      const result = await runFleetBranchAction(
+        { action, checkout, branch },
+        { run: context.processRunner },
+      );
+      send(
+        result.ok
+          ? { type: 'fleetCommandResult', requestId, ok: true, code: 'success' }
+          : commandResult(requestId, 'failed', result.reason),
+      );
     })
     .catch(() => send(commandResult(requestId, 'failed', FLEET_REASON_COMMAND_FAILED)));
 }
@@ -506,8 +618,12 @@ function queueRemoteCommand(
 ): void {
   const verb = FLEET_COMMAND_VERBS.find((candidate) => candidate === msg.verb);
   const machine = typeof msg.machine === 'string' ? msg.machine : '';
-  const pathOk = msg.path === undefined || (typeof msg.path === 'string' && msg.path !== '' && msg.path.length <= FLEET_COMMAND_PATH_MAX);
-  const branchOk = msg.branch === undefined || (typeof msg.branch === 'string' && FLEET_COMMAND_BRANCH.test(msg.branch));
+  const pathOk =
+    msg.path === undefined ||
+    (typeof msg.path === 'string' && msg.path !== '' && msg.path.length <= FLEET_COMMAND_PATH_MAX);
+  const branchOk =
+    msg.branch === undefined ||
+    (typeof msg.branch === 'string' && FLEET_COMMAND_BRANCH.test(msg.branch));
   if (verb === undefined || !FLEET_MACHINE_NAME.test(machine) || !pathOk || !branchOk) {
     send(commandResult(requestId, 'failed', FLEET_REASON_BAD_INPUT));
     return;
@@ -524,7 +640,11 @@ function queueRemoteCommand(
     .catch((error: unknown) => send(commandFailure(requestId, error)));
 }
 
-interface CleanupPick { readonly machine: string; readonly path: string; readonly branch?: string }
+interface CleanupPick {
+  readonly machine: string;
+  readonly path: string;
+  readonly branch?: string;
+}
 
 /** Reads `[{ machine, path, branch? }]` and returns null for anything that is not exactly that shape within the limits. */
 function readCleanupPicks(value: unknown, max: number, withBranch: boolean): CleanupPick[] | null {
@@ -534,8 +654,10 @@ function readCleanupPicks(value: unknown, max: number, withBranch: boolean): Cle
     if (typeof entry !== 'object' || entry === null) return null;
     const { machine, path, branch } = entry as Record<string, unknown>;
     if (typeof machine !== 'string' || !FLEET_MACHINE_NAME.test(machine)) return null;
-    if (typeof path !== 'string' || path === '' || path.length > FLEET_COMMAND_PATH_MAX) return null;
-    if (withBranch && (typeof branch !== 'string' || !FLEET_COMMAND_BRANCH.test(branch))) return null;
+    if (typeof path !== 'string' || path === '' || path.length > FLEET_COMMAND_PATH_MAX)
+      return null;
+    if (withBranch && (typeof branch !== 'string' || !FLEET_COMMAND_BRANCH.test(branch)))
+      return null;
     picks.push({ machine, path, ...(withBranch ? { branch: branch as string } : {}) });
   }
   return picks;
@@ -554,39 +676,53 @@ function runCleanupFromMessage(
     return;
   }
   startCleanup(
-    { staging: staging.map((pick) => ({ machine: pick.machine, path: pick.path, branch: pick.branch as string })), junk },
+    {
+      staging: staging.map((pick) => ({
+        machine: pick.machine,
+        path: pick.path,
+        branch: pick.branch as string,
+      })),
+      junk,
+    },
     {
       fleet: context.fleet ?? defaultFleetHubClient,
       commands: context.commands ?? defaultCommandService,
-      progress: (event) => send({
-        type: 'fleetCleanupProgress',
-        requestId,
-        step: event.step,
-        machine: event.machine,
-        path: event.path,
-        branch: event.branch,
-        status: event.status,
-        ...(event.detail === undefined ? {} : { detail: event.detail }),
-      }),
+      progress: (event) =>
+        send({
+          type: 'fleetCleanupProgress',
+          requestId,
+          step: event.step,
+          machine: event.machine,
+          path: event.path,
+          branch: event.branch,
+          status: event.status,
+          ...(event.detail === undefined ? {} : { detail: event.detail }),
+        }),
     },
   )
-    .then((summary) => send({
-      type: 'fleetCleanupDone',
-      requestId,
-      ok: summary.ok,
-      staged: summary.staged,
-      cleaned: summary.cleaned,
-      failed: summary.failed,
-      skipped: summary.skipped,
-      ...(summary.refused === undefined ? {} : { refused: summary.refused }),
-    }))
+    .then((summary) =>
+      send({
+        type: 'fleetCleanupDone',
+        requestId,
+        ok: summary.ok,
+        staged: summary.staged,
+        cleaned: summary.cleaned,
+        failed: summary.failed,
+        skipped: summary.skipped,
+        ...(summary.refused === undefined ? {} : { refused: summary.refused }),
+      }),
+    )
     .catch((error: unknown) => send(commandFailure(requestId, error)));
 }
 
 /** The hub's own words reach the board for a refused command; anything else stays generic. */
 function commandFailure(requestId: string, error: unknown): ServerMessage {
-  if (error instanceof FleetUnavailableError) return commandResult(requestId, 'unavailable', FLEET_REASON_UNAVAILABLE);
-  if (error instanceof Error && (error.name === 'FleetCommandKeyError' || error.message.startsWith('Hub từ chối lệnh'))) {
+  if (error instanceof FleetUnavailableError)
+    return commandResult(requestId, 'unavailable', FLEET_REASON_UNAVAILABLE);
+  if (
+    error instanceof Error &&
+    (error.name === 'FleetCommandKeyError' || error.message.startsWith('Hub từ chối lệnh'))
+  ) {
     return commandResult(requestId, 'failed', error.message);
   }
   return commandResult(requestId, 'failed', FLEET_REASON_COMMAND_FAILED);
@@ -594,8 +730,10 @@ function commandFailure(requestId: string, error: unknown): ServerMessage {
 
 function failure(requestId: string, error: unknown): ServerMessage {
   if (error instanceof CloudControlError) {
-    if (error.code === 'bad_input') return commandResult(requestId, 'failed', FLEET_REASON_BAD_INPUT);
-    if (error.code === 'no_machine') return commandResult(requestId, 'unavailable', FLEET_REASON_NO_MACHINE);
+    if (error.code === 'bad_input')
+      return commandResult(requestId, 'failed', FLEET_REASON_BAD_INPUT);
+    if (error.code === 'no_machine')
+      return commandResult(requestId, 'unavailable', FLEET_REASON_NO_MACHINE);
     return commandResult(requestId, 'failed', error.message);
   }
   return commandResult(requestId, 'failed', FLEET_REASON_COMMAND_FAILED);

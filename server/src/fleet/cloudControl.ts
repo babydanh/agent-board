@@ -29,7 +29,7 @@ import {
   PROJECT_COMMENT_MAX_LENGTH,
   PROJECT_COMMENT_SNIPPET_MAX_LENGTH,
 } from '../projects/comments.js';
-import type { PtySessionManager } from '../terminal/ptySessionManager.js';
+import type { PtySessionManagerPort } from '../rust/terminal.js';
 import {
   FLEET_ACCOUNT_CACHE_MS,
   FLEET_ASK_CACHE_MS,
@@ -116,7 +116,11 @@ export class CloudControl {
 
   constructor(private readonly deps: CloudControlDeps = defaultDeps()) {}
 
-  async openTerminal(ptyManager: PtySessionManager, machine: string, session: string): Promise<number> {
+  async openTerminal(
+    ptyManager: PtySessionManagerPort,
+    machine: string,
+    session: string,
+  ): Promise<number> {
     if (!FLEET_MACHINE_NAME.test(machine) || !FLEET_SESSION_NAME.test(session)) {
       throw new CloudControlError('bad_input', 'invalid name');
     }
@@ -148,7 +152,13 @@ export class CloudControl {
     return terminalId;
   }
 
-  async createTask(machine: string, repo: unknown, slug: string, prompt: string, engine: unknown = 'claude'): Promise<string> {
+  async createTask(
+    machine: string,
+    repo: unknown,
+    slug: string,
+    prompt: string,
+    engine: unknown = 'claude',
+  ): Promise<string> {
     if (
       !FLEET_MACHINE_NAME.test(machine) ||
       !isTaskRepo(repo) ||
@@ -164,14 +174,29 @@ export class CloudControl {
     // instead of quietly starting Claude.
     const engineArgs = engine === 'claude' ? [] : ['--engine', engine];
     const result = await this.deps.run(
-      ['exec', machine, '--timeout', '300', '--stdin', '--', 'cloud-giao', ...engineArgs, repo, slug, machine],
+      [
+        'exec',
+        machine,
+        '--timeout',
+        '300',
+        '--stdin',
+        '--',
+        'cloud-giao',
+        ...engineArgs,
+        repo,
+        slug,
+        machine,
+      ],
       home,
       prompt,
     );
     if (result.code !== 0 || !/^OK /m.test(result.stdout)) {
       const said = `${result.stdout}\n${result.stderr}`.trim().split('\n').filter(Boolean).pop();
       if (engine !== 'claude' && result.code === 2 && said?.startsWith('Repo phai la')) {
-        throw new CloudControlError('failed', `Máy ${machine} chưa hỗ trợ ${engine}: cloud-giao còn bản cũ, cần đẩy bản mới (fleet/cloud-giao) lên máy bằng dong-bo-cloud`);
+        throw new CloudControlError(
+          'failed',
+          `Máy ${machine} chưa hỗ trợ ${engine}: cloud-giao còn bản cũ, cần đẩy bản mới (fleet/cloud-giao) lên máy bằng dong-bo-cloud`,
+        );
       }
       throw new CloudControlError('failed', said ?? `cloud-giao exit ${result.code}`);
     }
@@ -184,7 +209,23 @@ export class CloudControl {
       throw new CloudControlError('bad_input', 'invalid task');
     }
     const home = await this.#wake(machine);
-    const result = await this.deps.run(['exec', machine, '--timeout', '120', '--stdin', '--', 'bash', '-s', '--', slug, ...(pushFirst ? ['push'] : [])], home, TASK_CLEAN_SCRIPT);
+    const result = await this.deps.run(
+      [
+        'exec',
+        machine,
+        '--timeout',
+        '120',
+        '--stdin',
+        '--',
+        'bash',
+        '-s',
+        '--',
+        slug,
+        ...(pushFirst ? ['push'] : []),
+      ],
+      home,
+      TASK_CLEAN_SCRIPT,
+    );
     if (result.code !== 0 || !/^OK /m.test(result.stdout)) {
       const said = `${result.stdout}\n${result.stderr}`.trim().split('\n').filter(Boolean).pop();
       throw new CloudControlError('failed', said ?? `clean exit ${result.code}`);
@@ -193,11 +234,19 @@ export class CloudControl {
 
   /** Keeps one prompt image on the machine and returns its path there, so an agent running on it can open the image. */
   async uploadImage(machine: string, fileName: string, dataBase64: string): Promise<string> {
-    if (!FLEET_MACHINE_NAME.test(machine) || !IMAGE_UPLOAD_NAME.test(fileName) || !IMAGE_UPLOAD_BASE64.test(dataBase64)) {
+    if (
+      !FLEET_MACHINE_NAME.test(machine) ||
+      !IMAGE_UPLOAD_NAME.test(fileName) ||
+      !IMAGE_UPLOAD_BASE64.test(dataBase64)
+    ) {
       throw new CloudControlError('bad_input', 'invalid image');
     }
     const home = await this.#wake(machine);
-    const result = await this.deps.run(['exec', machine, '--timeout', '60', '--stdin', '--', 'bash', '-s', '--', fileName], home, imageUploadScript(dataBase64));
+    const result = await this.deps.run(
+      ['exec', machine, '--timeout', '60', '--stdin', '--', 'bash', '-s', '--', fileName],
+      home,
+      imageUploadScript(dataBase64),
+    );
     const path = /^OK (\S+)$/m.exec(result.stdout)?.[1];
     if (result.code !== 0 || path === undefined) {
       const said = `${result.stdout}\n${result.stderr}`.trim().split('\n').filter(Boolean).pop();
@@ -212,7 +261,11 @@ export class CloudControl {
       throw new CloudControlError('bad_input', 'invalid session');
     }
     const home = await this.#wake(machine);
-    const result = await this.deps.run(['exec', machine, '--timeout', '90', '--stdin', '--', 'bash', '-s', '--', slug], home, SESSION_RESTART_SCRIPT);
+    const result = await this.deps.run(
+      ['exec', machine, '--timeout', '90', '--stdin', '--', 'bash', '-s', '--', slug],
+      home,
+      SESSION_RESTART_SCRIPT,
+    );
     if (result.code !== 0 || !/^OK /m.test(result.stdout)) {
       const said = `${result.stdout}\n${result.stderr}`.trim().split('\n').filter(Boolean).pop();
       throw new CloudControlError('failed', said ?? `restart exit ${result.code}`);
@@ -225,7 +278,11 @@ export class CloudControl {
       throw new CloudControlError('bad_input', 'invalid lavish session');
     }
     const home = await this.#wake(machine);
-    const result = await this.deps.run(['exec', machine, '--timeout', '60', '--stdin', '--', 'bash', '-s', '--', key], home, LAVISH_DELETE_SCRIPT);
+    const result = await this.deps.run(
+      ['exec', machine, '--timeout', '60', '--stdin', '--', 'bash', '-s', '--', key],
+      home,
+      LAVISH_DELETE_SCRIPT,
+    );
     if (result.code !== 0 || !/^OK /m.test(result.stdout)) {
       const said = `${result.stdout}\n${result.stderr}`.trim().split('\n').filter(Boolean).pop();
       throw new CloudControlError('failed', said ?? `lavish delete exit ${result.code}`);
@@ -288,19 +345,33 @@ export class CloudControl {
         'else echo "(file nhi phan hoac rong)"; fi; done',
     ].join('; ');
     const result = await this.deps.run(
-      ['exec', machine, '--timeout', '120', '--', `{ ${script}; } 2>&1 | head -c ${FLEET_DIFF_MAX_BYTES + 1}`],
+      [
+        'exec',
+        machine,
+        '--timeout',
+        '120',
+        '--',
+        `{ ${script}; } 2>&1 | head -c ${FLEET_DIFF_MAX_BYTES + 1}`,
+      ],
       home,
     );
-    if (result.code !== 0) throw new CloudControlError('failed', result.stdout.trim().split('\n').pop() ?? 'git failed');
+    if (result.code !== 0)
+      throw new CloudControlError('failed', result.stdout.trim().split('\n').pop() ?? 'git failed');
     const truncated = Buffer.byteLength(result.stdout) > FLEET_DIFF_MAX_BYTES;
-    return { text: truncated ? result.stdout.slice(0, FLEET_DIFF_MAX_BYTES) : result.stdout, truncated };
+    return {
+      text: truncated ? result.stdout.slice(0, FLEET_DIFF_MAX_BYTES) : result.stdout,
+      truncated,
+    };
   }
 
   /**
    * The tmux scrollback of one session, read once so the board can scroll it locally (every step of a live
    * scroll costs a full network round trip). Wrapped lines are joined (`-J`) so the board re-wraps to its own width.
    */
-  async readHistory(machine: string, session: string): Promise<{ text: string; truncated: boolean }> {
+  async readHistory(
+    machine: string,
+    session: string,
+  ): Promise<{ text: string; truncated: boolean }> {
     if (!FLEET_MACHINE_NAME.test(machine) || !FLEET_SESSION_NAME.test(session)) {
       throw new CloudControlError('bad_input', 'invalid session');
     }
@@ -310,7 +381,11 @@ export class CloudControl {
       `out=$(tmux capture-pane -p -e -J -S -${FLEET_HISTORY_LINES} -t '${session}' 2>&1) || { echo "$out"; exit 1; }; ` +
       `printf '%s\\n' "$out" | tail -c ${FLEET_HISTORY_MAX_BYTES + 1}`;
     const result = await this.deps.run(['exec', machine, '--timeout', '60', '--', script], home);
-    if (result.code !== 0) throw new CloudControlError('failed', result.stdout.trim().split('\n').pop() ?? 'history failed');
+    if (result.code !== 0)
+      throw new CloudControlError(
+        'failed',
+        result.stdout.trim().split('\n').pop() ?? 'history failed',
+      );
     const bytes = Buffer.from(result.stdout);
     if (bytes.length <= FLEET_HISTORY_MAX_BYTES) return { text: result.stdout, truncated: false };
     // Keep the newest bytes and start on a whole line: the cut may fall inside a line or an escape sequence.
@@ -320,7 +395,8 @@ export class CloudControl {
 
   /** Build a GitRunner pinned to one reported cloud account; engine calls run with argv-only git commands. */
   async gitRunner(machine: string): Promise<GitRunner> {
-    if (!FLEET_MACHINE_NAME.test(machine)) throw new CloudControlError('bad_input', 'invalid machine');
+    if (!FLEET_MACHINE_NAME.test(machine))
+      throw new CloudControlError('bad_input', 'invalid machine');
     const home = await this.#wake(machine);
     return {
       run: async (cwd, args, options) => {
@@ -334,20 +410,43 @@ export class CloudControl {
           !Number.isSafeInteger(options.maxBytes) ||
           options.maxBytes <= 0
         ) {
-          return { ok: false, code: 1, stdout: '', stderr: 'invalid remote git request', timedOut: false, truncated: false };
+          return {
+            ok: false,
+            code: 1,
+            stdout: '',
+            stderr: 'invalid remote git request',
+            timedOut: false,
+            truncated: false,
+          };
         }
         const command = `git --no-optional-locks -C ${shellQuote(cwd)} ${args.map(shellQuote).join(' ')}`;
         if (Buffer.byteLength(command) > 32_768) {
-          return { ok: false, code: 1, stdout: '', stderr: 'remote git request too large', timedOut: false, truncated: false };
+          return {
+            ok: false,
+            code: 1,
+            stdout: '',
+            stderr: 'remote git request too large',
+            timedOut: false,
+            truncated: false,
+          };
         }
         try {
           const result = await this.deps.run(
-            ['exec', machine, '--timeout', String(Math.max(1, Math.ceil(options.timeoutMs / 1_000))), '--', command],
+            [
+              'exec',
+              machine,
+              '--timeout',
+              String(Math.max(1, Math.ceil(options.timeoutMs / 1_000))),
+              '--',
+              command,
+            ],
             home,
           );
           const output = Buffer.from(result.stdout, 'utf8');
           const truncated = output.length > options.maxBytes;
-          const stdout = truncated ? output.subarray(0, options.maxBytes).toString('utf8') : result.stdout;
+          const stdout = truncated
+            ? output.subarray(0, options.maxBytes).toString('utf8')
+            : result.stdout;
           const timedOut = result.code === 124;
           return {
             ok: options.okCodes.includes(result.code) && !timedOut,
@@ -375,7 +474,12 @@ export class CloudControl {
   async sendDiffComment(
     machine: string,
     session: string,
-    comment: { readonly file: string; readonly line: number; readonly snippet: string; readonly content: string },
+    comment: {
+      readonly file: string;
+      readonly line: number;
+      readonly snippet: string;
+      readonly content: string;
+    },
   ): Promise<void> {
     const content = comment.content.trim();
     if (
@@ -405,7 +509,10 @@ export class CloudControl {
       text,
     );
     if (result.code !== 0) {
-      throw new CloudControlError('failed', result.stdout.trim().split('\n').pop() ?? 'tmux comment failed');
+      throw new CloudControlError(
+        'failed',
+        result.stdout.trim().split('\n').pop() ?? 'tmux comment failed',
+      );
     }
   }
 
@@ -414,10 +521,17 @@ export class CloudControl {
    * starts or wakes the machine (a sleeping one has nothing asking), and any failure reads as "none asking".
    */
   async peekAsking(machine: string, sessions: readonly string[]): Promise<Map<string, string>> {
-    if (!FLEET_MACHINE_NAME.test(machine) || !sessions.every((name) => FLEET_SESSION_NAME.test(name))) return new Map();
+    if (
+      !FLEET_MACHINE_NAME.test(machine) ||
+      !sessions.every((name) => FLEET_SESSION_NAME.test(name))
+    )
+      return new Map();
     try {
       const home = await this.#accountFor(machine);
-      const result = await this.deps.run(['exec', machine, '--timeout', String(FLEET_ASK_PEEK_TIMEOUT_S), '--', PANE_PEEK_SCRIPT], home);
+      const result = await this.deps.run(
+        ['exec', machine, '--timeout', String(FLEET_ASK_PEEK_TIMEOUT_S), '--', PANE_PEEK_SCRIPT],
+        home,
+      );
       if (result.code !== 0) return new Map();
       const wanted = new Set(sessions);
       return new Map([...parsePanePeek(result.stdout)].filter(([name]) => wanted.has(name)));
@@ -433,7 +547,20 @@ export class CloudControl {
   async peekPrompts(machine: string): Promise<Map<string, string[]>> {
     if (!FLEET_MACHINE_NAME.test(machine)) return new Map();
     const home = await this.#accountFor(machine);
-    const result = await this.deps.run(['exec', machine, '--timeout', String(FLEET_PROMPT_PEEK_TIMEOUT_S), '--stdin', '--', 'bash', '-s'], home, PANE_PROMPTS_SCRIPT);
+    const result = await this.deps.run(
+      [
+        'exec',
+        machine,
+        '--timeout',
+        String(FLEET_PROMPT_PEEK_TIMEOUT_S),
+        '--stdin',
+        '--',
+        'bash',
+        '-s',
+      ],
+      home,
+      PANE_PROMPTS_SCRIPT,
+    );
     if (result.code !== 0) throw new CloudControlError('failed', `prompt read exit ${result.code}`);
     return parsePanePrompts(result.stdout);
   }
@@ -444,9 +571,12 @@ export class CloudControl {
    * kept for FLEET_ASK_CACHE_MS so a polling board does not turn into a burst of execs.
    */
   async readRunningTmux(): Promise<FleetHubResponse> {
-    if (this.#fallback !== null && this.deps.now() - this.#fallback.at < FLEET_ASK_CACHE_MS) return this.#fallback.response;
+    if (this.#fallback !== null && this.deps.now() - this.#fallback.at < FLEET_ASK_CACHE_MS)
+      return this.#fallback.response;
     const homes = await this.deps.listConfigHomes();
-    const listings = await Promise.all(homes.map((home) => this.deps.run(['ls', '--json'], home).catch(() => null)));
+    const listings = await Promise.all(
+      homes.map((home) => this.deps.run(['ls', '--json'], home).catch(() => null)),
+    );
     const owner = new Map<string, string>();
     const asleep = new Set<string>();
     homes.forEach((home, index) => {
@@ -458,33 +588,65 @@ export class CloudControl {
     });
     const nowMs = this.deps.now();
     // A sleeping machine is listed as never seen (received_at 0 reads as "stale"): nothing is run on it.
-    const sleepers = [...asleep].map((name): FleetHubMachine => ({ agent_id: name, received_at: 0, sessions: [], repos: [], tmux: [] }));
+    const sleepers = [...asleep].map((name): FleetHubMachine => ({
+      agent_id: name,
+      received_at: 0,
+      sessions: [],
+      repos: [],
+      tmux: [],
+    }));
     const answers = await Promise.all(
       [...owner].map(async ([name, home]): Promise<FleetHubMachine | null> => {
         try {
-          const result = await this.deps.run(['exec', name, '--timeout', String(FLEET_PROMPT_PEEK_TIMEOUT_S), '--', TMUX_PANES_SCRIPT], home);
+          const result = await this.deps.run(
+            [
+              'exec',
+              name,
+              '--timeout',
+              String(FLEET_PROMPT_PEEK_TIMEOUT_S),
+              '--',
+              TMUX_PANES_SCRIPT,
+            ],
+            home,
+          );
           if (result.code !== 0) return null;
-          return { agent_id: name, received_at: nowMs, sessions: [], repos: [], tmux: parseTmuxPanes(result.stdout, nowMs / 1000) };
+          return {
+            agent_id: name,
+            received_at: nowMs,
+            sessions: [],
+            repos: [],
+            tmux: parseTmuxPanes(result.stdout, nowMs / 1000),
+          };
         } catch {
           return null;
         }
       }),
     );
-    const response: FleetHubResponse = { now: nowMs, machines: [...answers.filter((machine) => machine !== null), ...sleepers] };
+    const response: FleetHubResponse = {
+      now: nowMs,
+      machines: [...answers.filter((machine) => machine !== null), ...sleepers],
+    };
     this.#fallback = { at: nowMs, response };
     return response;
   }
 
   /** Starts a paused or suspended machine on the user's request; fails only when InstaBox accepted neither `start` nor `wake`. */
   async wakeMachine(machine: string): Promise<void> {
-    if (!FLEET_MACHINE_NAME.test(machine)) throw new CloudControlError('bad_input', 'invalid machine');
+    if (!FLEET_MACHINE_NAME.test(machine))
+      throw new CloudControlError('bad_input', 'invalid machine');
     const home = await this.#accountFor(machine);
     const answers = await Promise.all([
       this.deps.run(['start', machine], home).catch(() => undefined),
       this.deps.run(['wake', machine], home).catch(() => undefined),
     ]);
     if (answers.every((answer) => answer?.code !== 0)) {
-      const said = answers.map((answer) => `${answer?.stdout ?? ''}\n${answer?.stderr ?? ''}`).join('\n').trim().split('\n').filter(Boolean).pop();
+      const said = answers
+        .map((answer) => `${answer?.stdout ?? ''}\n${answer?.stderr ?? ''}`)
+        .join('\n')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .pop();
       throw new CloudControlError('failed', said ?? 'instabox start/wake failed');
     }
   }
@@ -500,7 +662,9 @@ export class CloudControl {
       this.deps.run(['start', machine], home).catch(() => undefined),
       this.deps.run(['wake', machine], home).catch(() => undefined),
     ]);
-    const until = answers.map((answer) => (answer ? cooldownUntil(`${answer.stdout}\n${answer.stderr}`) : null)).find((at) => at !== null);
+    const until = answers
+      .map((answer) => (answer ? cooldownUntil(`${answer.stdout}\n${answer.stderr}`) : null))
+      .find((at) => at !== null);
     if (until) throw new CloudControlError('failed', cooldownReason(machine, until));
     return home;
   }
@@ -511,7 +675,9 @@ export class CloudControl {
       const byMachine = new Map<string, string>();
       // One `ls` per signed-in account, in parallel (each takes 3-5 s); the first account listing a name owns it.
       const homes = await this.deps.listConfigHomes();
-      const listings = await Promise.all(homes.map((home) => this.deps.run(['ls', '--json'], home).catch(() => null)));
+      const listings = await Promise.all(
+        homes.map((home) => this.deps.run(['ls', '--json'], home).catch(() => null)),
+      );
       homes.forEach((home, index) => {
         for (const name of machineNames(listings[index]?.stdout ?? '')) {
           if (!byMachine.has(name)) byMachine.set(name, home);
@@ -530,7 +696,9 @@ export function machineNames(json: string): string[] {
     const parsed: unknown = JSON.parse(json);
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((box: unknown) =>
-      box && typeof box === 'object' && 'name' in box && typeof box.name === 'string' ? [box.name] : [],
+      box && typeof box === 'object' && 'name' in box && typeof box.name === 'string'
+        ? [box.name]
+        : [],
     );
   } catch {
     return [];
@@ -559,7 +727,9 @@ function defaultDeps(): CloudControlDeps {
       const names = await readdir(extra, { withFileTypes: true }).catch(() => []);
       return [
         path.join(os.homedir(), '.config'),
-        ...names.filter((entry) => entry.isDirectory()).map((entry) => path.join(extra, entry.name)),
+        ...names
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(extra, entry.name)),
       ];
     },
     async forward(machine, remotePort, configHome) {
@@ -578,7 +748,10 @@ function defaultDeps(): CloudControlDeps {
       const stopTree = (): void => {
         if (exited || child.pid === undefined) return;
         if (process.platform === 'win32') {
-          spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+          spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
         } else {
           try {
             process.kill(-child.pid, 'SIGTERM');
@@ -615,7 +788,9 @@ function defaultDeps(): CloudControlDeps {
           },
           (error, stdout, stderr) => {
             const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
-            console.log(`[Fleet] instabox ${args[0]} ${args[1] ?? ''}: ${Date.now() - started} ms, exit ${code}`);
+            console.log(
+              `[Fleet] instabox ${args[0]} ${args[1] ?? ''}: ${Date.now() - started} ms, exit ${code}`,
+            );
             resolve({ code, stdout: String(stdout), stderr: String(stderr) });
           },
         );

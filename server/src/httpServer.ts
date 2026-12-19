@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { extname } from 'node:path';
 
@@ -18,8 +19,11 @@ import type { AgentStateStore } from './agentStateStore.js';
 import {
   type AssetCache,
   handleClientMessage,
+  librarySlice,
+  projectFamily,
   type ReloadAssetsSideEffect,
   type SetHooksEnabledSideEffect,
+  socketClosed,
 } from './clientMessageHandler.js';
 import type { BrowserReaperControl } from './company/browserReaper.js';
 import type { CompanyCommandServices, CompanyWorkspaceControl } from './company/clientCommands.js';
@@ -41,15 +45,16 @@ import { getFleetBranchCollisionStatus, getFleetGuardRiskCounts } from './fleet/
 import { transcriptFile } from './herdr/agentReply.js';
 import type { HerdrLink } from './herdr/herdrLink.js';
 import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
-import { resolveProofPath } from './library/storage.js';
-import { handleProjectMessage, type ProjectCommandContext } from './projects/handler.js';
+import type { ProjectCommandContext } from './projects/handler.js';
 import { buildProjectTreeSnapshot, herdrProjectSessions } from './projects/projectTree.js';
 import { createTranscriptProgress, type TranscriptFacts } from './projects/sessionProgress.js';
 import { processAlive } from './projects/sessionStop.js';
+import { type FleetSeam, rustFleet } from './rust/fleet.js';
+import { rustSlice } from './rust/slices.js';
+import type { PtySessionManagerPort } from './rust/terminal.js';
 import { registerShareRoutes } from './share/shareRoutes.js';
 import { ShareStore } from './share/shareStore.js';
 import { createShareTargets, type ShareTargets } from './share/targets.js';
-import type { PtySessionManager } from './terminal/ptySessionManager.js';
 import { registerTerminalRoutes } from './terminal/terminalRoutes.js';
 import type { AgentState } from './types.js';
 import { createNodeVoice, registerVoiceRoutes, type VoiceService } from './voice/voiceRoutes.js';
@@ -108,7 +113,7 @@ export interface HttpServerOptions {
   getLocalGuard?: () => GitGuardReport | null;
   /** PTY terminals for standalone-launched agents. Absent = terminal feature off
    *  (VS Code embedded mode, where the editor owns terminals). */
-  ptyManager?: PtySessionManager;
+  ptyManager?: PtySessionManagerPort;
   /** View-only share links. Standalone with a terminal manager gets a fresh store when absent. */
   shares?: ShareStore;
   /** What a share link may point at; derived from this server's terminals, herdr link and company folders when absent. */
@@ -200,8 +205,8 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
     token: options.token,
     sessions: () => agentSessions(options),
     folders: () => agentFolders(options),
-    guardRiskCounts: () => getFleetGuardRiskCounts(options.getLocalGuard),
-    branchCollisions: () => getFleetBranchCollisionStatus(options.ledger ?? null),
+    guardRiskCounts: () => fleetCounts(options).guardRiskCounts(),
+    branchCollisions: () => fleetCounts(options).branchCollisions(),
   });
   registerVoiceRoutes(app, { token: options.token, voice: options.voice ?? createNodeVoice() });
 
@@ -231,7 +236,7 @@ function registerLibraryProofRoute(app: FastifyInstance, token: string): void {
     }
 
     try {
-      const proofPath = await resolveProofPath(request.params.proofId);
+      const proofPath = await librarySlice().resolveProofPath(request.params.proofId);
       return reply
         .type(
           LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION[extname(proofPath).toLowerCase()] ??
@@ -242,6 +247,20 @@ function registerLibraryProofRoute(app: FastifyInstance, token: string): void {
       return reply.code(404).send({ error: LIBRARY_PROOF_NOT_FOUND_REASON });
     }
   });
+}
+
+/** The agent routes' fleet counts: Rust's when `fleet` is listed, else read in Node. */
+function fleetCounts(
+  options: HttpServerOptions,
+): Pick<FleetSeam, 'guardRiskCounts' | 'branchCollisions'> {
+  return rustSlice<Pick<FleetSeam, 'guardRiskCounts' | 'branchCollisions'>>(
+    'fleet',
+    rustFleet,
+    () => ({
+      guardRiskCounts: () => getFleetGuardRiskCounts(options.getLocalGuard),
+      branchCollisions: () => getFleetBranchCollisionStatus(options.ledger ?? null),
+    }),
+  );
 }
 
 /** One transcript reader for the process: it remembers how far each transcript was read. */
@@ -379,6 +398,8 @@ function registerWebSocketRoute(
     }
 
     const { store } = options;
+    // Slices that keep state per socket (F kind) key on this id; its close reaches them below.
+    const socketId = randomUUID();
     let projectTreeRequested = false;
     let projectTreeTimer: NodeJS.Timeout | undefined;
     // Sessions change state (working → idle) without any event the server hears: poll while the tree is shown.
@@ -394,13 +415,13 @@ function registerWebSocketRoute(
       if (!projectTreeRequested || !privileged || projectTreeTimer !== undefined) return;
       projectTreeTimer = setTimeout(() => {
         projectTreeTimer = undefined;
-        handleProjectMessage(
+        projectFamily().handle(
           { type: 'projectTreeRequest', requestId: 'project-tree-refresh' },
           (message) => {
             gate.observeOutbound(message as unknown as Record<string, unknown>);
             safeSend(socket, message as unknown as Record<string, unknown>);
           },
-          projectContext(),
+          { ...projectContext(), socketId },
         );
       }, 250);
       projectTreeTimer.unref?.();
@@ -476,6 +497,7 @@ function registerWebSocketRoute(
             safeSend(socket, m);
           },
           {
+            socketId,
             store,
             runtime: options.runtime,
             cache: options.assetCache ?? null,
@@ -517,6 +539,7 @@ function registerWebSocketRoute(
       unsubscribeLedger?.();
       unsubscribeHerdr?.();
       gate.dispose();
+      socketClosed(socketId);
     });
   });
 }

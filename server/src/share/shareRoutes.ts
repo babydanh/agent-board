@@ -14,7 +14,11 @@
 
 import type { FastifyInstance } from 'fastify';
 
-import { SHARE_ASSET_PREFIX, SHARE_PAGE_PREFIX, SHARE_WS_PREFIX } from '../../../core/src/constants.js';
+import {
+  SHARE_ASSET_PREFIX,
+  SHARE_PAGE_PREFIX,
+  SHARE_WS_PREFIX,
+} from '../../../core/src/constants.js';
 import { encodeTerminalFrame } from '../../../core/src/terminalFrames.js';
 import {
   WS_CLOSE_FORBIDDEN_ORIGIN,
@@ -23,7 +27,7 @@ import {
   WS_CLOSE_SHARE_FULL,
   WS_CLOSE_SHARE_UNKNOWN,
 } from '../constants.js';
-import type { PtySession } from '../terminal/ptySessionManager.js';
+import type { PtySessionPort } from '../rust/terminal.js';
 import { isAllowedWebSocketOrigin } from '../wsAuth.js';
 import type { ShareStore, ShareTarget } from './shareStore.js';
 
@@ -35,7 +39,8 @@ const TOKEN_PATTERN = '^[A-Za-z0-9_-]{16,64}$';
 const WS_OPEN = 1;
 
 /** What the viewer reads of a screen: its snapshot, the output, the exit. Never a way to write. */
-export type ShareFeed = Pick<PtySession, 'cols' | 'rows' | 'snapshot' | 'onData' | 'onExit'>;
+export type ShareFeed = Pick<PtySessionPort, 'cols' | 'rows' | 'snapshot' | 'onData' | 'onExit'> &
+  Partial<Pick<PtySessionPort, 'onReplay'>>;
 
 export interface ShareRoutesOptions {
   readonly shares: ShareStore;
@@ -82,7 +87,8 @@ export function registerShareRoutes(app: FastifyInstance, options: ShareRoutesOp
 
   // A link that ends while people are watching closes their sockets at once.
   const stopListening = shares.onEnd((share) => {
-    for (const socket of viewers.get(share.token) ?? []) socket.close(WS_CLOSE_SHARE_ENDED, 'share ended');
+    for (const socket of viewers.get(share.token) ?? [])
+      socket.close(WS_CLOSE_SHARE_ENDED, 'share ended');
     viewers.delete(share.token);
   });
   const sweeper = setInterval(() => shares.sweep(), SWEEP_INTERVAL_MS);
@@ -94,9 +100,20 @@ export function registerShareRoutes(app: FastifyInstance, options: ShareRoutesOp
 
   app.get<{ Params: { token: string } }>(
     `${SHARE_PAGE_PREFIX}/:token`,
-    { schema: { params: { type: 'object', properties: { token: { type: 'string', pattern: TOKEN_PATTERN } }, required: ['token'] } } },
+    {
+      schema: {
+        params: {
+          type: 'object',
+          properties: { token: { type: 'string', pattern: TOKEN_PATTERN } },
+          required: ['token'],
+        },
+      },
+    },
     (request, reply) => {
-      reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer').header('X-Robots-Tag', 'noindex, nofollow');
+      reply
+        .header('Cache-Control', 'no-store')
+        .header('Referrer-Policy', 'no-referrer')
+        .header('X-Robots-Tag', 'noindex, nofollow');
       reply.header(
         'Content-Security-Policy',
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -112,7 +129,13 @@ export function registerShareRoutes(app: FastifyInstance, options: ShareRoutesOp
     `${SHARE_WS_PREFIX}/:token`,
     {
       websocket: true,
-      schema: { params: { type: 'object', properties: { token: { type: 'string', pattern: TOKEN_PATTERN } }, required: ['token'] } },
+      schema: {
+        params: {
+          type: 'object',
+          properties: { token: { type: 'string', pattern: TOKEN_PATTERN } },
+          required: ['token'],
+        },
+      },
     },
     (socket: ViewerSocket, request) => {
       if (!isAllowedWebSocketOrigin(request.headers.origin, request.headers.host)) {
@@ -148,20 +171,35 @@ export function registerShareRoutes(app: FastifyInstance, options: ShareRoutesOp
         if (replaySent) send(frame);
         else waiting.push(frame);
       };
-      const offData = feed.onData((chunk) => forward(encodeTerminalFrame({ type: 'output', data: chunk })));
-      const offExit = feed.onExit((exit) => forward(encodeTerminalFrame({ type: 'exit', exitCode: exit.exitCode, ...(exit.signal === undefined ? {} : { signal: exit.signal }) })));
+      const offData = feed.onData((chunk) =>
+        forward(encodeTerminalFrame({ type: 'output', data: chunk })),
+      );
+      const offExit = feed.onExit((exit) =>
+        forward(
+          encodeTerminalFrame({
+            type: 'exit',
+            exitCode: exit.exitCode,
+            ...(exit.signal === undefined ? {} : { signal: exit.signal }),
+          }),
+        ),
+      );
       void feed.snapshot().then((data) => {
         send(encodeTerminalFrame({ type: 'replay', data, cols: feed.cols, rows: feed.rows }));
         replaySent = true;
         for (const frame of waiting) send(frame);
         waiting.length = 0;
       });
+      // A whole-screen redraw from the terminal port (§12b.4.5) reaches viewers as a fresh replay.
+      const offReplay = feed.onReplay?.((snapshot) =>
+        forward(encodeTerminalFrame({ type: 'replay', ...snapshot })),
+      );
 
       // A viewer cannot talk to the process: whatever it sends is dropped unread.
       socket.on('message', () => undefined);
       socket.on('close', () => {
         offData();
         offExit();
+        offReplay?.();
         watching.delete(socket);
         if (watching.size === 0) viewers.delete(token);
       });

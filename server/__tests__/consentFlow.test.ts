@@ -84,7 +84,7 @@ describe('clientMessageHandler: hooks consent flow', () => {
     store = new AgentStateStore();
     store.setAdapter(new FileStateAdapter({ namespace: 'standalone' }));
     sent = [];
-    ctx = { store, cache: null, privileged: true };
+    ctx = { socketId: 'test-socket', store, cache: null, privileged: true };
   });
 
   afterEach(() => {

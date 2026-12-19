@@ -12,13 +12,17 @@ import { join } from 'node:path';
 import type { CompanyWorkItemsMessage, LedgerOverlapScan } from '../../../../core/src/messages.js';
 import { lastAgentReply } from '../../herdr/agentReply.js';
 import type { HerdrLink } from '../../herdr/herdrLink.js';
+import { type RunnersSeam, rustRunners } from '../../rust/runners.js';
+import { rustSlice } from '../../rust/slices.js';
 import { createAgyRuns } from '../agyCode/agyRuns.js';
+import { createAgyTurnRunner } from '../agyCode/agyTurnRunner.js';
 import { loadClaudeAgentNames } from '../claudeCode/claudeAgents.js';
 import { createClaudeAuthProbe } from '../claudeCode/claudeAuth.js';
 import { createClaudeMcpSource } from '../claudeCode/claudeMcpSource.js';
 import { createClaudeRuns } from '../claudeCode/claudeRuns.js';
+import { createClaudeTurnRunner } from '../claudeCode/claudeTurnRunner.js';
 import type { CompanyCoordinator } from '../companyCoordinator.js';
-import type { LeaderRunner } from '../squad/squadRunner.js';
+import { createOmpLeaderRunner, type LeaderRunner } from '../squad/squadRunner.js';
 import { loadAgentCatalog } from './agentCatalog.js';
 import { listFolderRepos } from './folderRepos.js';
 import {
@@ -38,7 +42,10 @@ import {
 } from './workItemService.js';
 import { WorkItemFileStore } from './workItemStore.js';
 /** The herdr calls work items make. The process-level link satisfies this. */
-export type WorkItemHerdr = Pick<HerdrLink, 'snapshot' | 'onAgents' | 'prompt' | 'read' | 'startAgent' | 'keys'>;
+export type WorkItemHerdr = Pick<
+  HerdrLink,
+  'snapshot' | 'onAgents' | 'prompt' | 'read' | 'startAgent' | 'keys'
+>;
 
 /** Screen lines read when a pane's result is taken; enough for the last non-empty lines. */
 const RESULT_SCREEN_LINES = 40;
@@ -56,7 +63,11 @@ export interface WorkItemWiringOptions {
   /** Absent when no herdr link runs: herdr assignees are then refused, and omp sessions still work. */
   readonly herdr: WorkItemHerdr | undefined;
   readonly coordinator: WorkItemCoordinator;
-  readonly prepareWorktree?: (input: { readonly folder: string; readonly repo: string; readonly worktree: string }) => Promise<void>;
+  readonly prepareWorktree?: (input: {
+    readonly folder: string;
+    readonly repo: string;
+    readonly worktree: string;
+  }) => Promise<void>;
   readonly publish: (message: CompanyWorkItemsMessage) => void;
   /** The judge role's omp runner: one judge turn per call. */
   readonly judge: LeaderRunner;
@@ -70,7 +81,26 @@ export interface WorkItemWiringOptions {
 /** A started service and the way to stop it. */
 export interface WorkItemWiring {
   readonly service: WorkItemService;
-  dispose(): void;
+  /**
+   * Stops the service. A Rust-served wiring returns a promise that may reject with an error carrying
+   * `settled: Promise<void>` while its folder is still saving (design §12b.4.8).
+   */
+  dispose(): void | Promise<void>;
+}
+
+const NODE_RUNNERS: RunnersSeam = {
+  claudeRuns: () => createClaudeRuns({ newRunId: () => randomUUID() }),
+  agyRuns: () => createAgyRuns({ newRunId: () => randomUUID() }),
+  claudeAuth: () => createClaudeAuthProbe(),
+  claudeMcp: () => createClaudeMcpSource({ configPath: join(homedir(), '.claude.json') }),
+  ompLeader: (options) => createOmpLeaderRunner(options),
+  claudeTurn: (options) => createClaudeTurnRunner(options),
+  agyTurn: (options) => createAgyTurnRunner(options),
+};
+
+/** Every runner the company starts: Rust's when `runners` is listed, else today's factories. */
+export function runnersSlice(): RunnersSeam {
+  return rustSlice('runners', rustRunners, () => NODE_RUNNERS);
 }
 
 /** The ledger the conflict check reads. A host without a ledger has no overlaps to report. */
@@ -230,10 +260,10 @@ export async function startWorkItems(options: WorkItemWiringOptions): Promise<Wo
     judge: (prompt, signal) => options.judge.run(prompt, signal),
     overlaps: () => options.ledger.overlapScans(),
     boardWatching: () => options.ledger.watched(),
-    claude: createClaudeRuns({ newRunId: () => randomUUID() }),
-    agy: createAgyRuns({ newRunId: () => randomUUID() }),
-    claudeAuth: createClaudeAuthProbe(),
-    claudeMcp: createClaudeMcpSource({ configPath: join(homedir(), '.claude.json') }),
+    claude: runnersSlice().claudeRuns(),
+    agy: runnersSlice().agyRuns(),
+    claudeAuth: runnersSlice().claudeAuth(),
+    claudeMcp: runnersSlice().claudeMcp(),
     setLiveRunnerLimits: options.setLiveRunnerLimits,
     isCompactSquadProposal: options.isCompactSquadProposal,
     delivery: {
@@ -244,7 +274,8 @@ export async function startWorkItems(options: WorkItemWiringOptions): Promise<Wo
       run: runCommand,
       fastHandoffScript: join(homedir(), '.omp', 'scripts', 'fast-handoff.ps1'),
       readHandoff,
-      writeHandoff: (worktreePath, content) => writeFile(join(worktreePath, 'HANDOFF.md'), content, 'utf8'),
+      writeHandoff: (worktreePath, content) =>
+        writeFile(join(worktreePath, 'HANDOFF.md'), content, 'utf8'),
     },
   });
   await service.load();
