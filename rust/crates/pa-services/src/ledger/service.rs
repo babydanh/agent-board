@@ -115,7 +115,7 @@ pub(crate) struct Inner {
     hub: Hub,
     config: LedgerConfig,
     source: Arc<Mutex<Source>>,
-    merge: Mutex<MergeBlockCache>,
+    merge: Arc<Mutex<MergeBlockCache>>,
     state: Mutex<State>,
 }
 
@@ -143,7 +143,7 @@ impl Inner {
             hub,
             source: Arc::new(Mutex::new(Source::new(config.db.clone()))),
             config,
-            merge: Mutex::new(MergeBlockCache::default()),
+            merge: Arc::new(Mutex::new(MergeBlockCache::default())),
             state: Mutex::new(State::default()),
         })
     }
@@ -413,7 +413,7 @@ impl Inner {
         scanned: &[(String, RepoScan)],
         now: i64,
     ) -> Vec<pa_protocol::messages::LedgerMergeBlock> {
-        let mut blocks = Vec::new();
+        let mut targets = Vec::with_capacity(scanned.len());
         for (repo, _) in scanned {
             let known = lock(&self.merge).common_dir(repo);
             let common = if let CommonDir::Known(dir) = known {
@@ -426,9 +426,22 @@ impl Inner {
                 }
                 dir
             };
-            blocks.extend(lock(&self.merge).read(repo, common.as_deref(), now));
+            targets.push((repo.clone(), common));
         }
-        blocks
+        // The brief folders are listed and read off the async workers, as the database is.
+        let merge = Arc::clone(&self.merge);
+        let read = tokio::task::spawn_blocking(move || {
+            let mut cache = lock(&merge);
+            targets
+                .iter()
+                .flat_map(|(repo, common)| cache.read(repo, common.as_deref(), now))
+                .collect::<Vec<_>>()
+        })
+        .await;
+        read.unwrap_or_else(|error| {
+            self.log("warn", &format!("merge-lane briefs read failed: {error}"));
+            Vec::new()
+        })
     }
 
     /// The open folder of every repo and checkout in view, keyed by `path_key`.
@@ -879,6 +892,50 @@ mod tests {
         assert_eq!(
             recent_repos(&events, &["C:/b".to_owned(), "C:/x".to_owned()]),
             vec!["c:/a", "C:/B", "C:/x"]
+        );
+    }
+
+    #[tokio::test]
+    async fn merge_blocks_should_read_the_briefs_of_a_known_common_dir() {
+        let common =
+            std::env::temp_dir().join(format!("pa-ledger-svc-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&common);
+        std::fs::create_dir_all(common.join("merge-lane")).unwrap();
+        let now = now_ms();
+        let stamp = format_time(now - 60_000)
+            .replace(['-', ':'], "")
+            .replace(' ', "-");
+        std::fs::write(
+            common
+                .join("merge-lane")
+                .join(format!("conflict-feat-{stamp}.md")),
+            "# Xung dot khi rebase `feat` len main\n## a.ts\n",
+        )
+        .unwrap();
+        let config = LedgerConfig {
+            db: common.join("activity.db"),
+            git: Git {
+                program: vec!["git".to_owned()],
+            },
+            python: vec!["python".to_owned()],
+            who_script: PathBuf::new(),
+            overlap_script: PathBuf::new(),
+            tool_usage_script: PathBuf::new(),
+            tool_usage_file: PathBuf::new(),
+            poll: Duration::from_secs(10),
+        };
+        let inner = Inner::new(Hub::default(), config);
+        lock(&inner.merge).remember_common_dir("r", Some(common.clone()));
+        let blocks = inner
+            .merge_blocks(&[("r".to_owned(), RepoScan::NotRepo)], now)
+            .await;
+        std::fs::remove_dir_all(&common).unwrap();
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|block| block.branch.as_str())
+                .collect::<Vec<_>>(),
+            ["feat"]
         );
     }
 
