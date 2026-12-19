@@ -225,7 +225,8 @@ const HERDR_MEMBERS: StubSpec<HerdrLink>['members'] = {
  * The herdr link when Rust serves it. `snapshot()` reads the replica Rust keeps current (await
  * `stubReady` before the first read); `workspaceFor` is a reverse call Rust makes into Node, and
  * Rust reads a failed one as "no folder" (§5.8.7). `watch` checks the pane id here first, so a
- * malformed one still throws synchronously (§5.8.4).
+ * malformed one still throws synchronously (§5.8.4). `rescope` never rejects, as Node's does not:
+ * `cli.ts` calls it with `void`, so a lost pipe is logged instead of crashing Node.
  */
 export function rustHerdr(
   client: RustRpcClient,
@@ -250,6 +251,11 @@ export function rustHerdr(
     if (!isHerdrPaneId(paneId)) throw new HerdrError('invalid_request', INVALID_PANE_MESSAGE);
     watch(paneId, watching);
   };
+  const rescope = link.rescope;
+  link.rescope = () =>
+    rescope().catch((error: unknown) =>
+      console.error(`[Pixel Agents] rust herdr.rescope failed: ${(error as Error).message}`),
+    );
   return link;
 }
 

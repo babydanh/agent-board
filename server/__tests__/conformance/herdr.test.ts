@@ -1899,12 +1899,13 @@ describe.runIf(hasRust)('swap: herdr listed', () => {
   let fake: FakeHerdr;
   let rust: RustServe | undefined;
   let dir: string;
+  let env: NodeJS.ProcessEnv;
 
   beforeAll(async () => {
     dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'pa-conformance-herdr-swap-'));
     fake = new FakeHerdr();
     await fake.listen();
-    const env: NodeJS.ProcessEnv = {
+    env = {
       ...process.env,
       HOME: dir,
       USERPROFILE: dir,
@@ -1954,5 +1955,26 @@ describe.runIf(hasRust)('swap: herdr listed', () => {
     });
     link.stop();
     expect(vi.mocked(createHerdrLink)).toHaveBeenCalledTimes(1);
+  });
+
+  it('TC-CONF-HERDR-75 rescope never rejects, even when the Rust host is gone', async () => {
+    const lost = await startServe(env, HERDR_SERVICE);
+    const link = herdrLinkFor(lost.client, true, { workspaceFor: async () => undefined });
+    await stubReady(link);
+    await stopServe(lost);
+    const unhandled = vi.fn();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    process.on('unhandledRejection', unhandled);
+    try {
+      // cli.ts calls it as `void herdr.rescope()` when the open folders change.
+      void link.rescope();
+      await expect(link.rescope()).resolves.toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('rust herdr.rescope'));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      logged.mockRestore();
+    }
   });
 });
