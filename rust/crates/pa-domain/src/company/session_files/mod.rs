@@ -56,6 +56,7 @@ pub use files::{
     OMP_SESSION_LIST_LIMIT, assert_omp_session_file_in, list_omp_session_files,
     remove_session_file_within,
 };
+pub(crate) use head::js_trim;
 pub use head::{read_omp_session_cwd, read_omp_session_title};
 
 /// The two environment values omp's agent directory depends on (Node's `Environment`).
