@@ -41,8 +41,10 @@ pub(super) async fn run_omp(command: &OmpCommand, argv: &[String], cwd: Option<&
 /// The connection, a non-2xx status, a body that is not JSON, or the deadline.
 pub(super) async fn fetch_page_list(port: u16) -> Result<Value, String> {
     crate::voice::install_ring_provider();
+    // A 3xx is an answer, never followed (CWE-918): Node's http.get does not follow either.
     let client = reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(PROBE_TIMEOUT)
         .build()
         .map_err(|error| error.to_string())?;
@@ -101,4 +103,55 @@ pub(super) async fn tree_memory_bytes(pid: i64, cwd: &str) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "a pid is far below 2^53")]
     let root = pid as f64;
     tree_working_set_bytes(&rows, root)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A loopback server that answers every request with `response`; returns its port.
+    async fn answer_with(response: String) -> u16 {
+        let listener = TcpListener::bind((LOOPBACK_HOST, 0))
+            .await
+            .expect("a loopback port");
+        let port = listener.local_addr().expect("its address").port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        port
+    }
+
+    fn ok_json(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn page_list_should_parse_a_loopback_answer() {
+        let port = answer_with(ok_json("[]")).await;
+        assert_eq!(fetch_page_list(port).await, Ok(Value::Array(Vec::new())));
+    }
+
+    #[tokio::test]
+    async fn page_list_should_refuse_a_redirect_as_node_http_get_does() {
+        let target = answer_with(ok_json("[]")).await;
+        let port = answer_with(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{LOOPBACK_HOST}:{target}/json/list\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        assert_eq!(
+            fetch_page_list(port).await,
+            Err("DevTools answered HTTP 302".to_owned())
+        );
+    }
 }
