@@ -19,8 +19,13 @@ const dir = process.env.FAKE_DIR;
 const n = fs.readdirSync(dir).filter((f) => f.startsWith('start-')).length;
 const rpcEnv = Object.keys(process.env).filter((k) => k.startsWith('PIXEL_AGENTS_RPC')).sort();
 const inheritedSecret = process.env.PIXEL_AGENTS_RPC_SECRET === 'inherited';
-fs.writeFileSync(path.join(dir, 'start-' + n + '.json'), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), rpcEnv, inheritedSecret }));
+const generation = process.env.PIXEL_AGENTS_RPC_GENERATION;
+fs.writeFileSync(path.join(dir, 'start-' + n + '.json'), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), rpcEnv, inheritedSecret, generation }));
 if (process.env.FAKE_EXIT) process.exit(Number(process.env.FAKE_EXIT));
+if (process.env.FAKE_EXIT_AT === String(n)) {
+  console.error('rust_service_not_ported: workItems');
+  process.exit(78);
+}
 console.log('\n  Pixel Agents server running at http://127.0.0.1:1/?token=SECRET123\n');
 setInterval(() => {}, 1000);
 ";
@@ -226,7 +231,11 @@ fn rpc_env_reaches_node_even_without_rust_services() {
     assert_eq!(
         (first["rpcEnv"].clone(), first["inheritedSecret"].clone()),
         (
-            serde_json::json!(["PIXEL_AGENTS_RPC", "PIXEL_AGENTS_RPC_SECRET"]),
+            serde_json::json!([
+                "PIXEL_AGENTS_RPC",
+                "PIXEL_AGENTS_RPC_GENERATION",
+                "PIXEL_AGENTS_RPC_SECRET"
+            ]),
             serde_json::json!(false)
         )
     );
@@ -238,6 +247,44 @@ fn rpc_env_reaches_node_when_a_service_runs_in_rust() {
     let first = fixture.start_record(0);
     assert_eq!(
         first["rpcEnv"],
-        serde_json::json!(["PIXEL_AGENTS_RPC", "PIXEL_AGENTS_RPC_SECRET"])
+        serde_json::json!([
+            "PIXEL_AGENTS_RPC",
+            "PIXEL_AGENTS_RPC_GENERATION",
+            "PIXEL_AGENTS_RPC_SECRET"
+        ])
+    );
+}
+
+#[test]
+fn tc_host_04_configuration_exit_is_not_restarted_and_ends_the_host() {
+    // Start 0 gets ready and is killed; start 1 refuses its configuration (78).
+    let mut fixture = Fixture::start(&[], &[("FAKE_EXIT_AT", "1")]);
+    let first = fixture.start_record(0);
+    fixture.wait_ready(1);
+    kill_pid(pid_of(&first));
+    fixture.start_record(1);
+    let code = fixture.wait_exit().code();
+    let log = std::fs::read_to_string(fixture.dir.join("board.log")).unwrap_or_default();
+    assert_eq!(
+        (
+            code,
+            fixture.dir.join("start-2.json").exists(),
+            log.contains("rust_service_not_ported: workItems") && log.contains("exit 78"),
+        ),
+        (Some(78), false, true),
+        "{log}"
+    );
+}
+
+#[test]
+fn tc_rpc_11_each_spawn_gets_the_next_generation() {
+    let fixture = Fixture::start(&[], &[]);
+    let first = fixture.start_record(0);
+    fixture.wait_ready(1);
+    kill_pid(pid_of(&first));
+    let second = fixture.start_record(1);
+    assert_eq!(
+        (first["generation"].clone(), second["generation"].clone()),
+        (serde_json::json!("1"), serde_json::json!("2"))
     );
 }

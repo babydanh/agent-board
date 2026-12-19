@@ -4,7 +4,10 @@ use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
-use pa_rpc::{Endpoint, Registry, RpcServer, Secret};
+use std::sync::Arc;
+
+use pa_rpc::{Endpoint, Registry, RpcServer, Secret, ServeOptions};
+use pa_services::slices::CLOSE_WAIT;
 
 use crate::args::HostArgs;
 use crate::child;
@@ -49,8 +52,12 @@ pub async fn run(config: Config) -> io::Result<i32> {
     // inherits the same list and swaps in a stub for exactly those. The
     // endpoint, its DACL and the handshake are live even when none is listed.
     let listed = std::env::var(pa_services::RUST_SERVICES_ENV).unwrap_or_default();
-    let registry = pa_services::register(Registry::new(), &listed);
-    let _rpc = RpcServer::serve(&endpoint, secret.clone(), registry)?;
+    let (registry, hooks) = pa_services::register_slices(Registry::new(), &listed);
+    let options = ServeOptions {
+        close_wait: Some(CLOSE_WAIT),
+        ..ServeOptions::default()
+    };
+    let _rpc = RpcServer::serve_with(&endpoint, secret.clone(), registry, options)?;
     // cli.ts deletes these from its env first thing (takeRustRpcEnv), so the
     // agent children it spawns never inherit the secret.
     let rpc_env = vec![
@@ -64,6 +71,8 @@ pub async fn run(config: Config) -> io::Result<i32> {
         rpc_env,
         log: config.log,
         hide_console: config.hide_console,
+        hooks: Arc::new(hooks),
+        timing: child::Timing::default(),
     })
     .await
 }

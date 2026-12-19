@@ -1,10 +1,13 @@
 //! Runs the Node board as a supervised child: Job Object on Windows, restart
 //! with backoff after a crash, Ctrl+C / SIGTERM forwarding, and every output
 //! line copied to the host's own stdout/stderr and to `board.log` (with the
-//! token redacted).
+//! token redacted). Each spawn is a new generation (`PIXEL_AGENTS_RPC_GENERATION`);
+//! whenever a child has ended the host runs the slices' generation-closed
+//! hooks before it spawns again or returns.
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
+use std::future::Future;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -12,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pa_services::slices::{CLOSE_WAIT, GENERATION_CLOSE, SliceHooks};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
@@ -26,8 +30,16 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 const STABLE_AFTER: Duration = Duration::from_secs(60);
 /// Restarts that never reach the ready line before the host gives up.
 const MAX_FAILED_STARTS: u32 = 5;
-/// Time Node gets to shut down after a forwarded signal.
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+/// Slack on top of two folder closes: the terminal kill backstop before them
+/// (`TERMINAL_KILL_GRACE_MS + TERMINAL_SHUTDOWN_SLACK_MS` = 3 s) plus RPC slack.
+const SHUTDOWN_MARGIN: Duration = Duration::from_secs(5);
+/// Time Node gets to shut down after a forwarded signal: a folder disposes
+/// its squad, then its work items, each waiting at most `CLOSE_WAIT`.
+const SHUTDOWN_GRACE: Duration =
+    Duration::from_secs(2 * CLOSE_WAIT.as_secs() + SHUTDOWN_MARGIN.as_secs());
+/// Exit code of a board that refused its configuration (e.g. a token list
+/// `checkRustSlices` rejects); restarting would only crash-loop.
+const CONFIG_EXIT: i32 = 78;
 /// Output a pump may still flush after the child exited.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 /// `board.log` permissions on unix: owner read/write only.
@@ -37,7 +49,33 @@ const LOG_MODE: u32 = 0o600;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// RPC variables the host owns; inherited copies are never passed on.
-const RPC_ENV: [&str; 2] = ["PIXEL_AGENTS_RPC", "PIXEL_AGENTS_RPC_SECRET"];
+const RPC_ENV: [&str; 3] = [
+    "PIXEL_AGENTS_RPC",
+    "PIXEL_AGENTS_RPC_SECRET",
+    GENERATION_ENV,
+];
+/// The generation of this spawn; Node sends it in its RPC hello.
+const GENERATION_ENV: &str = "PIXEL_AGENTS_RPC_GENERATION";
+
+/// Restart and close timings; tests shorten them.
+#[derive(Debug, Clone)]
+pub(crate) struct Timing {
+    pub(crate) backoff_initial: Duration,
+    pub(crate) backoff_max: Duration,
+    pub(crate) stable_after: Duration,
+    pub(crate) generation_close: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            backoff_initial: BACKOFF_INITIAL,
+            backoff_max: BACKOFF_MAX,
+            stable_after: STABLE_AFTER,
+            generation_close: GENERATION_CLOSE,
+        }
+    }
+}
 
 /// What to run and how. `Debug` shows the RPC variable names, never their values.
 pub struct Config {
@@ -54,6 +92,9 @@ pub struct Config {
     /// Windows: start Node without a console window (the desktop app has none
     /// to share). Ctrl+C then no longer reaches Node through the console.
     pub hide_console: bool,
+    /// Run with a generation whenever that Node child has ended.
+    pub hooks: Arc<SliceHooks>,
+    pub(crate) timing: Timing,
 }
 
 impl std::fmt::Debug for Config {
@@ -66,46 +107,75 @@ impl std::fmt::Debug for Config {
             .field("rpc_env", &rpc_env)
             .field("log", &self.log)
             .field("hide_console", &self.hide_console)
+            .field("hooks", &self.hooks)
+            .field("timing", &self.timing)
             .finish()
     }
 }
 
 /// Runs the board until it exits for good; returns the exit code for the host.
 pub async fn supervise(config: Config) -> io::Result<i32> {
+    supervise_until(config, shutdown_signal()).await
+}
+
+/// [`supervise`] that stops on `shutdown` instead of the process signals.
+/// Every path where a child ended awaits that generation's close first.
+pub(crate) async fn supervise_until(
+    config: Config,
+    shutdown: impl Future<Output = Signal>,
+) -> io::Result<i32> {
     #[cfg(windows)]
     let job = pa_os::job::KillOnCloseJob::new()?;
     let log = config.log.as_deref().and_then(BoardLog::open);
-    let mut shutdown = Box::pin(shutdown_signal());
-    let mut delay = BACKOFF_INITIAL;
+    let mut shutdown = std::pin::pin!(shutdown);
+    let mut delay = config.timing.backoff_initial;
     let mut failed_starts = 0;
-    let mut first = true;
+    let mut generation = 0_u64;
     loop {
+        generation += 1;
+        let first = generation == 1;
         let argv = if first {
             config.args.first_spawn().to_vec()
         } else {
             config.args.restart()
         };
-        let mut child = spawn(&config, &argv)?;
+        let mut child = spawn(&config, &argv, generation)?;
         #[cfg(windows)]
-        if let Some(pid) = child.id() {
-            contain(&mut child, job.assign_pid(pid))
-                .await
-                .inspect_err(|error| note(log.as_ref(), &error.to_string()))?;
+        if let Some(pid) = child.id()
+            && let Err(error) = contain(&mut child, job.assign_pid(pid)).await
+        {
+            note(log.as_ref(), &error.to_string());
+            close_generation(&config, generation, log.as_ref()).await;
+            return Err(error);
         }
         let ready = Arc::new(AtomicBool::new(false));
         let pumps = start_pumps(&mut child, &ready, log.as_ref());
         let started = Instant::now();
         let status = tokio::select! {
-            status = child.wait() => status?,
-            signal = &mut shutdown => return stop(child, signal).await,
+            status = child.wait() => status,
+            signal = &mut shutdown => {
+                let code = stop(child, signal).await;
+                drain(pumps).await;
+                close_generation(&config, generation, log.as_ref()).await;
+                return code;
+            }
         };
         drain(pumps).await;
-        let code = status.code().unwrap_or(1);
+        // Before any decision and before the backoff sleep: the old
+        // generation's runs, PTYs and folders are closed first.
+        close_generation(&config, generation, log.as_ref()).await;
+        let code = status?.code().unwrap_or(1);
         let was_ready = ready.load(Ordering::Relaxed);
+        if code == CONFIG_EXIT {
+            note(
+                log.as_ref(),
+                &format!("board refused its configuration (exit {CONFIG_EXIT}); not restarting"),
+            );
+            return Ok(code);
+        }
         if code == 0 || (first && !was_ready) {
             return Ok(code);
         }
-        first = false;
         failed_starts = if was_ready { 0 } else { failed_starts + 1 };
         if failed_starts >= MAX_FAILED_STARTS {
             note(
@@ -114,8 +184,8 @@ pub async fn supervise(config: Config) -> io::Result<i32> {
             );
             return Ok(code);
         }
-        if started.elapsed() >= STABLE_AFTER {
-            delay = BACKOFF_INITIAL;
+        if started.elapsed() >= config.timing.stable_after {
+            delay = config.timing.backoff_initial;
         }
         note(
             log.as_ref(),
@@ -125,11 +195,28 @@ pub async fn supervise(config: Config) -> io::Result<i32> {
             () = tokio::time::sleep(delay) => {}
             _ = &mut shutdown => return Ok(0),
         }
-        delay = (delay * 2).min(BACKOFF_MAX);
+        delay = (delay * 2).min(config.timing.backoff_max);
     }
 }
 
-fn spawn(config: &Config, argv: &[OsString]) -> io::Result<Child> {
+/// Runs the slices' hooks for `generation`, at most `generation_close`;
+/// past it, logs the modules still closing and goes on (each folder's lock
+/// file keeps its single writer, not this wait).
+async fn close_generation(config: &Config, generation: u64, log: Option<&BoardLog>) {
+    let limit = config.timing.generation_close;
+    let close = config.hooks.close_generation(generation);
+    if tokio::time::timeout(limit, close).await.is_err() {
+        note(
+            log,
+            &format!(
+                "generation {generation} still closing after {limit:?}: {}",
+                config.hooks.running().join(", ")
+            ),
+        );
+    }
+}
+
+fn spawn(config: &Config, argv: &[OsString], generation: u64) -> io::Result<Child> {
     let mut command = Command::new(&config.node);
     command
         .arg(&config.script)
@@ -148,6 +235,7 @@ fn spawn(config: &Config, argv: &[OsString]) -> io::Result<Child> {
     for (key, value) in &config.rpc_env {
         command.env(key, value);
     }
+    command.env(GENERATION_ENV, generation.to_string());
     command.spawn()
 }
 
@@ -168,7 +256,7 @@ async fn contain(child: &mut Child, assigned: io::Result<()>) -> io::Result<()> 
 
 /// Which signal ended the host.
 #[derive(Debug, Clone, Copy)]
-enum Signal {
+pub(crate) enum Signal {
     Interrupt,
     #[cfg_attr(windows, expect(dead_code, reason = "SIGTERM exists on unix only"))]
     Terminate,
@@ -356,7 +444,15 @@ mod tests {
 
     use tokio::process::Command;
 
-    use super::{Config, contain, redact_token};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use pa_services::slices::{CLOSE_WAIT, SliceHandles, SliceHooks};
+
+    use super::{
+        Config, SHUTDOWN_GRACE, SHUTDOWN_MARGIN, Signal, Timing, contain, redact_token,
+        supervise_until,
+    };
     use crate::args::HostArgs;
 
     #[test]
@@ -368,6 +464,8 @@ mod tests {
             rpc_env: vec![("PIXEL_AGENTS_RPC_SECRET", "topsecret-value".to_owned())],
             log: None,
             hide_console: false,
+            hooks: Arc::new(SliceHooks::none()),
+            timing: Timing::default(),
         };
         assert!(!format!("{config:?}").contains("topsecret-value"));
     }
@@ -410,5 +508,256 @@ mod tests {
     #[test]
     fn leaves_text_without_a_token_alone() {
         assert_eq!(redact_token("token= nothing"), "token= nothing");
+    }
+
+    /// A temp dir with a fake board: `behaviour` is JS run with `n` (the
+    /// start index), `ready()`, `record(text)` and `dir` in scope.
+    struct Board {
+        dir: PathBuf,
+        script: PathBuf,
+    }
+
+    impl Board {
+        fn new(tag: &str, behaviour: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "pa-supervise-{tag}-{}-{}",
+                std::process::id(),
+                Instant::now().elapsed().as_nanos()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("board.js");
+            let prelude = r"
+const fs = require('fs');
+const path = require('path');
+const dir = process.argv[1] ? path.dirname(process.argv[1]) : '.';
+const record = (text) => fs.appendFileSync(path.join(dir, 'events.log'), text + '\n');
+const n = fs.readdirSync(dir).filter((f) => f.startsWith('start-')).length;
+fs.writeFileSync(path.join(dir, 'start-' + n), '');
+record('start ' + n);
+const ready = () => console.log('Pixel Agents server running at http://127.0.0.1:1/');
+";
+            std::fs::write(&script, format!("{prelude}\n{behaviour}\n")).unwrap();
+            Self { dir, script }
+        }
+
+        fn events(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("events.log"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+
+        fn config(&self, hooks: SliceHooks, timing: Timing) -> Config {
+            Config {
+                node: "node".into(),
+                script: self.script.clone(),
+                args: HostArgs::parse(Vec::new()),
+                rpc_env: Vec::new(),
+                log: Some(self.dir.join("board.log")),
+                hide_console: false,
+                hooks: Arc::new(hooks),
+                timing,
+            }
+        }
+
+        fn log(&self) -> String {
+            std::fs::read_to_string(self.dir.join("board.log")).unwrap_or_default()
+        }
+    }
+
+    impl Drop for Board {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Hooks that append `close <generation>` to the board's events after `delay`.
+    fn recording_hooks(board: &Board, delay: Duration) -> SliceHooks {
+        let events = board.dir.join("events.log");
+        let mut handles = SliceHandles::default();
+        handles.on_generation_closed(Box::new(move |generation| {
+            let events = events.clone();
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(events)
+                    .unwrap();
+                std::io::Write::write_all(&mut file, format!("close {generation}\n").as_bytes())
+                    .unwrap();
+            })
+        }));
+        handles.into_hooks()
+    }
+
+    fn fast() -> Timing {
+        Timing {
+            backoff_initial: Duration::from_millis(10),
+            backoff_max: Duration::from_millis(20),
+            ..Timing::default()
+        }
+    }
+
+    async fn run(config: Config) -> i32 {
+        supervise_until(config, std::future::pending::<Signal>())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_exit_0_awaits_the_close_before_returning() {
+        let board = Board::new("exit0", "ready(); setTimeout(() => process.exit(0), 100);");
+        let hooks = recording_hooks(&board, Duration::from_millis(300));
+        let code = run(board.config(hooks, fast())).await;
+        assert_eq!(
+            (code, board.events()),
+            (0, vec!["start 0".to_owned(), "close 1".into()])
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_exit_78_awaits_the_close_and_is_not_restarted() {
+        let board = Board::new(
+            "exit78",
+            "ready(); setTimeout(() => process.exit(78), 100);",
+        );
+        let hooks = recording_hooks(&board, Duration::from_millis(300));
+        let code = run(board.config(hooks, fast())).await;
+        assert_eq!(
+            (code, board.events(), board.log().contains("exit 78")),
+            (78, vec!["start 0".to_owned(), "close 1".into()], true)
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_a_first_start_never_ready_awaits_the_close() {
+        let board = Board::new("never", "process.exit(3);");
+        let hooks = recording_hooks(&board, Duration::from_millis(300));
+        let code = run(board.config(hooks, fast())).await;
+        assert_eq!(
+            (code, board.events()),
+            (3, vec!["start 0".to_owned(), "close 1".into()])
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_give_up_awaits_the_last_close() {
+        let board = Board::new(
+            "giveup",
+            "if (n === 0) ready(); setTimeout(() => process.exit(1), 50);",
+        );
+        let hooks = recording_hooks(&board, Duration::from_millis(50));
+        let code = run(board.config(hooks, fast())).await;
+        let events = board.events();
+        assert_eq!(
+            (code, events.last().cloned(), events.len()),
+            (1, Some("close 6".to_owned()), 12)
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_a_crash_awaits_the_close_before_the_next_spawn() {
+        let board = Board::new(
+            "crash",
+            "ready(); setTimeout(() => process.exit(n === 0 ? 1 : 0), 100);",
+        );
+        let hooks = recording_hooks(&board, Duration::from_millis(500));
+        let code = run(board.config(hooks, fast())).await;
+        assert_eq!(
+            (code, board.events()),
+            (
+                0,
+                vec![
+                    "start 0".to_owned(),
+                    "close 1".into(),
+                    "start 1".into(),
+                    "close 2".into()
+                ]
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_a_shutdown_signal_awaits_the_close() {
+        let board = Board::new(
+            "signal",
+            "ready(); setInterval(() => { if (fs.existsSync(path.join(dir, 'stop'))) process.exit(0); }, 20);",
+        );
+        let hooks = recording_hooks(&board, Duration::from_millis(300));
+        let config = board.config(hooks, fast());
+        let stop_file = board.dir.join("stop");
+        let events = board.dir.join("events.log");
+        let shutdown = async move {
+            while !std::fs::read_to_string(&events).is_ok_and(|t| t.contains("start 0")) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // Unix forwards the signal; elsewhere the fake board watches this file.
+            std::fs::write(&stop_file, "").unwrap();
+            Signal::Interrupt
+        };
+        let code = supervise_until(config, shutdown).await.unwrap();
+        assert_eq!(
+            (code, board.events()),
+            (0, vec!["start 0".to_owned(), "close 1".into()])
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_a_signal_during_the_backoff_returns_after_the_crash_close() {
+        let board = Board::new("backoff", "ready(); setTimeout(() => process.exit(1), 50);");
+        let hooks = recording_hooks(&board, Duration::from_millis(100));
+        let timing = Timing {
+            backoff_initial: Duration::from_secs(30),
+            ..Timing::default()
+        };
+        let config = board.config(hooks, timing);
+        let events = board.dir.join("events.log");
+        let shutdown = async move {
+            while !std::fs::read_to_string(&events).is_ok_and(|t| t.contains("close 1")) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Signal::Interrupt
+        };
+        let started = Instant::now();
+        let code = supervise_until(config, shutdown).await.unwrap();
+        assert_eq!(
+            (
+                code,
+                board.events(),
+                started.elapsed() < Duration::from_secs(10)
+            ),
+            (0, vec!["start 0".to_owned(), "close 1".into()], true)
+        );
+    }
+
+    #[tokio::test]
+    async fn tc_host_05_a_close_past_its_bound_is_logged_and_the_host_goes_on() {
+        let board = Board::new("stuck", "ready(); setTimeout(() => process.exit(0), 50);");
+        let mut handles = SliceHandles::default();
+        handles.on_generation_closed(Box::new(|_| Box::pin(std::future::pending())));
+        let timing = Timing {
+            generation_close: Duration::from_millis(200),
+            ..fast()
+        };
+        let started = Instant::now();
+        let code = run(board.config(handles.into_hooks(), timing)).await;
+        let log = board.log();
+        assert_eq!(
+            (
+                code,
+                started.elapsed() < Duration::from_secs(10),
+                log.contains("generation 1 still closing")
+            ),
+            (0, true, true),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn tc_host_05_shutdown_grace_is_two_close_waits_plus_the_margin() {
+        assert_eq!(SHUTDOWN_GRACE, CLOSE_WAIT * 2 + SHUTDOWN_MARGIN);
     }
 }

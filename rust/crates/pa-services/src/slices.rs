@@ -84,11 +84,14 @@ impl SliceHandles {
         self.hooks.push((self.current, hook));
     }
 
-    pub(crate) fn registering(&mut self, module: &'static str) {
+    /// Names the hooks added from now on after `module` (the registering slice).
+    pub fn registering(&mut self, module: &'static str) {
         self.current = module;
     }
 
-    pub(crate) fn into_hooks(self) -> SliceHooks {
+    /// The hooks added so far, ready for the host.
+    #[must_use]
+    pub fn into_hooks(self) -> SliceHooks {
         SliceHooks {
             hooks: Arc::new(self.hooks),
             closed: Mutex::default(),
