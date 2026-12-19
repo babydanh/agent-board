@@ -62,7 +62,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-pub use engine::ProcessSupervisor;
+pub use engine::{PendingCapture, ProcessSupervisor};
 pub use os::{
     Containment, NativeOs, ParentLink, ProbeResult, ProcessIdentity, ProcessOs,
     START_TIME_TOLERANCE_MS, Signal, SignalTarget, StartTimeSource,

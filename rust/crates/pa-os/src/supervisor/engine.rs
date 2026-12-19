@@ -117,6 +117,9 @@ enum DisposeState {
 struct Inner {
     role: Role,
     tracked: BTreeMap<u32, Tracked>,
+    /// Lineage reads still in flight ([`PendingCapture`]), by PID: the id of
+    /// the read that may still fill that PID's tracked record.
+    captures: BTreeMap<u32, u64>,
     runs: Vec<RunEntry>,
     /// Runs no longer supervised but still held by an operation in flight.
     retired: Vec<RunEntry>,
@@ -179,7 +182,73 @@ impl Inner {
     }
 
     fn untrack(&mut self, pid: u32) -> bool {
+        // A lineage read still in flight no longer applies (Node's `release`
+        // drops its capture too).
+        self.captures.remove(&pid);
         self.tracked.remove(&pid).map(Tracked::release).is_some()
+    }
+
+    /// Tracks `reference`, replacing (and releasing) any earlier record of
+    /// that PID and any lineage read still pending for it.
+    fn insert_tracked(
+        &mut self,
+        reference: OwnedProcessRef,
+        containment: Option<Box<dyn Containment>>,
+    ) {
+        let pid = reference.pid;
+        self.captures.remove(&pid);
+        // A detach may have made this supervisor a follower while the job was
+        // being created; a follower holds no job.
+        let containment = match containment {
+            Some(job) if self.role != Role::Owner => {
+                release_containment(job);
+                None
+            }
+            other => other,
+        };
+        let tracked = Tracked {
+            reference,
+            containment,
+        };
+        if let Some(previous) = self.tracked.insert(pid, tracked) {
+            previous.release();
+        }
+    }
+
+    /// Supervises a new run (state `Starting`); its process is not tracked here.
+    fn insert_run(
+        &mut self,
+        input: RegisterRun,
+        now: SystemTime,
+    ) -> Result<RunRecord, SupervisorError> {
+        if self.run(&input.run_id).is_some() {
+            return Err(SupervisorError::AlreadyRegistered {
+                run_id: input.run_id,
+            });
+        }
+        let serial = self.next_serial();
+        let entry = RunEntry {
+            run_id: input.run_id,
+            session_id: input.session_id,
+            pid: Some(input.pid),
+            image_name: Some(os::basename(&input.image_name).to_owned()),
+            run_epoch: input.run_epoch,
+            state: RunState::Starting,
+            started_at: now,
+            updated_at: now,
+            blocked_reason: None,
+            interrupted: false,
+            interruption_reason: None,
+            ports: input.ports.unwrap_or_else(|| Arc::new(NoopPorts)),
+            exited: false,
+            token: 0,
+            serial,
+            holds: 0,
+            exit_signal: Arc::new(AtomicU8::new(EXIT_PENDING)),
+        };
+        let record = entry.snapshot();
+        self.runs.push(entry);
+        Ok(record)
     }
 
     /// Retires a run: reaps its handle, supersedes its waits, wakes its
@@ -223,6 +292,7 @@ impl Inner {
             .filter(|entry| entry.holds > 0)
             .collect();
         self.retired.extend(held);
+        self.captures.clear();
         for tracked in std::mem::take(&mut self.tracked).into_values() {
             tracked.release();
         }
@@ -357,6 +427,7 @@ impl ProcessSupervisor {
             inner: Mutex::new(Inner {
                 role: options.role,
                 tracked: BTreeMap::new(),
+                captures: BTreeMap::new(),
                 runs: Vec::new(),
                 retired: Vec::new(),
                 next_serial: 0,
@@ -439,6 +510,21 @@ impl ProcessSupervisor {
     /// process is proven to be that process (owner role), its tree is put in a
     /// kill-on-close job on Windows.
     pub fn track(&self, pid: u32, image_name: &str, start_time_ms: Option<u64>) -> OwnedProcessRef {
+        let (reference, containment) =
+            self.observe(pid, image_name, start_time_ms, SystemTime::now());
+        self.lock().insert_tracked(reference.clone(), containment);
+        reference
+    }
+
+    /// Reads `pid`'s lineage now and, when the live process is proven to be
+    /// it (owner role), contains its tree.
+    fn observe(
+        &self,
+        pid: u32,
+        image_name: &str,
+        start_time_ms: Option<u64>,
+        spawned_at: SystemTime,
+    ) -> (OwnedProcessRef, Option<Box<dyn Containment>>) {
         let probe = self.os.probe(pid);
         let live = match &probe {
             ProbeResult::Running(identity) => Some(identity),
@@ -447,30 +533,37 @@ impl ProcessSupervisor {
         let reference = OwnedProcessRef {
             pid,
             image_name: os::basename(image_name).to_owned(),
-            spawned_at: SystemTime::now(),
+            spawned_at,
             // Never overwrite a recorded start time with a fresh reading: that
             // would make a recycled PID look like ours.
             start_time_ms: start_time_ms
                 .or_else(|| live.and_then(|identity| identity.start_time_ms)),
             process_group_id: live.and_then(|identity| identity.process_group_id),
         };
-        let mut containment = self.contain_if_proven(&reference, live);
-        let mut inner = self.lock();
-        // A detach may have made this supervisor a follower while the job was
-        // being created; a follower holds no job.
-        if inner.role != Role::Owner
-            && let Some(job) = containment.take()
-        {
-            release_containment(job);
+        let containment = self.contain_if_proven(&reference, live);
+        (reference, containment)
+    }
+
+    /// Whether a lineage read of `pid` is still in flight.
+    fn capture_pending(&self, pid: u32) -> bool {
+        self.lock().captures.contains_key(&pid)
+    }
+
+    /// Waits for a lineage read of `pid` still in flight (Node's
+    /// `settleCapture`): every ownership decision is made on the record it fills.
+    async fn settle_capture(&self, pid: u32) {
+        while self.capture_pending(pid) {
+            tokio::time::sleep(POLL_INTERVAL).await;
         }
-        let tracked = Tracked {
-            reference: reference.clone(),
-            containment,
-        };
-        if let Some(previous) = inner.tracked.insert(pid, tracked) {
-            previous.release();
+    }
+
+    /// Waits for the lineage read of the run's process, when one registered by
+    /// [`Self::register_run_deferred`] is still in flight.
+    pub async fn settle_run(&self, run_id: &str) {
+        let pid = self.lock().run(run_id).and_then(|entry| entry.pid);
+        if let Some(pid) = pid {
+            self.settle_capture(pid).await;
         }
-        reference
     }
 
     /// Tracks a process with its lineage read now, replacing any earlier record
@@ -532,6 +625,7 @@ impl ProcessSupervisor {
         if pid == 0 {
             return Err(Verdict::Gone);
         }
+        self.settle_capture(pid).await;
         let probe = self
             .os_call(move |os| os.probe(pid))
             .await
@@ -613,6 +707,7 @@ impl ProcessSupervisor {
             verdicts.push(self.terminate_tree(reference).await);
         }
         let mut inner = self.lock();
+        inner.captures.clear();
         for tracked in std::mem::take(&mut inner.tracked).into_values() {
             tracked.release();
         }
@@ -727,40 +822,52 @@ impl ProcessSupervisor {
     /// # Errors
     /// [`SupervisorError::AlreadyRegistered`] when the run id is supervised.
     pub fn register_run(&self, input: RegisterRun) -> Result<RunRecord, SupervisorError> {
-        let now = SystemTime::now();
-        let record = {
-            let mut inner = self.lock();
-            if inner.run(&input.run_id).is_some() {
-                return Err(SupervisorError::AlreadyRegistered {
-                    run_id: input.run_id,
-                });
-            }
-            let serial = inner.next_serial();
-            let entry = RunEntry {
-                run_id: input.run_id,
-                session_id: input.session_id,
-                pid: Some(input.pid),
-                image_name: Some(os::basename(&input.image_name).to_owned()),
-                run_epoch: input.run_epoch,
-                state: RunState::Starting,
-                started_at: now,
-                updated_at: now,
-                blocked_reason: None,
-                interrupted: false,
-                interruption_reason: None,
-                ports: input.ports.unwrap_or_else(|| Arc::new(NoopPorts)),
-                exited: false,
-                token: 0,
-                serial,
-                holds: 0,
-                exit_signal: Arc::new(AtomicU8::new(EXIT_PENDING)),
-            };
-            let record = entry.snapshot();
-            inner.runs.push(entry);
-            record
-        };
-        self.track(input.pid, &input.image_name, input.start_time_ms);
+        let (pid, image_name, start_time_ms) =
+            (input.pid, input.image_name.clone(), input.start_time_ms);
+        let record = self.lock().insert_run(input, SystemTime::now())?;
+        self.track(pid, &image_name, start_time_ms);
         Ok(record)
+    }
+
+    /// [`Self::register_run`] without reading the OS, for a caller that must
+    /// not block (an RPC read loop): the run is supervised at once and its
+    /// process tracked with the given start time only; the returned
+    /// [`PendingCapture`] reads the lineage, as Node's `track` does
+    /// asynchronously. Run it off the async workers. Until it has run or is
+    /// dropped, every ownership check of that PID (kill, restart, dispose,
+    /// [`Self::settle_run`]) waits for it, as Node's `settleCapture`.
+    ///
+    /// # Errors
+    /// [`SupervisorError::AlreadyRegistered`] when the run id is supervised.
+    pub fn register_run_deferred(
+        self: &Arc<Self>,
+        input: RegisterRun,
+    ) -> Result<(RunRecord, PendingCapture), SupervisorError> {
+        let now = SystemTime::now();
+        let (pid, start_time_ms) = (input.pid, input.start_time_ms);
+        let image_name = input.image_name.clone();
+        let mut inner = self.lock();
+        let record = inner.insert_run(input, now)?;
+        let provisional = OwnedProcessRef {
+            pid,
+            image_name: os::basename(&image_name).to_owned(),
+            spawned_at: now,
+            start_time_ms,
+            process_group_id: None,
+        };
+        inner.insert_tracked(provisional, None);
+        let id = inner.next_serial();
+        inner.captures.insert(pid, id);
+        drop(inner);
+        let capture = PendingCapture {
+            supervisor: Arc::clone(self),
+            pid,
+            image_name,
+            start_time_ms,
+            spawned_at: now,
+            id,
+        };
+        Ok((record, capture))
     }
 
     /// Snapshot of a run.
@@ -1391,5 +1498,59 @@ impl ProcessSupervisor {
             "The PID changed identity during shutdown; left untouched.".to_owned(),
         ));
         self.refuse_run(hold, code, "shutdown");
+    }
+}
+
+/// The lineage read of a run registered by
+/// [`ProcessSupervisor::register_run_deferred`]. Dropping it unrun ends the
+/// wait of the checks on that PID, which then judge the record as it was
+/// given (no start time: `Unproven`, the safe direction).
+pub struct PendingCapture {
+    supervisor: Arc<ProcessSupervisor>,
+    pid: u32,
+    image_name: String,
+    start_time_ms: Option<u64>,
+    spawned_at: SystemTime,
+    id: u64,
+}
+
+impl fmt::Debug for PendingCapture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingCapture")
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingCapture {
+    /// Reads the lineage (an OS probe; a `ps` spawn on macOS, so not on an
+    /// async worker) and records it, unless the PID was released or tracked
+    /// again meanwhile. Returns what was read; a start time given at
+    /// registration is kept over the fresh one.
+    #[must_use]
+    pub fn capture(self) -> OwnedProcessRef {
+        let supervisor = &self.supervisor;
+        let (reference, containment) = supervisor.observe(
+            self.pid,
+            &self.image_name,
+            self.start_time_ms,
+            self.spawned_at,
+        );
+        let mut inner = supervisor.lock();
+        if inner.captures.get(&self.pid) == Some(&self.id) {
+            inner.insert_tracked(reference.clone(), containment);
+        } else if let Some(job) = containment {
+            release_containment(job);
+        }
+        reference
+    }
+}
+
+impl Drop for PendingCapture {
+    fn drop(&mut self) {
+        let mut inner = self.supervisor.lock();
+        if inner.captures.get(&self.pid) == Some(&self.id) {
+            inner.captures.remove(&self.pid);
+        }
     }
 }
