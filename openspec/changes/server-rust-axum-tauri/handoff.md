@@ -2,7 +2,7 @@
 
 <!-- Read before continuing the branch. Update before reporting done or ending a session. -->
 
-Cập nhật: 2026-12-19 18:55 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
+Cập nhật: 2026-12-19 20:40 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
 
 ## Mục tiêu
 
@@ -20,8 +20,9 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
   - Evidence on the merged tree (2262e171): cargo fmt 0, clippy -D warnings 0, cargo test --workspace 440 passed; server vitest (conformance, rustRpc, herdrLink, terminal, voiceRoutes, companyCommands) 398 passed / 2 skipped; domain-edges 103 ok; openspec --strict ok; test:contract 84/2 against Node and the release host with folderPicker,voice,usage,reaper,herdr + PIXEL_AGENTS_PTY_HOST.
   - Merged 2026-12-19: 2.4 ledger (review fixes: newest 200k events kept, briefs filtered+sorted before the cap, snapshot re-sent after resync, truncated on either stream, brief reads in spawn_blocking). P2 automated part complete.
   - Evidence on the merged tree: cargo fmt 0, clippy -D warnings 0, cargo test --workspace 506 passed; server vitest (conformance, rustRpc, herdrLink, ledger, terminal, voiceRoutes, companyCommands) 591 passed / 2 skipped; domain-edges 112 ok; openspec --strict ok; test:contract 84/2 against Node and the release host with folderPicker,voice,usage,reaper,herdr,ledger + PIXEL_AGENTS_PTY_HOST.
-- Đang dở: P3 started: lane rs-p3-plan (3.0 slice plan, design §12b, Opus critic) and lane rs-supervisor (3.1). Linux clippy/tests for pa-services only on CI (branch not pushed). User checks: 1.4, 1.5, 2.R one day of daily use with all six services listed + PIXEL_AGENTS_PTY_HOST.
-- Tiếp theo: merge 3.0 and 3.1 after review, then 3.2 ompBridge, 3.3 runners per the slice plan; 0.7 Playwright launcher needed before 3.6 (Playwright only on cloud).
+  - Merged 2026-12-19: 3.1(a) Rust process supervisor library (dc0ff314; review P1 notify_exit-mid-kill + P2s fixed); 3.0 P3 slice plan (75abccd8; design §12b, tasks 3.0b-3.11; 5 critic rounds, last 0 P0/P1). Decision: work-items/squad dispose = Node parity + a wait for the close task (the custom fence produced a new P1 every round); Rust refusing commands after dispose (work_items_disposed) accepted. Evidence after the supervisor merge: cargo fmt/clippy 0, cargo test --workspace 565 passed 1 ignored, supervisor tests 59 x2, openspec ok.
+- Đang dở: lane rs-seams (branch rs/seams, task 3.0b: pa-rpc generation/lossless/ordered, host close_generation, slice seams, FolderLock). Must stay alone before any new slice lane. Linux/macOS only on CI (branch not pushed). User checks: 1.4, 1.5, 2.R.
+- Tiếp theo: review + merge 3.0b, then wave 1 lanes per §12b (rs-supervisor 3.1(b) -> 3.2, rs-runners 3.3, rs-library 3.4 -> 3.5a -> 3.5b).
 
 ## Đã thử
 
