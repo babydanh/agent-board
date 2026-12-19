@@ -115,6 +115,21 @@ impl Outbox {
         }
     }
 
+    /// Queues the frame that closes a lossless handle without waiting: it
+    /// bypasses the budget (one per handle), but its bytes still count, so
+    /// later lossless producers wait for it to drain.
+    fn push_lossless_close(&self, frame: String) -> Result<(), RpcError> {
+        let mut state = lock(&self.state);
+        if state.closed {
+            return Err(RpcError::Disconnected);
+        }
+        let bytes = frame.len();
+        state.lossless_bytes += bytes;
+        state.frames.push_back((frame, Kind::Lossless(bytes)));
+        self.wake.notify_one();
+        Ok(())
+    }
+
     /// Next frame to write; `None` once closed.
     async fn next(&self) -> Option<String> {
         loop {
@@ -297,6 +312,10 @@ impl Peer {
         self.outbox.push_lossless(frame).await
     }
 
+    pub(crate) fn push_lossless_close(&self, frame: String) -> Result<(), RpcError> {
+        self.outbox.push_lossless_close(frame)
+    }
+
     /// Calls a method on the other end, waiting at most `timeout`.
     pub(crate) async fn call(
         &self,
@@ -445,14 +464,23 @@ impl Peer {
     fn run_key(self: &Arc<Self>, registry: Arc<Registry>, key: QueueKey) {
         let peer = Arc::clone(self);
         self.track(async move {
-            while let Some(next) = peer.next_ordered(&key) {
+            let mut worker = KeyWorker {
+                peer: Arc::clone(&peer),
+                key,
+                running: None,
+                drained: false,
+            };
+            while let Some(next) = peer.next_ordered(&worker.key) {
+                worker.running = Some(next.id.clone());
                 let Ok(permit) = Arc::clone(&peer.in_flight).acquire_owned().await else {
                     return;
                 };
                 let call = registry.route(&next.method, next.params);
                 let result = holding(&peer.in_flight, permit, call).await;
+                worker.running = None;
                 peer.outbox.push(codec::response(&next.id, &result));
             }
+            worker.drained = true;
         });
     }
 
@@ -481,6 +509,38 @@ impl Peer {
         for queued in dropped {
             self.outbox
                 .push(codec::response(&queued.id, &Ok(Value::Null)));
+        }
+    }
+}
+
+/// The worker of one ordered key. Dropped before its queue drained (its
+/// handler panicked, or it was aborted), it removes the key's queue, so the
+/// next request of that key starts a new worker, and fails the request it was
+/// running and the ones queued behind it instead of leaving them unanswered.
+struct KeyWorker {
+    peer: Arc<Peer>,
+    key: QueueKey,
+    running: Option<Value>,
+    drained: bool,
+}
+
+impl Drop for KeyWorker {
+    fn drop(&mut self) {
+        if self.drained {
+            return;
+        }
+        let queued = lock(&self.peer.ordered).remove(&self.key);
+        let waiting = queued.into_iter().flat_map(|queue| queue.waiting);
+        let error = Err(RpcError::service(
+            "RpcPanic",
+            None,
+            format!(
+                "ordered handler for {} stopped before answering",
+                self.key.1
+            ),
+        ));
+        for id in self.running.take().into_iter().chain(waiting.map(|q| q.id)) {
+            self.peer.outbox.push(codec::response(&id, &error));
         }
     }
 }

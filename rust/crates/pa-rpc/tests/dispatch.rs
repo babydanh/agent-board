@@ -147,6 +147,10 @@ impl Service for Term {
             if params["block"] == json!(true) {
                 let _permit = state.gate().acquire_owned().await.unwrap();
             }
+            assert!(
+                params["panic"] != json!(true),
+                "handler panicked on purpose"
+            );
             for _ in 0..(n % 5) {
                 tokio::task::yield_now().await;
             }
@@ -316,6 +320,43 @@ async fn tc_rpc_10_lossless_waits_for_space_and_is_never_dropped_while_droppable
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn tc_rpc_10_the_close_frame_bypasses_a_full_budget_and_follows_earlier_lossless_frames() {
+    let fixture = serve(ServeOptions {
+        lossless_budget_bytes: 8 * 1024,
+        ..ServeOptions::default()
+    });
+    let (mut raw, _) = Raw::hello(&fixture, None).await;
+    let pad = "x".repeat(1024);
+    let deadline = Duration::from_millis(300);
+    let mut sent = 0_u64;
+    while fixture
+        .hub
+        .notify_lossless(
+            "lab.keep",
+            &json!({ "i": sent, "pad": pad }),
+            Some(deadline),
+        )
+        .await
+        .is_ok()
+    {
+        sent += 1;
+    }
+    let closed = fixture
+        .hub
+        .notify_lossless_close("lab.closed", &json!({ "after": sent }));
+    let mut seen = Vec::new();
+    loop {
+        let frame = raw.recv().await.unwrap();
+        match frame["method"].as_str() {
+            Some("lab.keep") => seen.push(frame["params"]["i"].as_u64().unwrap()),
+            Some("lab.closed") => break,
+            _ => {}
+        }
+    }
+    assert_eq!((closed, seen), (Ok(()), (0..sent).collect::<Vec<_>>()));
+}
+
 #[tokio::test]
 async fn tc_rpc_10_lossless_without_a_peer_is_not_connected() {
     let fixture = serve(ServeOptions::default());
@@ -460,6 +501,35 @@ async fn tc_rpc_12_overflowing_a_key_fails_its_queue_and_runs_on_overflow() {
             json!(1),
             vec!["a".to_owned()]
         )
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tc_rpc_12_a_panicking_ordered_handler_fails_its_queue_and_frees_its_key() {
+    let fixture = serve(ServeOptions::default());
+    let (mut raw, _) = Raw::hello(&fixture, None).await;
+    raw.request(
+        1,
+        "term.write",
+        json!({ "id": "a", "n": 0, "block": true, "panic": true }),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    raw.request(2, "term.write", json!({ "id": "a", "n": 1 }))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    fixture.state.gate().add_permits(1);
+    let failed = raw.replies(2).await;
+    raw.request(3, "term.write", json!({ "id": "a", "n": 2 }))
+        .await;
+    let later = raw.recv().await.unwrap();
+    assert_eq!(
+        (
+            failed[0]["error"]["data"]["class"].clone(),
+            failed[1]["error"]["data"]["class"].clone(),
+            later["result"].clone()
+        ),
+        (json!("RpcPanic"), json!("RpcPanic"), json!(2))
     );
 }
 

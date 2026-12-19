@@ -186,6 +186,17 @@ impl Hub {
         })
     }
 
+    /// Queues the lossless frame that closes a handle (one per handle) at
+    /// once: it bypasses the byte budget, so a stream stuck on a full budget
+    /// can still end, and it is written after the lossless frames queued before it.
+    ///
+    /// # Errors
+    /// `NotConnected` without a peer, `Disconnected` once the connection closed.
+    pub fn notify_lossless_close(&self, method: &str, params: &Value) -> Result<(), RpcError> {
+        let peer = self.live().ok_or(RpcError::NotConnected)?;
+        peer.push_lossless_close(codec::notification(method, params))
+    }
+
     /// The generation the connected peer announced in its hello.
     #[must_use]
     pub fn generation(&self) -> Option<u64> {
