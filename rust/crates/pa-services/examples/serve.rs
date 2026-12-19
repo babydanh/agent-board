@@ -19,6 +19,8 @@
 //! runs the slices' generation-closed hooks as the host does when a Node
 //! child exits. The hello reply carries `closeWaitMs` as the host's does.
 //!
+//! The terminal suite adds `PA_SERVE_ORDERED_KEY_CAP` (bytes of one ordered key's queue).
+//!
 //! The ledger suite adds `PA_LEDGER_GIT` and `PA_LEDGER_PYTHON` (JSON argv of the
 //! fake git and the fake python) and `PA_LEDGER_POLL_MS` (a shorter poll).
 
@@ -171,10 +173,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let (registry, hooks) = pa_services::register_slices_with(registry, &listed, &settings);
     let registry = registry.with("serve", Arc::new(ServeControl(Arc::new(hooks))));
-    let options = ServeOptions {
+    let mut options = ServeOptions {
         close_wait: Some(CLOSE_WAIT),
         ..ServeOptions::default()
     };
+    // The terminal suite shrinks the per-key input queue to make it overflow.
+    if let Ok(cap) = std::env::var("PA_SERVE_ORDERED_KEY_CAP") {
+        options.ordered_key_cap_bytes = cap.parse()?;
+    }
     let _server = RpcServer::serve_with(&endpoint, secret, registry, options)?;
 
     let mut stdout = tokio::io::stdout();
