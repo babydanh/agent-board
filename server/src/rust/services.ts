@@ -209,6 +209,7 @@ interface ReaperWire {
   check(): Promise<void>;
   reapNow(): Promise<void>;
   onStatus(listener: () => void): () => void;
+  onLog(listener: (line: unknown) => void): () => void;
 }
 
 const REAPER_MEMBERS: StubSpec<ReaperWire>['members'] = {
@@ -220,6 +221,8 @@ const REAPER_MEMBERS: StubSpec<ReaperWire>['members'] = {
   check: { kind: 'rpc', deadlineMs: 600_000 },
   reapNow: { kind: 'rpc', deadlineMs: 600_000 },
   onStatus: { kind: 'event', notification: 'status' },
+  // Rust's log lines; the host's stderr never reaches the board log, Node's console does.
+  onLog: { kind: 'event', notification: 'log' },
 };
 
 export interface RustReaperOptions {
@@ -287,7 +290,14 @@ export function rustBrowserReaper(
   return {
     snapshot,
     start: () => {
-      if (!listening) wire.onStatus(() => options.publish(snapshot()));
+      if (!listening) {
+        wire.onStatus(() => options.publish(snapshot()));
+        wire.onLog((line) => {
+          const { level, message } = (line ?? {}) as { level?: unknown; message?: unknown };
+          if (typeof message !== 'string') return;
+          (level === 'warn' ? options.warn : options.log)(message);
+        });
+      }
       listening = true;
       started = wire.start(options.enabled).catch((error: unknown) => {
         console.error(`[Pixel Agents] rust reaper.start failed: ${(error as Error).message}`);

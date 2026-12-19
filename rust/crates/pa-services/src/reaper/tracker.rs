@@ -28,6 +28,9 @@ const STOP_TIMEOUT_SECONDS: &str = "5";
 /// Longest wait for Node's answer to `reaper.resolveCommand`.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_NOTIFICATION: &str = "reaper.status";
+/// The reaper's log lines, `{level: "log" | "warn", message}`: Node writes them to the
+/// board log, which the host's own stderr never reaches.
+const LOG_NOTIFICATION: &str = "reaper.log";
 
 /// How a check ended: `Detached` when no Node could be asked for the command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +136,7 @@ impl Tracker {
             return Ended::Ran;
         };
         let now = now_ms();
-        Self::settle_gone(&mut state, &listed);
+        self.settle_gone(&mut state, &listed);
         let visible = self.probe(&mut state, &listed, now).await;
         for id in &visible {
             let Some(tracked) = state.tracked.get(id) else {
@@ -204,7 +207,7 @@ impl Tracker {
 
     /// A tracked browser the listing no longer shows as the same daemon is settled; a
     /// pending reap of it worked and counts now.
-    fn settle_gone(state: &mut State, listed: &[Candidate]) {
+    fn settle_gone(&self, state: &mut State, listed: &[Candidate]) {
         let current: HashMap<&str, i64> = listed
             .iter()
             .map(|browser| (browser.id.as_str(), browser.pid))
@@ -224,7 +227,7 @@ impl Tracker {
             };
             state.reaped_count += 1;
             state.freed_bytes += pending.rss_bytes;
-            log(&format!(
+            self.log(&format!(
                 "Stopped idle omp headless browser for {}: up {} min, freed about {} MB.",
                 tracked.project_dir,
                 (pending.uptime_ms / 60_000.0).round(),
@@ -322,7 +325,7 @@ impl Tracker {
             return;
         };
         if pending.attempts >= MAX_STOP_ATTEMPTS {
-            warn(&format!(
+            self.warn(&format!(
                 "Browser reaper could not stop {} after {} attempts; its grace period starts again.",
                 entry.project_dir, pending.attempts
             ));
@@ -469,8 +472,22 @@ impl Tracker {
 
     fn warn_once(&self, key: &str, message: &str) {
         if locked(&self.warned).insert(key.to_owned()) {
-            warn(message);
+            self.warn(message);
         }
+    }
+
+    fn log(&self, message: &str) {
+        self.hub.notify(
+            LOG_NOTIFICATION,
+            &json!({ "level": "log", "message": message }),
+        );
+    }
+
+    fn warn(&self, message: &str) {
+        self.hub.notify(
+            LOG_NOTIFICATION,
+            &json!({ "level": "warn", "message": message }),
+        );
     }
 }
 
@@ -526,13 +543,4 @@ fn now_ms() -> i64 {
 
 fn iso_from_ms(ms: i64) -> Option<String> {
     DateTime::from_timestamp_millis(ms).map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true))
-}
-
-// The host's stderr is the board's log, as console.log/console.warn are in Node.
-fn log(message: &str) {
-    eprintln!("[Pixel Agents] {message}");
-}
-
-fn warn(message: &str) {
-    eprintln!("[Pixel Agents] {message}");
 }

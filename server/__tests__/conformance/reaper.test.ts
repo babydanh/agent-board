@@ -110,11 +110,13 @@ async function createWorld(): Promise<ReaperWorld> {
   return world;
 }
 
-/** What `cli.ts` hands the reaper, minus the logger. */
+/** What `cli.ts` hands the reaper. */
 interface ReaperOptions {
   enabled: boolean;
   resolveCommand: () => OmpRunnerCommand;
   publish: (message: BrowserReaperStatusMessage) => void;
+  log: (message: string) => void;
+  warn: (message: string) => void;
 }
 
 interface ReaperImplementation {
@@ -138,8 +140,8 @@ function nodeImplementation(): ReaperImplementation {
           resolveCommand: options.resolveCommand,
           cwd: world.workspace,
           publish: options.publish,
-          log: () => undefined,
-          warn: () => undefined,
+          log: options.log,
+          warn: options.warn,
         }),
       });
     },
@@ -175,6 +177,7 @@ function reaperConformance(implementation: ReaperImplementation): void {
     let world: ReaperWorld;
     let reaper: BrowserReaper;
     const published: BrowserReaperStatusMessage[] = [];
+    const logged: string[] = [];
 
     beforeAll(async () => {
       world = await createWorld();
@@ -182,6 +185,8 @@ function reaperConformance(implementation: ReaperImplementation): void {
         enabled: true,
         resolveCommand: () => FAKE_OMP_COMMAND,
         publish: (message) => published.push(message),
+        log: (message) => logged.push(message),
+        warn: () => undefined,
       });
     }, 600_000);
 
@@ -269,6 +274,10 @@ function reaperConformance(implementation: ReaperImplementation): void {
       };
       expect(reaper.snapshot()).toEqual(status);
       expect(published.at(-1)).toEqual(status);
+      // The board log gets the stop line from either implementation.
+      expect(logged).toEqual([
+        `Stopped idle omp headless browser for ${world.workspace}: up 1 min, freed about 50 MB.`,
+      ]);
     });
 
     it('TC-CONF-REAPER-07 a listing omp cannot give skips the check', async () => {
@@ -300,6 +309,8 @@ function reaperConformance(implementation: ReaperImplementation): void {
         enabled: false,
         resolveCommand: () => FAKE_OMP_COMMAND,
         publish: (message) => published.push(message),
+        log: () => undefined,
+        warn: () => undefined,
       });
     }, 600_000);
 
@@ -341,6 +352,8 @@ function reaperConformance(implementation: ReaperImplementation): void {
           throw new Error('no bundled omp');
         },
         publish: (message) => published.push(message),
+        log: () => undefined,
+        warn: () => undefined,
       });
     }, 600_000);
 
@@ -371,8 +384,6 @@ function rustImplementation(): ReaperImplementation {
       return rustBrowserReaper(rust.client, {
         ...options,
         cwd: world.workspace,
-        log: () => undefined,
-        warn: () => undefined,
       });
     },
     stop: async () => {

@@ -10,7 +10,8 @@
 //! Node's side (`rustBrowserReaper` in `server/src/rust/services.ts`): the
 //! status is a replica (`{status}`) whose browsers carry `startedAtMs`, so the
 //! stub computes `uptimeMs` on read (§5.8.3); each status change is also sent as
-//! `reaper.status`. The OMP command is the reverse call `reaper.resolveCommand`
+//! `reaper.status`, and each log line as `reaper.log` for Node's board log. The OMP
+//! command is the reverse call `reaper.resolveCommand`
 //! on every check (§5.8.7: a failure skips that check). `stop` never reaches
 //! Rust: it detaches Node's connection (§5.8.1). The periodic check ends at the
 //! first tick that finds no Node to ask and starts again with the next `start`.
