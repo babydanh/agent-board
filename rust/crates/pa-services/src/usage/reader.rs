@@ -206,8 +206,10 @@ impl Reader {
             self.run_omp(history_argv(days), "usage history"),
             self.run_omp(clients_argv(days), "usage clients"),
         );
-        let (since_at, entries) = parse_history_payload(&history?)?;
-        let clients = parse_clients_payload(&clients?)?;
+        // Both runs are checked before either output is parsed, as Node's Promise.all.
+        let (history, clients) = (history?, clients?);
+        let (since_at, entries) = parse_history_payload(&history)?;
+        let clients = parse_clients_payload(&clients)?;
         Ok(json!({
             "generatedAt": self.iso(),
             "sinceAt": since_at,

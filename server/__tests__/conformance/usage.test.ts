@@ -333,6 +333,47 @@ function usageConformance(implementation: UsageImplementation): void {
       parity('unavailable', seen);
     });
   });
+
+  describe(`usage conformance: ${implementation.name}, history and clients both run first`, () => {
+    let root: string;
+    let usage: UsageControl;
+
+    beforeAll(async () => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-conformance-usage-'));
+      for (const dir of ['home', 'state', 'workspace']) fs.mkdirSync(path.join(root, dir));
+      // History prints no JSON while clients fails: the run failure must win over the parse.
+      const omp = path.join(root, 'omp-clients-down.cjs');
+      fs.writeFileSync(
+        omp,
+        [
+          "if (process.argv[3] === 'clients') {",
+          "  process.stderr.write('clients down\\n');",
+          '  process.exitCode = 3;',
+          "} else process.stdout.write('not json');",
+        ].join('\n'),
+      );
+      usage = await implementation.start({
+        home: path.join(root, 'home'),
+        state: path.join(root, 'state'),
+        cwd: path.join(root, 'workspace'),
+        command: () => ({ file: process.execPath, args: [omp] }),
+      });
+    }, 600_000);
+
+    afterAll(async () => {
+      await implementation.stop();
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it('TC-CONF-USAGE-10 history: a failed run is reported before either output is parsed', async () => {
+      const seen = failure(await usage.history(7, false).catch((e: unknown) => e));
+      expect(seen).toEqual({
+        code: 'usage_read_failed',
+        message: 'Không đọc được dữ liệu sử dụng token: usage clients thoát với mã 3: clients down',
+      });
+      parity('history run first', seen);
+    });
+  });
 }
 
 /** The serve example, with the fake home as its home and the fake omp's state. */
