@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 pa-protocol = { path = "../pa-protocol" }
+# Reads a package manifest's `bin` field (native launch).
+serde_json = "1.0.154"
 
 [lints]
 workspace = true
