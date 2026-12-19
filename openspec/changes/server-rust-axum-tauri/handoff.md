@@ -2,7 +2,7 @@
 
 <!-- Read before continuing the branch. Update before reporting done or ending a session. -->
 
-Cập nhật: 2026-12-19 10:50 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
+Cập nhật: 2026-12-19 18:55 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
 
 ## Mục tiêu
 
@@ -18,8 +18,10 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
   - Evidence on the merged tree (4732d231): cargo fmt 0, clippy -D warnings 0, cargo test --workspace 340 passed; server vitest (conformance, rustRpc, terminal, voiceRoutes) 182 passed / 2 skipped; domain-edges 94 edges ok; openspec validate --strict ok; test:contract 82/2 against Node and against the release host with PIXEL_AGENTS_RUST_SERVICES=folderPicker,voice,usage + PIXEL_AGENTS_PTY_HOST.
   - Merged 2026-12-19: 2.8b browser reaper (+ voice/usage review P3 follow-ups; review fixes: no rejecting void calls, reaper.log notification, restart on resync, no redirects, absolute-only PIXEL_AGENTS_REG_EXE / PIXEL_AGENTS_POWERSHELL_EXE) and 2.3 herdr link (review fixes: rescope never rejects, PowerShell quote doubles typographic quotes in Node and Rust, title filter = JS).
   - Evidence on the merged tree (2262e171): cargo fmt 0, clippy -D warnings 0, cargo test --workspace 440 passed; server vitest (conformance, rustRpc, herdrLink, terminal, voiceRoutes, companyCommands) 398 passed / 2 skipped; domain-edges 103 ok; openspec --strict ok; test:contract 84/2 against Node and the release host with folderPicker,voice,usage,reaper,herdr + PIXEL_AGENTS_PTY_HOST.
-- Đang dở: lane rs-svc-ledger (2.4). Linux clippy for pa-services cannot run here (ring/libsqlite3-sys need a Linux C compiler): only CI can check it, and the branch is not pushed. User checks: 1.4, 1.5, one day of daily use with all services listed.
-- Tiếp theo: review + merge 2.4, then 2.R per service (user), then P3 (3.0 slice plan).
+  - Merged 2026-12-19: 2.4 ledger (review fixes: newest 200k events kept, briefs filtered+sorted before the cap, snapshot re-sent after resync, truncated on either stream, brief reads in spawn_blocking). P2 automated part complete.
+  - Evidence on the merged tree: cargo fmt 0, clippy -D warnings 0, cargo test --workspace 506 passed; server vitest (conformance, rustRpc, herdrLink, ledger, terminal, voiceRoutes, companyCommands) 591 passed / 2 skipped; domain-edges 112 ok; openspec --strict ok; test:contract 84/2 against Node and the release host with folderPicker,voice,usage,reaper,herdr,ledger + PIXEL_AGENTS_PTY_HOST.
+- Đang dở: P3 started: lane rs-p3-plan (3.0 slice plan, design §12b, Opus critic) and lane rs-supervisor (3.1). Linux clippy/tests for pa-services only on CI (branch not pushed). User checks: 1.4, 1.5, 2.R one day of daily use with all six services listed + PIXEL_AGENTS_PTY_HOST.
+- Tiếp theo: merge 3.0 and 3.1 after review, then 3.2 ompBridge, 3.3 runners per the slice plan; 0.7 Playwright launcher needed before 3.6 (Playwright only on cloud).
 
 ## Đã thử
 
