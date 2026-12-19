@@ -295,6 +295,16 @@ fn judge(image_name: &str, recorded_start: Option<u64>, identity: &ProcessIdenti
     }
 }
 
+/// Whether `pid` still runs as the process that started at `start_time_ms`.
+fn runs_as(os: &dyn ProcessOs, pid: u32, start_time_ms: u64) -> bool {
+    match os.probe(pid) {
+        ProbeResult::Running(identity) => identity.start_time_ms.is_some_and(|start| {
+            os::same_start_time(start_time_ms, start, identity.start_time_source)
+        }),
+        ProbeResult::Absent | ProbeResult::Unknown(_) => false,
+    }
+}
+
 fn refusal_code(verdict: Verdict) -> &'static str {
     if verdict == Verdict::Conflict {
         "ownership_conflict"
@@ -490,18 +500,37 @@ impl ProcessSupervisor {
     /// Whether the live PID is provably the process recorded for it. Judged
     /// on the tracked record (the ORIGINAL start time), or on `reference`'s
     /// own fields when the PID is no longer tracked; never on a fresh reading.
+    /// Reads the OS on the caller's thread; the async operations read it on
+    /// the blocking pool instead.
     #[must_use]
     pub fn verify(&self, reference: &OwnedProcessRef) -> Verdict {
-        self.prove(reference)
+        if reference.pid == 0 {
+            return Verdict::Gone;
+        }
+        self.judge_probe(reference, self.os.probe(reference.pid))
             .map_or_else(|verdict| verdict, |_| Verdict::Owned)
     }
 
-    /// [`Self::verify`], keeping the live identity when it is `Owned`.
-    fn prove(&self, reference: &OwnedProcessRef) -> Result<ProcessIdentity, Verdict> {
-        if reference.pid == 0 {
+    /// [`Self::verify`] off the async workers, keeping the live identity
+    /// when it is `Owned`.
+    async fn prove(&self, reference: &OwnedProcessRef) -> Result<ProcessIdentity, Verdict> {
+        let pid = reference.pid;
+        if pid == 0 {
             return Err(Verdict::Gone);
         }
-        let identity = match self.os.probe(reference.pid) {
+        let probe = self
+            .os_call(move |os| os.probe(pid))
+            .await
+            .unwrap_or_else(|| ProbeResult::Unknown("probe cancelled".to_owned()));
+        self.judge_probe(reference, probe)
+    }
+
+    fn judge_probe(
+        &self,
+        reference: &OwnedProcessRef,
+        probe: ProbeResult,
+    ) -> Result<ProcessIdentity, Verdict> {
+        let identity = match probe {
             ProbeResult::Running(identity) => identity,
             ProbeResult::Absent => return Err(Verdict::Gone),
             ProbeResult::Unknown(_) => return Err(Verdict::Unproven),
@@ -510,6 +539,24 @@ impl ProcessSupervisor {
         match judge(&recorded.image_name, recorded.start_time_ms, &identity) {
             Verdict::Owned => Ok(identity),
             refused => Err(refused),
+        }
+    }
+
+    /// Runs OS calls on the blocking pool: a `ps`/`kill` spawn may take up
+    /// to [`super::COMMAND_TIMEOUT`], a Toolhelp snapshot or a `/proc` walk
+    /// reads the whole table, and none of that may hold an async worker.
+    /// `None` only when the runtime is shutting down.
+    async fn os_call<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&dyn ProcessOs) -> T + Send + 'static,
+    ) -> Option<T> {
+        let os = Arc::clone(&self.os);
+        match tokio::task::spawn_blocking(move || call(os.as_ref())).await {
+            Ok(value) => Some(value),
+            Err(error) => match error.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(_) => None,
+            },
         }
     }
 
@@ -525,7 +572,7 @@ impl ProcessSupervisor {
         if self.lock().role == Role::Follower {
             return Verdict::Unproven;
         }
-        let root = match self.prove(reference) {
+        let root = match self.prove(reference).await {
             Ok(root) => root,
             Err(Verdict::Gone) => {
                 self.lock().untrack(reference.pid);
@@ -568,7 +615,11 @@ impl ProcessSupervisor {
         };
         let pid = reference.pid;
         // Read before anything dies: a dead parent can no longer vouch for its children.
-        let descendants = os::descendants(self.os.as_ref(), root);
+        let fresh = root.clone();
+        let (descendants, own_group) = self
+            .os_call(move |os| (os::descendants(os, &fresh), os.own_process_group()))
+            .await
+            .unwrap_or_default();
         if let Some(containment) = self
             .lock()
             .tracked
@@ -581,49 +632,52 @@ impl ProcessSupervisor {
         // whatever shares it, this process included.
         let group = reference
             .process_group_id
-            .filter(|group| *group == pid && Some(*group) != self.os.own_process_group());
+            .filter(|group| *group == pid && Some(*group) != own_group);
         let root = group.map_or(
             SignalTarget::Process { pid, start_time_ms },
             SignalTarget::Group,
         );
-        self.send(Some(root), &descendants, Signal::Terminate);
+        self.send(Some(root), descendants.clone(), Signal::Terminate)
+            .await;
         if self.wait_for_gone(reference, &descendants).await {
             return;
         }
         // Escalate only on what is still provably ours. A root that exited
         // (or whose PID was reused) during the grace takes its group with it:
         // the group id may name a stranger's group by now.
-        let survivors: Vec<_> = descendants
-            .iter()
-            .copied()
-            .filter(|&(pid, start)| self.still_running(pid, start))
-            .collect();
-        let root = (self.verify(reference) == Verdict::Owned).then_some(root);
-        self.send(root, &survivors, Signal::Kill);
+        let survivors = self.still_running(descendants).await;
+        let root = (self.prove(reference).await.is_ok()).then_some(root);
+        self.send(root, survivors.clone(), Signal::Kill).await;
         self.wait_for_gone(reference, &survivors).await;
     }
 
-    /// Whether `pid` still runs as the process that started at `start_time_ms`.
-    fn still_running(&self, pid: u32, start_time_ms: u64) -> bool {
-        match self.os.probe(pid) {
-            ProbeResult::Running(identity) => identity.start_time_ms.is_some_and(|start| {
-                os::same_start_time(start_time_ms, start, identity.start_time_source)
-            }),
-            ProbeResult::Absent | ProbeResult::Unknown(_) => false,
+    /// The `(pid, start time)` pairs that still run as those processes.
+    async fn still_running(&self, processes: Vec<(u32, u64)>) -> Vec<(u32, u64)> {
+        if processes.is_empty() {
+            return processes;
         }
+        self.os_call(move |os| {
+            processes
+                .into_iter()
+                .filter(|&(pid, start_time_ms)| runs_as(os, pid, start_time_ms))
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
     }
 
-    fn send(&self, root: Option<SignalTarget>, descendants: &[(u32, u64)], signal: Signal) {
+    async fn send(&self, root: Option<SignalTarget>, descendants: Vec<(u32, u64)>, signal: Signal) {
         // Failures are expected (a target already gone, a job that killed it
         // first); the probe in wait_for_gone is the authority.
-        if let Some(root) = root {
-            let _ = self.os.signal(root, signal);
-        }
-        for &(pid, start_time_ms) in descendants {
-            let _ = self
-                .os
-                .signal(SignalTarget::Process { pid, start_time_ms }, signal);
-        }
+        self.os_call(move |os| {
+            if let Some(root) = root {
+                let _ = os.signal(root, signal);
+            }
+            for (pid, start_time_ms) in descendants {
+                let _ = os.signal(SignalTarget::Process { pid, start_time_ms }, signal);
+            }
+        })
+        .await;
     }
 
     /// Waits until the root no longer runs as ours (exited, or its PID now
@@ -632,12 +686,11 @@ impl ProcessSupervisor {
     async fn wait_for_gone(&self, root: &OwnedProcessRef, descendants: &[(u32, u64)]) -> bool {
         let deadline = Instant::now() + self.terminate_grace;
         loop {
-            let root_gone = matches!(self.verify(root), Verdict::Gone | Verdict::Conflict);
-            if root_gone
-                && !descendants
-                    .iter()
-                    .any(|&(pid, start)| self.still_running(pid, start))
-            {
+            let root_gone = matches!(
+                self.prove(root).await,
+                Err(Verdict::Gone | Verdict::Conflict)
+            );
+            if root_gone && self.still_running(descendants.to_vec()).await.is_empty() {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -884,7 +937,7 @@ impl ProcessSupervisor {
         action: &'static str,
     ) -> Result<RunRecord, SupervisorError> {
         let run_id = hold.run_id.as_str();
-        if let Some(code) = self.refusal_for(hold) {
+        if let Some(code) = self.refusal_for(hold).await {
             self.refuse_run(hold, code, action);
             return Err(ownership_error(run_id, code, action));
         }
@@ -910,14 +963,14 @@ impl ProcessSupervisor {
     }
 
     /// Why this run's process must not be touched; a pure read.
-    fn refusal_for(&self, hold: &Hold<'_>) -> Option<&'static str> {
+    async fn refusal_for(&self, hold: &Hold<'_>) -> Option<&'static str> {
         let reference = {
             let inner = self.lock();
             inner.tracked_reference(inner.held(hold.serial)?.pid)?
         };
-        match self.verify(&reference) {
-            refused @ (Verdict::Conflict | Verdict::Unproven) => Some(refusal_code(refused)),
-            Verdict::Owned | Verdict::Terminated | Verdict::Gone => None,
+        match self.prove(&reference).await {
+            Err(refused @ (Verdict::Conflict | Verdict::Unproven)) => Some(refusal_code(refused)),
+            Ok(_) | Err(Verdict::Owned | Verdict::Terminated | Verdict::Gone) => None,
         }
     }
 
@@ -944,7 +997,7 @@ impl ProcessSupervisor {
             };
             reference
         };
-        let verdict = match self.prove(&reference) {
+        let verdict = match self.prove(&reference).await {
             Ok(root) => {
                 self.signal_tree(&reference, &root).await;
                 Verdict::Terminated
@@ -1029,8 +1082,11 @@ impl ProcessSupervisor {
                 EXIT_CLEARED => return false,
                 _ => {}
             }
-            if pid.is_some_and(|pid| self.os.probe(pid) == ProbeResult::Absent) {
-                return true;
+            if let Some(pid) = pid {
+                let probe = self.os_call(move |os| os.probe(pid)).await;
+                if probe == Some(ProbeResult::Absent) {
+                    return true;
+                }
             }
             let now = Instant::now();
             if now >= deadline {
@@ -1274,7 +1330,7 @@ impl ProcessSupervisor {
             message,
         };
         // Ownership is proven BEFORE anything is shut down or closed.
-        if let Some(code) = self.refusal_for(hold) {
+        if let Some(code) = self.refusal_for(hold).await {
             let message = if code == "ownership_conflict" {
                 "PID is live but runs a different process; left untouched."
             } else {

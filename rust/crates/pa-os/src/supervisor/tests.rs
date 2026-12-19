@@ -1571,3 +1571,79 @@ async fn kill_should_order_descendants_against_the_roots_fresh_start_time() {
 
     assert_eq!(h.terminations(), [3900]);
 }
+
+// ── OS calls stay off the async workers (review 3.1 P2) ─────────────────
+
+/// A fake OS whose probe blocks its thread once `slow` is set, as a wedged
+/// `ps` or a large `/proc` walk does.
+#[derive(Default)]
+struct SlowOs {
+    fake: FakeOs,
+    slow: std::sync::atomic::AtomicBool,
+}
+
+impl ProcessOs for SlowOs {
+    fn probe(&self, pid: u32) -> ProbeResult {
+        if self.slow.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        self.fake.probe(pid)
+    }
+    fn signal(&self, target: SignalTarget, signal: Signal) -> io::Result<()> {
+        self.fake.signal(target, signal)
+    }
+}
+
+fn slow_supervisor(run_id: &str) -> (ProcessSupervisor, Arc<SlowOs>) {
+    let os = Arc::new(SlowOs::default());
+    os.fake.fact(4100, running(4100, "omp.exe", Some(1_000)));
+    let supervisor = ProcessSupervisor::new(SupervisorOptions {
+        os: Some(os.clone()),
+        terminate_grace: Duration::from_millis(40),
+        ..SupervisorOptions::default()
+    });
+    supervisor
+        .register_run(RegisterRun {
+            run_id: run_id.to_owned(),
+            session_id: "session".to_owned(),
+            run_epoch: 1,
+            pid: 4100,
+            image_name: "omp.exe".to_owned(),
+            start_time_ms: Some(1_000),
+            ports: None,
+        })
+        .unwrap();
+    os.slow.store(true, std::sync::atomic::Ordering::SeqCst);
+    (supervisor, os)
+}
+
+/// When a 10 ms timer armed alongside fires, measured from `start`: late
+/// when another task held the runtime's only thread.
+async fn timer_latency(start: Instant) -> Duration {
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    start.elapsed()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn await_exit_should_not_stall_other_tasks_on_a_slow_probe() {
+    let (supervisor, _os) = slow_supervisor("run-slow-exit");
+    let start = Instant::now();
+
+    let (_, latency) = tokio::join!(
+        supervisor.await_exit("run-slow-exit", Duration::from_millis(50)),
+        timer_latency(start)
+    );
+
+    assert!(latency < Duration::from_millis(150), "{latency:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn kill_should_not_stall_other_tasks_on_a_slow_probe() {
+    let (supervisor, _os) = slow_supervisor("run-slow-kill");
+    let start = Instant::now();
+
+    let (killed, latency) = tokio::join!(supervisor.kill("run-slow-kill", 1), timer_latency(start));
+
+    assert!(killed.is_ok());
+    assert!(latency < Duration::from_millis(150), "{latency:?}");
+}

@@ -15,7 +15,7 @@ rusqlite.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Client end of herdr's named pipe / unix socket (src/pipe.rs).
-tokio = { workspace = true, features = ["net", "time"] }
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 # Windows uses its own ConPTY (src/conpty.rs): portable-pty hardcodes pseudo console flags node-pty does not use.

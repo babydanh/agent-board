@@ -38,8 +38,11 @@
 //! fires kill-on-close.
 //!
 //! The API is synchronous where it only reads the OS and async where it waits
-//! (ports, grace periods). The supervisor is `Send + Sync`; share it with an
-//! `Arc`. Port callbacks run with no internal lock held.
+//! (ports, grace periods). The sync calls read the OS on the caller's thread;
+//! the async ones read and signal it on Tokio's blocking pool (`ps`/`kill`
+//! spawns, table walks), so they need a Tokio runtime and never hold one of
+//! its workers. The supervisor is `Send + Sync`; share it with an `Arc`. Port
+//! callbacks run with no internal lock held.
 
 mod engine;
 mod os;
