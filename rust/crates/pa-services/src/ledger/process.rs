@@ -120,7 +120,7 @@ pub(crate) async fn run(
         stdout: out.0,
         stderr: err.0,
         timed_out: false,
-        truncated: out.1,
+        truncated: overflow,
     }
 }
 
@@ -171,6 +171,16 @@ mod tests {
         let result = run(&test_exe(), &["--list".to_owned()], &options(4)).await;
         assert!(
             result.ok && result.truncated && result.stdout.len() == 4,
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_should_flag_stderr_past_the_cap_as_truncated() {
+        let args = ["--no-such-flag-for-the-test-harness".to_owned()];
+        let result = run(&test_exe(), &args, &options(4)).await;
+        assert!(
+            result.truncated && result.stderr.len() == 4 && result.stdout.is_empty(),
             "{result:?}"
         );
     }
