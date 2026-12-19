@@ -55,6 +55,13 @@ struct RunEntry {
     exited: bool,
     /// Bumped whenever an operation supersedes an earlier one's waits.
     token: u64,
+    /// Unique per entry, so an operation never mistakes a re-registered run
+    /// of the same id for the one it holds.
+    serial: u64,
+    /// Operations in flight on this entry ([`Hold`]); while above zero, an
+    /// entry that [`ProcessSupervisor::notify_exit`] removes stays reachable
+    /// to them in [`Inner::retired`], as Node's operations keep their entry.
+    holds: u32,
     /// Read by [`ProcessSupervisor::await_exit`]: pending, exited or cleared.
     exit_signal: Arc<AtomicU8>,
 }
@@ -104,6 +111,9 @@ struct Inner {
     role: Role,
     tracked: BTreeMap<u32, Tracked>,
     runs: Vec<RunEntry>,
+    /// Runs no longer supervised but still held by an operation in flight.
+    retired: Vec<RunEntry>,
+    next_serial: u64,
     dispose: DisposeState,
 }
 
@@ -114,6 +124,26 @@ impl Inner {
 
     fn run_mut(&mut self, run_id: &str) -> Option<&mut RunEntry> {
         self.runs.iter_mut().find(|entry| entry.run_id == run_id)
+    }
+
+    /// The entry an operation holds, supervised or retired.
+    fn held(&self, serial: u64) -> Option<&RunEntry> {
+        self.runs
+            .iter()
+            .chain(&self.retired)
+            .find(|entry| entry.serial == serial)
+    }
+
+    fn held_mut(&mut self, serial: u64) -> Option<&mut RunEntry> {
+        self.runs
+            .iter_mut()
+            .chain(&mut self.retired)
+            .find(|entry| entry.serial == serial)
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.next_serial += 1;
+        self.next_serial
     }
 
     fn run_at_epoch(
@@ -148,15 +178,9 @@ impl Inner {
     /// Retires a run: reaps its handle, supersedes its waits, wakes its
     /// waiters. `interrupted` is the caller's judgement: a planned stop is not
     /// an interruption, an exit nobody asked for is.
-    fn release_run(
-        &mut self,
-        run_id: &str,
-        state: RunState,
-        reason: &str,
-        interrupted: bool,
-    ) -> bool {
-        let Some(entry) = self.run_mut(run_id) else {
-            return false;
+    fn release_run(&mut self, serial: u64, state: RunState, reason: &str, interrupted: bool) {
+        let Some(entry) = self.held_mut(serial) else {
+            return;
         };
         let pid = entry.pid.take();
         entry.token += 1;
@@ -172,7 +196,6 @@ impl Inner {
         if let Some(pid) = pid {
             self.untrack(pid);
         }
-        true
     }
 
     fn clear_all_tracking(&mut self) -> usize {
@@ -186,11 +209,37 @@ impl Inner {
                 Ordering::SeqCst,
             );
         }
-        self.runs.clear();
+        // An operation in flight keeps its entry, as Node's keeps the object.
+        let held: Vec<_> = self
+            .runs
+            .drain(..)
+            .filter(|entry| entry.holds > 0)
+            .collect();
+        self.retired.extend(held);
         for tracked in std::mem::take(&mut self.tracked).into_values() {
             tracked.release();
         }
         handles
+    }
+}
+
+/// One operation's claim on a run entry; see [`RunEntry::holds`].
+struct Hold<'a> {
+    inner: &'a Mutex<Inner>,
+    run_id: String,
+    serial: u64,
+}
+
+impl Drop for Hold<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = inner.held_mut(self.serial) {
+            entry.holds = entry.holds.saturating_sub(1);
+        }
+        let serial = self.serial;
+        inner
+            .retired
+            .retain(|entry| entry.serial != serial || entry.holds > 0);
     }
 }
 
@@ -291,6 +340,8 @@ impl ProcessSupervisor {
                 role: options.role,
                 tracked: BTreeMap::new(),
                 runs: Vec::new(),
+                retired: Vec::new(),
+                next_serial: 0,
                 dispose: DisposeState::Idle,
             }),
             exit_waiters: AtomicUsize::new(0),
@@ -302,6 +353,40 @@ impl ProcessSupervisor {
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Claims the run for an operation: it must be at `run_epoch`; `start`
+    /// applies the operation's first change under the same lock.
+    fn hold<T>(
+        &self,
+        run_id: &str,
+        run_epoch: u64,
+        start: impl FnOnce(&mut RunEntry) -> T,
+    ) -> Result<(Hold<'_>, T), SupervisorError> {
+        let mut inner = self.lock();
+        let entry = inner.run_at_epoch(run_id, run_epoch)?;
+        entry.holds += 1;
+        let hold = Hold {
+            inner: &self.inner,
+            run_id: run_id.to_owned(),
+            serial: entry.serial,
+        };
+        Ok((hold, start(entry)))
+    }
+
+    /// Like [`Self::update`], on the entry the operation holds even after
+    /// [`Self::notify_exit`] retired it.
+    fn update_held<T>(
+        &self,
+        hold: &Hold<'_>,
+        change: impl FnOnce(&mut RunEntry) -> T,
+    ) -> Result<T, SupervisorError> {
+        self.lock()
+            .held_mut(hold.serial)
+            .map(change)
+            .ok_or_else(|| SupervisorError::RunNotFound {
+                run_id: hold.run_id.clone(),
+            })
     }
 
     fn update<T>(
@@ -542,6 +627,7 @@ impl ProcessSupervisor {
                     run_id: input.run_id,
                 });
             }
+            let serial = inner.next_serial();
             let entry = RunEntry {
                 run_id: input.run_id,
                 session_id: input.session_id,
@@ -557,6 +643,8 @@ impl ProcessSupervisor {
                 ports: input.ports.unwrap_or_else(|| Arc::new(NoopPorts)),
                 exited: false,
                 token: 0,
+                serial,
+                holds: 0,
                 exit_signal: Arc::new(AtomicU8::new(EXIT_PENDING)),
             };
             let record = entry.snapshot();
@@ -606,17 +694,15 @@ impl ProcessSupervisor {
         run_epoch: u64,
         quiesce_timeout: Option<Duration>,
     ) -> Result<RunRecord, SupervisorError> {
-        let (ports, epoch, token) = {
-            let mut inner = self.lock();
-            let entry = inner.run_at_epoch(run_id, run_epoch)?;
+        let (hold, (ports, epoch, token)) = self.hold(run_id, run_epoch, |entry| {
             entry.transition(RunState::Pausing);
             entry.token += 1;
             (entry.ports.clone(), entry.run_epoch, entry.token)
-        };
+        })?;
         let timeout = quiesce_timeout.unwrap_or(self.quiesce_timeout);
         let quiet = match ports.abort(epoch).await {
             Ok(()) => {
-                self.wait_for_quiescence(run_id, ports.as_ref(), epoch, token, timeout)
+                self.wait_for_quiescence(&hold, ports.as_ref(), epoch, token, timeout)
                     .await
             }
             Err(source) => Err(source),
@@ -624,7 +710,7 @@ impl ProcessSupervisor {
         let quiet = match quiet {
             Ok(quiet) => quiet,
             Err(source) => {
-                self.update(run_id, |entry| {
+                self.update_held(&hold, |entry| {
                     entry.block(
                         "abort_failed",
                         format!("Pause could not abort the run: {source}"),
@@ -636,7 +722,7 @@ impl ProcessSupervisor {
                 });
             }
         };
-        self.update(run_id, |entry| {
+        self.update_held(&hold, |entry| {
             if quiet {
                 entry.transition(RunState::Paused);
             } else {
@@ -693,23 +779,21 @@ impl ProcessSupervisor {
         run_epoch: u64,
         quiesce_timeout: Option<Duration>,
     ) -> Result<RunRecord, SupervisorError> {
-        let (ports, epoch, token) = {
-            let mut inner = self.lock();
-            let entry = inner.run_at_epoch(run_id, run_epoch)?;
+        let (hold, (ports, epoch, token)) = self.hold(run_id, run_epoch, |entry| {
             entry.transition(RunState::Stopping);
             entry.token += 1;
             (entry.ports.clone(), entry.run_epoch, entry.token)
-        };
+        })?;
         let timeout = quiesce_timeout.unwrap_or(self.quiesce_timeout);
         let prepared: Result<bool, PortError> = async {
             ports.abort(epoch).await?;
             if !self
-                .wait_for_quiescence(run_id, ports.as_ref(), epoch, token, timeout)
+                .wait_for_quiescence(&hold, ports.as_ref(), epoch, token, timeout)
                 .await?
             {
                 return Ok(false);
             }
-            let record = self.update(run_id, |entry| entry.snapshot())?;
+            let record = self.update_held(&hold, |entry| entry.snapshot())?;
             ports
                 .persist(&record)
                 .await
@@ -718,15 +802,15 @@ impl ProcessSupervisor {
         }
         .await;
         match prepared {
-            Ok(true) => self.finish_run(run_id, "restart").await,
-            Ok(false) => self.update(run_id, |entry| {
+            Ok(true) => self.finish_run(&hold, "restart").await,
+            Ok(false) => self.update_held(&hold, |entry| {
                 entry.block(
                     "quiesce_timeout",
                     "The run stayed busy; the restart was abandoned before anything was closed.",
                 );
                 entry.snapshot()
             }),
-            Err(err) => self.update(run_id, |entry| {
+            Err(err) => self.update_held(&hold, |entry| {
                 entry.block(
                     "restart_failed",
                     format!("Restart aborted before the epoch bump: {err}"),
@@ -743,13 +827,11 @@ impl ProcessSupervisor {
     /// Unknown run, stale epoch, or an ownership refusal (the run is then
     /// `Blocked`, its PTY untouched and its epoch unchanged).
     pub async fn kill(&self, run_id: &str, run_epoch: u64) -> Result<RunRecord, SupervisorError> {
-        {
-            let mut inner = self.lock();
-            let entry = inner.run_at_epoch(run_id, run_epoch)?;
+        let (hold, ()) = self.hold(run_id, run_epoch, |entry| {
             entry.transition(RunState::Stopping);
             entry.token += 1;
-        }
-        self.finish_run(run_id, "killed").await
+        })?;
+        self.finish_run(&hold, "killed").await
     }
 
     /// Shared tail of kill/restart. Ownership is proven FIRST: a process we
@@ -757,24 +839,26 @@ impl ProcessSupervisor {
     /// PID's terminal is the same damage as killing it.
     async fn finish_run(
         &self,
-        run_id: &str,
+        hold: &Hold<'_>,
         action: &'static str,
     ) -> Result<RunRecord, SupervisorError> {
-        if let Some(code) = self.refusal_for(run_id) {
-            self.refuse_run(run_id, code, action);
+        let run_id = hold.run_id.as_str();
+        if let Some(code) = self.refusal_for(hold) {
+            self.refuse_run(hold, code, action);
             return Err(ownership_error(run_id, code, action));
         }
-        let (ports, epoch) = self.update(run_id, |entry| (entry.ports.clone(), entry.run_epoch))?;
+        let (ports, epoch) =
+            self.update_held(hold, |entry| (entry.ports.clone(), entry.run_epoch))?;
         // The tree kill is what frees the process; a PTY that refuses to close
         // must not turn a kill into a no-op.
         let _ = ports.close_pty(epoch).await;
-        let outcome = self.terminate_run_process(run_id).await;
+        let outcome = self.terminate_run_process(hold).await;
         if !matches!(outcome, Verdict::Terminated | Verdict::Gone) {
             let code = refusal_code(outcome);
-            self.refuse_run(run_id, code, action);
+            self.refuse_run(hold, code, action);
             return Err(ownership_error(run_id, code, action));
         }
-        self.update(run_id, |entry| {
+        self.update_held(hold, |entry| {
             entry.run_epoch += 1;
             entry.interrupted = true;
             entry.interruption_reason = Some(action.to_owned());
@@ -785,10 +869,10 @@ impl ProcessSupervisor {
     }
 
     /// Why this run's process must not be touched; a pure read.
-    fn refusal_for(&self, run_id: &str) -> Option<&'static str> {
+    fn refusal_for(&self, hold: &Hold<'_>) -> Option<&'static str> {
         let reference = {
             let inner = self.lock();
-            inner.tracked_reference(inner.run(run_id)?.pid)?
+            inner.tracked_reference(inner.held(hold.serial)?.pid)?
         };
         match self.verify(&reference) {
             refused @ (Verdict::Conflict | Verdict::Unproven) => Some(refusal_code(refused)),
@@ -796,8 +880,8 @@ impl ProcessSupervisor {
         }
     }
 
-    fn refuse_run(&self, run_id: &str, code: &'static str, action: &str) {
-        let _ = self.update(run_id, |entry| {
+    fn refuse_run(&self, hold: &Hold<'_>, code: &'static str, action: &str) {
+        let _ = self.update_held(hold, |entry| {
             entry.block(
                 code,
                 format!(
@@ -807,12 +891,12 @@ impl ProcessSupervisor {
         });
     }
 
-    async fn terminate_run_process(&self, run_id: &str) -> Verdict {
+    async fn terminate_run_process(&self, hold: &Hold<'_>) -> Verdict {
         let reference = {
             let mut inner = self.lock();
-            let pid = inner.run(run_id).and_then(|entry| entry.pid);
+            let pid = inner.held(hold.serial).and_then(|entry| entry.pid);
             let Some(reference) = inner.tracked_reference(pid) else {
-                if let Some(entry) = inner.run_mut(run_id) {
+                if let Some(entry) = inner.held_mut(hold.serial) {
                     entry.pid = None;
                 }
                 return Verdict::Gone;
@@ -827,7 +911,7 @@ impl ProcessSupervisor {
         }
         let mut inner = self.lock();
         inner.untrack(reference.pid);
-        if let Some(entry) = inner.run_mut(run_id) {
+        if let Some(entry) = inner.held_mut(hold.serial) {
             entry.pid = None;
         }
         if verdict == Verdict::Owned {
@@ -839,7 +923,7 @@ impl ProcessSupervisor {
 
     async fn wait_for_quiescence(
         &self,
-        run_id: &str,
+        hold: &Hold<'_>,
         ports: &dyn RunPorts,
         run_epoch: u64,
         token: u64,
@@ -850,7 +934,7 @@ impl ProcessSupervisor {
             // A superseded wait (kill, release, dispose) stops instead of racing.
             let current = self
                 .lock()
-                .run(run_id)
+                .held(hold.serial)
                 .is_some_and(|entry| entry.token == token && !entry.exited);
             if !current {
                 return Ok(false);
@@ -873,11 +957,17 @@ impl ProcessSupervisor {
             (None, None) => "exit unknown".to_owned(),
         };
         let mut inner = self.lock();
-        if !inner.release_run(run_id, RunState::Stopped, &reason, !detail.expected) {
-            return None;
-        }
         let index = inner.runs.iter().position(|entry| entry.run_id == run_id)?;
-        Some(inner.runs.remove(index).snapshot())
+        let serial = inner.runs[index].serial;
+        inner.release_run(serial, RunState::Stopped, &reason, !detail.expected);
+        // The run is finished and the caller told; an operation still holding
+        // it finishes on the retired entry (Node keeps its object the same way).
+        let entry = inner.runs.remove(index);
+        let record = entry.snapshot();
+        if entry.holds > 0 {
+            inner.retired.push(entry);
+        }
+        Some(record)
     }
 
     /// Waits until the run's process is really gone: reported through
@@ -980,6 +1070,8 @@ impl ProcessSupervisor {
             ));
         }
         let now = SystemTime::now();
+        let mut inner = self.lock();
+        let serial = inner.next_serial();
         let entry = RunEntry {
             run_id: record.run_id.clone(),
             session_id: record.session_id.clone(),
@@ -995,6 +1087,8 @@ impl ProcessSupervisor {
             ports: Arc::new(NoopPorts),
             exited: false,
             token: 0,
+            serial,
+            holds: 0,
             exit_signal: Arc::new(AtomicU8::new(EXIT_PENDING)),
         };
         let reference = OwnedProcessRef {
@@ -1004,7 +1098,6 @@ impl ProcessSupervisor {
             start_time_ms: Some(recorded),
             process_group_id: identity.process_group_id,
         };
-        let mut inner = self.lock();
         inner
             .runs
             .retain(|existing| existing.run_id != record.run_id);
@@ -1104,13 +1197,13 @@ impl ProcessSupervisor {
             .lock()
             .runs
             .iter()
-            .map(|entry| (entry.run_id.clone(), entry.exited))
+            .map(|entry| (entry.run_id.clone(), entry.serial))
             .collect();
-        for (run_id, exited) in runs {
-            if exited {
-                report.skipped.push(run_id);
-            } else {
-                self.shut_down_run(&run_id, grace, &mut report).await;
+        for (run_id, serial) in runs {
+            // Exited before its turn (also while an earlier run shut down).
+            match self.hold_live(&run_id, serial) {
+                Some(hold) => self.shut_down_run(&hold, grace, &mut report).await,
+                None => report.skipped.push(run_id),
             }
         }
         let mut inner = self.lock();
@@ -1119,25 +1212,41 @@ impl ProcessSupervisor {
         report
     }
 
-    async fn shut_down_run(&self, run_id: &str, grace: Duration, report: &mut ShutdownReport) {
+    /// A hold on a run that is still supervised and has not exited.
+    fn hold_live(&self, run_id: &str, serial: u64) -> Option<Hold<'_>> {
+        let mut inner = self.lock();
+        let entry = inner
+            .runs
+            .iter_mut()
+            .find(|entry| entry.serial == serial && !entry.exited)?;
+        entry.holds += 1;
+        Some(Hold {
+            inner: &self.inner,
+            run_id: run_id.to_owned(),
+            serial,
+        })
+    }
+
+    async fn shut_down_run(&self, hold: &Hold<'_>, grace: Duration, report: &mut ShutdownReport) {
+        let run_id = hold.run_id.as_str();
         let refusal = |code: &'static str, message: String| Refusal {
             run_id: run_id.to_owned(),
             code,
             message,
         };
         // Ownership is proven BEFORE anything is shut down or closed.
-        if let Some(code) = self.refusal_for(run_id) {
+        if let Some(code) = self.refusal_for(hold) {
             let message = if code == "ownership_conflict" {
                 "PID is live but runs a different process; left untouched."
             } else {
                 "Ownership could not be proven; left untouched."
             };
             report.blocked.push(refusal(code, message.to_owned()));
-            self.refuse_run(run_id, code, "shutdown");
+            self.refuse_run(hold, code, "shutdown");
             return;
         }
         let Ok((ports, epoch)) =
-            self.update(run_id, |entry| (entry.ports.clone(), entry.run_epoch))
+            self.update_held(hold, |entry| (entry.ports.clone(), entry.run_epoch))
         else {
             return;
         };
@@ -1160,11 +1269,11 @@ impl ProcessSupervisor {
                 .blocked
                 .push(refusal("pty_close_failed", err.to_string()));
         }
-        let outcome = self.terminate_run_process(run_id).await;
+        let outcome = self.terminate_run_process(hold).await;
         if matches!(outcome, Verdict::Terminated | Verdict::Gone) {
             report.terminated.push(run_id.to_owned());
             self.lock()
-                .release_run(run_id, RunState::Stopped, "shutdown", false);
+                .release_run(hold.serial, RunState::Stopped, "shutdown", false);
             return;
         }
         let code = refusal_code(outcome);
@@ -1172,6 +1281,6 @@ impl ProcessSupervisor {
             code,
             "The PID changed identity during shutdown; left untouched.".to_owned(),
         ));
-        self.refuse_run(run_id, code, "shutdown");
+        self.refuse_run(hold, code, "shutdown");
     }
 }

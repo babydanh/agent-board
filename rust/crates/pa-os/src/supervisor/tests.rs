@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
 use super::*;
@@ -1183,4 +1183,218 @@ fn parse_ps_line_should_keep_spaces_in_the_command() {
             command: "/Applications/My App/bin/omp".to_owned(),
         }
     );
+}
+
+// ── an exit reported in the middle of an operation (review 3.1 P1) ──────
+
+/// Calls [`ProcessSupervisor::notify_exit`] for one run, as a PTY or runner
+/// does when the child dies while an operation is awaiting something.
+#[derive(Default)]
+struct ExitReporter {
+    supervisor: OnceLock<Weak<ProcessSupervisor>>,
+    run_id: &'static str,
+}
+
+impl ExitReporter {
+    fn report(&self) {
+        if let Some(supervisor) = self.supervisor.get().and_then(Weak::upgrade) {
+            supervisor.notify_exit(self.run_id, ExitDetail::default());
+        }
+    }
+}
+
+/// Ports that report the exit from inside one named call.
+struct ExitingPorts {
+    reporter: ExitReporter,
+    during: &'static str,
+}
+
+impl ExitingPorts {
+    fn call(&self, name: &'static str) -> PortFuture<'_, ()> {
+        if name == self.during {
+            self.reporter.report();
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl RunPorts for ExitingPorts {
+    fn shutdown_bridge(&self, _run_epoch: u64) -> PortFuture<'_, ()> {
+        self.call("shutdownBridge")
+    }
+    fn abort(&self, _run_epoch: u64) -> PortFuture<'_, ()> {
+        self.call("abort")
+    }
+    fn close_pty(&self, _run_epoch: u64) -> PortFuture<'_, ()> {
+        self.call("closePty")
+    }
+    fn is_quiescent(&self, _run_epoch: u64) -> PortFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// A fake OS whose signal reports the run's exit before it lands.
+struct ExitingOs {
+    fake: FakeOs,
+    reporter: ExitReporter,
+}
+
+impl ProcessOs for ExitingOs {
+    fn probe(&self, pid: u32) -> ProbeResult {
+        self.fake.probe(pid)
+    }
+    fn signal(&self, target: SignalTarget, signal: Signal) -> io::Result<()> {
+        self.reporter.report();
+        self.fake.signal(target, signal)
+    }
+}
+
+/// A supervisor over pids 4000 and 4001 (both live, start 1000) whose OS
+/// signal reports the exit of `signal_reports` before it lands.
+fn exiting_supervisor(signal_reports: &'static str) -> Arc<ProcessSupervisor> {
+    let os = Arc::new(ExitingOs {
+        fake: FakeOs::default(),
+        reporter: ExitReporter {
+            supervisor: OnceLock::new(),
+            run_id: signal_reports,
+        },
+    });
+    for pid in [4000, 4001] {
+        os.fake.fact(pid, running(pid, "omp.exe", Some(1_000)));
+    }
+    let supervisor = Arc::new(ProcessSupervisor::new(SupervisorOptions {
+        os: Some(os.clone()),
+        terminate_grace: Duration::from_millis(40),
+        ..SupervisorOptions::default()
+    }));
+    os.reporter
+        .supervisor
+        .set(Arc::downgrade(&supervisor))
+        .unwrap();
+    supervisor
+}
+
+/// Registers `run_id` (epoch 5) on `pid`, with ports that report the exit of
+/// `reports` from inside the port call `during`.
+fn register_reporting(
+    supervisor: &Arc<ProcessSupervisor>,
+    run_id: &str,
+    pid: u32,
+    reports: &'static str,
+    during: &'static str,
+) {
+    let ports = Arc::new(ExitingPorts {
+        reporter: ExitReporter {
+            supervisor: OnceLock::new(),
+            run_id: reports,
+        },
+        during,
+    });
+    ports
+        .reporter
+        .supervisor
+        .set(Arc::downgrade(supervisor))
+        .unwrap();
+    supervisor
+        .register_run(RegisterRun {
+            run_id: run_id.to_owned(),
+            session_id: "session".to_owned(),
+            run_epoch: 5,
+            pid,
+            image_name: "omp.exe".to_owned(),
+            start_time_ms: Some(1_000),
+            ports: Some(ports),
+        })
+        .unwrap();
+}
+
+fn assert_stopped_by(record: &RunRecord, reason: &str) {
+    assert_eq!(
+        (record.state, record.run_epoch, record.interrupted),
+        (RunState::Stopped, 6, true)
+    );
+    assert_eq!(record.interruption_reason.as_deref(), Some(reason));
+}
+
+#[tokio::test]
+async fn kill_should_bump_the_epoch_when_the_exit_is_reported_while_the_pty_closes() {
+    let supervisor = exiting_supervisor("");
+    register_reporting(
+        &supervisor,
+        "run-exit-pty",
+        4000,
+        "run-exit-pty",
+        "closePty",
+    );
+
+    let record = supervisor.kill("run-exit-pty", 5).await.unwrap();
+
+    assert_stopped_by(&record, "killed");
+    assert_clean_baseline(&supervisor);
+}
+
+#[tokio::test]
+async fn kill_should_bump_the_epoch_when_the_exit_is_reported_during_the_signal() {
+    let supervisor = exiting_supervisor("run-exit-signal");
+    register_reporting(&supervisor, "run-exit-signal", 4000, "", "");
+
+    let record = supervisor.kill("run-exit-signal", 5).await.unwrap();
+
+    assert_stopped_by(&record, "killed");
+    assert_clean_baseline(&supervisor);
+}
+
+#[tokio::test]
+async fn restart_should_bump_the_epoch_when_the_exit_is_reported_while_the_pty_closes() {
+    let supervisor = exiting_supervisor("");
+    register_reporting(
+        &supervisor,
+        "run-exit-restart",
+        4000,
+        "run-exit-restart",
+        "closePty",
+    );
+
+    let record = supervisor
+        .restart("run-exit-restart", 5, None)
+        .await
+        .unwrap();
+
+    assert_stopped_by(&record, "restart");
+    assert_clean_baseline(&supervisor);
+}
+
+#[tokio::test]
+async fn pause_should_block_when_the_exit_is_reported_during_the_abort() {
+    let supervisor = exiting_supervisor("");
+    register_reporting(
+        &supervisor,
+        "run-exit-pause",
+        4000,
+        "run-exit-pause",
+        "abort",
+    );
+
+    let record = supervisor
+        .pause("run-exit-pause", 5, Some(Duration::from_secs(1)))
+        .await
+        .unwrap();
+
+    assert_eq!(record.state, RunState::Blocked);
+    assert_eq!(record.blocked_reason.unwrap().code, "quiesce_timeout");
+    assert_clean_baseline(&supervisor);
+}
+
+#[tokio::test]
+async fn dispose_should_skip_a_run_whose_exit_is_reported_while_another_shuts_down() {
+    let supervisor = exiting_supervisor("");
+    // run-first shuts down first; its PTY close reports run-second's exit.
+    register_reporting(&supervisor, "run-first", 4000, "run-second", "closePty");
+    register_reporting(&supervisor, "run-second", 4001, "", "");
+
+    let report = supervisor.dispose(None).await;
+
+    assert_eq!(report.terminated, ["run-first"]);
+    assert_eq!(report.skipped, ["run-second"]);
+    assert_clean_baseline(&supervisor);
 }
