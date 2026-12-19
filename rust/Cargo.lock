@@ -2484,9 +2484,12 @@ dependencies = [
 name = "pa-domain"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.3.4",
  "pa-protocol",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
