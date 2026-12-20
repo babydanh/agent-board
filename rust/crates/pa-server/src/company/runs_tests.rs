@@ -774,3 +774,77 @@ async fn a_live_run_pauses_and_resumes_on_its_own_process() {
     f.until("resume log", |f| f.logged().contains("Phiên đã tiếp tục."))
         .await;
 }
+/// Backdates a session's last use so the pool counts it idle long enough.
+fn age(f: &Fixture, id: &str) {
+    let mut value = f.session(id);
+    value["lastUsedAt"] = json!("2020-01-01T00:00:00.000Z");
+    let change = json!({ "entity": "session", "op": "put", "id": id, "value": value });
+    crate::company::coordinator::commit(
+        &f.folder,
+        vec![serde_json::from_value(change).expect("change")],
+    )
+    .expect("age");
+}
+
+// TC-RUNS-PARK-01 (companyRuntime.ts:3532-3583): the sweep parks a live run that is idle long
+// enough with nothing outstanding; a recently used one stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sweep_parks_only_runs_idle_long_enough() {
+    let f = Fixture::open("park");
+    let old = live_chat(&f).await;
+    let fresh = live_chat(&f).await;
+    age(&f, &old);
+    crate::company::sweep::park_idle_sessions(&f.folder).await;
+    assert_eq!(f.session(&old)["status"], "parked");
+    assert!(f.folder.runs.of(&old).is_none());
+    assert_eq!(f.session(&fresh)["status"], "idle");
+    assert!(f.folder.runs.of(&fresh).is_some());
+    f.until("park log", |f| {
+        f.logged().contains("Phiên đã đậu sau thời gian rảnh.")
+    })
+    .await;
+}
+
+// TC-RUNS-PARK-02: the sweep runs on its own every interval while the folder is open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_park_sweep_runs_on_a_timer() {
+    let f = Fixture::open("park-timer");
+    let id = live_chat(&f).await;
+    age(&f, &id);
+    crate::company::sweep::start_park_sweep(&f.folder, Duration::from_millis(50));
+    f.until("parked", |f| f.session(&id)["status"] == "parked")
+        .await;
+}
+
+// TC-SEED-01 (companyRuntime.ts:3479-3500): a folder with no verification profile gets the ones
+// its workspace offers; one that has profiles keeps them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_profiles_are_seeded_once_from_the_workspace() {
+    let f = Fixture::open("seed");
+    let root = std::path::PathBuf::from(&f.folder.path);
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"d","scripts":{"build":"node b.mjs"}}"#,
+    )
+    .expect("manifest");
+    crate::company::sweep::seed_verification_profiles(&f.folder).await;
+    let profiles = |f: &Fixture| {
+        crate::company::coordinator::to_json(
+            &f.folder.store().state().settings.verification_profiles,
+        )
+    };
+    assert_eq!(
+        profiles(&f)["build"]["commands"][0]["argv"],
+        json!(["b.mjs"])
+    );
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"d","scripts":{"test":"node t.mjs"}}"#,
+    )
+    .expect("manifest");
+    crate::company::sweep::seed_verification_profiles(&f.folder).await;
+    assert!(
+        profiles(&f).get("test").is_none(),
+        "seeded only while empty"
+    );
+}

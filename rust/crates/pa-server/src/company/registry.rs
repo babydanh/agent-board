@@ -384,6 +384,12 @@ impl Registry {
         }
         // Node commits the reconciliation in the first dispatch pass after start: before any command.
         crate::company::coordinator::recover(&folder);
+        // The first dispatch pass seeds the verification profiles; the park sweep runs from here.
+        let seeding = Arc::clone(&folder);
+        tokio::spawn(
+            async move { crate::company::sweep::seed_verification_profiles(&seeding).await },
+        );
+        crate::company::sweep::start_park_sweep(&folder, crate::company::sweep::PARK_SWEEP);
         self.state().folders.push(Arc::clone(&folder));
         Ok(folder)
     }

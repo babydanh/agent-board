@@ -494,6 +494,12 @@ impl Runs {
         seen.insert(key.to_owned())
     }
 
+    /// Whether the folder closed its runs (no run starts any more).
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
     /// The live run of a session at this epoch.
     #[must_use]
     pub fn live(&self, session_id: &str, run_epoch: i64) -> Option<Arc<Run>> {
