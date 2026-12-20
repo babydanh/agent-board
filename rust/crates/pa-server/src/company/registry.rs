@@ -337,11 +337,12 @@ impl Registry {
                 ),
             )
         };
-        let folder = Folder::open(&self.home, &shown).map_err(refused)?;
-        if let Some(existing) = self.folder_for(&folder.path) {
+        let prepared = Folder::prepare(&self.home, &shown).map_err(refused)?;
+        if let Some(existing) = self.folder_for(prepared.path()) {
             return Ok(existing);
         }
-        let folder = Arc::new(folder);
+        let folder = Arc::new(prepared.finish().map_err(refused)?);
+        folder.serve_broker().map_err(refused)?;
         if let Some(life) = self.life.get() {
             life.opened(Arc::clone(&folder)).await.map_err(refused)?;
         }
@@ -500,6 +501,76 @@ mod tests {
         assert_eq!(*sent.lock().expect("count"), 0, "published before 5 s");
         tokio::time::sleep(Duration::from_millis(1000)).await;
         assert_eq!(*sent.lock().expect("count"), 1);
+    }
+
+    fn fresh_dirs(name: &str) -> (PathBuf, String) {
+        let root = std::env::temp_dir().join(format!("pa-owner-reg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("work");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        (root.join("home"), workspace.to_string_lossy().into_owned())
+    }
+
+    /// TC-OWNER-02: a folder another live process owns is refused, never opened as a second writer.
+    #[tokio::test]
+    async fn a_folder_another_process_owns_is_refused() {
+        let (home, workspace) = fresh_dirs("taken");
+        let namespace = Folder::prepare(&home, &workspace)
+            .expect("prepare")
+            .namespace_dir();
+        std::fs::create_dir_all(&namespace).expect("namespace");
+        let descriptor = json!({ "pid": std::process::id(), "instanceNonce": "another-board" });
+        std::fs::write(namespace.join("owner.json"), descriptor.to_string()).expect("descriptor");
+        let registry = Registry::new(home, Arc::new(|_: &Value| {}));
+        let refused = registry
+            .open(&workspace)
+            .await
+            .expect_err("owned elsewhere");
+        assert_eq!(refused.code, "workspace_open_failed");
+        assert!(registry.open_folders().is_empty());
+    }
+
+    /// TC-BROKER-01 (Rust↔Rust, through a folder): the owner serves its snapshot to a follower
+    /// holding the descriptor's nonce, after the privilege proof; nothing else runs yet.
+    #[tokio::test]
+    async fn an_owned_folder_serves_its_snapshot_over_the_broker() {
+        let (home, workspace) = fresh_dirs("owned");
+        let registry = Registry::new(home, Arc::new(|_: &Value| {}));
+        let folder = registry.open(&workspace).await.expect("open");
+        let namespace = PathBuf::from(folder.namespace_dir());
+        let descriptor: Value = serde_json::from_slice(
+            &std::fs::read(namespace.join("owner.json")).expect("descriptor"),
+        )
+        .expect("json");
+        let nonce = descriptor["instanceNonce"].as_str().expect("nonce");
+        let endpoint = crate::company::broker::endpoint_for(&namespace, nonce).expect("endpoint");
+        let wait = crate::company::broker::REQUEST_TIMEOUT;
+        let proof = json!({ "privileged": true, "clientId": "follower-1" });
+        let value = crate::company::broker::request(
+            &endpoint,
+            nonce,
+            "company.snapshot",
+            Some(proof),
+            wait,
+        )
+        .await
+        .expect("snapshot");
+        assert_eq!(value["snapshot"], folder.snapshot());
+        let unproven =
+            crate::company::broker::request(&endpoint, nonce, "company.snapshot", None, wait)
+                .await
+                .expect_err("no proof");
+        assert_eq!(unproven.code, "company_privileged_required");
+        let pending = crate::company::broker::request(
+            &endpoint,
+            nonce,
+            "company.prompt.submit",
+            Some(json!({ "privileged": true, "clientId": "c" })),
+            wait,
+        )
+        .await
+        .expect_err("not ported");
+        assert_eq!(pending.code, "company_engine_rust_pending");
     }
 
     #[tokio::test]

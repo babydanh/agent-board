@@ -65,7 +65,7 @@ pub async fn stop_signal() {
     }
 }
 
-fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     !matches!(NativeOs.probe(pid), ProbeResult::Absent)
 }
 

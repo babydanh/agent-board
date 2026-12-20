@@ -17,6 +17,7 @@ pub mod inflight;
 pub mod ledger;
 pub mod omp;
 pub mod os_fs;
+pub mod ownership;
 pub mod p2;
 pub mod registry;
 pub mod services;
