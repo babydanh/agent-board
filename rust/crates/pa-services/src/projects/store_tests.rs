@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
 
 use super::paths;
 use super::store::{ProjectNode, ProjectStore, ProjectStoreOptions};
@@ -248,4 +250,43 @@ async fn concurrent_changes_should_all_land_one_after_another() {
     assert_eq!(reloaded.projects.len(), 8);
     let orders: Vec<f64> = reloaded.projects.iter().map(|p| p.order).collect();
     assert_eq!(orders, (0..8).map(f64::from).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn a_change_dropped_after_its_file_landed_should_still_commit_in_memory() {
+    // close_generation aborts a request's task at any await, also once the rename is on disk.
+    for attempt in 0..50 {
+        let root = TempDir::new("store-abort");
+        let store = store(&root);
+        store.load().await.unwrap();
+        let path = root.path().join("projects.json");
+        let name = format!("Bỏ dở {attempt}");
+        let mut change = Box::pin(store.create_project(&name, None));
+        let landed = loop {
+            // One poll at a time, so nothing runs between the rename and the drop below.
+            let ready =
+                std::future::poll_fn(|cx| Poll::Ready(change.as_mut().poll(cx).is_ready())).await;
+            if ready {
+                break false;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .contains(&name)
+            {
+                break true;
+            }
+        };
+        drop(change);
+        if !landed {
+            continue;
+        }
+        let state = store.load().await.unwrap();
+        assert!(
+            state.projects.iter().any(|project| project.name == name),
+            "projects.json holds {name} but the store does not"
+        );
+        return;
+    }
+    panic!("no change was dropped between its rename and its commit");
 }

@@ -7,10 +7,12 @@
 //! Scope: one store per host process (a field of the slice's state, never a
 //! static). Every load and change runs under one async mutex, so writes land one
 //! after another; no synchronous lock is held across an `.await`. `snapshot` is
-//! synchronous and reads the last committed state.
+//! synchronous and reads the last committed state. A change's commit (the save, then
+//! the state in memory) runs on its own task holding that mutex, so a caller aborted
+//! mid-write (`close_generation`) never leaves the file ahead of the memory.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
@@ -290,11 +292,11 @@ struct Inner {
 
 /// `ProjectStore`.
 pub(crate) struct ProjectStore {
-    file: DurableJsonFile,
+    file: Arc<DurableJsonFile>,
     recent_folders: RecentFolders,
     folder_names: FolderNamesSource,
-    inner: tokio::sync::Mutex<Inner>,
-    committed: Mutex<ProjectState>,
+    inner: Arc<tokio::sync::Mutex<Inner>>,
+    committed: Arc<Mutex<ProjectState>>,
 }
 
 /// Index path of a list of nodes: a project, then the groups down to the list's owner.
@@ -454,6 +456,13 @@ fn missing_list() -> ProjectError {
     ProjectError::plain("Không tìm thấy nút.")
 }
 
+/// Makes `projects` the state `snapshot` answers.
+fn publish(committed: &Mutex<ProjectState>, projects: &[Project]) {
+    *committed.lock().unwrap_or_else(PoisonError::into_inner) = ProjectState {
+        projects: projects.to_vec(),
+    };
+}
+
 impl ProjectStore {
     pub(crate) fn new(options: ProjectStoreOptions) -> Self {
         let directory = options.file_path.parent().map_or_default(Path::to_path_buf);
@@ -462,17 +471,17 @@ impl ProjectStore {
             |name| name.to_string_lossy().into_owned(),
         );
         Self {
-            file: DurableJsonFile {
+            file: Arc::new(DurableJsonFile {
                 directory,
                 file_name,
-            },
+            }),
             recent_folders: options.recent_folders,
             folder_names: options.folder_names,
-            inner: tokio::sync::Mutex::new(Inner {
+            inner: Arc::new(tokio::sync::Mutex::new(Inner {
                 projects: Vec::new(),
                 loaded: false,
-            }),
-            committed: Mutex::new(ProjectState::default()),
+            })),
+            committed: Arc::new(Mutex::new(ProjectState::default())),
         }
     }
 
@@ -511,17 +520,8 @@ impl ProjectStore {
         };
         inner.projects = projects;
         inner.loaded = true;
-        self.publish(&inner.projects);
+        publish(&self.committed, &inner.projects);
         Ok(())
-    }
-
-    fn publish(&self, projects: &[Project]) {
-        *self
-            .committed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = ProjectState {
-            projects: projects.to_vec(),
-        };
     }
 
     /// `change`: runs `operation` on a copy, re-numbers the Projects, saves, then commits.
@@ -529,15 +529,21 @@ impl ProjectStore {
         &self,
         operation: impl FnOnce(&mut Vec<Project>) -> Result<T, ProjectError>,
     ) -> Result<T, ProjectError> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = Arc::clone(&self.inner).lock_owned().await;
         self.ensure_loaded(&mut inner).await?;
         let mut next = inner.projects.clone();
         let result = operation(&mut next)?;
-        self.commit(&mut inner, next).await?;
+        self.commit(inner, next).await?;
         Ok(result)
     }
 
-    async fn commit(&self, inner: &mut Inner, mut next: Vec<Project>) -> Result<(), ProjectError> {
+    /// Saves `next`, then makes it the state in memory, on a task of its own that keeps the
+    /// store's mutex: dropping this future (an aborted request) never splits the two.
+    async fn commit(
+        &self,
+        mut inner: tokio::sync::OwnedMutexGuard<Inner>,
+        mut next: Vec<Project>,
+    ) -> Result<(), ProjectError> {
         for (order, project) in next.iter_mut().enumerate() {
             #[expect(
                 clippy::cast_precision_loss,
@@ -546,14 +552,19 @@ impl ProjectStore {
             let order = order as f64;
             project.order = order;
         }
-        self.file
-            .save(&ProjectState {
+        let file = Arc::clone(&self.file);
+        let committed = Arc::clone(&self.committed);
+        tokio::spawn(async move {
+            file.save(&ProjectState {
                 projects: next.clone(),
             })
             .await?;
-        inner.projects = next;
-        self.publish(&inner.projects);
-        Ok(())
+            inner.projects = next;
+            publish(&committed, &inner.projects);
+            Ok(())
+        })
+        .await
+        .map_err(|error| ProjectError::Plain(format!("projects.json commit: {error}")))?
     }
 
     pub(crate) async fn create_project(
@@ -627,7 +638,7 @@ impl ProjectStore {
         folder_path: &str,
         parent_group_id: Option<&str>,
     ) -> Result<ProjectNode, ProjectError> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = Arc::clone(&self.inner).lock_owned().await;
         self.ensure_loaded(&mut inner).await?;
         let canonical = paths::canonicalize(folder_path).await;
         let metadata =
@@ -651,7 +662,7 @@ impl ProjectStore {
         list_mut(&mut next, &target)
             .ok_or_else(missing_list)?
             .push(node.clone());
-        self.commit(&mut inner, next).await?;
+        self.commit(inner, next).await?;
         Ok(node)
     }
 
