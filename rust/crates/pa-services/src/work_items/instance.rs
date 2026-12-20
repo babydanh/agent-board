@@ -75,6 +75,10 @@ impl Instance {
             Some(Slot::Closing(_)) => return Err(closing_error()),
             _ => {}
         }
+        if let Some(runners) = deps.runners.as_ref() {
+            // This folder's Claude Code and agy runs are the Rust runners' from now on.
+            runners.note_attached();
+        }
         let ports = RealPorts::new(hub, deps, generation, &dir, &input);
         ports.apply_replica(generation, &input.replica);
         let service = WorkItemService::new(input.workspace_path, Arc::clone(&ports) as _);

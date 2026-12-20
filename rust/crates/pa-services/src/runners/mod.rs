@@ -340,6 +340,14 @@ impl Runners {
         .map(drop)
     }
 
+    /// Prints the process evidence the contract tests look for (design 12b.7) once: on Node's first
+    /// call, or when a Node folder's work items, served in this process, take their runs from here.
+    pub(crate) fn note_attached(&self) {
+        if !self.attached.swap(true, Ordering::SeqCst) {
+            println!("pa-services: {NAME} attached");
+        }
+    }
+
     /// Kills (and with `forget` drops) a run another slice started; an unknown run is ignored.
     pub(crate) fn stop_internal(&self, generation: u64, kind: RunKind, run_id: &str, forget: bool) {
         let key = (generation, kind, run_id.to_owned());
@@ -464,10 +472,7 @@ fn ready(result: Result<Value, RpcError>) -> BoxFuture<Result<Value, RpcError>> 
 
 impl Service for Runners {
     fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
-        if !self.attached.swap(true, Ordering::SeqCst) {
-            // The process evidence the contract tests look for (design 12b.7).
-            println!("pa-services: {NAME} attached");
-        }
+        self.note_attached();
         if method == REPLICA_METHOD {
             return ready(Ok(self.state.mcp.snapshot()));
         }

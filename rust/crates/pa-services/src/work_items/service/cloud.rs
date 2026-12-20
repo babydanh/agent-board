@@ -163,28 +163,8 @@ impl WorkItemService {
         self.commit_handoff(&path, sequence).await?;
         self.require_clean(&path, "Không xác nhận được worktree sạch.")
             .await?;
-        let title = format!(
-            "#{sequence} {}",
-            utf16_slice(&collapse_spaces(&text), 0, Some(80))
-        );
-        let script = self.core.ports.fast_handoff_script();
         let result = self
-            .run_cloud(plan(
-                "powershell.exe",
-                &[
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    &script,
-                    "-TaskTitle",
-                    &title,
-                    "-TodoPending",
-                    &cloud_todo_pending(&handoff_item),
-                ],
-                &path,
-                FAST_HANDOFF_TIMEOUT_MS,
-            ))
+            .run_fast_handoff(&path, sequence, &text, &handoff_item)
             .await;
         let issue = parse_fast_handoff_result(&result)
             .map_err(|error| refuse("cloud_handoff_failed", error))?;
@@ -216,6 +196,38 @@ impl WorkItemService {
         }
         self.flush().await?;
         Ok(Value::Null)
+    }
+
+    /// Runs the fast-handoff script in the worktree, which opens the item's cloud Issue.
+    async fn run_fast_handoff(
+        &self,
+        path: &str,
+        sequence: i64,
+        text: &str,
+        handoff_item: &pa_protocol::messages::WorkItem,
+    ) -> CommandResult {
+        let title = format!(
+            "#{sequence} {}",
+            utf16_slice(&collapse_spaces(text), 0, Some(80))
+        );
+        let script = self.core.ports.fast_handoff_script();
+        self.run_cloud(plan(
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script,
+                "-TaskTitle",
+                &title,
+                "-TodoPending",
+                &cloud_todo_pending(handoff_item),
+            ],
+            path,
+            FAST_HANDOFF_TIMEOUT_MS,
+        ))
+        .await
     }
 
     /// Refuses unless `git status` shows no uncommitted file in the worktree.
