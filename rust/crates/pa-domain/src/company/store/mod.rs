@@ -22,7 +22,17 @@
 //!
 //! Decisions: IO failures Node raises as raw `fs` errors are `company_store_io` here; an
 //! unparsable snapshot (including one whose entities break the schema) replays the journal
-//! from the initial state, as Node does for an unreadable one.
+//! from the initial state, as Node does for an unreadable one. Artifact ids come from the
+//! caller's [`IdSource`] (`pa-domain` draws no OS randomness) and must be UUIDs. A journal line
+//! that is not JSON, or whose envelope has no integer `sequence` / `baseRevision` or no
+//! `changes` array, is `company_store_corrupt` (Node fails such a line too); a change that is
+//! valid JSON but does not fit the wire types (an unknown field or entity: Node replays it with
+//! a bare `JSON.parse`) is skipped and listed in [`CompanyStore::journal_skips`] for the host
+//! to warn about, so the namespace stays open; while any is listed, commits append to the
+//! journal but leave `state.json` alone, so after a rollback Node rebuilds from its own
+//! snapshot plus the journal and loses nothing. Files are written as `JSON.stringify` writes
+//! them (integral doubles without `.0`); object key order still differs (see
+//! [`crate::company::state`]).
 //!
 //! Node cases ported (`server/__tests__/companyStore.test.ts`): "replays committed events
 //! after reopening the same workspace store", "atomically replaces the persisted snapshot after
@@ -32,6 +42,7 @@
 //! and non-directory workspace roots".
 
 mod fs;
+mod json;
 #[cfg(test)]
 pub(crate) mod std_fs;
 #[cfg(test)]
@@ -41,10 +52,12 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use pa_protocol::messages::ArtifactPage;
+use pa_protocol::messages::{ArtifactPage, CompanyChange};
+use serde::Deserialize;
 
 pub use fs::FileStore;
 
+use crate::company::engine::IdSource;
 use crate::company::state::{
     CompanyError, CompanyEvent, CompanyModelResolution, CompanyState, apply_company_event,
     create_initial_company_state, with_missing_role_profiles,
@@ -159,23 +172,6 @@ pub fn is_artifact_id(id: &str) -> bool {
         && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
 }
 
-fn new_uuid_v4() -> Result<String, CompanyError> {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b)
-        .map_err(|e| CompanyError::new("company_store_io", format!("random bytes: {e}")))?;
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        h[0..4].concat(),
-        h[4..6].concat(),
-        h[6..8].concat(),
-        h[8..10].concat(),
-        h[10..16].concat()
-    ))
-}
-
 /// One lock per namespace directory for the whole process, so two store values on the same
 /// folder never interleave a journal append with a snapshot write.
 fn namespace_lock(dir: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
@@ -189,39 +185,92 @@ fn namespace_lock(dir: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     Arc::clone(map.entry(dir.to_path_buf()).or_default())
 }
 
-/// Complete events of the journal plus the bytes of an interrupted final record.
+/// A journal change the Rust wire types cannot read, skipped on load (Node replays it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalSkip {
+    /// Sequence of the event that carries it.
+    pub sequence: i64,
+    /// Index of the change in that event.
+    pub change_index: usize,
+    /// Why it does not parse.
+    pub reason: String,
+}
+
+/// One journal record as JSON: the envelope typed, the changes left raw until they are
+/// applied, so a change the wire types cannot read is skipped instead of failing the load.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JournalRecord {
+    #[serde(default)]
+    id: String,
+    sequence: i64,
+    #[serde(default)]
+    at: String,
+    base_revision: i64,
+    changes: Vec<serde_json::Value>,
+}
+
+impl JournalRecord {
+    /// The typed event; changes that do not parse are left out and pushed to `skips`.
+    fn into_event(self, skips: &mut Vec<JournalSkip>) -> CompanyEvent {
+        let mut changes = Vec::with_capacity(self.changes.len());
+        for (change_index, raw) in self.changes.into_iter().enumerate() {
+            match serde_json::from_value::<CompanyChange>(raw) {
+                Ok(change) => changes.push(change),
+                Err(err) => skips.push(JournalSkip {
+                    sequence: self.sequence,
+                    change_index,
+                    reason: err.to_string(),
+                }),
+            }
+        }
+        CompanyEvent {
+            id: self.id,
+            sequence: self.sequence,
+            at: self.at,
+            base_revision: self.base_revision,
+            changes,
+        }
+    }
+}
+
+/// Complete records of the journal plus the bytes of an interrupted final record.
 struct JournalRead {
-    events: Vec<CompanyEvent>,
+    events: Vec<JournalRecord>,
     torn_tail: Option<Vec<u8>>,
 }
 
 /// The durable store of one folder's company namespace.
 #[derive(Debug)]
-pub struct CompanyStore<F: FileStore> {
+pub struct CompanyStore<F: FileStore, I: IdSource> {
     fs: F,
+    ids: I,
     workspace_key: String,
     workspace_path: String,
     namespace_dir: PathBuf,
     state: CompanyState,
     model_roles: Option<CompanyModelResolution>,
     recovery_artifact_ids: Vec<String>,
+    journal_skips: Vec<JournalSkip>,
 }
 
-impl<F: FileStore> CompanyStore<F> {
+impl<F: FileStore, I: IdSource> CompanyStore<F, I> {
     /// `CompanyStore.open`: canonicalizes the workspace and creates the namespace (with its
-    /// artifact directory) under `home` without reading it.
+    /// artifact directory) under `home` without reading it. Artifact ids come from `ids` (Node's
+    /// `randomUUID()`; the host passes a UUID v4 source).
     ///
     /// # Errors
     /// `invalid_workspace`, `company_store_io`.
     pub fn open(
         fs: F,
+        ids: I,
         home: &Path,
         workspace_path: &str,
         model_roles: Option<CompanyModelResolution>,
     ) -> Result<Self, CompanyError> {
         let canonical = canonicalize_workspace(&fs, workspace_path)?;
         let namespace_dir = company_namespace_dir(home, &canonical.key);
-        Self::open_dir(fs, namespace_dir, canonical, model_roles)
+        Self::open_dir(fs, ids, namespace_dir, canonical, model_roles)
     }
 
     /// Opens a namespace at an explicit directory (the caller already resolved it).
@@ -230,6 +279,7 @@ impl<F: FileStore> CompanyStore<F> {
     /// `company_store_io` when the directory cannot be created.
     pub fn open_dir(
         fs: F,
+        ids: I,
         namespace_dir: PathBuf,
         workspace: CanonicalWorkspace,
         model_roles: Option<CompanyModelResolution>,
@@ -239,12 +289,14 @@ impl<F: FileStore> CompanyStore<F> {
         let state = create_initial_company_state(&workspace.real_path, model_roles.as_ref());
         Ok(Self {
             fs,
+            ids,
             workspace_key: workspace.key,
             workspace_path: workspace.real_path,
             namespace_dir,
             state,
             model_roles,
             recovery_artifact_ids: Vec::new(),
+            journal_skips: Vec::new(),
         })
     }
 
@@ -268,6 +320,12 @@ impl<F: FileStore> CompanyStore<F> {
     pub fn recovery_artifact_ids(&self) -> &[String] {
         &self.recovery_artifact_ids
     }
+    /// Journal changes the last `load` skipped because they do not fit the wire types; the
+    /// host logs them. While any exists, commits leave `state.json` alone.
+    #[must_use]
+    pub fn journal_skips(&self) -> &[JournalSkip] {
+        &self.journal_skips
+    }
     /// Last loaded or committed state.
     #[must_use]
     pub fn state(&self) -> &CompanyState {
@@ -287,6 +345,7 @@ impl<F: FileStore> CompanyStore<F> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.recovery_artifact_ids.clear();
+        self.journal_skips.clear();
         let mut state = self.read_snapshot();
         let journal = self.read_journal()?;
         if let Some(tail) = journal.torn_tail {
@@ -295,11 +354,12 @@ impl<F: FileStore> CompanyStore<F> {
             self.recovery_artifact_ids.push(id);
             self.truncate_journal_to_last_complete_line()?;
         }
-        for event in &journal.events {
-            if event.sequence <= state.revision {
+        for record in journal.events {
+            if record.sequence <= state.revision {
                 continue;
             }
-            state = apply_company_event(&state, event)?;
+            let event = record.into_event(&mut self.journal_skips);
+            state = apply_company_event(&state, &event)?;
         }
         self.state = with_missing_role_profiles(state, self.model_roles.as_ref());
         Ok(&self.state)
@@ -327,26 +387,38 @@ impl<F: FileStore> CompanyStore<F> {
         self.fs
             .create_dir_all(&self.namespace_dir)
             .map_err(|e| io_error("create namespace", &e))?;
-        let mut line = serde_json::to_vec(event)
+        let mut line = json::to_vec(event)
             .map_err(|e| CompanyError::new("company_store_io", format!("encode event: {e}")))?;
         line.push(b'\n');
         self.fs
             .append_synced(&self.namespace_dir.join(COMPANY_JOURNAL_FILE), &line)
             .map_err(|e| io_error("append journal", &e))?;
         self.state = next;
+        if !self.journal_skips.is_empty() {
+            // The state lacks the skipped changes; Node's snapshot plus its journal replay stay
+            // the authority, so a rollback to Node loses nothing.
+            return Ok(());
+        }
         self.write_snapshot()
     }
 
-    /// `writeArtifact`: body then metadata, each synced; returns a new UUID.
+    /// `writeArtifact`: body then metadata, each synced; returns the id the id source gave.
     ///
     /// # Errors
+    /// `invalid_artifact_id` when the id source gives anything but a UUID (it names the files),
     /// `company_store_io`.
     pub fn write_artifact(
-        &self,
+        &mut self,
         content: &[u8],
         content_type: &str,
     ) -> Result<String, CompanyError> {
-        let id = new_uuid_v4()?;
+        let id = self.ids.next_id();
+        if !is_artifact_id(&id) {
+            return Err(CompanyError::new(
+                "invalid_artifact_id",
+                format!("Id source gave a non-UUID artifact id: {id}"),
+            ));
+        }
         let dir = self.namespace_dir.join(COMPANY_ARTIFACT_DIR);
         self.fs
             .create_dir_all(&dir)
@@ -505,7 +577,7 @@ impl<F: FileStore> CompanyStore<F> {
 
     fn write_snapshot(&self) -> Result<(), CompanyError> {
         let tmp = self.namespace_dir.join(SNAPSHOT_TMP_FILE);
-        let body = serde_json::to_vec_pretty(&self.state)
+        let body = json::to_vec_pretty(&self.state)
             .map_err(|e| CompanyError::new("company_store_io", format!("encode snapshot: {e}")))?;
         self.fs
             .write_synced(&tmp, &body)

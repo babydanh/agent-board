@@ -9,9 +9,8 @@ publish.workspace = true
 [dependencies]
 pa-protocol = { path = "../pa-protocol" }
 serde.workspace = true
-# Company store (task 3.9): artifact pages, namespace hash, artifact UUIDs.
+# Company store (task 3.9): artifact pages, namespace hash.
 base64.workspace = true
-getrandom.workspace = true
 sha2.workspace = true
 # JSON of the CLI streams the runners read (raw_value: structured output and MCP entries keep their key order)
 # and a package manifest's `bin` field (native launch).

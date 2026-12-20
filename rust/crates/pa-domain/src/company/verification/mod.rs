@@ -104,7 +104,7 @@ pub trait VerificationArtifactStore {
     ) -> Result<String, CompanyError>;
 }
 
-impl<F: FileStore> VerificationArtifactStore for CompanyStore<F> {
+impl<F: FileStore, I: IdSource> VerificationArtifactStore for CompanyStore<F, I> {
     fn write_artifact(
         &mut self,
         content: &[u8],

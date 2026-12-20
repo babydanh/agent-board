@@ -6,7 +6,17 @@
 //! (`company/<sha256(workspace key)>/`); nothing here is per Node generation or per socket.
 //!
 //! Parity notes (Decision): entity maps are `BTreeMap`, so iteration is by key, where Node
-//! iterates in insertion order; no ported logic iterates a map without sorting it itself.
+//! iterates in insertion order; no ported logic iterates a map without sorting it itself. An
+//! insertion-ordered map was not taken: the nested `roleProfiles` / `verificationProfiles` are
+//! generated `pa-protocol` types (`BTreeMap`, from asyncapi) and would stay sorted anyway, and
+//! `indexmap` is not a workspace dependency. So a `state.json` Rust wrote lists each entity
+//! map (and the role profiles) by id, and struct fields in schema order; numbers are written
+//! as Node writes them. Effect on Node after a rollback: `JSON.parse` keeps that order, so
+//! until Node rewrites the snapshot the unsorted `Object.values(state.*)` reads
+//! (`companyCoordinatorRuntime.ts` snapshot lists of contracts, tasks, questions, attempts,
+//! evidence, reports, quotas, usage; first-match `find` over sessions, which match unique ids)
+//! see id order instead of creation order, so a list the board shows without sorting it can
+//! change order; no value changes. Ids Node adds afterwards come after the loaded ones.
 //! Node's `company_invalid_change` cannot happen here: [`CompanyChange`] is a closed enum.
 //!
 //! Node cases ported:

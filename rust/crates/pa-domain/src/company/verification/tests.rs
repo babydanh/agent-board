@@ -33,7 +33,7 @@ impl IdSource for Ids {
 
 /// The company store, counting writes and optionally failing them ("disk full").
 struct Artifacts {
-    store: CompanyStore<StdFs>,
+    store: CompanyStore<StdFs, Ids>,
     writes: usize,
     fail: bool,
 }
@@ -127,7 +127,7 @@ impl Harness {
         let outside = home.0.join("outside");
         std::fs::create_dir_all(&pkg).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        let store = CompanyStore::open(StdFs, &home.0, &home.workspace(), None).unwrap();
+        let store = CompanyStore::open(StdFs, Ids(0), &home.0, &home.workspace(), None).unwrap();
         Self {
             home,
             workspace,

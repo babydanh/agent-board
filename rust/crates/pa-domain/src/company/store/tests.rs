@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::std_fs::StdFs;
 use super::*;
+use crate::company::engine::IdSource;
 use crate::company::state::CompanyEvent;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -36,6 +37,26 @@ impl Drop for TempHome {
     }
 }
 
+/// UUID-shaped ids in order, the fixed id source of the store tests and fixtures.
+#[derive(Debug, Default)]
+pub(crate) struct SeqIds(u64);
+
+impl IdSource for SeqIds {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("00000000-0000-4000-8000-{:012}", self.0)
+    }
+}
+
+/// Always the same id.
+struct FixedId(&'static str);
+
+impl IdSource for FixedId {
+    fn next_id(&mut self) -> String {
+        self.0.to_owned()
+    }
+}
+
 pub(crate) fn counters_event(sequence: i64, base_revision: i64, session: i64) -> CompanyEvent {
     serde_json::from_value(serde_json::json!({
         "id": format!("00000000-0000-4000-8000-{sequence:012}"),
@@ -48,11 +69,11 @@ pub(crate) fn counters_event(sequence: i64, base_revision: i64, session: i64) ->
     .unwrap()
 }
 
-fn open(home: &TempHome) -> CompanyStore<StdFs> {
-    CompanyStore::open(StdFs, &home.0, &home.workspace(), None).unwrap()
+fn open(home: &TempHome) -> CompanyStore<StdFs, SeqIds> {
+    CompanyStore::open(StdFs, SeqIds::default(), &home.0, &home.workspace(), None).unwrap()
 }
 
-fn journal(store: &CompanyStore<StdFs>) -> PathBuf {
+fn journal(store: &CompanyStore<StdFs, SeqIds>) -> PathBuf {
     store.namespace_dir().join(COMPANY_JOURNAL_FILE)
 }
 
@@ -108,7 +129,7 @@ fn commit_at_a_stale_base_is_a_revision_conflict() {
 #[test]
 fn artifacts_page_by_raw_byte_offset() {
     let home = TempHome::new("store");
-    let store = open(&home);
+    let mut store = open(&home);
     let content: Vec<u8> = (0..70_000u32)
         .map(|i| u8::try_from(i % 251).unwrap())
         .collect();
@@ -146,7 +167,7 @@ fn artifact_id_outside_the_uuid_pattern_is_refused() {
 #[test]
 fn artifact_page_size_follows_node_number_rules() {
     let home = TempHome::new("store");
-    let store = open(&home);
+    let mut store = open(&home);
     let id = store.write_artifact(b"abcdef", "text/plain").unwrap();
     // Math.floor(0) || PAGE: a zero limit means a full page; a negative one means 1 byte.
     assert_eq!(
@@ -233,17 +254,24 @@ fn nonexistent_and_file_roots_are_invalid_workspaces() {
     let home = TempHome::new("store");
     let missing = home.0.join("missing").to_string_lossy().into_owned();
     assert_eq!(
-        CompanyStore::open(StdFs, &home.0, &missing, None)
+        CompanyStore::open(StdFs, SeqIds::default(), &home.0, &missing, None)
             .unwrap_err()
             .code,
         "invalid_workspace"
     );
     let file = home.0.join("not-a-directory");
     std::fs::write(&file, b"x").unwrap();
-    let err = CompanyStore::open(StdFs, &home.0, &file.to_string_lossy(), None).unwrap_err();
+    let err = CompanyStore::open(
+        StdFs,
+        SeqIds::default(),
+        &home.0,
+        &file.to_string_lossy(),
+        None,
+    )
+    .unwrap_err();
     assert_eq!(err.code, "invalid_workspace");
     assert_eq!(
-        CompanyStore::open(StdFs, &home.0, "  ", None)
+        CompanyStore::open(StdFs, SeqIds::default(), &home.0, "  ", None)
             .unwrap_err()
             .code,
         "invalid_workspace"
@@ -279,8 +307,14 @@ fn missing_model_roles_on_a_fresh_namespace_use_the_given_resolution() {
     let home = TempHome::new("store");
     let roles = crate::company::state::parse_host_model_roles_payload(r#"{"default":"p/m:low"}"#);
     let resolution = crate::company::state::resolve_company_model_roles(Some(&roles));
-    let mut store =
-        CompanyStore::open(StdFs, &home.0, &home.workspace(), Some(resolution)).unwrap();
+    let mut store = CompanyStore::open(
+        StdFs,
+        SeqIds::default(),
+        &home.0,
+        &home.workspace(),
+        Some(resolution),
+    )
+    .unwrap();
     let state = store.load().unwrap();
     assert_eq!(state.settings.role_profiles["qa"].requested_model, "p/m");
 }
@@ -312,11 +346,11 @@ fn open_fixture(
     home: &TempHome,
     fixture: &str,
     keep: &dyn Fn(&str) -> bool,
-) -> CompanyStore<StdFs> {
+) -> CompanyStore<StdFs, SeqIds> {
     let workspace = canonicalize_workspace(&StdFs, &home.workspace()).unwrap();
     let dir = company_namespace_dir(&home.0, &workspace.key);
     copy_tree(&fixtures().join(fixture), &dir, keep);
-    CompanyStore::open_dir(StdFs, dir, workspace, None).unwrap()
+    CompanyStore::open_dir(StdFs, SeqIds::default(), dir, workspace, None).unwrap()
 }
 
 #[test]
@@ -372,7 +406,8 @@ fn rust_commits_on_top_of_the_node_journal() {
 #[test]
 fn rust_fixture_is_what_the_rust_store_writes() {
     let home = TempHome::new("files");
-    let mut store = CompanyStore::open(StdFs, &home.0, &home.workspace(), None).unwrap();
+    let mut store =
+        CompanyStore::open(StdFs, SeqIds::default(), &home.0, &home.workspace(), None).unwrap();
     store.load().unwrap();
     let journal =
         std::fs::read_to_string(fixtures().join("node-namespace").join(COMPANY_JOURNAL_FILE))
@@ -396,4 +431,104 @@ fn rust_fixture_is_what_the_rust_store_writes() {
     .unwrap()
     .clone();
     assert_eq!(&committed, store.state());
+}
+
+/// Valid JSON that does not fit the wire types (Node replays it with a bare `JSON.parse`): the
+/// odd change is skipped and reported, the namespace stays open, and the snapshot Node trusts
+/// is not rewritten while a skipped change exists.
+#[test]
+fn a_journal_change_off_the_wire_types_is_skipped_and_reported_not_store_corrupt() {
+    let home = TempHome::new("store");
+    let mut first = open(&home);
+    first.load().unwrap();
+    first.commit(&counters_event(1, 0, 1)).unwrap();
+    let odd = r#"{"id":"00000000-0000-4000-8000-000000000002","sequence":2,"at":"2026-12-19T00:00:00.000Z","baseRevision":1,"nodeOnly":true,"changes":[{"entity":"counters","op":"put","id":"counters","value":{"session":5,"task":0,"contract":0,"extra":1}},{"entity":"widget","op":"put","id":"w1","value":{}},{"entity":"counters","op":"put","id":"counters","value":{"session":2,"task":0,"contract":0}}]}"#;
+    let mut bytes = std::fs::read(journal(&first)).unwrap();
+    bytes.extend_from_slice(odd.as_bytes());
+    bytes.push(b'\n');
+    std::fs::write(journal(&first), &bytes).unwrap();
+
+    let mut reopened = open(&home);
+    let state = reopened.load().unwrap().clone();
+    assert_eq!((state.revision, state.counters.session), (2, 2));
+    let skipped: Vec<(i64, usize)> = reopened
+        .journal_skips()
+        .iter()
+        .map(|skip| (skip.sequence, skip.change_index))
+        .collect();
+    assert_eq!(skipped, [(2, 0), (2, 1)]);
+
+    let snapshot = reopened.namespace_dir().join(COMPANY_STATE_FILE);
+    let before = std::fs::read(&snapshot).unwrap();
+    reopened.commit(&counters_event(3, 2, 3)).unwrap();
+    assert_eq!(
+        std::fs::read(&snapshot).unwrap(),
+        before,
+        "snapshot left to Node"
+    );
+    assert_eq!(open(&home).load().unwrap().revision, 3);
+}
+
+#[test]
+fn a_journal_record_without_a_sequence_is_store_corrupt() {
+    let home = TempHome::new("store");
+    let mut first = open(&home);
+    first.load().unwrap();
+    first.commit(&counters_event(1, 0, 1)).unwrap();
+    let mut bytes = std::fs::read(journal(&first)).unwrap();
+    bytes.extend_from_slice(b"{\"changes\":[]}\n");
+    std::fs::write(journal(&first), &bytes).unwrap();
+    assert_eq!(
+        open(&home).load().unwrap_err().code,
+        "company_store_corrupt"
+    );
+}
+
+/// Node writes `JSON.stringify` numbers: an integral double is `4200`, never `4200.0`.
+#[test]
+fn integral_numbers_are_written_the_way_node_writes_them() {
+    let home = TempHome::new("store");
+    let mut store = open(&home);
+    store.load().unwrap();
+    let node_journal =
+        std::fs::read_to_string(fixtures().join("node-namespace").join(COMPANY_JOURNAL_FILE))
+            .unwrap();
+    for line in node_journal.lines().filter(|l| !l.trim().is_empty()) {
+        store.commit(&serde_json::from_str(line).unwrap()).unwrap();
+    }
+    let snapshot = std::fs::read_to_string(store.namespace_dir().join(COMPANY_STATE_FILE)).unwrap();
+    assert!(snapshot.contains("\"durationMs\": 4200,"), "{snapshot}");
+    assert!(snapshot.contains("\"costUsd\": 0.0425"), "{snapshot}");
+    let written = std::fs::read_to_string(journal(&store)).unwrap();
+    assert!(written.contains("\"durationMs\":4200,"), "{written}");
+    for text in [&snapshot, &written] {
+        assert!(!text.contains(".0,") && !text.contains(".0\n") && !text.contains(".0}"));
+    }
+}
+
+#[test]
+fn artifact_ids_come_from_the_id_source_and_must_be_uuids() {
+    let home = TempHome::new("store");
+    let mut store = open(&home);
+    let id = store.write_artifact(b"x", "text/plain").unwrap();
+    assert_eq!(id, "00000000-0000-4000-8000-000000000001");
+    assert!(store.has_artifact(&id));
+    let mut bad = CompanyStore::open(
+        StdFs,
+        FixedId("../../escape"),
+        &home.0,
+        &home.workspace(),
+        None,
+    )
+    .unwrap();
+    let err = bad.write_artifact(b"x", "text/plain").unwrap_err();
+    assert_eq!(err.code, "invalid_artifact_id");
+    assert!(!home.0.join(".pixel-agents").join("escape.bin").exists());
+}
+
+/// `pa-domain` does no OS IO: ids come from the caller's [`IdSource`].
+#[test]
+fn pa_domain_draws_no_randomness_from_the_os() {
+    let manifest = include_str!("../../../Cargo.toml");
+    assert!(!manifest.contains("getrandom"), "{manifest}");
 }

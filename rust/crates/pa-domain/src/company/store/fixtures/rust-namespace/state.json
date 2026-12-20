@@ -266,10 +266,10 @@
             "task": "read",
             "currentTool": "grep",
             "tokens": 1500.5,
-            "contextTokens": 900.0,
-            "contextWindow": 200000.0,
+            "contextTokens": 900,
+            "contextWindow": 200000,
             "costUsd": 0.0125,
-            "durationMs": 4200.0,
+            "durationMs": 4200,
             "completionPercent": 37.5
           }
         ]
@@ -455,7 +455,7 @@
           "shared": true,
           "tier": "pro",
           "used": 12.5,
-          "limit": 100.0,
+          "limit": 100,
           "remaining": 87.5,
           "usedFraction": 0.125,
           "resetAt": "2026-12-19T10:00:00.000Z",

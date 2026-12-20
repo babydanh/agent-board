@@ -54,6 +54,7 @@ use pa_protocol::messages::{CompanyRole, VerificationCommand, WriteScope};
 
 use crate::company::store::{FileStore, sha256_hex};
 
+pub(crate) use args::js_number;
 pub use args::{JsonValue, ToolArgs};
 pub use paths::resolve_workspace_target;
 

@@ -114,7 +114,7 @@ pub(super) fn write_string(out: &mut String, text: &str) {
 }
 
 /// ECMAScript `Number::toString` for a finite double (JSON never carries NaN or infinity).
-fn js_number(value: f64) -> String {
+pub(crate) fn js_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
