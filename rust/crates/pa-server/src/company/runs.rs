@@ -11,7 +11,7 @@
 //! [`Runs::close`] stops every run and waits for the stops; dropping the folder drops the port,
 //! which kills whatever is left.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -154,7 +154,13 @@ impl Run {
     }
 }
 
-type Job = Box<dyn FnOnce(Arc<Folder>) -> BoxFuture<()> + Send>;
+type Work = Box<dyn FnOnce(Arc<Folder>) -> BoxFuture<()> + Send>;
+
+/// A write a run reports on its own; `key` names the write and the run (`idle:<session>:<epoch>`).
+struct Job {
+    key: String,
+    work: Work,
+}
 
 /// The runs of one folder.
 #[derive(Default)]
@@ -166,6 +172,8 @@ pub struct Runs {
     jobs: OnceLock<mpsc::UnboundedSender<Job>>,
     active: Mutex<HashMap<String, Arc<Run>>>,
     closed: AtomicBool,
+    /// Keys of the jobs queued and not yet started: one of each, see [`Runs::enqueue`].
+    queued: Arc<Mutex<HashSet<String>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -426,15 +434,29 @@ impl Runs {
         }))
     }
 
+    #[cfg(test)]
+    fn queued_jobs(&self) -> usize {
+        lock(&self.queued).len()
+    }
+
+    /// Queues a run's write behind the folder's other writes. Each write reads the run and the
+    /// state when it runs, so one already waiting covers a repeat: the queue holds at most one
+    /// job per key (three kinds per live run), however fast a run reports.
     fn enqueue(&self, job: Job) {
+        if !lock(&self.queued).insert(job.key.clone()) {
+            return;
+        }
         let jobs = self.jobs.get_or_init(|| {
             let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
             let weak = self.weak();
+            let queued = Arc::clone(&self.queued);
             tokio::spawn(async move {
                 while let Some(job) = rx.recv().await {
                     let Some(folder) = weak.upgrade() else { break };
                     let turn = folder.coordinator.turn().await;
-                    job(Arc::clone(&folder)).await;
+                    // Started: a report from here on needs a write of its own.
+                    lock(&queued).remove(&job.key);
+                    (job.work)(Arc::clone(&folder)).await;
                     drop(turn);
                 }
             });
@@ -1062,9 +1084,10 @@ fn record_crash(folder: &Folder, run: &Run, code: u32) -> Result<(), Failure> {
     Ok(())
 }
 
-fn job(run: &Arc<Run>, write: fn(&Folder, &Run) -> Result<(), Failure>) -> Job {
+fn job(run: &Arc<Run>, kind: &str, write: fn(&Folder, &Run) -> Result<(), Failure>) -> Job {
+    let key = format!("{kind}:{}:{}", run.session_id, run.run_epoch);
     let run = Arc::clone(run);
-    Box::new(move |folder| {
+    let work: Work = Box::new(move |folder| {
         Box::pin(async move {
             if let Err(error) = write(&folder, &run) {
                 eprintln!(
@@ -1073,7 +1096,8 @@ fn job(run: &Arc<Run>, write: fn(&Folder, &Run) -> Result<(), Failure>) -> Job {
                 );
             }
         })
-    })
+    });
+    Job { key, work }
 }
 
 fn text_field<'a>(event: &'a Value, key: &str) -> Option<&'a str> {
@@ -1097,7 +1121,7 @@ fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
                     state.native_session_path = Some(path.to_owned());
                 }
             }
-            runs.enqueue(job(run, record_identity));
+            runs.enqueue(job(run, "identity", record_identity));
         }
         Some("text") => {
             let Some(text) = text_field(event, "text") else {
@@ -1125,7 +1149,7 @@ fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
             runs.log(folder).flush(&run.session_id);
             if event["idle"] == json!(true) {
                 run.set_busy(false);
-                runs.enqueue(job(run, record_idle));
+                runs.enqueue(job(run, "idle", record_idle));
             }
         }
         Some("error") => {
@@ -1187,7 +1211,7 @@ fn on_tool_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
             .record(&run.session_id, entry(&name, &name, Some(false)));
     }
     if quiet {
-        runs.enqueue(job(run, record_idle));
+        runs.enqueue(job(run, "idle", record_idle));
     }
 }
 
@@ -1259,7 +1283,8 @@ fn on_exit(folder: &Folder, run: &Arc<Run>, code: u32) {
         return;
     }
     let crashed = Arc::clone(run);
-    runs.enqueue(Box::new(move |folder| {
+    let key = format!("crash:{}:{}", run.session_id, run.run_epoch);
+    let work: Work = Box::new(move |folder| {
         Box::pin(async move {
             if let Err(error) = record_crash(&folder, &crashed, code) {
                 eprintln!(
@@ -1268,5 +1293,6 @@ fn on_exit(folder: &Folder, run: &Arc<Run>, code: u32) {
                 );
             }
         })
-    }));
+    });
+    runs.enqueue(Job { key, work });
 }

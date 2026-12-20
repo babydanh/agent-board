@@ -477,3 +477,35 @@ async fn a_double_submit_starts_one_run_and_delivers_both_prompts() {
     f.until("idle", |f| f.session(&id)["status"] == "idle")
         .await;
 }
+// TC-RUNS-JOBS-01: the same write for the same run waits once in the folder's job queue (it
+// reads the run when it runs), so a burst of events cannot grow the queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_burst_of_identical_run_writes_waits_once() {
+    let f = Fixture::open("jobs");
+    let replies = f.run("companyChatNew", json!({})).await.expect("new chat");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    f.until("live", |f| {
+        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
+    })
+    .await;
+    let run = f.folder.runs.of(&id).expect("run");
+    let turn = f.folder.coordinator.turn().await;
+    for _ in 0..100 {
+        f.folder
+            .runs
+            .enqueue(super::job(&run, "idle", super::record_idle));
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(f.folder.runs.queued_jobs(), 1);
+    drop(turn);
+    for _ in 0..40 {
+        if f.folder.runs.queued_jobs() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the queued write never ran");
+}

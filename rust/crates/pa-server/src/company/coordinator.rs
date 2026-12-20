@@ -240,7 +240,7 @@ fn state_changed(folder: &Folder, event: &CompanyEvent) {
 
 /// `logEntry`: one state line in the session's board log, then `companySessionLog`. Written by
 /// the folder's log writer, after the text and tool entries queued before it.
-fn log_state(
+async fn log_state(
     folder: &Folder,
     session_id: &str,
     run_epoch: i64,
@@ -249,7 +249,11 @@ fn log_state(
 ) {
     let mut input = SessionLogInput::new(CompanySessionLogEntryKind::State, run_epoch, text);
     input.task_id = task_id;
-    folder.runs.log(folder).record_sync(session_id, input);
+    folder
+        .runs
+        .log(folder)
+        .record_written(session_id, input)
+        .await;
 }
 
 /// `recover` + the first dispatch pass's commit (`reconcileInterruptedWork`): a session a dead
@@ -294,13 +298,16 @@ pub fn recover(folder: &Folder) {
     };
     for session in &crashed {
         let task = session.active_task_id.clone();
-        log_state(
-            folder,
-            &session.id,
-            session.run_epoch,
-            task,
-            CRASHED_ON_RESTART,
-        );
+        {
+            // Recovery runs before any command, so the line is queued, not awaited.
+            let mut input = SessionLogInput::new(
+                CompanySessionLogEntryKind::State,
+                session.run_epoch,
+                CRASHED_ON_RESTART,
+            );
+            input.task_id = task;
+            folder.runs.log(folder).record(&session.id, input);
+        }
     }
     let result = changes
         .into_iter()
@@ -639,8 +646,9 @@ fn io_failed(what: &str, error: &dyn std::fmt::Display) -> Failure {
 }
 
 /// The runtime's `deleteSession` with no live run: the OMP file (only inside an OMP or company
-/// sessions root), the board log and the session's own directory.
-fn erase_session(
+/// sessions root), the board log and the session's own directory. The removals run on the
+/// blocking pool: a large session directory never holds an async worker.
+async fn erase_session(
     folder: &Folder,
     home: &Path,
     id: &str,
@@ -654,7 +662,8 @@ fn erase_session(
     }
     let namespace = PathBuf::from(folder.namespace_dir());
     let sessions_dir = namespace.join("sessions");
-    if let Some(file) = session.and_then(|s| s.native_session_path.as_deref()) {
+    let native_file = session.and_then(|s| s.native_session_path.clone());
+    let roots = native_file.as_ref().map(|_| {
         let (coding_agent_dir, config_dir) = (
             std::env::var("PI_CODING_AGENT_DIR").ok(),
             std::env::var("PI_CONFIG_DIR").ok(),
@@ -663,18 +672,26 @@ fn erase_session(
             coding_agent_dir: coding_agent_dir.as_deref(),
             config_dir: config_dir.as_deref(),
         };
-        let roots = [omp_sessions_root(&env, home), sessions_dir.clone()];
-        remove_session_file_within(&OsFs, Path::new(file), &roots)
-            .map_err(|e| io_failed("remove the OMP session file", &e))?;
-    }
-    remove_session_log(&OsFs, &session_log_directory(&namespace), id)
-        .map_err(|e| io_failed("remove the session log", &format!("{e:?}")))?;
-    match std::fs::remove_dir_all(sessions_dir.join(id)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(io_failed("remove the session directory", &e))
+        [omp_sessions_root(&env, home), sessions_dir.clone()]
+    });
+    let id = id.to_owned();
+    let erase = move || {
+        if let (Some(file), Some(roots)) = (native_file, roots) {
+            remove_session_file_within(&OsFs, Path::new(&file), &roots)
+                .map_err(|e| io_failed("remove the OMP session file", &e))?;
         }
-        _ => Ok(()),
-    }
+        remove_session_log(&OsFs, &session_log_directory(&namespace), &id)
+            .map_err(|e| io_failed("remove the session log", &format!("{e:?}")))?;
+        match std::fs::remove_dir_all(sessions_dir.join(&id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(io_failed("remove the session directory", &e))
+            }
+            _ => Ok(()),
+        }
+    };
+    tokio::task::spawn_blocking(erase)
+        .await
+        .map_err(|e| io_failed("erase the session", &e))?
 }
 
 fn transition_action(action: &str) -> Option<TransitionAction> {
@@ -888,7 +905,7 @@ pub async fn control_session(
         if let Some(run) = folder.runs.of(id) {
             folder.runs.stop(folder, &run).await;
         }
-        erase_session(folder, home, id, Some(&current))?;
+        erase_session(folder, home, id, Some(&current)).await?;
         return commit(folder, vec![change("session", "remove", id, None)?]);
     }
     if action == "interrupt" {
@@ -934,7 +951,8 @@ pub async fn control_session(
             current.run_epoch,
             current.active_task_id.clone(),
             "Phiên đã được lưu trữ.",
-        );
+        )
+        .await;
         return commit_event(folder, &event);
     }
     if action == "restart" || action == "kill" {
@@ -1020,7 +1038,8 @@ async fn interrupt(
         current.run_epoch,
         current.active_task_id.clone(),
         "Lượt đang chạy đã được dừng theo yêu cầu của người dùng.",
-    );
+    )
+    .await;
     Ok(())
 }
 
@@ -1057,7 +1076,8 @@ async fn live_control(
             epoch,
             task,
             "Phiên đã dừng theo yêu cầu của người dùng.",
-        );
+        )
+        .await;
         return Ok(json!({ "status": "stopped" }));
     }
     let mut fresh = transitioned.clone();
@@ -1085,7 +1105,8 @@ async fn live_control(
         epoch,
         task,
         "Phiên đã được khởi động lại.",
-    );
+    )
+    .await;
     Ok(start_result(&restarted))
 }
 
@@ -1119,7 +1140,8 @@ async fn reopen_chat(
         session.run_epoch,
         session.active_task_id.clone(),
         "Phiên đã được mở lại từ file phiên OMP đã lưu.",
-    );
+    )
+    .await;
     Ok(start_result(&reopened))
 }
 
@@ -1165,7 +1187,7 @@ pub async fn cancel_prompt(folder: &Folder, home: &Path, prompt_id: &str) -> Res
         if let Some(run) = folder.runs.of(&target.id) {
             folder.runs.stop(folder, &run).await;
         }
-        erase_session(folder, home, &target.id, Some(&target))?;
+        erase_session(folder, home, &target.id, Some(&target)).await?;
         changes.push(change("session", "remove", &target.id, None)?);
     }
     commit(folder, changes)
