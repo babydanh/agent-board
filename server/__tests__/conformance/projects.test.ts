@@ -46,7 +46,7 @@ import {
   type ProjectsSeam,
   rustProjects,
 } from '../../src/rust/projects.js';
-import { RustRpcClient } from '../../src/rust/rpcClient.js';
+import { RustRpcClient, type RustRpcError } from '../../src/rust/rpcClient.js';
 import { herdrLinkFor, rustLedger } from '../../src/rust/services.js';
 import { stubReady } from '../../src/rust/stub.js';
 import type { AgentState } from '../../src/types.js';
@@ -1177,6 +1177,110 @@ function projectsConformance(implementation: Implementation): void {
 }
 
 for (const implementation of implementations) projectsConformance(implementation);
+
+describe.skipIf(!hasRust)(
+  'projects stub + rust: pipe drops and the end of a Node generation',
+  () => {
+    const handle = (callId: string, requestId: string) => ({
+      callId,
+      socketId: 'sock-pipe',
+      msg: { type: 'projectSettingsRequest', requestId, nodeId: 'p-alpha' },
+    });
+
+    it('TC-CONF-PROJ-13 replies sent while the pipe was down are read back by status; a resent call id runs once', async () => {
+      const world = await createWorld();
+      const serve = await startServe(rustEnv(world), SERVICES);
+      serve.client.close();
+      const connect = () =>
+        RustRpcClient.connect({ endpoint: serve.endpoint, secret: serve.secret, generation: 1 });
+      let client = await connect();
+      try {
+        // Admitted, then the pipe drops before (or while) the replies go out.
+        await client.call('projects.handle', handle('lost-1', rid(130)));
+        client.close();
+        client = await connect();
+        let status: {
+          calls: {
+            state: string;
+            replies?: { index: number; message?: Reply; final: boolean }[];
+          }[];
+        } = { calls: [] };
+        await vi.waitFor(
+          async () => {
+            status = await client.call('projects.status', {
+              calls: [{ callId: 'lost-1', from: 0 }],
+            });
+            expect(status.calls[0]?.state).toBe('done');
+          },
+          { timeout: 30_000, interval: 100 },
+        );
+        const replies = status.calls[0]?.replies ?? [];
+        expect(replies.map((frame) => [frame.index, frame.message?.type, frame.final])).toEqual([
+          [0, 'projectSettings', false],
+          [1, undefined, true],
+        ]);
+        // Sent again under the same id after the drop: admitted, not run a second time.
+        await client.call('projects.handle', handle('lost-1', rid(130)));
+        const again = (await client.call('projects.status', {
+          calls: [{ callId: 'lost-1', from: 0 }],
+        })) as typeof status;
+        expect(again.calls[0]?.replies).toHaveLength(2);
+        // Read from the next undelivered index: only what is left.
+        const rest = (await client.call('projects.status', {
+          calls: [{ callId: 'lost-1', from: 1 }],
+        })) as typeof status;
+        expect(rest.calls[0]?.replies?.map((frame) => frame.final)).toEqual([true]);
+        // An id Rust never ran is unknown: the stub answers the generic failure.
+        const unknown = (await client.call('projects.status', {
+          calls: [{ callId: 'never', from: 0 }],
+        })) as typeof status;
+        expect(unknown.calls[0]?.state).toBe('unknown');
+      } finally {
+        client.close();
+        await stopServe(serve);
+        destroyWorld(world);
+      }
+    }, 600_000);
+
+    it('TC-CONF-PROJ-14 after its generation closed, or without one, a frame is refused and runs nothing', async () => {
+      const world = await createWorld();
+      const serve = await startServe(rustEnv(world), SERVICES);
+      try {
+        const anonymous = await serve.client
+          .call('projects.handle', handle('g-0', rid(140)))
+          .catch((error: unknown) => error);
+        expect((anonymous as RustRpcError).code).toBe('not_connected');
+        serve.client.close();
+        const old = await RustRpcClient.connect({
+          endpoint: serve.endpoint,
+          secret: serve.secret,
+          generation: 7,
+        });
+        await old.call('serve.closeGeneration', [7]);
+        const before = fs.readFileSync(
+          path.join(world.home, '.pixel-agents', 'projects.json'),
+          'utf8',
+        );
+        const late = await old
+          .call('projects.handle', {
+            callId: 'g-1',
+            socketId: 'sock-gen',
+            msg: { type: 'projectNodeCreate', requestId: rid(141), kind: 'project', name: 'Muộn' },
+          })
+          .catch((error: unknown) => error);
+        expect((late as RustRpcError).code).toBe('not_connected');
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(
+          fs.readFileSync(path.join(world.home, '.pixel-agents', 'projects.json'), 'utf8'),
+        ).toBe(before);
+        old.close();
+      } finally {
+        await stopServe(serve);
+        destroyWorld(world);
+      }
+    }, 600_000);
+  },
+);
 
 describe('TC-PROJECTS-FILES-01 projects.json: each side reads what the other wrote', () => {
   it.skipIf(!hasRust)(

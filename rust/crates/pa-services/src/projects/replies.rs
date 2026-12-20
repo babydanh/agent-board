@@ -195,11 +195,3 @@ fn branch_compare_failure(msg: &Value, request_id: &str, reason: &str) -> Value 
         "reason": reason,
     })
 }
-
-/// `{ ...result, requestId }`: a module's answer sent under the request's id.
-pub(crate) fn with_request_id(mut reply: Value, request_id: &str) -> Value {
-    if let Some(object) = reply.as_object_mut() {
-        object.insert("requestId".to_owned(), json!(request_id));
-    }
-    reply
-}

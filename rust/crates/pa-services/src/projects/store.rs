@@ -855,16 +855,3 @@ fn folder_path_exists(projects: &[Project], canonical: &str) -> bool {
         })
     })
 }
-
-/// `findProjectForPath`: the Project holding a folder at this path.
-pub(crate) fn find_project_for_path<'a>(
-    projects: &'a [Project],
-    folder_path: &str,
-) -> Option<&'a Project> {
-    let key = paths::canonical_key(folder_path);
-    projects.iter().find(|project| {
-        walk_any(&project.children, &|node: &ProjectNode| {
-            matches!(node, ProjectNode::Folder { path, .. } if paths::canonical_key(path) == key)
-        })
-    })
-}

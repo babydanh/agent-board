@@ -492,7 +492,9 @@ export const rustProjects: ((client: RustRpcClient) => ProjectsSeam) | undefined
     refreshSettings: async () => {
       await callResent('refreshSettings', {});
     },
-    warm: () => callCarrying<void>('warm'),
+    warm: async () => {
+      await callCarrying('warm');
+    },
     boardSessionFor: (nativeSessionId) =>
       node === null ? undefined : boardSessionForNode(node, nativeSessionId),
     sessionNodes: async () =>

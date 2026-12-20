@@ -66,10 +66,6 @@ impl TreeNode {
             .map(|(_, value)| value)
     }
 
-    pub(crate) fn has(&self, key: &str) -> bool {
-        self.get(key).is_some()
-    }
-
     pub(crate) fn text(&self, key: &str) -> Option<&str> {
         match self.get(key)? {
             NodeValue::Text(text) => Some(text),
@@ -84,6 +80,7 @@ impl TreeNode {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn flag(&self, key: &str) -> Option<bool> {
         match self.get(key)? {
             NodeValue::Flag(flag) => Some(*flag),
@@ -91,6 +88,7 @@ impl TreeNode {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn texts(&self, key: &str) -> Option<&[String]> {
         match self.get(key)? {
             NodeValue::Texts(texts) => Some(texts),
