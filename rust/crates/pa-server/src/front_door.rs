@@ -27,7 +27,7 @@ use tokio::sync::{Notify, mpsc};
 use tower_http::services::ServeDir;
 
 use crate::auth::{self, HandshakeVerdict};
-use crate::egress::{CompanyClientGate, CompanyViewSource, TerminalLeases};
+use crate::egress::{CompanyClientGate, CompanyViewMode, CompanyViewSource, TerminalLeases};
 use crate::ingress::{Ingress, Outbound, SocketInfo};
 
 /// Largest WebSocket message or frame a client may send (Node's `ws` takes
@@ -467,6 +467,14 @@ impl Outbound for SocketOut {
         if let Ok(text) = serde_json::to_string(&message) {
             self.queue.push(text);
         }
+    }
+
+    fn set_company_view(&self, mode: CompanyViewMode) {
+        lock(&self.gate).set_company_view(mode);
+    }
+
+    fn company_view(&self) -> CompanyViewMode {
+        lock(&self.gate).company_view_mode()
     }
 }
 

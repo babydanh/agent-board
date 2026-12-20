@@ -31,6 +31,12 @@ pub const PENDING_REASON: &str =
 pub trait Outbound: Send + Sync {
     /// Sends one reply to this socket (no egress filter, as Node's direct replies).
     fn reply(&self, message: Value);
+    /// Switches the socket's company view (`companyViewMode`); a sink without a gate ignores it.
+    fn set_company_view(&self, _mode: crate::egress::CompanyViewMode) {}
+    /// The socket's company view; `Folder` (Node's default) for a sink without a gate.
+    fn company_view(&self) -> crate::egress::CompanyViewMode {
+        crate::egress::CompanyViewMode::Folder
+    }
 }
 
 /// The socket a message came from.
@@ -205,6 +211,12 @@ enum Family {
     Fleet,
     Share,
     Project,
+}
+
+/// True for the types `handleCompanyCommand` owns (`COMPANY_COMMAND_TYPES`).
+#[must_use]
+pub fn is_company_type(kind: &str) -> bool {
+    COMPANY_TYPES.contains(&kind)
 }
 
 fn family_of(kind: &str) -> Option<Family> {
@@ -441,6 +453,11 @@ impl PendingIngress {
     fn webview_ready(&self, socket: &SocketInfo, out: &dyn Outbound) {
         // Access first: a read-only office hides every control that would send a change.
         out.reply(json!({ "type": "officeAccess", "readOnly": !socket.privileged }));
+        out.reply(json!({
+            "type": "providerCapabilities",
+            "readingTools": ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
+            "subagentToolNames": ["Task", "Agent"],
+        }));
         out.reply(json!({ "type": "terminalAvailability", "available": false, "reason": self.terminal_reason }));
     }
 }
@@ -522,8 +539,10 @@ mod tests {
             replies[0],
             json!({ "type": "officeAccess", "readOnly": true })
         );
+        // Node's order: access, provider capabilities, then terminal availability.
+        assert_eq!(replies[1]["type"], "providerCapabilities");
         assert_eq!(
-            replies[1],
+            replies[2],
             json!({ "type": "terminalAvailability", "available": false, "reason": "Terminal pending." })
         );
         let replies = send(true, &json!({ "type": "webviewReady" }));

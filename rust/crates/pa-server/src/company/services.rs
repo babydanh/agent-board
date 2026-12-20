@@ -94,6 +94,29 @@ impl Services {
     ///
     /// # Errors
     /// The service's error, `Timeout` past `timeout`, or a lost connection.
+    /// Follows `<service>.$replica`: subscribes, then fetches the current state.
+    pub async fn mirror(&self, service: &str) -> Mirror {
+        let mirror: Mirror = Arc::new(Mutex::new((-1, Value::Object(serde_json::Map::new()))));
+        let method = format!("{service}.{}", pa_rpc::REPLICA_METHOD);
+        let follow = Arc::clone(&mirror);
+        self.on(
+            &method,
+            Arc::new(move |payload: &Value| apply(&follow, payload)),
+        );
+        match self
+            .call(&method, Value::Null, Duration::from_secs(10))
+            .await
+        {
+            Ok(payload) => apply(&mirror, &payload),
+            Err(error) => eprintln!("[Pixel Agents] rust {service} replica fetch failed: {error}"),
+        }
+        mirror
+    }
+
+    /// Calls one method of a slice.
+    ///
+    /// # Errors
+    /// The slice's error, or the loopback's.
     pub async fn call(
         &self,
         method: &str,
@@ -102,6 +125,40 @@ impl Services {
     ) -> Result<Value, RpcError> {
         self.client.call(method, params, timeout).await
     }
+}
+
+/// A replica the Rust services keep: the members of the newest `state` (Node's `mirror`).
+pub type Mirror = Arc<Mutex<(i64, Value)>>;
+
+fn apply(mirror: &Mirror, payload: &Value) {
+    let Some(version) = payload.get("version").and_then(Value::as_i64) else {
+        return;
+    };
+    let mut current = mirror.lock().unwrap_or_else(PoisonError::into_inner);
+    if version < current.0 {
+        return;
+    }
+    current.0 = version;
+    if let (Some(target), Some(state)) = (
+        current.1.as_object_mut(),
+        payload.get("state").and_then(Value::as_object),
+    ) {
+        for (key, value) in state {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+/// One member of a mirror (`Value::Null` before the first state).
+#[must_use]
+pub fn member(mirror: &Mirror, key: &str) -> Value {
+    mirror
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .1
+        .get(key)
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 #[cfg(test)]

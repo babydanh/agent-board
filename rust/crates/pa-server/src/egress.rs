@@ -41,6 +41,38 @@ pub const COMPANY_PRIVATE_TYPES: [&str; 23] = [
     "usageClaude",
 ];
 
+/// Broadcasts a read-only socket may receive. Node lets every type outside
+/// [`COMPANY_PRIVATE_TYPES`] reach an observer as office traffic; the Rust
+/// board classifies each type it broadcasts instead, and a type in neither
+/// list is withheld from read-only sockets (fail-closed, 3.10 decision 3).
+/// Public: the office's own traffic (what an observer always saw) and the
+/// ledger, the one family an observer may watch (its commands are refused,
+/// its view is not). Fleet, project, library and share state stays with
+/// privileged sockets.
+pub const PUBLIC_BROADCAST_TYPES: [&str; 21] = [
+    "agentClosed",
+    "agentContextUsage",
+    "agentCreated",
+    "agentDiagnostics",
+    "agentStatus",
+    "agentTeamInfo",
+    "agentToolDone",
+    "agentToolPermission",
+    "agentToolPermissionClear",
+    "agentToolsClear",
+    "agentToolStart",
+    "existingAgents",
+    "layoutLoaded",
+    "subagentClear",
+    "subagentToolDone",
+    "subagentToolPermission",
+    "subagentToolStart",
+    "terminalSessionClosed",
+    "terminalSessionOpened",
+    "ledgerSnapshot",
+    "ledgerOpenSpecSnapshot",
+];
+
 /// Server messages bound to exactly one attached session.
 pub const TERMINAL_SESSION_TYPES: [&str; 4] = [
     "terminalAttached",
@@ -197,7 +229,7 @@ impl CompanyClientGate {
     #[must_use]
     pub fn allows_delivery(&self, message: &Value) -> bool {
         let Some(kind) = message.get("type").and_then(Value::as_str) else {
-            return true; // unidentifiable: the legacy path owns it
+            return self.privileged; // unidentifiable: unclassified, so fail-closed
         };
         if TERMINAL_SESSION_TYPES.contains(&kind) {
             let session = message.get("sessionId").and_then(Value::as_str);
@@ -207,10 +239,7 @@ impl CompanyClientGate {
             // A folder-tagged message is that folder's company state, whatever its type.
             return self.privileged && self.shows_folder(path);
         }
-        if COMPANY_PRIVATE_TYPES.contains(&kind) {
-            return self.privileged;
-        }
-        true
+        self.privileged || PUBLIC_BROADCAST_TYPES.contains(&kind)
     }
 
     fn shows_folder(&self, workspace_path: &str) -> bool {
@@ -290,7 +319,8 @@ mod tests {
             "folder-tagged state leaked"
         );
         assert!(read_only.allows_delivery(&json!({ "type": "agentCreated", "id": 1 })));
-        assert!(read_only.allows_delivery(&json!({ "id": 1 })));
+        // An untyped message is unclassified: withheld since decision 3 (3.10 b).
+        assert!(!read_only.allows_delivery(&json!({ "id": 1 })));
     }
 
     #[test]
@@ -351,5 +381,17 @@ mod tests {
         let mut read_only = gate(false, &leases, None);
         read_only.grant("s1", "l1");
         assert!(!read_only.allows_delivery(&json!({ "type": "terminalData", "sessionId": "s1" })));
+    }
+    #[test]
+    fn a_read_only_socket_gets_only_classified_public_broadcasts() {
+        let leases = TerminalLeases::default();
+        let observer = gate(false, &leases, Some("C:/work"));
+        // Decision 3 (3.10 b): a type in neither list is withheld (fail-closed).
+        assert!(!observer.allows_delivery(&json!({ "type": "fleetSnapshot" })));
+        assert!(!observer.allows_delivery(&json!({ "type": "brandNewBroadcast" })));
+        assert!(!observer.allows_delivery(&json!({ "untyped": true })));
+        assert!(observer.allows_delivery(&json!({ "type": "ledgerSnapshot" })));
+        let owner = gate(true, &leases, Some("C:/work"));
+        assert!(owner.allows_delivery(&json!({ "type": "brandNewBroadcast" })));
     }
 }

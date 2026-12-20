@@ -137,6 +137,7 @@ async fn ws_tiers_follow_design_6b() {
             office_access(&mut ws).await,
             "a wrong or missing token is read-only"
         );
+        assert_eq!(next_json(&mut ws).await["type"], "providerCapabilities");
         let availability = next_json(&mut ws).await;
         assert_eq!(availability["available"], false);
         // Still open: a refusal is answered, never a close.
@@ -224,8 +225,11 @@ async fn read_only_browser_receives_no_private_type() {
     let mut privileged = connect(port, opts("/ws")).await;
     assert!(office_access(&mut read_only).await);
     assert!(!office_access(&mut privileged).await);
-    let _ = next_json(&mut read_only).await;
-    let _ = next_json(&mut privileged).await;
+    // providerCapabilities and terminalAvailability follow officeAccess.
+    for _ in 0..2 {
+        let _ = next_json(&mut read_only).await;
+        let _ = next_json(&mut privileged).await;
+    }
     let hub = door.hub();
     for kind in COMPANY_PRIVATE_TYPES
         .iter()

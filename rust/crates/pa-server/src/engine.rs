@@ -18,7 +18,6 @@ use crate::discovery::{
     self, SERVER_JSON_DIR, SERVER_REGISTRY_PROTOCOL_VERSION, STANDALONE_TOKEN_FILE_NAME,
     ServerConfig, StandaloneAccess,
 };
-use crate::egress::NoCompanyView;
 use crate::front_door::{FrontDoor, FrontDoorConfig};
 use crate::ingress::PendingIngress;
 
@@ -139,14 +138,29 @@ async fn serve(
         .await
         .map_err(|e| format!("listen {}:{}: {e}", args.host, args.port.unwrap_or(0)))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let booted = crate::company::boot::start(crate::company::boot::BootArgs {
+        home: &launch.home,
+        dist_dir: &launch.dist_root,
+        workspace: &args.workspace,
+        // browserReaperEnabled: --no-browser-reaper or PIXEL_AGENTS_BROWSER_REAPER=0 turns it off.
+        reaper_enabled: args.browser_reaper
+            && std::env::var("PIXEL_AGENTS_BROWSER_REAPER").ok().as_deref() != Some("0"),
+        pending: PendingIngress::new(reason.to_owned()),
+    })
+    .await
+    .map_err(|e| format!("company core: {e}"))?;
     let door = FrontDoor::new(FrontDoorConfig {
         token: token.clone(),
         bind_host: args.host.clone(),
         allowed_hosts: args.allowed_hosts.clone(),
         static_dir: Some(launch.dist_root.join("webview")),
-        ingress: Arc::new(PendingIngress::new(reason.to_owned())),
-        view_source: Arc::new(NoCompanyView),
+        ingress: Arc::new(crate::company::dispatch::CompanyIngress(Arc::clone(
+            &booted.company,
+        ))),
+        view_source: Arc::clone(&booted.company.registry)
+            as Arc<dyn crate::egress::CompanyViewSource>,
     });
+    let _ = booted.hub.set(door.hub());
     let config = ServerConfig {
         port,
         pid: std::process::id(),
