@@ -158,7 +158,10 @@ describe('TC-CONTRACT-LEDGER-01 ledger requests against an activity.db fixture',
   });
 
   it('who.py got the message through the fake python', () => {
-    const who = board.fakes!.calls('python').filter((call) => call.args[0].endsWith('who.py'));
+    // The board's local git guard also runs `who.py prune --yes` after its first (empty) scan.
+    const who = board
+      .fakes!.calls('python')
+      .filter((call) => call.args[0].endsWith('who.py') && call.args[1] !== 'prune');
     expect(who.map((call) => call.args.slice(1))).toEqual([['send', SESSION_A, 'fake note']]);
   });
 });
