@@ -214,6 +214,23 @@ async fn tc_rpc_14_generation_hooks_run_once_per_generation() {
 }
 
 #[tokio::test]
+async fn close_generation_closes_a_slice_before_the_slices_it_requires() {
+    // Slices register in dependency order; Node's host closes the squad before its work items.
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut handles = SliceHandles::default();
+    for name in ["workItems", "squad"] {
+        handles.registering(name);
+        let order = Arc::clone(&order);
+        handles.on_generation_closed(Box::new(move |_| {
+            order.lock().unwrap().push(name);
+            Box::pin(async {})
+        }));
+    }
+    handles.into_hooks().close_generation(1).await;
+    assert_eq!(*order.lock().unwrap(), vec!["squad", "workItems"]);
+}
+
+#[tokio::test]
 async fn close_generation_names_the_hooks_still_running() {
     let mut handles = SliceHandles::default();
     handles.registering("workItems");

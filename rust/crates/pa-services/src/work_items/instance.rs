@@ -177,6 +177,23 @@ impl Instance {
         )
     }
 
+    /// Changes and settles for the folder's squad (task 3.8).
+    pub(super) fn squad_subscribe(
+        &self,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<super::real_ports::WorkItemsEvent> {
+        self.ports.squad_subscribe()
+    }
+
+    /// The squad's compact proposals (task 3.8).
+    pub(super) fn set_squad_compact(&self, ids: std::collections::HashSet<String>) {
+        self.ports.set_squad_compact(ids);
+    }
+
+    /// The coordinator's sessions with their code and name (task 3.8).
+    pub(super) fn squad_sessions(&self) -> Vec<(String, String, String, String)> {
+        self.ports.squad_sessions()
+    }
+
     pub(super) fn closed(&self) -> watch::Receiver<Option<bool>> {
         self.closed.subscribe()
     }

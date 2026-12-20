@@ -31,6 +31,10 @@ mod ports;
 mod real_ports;
 mod reply;
 mod service;
+mod squad_link;
+
+pub(crate) use real_ports::{WorkItemsEvent, random_uuid};
+pub(crate) use squad_link::{SquadLink, WorkItemsView};
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
@@ -324,5 +328,7 @@ pub fn register(registry: Registry, handles: &mut SliceHandles) -> Registry {
     handles.on_generation_closed(Box::new(move |generation| {
         closing.close_generation(generation)
     }));
+    // The squad of each folder reaches its work items in process (task 3.8).
+    handles.insert(NAME, Arc::clone(&service));
     registry.with(NAME, service)
 }
