@@ -241,6 +241,10 @@ impl Company {
         let path = text(msg, "path")
             .ok_or_else(|| Failure::new("invalid_request", "Cần đường dẫn thư mục để mở."))?;
         let Err(refused) = self.registry.open(path).await else {
+            // This board owns the folder now: a follower of a gone owner is dropped.
+            if let Ok(canonical) = p2::resolve_folder_path(path) {
+                self.followers.forget(&canonical).await;
+            }
             return Ok(ok(rid));
         };
         let follower = self.follow(path).await?.ok_or(refused)?;
@@ -353,6 +357,9 @@ impl Company {
         msg: &Map<String, Value>,
     ) -> Result<Option<Target>, Failure> {
         if let Some(workspace) = text(msg, "workspacePath") {
+            if let Some(folder) = self.registry.folder_for(workspace) {
+                return Ok(Some(Target::Owned(folder)));
+            }
             if let Some(follower) = self.followed(workspace) {
                 return Ok(Some(Target::Followed(follower)));
             }
@@ -386,14 +393,16 @@ impl Company {
     fn answer_snapshot(&self, msg: &Map<String, Value>, rid: Option<&str>, out: &dyn Outbound) {
         let followed =
             |follower: Arc<Follower>| follower_snapshot(follower.snapshot(), &follower.path, rid);
+        let mut answered = false;
         let folders = if let Some(workspace) = text(msg, "workspacePath") {
-            if let Some(follower) = self.followed(workspace) {
+            let owned = self.registry.folder_for(workspace);
+            if let (None, Some(follower)) = (&owned, self.followed(workspace)) {
                 for reply in followed(follower) {
                     out.reply(reply);
                 }
                 return;
             }
-            let Some(folder) = self.registry.folder_for(workspace) else {
+            let Some(folder) = owned else {
                 return out.reply(
                     Failure::new("workspace_not_open", "Thư mục này chưa được mở.").reply(rid),
                 );
@@ -401,6 +410,7 @@ impl Company {
             vec![folder]
         } else if out.company_view() == CompanyViewMode::All {
             for follower in self.followers.all() {
+                answered = true;
                 for reply in followed(follower) {
                     out.reply(reply);
                 }
@@ -409,7 +419,7 @@ impl Company {
         } else {
             self.registry.active().into_iter().collect()
         };
-        if folders.is_empty() {
+        if folders.is_empty() && !answered {
             return out.reply(Failure::new("company_unavailable", NO_FOLDER).reply(rid));
         }
         for folder in folders {

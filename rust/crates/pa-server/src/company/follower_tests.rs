@@ -187,6 +187,19 @@ async fn owner_events_reach_the_board_tagged_with_the_folder() {
     );
 }
 
+/// TC-FOLLOW-06: terminal frames stay untagged (`workspaceRegistry.ts` tags only folder frames).
+#[test]
+fn only_folder_frames_are_tagged() {
+    let state = json!({ "type": "companyStateChanged", "revision": 1 });
+    let data =
+        json!({ "type": "terminalData", "sessionId": "s", "runEpoch": 1, "seq": 1, "data": "x" });
+    assert_eq!(
+        super::tagged(state, "C:/w"),
+        json!({ "type": "companyStateChanged", "revision": 1, "workspacePath": "C:/w" })
+    );
+    assert_eq!(super::tagged(data.clone(), "C:/w"), data);
+}
+
 /// TC-FOLLOW-03: a lost owner is reported, never replaced; the last projection stays.
 #[tokio::test]
 async fn a_lost_owner_is_reported_and_never_replaced() {

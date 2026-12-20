@@ -192,7 +192,8 @@ impl Follower {
             follower.refresh().await
         };
         if let Err(failure) = started.await {
-            follower.dispose().await;
+            // Node's failed start sends nothing more: a hung owner must not hold `follow` again.
+            follower.stop.send_replace(true);
             return Err(failure);
         }
         follower.spawn_polls(sink);
@@ -237,12 +238,8 @@ impl Follower {
         let body = json!({ "leaseId": self.lease, "limit": DRAIN_LIMIT });
         let value = self.send("company.events.drain", body).await?;
         let messages = value["messages"].as_array().cloned().unwrap_or_default();
-        for mut message in messages {
-            // The owner's frames are untagged on the channel; this board tags them with the folder.
-            if message.is_object() {
-                message["workspacePath"] = json!(self.path);
-                sink(&message);
-            }
+        for message in messages.into_iter().filter(Value::is_object) {
+            sink(&tagged(message, &self.path));
         }
         Ok(())
     }
@@ -315,6 +312,16 @@ impl Follower {
             )
             .await;
     }
+}
+
+/// The owner's frames are untagged on the channel; this board tags its folder frames with the
+/// folder. Terminal frames stay untagged, as `workspaceRegistry.ts` sends them.
+pub(crate) fn tagged(mut message: Value, path: &str) -> Value {
+    let kind = message["type"].as_str().unwrap_or_default();
+    if !matches!(kind, "terminalSnapshot" | "terminalData" | "terminalClosed") {
+        message["workspacePath"] = json!(path);
+    }
+    message
 }
 
 fn invalid(code: &str, message: impl Into<String>) -> Failure {
