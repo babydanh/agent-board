@@ -417,6 +417,7 @@ impl Work {
     pub async fn stop(&self, dir: &str) {
         self.entries().retain(|e| e.dir != dir);
         self.prepare_ids.forget(dir);
+        self.turns.forget_folder(dir);
         for method in ["squad.dispose", "workItems.dispose"] {
             let params = json!({ "namespaceDir": dir });
             if let Err(error) = self.services.call(method, params, CLOSE_WAIT).await {

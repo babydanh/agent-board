@@ -128,11 +128,30 @@ pub struct TurnInput<'a> {
     pub live: bool,
 }
 
-#[derive(Default)]
+/// A cancel that lands before its turn starts is kept this long (the turn first reads the
+/// model roles, which can take the `omp models` deadline).
+const EARLY_CANCEL_TTL: Duration = Duration::from_secs(600);
+
 struct Running {
     /// The runners turn id now running for this key.
     turn: Option<String>,
     cancelled: bool,
+    since: std::time::Instant,
+}
+
+impl Default for Running {
+    fn default() -> Self {
+        Self {
+            turn: None,
+            cancelled: false,
+            since: std::time::Instant::now(),
+        }
+    }
+}
+
+/// Node's `AbortController.abort()` error.
+fn aborted() -> RpcError {
+    RpcError::service("AbortError", None, "This operation was aborted")
 }
 
 /// The turns running for the slices.
@@ -165,14 +184,17 @@ impl Turns {
         input: &TurnInput<'_>,
         on_turn: &(dyn Fn(&str) + Send + Sync),
     ) -> Result<String, RpcError> {
-        self.with(|running| running.insert(key.to_owned(), Running::default()));
+        // Keeps a cancel that came first (Node registers the turn before any await).
+        self.with(|running| {
+            running.entry(key.to_owned()).or_default().since = std::time::Instant::now()
+        });
         let first_key = if who == Who::Judge {
             "engineJudge"
         } else {
             "engineLeader"
         };
         let first = input.settings[first_key].as_str().unwrap_or("omp");
-        let mut last = RpcError::Protocol("no engine ran".to_owned());
+        let mut last = aborted();
         for engine in engine_order(first) {
             let id =
                 crate::discovery::random_uuid().map_err(|e| RpcError::Protocol(e.to_string()))?;
@@ -205,10 +227,20 @@ impl Turns {
         Err(last)
     }
 
-    /// Stops the turn running under `key` (`judgeCancel`/`leaderCancel`).
+    /// The folder at `dir` closed: its cancels that found no turn go with it.
+    pub fn forget_folder(&self, dir: &str) {
+        let prefix = format!("{dir}\u{0}");
+        self.with(|running| {
+            running.retain(|key, r| r.turn.is_some() || !key.starts_with(&prefix));
+        });
+    }
+
+    /// Stops the turn running under `key` (`judgeCancel`/`leaderCancel`); a turn that has
+    /// not started yet finds the cancel when it does.
     pub fn cancel(self: &Arc<Self>, services: &Arc<Services>, key: &str) {
         let turn = self.with(|running| {
-            let entry = running.get_mut(key)?;
+            running.retain(|_, r| r.turn.is_some() || r.since.elapsed() < EARLY_CANCEL_TTL);
+            let entry = running.entry(key.to_owned()).or_default();
             entry.cancelled = true;
             entry.turn.clone()
         });
@@ -268,6 +300,64 @@ mod tests {
         let parsed: Value =
             serde_json::from_str(claude["schema"].as_str().expect("schema")).expect("json");
         assert_eq!(parsed["required"], json!(["assignments", "note", "done"]));
+    }
+
+    /// TC-TURN-CANCEL-01: a cancel that lands before the turn starts still stops it.
+    #[tokio::test]
+    async fn a_cancel_before_the_turn_starts_stops_it() {
+        let services = Arc::new(
+            Services::start(
+                "",
+                &pa_services::Settings::default(),
+                pa_rpc::Registry::new(),
+            )
+            .await
+            .expect("loopback"),
+        );
+        let turns = Arc::new(Turns::default());
+        turns.cancel(&services, "dir\u{0}j1");
+        let models = resolve_company_model_roles(None);
+        let settings = json!({});
+        let input = TurnInput {
+            cwd: "C:/w",
+            prompt: "p",
+            settings: &settings,
+            models: &models,
+            command: json!({ "file": "omp", "args": [] }),
+            live: false,
+        };
+        let error = turns
+            .run(&services, "dir\u{0}j1", Who::Judge, &input, &|_| {})
+            .await
+            .expect_err("cancelled");
+        assert!(
+            matches!(&error, RpcError::Service { class, .. } if class == "AbortError"),
+            "{error:?}"
+        );
+        assert!(turns.with(|running| running.is_empty()));
+    }
+
+    /// TC-TURN-CANCEL-02: a closed folder's early cancels do not stop the turn with the same
+    /// key after it reopens (the slices count `judge-N` again from 1).
+    #[tokio::test]
+    async fn a_closed_folder_drops_its_early_cancels() {
+        let services = Arc::new(
+            Services::start(
+                "",
+                &pa_services::Settings::default(),
+                pa_rpc::Registry::new(),
+            )
+            .await
+            .expect("loopback"),
+        );
+        let turns = Arc::new(Turns::default());
+        turns.cancel(&services, "dir\u{0}judge-1");
+        turns.cancel(&services, "other\u{0}judge-1");
+        turns.forget_folder("dir");
+        assert_eq!(
+            turns.with(|running| running.keys().cloned().collect::<Vec<_>>()),
+            vec!["other\u{0}judge-1".to_owned()]
+        );
     }
 
     #[test]
