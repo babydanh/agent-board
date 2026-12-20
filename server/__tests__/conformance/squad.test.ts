@@ -1,11 +1,11 @@
 /**
  * Conformance suite of the squad (task 3.8, design §12b.4.9): one set of cases run against Node's
- * \`startSquad\` and against the stub over the Rust \`squad\` service. Each arm runs the folder's work
- * items the same way (Node's \`startWorkItems\`, or the Rust \`workItems\` slice the Rust squad reaches
+ * `startSquad` and against the stub over the Rust `squad` service. Each arm runs the folder's work
+ * items the same way (Node's `startWorkItems`, or the Rust `workItems` slice the Rust squad reaches
  * in process). The coordinator and the leader runner are fakes on the Node side in both arms (Rust
  * reaches the leader by a reverse call); every case uses sessions only, so no herdr, omp, claude or
  * agy process runs. HOME and USERPROFILE point at a temp folder, PATH holds only the contract's fake
- * CLIs, and the folder's namespace dir is the one \`CompanyOwnership\` reads under that temp HOME.
+ * CLIs, and the folder's namespace dir is the one `CompanyOwnership` reads under that temp HOME.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -134,7 +134,7 @@ interface World {
   root: string;
   home: string;
   workspace: string;
-  /** Set by \`start\`: the namespace dir under the temp HOME. */
+  /** Set by `start`: the namespace dir under the temp HOME. */
   namespaceDir: string;
   fakes: Fakes;
   coordinator: FakeCoordinator;
@@ -224,7 +224,7 @@ function processEnv(): { set(world: World): void; restore(): void } {
   };
 }
 
-/** The folder's namespace dir as \`CompanyOwnership\` reads it, only ever under the temp HOME. */
+/** The folder's namespace dir as `CompanyOwnership` reads it, only ever under the temp HOME. */
 async function namespaceUnderHome(world: World): Promise<string> {
   const dir = companyNamespaceDir(await resolveWorkspaceKey(world.workspace));
   if (!dir.startsWith(world.home)) throw new Error('the namespace dir left the temp HOME: ' + dir);
@@ -743,7 +743,7 @@ for (const implementation of implementations) {
 
 describe('squad stub over a scripted Rust peer', () => {
   type Reverse = (params: unknown) => Promise<unknown>;
-  /** A leader call's resend window in Rust (\`LEADER_CALL\`). */
+  /** A leader call's resend window in Rust (`LEADER_CALL`). */
   const KEEP_MS = 30 * 60_000;
   let world: World;
 
