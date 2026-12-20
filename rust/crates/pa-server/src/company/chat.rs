@@ -364,6 +364,24 @@ async fn record_prompt(folder: &Folder, input: SubmitPromptInput) -> Result<Stri
     Ok(id)
 }
 
+/// `assertAttachmentsSupported`: some configured model must take images.
+///
+/// # Errors
+/// The catalog read's failure, `attachments_unsupported`.
+async fn assert_attachments_supported(folder: &Folder, dist_dir: &Path) -> Result<(), Failure> {
+    let catalog = folder.runs.model_catalog(folder, dist_dir).await?;
+    let takes_images = catalog.iter().any(|entry| {
+        entry["credentialsConfigured"] == json!(true) && entry["acceptsImages"] == json!(true)
+    });
+    if takes_images {
+        return Ok(());
+    }
+    Err(Failure::new(
+        "attachments_unsupported",
+        "Không có mô hình nào được cấu hình để nhận tệp đính kèm hình ảnh, nên prompt này không thể được gửi đi.",
+    ))
+}
+
 fn routing_state(folder: &Folder) -> Value {
     let store = folder.store();
     let state = store.state();
@@ -384,7 +402,8 @@ fn routing_state(folder: &Folder) -> Value {
 ///
 /// # Errors
 /// Node's validation refusals, `prompt_undeliverable`, the pool's and the run's failures;
-/// `engine_rust_pending` before anything is written for a company prompt or attachments.
+/// `attachments_unsupported` or an attachment refusal; `engine_rust_pending` before anything is
+/// written for a company prompt.
 pub async fn submit(
     folder: &Folder,
     dist_dir: &Path,
@@ -394,19 +413,15 @@ pub async fn submit(
     if prompt.get("mode").and_then(Value::as_str) != Some("chat") {
         return Err(pending());
     }
-    if prompt
-        .get("attachments")
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty())
-    {
-        return Err(pending());
-    }
     let mut raw = prompt.clone();
     if !raw.get("requestId").is_some_and(Value::is_string) {
         raw.insert("requestId".to_owned(), json!(request_id));
     }
     let input: SubmitPromptInput = serde_json::from_value(Value::Object(raw))
         .map_err(|_| Failure::new("invalid_prompt", "Cần có nội dung prompt và cách gửi."))?;
+    if input.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
+        assert_attachments_supported(folder, dist_dir).await?;
+    }
     let (text, delivery, target) = (
         input.text.clone(),
         co::wire(&input.delivery),
@@ -420,25 +435,34 @@ pub async fn submit(
     )
     .map_err(|reason| Failure::new("prompt_undeliverable", reason))?;
     let session = acquire(folder, &route, &prompt_id).await?;
-    {
+    let attachments = {
         let _turn = folder.coordinator.turn().await;
         let stored = folder.store().state().prompts.get(&prompt_id).cloned();
-        let mut value = co::to_json(&stored.ok_or_else(|| {
+        let stored = stored.ok_or_else(|| {
             Failure::new(
                 "prompt_commit_failed",
                 "Không đọc lại được prompt đã commit.",
             )
-        })?);
+        })?;
+        let mut value = co::to_json(&stored);
         value["targetSessionId"] = json!(session.id);
         if let Some(contract) = &route.target_contract_id {
             value["targetContractId"] = json!(contract);
         }
         value["routingReason"] = json!(route.reason);
         co::commit(folder, vec![co::put("prompt", &prompt_id, value)?])?;
-    }
+        stored.attachments.unwrap_or_default()
+    };
     folder
         .runs
-        .dispatch(folder, &session.id, &text, &delivery, dist_dir)
+        .dispatch(
+            folder,
+            &session.id,
+            &text,
+            &delivery,
+            &attachments,
+            dist_dir,
+        )
         .await?;
     Ok(Some(session.id))
 }

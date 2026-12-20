@@ -126,8 +126,15 @@ pub async fn on_question_answered(
         question.title,
         answer_text(question, answers)
     );
-    runs.dispatch(folder, &question.session_id, &text, "follow_up", dist_dir)
-        .await
+    runs.dispatch(
+        folder,
+        &question.session_id,
+        &text,
+        "follow_up",
+        &[],
+        dist_dir,
+    )
+    .await
 }
 
 /// The supervisor's cooperative `pause` for a live run (callers hold the queue; nothing here

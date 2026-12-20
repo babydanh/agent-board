@@ -23,7 +23,9 @@ use pa_os::omp_bridge::{
     BoxFuture as BridgeFuture, BridgeConfig, DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_RPC_TIMEOUT,
     Delivery, OmpBridge, RpcHandler, RpcOutcome,
 };
-use pa_protocol::messages::{CompanySession, CompanySessionLogEntryKind, CompanySessionStatus};
+use pa_protocol::messages::{
+    CompanySession, CompanySessionLogEntryKind, CompanySessionStatus, PromptAttachment,
+};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
@@ -46,6 +48,12 @@ const TERM: &str = "xterm-256color";
 /// `SKILL_NAME_LOG_LIMIT` and `SKILL_READ_LOG_PREFIX`.
 const SKILL_NAME_LIMIT: usize = 300;
 const SKILL_PREFIX: &str = "skill://";
+/// `IMAGE_MEDIA_TYPES`: what the native runtime takes as content.
+const IMAGE_MEDIA_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// `COMPANY_ATTACHMENT_MAX_BYTES`.
+const ATTACHMENT_MAX_BYTES: i64 = 6 * 1024 * 1024;
+/// `ARTIFACT_PAGE_BYTES` of `companyRuntime.ts` (the store clamps a page to 64 KiB).
+const ARTIFACT_PAGE_BYTES: f64 = 256.0 * 1024.0;
 /// Bridge deliveries buffered before the bridge waits for the pump.
 const DELIVERY_BUFFER: usize = 256;
 
@@ -810,17 +818,23 @@ impl Runs {
         session_id: &str,
         text: &str,
         delivery: &str,
+        attachments: &[PromptAttachment],
         dist_dir: &Path,
     ) -> Result<(), Failure> {
         let Some(session) = folder.store().state().sessions.get(session_id).cloned() else {
             return Ok(());
         };
+        // Refused before the session is marked busy: nothing is sent and nothing claims it was.
+        let images = attachment_images(folder, attachments)?;
         let request_id = crate::discovery::random_uuid()
             .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
         let mut prompt =
             json!({ "requestId": request_id, "text": text, "runEpoch": session.run_epoch });
         if !delivery.is_empty() {
             prompt["delivery"] = json!(delivery);
+        }
+        if !images.is_empty() {
+            prompt["images"] = json!(images);
         }
         let mut busy = session.clone();
         busy.status = CompanySessionStatus::Busy;
@@ -939,6 +953,52 @@ mod tests;
 #[must_use]
 pub fn bridge_failure(error: pa_os::omp_bridge::BridgeError) -> Failure {
     Failure::new(&error.code, error.message)
+}
+
+/// `buildAttachmentPayload`: every attachment as image content read from the store, or the
+/// whole turn refused.
+fn attachment_images(
+    folder: &Folder,
+    attachments: &[PromptAttachment],
+) -> Result<Vec<Value>, Failure> {
+    let mut images = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let mime = attachment
+            .media_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let name = &attachment.file_name;
+        if !IMAGE_MEDIA_TYPES.contains(&mime.as_str()) {
+            return Err(Failure::new(
+                "attachment_delivery_unsupported",
+                format!(
+                    "{name} is {}, which the native runtime cannot receive as content. Nothing was sent.",
+                    attachment.media_type
+                ),
+            ));
+        }
+        if attachment.byte_length > ATTACHMENT_MAX_BYTES {
+            return Err(Failure::new(
+                "attachment_too_large",
+                format!("{name} exceeds the {ATTACHMENT_MAX_BYTES} byte attachment ceiling."),
+            ));
+        }
+        let page =
+            folder
+                .store()
+                .read_artifact(&attachment.artifact_id, 0.0, ARTIFACT_PAGE_BYTES)?;
+        if !page.eof {
+            return Err(Failure::new(
+                "attachment_too_large",
+                format!("{name} does not fit the delivery page limit."),
+            ));
+        }
+        images.push(json!({ "mimeType": mime, "data": page.data_base64 }));
+    }
+    Ok(images)
 }
 
 /// `buildCompanyModelCatalog` for one descriptor the bridge validated.

@@ -137,7 +137,15 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
         }
         seq += 1;
         let result = json!({ "v": 1, "t": "prompt_result", "id": frame["id"], "sessionId": session, "runEpoch": epoch_number, "ok": true });
-        let extra = scripted_events(frame["text"].as_str().unwrap_or_default());
+        let mut extra = scripted_events(frame["text"].as_str().unwrap_or_default());
+        if let Some(images) = frame["images"].as_array() {
+            let kinds: Vec<&str> = images
+                .iter()
+                .filter_map(|i| i["mimeType"].as_str())
+                .collect();
+            let shown = format!("images:{}:{}", images.len(), kinds.join(","));
+            extra.push(json!({ "k": "text", "text": shown, "seq": 903 }));
+        }
         let text = event(json!({ "k": "text", "text": format!("Xin chào {seq}"), "seq": seq }));
         let quiet = event(json!({ "k": "quiescent", "idle": true }));
         if write.write_all(send(result).as_bytes()).await.is_err() {
@@ -187,6 +195,10 @@ struct Fixture {
 
 impl Fixture {
     fn open(name: &str) -> Self {
+        Self::open_with(name, Vec::new())
+    }
+
+    fn open_with(name: &str, catalog: Vec<Value>) -> Self {
         let root = std::env::temp_dir().join(format!("pa-runs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (home, workspace) = (root.join("home"), root.join("ws"));
@@ -224,7 +236,7 @@ impl Fixture {
                 args: vec!["--fake".to_owned()],
                 extension: "ext.js".to_owned(),
             }),
-            catalog: Some(Vec::new()),
+            catalog: Some(catalog),
         });
         Self {
             folder,
@@ -501,8 +513,12 @@ async fn a_double_submit_starts_one_run_and_delivers_both_prompts() {
     .expect("kill");
     let dist = std::path::Path::new("");
     let (a, b) = tokio::join!(
-        f.folder.runs.dispatch(&f.folder, &id, "a", "prompt", dist),
-        f.folder.runs.dispatch(&f.folder, &id, "b", "prompt", dist),
+        f.folder
+            .runs
+            .dispatch(&f.folder, &id, "a", "prompt", &[], dist),
+        f.folder
+            .runs
+            .dispatch(&f.folder, &id, "b", "prompt", &[], dist),
     );
     a.expect("first prompt");
     b.expect("second prompt");
@@ -846,5 +862,76 @@ async fn verification_profiles_are_seeded_once_from_the_workspace() {
     assert!(
         profiles(&f).get("test").is_none(),
         "seeded only while empty"
+    );
+}
+
+/// A catalog whose one model takes images with its credentials set.
+fn image_catalog() -> Vec<Value> {
+    vec![
+        json!({ "id": "p/vision", "provider": "p", "model": "vision", "thinking": [],
+                 "acceptsImages": true, "credentialsConfigured": true }),
+    ]
+}
+
+fn attach(f: &Fixture, media_type: &str, bytes: &[u8]) -> Value {
+    let id = f
+        .folder
+        .store()
+        .write_artifact(bytes, media_type)
+        .expect("artifact");
+    json!({ "artifactId": id, "fileName": "a.png", "mediaType": media_type,
+            "byteLength": bytes.len(), "sha256": "0".repeat(64) })
+}
+
+fn with_attachments(text: &str, attachments: &[Value]) -> Value {
+    let mut prompt = chat_prompt(text, None);
+    prompt["prompt"]["attachments"] = json!(attachments);
+    prompt
+}
+
+// TC-RUNS-ATTACH-01 (companyRuntime.ts:1240-1324): an image attachment reaches the run as
+// content of its turn, read back from the store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_attachment_reaches_the_run_with_its_turn() {
+    let f = Fixture::open_with("attach", image_catalog());
+    // The bridge checks the bytes against the media type: a real PNG signature.
+    let image = attach(&f, "image/png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    f.run("companyPromptSubmit", with_attachments("xem ảnh", &[image]))
+        .await
+        .expect("submit");
+    f.until("images", |f| {
+        deltas(f).iter().any(|d| d.starts_with("images:"))
+    })
+    .await;
+    assert!(
+        deltas(&f).contains(&"images:1:image/png".to_owned()),
+        "{:?}",
+        deltas(&f)
+    );
+}
+
+// TC-RUNS-ATTACH-02 (companyCoordinatorRuntime.ts:1635-1643, companyRuntime.ts:1302): with no
+// model that takes images nothing is written; a file the run cannot take is refused unsent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attachments_the_runtime_cannot_carry_are_refused() {
+    let f = Fixture::open("attach-none");
+    let image = attach(&f, "image/png", b"PNG");
+    let refused = f
+        .run("companyPromptSubmit", with_attachments("xem", &[image]))
+        .await
+        .expect_err("no model takes images");
+    assert_eq!(refused.code, "attachments_unsupported");
+    assert_eq!(f.folder.store().state().prompts.len(), 0);
+
+    let f = Fixture::open_with("attach-text", image_catalog());
+    let text = attach(&f, "text/plain", b"hi");
+    let refused = f
+        .run("companyPromptSubmit", with_attachments("đọc", &[text]))
+        .await
+        .expect_err("not an image");
+    assert_eq!(refused.code, "attachment_delivery_unsupported");
+    assert!(
+        f.spawned.lock().expect("spawned").is_empty(),
+        "nothing was sent"
     );
 }
