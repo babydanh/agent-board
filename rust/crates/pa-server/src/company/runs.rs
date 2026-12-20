@@ -633,7 +633,20 @@ impl Runs {
             }),
             seq: AtomicI64::new(0),
         });
-        lock(&self.active).insert(session.id.clone(), Arc::clone(&run));
+        {
+            // One run per session: a second start (a double submit, two reopens of one parked
+            // session) never replaces a run, whose PTY key it would share.
+            let mut active = lock(&self.active);
+            if active.contains_key(&session.id) {
+                drop(active);
+                run.bridge.dispose();
+                return Err(Failure::new(
+                    "omp_runner_already_running",
+                    format!("Phiên {} đang có một lượt chạy omp.", session.code),
+                ));
+            }
+            active.insert(session.id.clone(), Arc::clone(&run));
+        }
         tokio::spawn(pump_bridge(self.weak(), Arc::clone(&run), rx));
 
         let spec = spawn_spec(&SpecInput {
@@ -671,8 +684,12 @@ impl Runs {
             return Err(error);
         }
         if request.persist {
-            let _turn = folder.coordinator.turn().await;
-            record_identity(folder, &run)?;
+            let turn = folder.coordinator.turn().await;
+            if let Err(error) = record_identity(folder, &run) {
+                drop(turn);
+                self.discard(&run).await;
+                return Err(error);
+            }
             self.log_entry(
                 folder,
                 &run.session_id,
@@ -687,8 +704,10 @@ impl Runs {
     /// Removes a run that never started and kills what it spawned.
     async fn discard(&self, run: &Arc<Run>) {
         run.state().stopping = true;
-        self.forget(run);
-        self.port().kill(&run.key).await;
+        // A run already forgotten has exited: its key is not killed again.
+        if self.forget(run) {
+            self.port().kill(&run.key).await;
+        }
         run.bridge.dispose();
     }
 
@@ -713,10 +732,13 @@ impl Runs {
             }
             state.stopping = true;
         }
-        self.log(folder).flush(&run.session_id);
-        self.port().kill(&run.key).await;
+        // Forgotten first: events still buffered for the run are dropped (Node unsubscribes).
+        let ours = self.forget(run);
         run.bridge.dispose();
-        self.forget(run);
+        if ours {
+            self.port().kill(&run.key).await;
+        }
+        self.log(folder).flush_written(&run.session_id).await;
     }
 
     /// `dispatchTurn` (callers do not hold the queue; it is taken per commit): the session is busy before the turn is handed
@@ -746,15 +768,27 @@ impl Runs {
         let mut busy = session.clone();
         busy.status = CompanySessionStatus::Busy;
         busy.last_used_at = co::now();
+        // A run of this epoch (live, or still starting after a double submit) takes the prompt.
+        let current = self
+            .of(session_id)
+            .filter(|r| r.run_epoch == session.run_epoch);
         {
             let _turn = folder.coordinator.turn().await;
+            // Busy before the commit: an idle job queued behind it must not idle the new turn.
+            if let Some(run) = &current {
+                run.set_busy(true);
+            }
             co::commit(
                 folder,
                 vec![co::put("session", session_id, co::to_json(&busy))?],
             )?;
         }
-        if let Some(run) = self.live(session_id, session.run_epoch) {
-            run.set_busy(true);
+        if let Some(run) = current {
+            let _ = run
+                .phase
+                .subscribe()
+                .wait_for(|p| *p != Phase::Starting)
+                .await;
             return run
                 .bridge()?
                 .send_prompt(&prompt.to_string())
@@ -878,6 +912,11 @@ fn active_task(folder: &Folder, session_id: &str) -> Option<String> {
 
 /// `recordRunIdentity` (callers hold the queue).
 fn record_identity(folder: &Folder, run: &Run) -> Result<(), Failure> {
+    // A run stopped or replaced since the event no longer speaks for the session.
+    let current = folder.runs.live(&run.session_id, run.run_epoch);
+    if run.state().stopping || !current.is_some_and(|live| std::ptr::eq(Arc::as_ptr(&live), run)) {
+        return Ok(());
+    }
     let Some(session) = folder
         .store()
         .state()
@@ -1043,6 +1082,9 @@ fn text_field<'a>(event: &'a Value, key: &str) -> Option<&'a str> {
 
 /// `onNativeEvent` (usage and insight events are not recorded by this engine yet).
 fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
+    if run.state().stopping {
+        return;
+    }
     let runs = &folder.runs;
     match event["k"].as_str() {
         Some("session") => {

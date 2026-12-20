@@ -19,15 +19,27 @@ const NATIVE_FILE: &str = "C:/omp/sessions/native-1.jsonl";
 
 type Spawned = Arc<Mutex<Vec<(String, SpawnSpec)>>>;
 
-/// A PTY host that starts no process: each spawn runs a fake extension instead.
+type Keys = Arc<Mutex<std::collections::HashSet<String>>>;
+
+/// A PTY host that starts no process: each spawn runs a fake extension instead. Like the real
+/// host it refuses a second live process under one key.
 struct FakePort {
     events: mpsc::Sender<PortEvent>,
     spawned: Spawned,
     killed: Arc<Mutex<Vec<String>>>,
+    live: Keys,
 }
 
 impl ProcessPort for FakePort {
     fn spawn(&self, key: &str, spec: &SpawnSpec) -> BoxFuture<Result<u32, Failure>> {
+        if !self.live.lock().expect("live").insert(key.to_owned()) {
+            return Box::pin(async {
+                Err(Failure::new(
+                    "pty_session_exists",
+                    "a process runs under this key",
+                ))
+            });
+        }
         self.spawned
             .lock()
             .expect("spawned")
@@ -38,6 +50,9 @@ impl ProcessPort for FakePort {
 
     fn kill(&self, key: &str) -> BoxFuture<()> {
         self.killed.lock().expect("killed").push(key.to_owned());
+        if !self.live.lock().expect("live").remove(key) {
+            return Box::pin(async {});
+        }
         let (events, key) = (self.events.clone(), key.to_owned());
         Box::pin(async move {
             let _ = events.send(PortEvent::Exit { key, code: 1 }).await;
@@ -128,6 +143,7 @@ struct Fixture {
     spawned: Spawned,
     killed: Arc<Mutex<Vec<String>>>,
     events: Arc<Mutex<Option<mpsc::Sender<PortEvent>>>>,
+    live: Keys,
 }
 
 impl Fixture {
@@ -147,10 +163,12 @@ impl Fixture {
         let (spawned, killed): (Spawned, Arc<Mutex<Vec<String>>>) =
             (Arc::default(), Arc::default());
         let events: Arc<Mutex<Option<mpsc::Sender<PortEvent>>>> = Arc::default();
-        let (s, k, e) = (
+        let live: Keys = Arc::default();
+        let (s, k, e, l) = (
             Arc::clone(&spawned),
             Arc::clone(&killed),
             Arc::clone(&events),
+            Arc::clone(&live),
         );
         folder.runs.configure(Setup {
             factory: Arc::new(move |tx: mpsc::Sender<PortEvent>| {
@@ -159,6 +177,7 @@ impl Fixture {
                     events: tx,
                     spawned: Arc::clone(&s),
                     killed: Arc::clone(&k),
+                    live: Arc::clone(&l),
                 }) as Arc<dyn ProcessPort>
             }),
             launch: Some(Launch {
@@ -175,6 +194,7 @@ impl Fixture {
             spawned,
             killed,
             events,
+            live,
         }
     }
 
@@ -233,6 +253,7 @@ impl Fixture {
     }
 
     async fn exit(&self, key: &str, code: u32) {
+        self.live.lock().expect("live").remove(key);
         let events = self
             .events
             .lock()
@@ -417,4 +438,42 @@ async fn a_kill_is_not_a_crash_and_a_restart_resumes_the_omp_file() {
         "{}",
         f.logged()
     );
+}
+
+// TC-RUNS-03: two prompts racing to a session with no run start one run; the second waits for
+// it and is delivered to it (no second PTY under the same key, no prompt lost).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_double_submit_starts_one_run_and_delivers_both_prompts() {
+    let f = Fixture::open("double");
+    let replies = f.run("companyChatNew", json!({})).await.expect("new chat");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    f.until("live", |f| {
+        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
+    })
+    .await;
+    f.run(
+        "companySessionControl",
+        json!({ "sessionId": id, "action": "kill", "runEpoch": 1 }),
+    )
+    .await
+    .expect("kill");
+    let dist = std::path::Path::new("");
+    let (a, b) = tokio::join!(
+        f.folder.runs.dispatch(&f.folder, &id, "a", "prompt", dist),
+        f.folder.runs.dispatch(&f.folder, &id, "b", "prompt", dist),
+    );
+    a.expect("first prompt");
+    b.expect("second prompt");
+    f.until("two deltas", |f| f.frames("companyTextDelta").len() == 2)
+        .await;
+    assert_eq!(
+        f.spawned.lock().expect("spawned").len(),
+        2,
+        "one run per start"
+    );
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
 }

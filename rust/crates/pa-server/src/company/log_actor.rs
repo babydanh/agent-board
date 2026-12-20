@@ -21,7 +21,7 @@ pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 enum Command {
     Record(String, SessionLogInput, Option<mpsc::Sender<()>>),
     Text(String, SessionLogContext, String),
-    Flush(String),
+    Flush(String, Option<mpsc::Sender<()>>),
 }
 
 /// The writer thread of one folder's logs.
@@ -60,9 +60,9 @@ impl LogActor {
                         let result = log.text(&id, &context, &chunk);
                         (id, result, None)
                     }
-                    Command::Flush(id) => {
+                    Command::Flush(id, done) => {
                         let result = log.flush(&id);
-                        (id, result, None)
+                        (id, result, done)
                     }
                 };
                 if let Err(error) = result {
@@ -110,7 +110,15 @@ impl LogActor {
 
     /// Writes the session's held text.
     pub fn flush(&self, session_id: &str) {
-        self.send(Command::Flush(session_id.to_owned()));
+        self.send(Command::Flush(session_id.to_owned(), None));
+    }
+
+    /// Writes the session's held text after everything queued before it; resolves once written,
+    /// so a session's log can be erased right after with nothing left to recreate it.
+    pub async fn flush_written(&self, session_id: &str) {
+        let (done, written) = mpsc::channel();
+        self.send(Command::Flush(session_id.to_owned(), Some(done)));
+        let _ = tokio::task::spawn_blocking(move || written.recv()).await;
     }
 }
 
