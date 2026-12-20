@@ -129,7 +129,10 @@ impl SliceHooks {
 
     /// Runs every hook for `generation`, concurrently, once per generation (a
     /// second call for the same generation resolves at once). Each hook runs
-    /// in its own task, so a caller that stops waiting does not cut it.
+    /// in its own task, so a caller that stops waiting does not cut it. Their
+    /// synchronous parts run in reverse registration order: slices register in
+    /// dependency order, so a slice closes before the slices it requires, as
+    /// Node's host disposes the squad before its work items.
     pub fn close_generation(&self, generation: u64) -> BoxFuture<()> {
         if !lock(&self.closed).insert(generation) {
             return Box::pin(async {});
@@ -137,6 +140,7 @@ impl SliceHooks {
         let tasks: Vec<_> = self
             .hooks
             .iter()
+            .rev()
             .map(|(name, hook)| {
                 let name: &'static str = name;
                 let work = hook(generation);

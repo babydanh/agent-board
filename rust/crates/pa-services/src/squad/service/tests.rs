@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::super::lock;
 use super::SquadService;
 use super::fake::{Fake, T0, session};
-use crate::squad::ports::LeaderFailure;
+use crate::squad::ports::{LeaderFailure, PortError};
 
 fn service(fake: &Arc<Fake>) -> Arc<SquadService> {
     SquadService::new("/work/folder".to_owned(), Arc::clone(fake) as _)
@@ -142,6 +142,41 @@ async fn a_compact_run_should_approve_its_plan_and_end_done() {
         "the work items read the compact proposal"
     );
     assert_eq!(lock(&fake.created)[0].1, *proposal);
+}
+
+#[tokio::test]
+async fn an_automatic_approval_the_closing_work_items_refused_should_record_nothing() {
+    let fake = Fake::new();
+    lock(&fake.view).message.settings.compact_squad = true;
+    *lock(&fake.create_error) = Some(PortError {
+        code: Some("work_items_disposed".to_owned()),
+        message: "Việc của thư mục này đã đóng.".to_owned(),
+    });
+    let service = service(&fake);
+    service.load().await.unwrap_or_else(|_| panic!("load"));
+    let reply = json!({
+        "assignments": [{ "assignee": "new-session", "text": "Làm A", "acceptance": "A xong" }],
+        "note": "Đã chia.",
+        "done": false,
+    });
+    fake.reply(Ok(reply.to_string()));
+    call(
+        &service,
+        "request",
+        json!({ "requestId": "r1", "text": "Làm A" }),
+    )
+    .await
+    .unwrap_or_default();
+    until(|| !lock(&fake.created).is_empty()).await;
+    // Not `quiet()`: a wrong retry would park a leader turn that never answers.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The folder is closing: no failure is written and no extra leader turn starts.
+    let file = fake.last_file().unwrap_or_else(|| panic!("saved"));
+    assert_eq!(file.runs[0].status, SquadRunStatus::Proposed);
+    assert!(file.runs[0].error.is_none(), "{:?}", file.runs[0].error);
+    assert_eq!(lock(&fake.turns).len(), 1);
+    service.dispose();
+    service.idle().await;
 }
 
 #[tokio::test]

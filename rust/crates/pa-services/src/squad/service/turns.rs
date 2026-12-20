@@ -338,6 +338,10 @@ impl SquadService {
             let Err(error) = me.approve_proposal(command, true).await else {
                 return;
             };
+            // The folder's work items closed first: the folder is closing, nothing to record.
+            if error.code == "work_items_disposed" {
+                return;
+            }
             let retry = {
                 let mut st = me.st();
                 if me.is_disposed() {
