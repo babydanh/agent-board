@@ -439,7 +439,7 @@ impl Ingress for CompanyIngress {
         };
         // Fleet and projects run in their slices (`fleetHandler`, `projects` stub).
         if let Some(slice) = slice {
-            return company.families.handle(slice, socket, msg, &held);
+            return company.families.handle(slice, socket, msg, out, held);
         }
         if ledger::is_ledger_type(kind) {
             return company.ledger.handle(msg.clone(), held);

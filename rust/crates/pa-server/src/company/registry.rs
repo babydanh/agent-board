@@ -58,6 +58,9 @@ pub struct Registry {
     life: std::sync::OnceLock<Arc<dyn FolderLife>>,
     /// A recount is scheduled (`recountTimer !== undefined`).
     recount_armed: AtomicBool,
+    /// One publish at a time: the timers publish beside the queue, and an older list must
+    /// not go out after a newer one.
+    publish_turn: Mutex<()>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -166,6 +169,7 @@ impl Registry {
             broadcast,
             life: std::sync::OnceLock::new(),
             recount_armed: AtomicBool::new(false),
+            publish_turn: Mutex::new(()),
         }
     }
 
@@ -294,6 +298,10 @@ impl Registry {
 
     /// `publishWorkspaces`: broadcasts the list when it changed.
     pub fn publish(&self) {
+        let _turn = self
+            .publish_turn
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let open: Vec<String> = self.open_folders().iter().map(|f| f.path.clone()).collect();
         let changed = {
             let mut state = self.state();
@@ -341,7 +349,11 @@ impl Registry {
         if let Some(existing) = self.folder_for(prepared.path()) {
             return Ok(existing);
         }
-        let folder = Arc::new(prepared.finish().map_err(refused)?);
+        // The owner claim can wait out a torn descriptor (std sleep): off the async workers.
+        let finished = tokio::task::spawn_blocking(move || prepared.finish())
+            .await
+            .unwrap_or_else(|e| Err(Failure::new("company_store_io", e.to_string())));
+        let folder = Arc::new(finished.map_err(refused)?);
         folder.serve_broker().map_err(refused)?;
         if let Some(life) = self.life.get() {
             life.opened(Arc::clone(&folder)).await.map_err(refused)?;

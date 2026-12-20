@@ -47,6 +47,8 @@ const MAX_ID_LENGTH: usize = 128;
 const MIN_NONCE_LENGTH: usize = 16;
 /// `COMPANY_BROKER_DEFAULT_CONNECT_TIMEOUT_MS`: reaching the owner and its handshake.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Pause after a failed accept before listening again.
+const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 /// `ERROR_TEXT.handler_failed`: the only sentence a result error carries.
 const HANDLER_FAILED: &str = "The company broker handler failed.";
 /// `ERROR_TEXT.idempotent_busy`.
@@ -215,10 +217,13 @@ where
     let mut frames = FrameReader::default();
     let mut authenticated = false;
     let mut chunk = vec![0_u8; 64 * 1024];
+    // A peer that never says hello gives its slot back (8 silent peers would hold them all).
+    let hello_by = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     'read: loop {
         let read = tokio::select! {
             read = reader.read(&mut chunk) => read,
             _ = stop.changed() => break,
+            () = tokio::time::sleep_until(hello_by), if !authenticated => break,
         };
         let Ok(n) = read
             .map_err(drop)
@@ -428,17 +433,27 @@ mod platform {
         let endpoint = endpoint.to_owned();
         Ok(tokio::spawn(async move {
             loop {
-                if server.connect().await.is_err() {
-                    return;
-                }
-                let Ok(next) = ServerOptions::new()
-                    .reject_remote_clients(true)
-                    .create(&endpoint)
-                else {
-                    return;
+                // A peer that drops before the connect completes costs only its instance.
+                let connected = server.connect().await.is_ok();
+                let next = loop {
+                    match ServerOptions::new()
+                        .reject_remote_clients(true)
+                        .create(&endpoint)
+                    {
+                        Ok(next) => break next,
+                        Err(error) => {
+                            eprintln!(
+                                "[Pixel Agents] company broker: next pipe instance failed ({:?})",
+                                error.kind()
+                            );
+                            tokio::time::sleep(super::ACCEPT_RETRY).await;
+                        }
+                    }
                 };
-                let connected = std::mem::replace(&mut server, next);
-                admit(connected, &shared, &stop);
+                let previous = std::mem::replace(&mut server, next);
+                if connected {
+                    admit(previous, &shared, &stop);
+                }
             }
         }))
     }
@@ -468,8 +483,18 @@ mod platform {
             return Err(error);
         }
         Ok(tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                admit(stream, &shared, &stop);
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _)) => admit(stream, &shared, &stop),
+                    Err(error) => {
+                        // EMFILE, ECONNABORTED: transient; the broker keeps listening (Node's libuv does).
+                        eprintln!(
+                            "[Pixel Agents] company broker: accept failed ({:?})",
+                            error.kind()
+                        );
+                        tokio::time::sleep(super::ACCEPT_RETRY).await;
+                    }
+                }
             }
         }))
     }
@@ -562,7 +587,9 @@ async fn exchange(
                     }));
                 }
                 Some("ack") => {
-                    // The owner proves it holds the nonce before the command is disclosed.
+                    // Node's check: the ack must echo the nonce. It is a reflection, not a proof (an endpoint
+                    // squatter that read our hello could echo it too); the pipe name comes from the
+                    // owner's private descriptor.
                     if !secrets_match(nonce, value.get("nonce")) {
                         return Err(BrokerError::new("unauthorized"));
                     }
@@ -710,6 +737,27 @@ mod tests {
             json!({ "v": 1, "t": "error", "error": { "code": "company_broker_unauthorized" } })
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Peers that open the endpoint and drop at once do not stop the broker accepting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn peers_that_drop_at_once_do_not_stop_the_accept_loop() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (server, nonce) = owner(&calls);
+        for _ in 0..300 {
+            if let Ok(stream) = pa_os::pipe::connect(server.endpoint()).await {
+                drop(stream);
+            }
+        }
+        let value = request(
+            server.endpoint(),
+            &nonce,
+            "company.snapshot",
+            None,
+            REQUEST_TIMEOUT,
+        )
+        .await;
+        assert!(value.is_ok(), "{value:?}");
     }
 
     #[tokio::test]

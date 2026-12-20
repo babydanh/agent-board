@@ -70,14 +70,35 @@ pub fn acquire(namespace_dir: &Path, alive: &PidAlive) -> std::io::Result<Role> 
             }
             return Ok(Role::Owner(owned));
         }
-        match read_descriptor(&path) {
+        let Ok(seen) = std::fs::read(&path) else {
+            continue; // removed meanwhile: try the create again
+        };
+        match parse_descriptor(&seen) {
             Some((pid, _)) if pid_alive(pid, alive) => return Ok(Role::Follower),
-            Some(_) => remove(&path),
-            None if is_stale(&path) => remove(&path),
+            Some(_) => reclaim(&path, &seen),
+            None if is_stale(&path) => reclaim(&path, &seen),
             None => std::thread::sleep(RETRY_DELAY),
         }
     }
     Ok(Role::Follower)
+}
+
+/// Reclaims a dead or torn descriptor only if it is still the one read as `seen`: it is first
+/// renamed aside (atomic), so a successor that replaced it in between is put back, never
+/// deleted (two boards reclaiming the same dead owner must not both become owners).
+fn reclaim(path: &Path, seen: &[u8]) {
+    let Ok(suffix) = crate::discovery::random_uuid() else {
+        return;
+    };
+    let aside = path.with_extension(format!("json.reclaim-{suffix}"));
+    if std::fs::rename(path, &aside).is_err() {
+        return; // gone already, or another reclaimer has it
+    }
+    if std::fs::read(&aside).is_ok_and(|now| now != seen) {
+        // A successor's descriptor: back in place unless yet another one was created meanwhile.
+        let _ = std::fs::hard_link(&aside, path);
+    }
+    remove(&aside);
 }
 
 fn remove(path: &Path) {
@@ -97,7 +118,11 @@ fn is_stale(path: &Path) -> bool {
 
 /// `readDescriptor`: the pid and nonce, or `None` when the file is missing or torn.
 fn read_descriptor(path: &Path) -> Option<(i64, String)> {
-    let value: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    parse_descriptor(&std::fs::read(path).ok()?)
+}
+
+fn parse_descriptor(bytes: &[u8]) -> Option<(i64, String)> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
     let pid = value.get("pid")?.as_i64()?;
     let nonce = value["instanceNonce"].as_str().unwrap_or("").to_owned();
     Some((pid, nonce))
@@ -211,6 +236,25 @@ mod tests {
         std::mem::forget(held); // a crashed owner leaves its descriptor behind
         let none_alive = |_: u32| false;
         assert!(is_owner(&acquire(&dir, &none_alive).expect("reclaim")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TC-OWNER-03: a reclaim never deletes a descriptor that replaced the one it read.
+    #[test]
+    fn a_reclaim_keeps_a_successors_descriptor() {
+        let dir = namespace("reclaim");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(DESCRIPTOR_FILE);
+        std::fs::write(&path, br#"{"pid":7,"instanceNonce":"successor"}"#).expect("successor");
+        reclaim(&path, br#"{"pid":5,"instanceNonce":"dead"}"#);
+        assert_eq!(
+            std::fs::read(&path).expect("kept"),
+            br#"{"pid":7,"instanceNonce":"successor"}"#.to_vec()
+        );
+        reclaim(&path, br#"{"pid":7,"instanceNonce":"successor"}"#);
+        assert!(!path.exists(), "the descriptor read was not reclaimed");
+        let leftovers = std::fs::read_dir(&dir).expect("dir").count();
+        assert_eq!(leftovers, 0, "a reclaim file was left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -113,13 +113,15 @@ impl Families {
         families
     }
 
-    /// Admits one privileged request of `slice`.
+    /// Admits one privileged request of `slice`; `permit` (the socket's in-flight slot) is held
+    /// until the slice has admitted it.
     pub fn handle(
         self: &Arc<Self>,
         slice: Slice,
         socket: &SocketInfo,
         msg: &Map<String, Value>,
         out: &Arc<dyn Outbound>,
+        permit: Arc<dyn Outbound>,
     ) {
         let request_id = msg
             .get("requestId")
@@ -162,6 +164,9 @@ impl Families {
         tokio::spawn(async move {
             let method = format!("{}.handle", slice.name());
             let answer = families.services.call(&method, params, HANDLE_WAIT).await;
+            // The socket's in-flight permit ends with the admitting call, not with the last
+            // reply frame: a request the slice keeps open (fleet analysis) must not hold it.
+            drop(permit);
             if answer.is_err() {
                 // The next projects call carries the replica again (`carryFailed`).
                 if slice == Slice::Projects {
