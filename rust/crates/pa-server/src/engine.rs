@@ -12,19 +12,22 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
 
+use crate::agent_api::AgentApi;
 use crate::args::{self, BoardArgs, Parsed};
 use crate::auth;
 use crate::discovery::{
     self, SERVER_JSON_DIR, SERVER_REGISTRY_PROTOCOL_VERSION, STANDALONE_TOKEN_FILE_NAME,
     ServerConfig, StandaloneAccess,
 };
-use crate::front_door::{FrontDoor, FrontDoorConfig};
+use crate::front_door::{Extensions, FrontDoor, FrontDoorConfig};
 use crate::ingress::PendingIngress;
+use crate::share::Shares;
+use crate::surface::{Surface, SurfaceIngress, SurfaceParts};
+use crate::terminals::Terminals;
+use crate::voice_routes::VoiceRoutes;
 
 /// `TERMINAL_DISABLED_BY_FLAG_REASON`.
 const TERMINAL_DISABLED_BY_FLAG_REASON: &str = "Terminal disabled with --no-terminal.";
-/// Why the browser cannot open a terminal under this engine yet.
-const TERMINAL_PENDING_REASON: &str = "The embedded terminal is not served by the Rust engine yet (task 3.10 c); run the board with --engine node.";
 /// How long open connections get to finish after a stop is asked.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
@@ -75,19 +78,61 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-fn terminal_reason(args: &BoardArgs) -> &'static str {
-    if args.terminal {
-        eprintln!("[Pixel Agents] Terminal disabled: {TERMINAL_PENDING_REASON}");
-        eprintln!(
-            "[Pixel Agents] The office still works; you just can't launch agents from the browser."
-        );
-        TERMINAL_PENDING_REASON
-    } else {
+/// `reportTerminalStatus` (`cli.ts:253-288`), and the handshake's terminal answer.
+fn terminal_ingress(args: &BoardArgs) -> PendingIngress {
+    if !args.terminal {
         println!(
             "[Pixel Agents] Terminal disabled (--no-terminal): agents can be watched but not launched from the browser."
         );
-        TERMINAL_DISABLED_BY_FLAG_REASON
+        return PendingIngress::new(TERMINAL_DISABLED_BY_FLAG_REASON.to_owned());
     }
+    println!("[Pixel Agents] Terminal enabled (via pa-services)");
+    if !auth::is_loopback_host(Some(&args.host)) {
+        eprintln!(
+            "[Pixel Agents] WARNING: bound to {}, not loopback. The terminal is a shell:
+[Pixel Agents] anyone who can reach this port AND has the auth token can run commands
+[Pixel Agents] as you, and plain HTTP sends that token unencrypted. Behind a reverse
+[Pixel Agents] proxy (e.g. Tailscale Serve), keep --host 127.0.0.1 and pass the proxy's
+[Pixel Agents] name with --allowed-host instead.",
+            args.host
+        );
+    }
+    PendingIngress::with_terminal()
+}
+
+/// The (c) surfaces over the booted company: terminals, shares, agent API, voice, and the
+/// ingress in front of the company core.
+fn surfaces(
+    launch: &Launch,
+    args: &BoardArgs,
+    booted: &crate::company::boot::Booted,
+) -> (Extensions, Arc<Surface>) {
+    let company = &booted.company;
+    let services = Arc::clone(&company.services);
+    company.families.set_terminal(args.terminal);
+    let terminals = Terminals::new(Arc::clone(&services), args.terminal);
+    let shares = Shares::new(
+        Arc::clone(&terminals),
+        Arc::clone(&services),
+        Arc::clone(&company.herdr),
+    );
+    let surface = Surface::new(SurfaceParts {
+        inner: Arc::new(crate::company::dispatch::CompanyIngress(Arc::clone(
+            company,
+        ))),
+        terminals: Arc::clone(&terminals),
+        shares: Arc::clone(&shares),
+        hub: Arc::clone(&booted.hub),
+        home: launch.home.clone(),
+        services: Arc::clone(&services),
+    });
+    let ext = Extensions {
+        terminals: Some(terminals),
+        shares: Some(shares),
+        agent: Some(Arc::new(AgentApi::new(Arc::clone(company)))),
+        voice: Some(Arc::new(VoiceRoutes::new(services))),
+    };
+    (ext, surface)
 }
 
 /// Runs one board until `stop` resolves; returns the process exit code.
@@ -133,7 +178,7 @@ async fn serve(
 ) -> Result<(), String> {
     rotate_guard(launch, args)?;
     let token = discovery::load_or_create_token(&launch.home, args.rotate_token)?;
-    let reason = terminal_reason(args);
+    let pending = terminal_ingress(args);
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port.unwrap_or(0)))
         .await
         .map_err(|e| format!("listen {}:{}: {e}", args.host, args.port.unwrap_or(0)))?;
@@ -145,21 +190,25 @@ async fn serve(
         // browserReaperEnabled: --no-browser-reaper or PIXEL_AGENTS_BROWSER_REAPER=0 turns it off.
         reaper_enabled: args.browser_reaper
             && std::env::var("PIXEL_AGENTS_BROWSER_REAPER").ok().as_deref() != Some("0"),
-        pending: PendingIngress::new(reason.to_owned()),
+        pending,
     })
     .await
     .map_err(|e| format!("company core: {e}"))?;
-    let door = FrontDoor::new(FrontDoorConfig {
-        token: token.clone(),
-        bind_host: args.host.clone(),
-        allowed_hosts: args.allowed_hosts.clone(),
-        static_dir: Some(launch.dist_root.join("webview")),
-        ingress: Arc::new(crate::company::dispatch::CompanyIngress(Arc::clone(
-            &booted.company,
-        ))),
-        view_source: Arc::clone(&booted.company.registry)
-            as Arc<dyn crate::egress::CompanyViewSource>,
-    });
+    let (ext, surface) = surfaces(launch, args, &booted);
+    let terminals = ext.terminals.clone();
+    let door = FrontDoor::with_extensions(
+        FrontDoorConfig {
+            token: token.clone(),
+            bind_host: args.host.clone(),
+            allowed_hosts: args.allowed_hosts.clone(),
+            static_dir: Some(launch.dist_root.join("webview")),
+            ingress: Arc::new(SurfaceIngress(Arc::clone(&surface))),
+            view_source: Arc::clone(&booted.company.registry)
+                as Arc<dyn crate::egress::CompanyViewSource>,
+        },
+        ext,
+    );
+    door.hub().observe(surface.broadcast_observer());
     let _ = booted.hub.set(door.hub());
     let config = ServerConfig {
         port,
@@ -194,6 +243,10 @@ async fn serve(
         () = stop => {}
     }
     println!("\nShutting down...");
+    // Child terminals go first, as Node's `ptyManager.disposeAll()` (`cli.ts:520-523`).
+    if let Some(terminals) = terminals {
+        terminals.dispose_all().await;
+    }
     stopped.notify_one();
     // Upgraded sockets do not hold the graceful stop; a stuck connection gets a bound.
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, server).await;

@@ -1,7 +1,8 @@
 //! `pixel-agents`: the board host binary. A thin main around
 //! [`pa_cli::host::run`] (`--engine node`, the default) or
 //! [`pa_server::engine::run_with`] (`--engine rust`, task 3.10 a: the Rust
-//! front door, no Node child).
+//! front door, no Node child). `pixel-agents board …` is the agent's CLI
+//! ([`pa_cli::board`]), which only talks to a running board.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -85,8 +86,36 @@ fn run_rust(script: &std::path::Path, argv: Vec<OsString>) -> ExitCode {
     }
 }
 
+/// `pixel-agents board …`: prints the answer, or the message on stderr with exit 1.
+fn run_board(argv: &[String]) -> ExitCode {
+    let Some(home) = pa_server::engine::home_dir() else {
+        eprintln!("Không có thư mục home (USERPROFILE hoặc HOME).");
+        return ExitCode::FAILURE;
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let pane = std::env::var("HERDR_PANE_ID").ok();
+    match pa_cli::board::run(argv, pane.as_deref(), &cwd, &home) {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let (engine, argv) = match split_engine(std::env::args_os().skip(1).collect()) {
+    let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if raw.first().is_some_and(|a| a == "board") {
+        let argv: Vec<String> = raw[1..]
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        return run_board(&argv);
+    }
+    let (engine, argv) = match split_engine(raw) {
         Ok(split) => split,
         Err(message) => {
             eprintln!("[Pixel Agents] {message}");

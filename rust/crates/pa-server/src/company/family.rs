@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -81,6 +81,8 @@ pub struct Families {
     last_replica: Mutex<Option<String>>,
     /// One counter per board, never reset (design §12b.2 RR item 1).
     version: AtomicU64,
+    /// Whether this board runs terminals (Node's `ptyManager?.isAvailable()`).
+    terminal: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,6 +100,7 @@ impl Families {
             sockets: Mutex::default(),
             last_replica: Mutex::default(),
             version: AtomicU64::new(0),
+            terminal: AtomicBool::new(false),
         });
         for slice in [Slice::Fleet, Slice::Projects] {
             let route = Arc::downgrade(&families);
@@ -111,6 +114,11 @@ impl Families {
             );
         }
         families
+    }
+
+    /// Tells the fleet slice whether cloud terminals may open (task 3.10 c).
+    pub fn set_terminal(&self, available: bool) {
+        self.terminal.store(available, Ordering::Relaxed);
     }
 
     /// Admits one privileged request of `slice`; `permit` (the socket's in-flight slot) is held
@@ -142,8 +150,8 @@ impl Families {
             .insert(slice);
         let mut params = json!({ "callId": call_id, "socketId": socket.socket_id, "msg": msg });
         match slice {
-            // The Rust board has no PTY manager yet: Node's `ptyManager?.isAvailable() === true`.
-            Slice::Fleet => params["terminal"] = json!(false),
+            // Node's `ptyManager?.isAvailable() === true`.
+            Slice::Fleet => params["terminal"] = json!(self.terminal.load(Ordering::Relaxed)),
             Slice::Projects => {
                 if let Some(replica) = self.carried() {
                     params["replica"] = replica;
