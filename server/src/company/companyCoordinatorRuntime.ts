@@ -509,7 +509,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       });
       const event = result.events[0];
       if (!event)
-        throw new CompanyError('prompt_commit_failed', 'Chuyển trạng thái prompt không tạo ra sự kiện nào.');
+        throw new CompanyError(
+          'prompt_commit_failed',
+          'Chuyển trạng thái prompt không tạo ra sự kiện nào.',
+        );
       const promptChange = event.changes.find(
         (change) => change.entity === 'prompt' && change.op === 'put',
       );
@@ -522,10 +525,7 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       await this.commit(event);
       const stored = this.state.prompts[promptChange.id];
       if (!stored)
-        throw new CompanyError(
-          'prompt_commit_failed',
-          'Không đọc lại được prompt đã commit.',
-        );
+        throw new CompanyError('prompt_commit_failed', 'Không đọc lại được prompt đã commit.');
       return stored;
     });
 
@@ -690,7 +690,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       });
       const event = result.events[0];
       if (!event)
-        throw new CompanyError('contract_review_failed', 'Đánh giá kiến trúc không tạo ra sự kiện nào.');
+        throw new CompanyError(
+          'contract_review_failed',
+          'Đánh giá kiến trúc không tạo ra sự kiện nào.',
+        );
       await this.commit(event);
     });
   }
@@ -722,10 +725,7 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
     await this.serialize(async () => {
       this.assertOwner();
       if (!this.started && !this.recovering) {
-        throw new CompanyError(
-          'company_not_started',
-          'Runtime công ty chưa hoàn tất khởi động.',
-        );
+        throw new CompanyError('company_not_started', 'Runtime công ty chưa hoàn tất khởi động.');
       }
       // Only a record this batch would overwrite can conflict. Refusing because
       // SOME unrelated entity moved forward would reject valid work and, worse,
@@ -803,7 +803,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       });
       const event = result.events[0];
       if (!event)
-        throw new CompanyError('task_result_failed', 'Chuyển trạng thái kết quả nhiệm vụ không tạo ra sự kiện nào.');
+        throw new CompanyError(
+          'task_result_failed',
+          'Chuyển trạng thái kết quả nhiệm vụ không tạo ra sự kiện nào.',
+        );
       // The assignment is released IN THE SAME EVENT that accepts the result. A
       // role still holding its task can never be parked, so it would keep its
       // runner slot forever and starve the next role in the chain — but the
@@ -1005,7 +1008,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       });
       const event = result.events[0];
       if (!event)
-        throw new CompanyError('review_failed', 'Chuyển trạng thái người đánh giá không tạo ra sự kiện nào.');
+        throw new CompanyError(
+          'review_failed',
+          'Chuyển trạng thái người đánh giá không tạo ra sự kiện nào.',
+        );
       // Released with the verdict, for the same reason as the Worker result: the
       // assignment authorizes THIS call and nothing after it, and holding it
       // keeps the reviewer permanently unparkable.
@@ -1087,7 +1093,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
    */
   private async validateChange(change: WorkspaceChangeInput, task: Task): Promise<WorkspaceChange> {
     if (typeof change?.path !== 'string' || !change.path.trim()) {
-      throw new CompanyError('invalid_change_path', 'Một thay đổi được báo cáo cần có đường dẫn không rỗng.');
+      throw new CompanyError(
+        'invalid_change_path',
+        'Một thay đổi được báo cáo cần có đường dẫn không rỗng.',
+      );
     }
     if (path.isAbsolute(change.path) || /^[a-zA-Z]:/.test(change.path)) {
       throw new CompanyError(
@@ -1151,7 +1160,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       });
       const event = result.events[0];
       if (!event)
-        throw new CompanyError('question_answer_failed', 'Chuyển trạng thái câu trả lời không tạo ra sự kiện nào.');
+        throw new CompanyError(
+          'question_answer_failed',
+          'Chuyển trạng thái câu trả lời không tạo ra sự kiện nào.',
+        );
       await this.commit(event);
       const record = this.state.questions[input.questionId];
       if (!record)
@@ -1200,7 +1212,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       });
       const transition = result.events[0];
       if (!transition)
-        throw new CompanyError('session_control_failed', 'Chuyển trạng thái phiên không tạo ra sự kiện nào.');
+        throw new CompanyError(
+          'session_control_failed',
+          'Chuyển trạng thái phiên không tạo ra sự kiện nào.',
+        );
 
       if (action === 'archive') {
         const archived = await this.options.effects.controlSession(current, action, runEpoch);
@@ -1221,7 +1236,10 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       await this.commit({ ...transition, changes: [...transition.changes, ...invalidated] });
       const transitioned = this.state.sessions[id];
       if (!transitioned)
-        throw new CompanyError('session_control_failed', 'Phiên biến mất sau khi chuyển trạng thái.');
+        throw new CompanyError(
+          'session_control_failed',
+          'Phiên biến mất sau khi chuyển trạng thái.',
+        );
       const targetEpoch = transitioned.runEpoch;
       if (action === 'restart' || action === 'kill') {
         this.options.usageLedger.beginRun(id, targetEpoch);
@@ -1630,9 +1648,7 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
       preview: prompt.preview,
       createdAt: prompt.createdAt,
       attachments: structuredClone(prompt.attachments ?? []),
-      ...(prompt.targetSessionId === undefined
-        ? {}
-        : { targetSessionId: prompt.targetSessionId }),
+      ...(prompt.targetSessionId === undefined ? {} : { targetSessionId: prompt.targetSessionId }),
     }));
     const sessions = Object.values(this.state.sessions).map((session) => ({
       id: session.id,
@@ -1680,8 +1696,16 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
   }
 
   sessionForNative(nativeSessionId: string): string | null {
-    const session = Object.values(this.state.sessions).find((candidate) => candidate.nativeSessionId === nativeSessionId);
+    const session = Object.values(this.state.sessions).find(
+      (candidate) => candidate.nativeSessionId === nativeSessionId,
+    );
     return session?.id ?? null;
+  }
+
+  nativeSessions(): readonly (readonly [string, string])[] {
+    return Object.values(this.state.sessions).flatMap((session) =>
+      session.nativeSessionId === undefined ? [] : [[session.nativeSessionId, session.id] as const],
+    );
   }
 
   sessionFile(sessionId: string): string | undefined {
@@ -1826,7 +1850,9 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
   ): CompanyChange[] {
     const changes: CompanyChange[] = [];
     const reason =
-      action === 'restart' ? 'Phiên đã được khởi động lại bởi người dùng.' : 'Phiên đã bị dừng bởi người dùng.';
+      action === 'restart'
+        ? 'Phiên đã được khởi động lại bởi người dùng.'
+        : 'Phiên đã bị dừng bởi người dùng.';
     for (const attempt of Object.values(this.state.attempts)) {
       if (
         attempt.sessionId !== session.id ||
@@ -1983,15 +2009,11 @@ export class WorkspaceCompanyCoordinator implements CompanyCoordinator {
 
   private assertStarted(): void {
     if (!this.started)
-      throw new CompanyError(
-        'company_not_started',
-        'Runtime công ty chưa hoàn tất khởi động.',
-      );
+      throw new CompanyError('company_not_started', 'Runtime công ty chưa hoàn tất khởi động.');
   }
 
   private assertNotDisposed(): void {
-    if (this.disposed)
-      throw new CompanyError('company_disposed', 'Runtime công ty đang tắt.');
+    if (this.disposed) throw new CompanyError('company_disposed', 'Runtime công ty đang tắt.');
   }
 }
 

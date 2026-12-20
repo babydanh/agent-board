@@ -7,7 +7,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 
-import type { GitGuardReport } from '../../core/src/messages.js';
+import type { GitGuardReport, ProjectTreeNode } from '../../core/src/messages.js';
 import {
   type AgentFolder,
   type AgentSessionRow,
@@ -119,7 +119,10 @@ export interface HttpServerOptions {
   /** What a share link may point at; derived from this server's terminals, herdr link and company folders when absent. */
   shareTargets?: ShareTargets;
   /** Project persistence and checkout discovery, supplied by the host composition root. */
-  projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'>;
+  projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'> & {
+    /** The tree's session nodes from whoever owns the tree (Rust when `projects` is listed, task 3.6). */
+    readonly sessionNodes?: () => Promise<readonly ProjectTreeNode[]>;
+  };
   /** Extra Host names (beyond loopback and a specific bind address) a
    *  privileged standalone handshake may arrive under -- e.g. a reverse proxy's
    *  public name. See wsAuth.privilegedHostnames. */
@@ -292,6 +295,10 @@ function projectTreeFromLedger(options: HttpServerOptions): Pick<ProjectCommandC
 
 /** Live sessions for `board status`: the Project tree without its git scan, and without the ended sessions the sidebar keeps for a day. */
 async function agentSessions(options: HttpServerOptions): Promise<AgentSessionRow[]> {
+  const sessionNodes = options.projects?.sessionNodes;
+  if (sessionNodes !== undefined) {
+    return sessionRows(await sessionNodes()).filter((row) => row.state !== 'ended');
+  }
   const store = options.projects?.store;
   const tree = options.projects?.tree ?? projectTreeFromLedger(options).tree;
   if (store === undefined || tree === undefined) return [];

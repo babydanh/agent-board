@@ -645,7 +645,10 @@ async function main(): Promise<void> {
       ledger,
       ledgerTree,
       projects: {
-        store: projects.store,
+        ...(projects.store === undefined ? {} : { store: projects.store }),
+        ...(projects.sessionNodes === undefined
+          ? {}
+          : { sessionNodes: () => projects.sessionNodes?.() ?? Promise.resolve([]) }),
         services: projects.services,
         boardSessionFor: (id) => projects.boardSessionFor(id),
       },

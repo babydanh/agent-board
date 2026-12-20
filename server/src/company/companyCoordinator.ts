@@ -252,6 +252,11 @@ export interface CompanyCoordinator {
    * tree and the activity ledger know sessions only by that id; the snapshot keeps it private.
    */
   sessionForNative?(nativeSessionId: string): string | null;
+  /**
+   * Every [native session id, board session id] pair `sessionForNative` would find, in its search
+   * order: the projects stub sends them to Rust as part of its replica (task 3.6).
+   */
+  nativeSessions?(): readonly (readonly [string, string])[];
 
   /** The transcript file of a board session's omp process, or undefined while it has none. */
   sessionFile?(sessionId: string): string | undefined;
