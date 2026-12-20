@@ -79,10 +79,7 @@ impl Instance {
             Some(Slot::Closing(_)) => return Err(closing_error()),
             _ => {}
         }
-        if let Some(runners) = deps.runners.as_ref() {
-            // This folder's Claude Code and agy runs are the Rust runners' from now on.
-            runners.note_attached();
-        }
+        let runners = deps.runners.clone();
         let ports = RealPorts::new(hub, deps, generation, &dir, &input);
         ports.apply_replica(generation, &input.replica);
         let service = WorkItemService::new(input.workspace_path, Arc::clone(&ports) as _);
@@ -97,6 +94,12 @@ impl Instance {
         });
         instance.ports.bind(Arc::downgrade(&instance.service));
         slots.insert(dir, Slot::Live(Arc::clone(&instance)));
+        drop(slots);
+        if let Some(runners) = runners {
+            // This folder's Claude Code and agy runs are the Rust runners' from now on (printed
+            // outside the folders' lock: a write to stdout may block).
+            runners.note_attached();
+        }
         Ok(instance)
     }
 

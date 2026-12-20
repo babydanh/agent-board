@@ -344,7 +344,9 @@ impl Runners {
     /// call, or when a Node folder's work items, served in this process, take their runs from here.
     pub(crate) fn note_attached(&self) {
         if !self.attached.swap(true, Ordering::SeqCst) {
-            println!("pa-services: {NAME} attached");
+            // The host's stdout may be closed; the line is evidence, not a duty.
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stdout(), "pa-services: {NAME} attached");
         }
     }
 
