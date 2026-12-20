@@ -16,11 +16,13 @@ use tokio::sync::mpsc;
 
 use crate::company::core::{self, Env};
 use crate::company::error::{Failure, ok};
+use crate::company::family::{self, Families};
 use crate::company::fields::{kind, object, request_id, text};
 use crate::company::folder::Folder;
 use crate::company::p2::{self, HERDR_TYPES, USAGE_TYPES};
 use crate::company::registry::Registry;
 use crate::company::services::{Mirror, Services};
+use crate::company::work::{SQUAD_TYPES, WORK_ITEM_TYPES, Work};
 use crate::egress::CompanyViewMode;
 use crate::ingress::{Ingress, Outbound, PendingIngress, SocketInfo};
 
@@ -77,6 +79,10 @@ pub struct Company {
     pub reaper_enabled: bool,
     /// `dist/` of the board.
     pub dist_dir: PathBuf,
+    /// The work items and squads of the open folders.
+    pub work: Arc<Work>,
+    /// The fleet and projects families.
+    pub families: Arc<Families>,
     sockets: Mutex<HashMap<String, Arc<dyn Outbound>>>,
     pending: PendingIngress,
     /// Folder list changes, run one at a time in arrival order (Node's registry queue).
@@ -114,6 +120,10 @@ pub struct Parts {
     pub dist_dir: PathBuf,
     /// What answers every message the company core does not.
     pub pending: PendingIngress,
+    /// See [`Company::work`].
+    pub work: Arc<Work>,
+    /// See [`Company::families`].
+    pub families: Arc<Families>,
 }
 
 fn reply_or_fail(out: &dyn Outbound, request_id: Option<&str>, result: Result<Value, Failure>) {
@@ -133,6 +143,8 @@ impl Company {
             reaper: parts.reaper,
             reaper_enabled: parts.reaper_enabled,
             dist_dir: parts.dist_dir,
+            work: parts.work,
+            families: parts.families,
             sockets: Mutex::default(),
             pending: parts.pending,
             ordered,
@@ -241,7 +253,7 @@ impl Company {
         out: &dyn Outbound,
     ) {
         if kind == "companySnapshotRequest" {
-            return self.answer_snapshot(msg, rid, out).await;
+            return self.answer_snapshot(msg, rid, out);
         }
         let folder = match self.resolve(kind, msg).await {
             Ok(Some(folder)) => folder,
@@ -250,6 +262,14 @@ impl Company {
             }
             Err(failure) => return out.reply(failure.reply(rid)),
         };
+        if WORK_ITEM_TYPES.contains(&kind) {
+            let result = self.work.work_item_command(kind, msg, rid, &folder).await;
+            return reply_or_fail(out, rid, result);
+        }
+        if SQUAD_TYPES.contains(&kind) {
+            let result = self.work.squad_command(kind, msg, rid, &folder).await;
+            return reply_or_fail(out, rid, result);
+        }
         match core::run(kind, msg, rid, &folder, self.env()).await {
             Ok(replies) => replies.into_iter().for_each(|reply| out.reply(reply)),
             Err(failure) => out.reply(failure.reply(rid)),
@@ -281,12 +301,7 @@ impl Company {
     }
 
     /// `answerSnapshotRequest`.
-    async fn answer_snapshot(
-        &self,
-        msg: &Map<String, Value>,
-        rid: Option<&str>,
-        out: &dyn Outbound,
-    ) {
+    fn answer_snapshot(&self, msg: &Map<String, Value>, rid: Option<&str>, out: &dyn Outbound) {
         let folders = if let Some(workspace) = text(msg, "workspacePath") {
             let Some(folder) = self.registry.folder_for(workspace) else {
                 return out.reply(
@@ -304,24 +319,10 @@ impl Company {
         }
         for folder in folders {
             out.reply(core::snapshot_reply(&folder, rid));
-            for reply in self.folder_views(&folder).await {
+            for reply in self.work.views(&folder) {
                 out.reply(reply);
             }
         }
-    }
-
-    /// The work items and squad snapshots of a folder, from their slices.
-    async fn folder_views(&self, folder: &Folder) -> Vec<Value> {
-        let mut views = Vec::new();
-        for method in ["workItems.snapshot", "squad.snapshot"] {
-            let call = self
-                .services
-                .call(method, json!([folder.path]), Duration::from_secs(10));
-            if let Ok(view @ Value::Object(_)) = call.await {
-                views.push(view);
-            }
-        }
-        views
     }
 
     /// The library family (`rust/library.ts`): forwarded with the socket; replies come back routed.
@@ -397,6 +398,13 @@ impl Ingress for CompanyIngress {
     fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &Arc<dyn Outbound>) {
         let company = &self.0;
         let kind = kind(msg);
+        // Fleet and projects run in their slices (`fleetHandler`, `projects` stub); read-only
+        // sockets keep the refusals already ported.
+        if socket.privileged
+            && let Some(slice) = family::slice_of(kind)
+        {
+            return company.families.handle(slice, socket, msg, out);
+        }
         // Read-only sockets get the refusals already ported, before anything else.
         if !socket.privileged
             || !(crate::ingress::is_company_type(kind)
@@ -435,6 +443,7 @@ impl Ingress for CompanyIngress {
 
     fn socket_closed(&self, socket_id: &str) {
         let company = Arc::clone(&self.0);
+        company.families.socket_closed(socket_id);
         if company
             .sockets
             .lock()

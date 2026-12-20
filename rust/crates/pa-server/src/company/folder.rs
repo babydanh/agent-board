@@ -89,6 +89,33 @@ impl Folder {
             || state.prompts.contains_key(id)
     }
 
+    /// The folder's namespace directory (`store.namespaceDir`), the key of its slice instances.
+    #[must_use]
+    pub fn namespace_dir(&self) -> String {
+        self.store().namespace_dir().to_string_lossy().into_owned()
+    }
+
+    /// `sessionFile`: the native session file of a session, when it has one.
+    #[must_use]
+    pub fn session_file(&self, session_id: &str) -> Option<String> {
+        self.store()
+            .state()
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.native_session_path.clone())
+    }
+
+    /// `nativeSessions`: [native session id, board session id] of every session that has one.
+    #[must_use]
+    pub fn native_sessions(&self) -> Vec<(String, String)> {
+        self.store()
+            .state()
+            .sessions
+            .values()
+            .filter_map(|s| Some((s.native_session_id.clone()?, s.id.clone())))
+            .collect()
+    }
+
     /// The coordinator's `snapshot()` projection.
     #[must_use]
     pub fn snapshot(&self) -> Value {

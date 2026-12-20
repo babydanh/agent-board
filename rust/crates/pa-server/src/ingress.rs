@@ -149,7 +149,7 @@ const LEDGER_TYPES: [&str; 9] = [
     "ledgerToolUsageRequest",
     "ledgerSendMessage",
 ];
-const FLEET_TYPES: [&str; 16] = [
+pub(crate) const FLEET_TYPES: [&str; 16] = [
     "fleetRequest",
     "fleetTerminalOpen",
     "fleetTaskCreate",
@@ -168,7 +168,7 @@ const FLEET_TYPES: [&str; 16] = [
     "fleetCleanupStart",
 ];
 const SHARE_TYPES: [&str; 3] = ["shareCreate", "shareRevoke", "shareListRequest"];
-const PROJECT_TYPES: [&str; 17] = [
+pub(crate) const PROJECT_TYPES: [&str; 17] = [
     "projectTreeRequest",
     "projectNodeCreate",
     "projectNodeUpdate",
@@ -335,6 +335,30 @@ fn project_failure(msg: &Map<String, Value>, kind: &str, rid: &str, reason: &str
         }
         _ => project_result(rid, project_command(kind), reason, text(msg, "nodeId")),
     }
+}
+
+/// `safeReason` of `projects/handler.ts`.
+fn project_safe_reason(kind: &str) -> &'static str {
+    match kind {
+        "projectNodeCreate" => "Không thể tạo nút Project.",
+        "projectNodeUpdate" => "Không thể cập nhật nút Project.",
+        "projectNodeDelete" => "Không thể xóa nút Project.",
+        "projectNodeMove" => "Không thể di chuyển nút Project.",
+        "projectComment" => "Không thể gửi bình luận.",
+        "projectSettingsSet" | "projectSettingsClear" => "Không thể cập nhật cài đặt Project.",
+        "projectSessionStop" => "Không thể tắt phiên.",
+        "projectSessionWake" => "Không mở lại được phiên.",
+        "projectStoppedRequest" => "Không tải được danh sách phiên đã tắt.",
+        "projectImageSave" => "Không lưu được ảnh.",
+        _ => "Không thể thực hiện yêu cầu Project.",
+    }
+}
+
+/// `projectRequestFailure(msg, requestId)` of `projects/handler.ts` (its own safe reason).
+#[must_use]
+pub fn project_request_failure(msg: &Map<String, Value>, rid: &str) -> Value {
+    let kind = text(msg, "type").unwrap_or("");
+    project_failure(msg, kind, rid, project_safe_reason(kind))
 }
 
 /// `errorMessage` of `library/handler.ts` with `reason`.

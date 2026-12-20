@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use pa_rpc::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::company::config;
@@ -23,11 +24,23 @@ const SESSION_LIMIT: usize = 100;
 /// Where registry pushes go (the front door's egress-gated broadcast).
 pub type Broadcast = Arc<dyn Fn(&Value) + Send + Sync>;
 
+/// What runs beside a folder while it is open (Node's `openHost` and the host's `dispose`):
+/// its work items and squad.
+pub trait FolderLife: Send + Sync {
+    /// The folder opened; an error refuses the open.
+    fn opened(&self, folder: Arc<Folder>) -> BoxFuture<Result<(), Failure>>;
+    /// The folder closed.
+    fn closed(&self, folder: Arc<Folder>) -> BoxFuture<()>;
+    /// The set of open folders changed (`onFoldersChanged`), before the list is broadcast.
+    fn folders_changed(&self, open_paths: Vec<String>);
+}
+
 #[derive(Default)]
 struct State {
     folders: Vec<Arc<Folder>>,
     active: Option<String>,
     last_published: Option<String>,
+    last_open: Option<Vec<String>>,
 }
 
 /// The folder list of one board.
@@ -36,6 +49,7 @@ pub struct Registry {
     state: Mutex<State>,
     queue: tokio::sync::Mutex<()>,
     broadcast: Broadcast,
+    life: std::sync::OnceLock<Arc<dyn FolderLife>>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -142,7 +156,13 @@ impl Registry {
             state: Mutex::default(),
             queue: tokio::sync::Mutex::new(()),
             broadcast,
+            life: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Sets what runs beside each open folder (once, before the first open).
+    pub fn set_life(&self, life: Arc<dyn FolderLife>) {
+        let _ = self.life.set(life);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -232,6 +252,16 @@ impl Registry {
 
     /// `publishWorkspaces`: broadcasts the list when it changed.
     pub fn publish(&self) {
+        let open: Vec<String> = self.open_folders().iter().map(|f| f.path.clone()).collect();
+        let changed = {
+            let mut state = self.state();
+            let changed = state.last_open.as_ref() != Some(&open);
+            state.last_open = Some(open.clone());
+            changed
+        };
+        if changed && let Some(life) = self.life.get() {
+            life.folders_changed(open);
+        }
         let workspaces = self.entries();
         let text = serde_json::to_string(&workspaces).unwrap_or_default();
         {
@@ -253,9 +283,10 @@ impl Registry {
         }));
     }
 
-    fn open_folder(&self, requested: &Path) -> Result<Arc<Folder>, Failure> {
+    /// Opens a folder not open yet (callers hold the queue), with what runs beside it.
+    async fn open_folder(&self, requested: &Path) -> Result<Arc<Folder>, Failure> {
         let shown = requested.to_string_lossy().into_owned();
-        let folder = Folder::open(&self.home, &shown).map_err(|error| {
+        let refused = |error: Failure| {
             Failure::new(
                 "workspace_open_failed",
                 format!(
@@ -263,13 +294,16 @@ impl Registry {
                     error.message.unwrap_or_default()
                 ),
             )
-        })?;
-        let mut state = self.state();
-        if let Some(existing) = state.folders.iter().find(|f| f.key == folder.key) {
-            return Ok(Arc::clone(existing));
+        };
+        let folder = Folder::open(&self.home, &shown).map_err(refused)?;
+        if let Some(existing) = self.folder_for(&folder.path) {
+            return Ok(existing);
         }
         let folder = Arc::new(folder);
-        state.folders.push(Arc::clone(&folder));
+        if let Some(life) = self.life.get() {
+            life.opened(Arc::clone(&folder)).await.map_err(refused)?;
+        }
+        self.state().folders.push(Arc::clone(&folder));
         Ok(folder)
     }
 
@@ -282,7 +316,7 @@ impl Registry {
         let requested = resolve_folder(workspace)?;
         let folder = match self.folder_for(&requested.to_string_lossy()) {
             Some(folder) => folder,
-            None => self.open_folder(&requested)?,
+            None => self.open_folder(&requested).await?,
         };
         config::remember(&self.home, &folder.path);
         self.state().active = Some(folder.key.clone());
@@ -301,7 +335,7 @@ impl Registry {
         if let Some(folder) = self.folder_for(&requested.to_string_lossy()) {
             return Ok(folder);
         }
-        let folder = self.open_folder(&requested)?;
+        let folder = self.open_folder(&requested).await?;
         self.publish();
         self.push_snapshot(&folder);
         Ok(folder)
@@ -330,10 +364,15 @@ impl Registry {
             ));
         }
         if let Some(folder) = open {
-            let mut state = self.state();
-            state.folders.retain(|f| f.key != folder.key);
-            if state.active.as_deref() == Some(folder.key.as_str()) {
-                state.active = None;
+            {
+                let mut state = self.state();
+                state.folders.retain(|f| f.key != folder.key);
+                if state.active.as_deref() == Some(folder.key.as_str()) {
+                    state.active = None;
+                }
+            }
+            if let Some(life) = self.life.get() {
+                life.closed(folder).await;
             }
         }
         self.publish();

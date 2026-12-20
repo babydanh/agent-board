@@ -69,6 +69,57 @@ pub fn usage_command(dist_dir: &Path, cwd: &str) -> Result<Value, Failure> {
     Ok(json!({ "file": command.file, "args": command.args, "cwd": cwd }))
 }
 
+/// `COMPANY_MODEL_ROLES_TIMEOUT_MS`.
+const MODEL_ROLES_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// `readCompanyModelRoles`: the host OMP's model roles, else the documented fallback with
+/// Node's diagnostic.
+pub async fn model_roles(
+    dist_dir: &Path,
+    cwd: &str,
+) -> pa_domain::company::state::CompanyModelResolution {
+    use pa_domain::company::state::{
+        ModelSource, parse_host_model_roles_payload, resolve_company_model_roles,
+    };
+    let fallback = |diagnostic: &str| {
+        let mut resolution = resolve_company_model_roles(None);
+        resolution.diagnostic = Some(diagnostic.to_owned());
+        resolution
+    };
+    let Ok(command) = omp_command(dist_dir) else {
+        return fallback("the OMP command could not be started to read the host model roles");
+    };
+    if command.file.trim().is_empty() {
+        return fallback("the OMP command has no executable to read model roles with");
+    }
+    let mut args = command.args.clone();
+    args.extend(["config", "get", "modelRoles", "--json"].map(str::to_owned));
+    let ran = match run(&command.file, &args, cwd, MODEL_ROLES_TIMEOUT).await {
+        Ok(Some(ran)) => ran,
+        Ok(None) => return fallback("the host OMP did not report its model roles in time"),
+        Err(_) => {
+            return fallback("the OMP command could not be started to read the host model roles");
+        }
+    };
+    let roles = parse_host_model_roles_payload(&String::from_utf8_lossy(&ran.stdout));
+    let mut resolution = resolve_company_model_roles(Some(&roles));
+    if resolution.source != ModelSource::Fallback {
+        return resolution;
+    }
+    match ran.code {
+        None => {
+            return fallback("the OMP command could not be started to read the host model roles");
+        }
+        Some(code) if code != 0 => {
+            return fallback("the host OMP has no readable modelRoles configuration");
+        }
+        Some(_) => {}
+    }
+    resolution.diagnostic =
+        Some("the host OMP reported no usable plan/advisor/task/default model roles".to_owned());
+    resolution
+}
+
 /// One finished run: exit code (None when killed by a signal) and stdout.
 struct Ran {
     code: Option<i32>,

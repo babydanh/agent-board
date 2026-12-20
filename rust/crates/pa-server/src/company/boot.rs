@@ -12,9 +12,11 @@ use pa_rpc::{BoxFuture, Registry as Handlers, RpcError, Service};
 use serde_json::{Value, json};
 
 use crate::company::dispatch::{Company, Parts};
+use crate::company::family::Families;
 use crate::company::registry::{Broadcast, Registry};
 use crate::company::services::{ALL_SERVICES, Services};
-use crate::company::{omp, p2};
+use crate::company::work::{Work, WorkLife};
+use crate::company::{coordinator, omp, p2};
 use crate::egress::path_key;
 use crate::front_door::Hub;
 use crate::ingress::PendingIngress;
@@ -22,12 +24,16 @@ use crate::ingress::PendingIngress;
 /// Where broadcasts go once the front door exists.
 pub type HubSlot = Arc<OnceLock<Arc<Hub>>>;
 
+/// The work items family, once it exists (the slices' reverse calls arrive after the start).
+type WorkSlot = Arc<OnceLock<Arc<Work>>>;
+
 /// The reverse calls the slices make (`client.handle` in the Node stubs).
 struct Reverse {
     service: &'static str,
     registry: Arc<Registry>,
     dist_dir: PathBuf,
     workspace: String,
+    work: WorkSlot,
 }
 
 /// `FolderScope.folderOf`: the open folder holding `cwd`, if any.
@@ -54,6 +60,25 @@ fn first_text(params: &Value) -> String {
 
 impl Service for Reverse {
     fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let work = self.work.get().cloned();
+        if self.service == "projects" {
+            return projects_reverse(work, method, params);
+        }
+        if matches!(self.service, "workItems" | "squad") {
+            return match work {
+                Some(work) => work.reverse(self.service, method, params),
+                None => Box::pin(async { Err(RpcError::NotConnected) }),
+            };
+        }
+        if (self.service, method) == ("library", "workItemRestore") {
+            let id = params["id"].as_str().unwrap_or("").to_owned();
+            return Box::pin(async move {
+                match work {
+                    Some(work) => work.restore(&id).await.map(Value::Bool),
+                    None => Ok(json!(false)),
+                }
+            });
+        }
         let result = match (self.service, method) {
             ("usage" | "reaper", "command" | "resolveCommand") => {
                 omp::usage_command(&self.dist_dir, &self.workspace).map_err(|f| {
@@ -70,9 +95,9 @@ impl Service for Reverse {
                     .map(|f| f.path.clone())
                     .collect::<Vec<_>>()
             )),
-            // No work item service runs under the Rust engine yet: nothing archived to restore.
-            ("library", "workItemArchive") => Ok(json!([])),
-            ("library", "workItemRestore") => Ok(json!(false)),
+            ("library", "workItemArchive") => {
+                Ok(json!(work.map_or_else(Vec::new, |w| w.archived())))
+            }
             _ => Err(RpcError::MethodNotFound(format!(
                 "{}.{method}",
                 self.service
@@ -82,18 +107,61 @@ impl Service for Reverse {
     }
 }
 
-fn handlers(registry: &Arc<Registry>, dist_dir: &Path, workspace: &str) -> Handlers {
-    ["usage", "reaper", "herdr", "ledger", "library"]
-        .into_iter()
-        .fold(Handlers::new(), |handlers, service| {
-            let reverse = Reverse {
-                service,
-                registry: Arc::clone(registry),
-                dist_dir: dist_dir.to_path_buf(),
-                workspace: workspace.to_owned(),
-            };
-            handlers.with(service, Arc::new(reverse))
-        })
+/// The projects slice's reverse calls (`client.handle` of `rust/projects.ts`): the folders'
+/// squad settings; the chat calls need the coordinator, which the Rust core does not run yet.
+fn projects_reverse(
+    work: Option<Arc<Work>>,
+    method: &str,
+    params: Value,
+) -> BoxFuture<Result<Value, RpcError>> {
+    let method = method.to_owned();
+    Box::pin(async move {
+        let Some(work) = work else {
+            return Err(RpcError::NotConnected);
+        };
+        match method.as_str() {
+            "folderSettings" => Ok(json!(work.folder_settings())),
+            "applySettings" => {
+                let text = |key: &str| params[key].as_str().unwrap_or("").to_owned();
+                let Some(settings) = params.get("settings").filter(|s| s.is_object()) else {
+                    return Ok(Value::Null);
+                };
+                work.apply_settings(&text("folder"), settings.clone(), &text("key"))
+                    .await?;
+                Ok(Value::Null)
+            }
+            other => Err(coordinator::reverse_unavailable("projects", other)),
+        }
+    })
+}
+
+fn handlers(
+    registry: &Arc<Registry>,
+    dist_dir: &Path,
+    workspace: &str,
+    work: &WorkSlot,
+) -> Handlers {
+    [
+        "usage",
+        "reaper",
+        "herdr",
+        "ledger",
+        "library",
+        "workItems",
+        "squad",
+        "projects",
+    ]
+    .into_iter()
+    .fold(Handlers::new(), |handlers, service| {
+        let reverse = Reverse {
+            service,
+            registry: Arc::clone(registry),
+            dist_dir: dist_dir.to_path_buf(),
+            workspace: workspace.to_owned(),
+            work: Arc::clone(work),
+        };
+        handlers.with(service, Arc::new(reverse))
+    })
 }
 
 /// What the board needs from its company core.
@@ -143,13 +211,30 @@ pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
         args.home.to_path_buf(),
         Arc::clone(&broadcast),
     ));
+    let work_slot: WorkSlot = Arc::default();
     let services = Services::start(
         ALL_SERVICES,
         &pa_services::Settings::from_env(),
-        handlers(&registry, args.dist_dir, args.workspace),
+        handlers(&registry, args.dist_dir, args.workspace, &work_slot),
     )
     .await?;
     let services = Arc::new(services);
+    let work = Work::new(
+        Arc::clone(&services),
+        Arc::clone(&broadcast),
+        args.dist_dir.to_path_buf(),
+    );
+    let _ = work_slot.set(Arc::clone(&work));
+    wire_work(&services, &work);
+    let families = Families::new(Arc::clone(&services), &registry);
+    registry.set_life(Arc::new(WorkLife {
+        work: Arc::clone(&work),
+        families: Arc::clone(&families),
+    }));
+    // The projects stub's attach (`runtime(side)` pushes the replica), and the local git guard
+    // `server.ts` starts with the board.
+    families.push_replica().await;
+    families.start_local_guard(args.dist_dir).await;
     for method in ["herdr.agents", "herdr.screen"] {
         let push = Arc::clone(&broadcast);
         services.on(method, Arc::new(move |message: &Value| push(message)));
@@ -177,6 +262,8 @@ pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
         reaper_enabled: args.reaper_enabled,
         dist_dir: args.dist_dir.to_path_buf(),
         pending: args.pending,
+        work,
+        families,
     });
     wire_pushes(&company, &broadcast);
     let start = [
@@ -195,6 +282,31 @@ pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
         );
     }
     Ok(Booted { company, hub })
+}
+
+/// The work items and squad pushes: states, squad live lines and leader turn lines.
+fn wire_work(services: &Services, work: &Arc<Work>) {
+    let dir_of = |params: &Value| params["namespaceDir"].as_str().unwrap_or("").to_owned();
+    let items = Arc::clone(work);
+    services.on(
+        "workItems.state",
+        Arc::new(move |params: &Value| items.apply_items(&dir_of(params), params)),
+    );
+    let squad = Arc::clone(work);
+    services.on(
+        "squad.state",
+        Arc::new(move |params: &Value| squad.apply_squad(&dir_of(params), params)),
+    );
+    let live = Arc::clone(work);
+    services.on(
+        "squad.live",
+        Arc::new(move |params: &Value| live.publish_live(&dir_of(params), &params["message"])),
+    );
+    let turns = Arc::clone(work);
+    services.on(
+        "runners.turnLive",
+        Arc::new(move |params: &Value| turns.turn_live(params)),
+    );
 }
 
 /// Pushes that need the core: the reaper's status and the library's routed replies.
