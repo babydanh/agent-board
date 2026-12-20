@@ -7,6 +7,7 @@
 //! Scope: one file per home; no cache (Node re-reads it on every call).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value};
 
@@ -18,6 +19,14 @@ const RECENT_LIMIT: usize = 10;
 const NAMES_LIMIT: usize = 500;
 /// `COMPANY_FOLDER_NAME_MAX_LENGTH`, in characters.
 const NAME_MAX_CHARS: usize = 80;
+
+/// One read-modify-write of config.json at a time: commands run on several
+/// threads, and two writers would lose one change (Node's writes are synchronous).
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+fn locked() -> MutexGuard<'static, ()> {
+    CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// `config.json` under `<home>/.pixel-agents`.
 #[must_use]
@@ -44,7 +53,8 @@ fn write(home: &Path, config: &Map<String, Value>) -> bool {
     let Ok(text) = serde_json::to_string_pretty(config) else {
         return false;
     };
-    let tmp = file.with_extension("json.tmp");
+    let unique = crate::discovery::random_uuid().unwrap_or_default();
+    let tmp = file.with_extension(format!("json.{}-{unique}.tmp", std::process::id()));
     let landed = std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&tmp, text))
         .and_then(|()| std::fs::rename(&tmp, &file));
@@ -78,6 +88,7 @@ fn same(a: &str, b: &str) -> bool {
 
 /// `rememberRecentCompanyWorkspace`: to the front, writing only on a change.
 pub fn remember(home: &Path, workspace: &str) {
+    let _turn = locked();
     let current = recents(home);
     let mut next = vec![workspace.to_owned()];
     next.extend(current.iter().filter(|e| !same(e, workspace)).cloned());
@@ -93,6 +104,7 @@ pub fn remember(home: &Path, workspace: &str) {
 /// `forgetRecentCompanyWorkspace`: true when the list no longer holds it.
 #[must_use]
 pub fn forget(home: &Path, workspace: &str) -> bool {
+    let _turn = locked();
     let current = recents(home);
     let next: Vec<String> = current
         .iter()
@@ -140,6 +152,7 @@ pub fn name_for(names: &[(String, String)], workspace: &str) -> Option<String> {
 /// `setCompanyFolderName`: true when the write landed.
 #[must_use]
 pub fn set_name(home: &Path, canonical: &str, name: Option<&str>) -> bool {
+    let _turn = locked();
     let key = path_key(canonical);
     let mut next: Vec<(String, String)> =
         names(home).into_iter().filter(|(k, _)| *k != key).collect();

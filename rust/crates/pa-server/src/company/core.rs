@@ -31,6 +31,9 @@ const SESSION_NAME_MAX: usize = 60;
 const TERMINAL_MAX_COLS: f64 = 1000.0;
 const TERMINAL_MAX_ROWS: f64 = 500.0;
 const CONTRACT_DECISIONS: [&str; 2] = ["approve", "reject"];
+const PROMPT_DELIVERIES: [&str; 3] = ["prompt", "steer", "follow_up"];
+/// `COMPANY_MAX_PROMPT_BYTES`, checked on the UTF-8 bytes.
+const MAX_PROMPT_BYTES: usize = 2 * 1024 * 1024;
 const SESSION_ACTIONS: [&str; 7] = [
     "pause",
     "resume",
@@ -355,11 +358,26 @@ fn terminal_attach(msg: &Map<String, Value>, _folder: &Folder) -> Replies {
 
 fn prompt_submit(msg: &Map<String, Value>) -> Replies {
     let prompt = object(msg, "prompt");
-    let has_text = prompt.and_then(|p| text(p, "text")).is_some();
-    if !has_text {
+    let body = prompt.and_then(|p| text(p, "text"));
+    let delivery = prompt
+        .and_then(|p| text(p, "delivery"))
+        .filter(|d| PROMPT_DELIVERIES.contains(d));
+    let (Some(prompt), Some(body), Some(_)) = (prompt, body, delivery) else {
         return Err(Failure::new(
             "invalid_prompt",
             "Cần có nội dung prompt và cách gửi.",
+        ));
+    };
+    if text(prompt, "mode").is_some_and(|mode| mode != "chat" && mode != "company") {
+        return Err(Failure::new(
+            "invalid_prompt",
+            "Chế độ prompt phải là chat hoặc company.",
+        ));
+    }
+    if body.len() > MAX_PROMPT_BYTES {
+        return Err(Failure::new(
+            "prompt_too_large",
+            format!("Prompt vượt quá {MAX_PROMPT_BYTES} byte."),
         ));
     }
     Err(pending())

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
 
 use crate::company::core::{self, Env};
 use crate::company::error::{Failure, ok};
@@ -78,7 +79,16 @@ pub struct Company {
     pub dist_dir: PathBuf,
     sockets: Mutex<HashMap<String, Arc<dyn Outbound>>>,
     pending: PendingIngress,
+    /// Folder list changes, run one at a time in arrival order (Node's registry queue).
+    ordered: mpsc::UnboundedSender<(Map<String, Value>, Arc<dyn Outbound>)>,
 }
+
+/// Commands that change the folder list: the last one the user sent must win.
+const ORDERED_TYPES: [&str; 3] = [
+    "companyWorkspaceOpen",
+    "companyFolderForget",
+    "companyFolderName",
+];
 
 impl std::fmt::Debug for Company {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -114,7 +124,9 @@ impl Company {
     /// A company core over its parts.
     #[must_use]
     pub fn new(parts: Parts) -> Arc<Self> {
-        Arc::new(Self {
+        let (ordered, mut queue) =
+            mpsc::unbounded_channel::<(Map<String, Value>, Arc<dyn Outbound>)>();
+        let company = Arc::new(Self {
             registry: parts.registry,
             services: parts.services,
             herdr: parts.herdr,
@@ -123,7 +135,18 @@ impl Company {
             dist_dir: parts.dist_dir,
             sockets: Mutex::default(),
             pending: parts.pending,
-        })
+            ordered,
+        });
+        let worker = Arc::downgrade(&company);
+        tokio::spawn(async move {
+            while let Some((msg, out)) = queue.recv().await {
+                let Some(company) = worker.upgrade() else {
+                    return;
+                };
+                company.company(msg, out).await;
+            }
+        });
+        company
     }
 
     fn env(&self) -> Env<'_> {
@@ -392,6 +415,19 @@ impl Ingress for CompanyIngress {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(socket.socket_id.clone(), Arc::clone(out));
             tokio::spawn(Arc::clone(company).library(socket.clone(), msg.clone()));
+            return;
+        }
+        if kind == "companyViewMode" {
+            // Synchronous, as Node's: a snapshot request sent right after must see the new mode.
+            let rid = request_id(msg);
+            return reply_or_fail(
+                out.as_ref(),
+                rid.as_deref(),
+                set_view_mode(msg, rid.as_deref(), out.as_ref()),
+            );
+        }
+        if ORDERED_TYPES.contains(&kind) {
+            let _ = company.ordered.send((msg.clone(), Arc::clone(out)));
             return;
         }
         tokio::spawn(Arc::clone(company).company(msg.clone(), Arc::clone(out)));
