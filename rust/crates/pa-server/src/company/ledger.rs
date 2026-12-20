@@ -38,6 +38,48 @@ pub fn is_ledger_type(kind: &str) -> bool {
 pub struct Ledger {
     services: Arc<Services>,
     subscribers: Mutex<HashMap<String, Arc<dyn Outbound>>>,
+    watch: WatchSender,
+}
+
+/// Reads the listener count now; `None` once its owner is gone.
+type CountFn = Arc<dyn Fn() -> Option<usize> + Send + Sync>;
+/// Tells the slice one count (`ledger.watch [count]`).
+type SendFn = Arc<dyn Fn(usize) -> pa_rpc::BoxFuture<()> + Send + Sync>;
+
+/// The single sender of `ledger.watch`: one task sends one count at a time and reads the
+/// count when it sends, so the counts reach the slice in order and the last one is the
+/// current one (Node counts in step, `ledgerService.ts:185`). Scope: one per [`Ledger`].
+struct WatchSender {
+    changed: Arc<tokio::sync::Notify>,
+}
+
+impl WatchSender {
+    fn start(count: CountFn, send: SendFn) -> Self {
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let wake = Arc::clone(&changed);
+        tokio::spawn(async move {
+            loop {
+                wake.notified().await;
+                let Some(now) = count() else {
+                    break;
+                };
+                send(now).await;
+            }
+        });
+        Self { changed }
+    }
+
+    /// The count changed; changes made while a send runs collapse into the next one.
+    fn changed(&self) {
+        self.changed.notify_one();
+    }
+}
+
+impl Drop for WatchSender {
+    fn drop(&mut self) {
+        // Wakes the task so it finds its owner gone and ends.
+        self.changed.notify_one();
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -69,9 +111,28 @@ impl Ledger {
     /// The family, with the snapshot route wired; Rust starts this board at no listener.
     #[must_use]
     pub fn new(services: Arc<Services>) -> Arc<Self> {
-        let ledger = Arc::new(Self {
-            services,
-            subscribers: Mutex::default(),
+        let ledger = Arc::new_cyclic(|weak: &std::sync::Weak<Self>| {
+            let counted = weak.clone();
+            let count: CountFn = Arc::new(move || {
+                counted
+                    .upgrade()
+                    .map(|ledger| lock(&ledger.subscribers).len())
+            });
+            let caller = Arc::clone(&services);
+            let send: SendFn = Arc::new(move |count| {
+                let services = Arc::clone(&caller);
+                Box::pin(async move {
+                    let call = services.call("ledger.watch", json!([count]), WATCH_WAIT);
+                    if let Err(error) = call.await {
+                        eprintln!("[Pixel Agents] rust ledger.watch failed: {error}");
+                    }
+                })
+            });
+            Self {
+                services,
+                subscribers: Mutex::default(),
+                watch: WatchSender::start(count, send),
+            }
         });
         let route = Arc::downgrade(&ledger);
         ledger.services.on(
@@ -86,33 +147,20 @@ impl Ledger {
                 }
             }),
         );
-        ledger.send_watch();
+        ledger.watch.changed();
         ledger
-    }
-
-    fn send_watch(self: &Arc<Self>) {
-        let count = lock(&self.subscribers).len();
-        let services = Arc::clone(&self.services);
-        tokio::spawn(async move {
-            if let Err(error) = services
-                .call("ledger.watch", json!([count]), WATCH_WAIT)
-                .await
-            {
-                eprintln!("[Pixel Agents] rust ledger.watch failed: {error}");
-            }
-        });
     }
 
     /// A privileged socket opened: it gets every ledger snapshot from now on.
     pub fn subscribe(self: &Arc<Self>, socket_id: &str, out: &Arc<dyn Outbound>) {
         lock(&self.subscribers).insert(socket_id.to_owned(), Arc::clone(out));
-        self.send_watch();
+        self.watch.changed();
     }
 
     /// The socket closed.
     pub fn unsubscribe(self: &Arc<Self>, socket_id: &str) {
         if lock(&self.subscribers).remove(socket_id).is_some() {
-            self.send_watch();
+            self.watch.changed();
         }
     }
 
@@ -533,7 +581,35 @@ fn proposal_summary(proposal: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
     use super::*;
+
+    /// TC-LEDGER-WATCH-01: a slow first `ledger.watch` must not land after a later count.
+    #[tokio::test]
+    async fn watch_counts_reach_the_slice_in_order_and_end_on_the_current_one() {
+        let current = Arc::new(AtomicUsize::new(1));
+        let seen: Arc<Mutex<Vec<usize>>> = Arc::default();
+        let read = Arc::clone(&current);
+        let count: CountFn = Arc::new(move || Some(read.load(AtomicOrdering::SeqCst)));
+        let landed = Arc::clone(&seen);
+        let send: SendFn = Arc::new(move |count| {
+            let landed = Arc::clone(&landed);
+            Box::pin(async move {
+                // The first call is slow, as a busy loopback can be.
+                let delay = if count == 1 { 100 } else { 0 };
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                lock(&landed).push(count);
+            })
+        });
+        let sender = WatchSender::start(count, send);
+        sender.changed();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        current.store(0, AtomicOrdering::SeqCst);
+        sender.changed();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*lock(&seen), vec![1, 0]);
+    }
 
     #[test]
     fn tasks_count_boxes_outside_fences() {

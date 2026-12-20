@@ -6,7 +6,9 @@
 //! one at a time (Node's promise queue), the folder map is read at any time.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use pa_rpc::BoxFuture;
 use serde_json::{Value, json};
@@ -20,6 +22,10 @@ use crate::egress::{CompanyViewSource, path_key};
 pub const PUSH_REQUEST_ID: &str = "00000000-0000-4000-8000-000000000000";
 /// `COMPANY_WORKSPACE_SESSION_LIMIT`.
 const SESSION_LIMIT: usize = 100;
+/// `COMPANY_WORKSPACE_COUNT_DEBOUNCE_MS`: a burst of folder frames collapses into one recount.
+const COUNT_DEBOUNCE: Duration = Duration::from_millis(250);
+/// `COMPANY_WORKSPACE_PRESENCE_CHECK_MS`: how often the list re-checks its folders are on disk.
+const PRESENCE_CHECK: Duration = Duration::from_secs(5);
 
 /// Where registry pushes go (the front door's egress-gated broadcast).
 pub type Broadcast = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -50,6 +56,8 @@ pub struct Registry {
     queue: tokio::sync::Mutex<()>,
     broadcast: Broadcast,
     life: std::sync::OnceLock<Arc<dyn FolderLife>>,
+    /// A recount is scheduled (`recountTimer !== undefined`).
+    recount_armed: AtomicBool,
 }
 
 impl std::fmt::Debug for Registry {
@@ -157,7 +165,41 @@ impl Registry {
             queue: tokio::sync::Mutex::new(()),
             broadcast,
             life: std::sync::OnceLock::new(),
+            recount_armed: AtomicBool::new(false),
         }
+    }
+
+    /// Re-publishes the list every 5 s, so a folder removed while open shows as missing
+    /// without waiting for work (`workspaceRegistry.ts:209-214`). Ends with the registry.
+    pub fn watch_presence(registry: &Arc<Self>) {
+        let weak = Arc::downgrade(registry);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(PRESENCE_CHECK);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let Some(registry) = weak.upgrade() else {
+                    break;
+                };
+                registry.publish();
+            }
+        });
+    }
+
+    /// `scheduleRecount` (`workspaceRegistry.ts:487-494`): the first folder frame starts a
+    /// 250 ms window, later frames inside it ride along, then the list is re-published.
+    pub fn schedule_recount(registry: &Arc<Self>) {
+        if registry.recount_armed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let weak = Arc::downgrade(registry);
+        tokio::spawn(async move {
+            tokio::time::sleep(COUNT_DEBOUNCE).await;
+            if let Some(registry) = weak.upgrade() {
+                registry.recount_armed.store(false, Ordering::Release);
+                registry.publish();
+            }
+        });
     }
 
     /// Sets what runs beside each open folder (once, before the first open).
@@ -419,6 +461,45 @@ mod tests {
             "contracts": [{ "status": "awaiting_approval" }, { "status": "approved" }],
         });
         assert_eq!(work_counts(&snapshot), (1, 3));
+    }
+
+    fn counting_registry(name: &str) -> (Arc<Registry>, Arc<Mutex<usize>>) {
+        let home = std::env::temp_dir().join(format!("pa-registry-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).expect("home");
+        let sent = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&sent);
+        let broadcast: Broadcast = Arc::new(move |message: &Value| {
+            if message["type"] == "companyWorkspaces" {
+                *seen.lock().expect("count") += 1;
+            }
+        });
+        (Arc::new(Registry::new(home, broadcast)), sent)
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_recounts_publishes_once_after_250_ms() {
+        let (registry, sent) = counting_registry("recount");
+        for _ in 0..3 {
+            Registry::schedule_recount(&registry);
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            *sent.lock().expect("count"),
+            0,
+            "published inside the window"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*sent.lock().expect("count"), 1);
+    }
+
+    #[tokio::test]
+    async fn the_presence_check_publishes_every_five_seconds() {
+        let (registry, sent) = counting_registry("presence");
+        Registry::watch_presence(&registry);
+        tokio::time::sleep(Duration::from_millis(4500)).await;
+        assert_eq!(*sent.lock().expect("count"), 0, "published before 5 s");
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(*sent.lock().expect("count"), 1);
     }
 
     #[tokio::test]

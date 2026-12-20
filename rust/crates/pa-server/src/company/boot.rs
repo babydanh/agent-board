@@ -173,10 +173,27 @@ pub struct Booted {
     pub hub: HubSlot,
 }
 
+/// The registry a folder frame asks for a recount (set once the registry exists).
+type RecountSlot = Arc<std::sync::OnceLock<std::sync::Weak<Registry>>>;
+
+/// `changesWorkCounts` (`workspaceRegistry.ts:79-85, 483`): a folder frame other than text
+/// deltas and session logs (terminal frames carry no folder) may change the counts.
+fn changes_work_counts(message: &Value) -> bool {
+    let kind = message.get("type").and_then(Value::as_str).unwrap_or("");
+    message.get("workspacePath").is_some()
+        && !matches!(kind, "companyTextDelta" | "companySessionLog")
+}
+
 /// The board's broadcast, bound to the hub once the front door exists.
-fn broadcast_to(slot: &HubSlot) -> Broadcast {
+fn broadcast_to(slot: &HubSlot, recount: &RecountSlot) -> Broadcast {
     let slot = Arc::clone(slot);
+    let recount = Arc::clone(recount);
     Arc::new(move |message: &Value| {
+        if changes_work_counts(message)
+            && let Some(registry) = recount.get().and_then(std::sync::Weak::upgrade)
+        {
+            Registry::schedule_recount(&registry);
+        }
         if message.get("type").and_then(Value::as_str) == Some("companySnapshot") {
             let bytes = serde_json::to_vec(message).map_or(0, |b| b.len());
             println!("[Pixel Agents] companySnapshot broadcast: {bytes} bytes");
@@ -207,11 +224,14 @@ pub struct BootArgs<'a> {
 /// The in-process RPC loopback could not start.
 pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
     let hub: HubSlot = Arc::default();
-    let broadcast = broadcast_to(&hub);
+    let recount: RecountSlot = Arc::default();
+    let broadcast = broadcast_to(&hub, &recount);
     let registry = Arc::new(Registry::new(
         args.home.to_path_buf(),
         Arc::clone(&broadcast),
     ));
+    let _ = recount.set(Arc::downgrade(&registry));
+    Registry::watch_presence(&registry);
     let work_slot: WorkSlot = Arc::default();
     let services = Services::start(
         ALL_SERVICES,
