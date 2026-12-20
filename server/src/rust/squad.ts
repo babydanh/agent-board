@@ -44,6 +44,8 @@ export interface SquadServicePort {
 interface FolderState {
   readonly version: number;
   readonly message: CompanySquadMessage;
+  /** Set when the state was past Rust's frame bound and went out shortened (`squad/wire.rs`). */
+  readonly truncated?: boolean;
 }
 
 /** Rust waits this long for a closing folder past `CLOSE_WAIT` before `squad_closing`. */
@@ -96,6 +98,11 @@ function applyState(folder: Folder, state: FolderState | undefined): void {
     (folder.state !== undefined && state.version <= folder.state.version)
   ) {
     return;
+  }
+  if (state.truncated === true && folder.state?.truncated !== true) {
+    console.warn(
+      '[Pixel Agents] rust squad: the squad is too large for one frame; the board shows a shortened state (the file keeps every run)',
+    );
   }
   folder.state = state;
   folder.options.publish(state.message);

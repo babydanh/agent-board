@@ -31,6 +31,7 @@ mod instance;
 mod ports;
 mod real_ports;
 mod service;
+mod wire;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
@@ -52,23 +53,6 @@ const ATTACHED_LINE: &str = "pa-services: squad attached";
 
 /// How long `start` waits past `CLOSE_WAIT` for a closing instance of its folder (§12b.4.8 (6)).
 const START_MARGIN: Duration = Duration::from_secs(5);
-
-/// The largest state frame this slice sends. Node drops the pipe every slice shares on a frame past
-/// 16M characters; a squad that grew past this bound is refused (or its notification skipped)
-/// instead, so it never takes the other slices down with it.
-pub(crate) const STATE_MAX_BYTES: usize = 8 * 1024 * 1024;
-
-/// `state` if it fits in [`STATE_MAX_BYTES`] once serialized, else `squad_state_too_large`.
-pub(crate) fn bounded_state(state: Value) -> Result<Value, RpcError> {
-    let size = serde_json::to_vec(&state).map_or(usize::MAX, |bytes| bytes.len());
-    if size > STATE_MAX_BYTES {
-        return Err(company(
-            "squad_state_too_large",
-            "Dữ liệu đội của thư mục này quá lớn để gửi về board.",
-        ));
-    }
-    Ok(state)
-}
 
 /// Every command the stub sends; each takes `{namespaceDir, args: [command], replica?}`.
 const COMMANDS: [&str; 8] = [
@@ -158,7 +142,7 @@ impl Squad {
                     instance.apply_replica(params);
                     let state = instance.resync_state();
                     instance.resume();
-                    ready(bounded_state(state))
+                    ready(Ok(wire::wire_state(state)))
                 }
                 None => ready(Ok(Value::Null)),
             },
@@ -217,7 +201,7 @@ impl Squad {
             let share = instance::share_folder(&dir).await?;
             let instance =
                 Instance::open(&folders, hub, &deps, generation, dir, input, link, share)?;
-            instance.load(&folders).await.and_then(bounded_state)
+            instance.load(&folders).await.map(wire::wire_state)
         })
     }
 
@@ -304,29 +288,4 @@ pub fn register(registry: Registry, handles: &mut SliceHandles) -> Registry {
         closing.close_generation(generation)
     }));
     registry.with(NAME, service)
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{STATE_MAX_BYTES, bounded_state};
-
-    #[test]
-    fn a_state_within_the_bound_should_go_out_as_it_is() {
-        let state = json!({ "version": 1, "message": { "runs": [] } });
-        assert_eq!(bounded_state(state.clone()), Ok(state));
-    }
-
-    #[test]
-    fn a_state_past_the_bound_should_be_refused_instead_of_sent() {
-        let state = json!({ "version": 1, "message": { "runs": ["x".repeat(STATE_MAX_BYTES)] } });
-        let refused = bounded_state(state).map_err(|error| format!("{error:?}"));
-        assert!(
-            refused
-                .as_ref()
-                .is_err_and(|error| error.contains("squad_state_too_large")),
-            "{refused:?}"
-        );
-    }
 }

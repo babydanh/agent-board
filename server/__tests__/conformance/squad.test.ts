@@ -360,6 +360,57 @@ function proposal(note = 'Giao một việc.'): string {
   });
 }
 
+/** Rust's bound on one squad state frame (`squad/wire.rs` `STATE_MAX_BYTES`). */
+const STATE_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A squad file past that bound: 30 finished runs and one working run, each with 60 history events
+ * of 2,000 three-byte characters (about 11 MB).
+ */
+function bigSquadFile(): { text: string; workingId: string } {
+  const at = (n: number): string => new Date(Date.UTC(2026, 4, 1, 8, 0, n)).toISOString();
+  const tail = (n: number): string => n.toString().padStart(12, '0');
+  const stored = (n: number, status: string) => ({
+    id: '33333333-3333-4333-8333-' + tail(n),
+    request: 'Việc ' + n,
+    status,
+    turns: 1,
+    proposals: [
+      {
+        id: '44444444-4444-4444-8444-' + tail(n),
+        turn: 1,
+        note: 'Ghi chú',
+        rows: [
+          {
+            text: 'Làm',
+            assignee: { kind: 'session', sessionId: 's1' },
+            priority: 2,
+            dependsOn: [],
+          },
+        ],
+        warnings: [],
+        status: 'approved',
+        createdAt: at(n),
+      },
+    ],
+    pendingReviews: [],
+    history: Array.from({ length: 60 }, () => ({
+      at: at(n),
+      kind: 'turn',
+      message: 'ữ'.repeat(2000),
+    })),
+    createdAt: at(n),
+    updatedAt: at(n),
+    compact: false,
+  });
+  const runs = Array.from({ length: 30 }, (_, n) => stored(n, 'done'));
+  runs.push(stored(30, 'working'));
+  return {
+    text: JSON.stringify({ version: 1, revision: 7, runs }, null, 2),
+    workingId: '33333333-3333-4333-8333-' + tail(30),
+  };
+}
+
 /** The file with ids and times replaced, so two runs compare. */
 function normalized(text: string): string {
   return text
@@ -688,6 +739,53 @@ for (const implementation of implementations) {
       expect(fs.existsSync(file)).toBe(false);
       const aside = fs.readdirSync(world.namespaceDir).filter((name) => name.includes('corrupt'));
       expect(aside).toHaveLength(1);
+    });
+
+    /** Opens the squad again on a file past Rust's 8 MiB state frame bound. */
+    const openBig = async (): Promise<{ text: string; workingId: string }> => {
+      await o().squad.dispose();
+      const big = bigSquadFile();
+      fs.writeFileSync(path.join(world.namespaceDir, SQUAD_FILE), big.text);
+      const squad = await implementation.startSquad(world, o().workItems);
+      opened = { ...o(), squad };
+      return big;
+    };
+
+    it('TC-CONF-SQ-BIG-01 a squad file past the frame bound opens and the board gets its runs', async () => {
+      const { workingId } = await openBig();
+      const snapshot = o().squad.service.snapshot();
+      const working = snapshot.runs.find((run) => run.id === workingId);
+      expect(working?.history).toHaveLength(60);
+      if (implementation.rust) {
+        expect(Buffer.byteLength(JSON.stringify(snapshot))).toBeLessThanOrEqual(STATE_MAX_BYTES);
+      }
+      // The file keeps every run whole: only the wire is shortened.
+      const kept = JSON.parse(world.file() ?? '{}') as { runs: { history: unknown[] }[] };
+      expect(kept.runs).toHaveLength(31);
+      expect(kept.runs.every((run) => run.history.length === 60)).toBe(true);
+    });
+
+    it('TC-CONF-SQ-BIG-02 commands and leader turns on a squad past the frame bound reach the board', async () => {
+      await openBig();
+      await regular();
+      const runId = await o().squad.service.request({ requestId: rid(), text: 'Việc mới' });
+      expect(
+        o()
+          .squad.service.snapshot()
+          .runs.some((run) => run.id === runId),
+      ).toBe(true);
+      await until('the board told of the run', () =>
+        squadMessages(world)
+          .at(-1)
+          ?.runs.some((run) => run.id === runId),
+      );
+      await until('a leader turn', () => world.leader.turns.length === 1);
+      world.leader.turns[0]?.answer.resolve(proposal());
+      await until('the proposal on the board', () =>
+        squadMessages(world)
+          .at(-1)
+          ?.runs.some((run) => run.id === runId && run.status === 'proposed'),
+      );
     });
 
     it.runIf(implementation.rust)(

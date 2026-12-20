@@ -146,12 +146,8 @@ impl Instance {
     ) -> BoxFuture<Result<Value, RpcError>> {
         let me = Arc::clone(&self);
         self.service.call_then(member, command, move |result| {
-            // A state past the frame bound is left out: the stub keeps its last one.
-            let mut answer = json!({ "result": result });
-            if let Ok(state) = super::bounded_state(me.service.state()) {
-                answer["state"] = state;
-            }
-            answer
+            // Past the frame bound the state goes out shortened (`wire.rs`), never left out.
+            json!({ "result": result, "state": super::wire::wire_state(me.service.state()) })
         })
     }
 

@@ -325,11 +325,11 @@ impl SquadPorts for RealPorts {
 
     fn publish_state(&self, version: u64, message: Value) {
         if self.connected() {
-            let frame = json!({ "namespaceDir": self.namespace_dir(), "version": version, "message": message });
-            // Past the frame bound the board keeps its last state rather than losing the pipe.
-            if let Ok(frame) = super::bounded_state(frame) {
-                self.hub.notify(&format!("{NAME}.state"), &frame);
-            }
+            // Past the frame bound the state goes out shortened (`wire.rs`), never skipped.
+            let mut frame =
+                super::wire::wire_state(json!({ "version": version, "message": message }));
+            frame["namespaceDir"] = json!(self.namespace_dir());
+            self.hub.notify(&format!("{NAME}.state"), &frame);
         }
     }
 
