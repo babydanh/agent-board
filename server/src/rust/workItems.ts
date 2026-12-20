@@ -95,6 +95,9 @@ let replicaCounter = 0;
 const START_MARGIN_MS = 5_000;
 /** Used when the hello reply named no `CLOSE_WAIT`. */
 const CLOSE_WAIT_FALLBACK_MS = 15_000;
+/** Reverse-call answers kept per folder, and how long a settled one is kept. */
+const ANSWER_MEMORY_MAX = 256;
+const ANSWER_TTL_MS = 10 * 60_000;
 /** Settle seqs remembered above the contiguous mark before the oldest is let go. */
 const SETTLE_MEMORY_MAX = 512;
 /** Transport failures after which a `dispose` is sent again (never a service error). */
@@ -109,12 +112,20 @@ interface Folder {
   readonly changeListeners: Set<() => void>;
   readonly settledListeners: Set<(item: WorkItem) => void>;
   readonly judges: Map<string, AbortController>;
+  /** Reverse calls by the key Rust sent: a call sent again after a pipe drop gets that run's result. */
+  readonly answers: Map<string, Answer>;
   /** A `scheduleReconcile` the pipe lost, sent again at the next resync. */
   reconcileLost: boolean;
   /** Every settle seq up to this one was heard; the resync asks Rust for the frames after it. */
   settledUpTo: number;
   /** Seqs heard above `settledUpTo` (frames may arrive out of order around a resync). */
   readonly settledHeard: Set<number>;
+}
+
+/** A reverse call Rust made, kept by its key: running, or settled at `settledAt`. */
+interface Answer {
+  readonly promise: Promise<unknown>;
+  settledAt: number | undefined;
 }
 
 /** One `workItems.itemSettled` frame, as notified and as replayed in a resync answer. */
@@ -197,17 +208,41 @@ function folderOf(shared: ClientState, params: unknown): Folder {
   return folder;
 }
 
+/**
+ * Runs a reverse call once per key (§12b.2 B): a pipe drop leaves Rust without the answer, so Rust
+ * sends the call again with the same key and gets the first run's result, or joins it while it
+ * runs. Bounded by count and by time since the answer.
+ */
+function once(folder: Folder, key: unknown, run: () => Promise<unknown>): Promise<unknown> {
+  if (typeof key !== 'string') return run();
+  const known = folder.answers.get(key);
+  if (known !== undefined) return known.promise;
+  const answer: Answer = { promise: run(), settledAt: undefined };
+  const settled = (): void => {
+    answer.settledAt = Date.now();
+  };
+  answer.promise.then(settled, settled);
+  folder.answers.set(key, answer);
+  const now = Date.now();
+  for (const [old, entry] of folder.answers) {
+    const stale = entry.settledAt !== undefined && now - entry.settledAt > ANSWER_TTL_MS;
+    if (stale || folder.answers.size > ANSWER_MEMORY_MAX) folder.answers.delete(old);
+  }
+  return answer.promise;
+}
+
 /** B handlers: what Rust reaches of Node's coordinator, judge and runtime, per folder. */
 function reverse(shared: ClientState): Record<string, (params: unknown) => Promise<unknown>> {
-  const withReplica = async (folder: Folder, run: () => Promise<unknown>) => {
-    const result = await run();
-    return { result: result ?? null, replica: fresh(readReplica(folder)) };
-  };
+  const withReplica = (folder: Folder, key: unknown, run: () => Promise<unknown>) =>
+    once(folder, key, async () => {
+      const result = await run();
+      return { result: result ?? null, replica: fresh(readReplica(folder)) };
+    });
   return {
     submit: async (params) => {
       const folder = folderOf(shared, params);
-      const { sessionId, text, mode, requestId } = params as Record<string, string>;
-      return withReplica(folder, () =>
+      const { sessionId, text, mode, requestId, key } = params as Record<string, string>;
+      return withReplica(folder, key, () =>
         folder.options.coordinator.submitPrompt({
           requestId,
           text,
@@ -219,20 +254,20 @@ function reverse(shared: ClientState): Record<string, (params: unknown) => Promi
     },
     openChat: async (params) => {
       const folder = folderOf(shared, params);
-      const { cwd, role, workstreamKey } = params as Record<string, string>;
-      return withReplica(folder, () =>
+      const { cwd, role, workstreamKey, key } = params as Record<string, string>;
+      return withReplica(folder, key, () =>
         folder.options.coordinator.openNewChat({ cwd, role: role as CompanyRole, workstreamKey }),
       );
     },
     park: async (params) => {
       const folder = folderOf(shared, params);
-      const { sessionId } = params as Record<string, string>;
-      return withReplica(folder, () => folder.options.coordinator.parkSquadSession(sessionId));
+      const { sessionId, key } = params as Record<string, string>;
+      return withReplica(folder, key, () => folder.options.coordinator.parkSquadSession(sessionId));
     },
     wake: async (params) => {
       const folder = folderOf(shared, params);
-      const { sessionId } = params as Record<string, string>;
-      return withReplica(folder, () => wake(folder.options.coordinator, sessionId));
+      const { sessionId, key } = params as Record<string, string>;
+      return withReplica(folder, key, () => wake(folder.options.coordinator, sessionId));
     },
     setLiveRunnerLimits: async (params) => {
       const folder = folderOf(shared, params);
@@ -242,21 +277,26 @@ function reverse(shared: ClientState): Record<string, (params: unknown) => Promi
     },
     prepareWorktree: async (params) => {
       const folder = folderOf(shared, params);
-      const { folder: root, repo, worktree } = params as Record<string, string>;
-      const prepare = folder.options.prepareWorktree;
-      if (prepare !== undefined) await prepare({ folder: root, repo, worktree });
-      return null;
+      const { folder: root, repo, worktree, key } = params as Record<string, string>;
+      return once(folder, key, async () => {
+        const prepare = folder.options.prepareWorktree;
+        if (prepare !== undefined) await prepare({ folder: root, repo, worktree });
+        return null;
+      });
     },
     judge: async (params) => {
       const folder = folderOf(shared, params);
       const { id, prompt } = params as Record<string, string>;
-      const controller = new AbortController();
-      folder.judges.set(id, controller);
-      try {
-        return { result: await folder.options.judge.run(prompt, controller.signal) };
-      } finally {
-        folder.judges.delete(id);
-      }
+      // The turn's id is its key: a turn sent again after a pipe drop joins this one.
+      return once(folder, id, async () => {
+        const controller = new AbortController();
+        folder.judges.set(id, controller);
+        try {
+          return { result: await folder.options.judge.run(prompt, controller.signal) };
+        } finally {
+          folder.judges.delete(id);
+        }
+      });
     },
     judgeCancel: async (params) => {
       const { namespaceDir, id } = params as Record<string, string>;
@@ -518,6 +558,7 @@ function startRustWorkItems(
       changeListeners: new Set(),
       settledListeners: new Set(),
       judges: new Map(),
+      answers: new Map(),
       reconcileLost: false,
       settledUpTo: 0,
       settledHeard: new Set(),

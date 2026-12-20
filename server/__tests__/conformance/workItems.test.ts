@@ -861,6 +861,52 @@ for (const implementation of implementations) {
     );
 
     it.runIf(implementation.rust)(
+      'TC-CONF-WI-PIPE-02 a pipe drop while a prompt is being submitted keeps the item running and submits it once',
+      async () => {
+        world.coordinator.add({ id: 's-worker' });
+        const slow = gate<void>();
+        world.coordinator.submitGate = slow.promise;
+        const created = w()
+          .service.create({
+            requestId: rid(),
+            text: 'Gửi qua lúc đứt ống',
+            assignee: { kind: 'session', sessionId: 's-worker' },
+          })
+          .catch(() => undefined);
+        await until('the prompt sent', () => world.coordinator.submits.length === 1);
+        await dropPipe(implementation.client());
+        slow.resolve();
+        await created;
+        await w().service.reconcileNow();
+        await sleep(300);
+        expect(
+          w()
+            .service.snapshot()
+            .items.map((item) => item.status),
+        ).toEqual(['running']);
+        expect(world.coordinator.submits).toHaveLength(1);
+      },
+    );
+
+    it.runIf(implementation.rust)(
+      'TC-CONF-WI-PIPE-03 a pipe drop while the judge runs keeps the turn and applies its verdict once',
+      async () => {
+        const id = await busyItem(world, w(), 'Chấm qua lúc đứt ống');
+        world.coordinator.reply('s-worker', 'Xong, có test.');
+        world.coordinator.set('s-worker', 'idle');
+        await w().service.reconcileNow();
+        await until('a judge turn', () => world.judge.turns.length === 1);
+        await dropPipe(implementation.client());
+        world.judge.turns[0]?.answer.resolve(
+          JSON.stringify({ verdict: 'pass', reason: 'Đủ bằng chứng', followUp: '' }),
+        );
+        await until('the item done', () => itemOf(w(), id).status === 'done');
+        expect(world.judge.turns).toHaveLength(1);
+        expect(itemOf(w(), id).judge).toMatchObject({ status: 'verdict', verdict: 'pass' });
+      },
+    );
+
+    it.runIf(implementation.rust)(
       'TC-CONF-WI-CLOSE-02 a dispose the pipe lost is sent again after the reconnect and joins the same close',
       async () => {
         world.coordinator.add({ id: 's-worker' });

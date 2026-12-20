@@ -24,7 +24,7 @@ use pa_protocol::messages::{CompanyRole, LedgerOverlapScan};
 use pa_rpc::{BoxFuture, Hub, RpcError};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::fs_sources::{FsAgentFileSource, FsRepoScanSource};
 use super::instance::StartInput;
@@ -116,6 +116,9 @@ pub(super) struct RealPorts {
     missed: AtomicBool,
     disposed: AtomicBool,
     next_call: AtomicU64,
+    /// Bumped at each resync of this folder and at dispose: reverse calls whose outcome a dropped
+    /// pipe left unknown wait on it to be sent again.
+    resumed: watch::Sender<u64>,
 }
 
 impl RealPorts {
@@ -150,6 +153,7 @@ impl RealPorts {
             missed: AtomicBool::new(false),
             disposed: AtomicBool::new(false),
             next_call: AtomicU64::new(0),
+            resumed: watch::Sender::new(0),
         });
         // Run views arrive under the runner's lock: they are applied and announced here instead.
         let weak = Arc::downgrade(&ports);
@@ -243,6 +247,7 @@ impl RealPorts {
         if self.missed.swap(false, Ordering::SeqCst) {
             service.schedule_reconcile();
         }
+        self.resumed.send_modify(|n| *n += 1);
     }
 
     /// Node's dispose dropped the herdr subscription and the run listener.
@@ -250,6 +255,7 @@ impl RealPorts {
         self.disposed.store(true, Ordering::SeqCst);
         lock(&self.parked).clear();
         lock(&self.runs).listener = None;
+        self.resumed.send_modify(|n| *n += 1);
     }
 
     fn namespace_dir(&self) -> String {
@@ -272,42 +278,74 @@ impl RealPorts {
     }
 
     /// A reverse call of this instance's generation; another generation's peer never sees it.
+    ///
+    /// A dropped pipe leaves its outcome unknown (Node may have done it), so it is not an answer:
+    /// the call waits for this folder's resync and is sent again with the same params, `key`
+    /// included (Node answers a key it already ran with that run's result), until `timeout` from
+    /// the first send. The instance's dispose ends the wait (a judge cancel still goes out).
     fn call_node(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        reply: Reply,
+    ) -> BoxFuture<Result<Value, PortError>> {
+        let call = self.self_arc().call_again(method, params, timeout, reply);
+        Box::pin(async move { call.await.map_err(|error| port_error(&error)) })
+    }
+
+    /// `call_node` for a call that changes Node state: it carries a key of its own.
+    fn call_node_keyed(
         &self,
         method: &str,
         mut params: Value,
         timeout: Duration,
+        reply: Reply,
     ) -> BoxFuture<Result<Value, PortError>> {
-        params["namespaceDir"] = json!(self.namespace_dir());
-        let connected = self.connected();
-        let (hub, method) = (self.hub.clone(), format!("{NAME}.{method}"));
-        Box::pin(async move {
-            if !connected {
-                return Err(port_error(&RpcError::NotConnected));
-            }
-            hub.call(&method, params, timeout)
-                .await
-                .map_err(|error| port_error(&error))
-        })
+        let n = self.next_call.fetch_add(1, Ordering::SeqCst) + 1;
+        params["key"] = json!(format!("{method}-{n}"));
+        self.call_node(method, params, timeout, reply)
     }
 
-    /// A B call whose answer is `{result, replica}`: the replica lands before `result` is used.
-    fn call_node_replica(
-        self: &Arc<Self>,
+    fn call_again(
+        self: Arc<Self>,
         method: &str,
         mut params: Value,
         timeout: Duration,
-    ) -> BoxFuture<Result<Value, PortError>> {
+        reply: Reply,
+    ) -> BoxFuture<Result<Value, RpcError>> {
         params["namespaceDir"] = json!(self.namespace_dir());
-        let connected = self.connected();
-        let (ports, method) = (Arc::clone(self), format!("{NAME}.{method}"));
+        let method = format!("{NAME}.{method}");
+        let deadline = tokio::time::Instant::now() + timeout;
         Box::pin(async move {
-            if !connected {
-                return Err(port_error(&RpcError::NotConnected));
+            loop {
+                let mut resumed = self.resumed.subscribe();
+                if reply != Reply::Cancel && self.disposed.load(Ordering::SeqCst) {
+                    return Err(RpcError::Disconnected);
+                }
+                if self.connected() {
+                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if left.is_zero() {
+                        return Err(RpcError::Timeout(timeout));
+                    }
+                    let params = params.clone();
+                    let answer = match reply {
+                        Reply::WithReplica => {
+                            call_node_with_replica(&self.hub, &method, params, left, &self.replica)
+                                .await
+                        }
+                        Reply::Plain | Reply::Cancel => self.hub.call(&method, params, left).await,
+                    };
+                    match answer {
+                        Err(RpcError::Disconnected | RpcError::NotConnected) => {}
+                        other => return other,
+                    }
+                }
+                tokio::select! {
+                    _ = resumed.changed() => {}
+                    () = tokio::time::sleep_until(deadline) => return Err(RpcError::Timeout(timeout)),
+                }
             }
-            call_node_with_replica(&ports.hub, &method, params, timeout, &ports.replica)
-                .await
-                .map_err(|error| port_error(&error))
         })
     }
 
@@ -390,6 +428,17 @@ async fn send_settles(hub: Hub, generation: u64, mut frames: mpsc::UnboundedRece
             let _ = hub.notify_lossless(&method, &frame, None).await;
         }
     }
+}
+
+/// How a reverse call is answered, and whether it outlives the instance's dispose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reply {
+    /// `{result, replica}`: the replica lands before `result` is used.
+    WithReplica,
+    /// The answer as Node gave it.
+    Plain,
+    /// A judge cancel: still sent after the dispose that caused it.
+    Cancel,
 }
 
 fn port_error(error: &RpcError) -> PortError {
@@ -755,10 +804,11 @@ impl Ports for RealPorts {
         mode: &str,
         request_id: &str,
     ) -> BoxFuture<Result<(), PortError>> {
-        let call = self.self_arc().call_node_replica(
+        let call = self.call_node_keyed(
             "submit",
             json!({ "sessionId": session_id, "text": text, "mode": mode, "requestId": request_id }),
             SESSION_CALL,
+            Reply::WithReplica,
         );
         Box::pin(async move { call.await.map(drop) })
     }
@@ -769,10 +819,11 @@ impl Ports for RealPorts {
         role: CompanyRole,
         workstream_key: &str,
     ) -> BoxFuture<Result<String, PortError>> {
-        let call = self.self_arc().call_node_replica(
+        let call = self.call_node_keyed(
             "openChat",
             json!({ "cwd": cwd, "role": role, "workstreamKey": workstream_key }),
             SESSION_CALL,
+            Reply::WithReplica,
         );
         Box::pin(async move {
             let id = call.await?;
@@ -783,19 +834,21 @@ impl Ports for RealPorts {
     }
 
     fn wake(&self, session_id: &str) -> BoxFuture<Result<(), PortError>> {
-        let call = self.self_arc().call_node_replica(
+        let call = self.call_node_keyed(
             "wake",
             json!({ "sessionId": session_id }),
             SESSION_CALL,
+            Reply::WithReplica,
         );
         Box::pin(async move { call.await.map(drop) })
     }
 
     fn park(&self, session_id: &str) -> BoxFuture<Result<bool, PortError>> {
-        let call = self.self_arc().call_node_replica(
+        let call = self.call_node_keyed(
             "park",
             json!({ "sessionId": session_id }),
             SESSION_CALL,
+            Reply::WithReplica,
         );
         Box::pin(async move { Ok(call.await?.as_bool().unwrap_or(false)) })
     }
@@ -902,10 +955,11 @@ impl Ports for RealPorts {
         if !self.prepare {
             return None;
         }
-        let call = self.call_node(
+        let call = self.call_node_keyed(
             "prepareWorktree",
             json!({ "folder": folder, "repo": repo, "worktree": worktree }),
             SESSION_CALL,
+            Reply::Plain,
         );
         Some(Box::pin(async move { call.await.map(drop) }))
     }
@@ -1002,18 +1056,26 @@ impl Ports for RealPorts {
             "judge-{}",
             self.next_call.fetch_add(1, Ordering::SeqCst) + 1
         );
-        let call = self.call_node("judge", json!({ "id": id, "prompt": prompt }), JUDGE_CALL);
-        let cancel = self.call_node("judgeCancel", json!({ "id": id }), QUICK_CALL);
+        // The id is the key: a turn sent again after a pipe drop joins the one Node runs.
+        let call = self.call_node(
+            "judge",
+            json!({ "id": id, "prompt": prompt }),
+            JUDGE_CALL,
+            Reply::Plain,
+        );
+        let ports = self.self_arc();
         Box::pin(async move {
-            // Node's AbortSignal: the turn ends with the error its runner raises on abort.
-            let watcher = tokio::spawn(async move {
-                abort.aborted().await;
-                let _ = cancel.await;
-            });
-            let answer = call.await;
-            watcher.abort();
-            let answer = answer?;
-            Ok(answer["result"].as_str().unwrap_or_default().to_owned())
+            tokio::select! {
+                answer = call => Ok(answer?["result"].as_str().unwrap_or_default().to_owned()),
+                () = abort.aborted() => {
+                    // Node's AbortSignal; the cancel waits for the pipe as the turn would have.
+                    let cancel = ports.call_node("judgeCancel", json!({ "id": id }), QUICK_CALL, Reply::Cancel);
+                    tokio::spawn(async move {
+                        let _ = cancel.await;
+                    });
+                    Err(PortError::new("Giám khảo đã bị dừng."))
+                }
+            }
         })
     }
 
@@ -1160,6 +1222,7 @@ impl Ports for RealPorts {
             "setLiveRunnerLimits",
             json!({ "live": live, "retained": retained }),
             QUICK_CALL,
+            Reply::Plain,
         );
         tokio::spawn(async move {
             // Void in Node too: a lost one is set again by the next pass.
