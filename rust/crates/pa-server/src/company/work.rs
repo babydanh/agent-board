@@ -66,6 +66,37 @@ const CLOSE_WAIT: Duration = Duration::from_secs(15);
 /// One RR version counter per board process, never reset (design §12b.2 RR item 1).
 static REPLICA_VERSION: AtomicU64 = AtomicU64::new(0);
 
+/// The `callId`s Rust sends to `projects.prepareWorktree`: the projects slice runs a call id
+/// once and remembers it for the whole board, while the work items' keys restart in each
+/// folder, so each (folder, key) gets its own UUID (Node mints one per call,
+/// `rust/projects.ts:343`) and a key sent again reuses it. Scope: one per [`Work`]; a
+/// folder's ids go when it closes, so a reopened folder never reuses them.
+#[derive(Default)]
+struct PrepareIds(Mutex<std::collections::HashMap<(String, String), String>>);
+
+impl PrepareIds {
+    fn id_for(&self, dir: &str, key: &str) -> std::io::Result<String> {
+        if key.is_empty() {
+            return crate::discovery::random_uuid();
+        }
+        let mut ids = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = (dir.to_owned(), key.to_owned());
+        if let Some(id) = ids.get(&slot) {
+            return Ok(id.clone());
+        }
+        let id = crate::discovery::random_uuid()?;
+        ids.insert(slot, id.clone());
+        Ok(id)
+    }
+
+    fn forget(&self, dir: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(folder, _), _| folder != dir);
+    }
+}
+
 /// One open folder's instances.
 struct Entry {
     folder: Arc<Folder>,
@@ -94,6 +125,7 @@ pub struct Work {
     models: tokio::sync::OnceCell<pa_domain::company::state::CompanyModelResolution>,
     /// Runners turn id -> the squad run its live lines belong to.
     live_turns: Mutex<std::collections::HashMap<String, LiveTurn>>,
+    prepare_ids: PrepareIds,
 }
 
 impl std::fmt::Debug for Work {
@@ -192,6 +224,7 @@ impl Work {
             dist_dir,
             models: tokio::sync::OnceCell::new(),
             live_turns: Mutex::default(),
+            prepare_ids: PrepareIds::default(),
         })
     }
 
@@ -383,6 +416,7 @@ impl Work {
     /// Closes the folder's squad, then its work items (reverse order), and forgets it.
     pub async fn stop(&self, dir: &str) {
         self.entries().retain(|e| e.dir != dir);
+        self.prepare_ids.forget(dir);
         for method in ["squad.dispose", "workItems.dispose"] {
             let params = json!({ "namespaceDir": dir });
             if let Err(error) = self.services.call(method, params, CLOSE_WAIT).await {
@@ -562,12 +596,10 @@ impl Work {
         match (service, method) {
             ("workItems", "setLiveRunnerLimits") => Ok(Value::Null),
             ("workItems", "prepareWorktree") => {
-                // The projects slice runs a call id once; the work items' key is that id when sent.
-                let call_id = match params["key"].as_str() {
-                    Some(key) if !key.is_empty() => key.to_owned(),
-                    _ => crate::discovery::random_uuid()
-                        .map_err(|e| RpcError::service("Error", None, e.to_string()))?,
-                };
+                let call_id = self
+                    .prepare_ids
+                    .id_for(&dir, params["key"].as_str().unwrap_or(""))
+                    .map_err(|e| RpcError::service("Error", None, e.to_string()))?;
                 let call = json!({ "folder": params["folder"], "repo": params["repo"], "worktree": params["worktree"], "callId": call_id });
                 self.services
                     .call("projects.prepareWorktree", call, Duration::from_hours(24))
@@ -964,6 +996,22 @@ pub fn squad_call(kind: &str, msg: &Map<String, Value>, request_id: &str) -> (&'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TC-WORK-PREPARE-ID-01: two folders with the same key, and a reopened folder, get
+    /// different call ids; the same key sent again in one folder keeps its id.
+    #[test]
+    fn prepare_call_ids_are_unique_per_folder_and_stable_per_key() {
+        let ids = PrepareIds::default();
+        let first = ids.id_for("dir-a", "prepareWorktree-0").expect("id");
+        assert_eq!(ids.id_for("dir-a", "prepareWorktree-0").expect("id"), first);
+        let other = ids.id_for("dir-b", "prepareWorktree-0").expect("id");
+        assert_ne!(other, first, "second folder reused the first one's id");
+        ids.forget("dir-a");
+        let reopened = ids.id_for("dir-a", "prepareWorktree-0").expect("id");
+        assert_ne!(reopened, first, "reopened folder reused its old id");
+        let fresh = ids.id_for("dir-a", "").expect("id");
+        assert_ne!(fresh, ids.id_for("dir-a", "").expect("id"));
+    }
 
     fn msg(value: Value) -> Map<String, Value> {
         let Value::Object(map) = value else {
