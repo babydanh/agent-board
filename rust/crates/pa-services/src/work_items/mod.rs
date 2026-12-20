@@ -167,8 +167,12 @@ impl WorkItems {
             "$nodeReplica" => match self.live(&dir, generation) {
                 Some(instance) => {
                     instance.apply_replica(params);
+                    let after = params["settledAfter"].as_u64().unwrap_or(0);
+                    // Read before the resume: what the resumed timers and pass settle goes out as
+                    // frames of its own, which Node takes in any order around this answer.
+                    let state = instance.resync_state(after);
                     instance.resume();
-                    ready(Ok(instance.resync_state()))
+                    ready(Ok(state))
                 }
                 None => ready(Ok(Value::Null)),
             },

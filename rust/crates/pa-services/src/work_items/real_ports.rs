@@ -109,6 +109,8 @@ pub(super) struct RealPorts {
     claude_status: Mutex<Value>,
     /// The last settle seq and the newest settle frames (`SETTLED_KEPT`), for the resync.
     settled: Mutex<(u64, std::collections::VecDeque<(u64, Value)>)>,
+    /// Settle frames in seq order, to the one task that puts them on the wire.
+    settle_queue: mpsc::UnboundedSender<Value>,
     /// Callbacks a timer fired while no peer of this generation was connected, and passes skipped.
     parked: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     missed: AtomicBool,
@@ -125,6 +127,8 @@ impl RealPorts {
         input: &StartInput,
     ) -> Arc<Self> {
         let (run_views, mut views) = mpsc::unbounded_channel::<(RunKind, Value)>();
+        let (settle_queue, settles) = mpsc::unbounded_channel::<Value>();
+        tokio::spawn(send_settles(hub.clone(), generation, settles));
         let ports = Arc::new_cyclic(|this| Self {
             this: this.clone(),
             hub,
@@ -141,6 +145,7 @@ impl RealPorts {
             run_views,
             claude_status: Mutex::new(json!({ "state": "unknown" })),
             settled: Mutex::default(),
+            settle_queue,
             parked: Mutex::default(),
             missed: AtomicBool::new(false),
             disposed: AtomicBool::new(false),
@@ -194,15 +199,22 @@ impl RealPorts {
 
     /// The newest settle frames `{seq, item}`, oldest first: the resync answer carries them, so a
     /// frame the pipe lost is heard again (Node's settle listeners count a repeat once).
-    pub(super) fn settled_frames(&self) -> Value {
+    /// Only the frames after `after` (the newest seq Node heard in a row), oldest first, as many as
+    /// fit `budget` bytes (one at least); the flag says more are kept.
+    pub(super) fn settled_frames(&self, after: u64, budget: usize) -> (Value, bool) {
         let settled = lock(&self.settled);
-        Value::Array(
-            settled
-                .1
-                .iter()
-                .map(|(seq, item)| json!({ "seq": seq, "item": item }))
-                .collect(),
-        )
+        let mut frames = Vec::new();
+        let mut bytes = 0usize;
+        for (seq, item) in settled.1.iter().filter(|(seq, _)| *seq > after) {
+            let frame = json!({ "seq": seq, "item": item });
+            let size = serde_json::to_string(&frame).map_or(0, |text| text.len());
+            if !frames.is_empty() && bytes.saturating_add(size) > budget {
+                return (Value::Array(frames), true);
+            }
+            bytes = bytes.saturating_add(size);
+            frames.push(frame);
+        }
+        (Value::Array(frames), false)
     }
 
     pub(super) fn version(&self) -> u64 {
@@ -364,6 +376,18 @@ impl RealPorts {
                 Step::Done(done) => return done.map_err(PortError::new),
                 Step::Run(plan) => last = Some(run_command(plan).await),
             }
+        }
+    }
+}
+
+/// Puts one folder's settle frames on the wire one after the other, in seq order (each waits for
+/// the lossless budget before the next is queued). A frame without a peer of `generation`, or one
+/// the peer did not take, is read again from `settled_frames` at the resync. Ends with the ports.
+async fn send_settles(hub: Hub, generation: u64, mut frames: mpsc::UnboundedReceiver<Value>) {
+    let method = format!("{NAME}.itemSettled");
+    while let Some(frame) = frames.recv().await {
+        if hub.generation() == Some(generation) {
+            let _ = hub.notify_lossless(&method, &frame, None).await;
         }
     }
 }
@@ -896,27 +920,16 @@ impl Ports for RealPorts {
     }
 
     fn item_settled(&self, item: Value) {
-        let seq = {
-            let mut settled = lock(&self.settled);
-            settled.0 += 1;
-            let seq = settled.0;
-            if settled.1.len() >= SETTLED_KEPT {
-                settled.1.pop_front();
-            }
-            settled.1.push_back((seq, item.clone()));
-            seq
-        };
-        if !self.connected() {
-            return;
+        let mut settled = lock(&self.settled);
+        settled.0 += 1;
+        let seq = settled.0;
+        if settled.1.len() >= SETTLED_KEPT {
+            settled.1.pop_front();
         }
+        settled.1.push_back((seq, item.clone()));
+        // Queued under the lock that numbered it, so the queue holds the frames in seq order.
         let frame = json!({ "namespaceDir": self.namespace_dir(), "seq": seq, "item": item });
-        let notify = self
-            .hub
-            .notify_lossless(&format!("{NAME}.itemSettled"), &frame, None);
-        tokio::spawn(async move {
-            // A peer gone meanwhile reads the frame again from `settled_frames` at its resync.
-            let _ = notify.await;
-        });
+        let _ = self.settle_queue.send(frame);
     }
 
     fn now(&self) -> i64 {
@@ -1194,6 +1207,9 @@ impl Ports for RealPorts {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 impl RealPorts {
     /// `Ports` methods take `&self`; the futures they return own a strong handle instead.

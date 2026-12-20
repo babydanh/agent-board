@@ -95,6 +95,8 @@ let replicaCounter = 0;
 const START_MARGIN_MS = 5_000;
 /** Used when the hello reply named no `CLOSE_WAIT`. */
 const CLOSE_WAIT_FALLBACK_MS = 15_000;
+/** Settle seqs remembered above the contiguous mark before the oldest is let go. */
+const SETTLE_MEMORY_MAX = 512;
 /** Transport failures after which a `dispose` is sent again (never a service error). */
 const TRANSPORT_CODES: ReadonlySet<string> = new Set(['disconnected', 'not_connected', 'timeout']);
 
@@ -109,8 +111,10 @@ interface Folder {
   readonly judges: Map<string, AbortController>;
   /** A `scheduleReconcile` the pipe lost, sent again at the next resync. */
   reconcileLost: boolean;
-  /** The newest settle frame heard; a resync answer replays the newer ones the pipe lost. */
-  settledSeq: number;
+  /** Every settle seq up to this one was heard; the resync asks Rust for the frames after it. */
+  settledUpTo: number;
+  /** Seqs heard above `settledUpTo` (frames may arrive out of order around a resync). */
+  readonly settledHeard: Set<number>;
 }
 
 /** One `workItems.itemSettled` frame, as notified and as replayed in a resync answer. */
@@ -299,38 +303,67 @@ function clientState(client: RustRpcClient): ClientState {
   return shared;
 }
 
-/** Tells the settle listeners of a frame not heard yet (Node's squad counts a repeat once anyway). */
+/**
+ * Tells the settle listeners of a frame not heard yet, whatever order frames come in (a direct
+ * frame may overtake a resync answer). Node's squad counts a repeat once anyway.
+ */
 function settle(folder: Folder, frame: SettleFrame): void {
-  if (frame.seq <= folder.settledSeq) return;
-  folder.settledSeq = frame.seq;
+  if (frame.seq <= folder.settledUpTo || folder.settledHeard.has(frame.seq)) return;
+  folder.settledHeard.add(frame.seq);
+  while (folder.settledHeard.delete(folder.settledUpTo + 1)) folder.settledUpTo += 1;
+  while (folder.settledHeard.size > SETTLE_MEMORY_MAX) {
+    // A frame lost for good (older than what Rust keeps) must not hold the memory forever.
+    const oldest = Math.min(...folder.settledHeard);
+    folder.settledHeard.delete(oldest);
+    folder.settledUpTo = oldest;
+    while (folder.settledHeard.delete(folder.settledUpTo + 1)) folder.settledUpTo += 1;
+  }
   for (const listener of [...folder.settledListeners]) listener(frame.item);
 }
 
 /**
- * At resync: Rust gets the replica again and answers its state with its newest settle frames, of
- * which the ones the pipe lost are heard now; a lost reconcile is sent again.
+ * At resync: Rust gets the replica again and answers its state with the settle frames after
+ * `settledAfter` (bounded in bytes), of which the ones the pipe lost are heard now; when Rust has
+ * more it is asked again after the last one it sent. A lost reconcile is sent again.
  */
 function attach(client: RustRpcClient, namespaceDir: string, folder: Folder): void {
+  resyncFolder(client, namespaceDir, folder, folder.settledUpTo);
+  if (!folder.reconcileLost) return;
+  folder.reconcileLost = false;
+  scheduleReconcile(client, namespaceDir, folder);
+}
+
+function resyncFolder(
+  client: RustRpcClient,
+  namespaceDir: string,
+  folder: Folder,
+  settledAfter: number,
+): void {
   const replica = readReplica(folder);
   folder.lastSent = JSON.stringify(replica);
   client
-    .call<(FolderState & { settled?: SettleFrame[] }) | null>('workItems.$nodeReplica', {
-      namespaceDir,
-      ...fresh(replica),
-    })
+    .call<(FolderState & { settled?: SettleFrame[]; settledMore?: boolean }) | null>(
+      'workItems.$nodeReplica',
+      { namespaceDir, ...fresh(replica), settledAfter },
+    )
     .then((answer) => {
       if (answer === null) return;
-      const { settled, ...state } = answer;
+      const { settled, settledMore, ...state } = answer;
       applyState(folder, state);
       for (const frame of settled ?? []) settle(folder, frame);
+      const last = settled?.at(-1);
+      if (
+        settledMore === true &&
+        last !== undefined &&
+        clients.get(client)?.folders.get(namespaceDir) === folder
+      ) {
+        resyncFolder(client, namespaceDir, folder, last.seq);
+      }
     })
     .catch((error: unknown) => {
       folder.lastSent = undefined;
       console.warn(`[Pixel Agents] rust workItems.$nodeReplica failed: ${message(error)}`);
     });
-  if (!folder.reconcileLost) return;
-  folder.reconcileLost = false;
-  scheduleReconcile(client, namespaceDir, folder);
 }
 
 /** Void (§12b.1 rule 3): always carries a fresh replica; one the pipe lost is sent at the next resync. */
@@ -486,7 +519,8 @@ function startRustWorkItems(
       settledListeners: new Set(),
       judges: new Map(),
       reconcileLost: false,
-      settledSeq: 0,
+      settledUpTo: 0,
+      settledHeard: new Set(),
     };
     shared.folders.set(namespaceDir, folder);
     const replica = readReplica(folder);

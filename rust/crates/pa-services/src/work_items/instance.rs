@@ -12,6 +12,10 @@ use super::service::WorkItemService;
 use super::{Deps, Folders, Slot, company, lock};
 use crate::slices::{FolderLock, FolderLockShare};
 
+/// Bytes of settle frames one resync answer carries; Node asks again for the rest. Far below the
+/// 16 Mi characters Node accepts in one line (`rpcClient.ts`), whatever the state adds.
+const SETTLED_REPLY_MAX_BYTES: usize = 4 * 1024 * 1024;
+
 /// What `start` carries besides `namespaceDir`.
 pub(super) struct StartInput {
     pub workspace_path: String,
@@ -143,10 +147,13 @@ impl Instance {
         self.service.state_with(|| self.ports.version())
     }
 
-    /// The resync answer: the state plus the newest settle frames (`{seq, item}`).
-    pub(super) fn resync_state(&self) -> Value {
+    /// The resync answer: the state plus the settle frames newer than `after` (`{seq, item}`, oldest
+    /// first), at most `SETTLED_REPLY_MAX_BYTES` of them; `settledMore` when more are kept.
+    pub(super) fn resync_state(&self, after: u64) -> Value {
         let mut state = self.state();
-        state["settled"] = self.ports.settled_frames();
+        let (frames, more) = self.ports.settled_frames(after, SETTLED_REPLY_MAX_BYTES);
+        state["settled"] = frames;
+        state["settledMore"] = json!(more);
         state
     }
 

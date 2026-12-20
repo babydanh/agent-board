@@ -338,6 +338,21 @@ function dropPipe(client: RustRpcClient): Promise<void> {
   return resynced;
 }
 
+/** Hands a `workItems.itemSettled` frame to the stub as if Rust had sent it. */
+function settleDelivery(
+  client: RustRpcClient,
+  world: World,
+): (seq: number, item: WorkItem) => void {
+  const listeners = (
+    client as unknown as { listeners: Map<string, Set<(params: unknown) => void>> }
+  ).listeners;
+  return (seq, item) => {
+    for (const listener of [...(listeners.get('workItems.itemSettled') ?? [])]) {
+      listener({ namespaceDir: world.namespaceDir, seq, item });
+    }
+  };
+}
+
 function itemOf(wiring: WorkItemWiring, id: string): WorkItem {
   const item = wiring.service.get(id);
   if (item === undefined) throw new Error('no work item ' + id);
@@ -747,6 +762,101 @@ for (const implementation of implementations) {
         await dropPipe(client);
         await until('the settle heard again', () => heard.length > 0);
         expect(heard.map((item) => [item.id, item.status])).toEqual([[id, 'done']]);
+      },
+    );
+
+    it('TC-CONF-WI-SETTLE-04 two items settled back to back are both heard', async () => {
+      world.coordinator.add({ id: 's-worker', status: 'busy' });
+      const ids = [
+        await w().service.create({
+          requestId: rid(),
+          text: 'Chốt một',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        }),
+        await w().service.create({
+          requestId: rid(),
+          text: 'Chốt hai',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        }),
+      ];
+      const heard: string[] = [];
+      w().service.onItemSettled((item) => heard.push(item.id));
+      await Promise.all(
+        ids.map((id) => w().service.mark({ requestId: rid(), id, verdict: 'done' })),
+      );
+      await until('both settles heard', () => heard.length >= 2);
+      await sleep(200);
+      expect([...heard].sort()).toEqual([...ids].sort());
+    });
+
+    it.runIf(implementation.rust)(
+      'TC-CONF-WI-SETTLE-02 settle frames heard out of seq order are each heard once',
+      async () => {
+        world.coordinator.add({ id: 's-worker', status: 'busy' });
+        const first = await w().service.create({
+          requestId: rid(),
+          text: 'Khung một',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        });
+        const second = await w().service.create({
+          requestId: rid(),
+          text: 'Khung hai',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        });
+        const heard: string[] = [];
+        w().service.onItemSettled((item) => heard.push(item.id));
+        const deliver = settleDelivery(implementation.client(), world);
+        deliver(1002, itemOf(w(), second));
+        deliver(1001, itemOf(w(), first));
+        deliver(1002, itemOf(w(), second));
+        expect(heard).toEqual([second, first]);
+      },
+    );
+
+    it.runIf(implementation.rust)(
+      'TC-CONF-WI-SETTLE-03 a direct settle frame that arrives before the resync answer hides none of its frames',
+      async () => {
+        world.coordinator.add({ id: 's-worker', status: 'busy' });
+        const id = await w().service.create({
+          requestId: rid(),
+          text: 'Chốt chen giữa resync',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        });
+        const other = await w().service.create({
+          requestId: rid(),
+          text: 'Khung trực tiếp',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        });
+        const heard: WorkItem[] = [];
+        w().service.onItemSettled((item) => heard.push(item));
+        const client = implementation.client();
+        const listeners = (client as unknown as { listeners: Map<string, unknown> }).listeners;
+        const settled = listeners.get('workItems.itemSettled');
+        listeners.set('workItems.itemSettled', new Set());
+        try {
+          await w().service.mark({ requestId: rid(), id, verdict: 'done' });
+        } finally {
+          listeners.set('workItems.itemSettled', settled);
+        }
+        // The resync answer is held back while a newer frame comes straight from Rust.
+        const held = gate<void>();
+        const patched = client as unknown as { call: RustRpcClient['call'] };
+        const call = client.call.bind(client);
+        patched.call = (async (method: string, params?: unknown, deadline?: number | null) => {
+          const answer: unknown = await call(method, params, deadline);
+          if (method === 'workItems.$nodeReplica') await held.promise;
+          return answer;
+        }) as RustRpcClient['call'];
+        try {
+          await dropPipe(client);
+          settleDelivery(client, world)(1_000_000, itemOf(w(), other));
+          held.resolve();
+          await until('the lost settle heard', () =>
+            heard.some((item) => item.id === id && item.status === 'done'),
+          );
+        } finally {
+          delete (patched as { call?: unknown }).call;
+        }
       },
     );
 
