@@ -27,10 +27,16 @@ pub(crate) struct Guard {
     /// Where `who.py prune` is looked for (`~/.omp/scripts`).
     home: PathBuf,
     report: Mutex<Option<Value>>,
-    timer: Mutex<Option<tokio::task::AbortHandle>>,
+    timer: Mutex<Option<Timer>>,
     times: Mutex<Times>,
-    /// What the timer runs, and whether a scan of it is in flight now.
+    /// What the timer runs.
     scan: Mutex<Option<Scan>>,
+}
+
+/// One start's timer task and whether a scan of that task is in flight now: a flag per start,
+/// so an aborted task whose marker drops late never clears the flag of the task after it.
+struct Timer {
+    task: tokio::task::AbortHandle,
     running: Arc<AtomicBool>,
 }
 
@@ -56,7 +62,6 @@ impl Guard {
             timer: Mutex::new(None),
             times: Mutex::new(Times::default()),
             scan: Mutex::new(None),
-            running: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -74,43 +79,53 @@ impl Guard {
         on_report: impl Fn(&Value) + Send + Sync + 'static,
     ) {
         let mut timer = lock(&self.timer);
-        let live = timer.as_ref().is_some_and(|task| !task.is_finished());
-        if live && self.running.load(Ordering::SeqCst) && lock(&self.scan).as_ref() == Some(&scan) {
+        let in_flight = timer.as_ref().is_some_and(|current| {
+            !current.task.is_finished() && current.running.load(Ordering::SeqCst)
+        });
+        if in_flight && lock(&self.scan).as_ref() == Some(&scan) {
             return;
         }
         *lock(&self.scan) = Some(scan.clone());
         let guard = Arc::clone(self);
+        let running = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&running);
         let task = tokio::spawn(async move {
             let mut ticks = tokio::time::interval(SCAN_INTERVAL);
             loop {
                 ticks.tick().await;
                 // One tick at a time, as Node's `running` flag allows: the loop awaits it.
-                if let Err(message) = guard.tick(&scan, &on_report).await {
+                if let Err(message) = guard.tick(&scan, &flag, &on_report).await {
                     eprintln!("[Pixel Agents] Local git guard failed: {message}");
                 }
             }
         });
-        if let Some(old) = timer.replace(task.abort_handle()) {
-            old.abort();
+        let next = Timer {
+            task: task.abort_handle(),
+            running,
+        };
+        if let Some(old) = timer.replace(next) {
+            old.task.abort();
         }
     }
 
     /// `stop`: the timer and any running scan end (its child is killed on drop).
     pub(crate) fn stop(&self) {
         if let Some(timer) = lock(&self.timer).take() {
-            timer.abort();
+            timer.task.abort();
         }
     }
 
     async fn tick(
         &self,
         scan: &Scan,
+        running: &Arc<AtomicBool>,
         on_report: &(impl Fn(&Value) + Send + Sync),
     ) -> Result<(), String> {
-        if !tokio::fs::try_exists(&scan.script).await.unwrap_or(false) {
+        // No roots scans nothing: the script itself would fall back to its working directory.
+        if scan.roots.is_empty() || !tokio::fs::try_exists(&scan.script).await.unwrap_or(false) {
             return Ok(());
         }
-        let _running = Running::set(&self.running);
+        let _running = Running::set(running);
         let times = *lock(&self.times);
         let backup = times
             .backup
