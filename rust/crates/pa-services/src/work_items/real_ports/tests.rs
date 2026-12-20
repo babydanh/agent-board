@@ -1,13 +1,16 @@
 //! Settle frames of one folder: in seq order on the wire, and the resync's share of them.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use pa_domain::company::work_items::worktree::CommandPlan;
-use pa_rpc::{Endpoint, Hub, Registry, RpcClient, RpcServer, Secret};
+use pa_rpc::{BoxFuture, Endpoint, Hub, Registry, RpcClient, RpcError, RpcServer, Secret, Service};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use super::{COMMAND_OUTPUT_MAX_BYTES, RealPorts, run_command};
 use crate::work_items::Deps;
+use crate::work_items::NAME;
 use crate::work_items::instance::StartInput;
 use crate::work_items::ports::Ports as _;
 
@@ -39,12 +42,17 @@ fn seqs(frames: &Value) -> Vec<u64> {
 
 /// A served hub with a Node client of `generation` connected to it.
 async fn connected(generation: u64) -> (RpcServer, Hub, RpcClient) {
+    connected_with(generation, Registry::new()).await
+}
+
+/// `connected`, the client answering reverse calls with `handlers`.
+async fn connected_with(generation: u64, handlers: Registry) -> (RpcServer, Hub, RpcClient) {
     let registry = Registry::new();
     let hub = registry.hub();
     let endpoint = Endpoint::fresh().expect("an endpoint");
     let secret = Secret::generate().expect("a secret");
     let server = RpcServer::serve(&endpoint, secret.clone(), registry).expect("serve");
-    let client = RpcClient::connect_as(&endpoint, secret, Registry::new(), generation)
+    let client = RpcClient::connect_as(&endpoint, secret, handlers, generation)
         .await
         .expect("connect");
     for _ in 0..400 {
@@ -136,4 +144,86 @@ async fn command_output_past_the_cap_should_end_the_command_as_node_max_buffer_d
     assert_ne!(result.code, 0, "a command past maxBuffer fails");
     assert_eq!(result.stderr, "stdout maxBuffer length exceeded");
     assert!(result.stdout.len() <= COMMAND_OUTPUT_MAX_BYTES);
+}
+
+/// Node's side of the reverse calls: each one is heard, none is answered.
+struct Unanswered(mpsc::UnboundedSender<Value>);
+
+impl Service for Unanswered {
+    fn call(&self, _method: &str, params: Value) -> BoxFuture<Result<Value, RpcError>> {
+        let _ = self.0.send(params);
+        Box::pin(std::future::pending())
+    }
+}
+
+/// Ports whose Node client of generation 7 hears the reverse calls on `calls` and never answers.
+async fn unanswered() -> (
+    RpcServer,
+    RpcClient,
+    Arc<RealPorts>,
+    mpsc::UnboundedReceiver<Value>,
+) {
+    let (heard, calls) = mpsc::unbounded_channel();
+    let handlers = Registry::new().with(NAME, Arc::new(Unanswered(heard)));
+    let (server, hub, client) = connected_with(7, handlers).await;
+    let ports = RealPorts::new(hub, deps(), 7, "C:/ns", &input());
+    (server, client, ports, calls)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_node_got_should_end_with_its_outcome_unknown_when_the_dispose_cuts_the_wait() {
+    let (_server, client, ports, mut calls) = unanswered().await;
+    let submit = tokio::spawn(ports.submit("s-1", "Việc", "company", "r-1"));
+    tokio::time::timeout(Duration::from_secs(10), calls.recv())
+        .await
+        .expect("the call heard in time")
+        .expect("a call");
+    // The pipe drops with the call in flight, then the folder closes.
+    drop(client);
+    ports.dispose();
+    let answer = tokio::time::timeout(Duration::from_secs(10), submit)
+        .await
+        .expect("the call ends in time")
+        .expect("the call's task");
+    let error = answer.expect_err("no answer came");
+    assert!(error.is_outcome_unknown(), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_call_never_sent_should_end_as_disconnected_when_the_dispose_cuts_the_wait() {
+    let ports = RealPorts::new(Registry::new().hub(), deps(), 1, "C:/ns", &input());
+    let submit = tokio::spawn(ports.submit("s-1", "Việc", "company", "r-1"));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    ports.dispose();
+    let answer = tokio::time::timeout(Duration::from_secs(10), submit)
+        .await
+        .expect("the call ends in time")
+        .expect("the call's task");
+    let error = answer.expect_err("no peer, no answer");
+    assert!(!error.is_outcome_unknown(), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reverse_call_should_tell_node_how_long_its_key_may_be_sent_again() {
+    let (_server, _client, ports, mut calls) = unanswered().await;
+    let submit = tokio::spawn(ports.submit("s-1", "Việc", "company", "r-1"));
+    let params = tokio::time::timeout(Duration::from_secs(10), calls.recv())
+        .await
+        .expect("the call heard in time")
+        .expect("a call");
+    submit.abort();
+    let keep = params["keepMs"].as_u64().expect("keepMs");
+    // SESSION_CALL (15 min) from the call, less what passed before it went out.
+    assert!((14 * 60_000..=15 * 60_000).contains(&keep), "{keep}");
+}
+
+#[tokio::test]
+async fn the_resync_should_name_the_oldest_settle_frame_kept() {
+    let ports = RealPorts::new(Registry::new().hub(), deps(), 1, "C:/ns", &input());
+    assert_eq!(ports.settled_oldest(), None);
+    for n in 1..=300 {
+        ports.item_settled(json!({ "id": n }));
+    }
+    // SETTLED_KEPT (256) frames kept: 45..=300.
+    assert_eq!(ports.settled_oldest(), Some(45));
 }

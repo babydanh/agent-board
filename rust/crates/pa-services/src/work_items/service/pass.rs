@@ -742,6 +742,8 @@ impl WorkItemService {
             .await;
         let mut st = self.st();
         match opened {
+            // Node may have opened it: the item stays queued for the next start, not failed.
+            Err(error) if error.is_outcome_unknown() => false,
             Err(error) => {
                 // A full omp runner pool is temporary: the item waits and the next pass tries it again.
                 if error.code.as_deref() == Some("company_pool_full") {
@@ -875,6 +877,10 @@ impl WorkItemService {
             .prepare_worktree(&folder, repo, &worktree.path)
             && let Err(error) = prepare.await
         {
+            // Node may have run the script: nothing is decided for the item now.
+            if error.is_outcome_unknown() {
+                return None;
+            }
             let mut st = self.st();
             if let Some(entry) = st.items.get_mut(&item.id) {
                 entry.worktree = Some(worktree);
@@ -1005,7 +1011,8 @@ impl WorkItemService {
         });
         if let Err(error) = sent {
             st.reply_at_send.remove(id);
-            if current {
+            // The agent may have the prompt: the item stays running for the next start's grace check.
+            if current && !error.is_outcome_unknown() {
                 st.fail(
                     id,
                     &reason::send_failed(&error.message),

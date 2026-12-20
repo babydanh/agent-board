@@ -95,9 +95,14 @@ let replicaCounter = 0;
 const START_MARGIN_MS = 5_000;
 /** Used when the hello reply named no `CLOSE_WAIT`. */
 const CLOSE_WAIT_FALLBACK_MS = 15_000;
-/** Reverse-call answers kept per folder, and how long a settled one is kept. */
+/** Reverse-call answers kept per folder (running ones are never dropped for room). */
 const ANSWER_MEMORY_MAX = 256;
+/** How long an answer is kept when Rust named no `keepMs`. */
 const ANSWER_TTL_MS = 10 * 60_000;
+/** The longest `keepMs` honoured: Rust's longest reverse call (a judge turn, 6 h) and a margin. */
+const ANSWER_KEEP_MAX_MS = 7 * 60 * 60_000;
+/** Added to `keepMs`, and kept past the settle, for the resend's own time on the wire. */
+const ANSWER_KEEP_MARGIN_MS = 60_000;
 /** Settle seqs remembered above the contiguous mark before the oldest is let go. */
 const SETTLE_MEMORY_MAX = 512;
 /** Transport failures after which a `dispose` is sent again (never a service error). */
@@ -122,10 +127,11 @@ interface Folder {
   readonly settledHeard: Set<number>;
 }
 
-/** A reverse call Rust made, kept by its key: running, or settled at `settledAt`. */
+/** A reverse call Rust made, kept by its key: running, or settled at `settledAt`; kept until `keepUntil`. */
 interface Answer {
   readonly promise: Promise<unknown>;
   settledAt: number | undefined;
+  keepUntil: number;
 }
 
 /** One `workItems.itemSettled` frame, as notified and as replayed in a resync answer. */
@@ -211,30 +217,67 @@ function folderOf(shared: ClientState, params: unknown): Folder {
 /**
  * Runs a reverse call once per key (§12b.2 B): a pipe drop leaves Rust without the answer, so Rust
  * sends the call again with the same key and gets the first run's result, or joins it while it
- * runs. Bounded by count and by time since the answer.
+ * runs. Each send names `keepMs`, how long Rust may still send the key again: the answer is kept
+ * that long (capped), so a resync after a long sleep never runs it twice.
  */
-function once(folder: Folder, key: unknown, run: () => Promise<unknown>): Promise<unknown> {
+function once(
+  folder: Folder,
+  key: unknown,
+  keepMs: unknown,
+  run: () => Promise<unknown>,
+): Promise<unknown> {
   if (typeof key !== 'string') return run();
+  const now = Date.now();
+  const keep =
+    Math.min(
+      typeof keepMs === 'number' && keepMs >= 0 ? keepMs : ANSWER_TTL_MS,
+      ANSWER_KEEP_MAX_MS,
+    ) + ANSWER_KEEP_MARGIN_MS;
   const known = folder.answers.get(key);
-  if (known !== undefined) return known.promise;
-  const answer: Answer = { promise: run(), settledAt: undefined };
+  if (known !== undefined) {
+    known.keepUntil = Math.max(known.keepUntil, now + keep);
+    return known.promise;
+  }
+  const answer: Answer = { promise: run(), settledAt: undefined, keepUntil: now + keep };
   const settled = (): void => {
     answer.settledAt = Date.now();
+    answer.keepUntil = Math.max(answer.keepUntil, answer.settledAt + ANSWER_KEEP_MARGIN_MS);
   };
   answer.promise.then(settled, settled);
   folder.answers.set(key, answer);
-  const now = Date.now();
-  for (const [old, entry] of folder.answers) {
-    const stale = entry.settledAt !== undefined && now - entry.settledAt > ANSWER_TTL_MS;
-    if (stale || folder.answers.size > ANSWER_MEMORY_MAX) folder.answers.delete(old);
-  }
+  forgetAnswers(folder, now);
   return answer.promise;
+}
+
+/** Drops the expired answers, then, past the cap, the settled ones that expire first; never a running one. */
+function forgetAnswers(folder: Folder, now: number): void {
+  for (const [key, entry] of folder.answers) {
+    if (entry.settledAt !== undefined && now > entry.keepUntil) folder.answers.delete(key);
+  }
+  if (folder.answers.size <= ANSWER_MEMORY_MAX) return;
+  const settled = [...folder.answers]
+    .filter(([, entry]) => entry.settledAt !== undefined)
+    .sort(([, a], [, b]) => a.keepUntil - b.keepUntil);
+  for (const [key] of settled) {
+    if (folder.answers.size <= ANSWER_MEMORY_MAX) return;
+    folder.answers.delete(key);
+  }
+}
+
+/** `keepMs` of a reverse call's params. */
+function keepOf(params: unknown): unknown {
+  return (params as { keepMs?: unknown } | null)?.keepMs;
 }
 
 /** B handlers: what Rust reaches of Node's coordinator, judge and runtime, per folder. */
 function reverse(shared: ClientState): Record<string, (params: unknown) => Promise<unknown>> {
-  const withReplica = (folder: Folder, key: unknown, run: () => Promise<unknown>) =>
-    once(folder, key, async () => {
+  const withReplica = (
+    folder: Folder,
+    params: unknown,
+    key: unknown,
+    run: () => Promise<unknown>,
+  ) =>
+    once(folder, key, keepOf(params), async () => {
       const result = await run();
       return { result: result ?? null, replica: fresh(readReplica(folder)) };
     });
@@ -242,7 +285,7 @@ function reverse(shared: ClientState): Record<string, (params: unknown) => Promi
     submit: async (params) => {
       const folder = folderOf(shared, params);
       const { sessionId, text, mode, requestId, key } = params as Record<string, string>;
-      return withReplica(folder, key, () =>
+      return withReplica(folder, params, key, () =>
         folder.options.coordinator.submitPrompt({
           requestId,
           text,
@@ -255,19 +298,21 @@ function reverse(shared: ClientState): Record<string, (params: unknown) => Promi
     openChat: async (params) => {
       const folder = folderOf(shared, params);
       const { cwd, role, workstreamKey, key } = params as Record<string, string>;
-      return withReplica(folder, key, () =>
+      return withReplica(folder, params, key, () =>
         folder.options.coordinator.openNewChat({ cwd, role: role as CompanyRole, workstreamKey }),
       );
     },
     park: async (params) => {
       const folder = folderOf(shared, params);
       const { sessionId, key } = params as Record<string, string>;
-      return withReplica(folder, key, () => folder.options.coordinator.parkSquadSession(sessionId));
+      return withReplica(folder, params, key, () =>
+        folder.options.coordinator.parkSquadSession(sessionId),
+      );
     },
     wake: async (params) => {
       const folder = folderOf(shared, params);
       const { sessionId, key } = params as Record<string, string>;
-      return withReplica(folder, key, () => wake(folder.options.coordinator, sessionId));
+      return withReplica(folder, params, key, () => wake(folder.options.coordinator, sessionId));
     },
     setLiveRunnerLimits: async (params) => {
       const folder = folderOf(shared, params);
@@ -278,7 +323,7 @@ function reverse(shared: ClientState): Record<string, (params: unknown) => Promi
     prepareWorktree: async (params) => {
       const folder = folderOf(shared, params);
       const { folder: root, repo, worktree, key } = params as Record<string, string>;
-      return once(folder, key, async () => {
+      return once(folder, key, keepOf(params), async () => {
         const prepare = folder.options.prepareWorktree;
         if (prepare !== undefined) await prepare({ folder: root, repo, worktree });
         return null;
@@ -288,7 +333,7 @@ function reverse(shared: ClientState): Record<string, (params: unknown) => Promi
       const folder = folderOf(shared, params);
       const { id, prompt } = params as Record<string, string>;
       // The turn's id is its key: a turn sent again after a pipe drop joins this one.
-      return once(folder, id, async () => {
+      return once(folder, id, keepOf(params), async () => {
         const controller = new AbortController();
         folder.judges.set(id, controller);
         try {
@@ -362,6 +407,19 @@ function settle(folder: Folder, frame: SettleFrame): void {
 }
 
 /**
+ * Frames older than `oldest` (the oldest Rust still keeps) are gone for good: the mark moves past
+ * them, so the resync no longer asks for them again and again.
+ */
+function skipLost(folder: Folder, oldest: number | null | undefined): void {
+  if (typeof oldest !== 'number' || oldest <= folder.settledUpTo + 1) return;
+  folder.settledUpTo = oldest - 1;
+  for (const seq of folder.settledHeard) {
+    if (seq <= folder.settledUpTo) folder.settledHeard.delete(seq);
+  }
+  while (folder.settledHeard.delete(folder.settledUpTo + 1)) folder.settledUpTo += 1;
+}
+
+/**
  * At resync: Rust gets the replica again and answers its state with the settle frames after
  * `settledAfter` (bounded in bytes), of which the ones the pipe lost are heard now; when Rust has
  * more it is asked again after the last one it sent. A lost reconcile is sent again.
@@ -382,14 +440,19 @@ function resyncFolder(
   const replica = readReplica(folder);
   folder.lastSent = JSON.stringify(replica);
   client
-    .call<(FolderState & { settled?: SettleFrame[]; settledMore?: boolean }) | null>(
-      'workItems.$nodeReplica',
-      { namespaceDir, ...fresh(replica), settledAfter },
-    )
+    .call<
+      | (FolderState & {
+          settled?: SettleFrame[];
+          settledMore?: boolean;
+          settledOldest?: number | null;
+        })
+      | null
+    >('workItems.$nodeReplica', { namespaceDir, ...fresh(replica), settledAfter })
     .then((answer) => {
       if (answer === null) return;
-      const { settled, settledMore, ...state } = answer;
+      const { settled, settledMore, settledOldest, ...state } = answer;
       applyState(folder, state);
+      skipLost(folder, settledOldest);
       for (const frame of settled ?? []) settle(folder, frame);
       const last = settled?.at(-1);
       if (

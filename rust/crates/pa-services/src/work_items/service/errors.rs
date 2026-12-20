@@ -33,6 +33,13 @@ pub(super) fn plain(message: impl Into<String>) -> Refusal {
     }
 }
 
+impl Refusal {
+    /// A port call Node may have run, whose answer the dispose cut off (`PortError::outcome_unknown`).
+    pub(super) fn is_outcome_unknown(&self) -> bool {
+        self.code.as_deref() == Some(crate::work_items::ports::OUTCOME_UNKNOWN)
+    }
+}
+
 impl From<PortError> for Refusal {
     fn from(error: PortError) -> Self {
         Self {

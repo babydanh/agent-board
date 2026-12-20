@@ -116,6 +116,8 @@ pub(super) struct Data {
     pub live_limits: Vec<(u64, u64)>,
     pub parked: Vec<String>,
     pub woken: Vec<String>,
+    /// Reverse calls (`submit`, `openChat`) Node got but whose answer the dispose cut off.
+    pub unknown: HashSet<&'static str>,
     timers: Vec<Timer>,
     judge_calls: Vec<JudgeCall>,
     listener: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -188,6 +190,7 @@ impl Fake {
                 live_limits: Vec::new(),
                 parked: Vec::new(),
                 woken: Vec::new(),
+                unknown: HashSet::new(),
                 timers: Vec::new(),
                 judge_calls: Vec::new(),
                 listener: None,
@@ -350,9 +353,12 @@ impl Ports for Fake {
         mode: &str,
         _request_id: &str,
     ) -> BoxFuture<Result<(), PortError>> {
-        self.d()
-            .submits
+        let mut d = self.d();
+        d.submits
             .push((session_id.to_owned(), text.to_owned(), mode.to_owned()));
+        if d.unknown.contains("submit") {
+            return Box::pin(async { Err(PortError::outcome_unknown()) });
+        }
         Self::ok(())
     }
 
@@ -363,6 +369,10 @@ impl Ports for Fake {
         workstream_key: &str,
     ) -> BoxFuture<Result<String, PortError>> {
         let mut d = self.d();
+        if d.unknown.contains("openChat") {
+            d.chats_opened += 1;
+            return Box::pin(async { Err(PortError::outcome_unknown()) });
+        }
         if d.pool_full {
             return Box::pin(async {
                 Err(PortError {

@@ -221,6 +221,11 @@ impl RealPorts {
         (Value::Array(frames), false)
     }
 
+    /// The seq of the oldest settle frame kept: Node stops waiting for the ones before it.
+    pub(super) fn settled_oldest(&self) -> Option<u64> {
+        lock(&self.settled).1.front().map(|(seq, _)| *seq)
+    }
+
     pub(super) fn version(&self) -> u64 {
         self.version.load(Ordering::SeqCst)
     }
@@ -282,7 +287,10 @@ impl RealPorts {
     /// A dropped pipe leaves its outcome unknown (Node may have done it), so it is not an answer:
     /// the call waits for this folder's resync and is sent again with the same params, `key`
     /// included (Node answers a key it already ran with that run's result), until `timeout` from
-    /// the first send. The instance's dispose ends the wait (a judge cancel still goes out).
+    /// when the call was made (a wait for the pipe counts). Each send carries `keepMs`, how long
+    /// the key may still be sent again, so Node keeps its answer that long. The instance's dispose
+    /// ends the wait (a judge cancel still goes out): a call Node got at least once then ends with
+    /// `PortError::outcome_unknown`, one never sent as disconnected.
     fn call_node(
         &self,
         method: &str,
@@ -290,8 +298,7 @@ impl RealPorts {
         timeout: Duration,
         reply: Reply,
     ) -> BoxFuture<Result<Value, PortError>> {
-        let call = self.self_arc().call_again(method, params, timeout, reply);
-        Box::pin(async move { call.await.map_err(|error| port_error(&error)) })
+        self.self_arc().call_again(method, params, timeout, reply)
     }
 
     /// `call_node` for a call that changes Node state: it carries a key of its own.
@@ -313,22 +320,29 @@ impl RealPorts {
         mut params: Value,
         timeout: Duration,
         reply: Reply,
-    ) -> BoxFuture<Result<Value, RpcError>> {
+    ) -> BoxFuture<Result<Value, PortError>> {
         params["namespaceDir"] = json!(self.namespace_dir());
         let method = format!("{NAME}.{method}");
         let deadline = tokio::time::Instant::now() + timeout;
         Box::pin(async move {
+            let mut sent = false;
             loop {
                 let mut resumed = self.resumed.subscribe();
                 if reply != Reply::Cancel && self.disposed.load(Ordering::SeqCst) {
-                    return Err(RpcError::Disconnected);
+                    return Err(if sent {
+                        PortError::outcome_unknown()
+                    } else {
+                        port_error(&RpcError::Disconnected)
+                    });
                 }
                 if self.connected() {
                     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if left.is_zero() {
-                        return Err(RpcError::Timeout(timeout));
+                        return Err(port_error(&RpcError::Timeout(timeout)));
                     }
-                    let params = params.clone();
+                    let mut params = params.clone();
+                    params["keepMs"] = json!(u64::try_from(left.as_millis()).unwrap_or(u64::MAX));
+                    sent = true;
                     let answer = match reply {
                         Reply::WithReplica => {
                             call_node_with_replica(&self.hub, &method, params, left, &self.replica)
@@ -338,12 +352,14 @@ impl RealPorts {
                     };
                     match answer {
                         Err(RpcError::Disconnected | RpcError::NotConnected) => {}
-                        other => return other,
+                        other => return other.map_err(|error| port_error(&error)),
                     }
                 }
                 tokio::select! {
                     _ = resumed.changed() => {}
-                    () = tokio::time::sleep_until(deadline) => return Err(RpcError::Timeout(timeout)),
+                    () = tokio::time::sleep_until(deadline) => {
+                        return Err(port_error(&RpcError::Timeout(timeout)));
+                    }
                 }
             }
         })

@@ -30,3 +30,30 @@ async fn create_should_send_a_fresh_item_to_a_free_pane_and_review_it_with_the_s
     assert_eq!(f.status(&id), "review");
     assert_eq!(f.item(&id)["result"], "Bước 1\nXong");
 }
+
+#[tokio::test]
+async fn a_prompt_node_got_before_the_dispose_cut_its_answer_should_leave_the_item_running() {
+    let f = Fixture::open().await;
+    f.fake.add_session("s-worker", "idle", "worker", None);
+    f.fake.d().unknown.insert("submit");
+    let id = f
+        .create(json!({"text": "Gửi lúc đóng", "assignee": {"kind": "session", "sessionId": "s-worker"}}))
+        .await;
+    f.settle().await;
+    assert_eq!(f.fake.d().submits.len(), 1);
+    // The agent may have the prompt: the next start's grace check decides, not a failure now.
+    assert_eq!(f.status(&id), "running");
+}
+
+#[tokio::test]
+async fn a_chat_node_opened_before_the_dispose_cut_its_answer_should_not_fail_the_item() {
+    let f = Fixture::open().await;
+    f.fake.d().unknown.insert("openChat");
+    let id = f
+        .create(json!({"text": "Mở phiên lúc đóng", "assignee": {"kind": "new-session"}}))
+        .await;
+    f.settle().await;
+    // Still queued, a later pass may try again (after a real dispose none runs).
+    assert!(f.fake.d().chats_opened >= 1);
+    assert_eq!(f.status(&id), "queued");
+}

@@ -927,6 +927,9 @@ for (const implementation of implementations) {
         await closing;
         expect(world.coordinator.submits).toHaveLength(1);
         expect(fs.existsSync(path.join(world.namespaceDir, 'rust-instance.lock'))).toBe(false);
+        // Node ran the prompt: the item is not failed for an answer the close cut off.
+        const file = JSON.parse(world.file() ?? '{}') as { items?: { status: string }[] };
+        expect(file.items?.map((item) => item.status)).toEqual(['running']);
       },
     );
 
@@ -988,3 +991,138 @@ for (const implementation of implementations) {
     );
   });
 }
+
+describe('work items stub over a scripted Rust peer', () => {
+  type Reverse = (params: unknown) => Promise<unknown>;
+  /** A reverse call's resend window in Rust (`SESSION_CALL`). */
+  const KEEP_MS = 15 * 60_000;
+  let world: World;
+  let now = 1_000_000_000;
+
+  beforeEach(() => {
+    world = createWorld();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(world.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  const folderState = () => ({
+    version: 1,
+    message: { items: [] },
+    archived: [],
+    settings: {},
+  });
+
+  const scripted = () => {
+    const handlers = new Map<string, Reverse>();
+    const resyncs: (() => void)[] = [];
+    const sent: { method: string; params: unknown }[] = [];
+    const answers = new Map<string, unknown>([['workItems.start', folderState()]]);
+    const client = {
+      closeWaitMs: 1_000,
+      handle: (method: string, handler: Reverse) => {
+        handlers.set(method, handler);
+        return () => handlers.delete(method);
+      },
+      onNotification: () => () => undefined,
+      onResync: (listener: () => void) => {
+        resyncs.push(listener);
+        return () => undefined;
+      },
+      call: (method: string, params: unknown) => {
+        sent.push({ method, params });
+        return Promise.resolve(answers.get(method) ?? null);
+      },
+    } as unknown as RustRpcClient;
+    return {
+      client,
+      sent,
+      answer(method: string, value: unknown): void {
+        answers.set(method, value);
+      },
+      reverse(method: string): Reverse {
+        const handler = handlers.get(method);
+        if (handler === undefined) throw new Error('no handler ' + method);
+        return handler;
+      },
+      resync(): void {
+        for (const listener of resyncs) listener();
+      },
+    };
+  };
+
+  /** `workItems.submit` as Rust sends it, with its key and how long Rust may send that key again. */
+  const prompt = (key: string, keepMs: number) => ({
+    namespaceDir: world.namespaceDir,
+    sessionId: 's-worker',
+    text: 'Việc ' + key,
+    mode: 'company',
+    requestId: rid(),
+    key,
+    keepMs,
+  });
+
+  const submitter = async (): Promise<Reverse> => {
+    const peer = scripted();
+    await rustWorkItems(peer.client)(world.options());
+    world.coordinator.add({ id: 's-worker' });
+    return peer.reverse('workItems.submit');
+  };
+
+  it('TC-CONF-WI-ONCE-01 an answer is kept as long as Rust may send its key again', async () => {
+    const submit = await submitter();
+    await submit(prompt('submit-1', KEEP_MS));
+    // The machine slept past the old 10 minutes; Rust's window for the key is still open.
+    now += 11 * 60_000;
+    await submit(prompt('submit-2', KEEP_MS));
+    await submit(prompt('submit-1', 4 * 60_000));
+    expect(world.coordinator.submits).toHaveLength(2);
+  });
+
+  it('TC-CONF-WI-ONCE-02 a full answer memory never drops a call that is still running', async () => {
+    const submit = await submitter();
+    const slow = gate<void>();
+    world.coordinator.submitGate = slow.promise;
+    const running = submit(prompt('submit-run', KEEP_MS));
+    world.coordinator.submitGate = null;
+    for (let n = 0; n < 256; n += 1) await submit(prompt('submit-fill-' + n, KEEP_MS));
+    const again = submit(prompt('submit-run', KEEP_MS));
+    slow.resolve();
+    await Promise.all([running, again]);
+    expect(world.coordinator.submits).toHaveLength(257);
+  });
+
+  it('TC-CONF-WI-ONCE-03 a full answer memory drops the expired answers first', async () => {
+    const submit = await submitter();
+    await submit(prompt('submit-kept', KEEP_MS));
+    await submit(prompt('submit-short', 1_000));
+    now += 2 * 60_000;
+    for (let n = 0; n < 255; n += 1) await submit(prompt('submit-fill-' + n, KEEP_MS));
+    await submit(prompt('submit-kept', KEEP_MS));
+    expect(world.coordinator.submits).toHaveLength(257);
+  });
+
+  it('TC-CONF-WI-SETTLE-05 frames Rust no longer keeps do not hold the resync mark back', async () => {
+    const peer = scripted();
+    const wiring = await rustWorkItems(peer.client)(world.options());
+    const heard: string[] = [];
+    wiring.service.onItemSettled((item) => heard.push(item.id));
+    peer.answer('workItems.$nodeReplica', {
+      ...folderState(),
+      settled: [{ seq: 300, item: { id: 'w-300' } }],
+      settledMore: false,
+      settledOldest: 300,
+    });
+    peer.resync();
+    await until('the frame heard', () => heard.length === 1);
+    peer.resync();
+    const asked = peer.sent
+      .filter((call) => call.method === 'workItems.$nodeReplica')
+      .map((call) => (call.params as { settledAfter: number }).settledAfter);
+    expect(asked).toEqual([0, 300]);
+    expect(heard).toEqual(['w-300']);
+  });
+});

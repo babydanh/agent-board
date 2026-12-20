@@ -151,12 +151,14 @@ impl Instance {
     }
 
     /// The resync answer: the state plus the settle frames newer than `after` (`{seq, item}`, oldest
-    /// first), at most `SETTLED_REPLY_MAX_BYTES` of them; `settledMore` when more are kept.
+    /// first), at most `SETTLED_REPLY_MAX_BYTES` of them; `settledMore` when more are kept;
+    /// `settledOldest` the oldest seq kept (frames before it are gone for good).
     pub(super) fn resync_state(&self, after: u64) -> Value {
         let mut state = self.state();
         let (frames, more) = self.ports.settled_frames(after, SETTLED_REPLY_MAX_BYTES);
         state["settled"] = frames;
         state["settledMore"] = json!(more);
+        state["settledOldest"] = json!(self.ports.settled_oldest());
         state
     }
 

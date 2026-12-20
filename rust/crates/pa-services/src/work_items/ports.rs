@@ -25,12 +25,27 @@ pub(crate) struct PortError {
     pub code: Option<String>,
 }
 
+/// The code of a reverse call Node got before the instance's dispose ended its wait for the answer.
+pub(crate) const OUTCOME_UNKNOWN: &str = "rpc_outcome_unknown";
+
 impl PortError {
     pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             code: None,
         }
+    }
+
+    /// A call Node may have run, whose answer the dispose cut off: no answer to act on.
+    pub(crate) fn outcome_unknown() -> Self {
+        Self {
+            message: "rpc connection closed before the answer".to_owned(),
+            code: Some(OUTCOME_UNKNOWN.to_owned()),
+        }
+    }
+
+    pub(crate) fn is_outcome_unknown(&self) -> bool {
+        self.code.as_deref() == Some(OUTCOME_UNKNOWN)
     }
 }
 

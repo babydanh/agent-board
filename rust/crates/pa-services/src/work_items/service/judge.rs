@@ -309,6 +309,8 @@ impl WorkItemService {
         st.judge_runs.remove(&item.id);
         let raw = match answer {
             Ok(raw) => raw,
+            // Node may still run the turn: no error is recorded for an answer the dispose cut off.
+            Err(error) if error.is_outcome_unknown() => return,
             Err(error) => {
                 st.judge_error(&item.id, &describe(&error));
                 return;
