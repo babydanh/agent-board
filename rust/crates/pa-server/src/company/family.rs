@@ -161,12 +161,8 @@ impl Families {
         let msg = msg.clone();
         tokio::spawn(async move {
             let method = format!("{}.handle", slice.name());
-            if families
-                .services
-                .call(&method, params, HANDLE_WAIT)
-                .await
-                .is_err()
-            {
+            let answer = families.services.call(&method, params, HANDLE_WAIT).await;
+            if answer.is_err() {
                 // The next projects call carries the replica again (`carryFailed`).
                 if slice == Slice::Projects {
                     *lock(&families.last_replica) = None;
@@ -186,32 +182,17 @@ impl Families {
         ) else {
             return;
         };
-        let mut ready = Vec::new();
-        let out = {
+        let (ready, out) = {
             let mut calls = lock(&self.calls);
             let Some(call) = calls.get_mut(call_id) else {
                 return;
             };
-            if index < call.next {
-                return;
-            }
-            call.early.insert(index, frame.clone());
-            let mut ended = false;
-            while let Some(next) = call.early.remove(&call.next) {
-                call.next += 1;
-                if next.get("final") == Some(&Value::Bool(true)) {
-                    ended = true;
-                    break;
-                }
-                if let Some(message) = next.get("message").filter(|m| m.is_object()) {
-                    ready.push(message.clone());
-                }
-            }
+            let (ready, ended) = take_ready(&mut call.next, &mut call.early, index, frame);
             let out = Arc::clone(&call.out);
             if ended {
                 calls.remove(call_id);
             }
-            out
+            (ready, out)
         };
         for message in ready {
             out.reply(message);
@@ -332,6 +313,32 @@ impl Families {
     }
 }
 
+/// Files `frame` at `index` and takes the messages now in order from `next`; true once the
+/// final frame was taken. A repeat or an index already delivered changes nothing.
+fn take_ready(
+    next: &mut u64,
+    early: &mut BTreeMap<u64, Value>,
+    index: u64,
+    frame: &Value,
+) -> (Vec<Value>, bool) {
+    let mut ready = Vec::new();
+    if index < *next {
+        return (ready, false);
+    }
+    early.insert(index, frame.clone());
+    while let Some(taken) = early.remove(next) {
+        *next += 1;
+        // A fleet frame may carry its last message with `final`; a projects one never does.
+        if let Some(message) = taken.get("message").filter(|m| m.is_object()) {
+            ready.push(message.clone());
+        }
+        if taken.get("final") == Some(&Value::Bool(true)) {
+            return (ready, true);
+        }
+    }
+    (ready, false)
+}
+
 /// `localGuardRoots` (`fleet/localGuard.ts:24`): the env list, none under a test runner,
 /// else the operator's repos (Windows) or the working folder.
 fn local_guard_roots() -> Vec<String> {
@@ -381,6 +388,36 @@ fn failure(slice: Slice, msg: &Map<String, Value>, request_id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_go_out_in_index_order_once_and_final_may_carry_the_last() {
+        let (mut next, mut early) = (0, BTreeMap::new());
+        let frame = |i: u64, fin: bool, m: Option<&str>| {
+            let mut f = json!({ "callId": "c", "index": i, "final": fin });
+            if let Some(m) = m {
+                f["message"] = json!({ "type": m });
+            }
+            f
+        };
+        assert_eq!(
+            take_ready(&mut next, &mut early, 1, &frame(1, false, Some("b"))),
+            (vec![], false)
+        );
+        let (ready, ended) = take_ready(&mut next, &mut early, 0, &frame(0, false, Some("a")));
+        assert_eq!((ready.len(), ended), (2, false));
+        assert_eq!(ready[1]["type"], "b");
+        assert_eq!(
+            take_ready(&mut next, &mut early, 0, &frame(0, false, Some("a"))),
+            (vec![], false)
+        );
+        let (ready, ended) = take_ready(&mut next, &mut early, 2, &frame(2, true, Some("c")));
+        assert_eq!((ready.len(), ended), (1, true));
+        let (mut next, mut early) = (0, BTreeMap::new());
+        assert_eq!(
+            take_ready(&mut next, &mut early, 0, &frame(0, true, None)),
+            (vec![], true)
+        );
+    }
 
     #[test]
     fn guard_roots_split_like_node() {
