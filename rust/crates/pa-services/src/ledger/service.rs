@@ -651,6 +651,11 @@ impl Inner {
 
     // ── Members ──
 
+    /// Where this ledger reads and what it runs (the projects tree reads the same database).
+    pub(crate) fn config(&self) -> &LedgerConfig {
+        &self.config
+    }
+
     pub(crate) async fn get_view(self: &Arc<Self>) -> LedgerView {
         self.touch();
         self.refresh(true).await

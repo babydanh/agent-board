@@ -324,6 +324,24 @@ fn cloud_error(error: &FleetError) -> RpcError {
 }
 
 impl Fleet {
+    /// `sharedCloudControl().uploadImage` for the projects engine (task 3.6): the image's path
+    /// on the machine, or the failure's message.
+    pub(crate) async fn upload_image(
+        &self,
+        machine: &str,
+        file_name: &str,
+        data: &str,
+    ) -> Result<String, String> {
+        self.shared
+            .cloud
+            .upload_image(machine, file_name, data)
+            .await
+            .map_err(|error| match error {
+                FleetError::Cloud(_, message) => message,
+                other => format!("{other:?}"),
+            })
+    }
+
     fn new(hub: Hub, ledger: Option<Arc<Ledger>>, terminal: Option<Arc<Terminal>>) -> Self {
         let home = hub::home_dir();
         Self {
@@ -737,6 +755,8 @@ pub fn register(registry: Registry, handles: &mut SliceHandles) -> Registry {
     let ledger = handles.get::<Ledger>(crate::ledger::NAME);
     let terminal = handles.get::<Terminal>(crate::terminal::NAME);
     let fleet = Arc::new(Fleet::new(registry.hub(), ledger, terminal));
+    // Published for projects: a pasted image goes to a cloud machine through the cloud control.
+    handles.insert(NAME, Arc::clone(&fleet));
     let shared = Arc::clone(&fleet.shared);
     handles.on_generation_closed(Box::new(move |generation| {
         shared.close_generation(generation);
