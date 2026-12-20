@@ -2,8 +2,8 @@
 // PIXEL_AGENTS_INSTABOX. Every call is logged to <FAKE_INSTABOX_STATE>/instabox-calls.jsonl
 // (argv, the account home relative to HOME, stdin); the answer comes from the first rule of
 // instabox.json whose `args` prefix and `contains` text match, else exit 0 with no output.
-// `ssh` prints one line and stays until its terminal goes; `port-forward` serves HTTP on the
-// local port until it is killed. Nothing here reaches a network beyond 127.0.0.1.
+// `ssh` prints one line and stays until its terminal goes (or a rule's `exitMs` passes);
+// `port-forward` serves HTTP on the local port until it is killed. Nothing here reaches a network beyond 127.0.0.1.
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
@@ -36,10 +36,22 @@ function log(stdin) {
   );
 }
 
+/** The first rule whose `args` prefix and `contains` text match. */
+function ruleFor(stdin) {
+  const joined = args.join(' ');
+  return (config().rules ?? []).find(
+    (candidate) =>
+      (candidate.args ?? []).every((value, index) => args[index] === value) &&
+      (candidate.contains === undefined ||
+        joined.includes(candidate.contains) ||
+        stdin.includes(candidate.contains)),
+  );
+}
+
 if (args[0] === 'ssh') {
   log('');
   process.stdout.write('fake ssh ' + args.slice(1).join(' ') + '\r\n');
-  setTimeout(() => process.exit(0), 60_000);
+  setTimeout(() => process.exit(0), ruleFor('')?.exitMs ?? 60_000);
 } else if (args[0] === 'port-forward') {
   log('');
   const port = Number(String(args[2] ?? '').split(':')[0]);
@@ -49,14 +61,7 @@ if (args[0] === 'ssh') {
 } else {
   const stdin = args.includes('--stdin') ? await readStdin() : '';
   log(stdin);
-  const joined = args.join(' ');
-  const rule = (config().rules ?? []).find(
-    (candidate) =>
-      (candidate.args ?? []).every((value, index) => args[index] === value) &&
-      (candidate.contains === undefined ||
-        joined.includes(candidate.contains) ||
-        stdin.includes(candidate.contains)),
-  );
+  const rule = ruleFor(stdin);
   // A slow machine: the answer comes after delayMs.
   if (rule?.delayMs) await new Promise((resolve) => setTimeout(resolve, rule.delayMs));
   if (rule?.stdout) process.stdout.write(rule.stdout);

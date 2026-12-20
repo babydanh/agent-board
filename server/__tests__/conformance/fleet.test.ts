@@ -179,6 +179,8 @@ const INSTABOX_RULES = {
       stdout: 'OK /data/home/.board-images/shot.png\n',
     },
     { args: ['exec', 'danh2'], contains: 'tmux list-panes', code: 1 },
+    // A tmux session whose ssh ends at once (TC-CONF-FLEET-16).
+    { args: ['ssh', 'danh1'], contains: 'brief', exitMs: 300 },
   ],
 };
 
@@ -723,6 +725,38 @@ function fleetConformance(implementation: FleetImplementation): void {
     );
 
     it.runIf(!implementation.reference)(
+      'TC-CONF-FLEET-16 a cloud terminal whose ssh ended opens again: a new ssh and a new terminal.opened',
+      async () => {
+        const client = implementation.client!();
+        const open = async (n: number) => {
+          const [reply] = await sock.ask({
+            type: 'fleetTerminalOpen',
+            requestId: rid(n),
+            machine: 'danh1',
+            session: 'brief',
+          });
+          return reply;
+        };
+        const first = await open(43);
+        const id = first.terminalId as number;
+        await vi.waitFor(
+          async () => {
+            const list = await client.call<{ exited: { id: number }[] }>('terminal.list');
+            expect(list.exited.some((entry) => entry.id === id)).toBe(true);
+          },
+          { timeout: 20_000 },
+        );
+        const again = await open(44);
+        expect(again).toMatchObject({ type: 'fleetTerminalOpened', requestId: rid(44) });
+        const announced = under.opened.filter((entry) => entry.id === again.terminalId);
+        expect(announced).toHaveLength(again.terminalId === id ? 2 : 1);
+        // The second ssh logs once its process has started.
+        await vi.waitFor(() => expect(sshCalls(world, 'brief')).toBe(2), { timeout: 20_000 });
+      },
+      60_000,
+    );
+
+    it.runIf(!implementation.reference)(
       'TC-CONF-FLEET-14 the local guard scans again after a same-client reconnect; a stop lost with the pipe is sent at the resync',
       async () => {
         const client = implementation.client!();
@@ -771,6 +805,18 @@ async function blink(
   await vi.waitFor(() => expect(client.connected).toBe(false), { timeout: 15_000 });
   during();
   await resynced;
+}
+
+/** The `instabox ssh` calls that attach to tmux session `session`. */
+function sshCalls(world: FleetWorld, session: string): number {
+  const file = path.join(world.state, 'instabox-calls.jsonl');
+  if (!fs.existsSync(file)) return 0;
+  return fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { args: string[] }).args)
+    .filter((args) => args[0] === 'ssh' && args.at(-1) === session).length;
 }
 
 function guardRuns(world: FleetWorld): number {

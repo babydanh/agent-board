@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pa_rpc::{BoxFuture, Hub, Registry, RpcError, Service};
 use serde_json::{Value, json};
 
-use self::cloud::{CloudControl, TerminalPort};
+use self::cloud::{CloudControl, Opened, TerminalPort};
 use self::error::{CloudCode, FleetError};
 use self::guard::Guard;
 use self::handler::{Ctx, FLEET_TYPES, Replies};
@@ -191,15 +191,14 @@ impl TerminalPort for Terminals {
             let Ok(list) = terminal.call("list", Value::Null).await else {
                 return false;
             };
-            ["live", "exited"].iter().any(|key| {
-                list.get(key)
-                    .and_then(Value::as_array)
-                    .is_some_and(|entries| {
-                        entries
-                            .iter()
-                            .any(|entry| entry.get("id").and_then(Value::as_u64) == Some(id))
-                    })
-            })
+            // Live only: Node's manager forgets a session when it exits, so an ended ssh opens again.
+            list.get("live")
+                .and_then(Value::as_array)
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry.get("id").and_then(Value::as_u64) == Some(id))
+                })
         })
     }
 
@@ -210,33 +209,51 @@ impl TerminalPort for Terminals {
         argv: Vec<String>,
         cwd: PathBuf,
         env: BTreeMap<String, String>,
-    ) -> BoxFuture<Result<(), FleetError>> {
+    ) -> BoxFuture<Result<Opened, FleetError>> {
         let (shared, generation) = (Arc::clone(&self.shared), self.generation);
         Box::pin(async move {
-            let failed = |message: &str| FleetError::Other(message.to_owned());
             let terminal = shared
                 .terminal
                 .as_ref()
                 .filter(|_| shared.hub.generation() == Some(generation))
-                .ok_or_else(|| failed("no terminal"))?;
+                .ok_or_else(|| terminal_failed("no terminal"))?;
             let serial = format!("r{}", SERIALS.fetch_add(1, Ordering::SeqCst) + 1);
             let params = json!({ "id": id, "serial": serial, "file": file, "args": argv, "cwd": cwd.to_string_lossy(), "env": env, "cols": 80, "rows": 24 });
             let answer = terminal
                 .call("create", params)
                 .await
-                .map_err(|error| failed(&error.to_string()))?;
+                .map_err(|error| terminal_failed(&error.to_string()))?;
             let pid = answer
                 .get("pid")
                 .cloned()
-                .ok_or_else(|| failed("terminal create dropped"))?;
-            let opened = json!({ "id": id, "serial": serial, "pid": pid, "cols": 80, "rows": 24 });
-            shared
-                .hub
-                .notify_lossless("terminal.opened", &opened, None)
-                .await
-                .map_err(|error| failed(&error.to_string()))
+                .ok_or_else(|| terminal_failed("terminal create dropped"))?;
+            Ok(Opened { id, serial, pid })
         })
     }
+
+    fn announce(&self, opened: &Opened) -> BoxFuture<Result<(), FleetError>> {
+        let hub = self.shared.hub.clone();
+        let params = json!({ "id": opened.id, "serial": opened.serial, "pid": opened.pid, "cols": 80, "rows": 24 });
+        Box::pin(async move {
+            hub.notify_lossless("terminal.opened", &params, None)
+                .await
+                .map_err(|error| terminal_failed(&error.to_string()))
+        })
+    }
+
+    fn dispose(&self, opened: &Opened) -> BoxFuture<()> {
+        let terminal = self.shared.terminal.clone();
+        let params = json!({ "id": opened.id, "serial": opened.serial });
+        Box::pin(async move {
+            if let Some(terminal) = terminal {
+                let _ = terminal.call("dispose", params).await;
+            }
+        })
+    }
+}
+
+fn terminal_failed(message: &str) -> FleetError {
+    FleetError::Other(message.to_owned())
 }
 
 /// One request's replies: kept, then sent in order by its own sender task.

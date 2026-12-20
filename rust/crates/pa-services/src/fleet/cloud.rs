@@ -158,11 +158,20 @@ impl RemoteGit {
     }
 }
 
+/// A terminal spawned for `openTerminal`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Opened {
+    pub(crate) id: u64,
+    pub(crate) serial: String,
+    pub(crate) pid: Value,
+}
+
 /// Where the cloud control opens a terminal: the Rust terminal slice of the asking generation.
 pub(crate) trait TerminalPort: Send + Sync {
-    /// Whether the generation still holds a terminal with this id (Node's `ptyManager.has`).
+    /// Whether the generation still holds a live terminal with this id (Node's
+    /// `ptyManager.has`: a session is forgotten when it exits).
     fn has(&self, id: u64) -> futures_lite::BoxedHas;
-    /// Spawns it and announces it to Node (`terminal.opened`) before answering.
+    /// Spawns it.
     fn open(
         &self,
         id: u64,
@@ -171,13 +180,18 @@ pub(crate) trait TerminalPort: Send + Sync {
         cwd: PathBuf,
         env: BTreeMap<String, String>,
     ) -> futures_lite::BoxedOpen;
+    /// Announces it to Node (`terminal.opened`), before the reply that names it.
+    fn announce(&self, opened: &Opened) -> futures_lite::BoxedAnnounce;
+    /// Ends a terminal Node never heard of.
+    fn dispose(&self, opened: &Opened) -> pa_rpc::BoxFuture<()>;
 }
 
 /// Boxed futures of [`TerminalPort`].
 pub(crate) mod futures_lite {
-    use super::FleetError;
+    use super::{FleetError, Opened};
     pub(crate) type BoxedHas = pa_rpc::BoxFuture<bool>;
-    pub(crate) type BoxedOpen = pa_rpc::BoxFuture<Result<(), FleetError>>;
+    pub(crate) type BoxedOpen = pa_rpc::BoxFuture<Result<Opened, FleetError>>;
+    pub(crate) type BoxedAnnounce = pa_rpc::BoxFuture<Result<(), FleetError>>;
 }
 
 struct ForwardEntry {
@@ -309,7 +323,7 @@ impl CloudControl {
         }
         let id =
             existing.unwrap_or_else(|| self.next_terminal_id.fetch_add(1, Ordering::SeqCst) + 1);
-        lock(&self.terminal_ids).insert(key, id);
+        lock(&self.terminal_ids).insert(key.clone(), id);
         let mut argv = self.launcher.args.clone();
         argv.extend(args(&[
             "ssh",
@@ -334,8 +348,28 @@ impl CloudControl {
             home.to_string_lossy().into_owned(),
         );
         env.insert("TERM".to_owned(), "xterm-256color".to_owned());
-        port.open(id, self.launcher.file.clone(), argv, self.home.clone(), env)
-            .await?;
+        let forget = || {
+            let mut ids = lock(&self.terminal_ids);
+            if ids.get(&key) == Some(&id) {
+                ids.remove(&key);
+            }
+        };
+        let opened = match port
+            .open(id, self.launcher.file.clone(), argv, self.home.clone(), env)
+            .await
+        {
+            Ok(opened) => opened,
+            Err(error) => {
+                forget();
+                return Err(error);
+            }
+        };
+        // Node never heard of it: a live terminal under this id would be handed out later.
+        if let Err(error) = port.announce(&opened).await {
+            port.dispose(&opened).await;
+            forget();
+            return Err(error);
+        }
         Ok(id)
     }
 
@@ -891,3 +925,7 @@ async fn join_all<F: std::future::Future + Unpin>(mut futures: Vec<F>) -> Vec<F:
     .await;
     outputs.into_iter().flatten().collect()
 }
+
+#[cfg(test)]
+#[path = "cloud_tests.rs"]
+mod tests;
