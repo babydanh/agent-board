@@ -268,6 +268,11 @@ impl Inner {
 
     /// Node's listener count; above 0 keeps the poll alive and makes the next refresh notify,
     /// since a snapshot sent while Node was away (or before it listened) never reached it.
+    /// Whether a board is looking at the ledger (Node's `watched()`).
+    pub(crate) fn watched(&self) -> bool {
+        self.state().watchers > 0
+    }
+
     pub(crate) fn watch(self: &Arc<Self>, watchers: usize) {
         let mut state = self.state();
         state.watchers = watchers;

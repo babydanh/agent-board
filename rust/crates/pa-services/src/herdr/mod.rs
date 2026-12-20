@@ -22,8 +22,10 @@ use pa_rpc::{BoxFuture, Hub, RpcError, Service};
 use serde_json::Value;
 
 pub use schedule::{Callback, Cancel, Scheduler};
+// For the slices that require herdr (work items start agents and map its failures, §12b.3).
+pub(crate) use link::AgentStart as HerdrAgentStart;
 
-use self::error::HerdrError;
+pub(crate) use self::error::HerdrError;
 use self::link::{AgentStart, CliStart, Link, LinkOptions};
 use self::node_path::Style;
 
@@ -105,6 +107,11 @@ impl Herdr {
         Self {
             link: Link::new(hub, options),
         }
+    }
+
+    /// The link, for the slices that require herdr (work items, §12b.3).
+    pub(crate) fn link(&self) -> &Arc<Link> {
+        &self.link
     }
 }
 

@@ -175,10 +175,10 @@ fn register_services(
         );
     }
     if is_listed(list, herdr::NAME) {
-        registry = registry.with(
-            herdr::NAME,
-            Arc::new(herdr::Herdr::new(hub.clone(), &settings.herdr)),
-        );
+        let herdr = Arc::new(herdr::Herdr::new(hub.clone(), &settings.herdr));
+        // Published for the slices that require herdr (work items read its roster, §12b.3).
+        handles.insert(herdr::NAME, Arc::clone(&herdr));
+        registry = registry.with(herdr::NAME, herdr);
     }
     if is_listed(list, ledger::NAME) {
         let ledger = Arc::new(ledger::Ledger::new(hub.clone(), &settings.ledger));

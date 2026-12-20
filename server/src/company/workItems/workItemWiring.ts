@@ -14,6 +14,7 @@ import { lastAgentReply } from '../../herdr/agentReply.js';
 import type { HerdrLink } from '../../herdr/herdrLink.js';
 import { type RunnersSeam, rustRunners } from '../../rust/runners.js';
 import { rustSlice } from '../../rust/slices.js';
+import type { WorkItemServicePort } from '../../rust/workItems.js';
 import { createAgyRuns } from '../agyCode/agyRuns.js';
 import { createAgyTurnRunner } from '../agyCode/agyTurnRunner.js';
 import { loadClaudeAgentNames } from '../claudeCode/claudeAgents.js';
@@ -80,7 +81,7 @@ export interface WorkItemWiringOptions {
 
 /** A started service and the way to stop it. */
 export interface WorkItemWiring {
-  readonly service: WorkItemService;
+  readonly service: WorkItemServicePort;
   /**
    * Stops the service. A Rust-served wiring returns a promise that may reject with an error carrying
    * `settled: Promise<void>` while its folder is still saving (design §12b.4.8).

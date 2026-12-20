@@ -46,9 +46,14 @@ pub(super) struct Launch {
     pub stdout_cap: Option<usize>,
 }
 
+/// Where the views of a run another slice started in process go (work items), instead of Node.
+/// Called with the run's lock held: it must only hand the view on, never block.
+pub(crate) type ViewSink = Arc<dyn Fn(&Value) + Send + Sync>;
+
 /// One run, shared by the task that reads its process and the calls that stop it.
 pub(super) struct RunCell {
     hub: Hub,
+    sink: Option<ViewSink>,
     kind: Kind,
     id: String,
     machine: Mutex<Machine>,
@@ -60,9 +65,16 @@ pub(super) struct RunCell {
 }
 
 impl RunCell {
-    pub(super) fn new(hub: Hub, kind: Kind, id: String, machine: Machine) -> Arc<Self> {
+    pub(super) fn new(
+        hub: Hub,
+        kind: Kind,
+        id: String,
+        machine: Machine,
+        sink: Option<ViewSink>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             hub,
+            sink,
             kind,
             id,
             machine: Mutex::new(machine),
@@ -86,7 +98,7 @@ impl RunCell {
         let view = machine.view(&self.id);
         if machine.is_running() {
             if changed {
-                self.hub.notify(self.kind.view_method(), &view);
+                self.tell(&view, false);
             }
             return;
         }
@@ -94,11 +106,22 @@ impl RunCell {
             return;
         }
         self.remove_mcp_file();
-        // No peer left to tell: the generation hook cleans up what is left.
-        let _ = self
-            .hub
-            .notify_lossless_close(self.kind.view_method(), &view);
+        self.tell(&view, true);
         self.ended.notify_one();
+    }
+
+    /// Hands a view to the slice that started the run, else to Node (the last one lossless).
+    fn tell(&self, view: &Value, last: bool) {
+        if let Some(sink) = &self.sink {
+            sink(view);
+        } else if last {
+            // No peer left to tell: the generation hook cleans up what is left.
+            let _ = self
+                .hub
+                .notify_lossless_close(self.kind.view_method(), view);
+        } else {
+            self.hub.notify(self.kind.view_method(), view);
+        }
     }
 
     fn remove_mcp_file(&self) {
@@ -351,6 +374,7 @@ mod tests {
             Kind::Claude,
             "run-1".to_owned(),
             claude_machine("session-1"),
+            None,
         );
         // What drive does before the write; the stop lands before the file exists.
         *lock(&cell.mcp_file) = Some(path.clone());

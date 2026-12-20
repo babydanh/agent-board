@@ -56,6 +56,12 @@ impl McpReplica {
         self.replica.snapshot()
     }
 
+    /// The sanitized config as it is on disk now (read again when its stamp changed).
+    pub(super) fn current(&self) -> Option<String> {
+        self.scan();
+        lock(&self.published).clone()
+    }
+
     async fn run(self: Arc<Self>) {
         // Ends with the Node it serves; the next `$replica` starts it again.
         while self.hub.generation().is_some() {

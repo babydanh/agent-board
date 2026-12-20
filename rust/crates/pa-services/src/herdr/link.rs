@@ -210,6 +210,8 @@ pub(crate) struct Link {
     wake_stub: String,
     requests: AtomicU64,
     state: Mutex<State>,
+    /// Bumped on every published roster, for the slices that read it in process (work items).
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl Link {
@@ -225,6 +227,7 @@ impl Link {
             sleep: SleepRegistry::new(options.sleep_registry_file),
             wake_stub: options.wake_stub_file,
             requests: AtomicU64::new(0),
+            changes: tokio::sync::watch::Sender::new(0),
             state: Mutex::new(State {
                 message,
                 running: false,
@@ -482,6 +485,18 @@ impl Link {
         let message = agents_json(&st.message);
         self.replica.publish(replica_state(&message));
         self.hub.notify(&format!("{NAME}.agents"), &message);
+        self.changes
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// The roster as last published (what Node's `snapshot()` reads).
+    pub(crate) fn roster(&self) -> HerdrAgentsMessage {
+        self.lock().message.clone()
+    }
+
+    /// Wakes on every published roster.
+    pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
     }
 
     /// Starts a git lookup for `cwd` unless one is cached or running; the roster never waits.
