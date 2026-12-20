@@ -505,6 +505,39 @@ describe('Rust RPC client against a scripted server', () => {
     const client = await connectTo(fake.endpoint);
     await expect(client.call('echo.say', ['x'])).rejects.toMatchObject({ code });
   });
+
+  // 3-byte UTF-8 characters: under 16 Mi UTF-16 units, over Rust's 16 MiB frame limit in bytes.
+  const pastFrameLimit = () => 'ệ'.repeat(5_600_000);
+
+  it('TC-RPC-FRAME-01 a call past the frame limit in UTF-8 bytes is refused before it is sent; the pipe stays up', async () => {
+    const fake = await fakeRustServer(secret, {
+      onFrame: (connection, frame) =>
+        connection.send({ jsonrpc: '2.0', id: frame.id, result: 'ok' }),
+    });
+    const client = await connectTo(fake.endpoint);
+    await expect(client.call('echo.say', [pastFrameLimit()])).rejects.toMatchObject({
+      code: 'frame_too_large',
+    });
+    await expect(client.call('echo.say', ['small'])).resolves.toBe('ok');
+    expect(fake.connections).toHaveLength(1);
+    expect(fake.connections[0].frames).toHaveLength(1);
+  });
+
+  it('TC-RPC-FRAME-02 a reverse-call answer past the frame limit goes back as an error, not as the frame', async () => {
+    const fake = await fakeRustServer(secret);
+    const client = await connectTo(fake.endpoint);
+    client.handle('big.answer', () => pastFrameLimit());
+    fake.connections[0].send({ jsonrpc: '2.0', id: 9, method: 'big.answer', params: null });
+    await expect.poll(() => fake.connections[0].frames.length, { timeout: 5_000 }).toBe(1);
+    const reply = fake.connections[0].frames[0] as {
+      id?: unknown;
+      result?: unknown;
+      error?: { data?: { code?: unknown } };
+    };
+    expect(reply.id).toBe(9);
+    expect(reply.result).toBeUndefined();
+    expect(reply.error?.data?.code).toBe('frame_too_large');
+  });
 });
 
 function sleep(ms: number): Promise<void> {

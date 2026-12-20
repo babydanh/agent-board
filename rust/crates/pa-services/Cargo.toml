@@ -27,6 +27,8 @@ serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+# projects/slug.rs: NFKD of a task name, as Node's taskSlug and agentName do.
+unicode-normalization.workspace = true
 # WHATWG URL parsing for the MCP page (the endpoint is shown without credentials, as Node prints it).
 url = { version = "2.5.9", default-features = false, features = ["std"] }
 

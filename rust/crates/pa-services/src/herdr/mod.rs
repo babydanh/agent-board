@@ -7,7 +7,7 @@ mod error;
 mod info;
 mod json;
 mod link;
-mod node_path;
+pub(crate) mod node_path;
 mod roster;
 mod schedule;
 mod sleep;
@@ -112,6 +112,37 @@ impl Herdr {
     /// The link, for the slices that require herdr (work items, §12b.3).
     pub(crate) fn link(&self) -> &Arc<Link> {
         &self.link
+    }
+}
+
+/// What the projects engine asks of herdr in process (task 3.6).
+impl Herdr {
+    /// The herdr roster Node's `herdr.snapshot()` returns (`{agents, sleeping, …}`), if read yet.
+    pub(crate) fn roster(&self) -> Value {
+        self.link
+            .replica_snapshot()
+            .pointer("/state/snapshot")
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    /// `startAgent {cwd, kind, name, args?, prompt?}`, checked as the RPC call is: the pane id, or
+    /// the refusal's message.
+    pub(crate) async fn start_agent_with(&self, input: Value) -> Result<String, String> {
+        let start = agent_start(&Value::Array(vec![input])).map_err(|error| error.message)?;
+        self.link
+            .start_agent(start)
+            .await
+            .map_err(|error| error.message)
+    }
+
+    /// `startCli {cwd, name, command, prompt?}`, checked as the RPC call is.
+    pub(crate) async fn start_cli_with(&self, input: Value) -> Result<String, String> {
+        let start = cli_start(&Value::Array(vec![input])).map_err(|error| error.message)?;
+        self.link
+            .start_cli(start)
+            .await
+            .map_err(|error| error.message)
     }
 }
 

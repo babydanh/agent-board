@@ -7,10 +7,10 @@
 //! The project tree keeps its own Node reader of activity.db (§5.8.10).
 
 mod commands;
-mod constants;
+pub(crate) mod constants;
 mod coordination;
-mod db;
-mod git;
+pub(crate) mod db;
+pub(crate) mod git;
 mod merge_blocks;
 mod overlap;
 pub(crate) mod process;
@@ -108,6 +108,42 @@ impl Ledger {
     /// The ledger's state, for the slices that require it (work items' conflict check, §12b.3).
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
+    }
+}
+
+/// What the projects engine reads and asks of the ledger in process (task 3.6).
+impl Ledger {
+    /// The tree's own read-only reader of the activity database and the ledger's git runner
+    /// (`LedgerTreeReader`).
+    pub(crate) fn tree_reader(&self) -> (db::Source, git::Git) {
+        let config = self.inner.config();
+        (db::Source::new(config.db.clone()), config.git.clone())
+    }
+
+    /// `ledger.repoScan`: one repo's scan from the shared cache.
+    pub(crate) async fn repo_scan(&self, repo: &str) -> git::RepoScan {
+        self.inner.repo_scan(repo).await
+    }
+
+    /// `ledger.currentOverlapScans`: the overlap scans read so far, without waiting for one.
+    pub(crate) async fn current_overlap_scans(
+        &self,
+    ) -> Vec<pa_protocol::messages::LedgerOverlapScan> {
+        self.inner.overlap_scans(false).await
+    }
+
+    /// `ledger.sendMessage`: `Err` carries the refusal's reason, when it gave one.
+    pub(crate) async fn send_message(
+        &self,
+        session_id: &str,
+        text: &str,
+    ) -> Result<(), Option<String>> {
+        let outcome = self.inner.send_message(session_id, text).await;
+        if outcome.ok {
+            Ok(())
+        } else {
+            Err(outcome.reason)
+        }
     }
 }
 

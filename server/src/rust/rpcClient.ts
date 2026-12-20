@@ -22,6 +22,11 @@ const RECONNECT_INITIAL_MS = 100;
 const RECONNECT_MAX_MS = 5_000;
 /** Longest line accepted from Rust (mirrors the Rust side's frame limit). */
 const MAX_FRAME_CHARS = 16 * 1024 * 1024;
+/**
+ * Longest line sent to Rust, in UTF-8 bytes (pa-rpc `max_frame_bytes`): Rust closes the pipe on a
+ * longer one, so such a frame is refused here, before it is written, for every call and answer.
+ */
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** Code of a rehydrated CompanyError whose Rust side sent none. */
 const COMPANY_ERROR_FALLBACK_CODE = 'rust_error';
 /** Rust class that tells "no peer at all" apart from "the peer went away" under `closed`. */
@@ -49,7 +54,9 @@ export type RustRpcErrorCode =
   | 'invalid_params'
   | 'busy'
   | 'protocol'
-  | 'service';
+  | 'service'
+  /** Not sent: Rust would refuse the frame (past its limit in UTF-8 bytes) and close the pipe. */
+  | 'frame_too_large';
 
 /** A transport or protocol failure, or a service error with no registered TS class. */
 export class RustRpcError extends Error {
@@ -161,6 +168,10 @@ export class RustRpcClient {
         ? (this.options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS)
         : deadlineMs;
     return new Promise<T>((resolve, reject) => {
+      if (!write(socket, { jsonrpc: '2.0', id, method, params })) {
+        reject(tooLarge(method));
+        return;
+      }
       const timer =
         deadline === null
           ? undefined
@@ -171,7 +182,6 @@ export class RustRpcClient {
               );
             }, deadline);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
-      write(socket, { jsonrpc: '2.0', id, method, params });
     });
   }
 
@@ -347,7 +357,11 @@ export class RustRpcClient {
       .then(
         (result) => write(socket, { jsonrpc: '2.0', id, result: result ?? null }),
         (error: unknown) => write(socket, { jsonrpc: '2.0', id, error: toWireError(error) }),
-      );
+      )
+      .then((sent) => {
+        // An answer Rust would refuse: it gets a small error in its place.
+        if (!sent) write(socket, { jsonrpc: '2.0', id, error: toWireError(tooLarge(method)) });
+      });
   }
 
   private rehydrate(error: WireError): Error {
@@ -381,8 +395,19 @@ export class RustRpcClient {
   }
 }
 
-function write(socket: net.Socket, frame: Record<string, unknown>): void {
-  if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`);
+/** Writes one frame; false (nothing written) when it is past Rust's frame limit in bytes. */
+function write(socket: net.Socket, frame: Record<string, unknown>): boolean {
+  const line = JSON.stringify(frame);
+  if (Buffer.byteLength(line, 'utf8') > MAX_FRAME_BYTES) return false;
+  if (!socket.destroyed) socket.write(`${line}\n`);
+  return true;
+}
+
+function tooLarge(method: string): RustRpcError {
+  return new RustRpcError(
+    'frame_too_large',
+    `rust rpc ${method}: frame past ${MAX_FRAME_BYTES} bytes, not sent`,
+  );
 }
 
 /** What a server that knows the secret answers to `nonce`: hex HMAC-SHA256. */

@@ -176,7 +176,7 @@ fn register_services(
     }
     if is_listed(list, herdr::NAME) {
         let herdr = Arc::new(herdr::Herdr::new(hub.clone(), &settings.herdr));
-        // Published for the slices that require herdr (work items read its roster, §12b.3).
+        // Published for the slices that require herdr (work items read its roster, projects starts agents through it, §12b.3).
         handles.insert(herdr::NAME, Arc::clone(&herdr));
         registry = registry.with(herdr::NAME, herdr);
     }
