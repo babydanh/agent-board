@@ -82,6 +82,39 @@ fn slugs_should_fold_vietnamese_and_cut_cleanly() {
     );
 }
 
+#[test]
+fn slugs_should_fold_compatibility_forms_as_node_nfkd_does() {
+    // Expected values printed by Node's taskSlug / agentName (String.prototype.normalize('NFKD')).
+    let cases = [
+        ("\u{FB01}x bug", "fix-bug", "claude-fix-bug"),
+        ("2\u{B2}", "22", "claude-22"),
+        ("\u{BD} cup", "1-2-cup", "claude-1-2-cup"),
+        ("Brand\u{2122} name", "brandtm-name", "claude-brandtm-name"),
+        ("\u{AA}\u{BA}", "ao", "claude-ao"),
+        ("\u{130}stanbul", "istanbul", "claude-istanbul"),
+        ("\u{1C4}ung", "dzung", "claude-dzung"),
+        (
+            "\u{2163} \u{2460} \u{210C}ello",
+            "iv-1-hello",
+            "claude-iv-1-hello",
+        ),
+        (
+            "Stra\u{DF}e \u{C6}sir \u{F8}l",
+            "stra-e-sir-l",
+            "claude-stra-e-sir-l",
+        ),
+        (
+            "\u{132}sselmeer \u{13F}l \u{149}n",
+            "ijsselmeer-l-l-nn",
+            "claude-ijsselmeer-l-l-nn",
+        ),
+    ];
+    for (task, slug, name) in cases {
+        assert_eq!(task_slug(task), slug, "taskSlug({task:?})");
+        assert_eq!(agent_name("claude", task), name, "agentName({task:?})");
+    }
+}
+
 fn comment_tree() -> Vec<TreeNode> {
     vec![
         node("checkout", "c1", "C:/repo"),

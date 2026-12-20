@@ -30,6 +30,8 @@ serde = { version = "1.0.230", default-features = false, features = ["std"] }
 sha2 = "0.11.3"
 thiserror = "2.0.21"
 tokio = "1.54.1"
+# NFKD of the session slugs (projects), as Node's String.prototype.normalize('NFKD').
+unicode-normalization = "0.1.26"
 windows-sys = "0.61.2"
 
 [workspace.lints.rust]
