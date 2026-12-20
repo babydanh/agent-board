@@ -19,10 +19,14 @@
 //!   transitions take their event id as Node does (`newEvent`).
 //! - [`build_preview`] counts graphemes with a built-in approximation of Unicode's extended
 //!   grapheme clusters (no segmentation crate in pa-domain): CR LF, combining marks of the common
-//!   blocks (Latin, Vietnamese NFD, Cyrillic, Hebrew, Arabic, Thai), Hangul medial/final jamo, ZWJ
-//!   emoji sequences, skin tones, variation selectors, tags and flag pairs stay whole. A cluster
-//!   it does not know (Indic spacing marks, prepend characters) counts as more than one, so such a
-//!   preview can be shorter than Node's; it never cuts inside a character.
+//!   blocks (Latin, Vietnamese NFD, Cyrillic, Hebrew, Arabic, Thai), Hangul syllables (GB6-8), ZWJ
+//!   emoji sequences after an extended pictographic (GB11), skin tones, variation selectors, tags
+//!   and flag pairs stay whole, and Cc / Cf / Zl / Zp controls stand alone (GB4/5). Outside these
+//!   tables it can differ from Node either way: a cluster it does not know (Indic spacing marks,
+//!   prepend characters, conjuncts) counts as more than one, so the preview is shorter; a symbol
+//!   its approximate pictographic ranges include but Unicode does not joins a preceding ZWJ, and
+//!   a format character missing from its control list takes the marks after it, so the preview
+//!   is longer. It never cuts inside a character.
 //! - Criterion-to-command maps are `BTreeMap`s and verification profiles are visited in settings
 //!   key order, where Node uses insertion order; [`approved_verification_command`] therefore
 //!   returns the first matching profile by key when two profiles share a command id.

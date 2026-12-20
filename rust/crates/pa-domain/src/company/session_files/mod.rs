@@ -10,6 +10,9 @@
 //! Decisions (differences from Node):
 //! - `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR` come in as [`OmpEnv`], and `os.homedir()` / `os.tmpdir()` as
 //!   arguments, so the host reads the process environment once.
+//! - An absolute `PI_CONFIG_DIR` is joined under the home as `path.join` does; a Windows drive
+//!   prefix is dropped (`D:\cfg` gives `<home>\cfg`), where Node keeps `D:` as a segment
+//!   (`<home>\D:\cfg`), a name Windows cannot open.
 //! - Paths are resolved lexically ([`lexical_resolve`](crate::company::policy::paths::lexical_resolve)):
 //!   a relative path is kept relative, never joined to a process cwd. Callers pass absolute paths.
 //! - On Windows the path containment test compares components case-insensitively (as Node's
@@ -75,7 +78,15 @@ pub struct OmpEnv<'a> {
 pub fn omp_sessions_root(env: &OmpEnv<'_>, home: &Path) -> PathBuf {
     let agent_dir = match env.coding_agent_dir {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => home.join(env.config_dir.unwrap_or(".omp")).join("agent"),
+        _ => {
+            // `path.join` concatenates: an absolute PI_CONFIG_DIR still lands under the home,
+            // so its root and drive prefix are dropped before joining.
+            let config = Path::new(env.config_dir.unwrap_or(".omp"));
+            let relative = config
+                .components()
+                .filter(|part| !matches!(part, Component::Prefix(_) | Component::RootDir));
+            home.join(relative.collect::<PathBuf>()).join("agent")
+        }
     };
     lexical_resolve(None, &agent_dir.join("sessions"))
 }

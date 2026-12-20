@@ -1064,3 +1064,47 @@ fn offers_only_the_commands_of_profiles_that_claim_the_tasks_own_criteria() {
     assert_eq!(approved.prerequisites, ["dependencies installed"]);
     assert!(approved_verification_command(&state, &task, "cmd-other").is_none());
 }
+
+/// Splits Node's `Intl.Segmenter` gives (recorded with Node v24.14.0), as code points: GB11 needs
+/// an extended pictographic before the ZWJ, Hangul jamo follow GB6-8, and Cf / Zl / Zp are
+/// controls (GB4/5).
+#[test]
+fn grapheme_splits_match_intl_segmenter_for_zwj_hangul_and_format_controls() {
+    let cases: &[(&[u32], &[&[u32]])] = &[
+        (
+            &[0x61, 0x200D, 0x2764, 0x78],
+            &[&[0x61, 0x200D], &[0x2764], &[0x78]],
+        ),
+        (&[0x1F469, 0x200D, 0x2764], &[&[0x1F469, 0x200D, 0x2764]]),
+        (
+            &[0x1F469, 0x301, 0x200D, 0x2764],
+            &[&[0x1F469, 0x301, 0x200D, 0x2764]],
+        ),
+        (&[0x2600, 0x200D, 0x2600], &[&[0x2600, 0x200D, 0x2600]]),
+        (&[0x219A, 0x200D, 0x2764], &[&[0x219A, 0x200D], &[0x2764]]),
+        (&[0x61, 0x1161], &[&[0x61], &[0x1161]]),
+        (&[0x78, 0x11A8], &[&[0x78], &[0x11A8]]),
+        (
+            &[0x1100, 0x1161, 0x11A8, 0x78],
+            &[&[0x1100, 0x1161, 0x11A8], &[0x78]],
+        ),
+        (&[0xAC00, 0x11A8, 0x78], &[&[0xAC00, 0x11A8], &[0x78]]),
+        (&[0xAC01, 0x1161], &[&[0xAC01], &[0x1161]]),
+        (&[0xAC00, 0x1161], &[&[0xAC00, 0x1161]]),
+        (&[0x1100, 0xAC00], &[&[0x1100, 0xAC00]]),
+        (&[0x200B, 0x301], &[&[0x200B], &[0x301]]),
+        (&[0x2028, 0x301], &[&[0x2028], &[0x301]]),
+        (&[0xFEFF, 0x301], &[&[0xFEFF], &[0x301]]),
+        (&[0x61, 0xAD], &[&[0x61], &[0xAD]]),
+        (&[0xAD, 0x61], &[&[0xAD], &[0x61]]),
+        (&[0xE0001, 0x301], &[&[0xE0001], &[0x301]]),
+    ];
+    for &(input, expected) in cases {
+        let text: String = input.iter().map(|&c| char::from_u32(c).unwrap()).collect();
+        let got: Vec<Vec<u32>> = graphemes(&text)
+            .map(|cluster| cluster.chars().map(u32::from).collect())
+            .collect();
+        let want: Vec<Vec<u32>> = expected.iter().map(|cluster| cluster.to_vec()).collect();
+        assert_eq!(got, want, "{input:x?}");
+    }
+}

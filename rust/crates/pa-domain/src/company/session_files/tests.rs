@@ -477,3 +477,35 @@ fn leaves_a_file_outside_every_root_a_non_jsonl_file_and_a_missing_file_alone() 
     assert!(outside.exists());
     assert!(not_session.exists());
 }
+
+/// Node: `path.join(home, PI_CONFIG_DIR, 'agent')` concatenates, so an absolute
+/// `PI_CONFIG_DIR` still lands under the home (`PathBuf::join` would replace it).
+#[test]
+fn an_absolute_config_dir_is_joined_under_the_home_as_path_join_does() {
+    let root = |home: &Path, config_dir| {
+        omp_sessions_root(
+            &OmpEnv {
+                coding_agent_dir: None,
+                config_dir: Some(config_dir),
+            },
+            home,
+        )
+    };
+    let home = Path::new("/home/x");
+    assert_eq!(
+        root(home, "/etc/omp"),
+        home.join("etc").join("omp").join("agent").join("sessions")
+    );
+    if cfg!(windows) {
+        // Node keeps the drive as a segment Windows cannot open ('C:\\Users\\x\\D:\\cfg'); the
+        // port drops it (module Decision).
+        assert_eq!(
+            root(Path::new(r"C:\Users\x"), r"D:\cfg"),
+            Path::new(r"C:\Users\x\cfg\agent\sessions")
+        );
+        assert_eq!(
+            root(Path::new(r"C:\Users\x"), r"\cfg"),
+            Path::new(r"C:\Users\x\cfg\agent\sessions")
+        );
+    }
+}
