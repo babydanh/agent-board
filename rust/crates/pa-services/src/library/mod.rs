@@ -13,7 +13,7 @@ mod claude_settings;
 mod error;
 mod exec;
 mod handler;
-mod jsre;
+pub(crate) mod jsre;
 mod mcp;
 mod ojson;
 mod paths;

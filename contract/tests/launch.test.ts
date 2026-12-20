@@ -7,7 +7,7 @@ import * as path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { assertBoardBuilt, boardEnv, DEFAULT_BOARD_CMD } from '../src/launch.js';
+import { assertBoardBuilt, boardEnv, DEFAULT_BOARD_CMD, REPO_ROOT } from '../src/launch.js';
 
 const roots: string[] = [];
 function tempRoot(withCli: boolean): string {
@@ -38,6 +38,22 @@ describe("the board never writes the operator's board.log", () => {
     } finally {
       if (saved === undefined) delete process.env.PIXEL_AGENTS_BOARD_LOG;
       else process.env.PIXEL_AGENTS_BOARD_LOG = saved;
+    }
+  });
+});
+
+describe("the board never scans the operator's repositories", () => {
+  it('points PIXEL_AGENTS_GIT_GUARD_ROOTS at an empty folder of the temp home, whatever was inherited', () => {
+    const home = tempRoot(false);
+    const saved = process.env.PIXEL_AGENTS_GIT_GUARD_ROOTS;
+    process.env.PIXEL_AGENTS_GIT_GUARD_ROOTS = REPO_ROOT;
+    try {
+      const roots = boardEnv(home).PIXEL_AGENTS_GIT_GUARD_ROOTS;
+      expect(roots).toBe(path.join(home, 'git-guard-roots'));
+      expect(fs.readdirSync(roots!)).toEqual([]);
+    } finally {
+      if (saved === undefined) delete process.env.PIXEL_AGENTS_GIT_GUARD_ROOTS;
+      else process.env.PIXEL_AGENTS_GIT_GUARD_ROOTS = saved;
     }
   });
 });

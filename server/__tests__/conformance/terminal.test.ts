@@ -505,9 +505,13 @@ describe.skipIf(!hasRust)('terminal stub + rust: --no-terminal', () => {
     for (const [key, value] of Object.entries(process.env)) {
       if (!key.startsWith('PIXEL_AGENTS_')) env[key] = value;
     }
+    // Dropped with the other PIXEL_AGENTS_* above: the board's git guard scans an empty folder.
+    const guardRoots = path.join(home, 'git-guard-roots');
+    fs.mkdirSync(guardRoots);
     Object.assign(env, {
       HOME: home,
       USERPROFILE: home,
+      PIXEL_AGENTS_GIT_GUARD_ROOTS: guardRoots,
       PIXEL_AGENTS_RPC: serve.endpoint,
       PIXEL_AGENTS_RPC_SECRET: serve.secret,
       PIXEL_AGENTS_RPC_GENERATION: '1',

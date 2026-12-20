@@ -161,9 +161,13 @@ function runBoard(services: string): { status: number | null; output: string } {
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith('PIXEL_AGENTS_')) env[key] = value;
   }
+  // Dropped with the other PIXEL_AGENTS_* above: the board's git guard scans an empty folder.
+  const guardRoots = path.join(tempHome, 'git-guard-roots');
+  fs.mkdirSync(guardRoots, { recursive: true });
   Object.assign(env, {
     HOME: tempHome,
     USERPROFILE: tempHome,
+    PIXEL_AGENTS_GIT_GUARD_ROOTS: guardRoots,
     // A pipe nobody serves: the check must refuse before any connect.
     PIXEL_AGENTS_RPC:
       process.platform === 'win32'
@@ -182,11 +186,11 @@ function runBoard(services: string): { status: number | null; output: string } {
 
 describe('startup check of the slice tokens', () => {
   it('TC-SLICE-01: a listed token whose stub is a placeholder exits 78 with rust_service_not_ported', () => {
-    // `fleet` (its Requires listed too) stays a placeholder until task 3.5b.
-    const run = runBoard('terminal,ledger,fleet');
+    // `projects` (its Requires listed too) stays a placeholder until task 3.6.
+    const run = runBoard('herdr,ledger,terminal,fleet,projects');
     expect({
       status: run.status,
-      refused: run.output.includes('rust_service_not_ported: fleet'),
+      refused: run.output.includes('rust_service_not_ported: projects'),
     }).toEqual({ status: 78, refused: true });
   });
 

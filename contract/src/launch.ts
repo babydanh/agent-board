@@ -101,6 +101,10 @@ export function boardEnv(home: string): NodeJS.ProcessEnv {
     OMP_CLI_ENTRY: path.join(home, 'no-omp'),
     HERDR_SOCKET_PATH: unreachableHerdr(home),
   };
+  // The board's local git guard scans only an empty folder: never the operator's repos, whose
+  // first scan runs `--fetch --backup` (a push of every unpushed head).
+  env.PIXEL_AGENTS_GIT_GUARD_ROOTS = path.join(home, 'git-guard-roots');
+  fs.mkdirSync(env.PIXEL_AGENTS_GIT_GUARD_ROOTS, { recursive: true });
   // Adds a debugLog field to server.json; not part of the contract.
   delete env.PIXEL_AGENTS_DEBUG_LOG;
   // The Rust host then logs under the temp LOCALAPPDATA/HOME, never the operator's board.log.
