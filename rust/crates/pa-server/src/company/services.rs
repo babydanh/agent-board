@@ -206,6 +206,34 @@ mod tests {
         );
     }
 
+    /// Latency of one light call over the in-process pipe (3.10 b item 8): 1000 round trips
+    /// answered by the server without slice work. Run with `--ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "measurement, prints p50/p99"]
+    async fn measure_light_call_latency() {
+        let services = Services::start("", &pa_services::Settings::default(), Registry::new())
+            .await
+            .expect("loopback");
+        let mut samples = Vec::with_capacity(1000);
+        for _ in 0..1100 {
+            let started = std::time::Instant::now();
+            let _ = services
+                .call("none.ping", json!([]), Duration::from_secs(5))
+                .await;
+            samples.push(started.elapsed());
+        }
+        let mut samples = samples.split_off(100); // warm-up dropped
+        samples.sort();
+        let at = |q: usize| samples[(samples.len() * q / 100).min(samples.len() - 1)];
+        println!(
+            "[latency] n={} p50={:?} p99={:?} max={:?}",
+            samples.len(),
+            at(50),
+            at(99),
+            samples[samples.len() - 1]
+        );
+    }
+
     #[tokio::test]
     async fn an_unlisted_service_is_not_served() {
         let services = Services::start("", &pa_services::Settings::default(), Registry::new())
