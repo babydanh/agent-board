@@ -17,7 +17,7 @@ use crate::company::runs::{Run, bridge_failure};
 
 /// `nativeAnswers`: the board's answers as the native dialog takes them; a prompt with nothing
 /// chosen and no text is left out.
-fn native_answers(question: &Question, answers: &Map<String, Value>) -> Vec<Value> {
+pub(crate) fn native_answers(question: &Question, answers: &Map<String, Value>) -> Vec<Value> {
     question
         .questions
         .iter()

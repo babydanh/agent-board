@@ -494,7 +494,7 @@ pub async fn answer_question(
     crate::company::live::on_question_answered(folder, dist_dir, &answered, answers).await
 }
 
-async fn record_answer(
+pub(crate) async fn record_answer(
     folder: &Folder,
     answer: &Map<String, Value>,
 ) -> Result<pa_protocol::messages::Question, Failure> {

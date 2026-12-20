@@ -20,8 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use pa_domain::company::native_launch::{LaunchInput, resolve_native_launch};
 use pa_domain::company::session_log::{SessionLogContext, SessionLogInput, session_log_directory};
 use pa_os::omp_bridge::{
-    BoxFuture as BridgeFuture, BridgeConfig, DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_RPC_TIMEOUT,
-    Delivery, OmpBridge, RpcHandler, RpcOutcome,
+    BridgeConfig, DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_RPC_TIMEOUT, Delivery, OmpBridge,
 };
 use pa_protocol::messages::{
     CompanySession, CompanySessionLogEntryKind, CompanySessionStatus, PromptAttachment,
@@ -39,7 +38,7 @@ use crate::company::omp::OsLaunchHost;
 use crate::company::proc::{
     BoxFuture, EVENT_BUFFER, PortEvent, PortFactory, ProcessPort, SpawnSpec, pty_factory,
 };
-use crate::ingress::{PENDING_CODE, PENDING_REASON};
+use crate::company::rpc::RunRpc;
 
 /// `COMPANY_DEFAULT_TERMINAL_COLS` / `ROWS` / `COMPANY_TERMINAL_NAME`.
 const COLS: u16 = 120;
@@ -200,34 +199,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Answers the extension's correlated requests. Chat runs send none; the company methods (tool
-/// and subagent gates, questions, company tools) are not served by this engine yet.
-struct RunRpc {
-    session_id: String,
-    run_epoch: i64,
-}
-
-impl RpcHandler for RunRpc {
-    fn call(&self, request: String) -> BridgeFuture<RpcOutcome> {
-        let request: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
-        let ours = request["sessionId"].as_str() == Some(self.session_id.as_str())
-            && request["runEpoch"].as_i64() == Some(self.run_epoch);
-        let (code, message) = if ours {
-            (PENDING_CODE, PENDING_REASON)
-        } else {
-            (
-                "stale_company_run_epoch",
-                "The bridge frame belongs to a run this runtime does not own.",
-            )
-        };
-        let outcome = RpcOutcome::Refused {
-            code: code.to_owned(),
-            message: message.to_owned(),
-        };
-        Box::pin(async move { outcome })
-    }
-}
-
 fn random_hex(bytes: usize) -> Result<String, Failure> {
     let mut buffer = vec![0_u8; bytes];
     getrandom::fill(&mut buffer)
@@ -300,6 +271,7 @@ type BridgeEnv = Vec<(&'static str, String)>;
 
 /// Binds a run's bridge on a fresh endpoint with a fresh 256-bit nonce; the child's bridge env.
 fn bind_bridge(
+    folder: Weak<Folder>,
     session: &CompanySession,
     role: &str,
     namespace: &Path,
@@ -329,6 +301,7 @@ fn bind_bridge(
         ),
     ];
     let rpc = Arc::new(RunRpc {
+        folder,
         session_id: session.id.clone(),
         run_epoch: session.run_epoch,
     });
@@ -680,7 +653,7 @@ impl Runs {
             .await?;
         let launch = self.launch(request.dist_dir)?;
         let namespace = PathBuf::from(folder.namespace_dir());
-        let (bridge, rx, bridge_env) = bind_bridge(session, &role, &namespace)?;
+        let (bridge, rx, bridge_env) = bind_bridge(self.weak(), session, &role, &namespace)?;
         let key = format!("{}:{}", session.id, session.run_epoch);
         let (phase, mut watcher) = watch::channel(Phase::Starting);
         let run = Arc::new(Run {

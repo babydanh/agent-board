@@ -114,8 +114,27 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
         .await
         .expect("session");
     let mut seq = 0;
+    // The question the last publish_question was given, and a counter for rpc ids and results.
+    let (mut question, mut calls) = (String::new(), 0);
     while let Ok(Some(line)) = lines.next_line().await {
         let frame: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if frame["t"] == "rpc_result" {
+            if let Some(id) = frame["result"]["questionId"].as_str() {
+                question = id.to_owned();
+            }
+            let shown = if frame["ok"] == true {
+                frame["result"].to_string()
+            } else {
+                frame["error"]["code"].to_string()
+            };
+            calls += 1;
+            let text =
+                event(json!({ "k": "text", "text": format!("rpc:{shown}"), "seq": 1000 + calls }));
+            if write.write_all(send(text).as_bytes()).await.is_err() {
+                return;
+            }
+            continue;
+        }
         // What the host asked besides prompts comes back as text, for the tests to read.
         let reply = match frame["t"].as_str() {
             Some("abort") => vec![
@@ -136,6 +155,15 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
             continue;
         }
         seq += 1;
+        let text = frame["text"].as_str().unwrap_or_default();
+        if let Some(rpc) = scripted_rpc(text, &question, seq) {
+            let mut rpc = rpc;
+            rpc["params"]["sessionId"] = json!(session);
+            rpc["params"]["runEpoch"] = json!(epoch_number);
+            if write.write_all(send(rpc).as_bytes()).await.is_err() {
+                return;
+            }
+        }
         let result = json!({ "v": 1, "t": "prompt_result", "id": frame["id"], "sessionId": session, "runEpoch": epoch_number, "ok": true });
         let mut extra = scripted_events(frame["text"].as_str().unwrap_or_default());
         if let Some(images) = frame["images"].as_array() {
@@ -159,6 +187,30 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
             }
         }
     }
+}
+
+/// The correlated call a prompt's text makes the fake extension send, as its native ask would.
+fn scripted_rpc(text: &str, question: &str, seq: i64) -> Option<Value> {
+    let (method, params) = match text {
+        "ask" => (
+            "publish_question",
+            json!({ "toolCallId": "call-ask", "questions": [ { "id": "q", "question": "Làm tiếp không?",
+                    "options": [ { "label": "Có" }, { "label": "Không", "description": "dừng" } ] } ] }),
+        ),
+        "terminal answer" => (
+            "answer_question",
+            json!({ "toolCallId": "call-ask", "questionId": question,
+                    "answer": { "selectedOptions": ["Không"], "multi": false } }),
+        ),
+        "cancel ask" => (
+            "cancel_question",
+            json!({ "toolCallId": "call-ask", "questionId": question, "code": "aborted" }),
+        ),
+        _ => return None,
+    };
+    Some(
+        json!({ "v": 1, "t": "rpc", "id": format!("rpc-{seq}"), "method": method, "params": params }),
+    )
 }
 
 /// What a prompt's text makes the fake extension report before its reply.
@@ -934,4 +986,110 @@ async fn attachments_the_runtime_cannot_carry_are_refused() {
         f.spawned.lock().expect("spawned").is_empty(),
         "nothing was sent"
     );
+}
+
+/// Sends one chat turn to a live session and waits until the run is idle again.
+async fn turn(f: &Fixture, id: &str, text: &str) {
+    let mut prompt = chat_prompt(text, Some(id));
+    prompt["prompt"]["requestId"] = json!(format!("turn-{text}"));
+    prompt["prompt"]["delivery"] = json!("follow_up");
+    f.run("companyPromptSubmit", prompt).await.expect("turn");
+    f.until("idle", |f| f.session(id)["status"] == "idle").await;
+}
+
+fn rpc_results(f: &Fixture) -> Vec<String> {
+    deltas(f)
+        .into_iter()
+        .filter(|d| d.starts_with("rpc:"))
+        .collect()
+}
+
+fn the_question(f: &Fixture) -> Value {
+    let questions = f.folder.store().state().questions.clone();
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    serde_json::to_value(questions.values().next().expect("question")).expect("json")
+}
+
+// TC-RUNS-RPC-01 (companyRuntime.ts:2539-2598): a chat run's native ask is recorded as the one
+// pending clarification both surfaces share, before the dialog hears its id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_native_ask_is_recorded_before_the_dialog_hears_its_id() {
+    let f = Fixture::open("rpc-ask");
+    let id = live_chat(&f).await;
+    turn(&f, &id, "ask").await;
+    f.until("rpc answered", |f| !rpc_results(f).is_empty())
+        .await;
+    let question = the_question(&f);
+    assert_eq!(
+        rpc_results(&f),
+        vec![format!("rpc:{{\"questionId\":{}}}", question["id"])]
+    );
+    assert_eq!(question["status"], "pending");
+    assert_eq!(question["kind"], "clarification");
+    assert_eq!(question["sessionId"], json!(id));
+    assert_eq!(question["runEpoch"], 1);
+    assert_eq!(question["nativeToolCallId"], "call-ask");
+    assert_eq!(question["title"], "Làm tiếp không?");
+    assert_eq!(
+        question["questions"],
+        json!([ { "id": "q", "question": "Làm tiếp không?",
+                  "options": [ { "label": "Có" }, { "label": "Không", "description": "dừng" } ] } ])
+    );
+    f.until("log", |f| {
+        f.logged().contains("Hỏi người dùng: Làm tiếp không?")
+    })
+    .await;
+}
+
+// TC-RUNS-RPC-02 (companyRuntime.ts:2607-2661): an answer typed in the terminal is recorded once
+// and not sent back to the dialog that gave it; a second answer learns the stored one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminal_answer_is_recorded_once_and_not_echoed() {
+    let f = Fixture::open("rpc-answer");
+    let id = live_chat(&f).await;
+    turn(&f, &id, "ask").await;
+    f.until("asked", |f| rpc_results(f).len() == 1).await;
+    turn(&f, &id, "terminal answer").await;
+    f.until("recorded", |f| rpc_results(f).len() == 2).await;
+    assert_eq!(rpc_results(&f)[1], r#"rpc:{"status":"recorded"}"#);
+    let question = the_question(&f);
+    assert_eq!(question["status"], "answered");
+    assert_eq!(
+        question["answer"]["answers"]["q"]["selectedIndices"],
+        json!([1])
+    );
+    f.until("log", |f| {
+        f.logged().contains("Người dùng đã trả lời câu hỏi.")
+    })
+    .await;
+    let mut again = chat_prompt("terminal answer", Some(&id));
+    again["prompt"]["requestId"] = json!("turn-again");
+    again["prompt"]["delivery"] = json!("follow_up");
+    f.run("companyPromptSubmit", again).await.expect("turn");
+    f.until("resolved", |f| rpc_results(f).len() == 3).await;
+    assert_eq!(
+        rpc_results(&f)[2],
+        r#"rpc:{"answers":[{"id":"q","multi":false,"selectedOptions":["Không"]}],"status":"already_resolved"}"#
+    );
+    assert!(
+        !deltas(&f).iter().any(|d| d.starts_with("answered:")),
+        "no echo"
+    );
+}
+
+// TC-RUNS-RPC-03 (companyRuntime.ts:2663-2692): a dialog withdrawn unanswered cancels its
+// question; a withdrawal is never a yes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_dialog_cancels_its_question() {
+    let f = Fixture::open("rpc-cancel");
+    let id = live_chat(&f).await;
+    turn(&f, &id, "ask").await;
+    f.until("asked", |f| rpc_results(f).len() == 1).await;
+    turn(&f, &id, "cancel ask").await;
+    f.until("cancelled", |f| rpc_results(f).len() == 2).await;
+    assert_eq!(rpc_results(&f)[1], r#"rpc:{"cancelled":true}"#);
+    let question = the_question(&f);
+    assert_eq!(question["status"], "cancelled");
+    assert!(question["resolvedAt"].is_string());
+    assert!(question.get("answer").is_none());
 }
