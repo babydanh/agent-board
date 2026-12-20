@@ -58,6 +58,9 @@ pub trait Ingress: Send + Sync {
     fn socket_closed(&self, _socket_id: &str) {}
 }
 
+/// `TERMINAL_REQUIRES_TOKEN_REASON` (`constants.ts`).
+pub const TERMINAL_REQUIRES_TOKEN_REASON: &str = "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser.";
+
 const COMPANY_FORBIDDEN: &str = "Kết nối này không được phép chạy lệnh công ty.";
 const LEDGER_READ_ONLY: &str = "Kết nối này chỉ xem được; không gửi được lệnh cây git.";
 const FLEET_READ_ONLY: &str = "Kết nối chỉ đọc không được phép xem Cloud.";
@@ -476,8 +479,9 @@ fn family_failure(
 
 /// Part (a)'s ingress: tiers, refusals and pending failures.
 pub struct PendingIngress {
-    /// `terminalAvailability.reason` (`--no-terminal` or not ported yet).
-    terminal_reason: String,
+    /// `terminalAvailability.reason` for every socket (`--no-terminal`); `None` when the
+    /// terminal runs, so the tier decides.
+    terminal_reason: Option<String>,
     /// Message types already reported once (Node's `reportedRefusals`).
     reported: Mutex<BTreeSet<String>>,
 }
@@ -487,7 +491,16 @@ impl PendingIngress {
     #[must_use]
     pub fn new(terminal_reason: String) -> Self {
         Self {
-            terminal_reason,
+            terminal_reason: Some(terminal_reason),
+            reported: Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    /// An ingress for a board whose terminal runs: privileged sockets may launch.
+    #[must_use]
+    pub fn with_terminal() -> Self {
+        Self {
+            terminal_reason: None,
             reported: Mutex::new(BTreeSet::new()),
         }
     }
@@ -513,7 +526,15 @@ impl PendingIngress {
             "readingTools": ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
             "subagentToolNames": ["Task", "Agent"],
         }));
-        out.reply(json!({ "type": "terminalAvailability", "available": false, "reason": self.terminal_reason }));
+        out.reply(match (&self.terminal_reason, socket.privileged) {
+            (Some(reason), _) => {
+                json!({ "type": "terminalAvailability", "available": false, "reason": reason })
+            }
+            (None, true) => json!({ "type": "terminalAvailability", "available": true }),
+            (None, false) => {
+                json!({ "type": "terminalAvailability", "available": false, "reason": TERMINAL_REQUIRES_TOKEN_REASON })
+            }
+        });
     }
 }
 
@@ -623,6 +644,31 @@ mod tests {
         assert_eq!(
             replies[0],
             json!({ "type": "officeAccess", "readOnly": false })
+        );
+    }
+
+    /// The terminal is per connection (`clientMessageHandler.ts:647-661`): a tokened socket may
+    /// launch, an untokened one is told how to get the token.
+    #[test]
+    fn terminal_availability_follows_the_tier_when_the_terminal_runs() {
+        let ingress = PendingIngress::with_terminal();
+        let availability = |privileged: bool| {
+            let out = Collect::default();
+            let socket = SocketInfo {
+                socket_id: "s".to_owned(),
+                privileged,
+            };
+            let msg = json!({ "type": "webviewReady" });
+            ingress.handle_on(&socket, msg.as_object().expect("object"), &out);
+            out.0.into_inner().unwrap_or_default()[2].clone()
+        };
+        assert_eq!(
+            availability(true),
+            json!({ "type": "terminalAvailability", "available": true })
+        );
+        assert_eq!(
+            availability(false),
+            json!({ "type": "terminalAvailability", "available": false, "reason": TERMINAL_REQUIRES_TOKEN_REASON })
         );
     }
 

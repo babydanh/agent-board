@@ -26,9 +26,13 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc};
 use tower_http::services::ServeDir;
 
+use crate::agent_api::{self, AgentApi};
 use crate::auth::{self, HandshakeVerdict};
 use crate::egress::{CompanyClientGate, CompanyViewMode, CompanyViewSource, TerminalLeases};
 use crate::ingress::{Ingress, Outbound, SocketInfo};
+use crate::share::Shares;
+use crate::terminals::{Frame, Session, Terminals};
+use crate::voice_routes::{MAX_AUDIO_BYTES, VoiceRoutes};
 
 /// Largest WebSocket message or frame a client may send (Node's `ws` takes
 /// 100 MiB; the largest real message, a 6 MiB attachment in base64, fits).
@@ -41,12 +45,13 @@ const OUTBOUND_QUEUE: usize = 8_192;
 const MAX_QUEUED_BYTES: usize = 32 * 1024 * 1024;
 /// Longest a single frame may take to reach a socket that stopped reading.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
-/// Message limit of the sockets that never take input (`/terminal` before a PTY, `/share-ws` unknown).
+/// Message limit of the sockets that never take input (a refused `/terminal`, `/share-ws`).
 const CONTROL_WS_MAX_BYTES: usize = 64 * 1024;
+/// Fastify's default `bodyLimit`: the JSON bodies of the agent and voice routes.
+const MAX_JSON_BODY_SIZE: usize = 1_048_576;
 const WS_CLOSE_UNAUTHORIZED: u16 = 4001;
 const WS_CLOSE_FORBIDDEN_ORIGIN: u16 = 4003;
 const WS_CLOSE_NO_SESSION: u16 = 4004;
-const WS_CLOSE_SHARE_UNKNOWN: u16 = 4404;
 /// RFC 6455 "try again later": the socket did not read its queue.
 const WS_CLOSE_SLOW_READER: u16 = 1013;
 const CLOSE_FLUSH: Duration = Duration::from_secs(1);
@@ -73,6 +78,23 @@ pub struct FrontDoorConfig {
     /// The active company folder, for the egress gate's folder half.
     pub view_source: Arc<dyn CompanyViewSource>,
 }
+
+/// The task 3.10 (c) surfaces a board serves when it runs them; each one left out answers
+/// as before (`/terminal` finds no terminal, `/share` no link, the Bearer routes 501).
+#[derive(Clone, Default)]
+pub struct Extensions {
+    /// The board's terminals (`/terminal/:agentId`).
+    pub terminals: Option<Arc<Terminals>>,
+    /// The share links (`/share/:token`, `/share-ws/:token`).
+    pub shares: Option<Arc<Shares>>,
+    /// `/api/agent/*`.
+    pub agent: Option<Arc<AgentApi>>,
+    /// `/api/voice/*`.
+    pub voice: Option<Arc<VoiceRoutes>>,
+}
+
+/// A listener every broadcast passes (the per-socket project tree triggers).
+pub type BroadcastObserver = Arc<dyn Fn(&Value) + Send + Sync>;
 
 struct Subscriber {
     gate: Arc<Mutex<CompanyClientGate>>,
@@ -110,6 +132,7 @@ impl Outq {
 pub struct Hub {
     subscribers: Mutex<HashMap<u64, Subscriber>>,
     next_id: AtomicU64,
+    observers: Mutex<Vec<BroadcastObserver>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,12 +145,23 @@ impl Hub {
         let Ok(text) = serde_json::to_string(message) else {
             return;
         };
-        let subscribers = lock(&self.subscribers);
-        for subscriber in subscribers.values() {
-            if lock(&subscriber.gate).allows_delivery(message) {
-                subscriber.queue.push(text.clone());
+        {
+            let subscribers = lock(&self.subscribers);
+            for subscriber in subscribers.values() {
+                if lock(&subscriber.gate).allows_delivery(message) {
+                    subscriber.queue.push(text.clone());
+                }
             }
         }
+        let observers = lock(&self.observers).clone();
+        for observer in observers {
+            observer(message);
+        }
+    }
+
+    /// Runs `observer` after every broadcast, for the life of the hub.
+    pub fn observe(&self, observer: BroadcastObserver) {
+        lock(&self.observers).push(observer);
     }
 
     fn subscribe(&self, subscriber: Subscriber) -> u64 {
@@ -150,6 +184,7 @@ struct Shared {
     view_source: Arc<dyn CompanyViewSource>,
     spa: Option<PathBuf>,
     started: Instant,
+    ext: Extensions,
 }
 
 type St = Arc<Shared>;
@@ -164,6 +199,12 @@ impl FrontDoor {
     /// Builds the routes.
     #[must_use]
     pub fn new(config: FrontDoorConfig) -> Self {
+        Self::with_extensions(config, Extensions::default())
+    }
+
+    /// Builds the routes with the (c) surfaces `ext` names.
+    #[must_use]
+    pub fn with_extensions(config: FrontDoorConfig, ext: Extensions) -> Self {
         let spa = config
             .static_dir
             .filter(|dir| dir.join("index.html").is_file());
@@ -176,6 +217,7 @@ impl FrontDoor {
             view_source: config.view_source,
             spa,
             started: Instant::now(),
+            ext,
         });
         let router = Router::new()
             .route("/api/health", get(health))
@@ -184,11 +226,11 @@ impl FrontDoor {
             .route("/terminal/{agent_id}", get(terminal_route))
             .route("/share/{token}", get(share_page))
             .route("/share-ws/{token}", get(share_ws))
-            .route("/api/agent/status", get(bearer_pending))
-            .route("/api/agent/task", get(bearer_pending))
-            .route("/api/agent/report", post(bearer_pending))
-            .route("/api/voice/transcribe", post(bearer_pending))
-            .route("/api/voice/capture", post(bearer_pending))
+            .route("/api/agent/status", get(agent_status))
+            .route("/api/agent/task", get(agent_task))
+            .route("/api/agent/report", post(agent_report))
+            .route("/api/voice/transcribe", post(voice_transcribe))
+            .route("/api/voice/capture", post(voice_capture))
             .route("/api/library/proofs/{proof_id}", get(library_proof))
             .fallback(fallback)
             .method_not_allowed_fallback(fallback)
@@ -286,18 +328,140 @@ async fn hooks(
     text_response(StatusCode::OK, "ok")
 }
 
-/// Agent and voice routes: the Bearer check is ported, the routes are not yet.
-async fn bearer_pending(State(state): State<St>, headers: HeaderMap) -> Response {
-    if !bearer_ok(&state, &headers) {
-        return json_response(
-            StatusCode::UNAUTHORIZED,
-            &json!({ "error": "unauthorized" }),
-        );
-    }
+fn unauthorized() -> Response {
+    json_response(
+        StatusCode::UNAUTHORIZED,
+        &json!({ "error": "unauthorized" }),
+    )
+}
+
+/// A board that does not serve the route: the Bearer check, then 501.
+fn route_pending() -> Response {
     json_response(
         StatusCode::NOT_IMPLEMENTED,
         &json!({ "error": ROUTE_PENDING }),
     )
+}
+
+fn answer(status: u16, body: &Value) -> Response {
+    json_response(
+        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        body,
+    )
+}
+
+fn too_large() -> Response {
+    json_response(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        &json!({ "statusCode": 413, "code": "FST_ERR_CTP_BODY_TOO_LARGE", "error": "Payload Too Large", "message": "Request body is too large" }),
+    )
+}
+
+/// `GET /api/agent/status` (`agentApi.ts:177-221`). The Bearer check runs before the
+/// handler, as Fastify's `preHandler`.
+async fn agent_status(
+    State(state): State<St>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> Response {
+    if !bearer_ok(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(api) = state.ext.agent.clone() else {
+        return route_pending();
+    };
+    let (status, body) = api.status(&agent_api::query_fields(uri.query())).await;
+    answer(status, &body)
+}
+
+/// `GET /api/agent/task` (`agentApi.ts:223-230`).
+async fn agent_task(State(state): State<St>, headers: HeaderMap, uri: axum::http::Uri) -> Response {
+    if !bearer_ok(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(api) = state.ext.agent.clone() else {
+        return route_pending();
+    };
+    answer(200, &api.task(&agent_api::query_fields(uri.query())))
+}
+
+/// `POST /api/agent/report` (`agentApi.ts:232-252`). The token is checked before the body is
+/// read (Fastify parses first): an unauthenticated caller never gets a body parsed.
+async fn agent_report(State(state): State<St>, headers: HeaderMap, body: Body) -> Response {
+    if !bearer_ok(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(api) = state.ext.agent.clone() else {
+        return route_pending();
+    };
+    let Ok(bytes) = axum::body::to_bytes(body, MAX_JSON_BODY_SIZE).await else {
+        return too_large();
+    };
+    let fields = if bytes.is_empty() {
+        Map::new()
+    } else {
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(Value::Object(fields)) => fields,
+            // A JSON value that is no object has no `item` and no `text`.
+            Ok(_) => Map::new(),
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({ "statusCode": 400, "code": "FST_ERR_CTP_INVALID_JSON", "error": "Bad Request", "message": "Body is not valid JSON but content-type is set to 'application/json'" }),
+                );
+            }
+        }
+    };
+    let (status, body) = api.report(&fields).await;
+    answer(status, &body)
+}
+
+/// `POST /api/voice/transcribe` (`voiceRoutes.ts:89-110`): `audio/*` bodies up to 25 MiB; any
+/// other body (up to Fastify's 1 MiB) is no audio. The token is checked before the body is read.
+async fn voice_transcribe(State(state): State<St>, headers: HeaderMap, body: Body) -> Response {
+    if !bearer_ok(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(voice) = state.ext.voice.clone() else {
+        return route_pending();
+    };
+    let content_type = header_str(&headers, &header::CONTENT_TYPE).unwrap_or_default();
+    let is_audio = content_type.to_ascii_lowercase().starts_with("audio/");
+    let limit = if is_audio {
+        MAX_AUDIO_BYTES
+    } else {
+        MAX_JSON_BODY_SIZE
+    };
+    let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
+        return too_large();
+    };
+    if !is_audio {
+        return answer(
+            400,
+            &json!({ "error": crate::voice_routes::NO_AUDIO_REASON }),
+        );
+    }
+    let content_type = if content_type.is_empty() {
+        "audio/webm"
+    } else {
+        content_type
+    };
+    let (status, body) = voice.transcribe(&bytes, content_type).await;
+    answer(status, &body)
+}
+
+/// `POST /api/voice/capture` (`voiceRoutes.ts:112-124`).
+async fn voice_capture(State(state): State<St>, headers: HeaderMap) -> Response {
+    if !bearer_ok(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(voice) = state.ext.voice.clone() else {
+        return route_pending();
+    };
+    match voice.capture().await {
+        Ok(png) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png")], png).into_response(),
+        Err(reason) => answer(502, &json!({ "error": reason })),
+    }
 }
 
 /// Proof files: a proof id comes from a library search of this process, which
@@ -322,14 +486,23 @@ fn share_token_ok(token: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// `GET /share/:token`: no share links exist under the Rust engine yet, so
-/// every well-formed link is unknown (Node's 404 page and headers).
-async fn share_page(Path(token): Path<String>) -> Response {
+/// `GET /share/:token` (`shareRoutes.ts:103-129`): the viewer page of a live link, else
+/// the same 404 for an unknown, expired or revoked one.
+async fn share_page(State(state): State<St>, Path(token): Path<String>) -> Response {
     if !share_token_ok(&token) {
         return param_mismatch("token", SHARE_TOKEN_PATTERN);
     }
+    let label = state
+        .ext
+        .shares
+        .as_ref()
+        .and_then(|shares| shares.label(&token));
+    let (status, page) = match label {
+        Some(label) => (StatusCode::OK, crate::share::viewer_page(&label)),
+        None => (StatusCode::NOT_FOUND, SHARE_NOT_FOUND_PAGE.to_owned()),
+    };
     (
-        StatusCode::NOT_FOUND,
+        status,
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::REFERRER_POLICY, "no-referrer"),
@@ -337,7 +510,7 @@ async fn share_page(Path(token): Path<String>) -> Response {
             (header::CONTENT_SECURITY_POLICY, SHARE_CSP),
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
         ],
-        SHARE_NOT_FOUND_PAGE,
+        page,
     )
         .into_response()
 }
@@ -353,8 +526,10 @@ async fn close_with(mut socket: WebSocket, code: u16, reason: &'static str) {
     }
 }
 
-/// `GET /share-ws/:token`: the Origin gate, then "unknown link".
+/// `GET /share-ws/:token` (`shareRoutes.ts:131-210`): the Origin gate, then the link's feed,
+/// read-only: whatever the viewer sends is dropped unread.
 async fn share_ws(
+    State(state): State<St>,
     Path(token): Path<String>,
     headers: HeaderMap,
     ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
@@ -373,17 +548,105 @@ async fn share_ws(
     ws.max_message_size(CONTROL_WS_MAX_BYTES)
         .max_frame_size(CONTROL_WS_MAX_BYTES)
         .on_upgrade(move |socket| async move {
-            if allowed {
-                close_with(socket, WS_CLOSE_SHARE_UNKNOWN, "unknown link").await;
-            } else {
-                close_with(socket, WS_CLOSE_FORBIDDEN_ORIGIN, "forbidden origin").await;
+            if !allowed {
+                return close_with(socket, WS_CLOSE_FORBIDDEN_ORIGIN, "forbidden origin").await;
+            }
+            let Some(shares) = state.ext.shares.clone() else {
+                return close_with(socket, crate::share::WS_CLOSE_SHARE_UNKNOWN, "unknown link")
+                    .await;
+            };
+            match shares.open(&token).await {
+                Ok(viewer) => watch_share(socket, viewer).await,
+                Err((code, reason)) => close_with(socket, code, reason).await,
             }
         })
 }
 
-/// `GET /terminal/:agentId`: the same privilege verdict as `/ws`, then the
-/// Origin check; no PTY runs under the Rust engine yet, so a privileged
-/// attach finds no terminal.
+async fn send_frame(socket: &mut WebSocket, frame: &Frame) -> bool {
+    let send = socket.send(Message::Text(frame.encode().into()));
+    matches!(tokio::time::timeout(SEND_TIMEOUT, send).await, Ok(Ok(())))
+}
+
+/// One viewer of a share link until it leaves or the link ends.
+async fn watch_share(mut socket: WebSocket, mut viewer: crate::share::Viewer) {
+    let mut live = true;
+    loop {
+        tokio::select! {
+            frame = viewer.frames.recv(), if live => {
+                // Cut off before the exit: the viewer did not read its queue, so free the seat.
+                let Some(frame) = frame else {
+                    let frame = CloseFrame { code: WS_CLOSE_SLOW_READER, reason: Utf8Bytes::from_static("outbound queue full") };
+                    let _ = tokio::time::timeout(CLOSE_FLUSH, socket.send(Message::Close(Some(frame)))).await;
+                    return;
+                };
+                // After the exit the screen stays up, as in Node, until the link ends.
+                live = !matches!(frame, Frame::Exit(_));
+                if !send_frame(&mut socket, &frame).await {
+                    return;
+                }
+            }
+            _ = &mut viewer.ended => {
+                return close_with(socket, crate::share::WS_CLOSE_SHARE_ENDED, "share ended").await;
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
+/// One attached `/terminal` socket: the screen first, then output and the exit; input and
+/// resize frames reach the process. Closing detaches only: the process outlives the socket.
+async fn run_terminal(mut socket: WebSocket, session: Arc<Session>) {
+    let mut frames = session.attach().await;
+    let mut ended = false;
+    loop {
+        tokio::select! {
+            frame = frames.recv(), if !ended => {
+                // Cut off without an exit: the socket did not read its queue.
+                let Some(frame) = frame else {
+                    let frame = CloseFrame { code: WS_CLOSE_SLOW_READER, reason: Utf8Bytes::from_static("outbound queue full") };
+                    let _ = tokio::time::timeout(CLOSE_FLUSH, socket.send(Message::Close(Some(frame)))).await;
+                    return;
+                };
+                ended = matches!(frame, Frame::Exit(_));
+                if !send_frame(&mut socket, &frame).await {
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => client_frame(&session, text.as_str()),
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
+/// `parseClientFrame`: input or a resize with positive integers; anything else is ignored.
+fn client_frame(session: &Session, raw: &str) {
+    let Ok(Value::Object(frame)) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    match frame.get("type").and_then(Value::as_str) {
+        Some("input") => {
+            if let Some(data) = frame.get("data").and_then(Value::as_str) {
+                session.write(data);
+            }
+        }
+        Some("resize") => {
+            let dim = |key: &str| frame.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
+            if let (Some(cols), Some(rows)) = (dim("cols"), dim("rows")) {
+                session.resize(cols, rows);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `GET /terminal/:agentId` (`terminalRoutes.ts:52-150`): the same privilege verdict as
+/// `/ws`, then the Origin check, then the agent's live terminal (never a new one).
 async fn terminal_route(
     State(state): State<St>,
     Path(agent_id): Path<String>,
@@ -413,7 +676,19 @@ async fn terminal_route(
         HandshakeVerdict::Privileged if !origin_ok => {
             (WS_CLOSE_FORBIDDEN_ORIGIN, "forbidden origin")
         }
-        HandshakeVerdict::Privileged => (WS_CLOSE_NO_SESSION, "no terminal for agent"),
+        HandshakeVerdict::Privileged => {
+            let session = agent_id
+                .parse::<i64>()
+                .ok()
+                .and_then(|id| state.ext.terminals.as_ref()?.get(id));
+            if let Some(session) = session {
+                return ws
+                    .max_message_size(MAX_WS_MESSAGE_BYTES)
+                    .max_frame_size(MAX_WS_MESSAGE_BYTES)
+                    .on_upgrade(move |socket| run_terminal(socket, session));
+            }
+            (WS_CLOSE_NO_SESSION, "no terminal for agent")
+        }
     };
     ws.max_message_size(CONTROL_WS_MAX_BYTES)
         .max_frame_size(CONTROL_WS_MAX_BYTES)

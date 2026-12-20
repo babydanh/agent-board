@@ -4,6 +4,7 @@
 //! passed through, supervises it and opens the RPC endpoint services will use.
 
 mod args;
+pub mod board;
 mod child;
 pub mod host;
 
