@@ -66,7 +66,7 @@ export interface WorkItemServicePort {
 }
 
 /** What the stub sends Rust of the coordinator's state (design §12b.2 RR). */
-interface NodeReplica {
+export interface NodeReplica {
   readonly version: number;
   readonly sessions: readonly {
     readonly id: string;
@@ -128,7 +128,7 @@ interface Folder {
 }
 
 /** A reverse call Rust made, kept by its key: running, or settled at `settledAt`; kept until `keepUntil`. */
-interface Answer {
+export interface Answer {
   readonly promise: Promise<unknown>;
   settledAt: number | undefined;
   keepUntil: number;
@@ -220,8 +220,8 @@ function folderOf(shared: ClientState, params: unknown): Folder {
  * runs. Each send names `keepMs`, how long Rust may still send the key again: the answer is kept
  * that long (capped), so a resync after a long sleep never runs it twice.
  */
-function once(
-  folder: Folder,
+export function once(
+  folder: { readonly answers: Map<string, Answer> },
   key: unknown,
   keepMs: unknown,
   run: () => Promise<unknown>,
@@ -250,7 +250,7 @@ function once(
 }
 
 /** Drops the expired answers, then, past the cap, the settled ones that expire first; never a running one. */
-function forgetAnswers(folder: Folder, now: number): void {
+function forgetAnswers(folder: { readonly answers: Map<string, Answer> }, now: number): void {
   for (const [key, entry] of folder.answers) {
     if (entry.settledAt !== undefined && now > entry.keepUntil) folder.answers.delete(key);
   }
@@ -535,6 +535,26 @@ function closeFolder(
       resolve();
     });
   });
+}
+
+/**
+ * The folder's replica for a call of another slice of the same folder (the squad, task 3.8): one RR
+ * per `namespaceDir` with one counter (§12b.2 RR). `replica` is undefined when unchanged since the
+ * last send; `lost()` after a failed call makes the next one carry it again.
+ */
+export function workItemsReplica(
+  client: RustRpcClient,
+  namespaceDir: string,
+): { readonly replica: NodeReplica | undefined; lost(): void } {
+  const folder = clients.get(client)?.folders.get(namespaceDir);
+  if (folder === undefined) return { replica: undefined, lost: () => undefined };
+  const replica = changedReplica(folder);
+  return {
+    replica,
+    lost: () => {
+      if (replica !== undefined) folder.lastSent = undefined;
+    },
+  };
 }
 
 /** The port over one Rust folder: reads from the mirror, commands as calls carrying the replica. */

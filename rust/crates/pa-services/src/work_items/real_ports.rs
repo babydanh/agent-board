@@ -67,6 +67,11 @@ pub(super) struct NodeReplica {
 #[serde(rename_all = "camelCase")]
 struct NodeSession {
     id: String,
+    /// The short code and the name the squad's team shows (task 3.8; absent from older stubs).
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    name: String,
     status: String,
     role: String,
     cwd: Option<String>,
@@ -119,6 +124,15 @@ pub(super) struct RealPorts {
     /// Bumped at each resync of this folder and at dispose: reverse calls whose outcome a dropped
     /// pipe left unknown wait on it to be sent again.
     resumed: watch::Sender<u64>,
+    /// The squad of this folder in process (task 3.8). A leaf lock: nothing is called under it.
+    squad: Mutex<SquadHooks>,
+}
+
+/// What the folder's squad hears of its work items, and the compact proposals it reports.
+#[derive(Default)]
+struct SquadHooks {
+    listeners: Vec<mpsc::UnboundedSender<WorkItemsEvent>>,
+    compact: std::collections::HashSet<String>,
 }
 
 impl RealPorts {
@@ -154,6 +168,7 @@ impl RealPorts {
             disposed: AtomicBool::new(false),
             next_call: AtomicU64::new(0),
             resumed: watch::Sender::new(0),
+            squad: Mutex::default(),
         });
         // Run views arrive under the runner's lock: they are applied and announced here instead.
         let weak = Arc::downgrade(&ports);
@@ -275,6 +290,8 @@ impl RealPorts {
             .find(|session| session.id == id)
             .map(|session| NodeSession {
                 id: session.id.clone(),
+                code: session.code.clone(),
+                name: session.name.clone(),
                 status: session.status.clone(),
                 role: session.role.clone(),
                 cwd: session.cwd.clone(),
@@ -1087,6 +1104,7 @@ impl Ports for RealPorts {
         if self.connected() {
             self.hub.notify(&format!("{NAME}.state"), &state);
         }
+        self.tell_squad(&WorkItemsEvent::Changed);
     }
 
     fn item_settled(&self, item: Value) {
@@ -1100,6 +1118,8 @@ impl Ports for RealPorts {
         // Queued under the lock that numbered it, so the queue holds the frames in seq order.
         let frame = json!({ "namespaceDir": self.namespace_dir(), "seq": seq, "item": item });
         let _ = self.settle_queue.send(frame);
+        drop(settled);
+        self.tell_squad(&WorkItemsEvent::Settled(item));
     }
 
     fn now(&self) -> i64 {
@@ -1328,6 +1348,11 @@ impl Ports for RealPorts {
     }
 
     fn is_compact_squad_proposal(&self, proposal_id: &str) -> bool {
+        // The squad in process reports its own proposals first: a batch it creates in process
+        // carries no Node replica naming the batch's proposal.
+        if lock(&self.squad).compact.contains(proposal_id) {
+            return true;
+        }
         self.replica
             .get()
             .is_some_and(|replica| replica.compact_proposals.iter().any(|id| id == proposal_id))
@@ -1401,7 +1426,7 @@ impl RealPorts {
 }
 
 /// A random UUID (version 4), as Node's `randomUUID()`.
-fn random_uuid() -> String {
+pub(crate) fn random_uuid() -> String {
     let hex = pa_rpc::Secret::generate().map_or_else(
         |_| format!("{:032x}", std::process::id()),
         |secret| secret.expose().chars().take(32).collect(),
@@ -1418,4 +1443,52 @@ fn random_uuid() -> String {
         &text[16..20],
         &text[20..]
     )
+}
+
+/// What the folder's squad hears of its work items, in process (task 3.8): Node's `onChange`
+/// and `onItemSettled` listeners, in the order the service told them.
+#[derive(Debug, Clone)]
+pub(crate) enum WorkItemsEvent {
+    /// A commit published the state.
+    Changed,
+    /// An item settled: the item as the board sees it.
+    Settled(Value),
+}
+
+impl RealPorts {
+    /// Every later event goes to the returned receiver (a closed one is dropped at the next send).
+    pub(super) fn squad_subscribe(&self) -> mpsc::UnboundedReceiver<WorkItemsEvent> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        lock(&self.squad).listeners.push(sender);
+        receiver
+    }
+
+    /// The compact proposals the squad holds now.
+    pub(super) fn set_squad_compact(&self, ids: std::collections::HashSet<String>) {
+        lock(&self.squad).compact = ids;
+    }
+
+    /// The coordinator's sessions as the squad's team reads them: `(id, code, name, status)`.
+    pub(super) fn squad_sessions(&self) -> Vec<(String, String, String, String)> {
+        self.replica.get().map_or_default(|replica| {
+            replica
+                .sessions
+                .iter()
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        s.code.clone(),
+                        s.name.clone(),
+                        s.status.clone(),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    fn tell_squad(&self, event: &WorkItemsEvent) {
+        lock(&self.squad)
+            .listeners
+            .retain(|listener| listener.send(event.clone()).is_ok());
+    }
 }
