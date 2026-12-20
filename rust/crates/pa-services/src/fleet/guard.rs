@@ -135,6 +135,7 @@ async fn run_guard(scan: &Scan, backup: bool) -> Result<Value, String> {
         .stderr(Stdio::null())
         .kill_on_drop(true);
     let mut child = command.spawn().map_err(|error| error.to_string())?;
+    super::instabox::contain(&child);
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let mut bytes = Vec::new();
     let _ = (&mut stdout)

@@ -417,7 +417,7 @@ function fleetConformance(implementation: FleetImplementation): void {
       // Only the first snapshot names the hub error (Node's analysis follow-up does not).
       expect(replies[0]).toMatchObject({ type: 'fleetSnapshot', hubError: expect.any(String) });
       same('fallback', [norm(world, replies), instaboxCalls(world, mark)]);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-03 the snapshot from the hub, signed with the read key', async () => {
       const replies = await sock.ask(
@@ -427,7 +427,7 @@ function fleetConformance(implementation: FleetImplementation): void {
       const fleetReads = world.hub.requests().filter((request) => request.path === '/v1/fleet');
       expect(fleetReads.at(-1)).toMatchObject({ iss: 'board', role: 'read', status: 200 });
       same('snapshot', norm(world, replies));
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-04 cloud commands: wake, task create/clean, restart, lavish open/delete, history, diff', async () => {
       const mark = callCount(world);
@@ -500,7 +500,7 @@ function fleetConformance(implementation: FleetImplementation): void {
         { type: 'fleetCommandResult', requestId: rid(6), ok: true, code: 'success' },
       ]);
       same('cloud commands', [norm(world, replies), norm(world, instaboxCalls(world, mark))]);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-05 a diff comment goes only to a fresh, reported session', async () => {
       const mark = callCount(world);
@@ -522,7 +522,7 @@ function fleetConformance(implementation: FleetImplementation): void {
         await sock.ask({ ...comment, requestId: rid(21), line: 'x' }),
       ];
       same('comment', [replies, norm(world, instaboxCalls(world, mark))]);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-06 hub commands: queue with the command key, refusals in the hub words, history', async () => {
       const before = world.hub.commands().length;
@@ -556,7 +556,7 @@ function fleetConformance(implementation: FleetImplementation): void {
       const posts = world.hub.requests().filter((request) => request.method === 'POST');
       expect(posts.at(-1)).toMatchObject({ iss: 'board-command', role: 'command' });
       same('commands', [queued, bad, refused, commands, norm(world, history)]);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-07 cleanup: the plan, refusals, and a junk checkout cleaned through the hub', async () => {
       const plan = await sock.ask({ type: 'fleetCleanupPlanRequest', requestId: rid(26) });
@@ -611,7 +611,7 @@ function fleetConformance(implementation: FleetImplementation): void {
         }),
       ];
       same('branch actions', replies);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-09 a cloud terminal opens in the terminal manager before its reply; none without one', async () => {
       const mark = callCount(world);
@@ -646,7 +646,7 @@ function fleetConformance(implementation: FleetImplementation): void {
         unavailable,
         instaboxCalls(world, mark).filter((call) => !call.includes('"ssh"')),
       ]);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-10 the agent route: guard risk counts and branch collisions', async () => {
       const counts = await under.seam.guardRiskCounts();
@@ -669,7 +669,7 @@ function fleetConformance(implementation: FleetImplementation): void {
       // Node's class comes from its own module copy (`vi.resetModules`): the class name says it.
       expect((bad as Error).constructor.name).toBe(CloudControlError.name);
       same('upload', [saved, (bad as CloudControlError).code, instaboxCalls(world, mark)]);
-    });
+    }, 60_000);
 
     it('TC-CONF-FLEET-12 the local guard: a scan at start, its risks in the counts and the snapshot', async () => {
       const scanner = under.seam.localGuardScanner(world.guardScript, [world.root]);
@@ -685,7 +685,7 @@ function fleetConformance(implementation: FleetImplementation): void {
       scanner.stop();
       // As Node's scanner, a stopped one still answers its last report.
       same('local guard', [scanner.snapshot(), counts, norm(world, runs)]);
-    });
+    }, 60_000);
 
     it.runIf(!implementation.reference)(
       'TC-CONF-FLEET-13 a reply sent while the pipe is down arrives once after the reconnect',

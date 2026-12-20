@@ -52,6 +52,8 @@ use crate::terminal::Terminal;
 pub const NAME: &str = "fleet";
 /// Finished requests whose replies are still readable through `fleet.status`.
 const FINISHED_KEPT: usize = 256;
+/// The bytes of those replies: a history reply alone can be 1.5 MB.
+const FINISHED_BYTES: usize = 32 * 1024 * 1024;
 const CALL_ID_MAX: usize = 64;
 
 /// Set when the first call arrives: the marker the contract tests look for is printed once.
@@ -67,6 +69,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct Record {
     socket: String,
     frames: Vec<Value>,
+    /// What `frames` hold, as sent.
+    bytes: usize,
     done: bool,
     tasks: Vec<tokio::task::AbortHandle>,
 }
@@ -77,6 +81,25 @@ struct Requests {
     finished: VecDeque<(u64, String)>,
     closed: HashSet<u64>,
     guards: HashMap<u64, Arc<Guard>>,
+}
+
+impl Requests {
+    /// Forgets the oldest finished requests past the count or the byte cap (the newest stays).
+    fn trim_finished(&mut self) {
+        let size = |requests: &Self, key: &(u64, String)| {
+            requests.by_call.get(key).map_or(0, |record| record.bytes)
+        };
+        let mut bytes: usize = self.finished.iter().map(|key| size(self, key)).sum();
+        while self.finished.len() > FINISHED_KEPT
+            || (bytes > FINISHED_BYTES && self.finished.len() > 1)
+        {
+            let Some(old) = self.finished.pop_front() else {
+                break;
+            };
+            bytes -= size(self, &old);
+            self.by_call.remove(&old);
+        }
+    }
 }
 
 /// Host-wide state of the slice.
@@ -235,16 +258,13 @@ impl Replies for Out {
                 return;
             };
             let frame = json!({ "callId": self.key.1, "socketId": record.socket, "index": record.frames.len(), "message": message, "final": last });
+            record.bytes += frame.to_string().len();
             record.frames.push(frame.clone());
             if last {
                 record.done = true;
                 record.tasks.clear();
                 requests.finished.push_back(self.key.clone());
-                while requests.finished.len() > FINISHED_KEPT {
-                    if let Some(old) = requests.finished.pop_front() {
-                        requests.by_call.remove(&old);
-                    }
-                }
+                requests.trim_finished();
             }
             frame
         };
@@ -327,6 +347,10 @@ impl Fleet {
         // Read before the requests lock below: it takes the same lock.
         let local_guard = self.shared.local_guard(generation);
         let mut requests = lock(&self.shared.requests);
+        // Checked again under the lock that writes: a close may have run since `call` looked.
+        if requests.closed.contains(&generation) {
+            return Err(RpcError::NotConnected);
+        }
         // A void command re-sent after a reconnect runs once.
         if requests.by_call.contains_key(&key) {
             return Ok(json!({}));
@@ -362,6 +386,7 @@ impl Fleet {
             Record {
                 socket: socket.to_owned(),
                 frames: Vec::new(),
+                bytes: 0,
                 done: false,
                 tasks: vec![work.abort_handle(), writer.abort_handle()],
             },
@@ -414,12 +439,14 @@ impl Fleet {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let guard = Arc::clone(
-            lock(&self.shared.requests)
-                .guards
-                .entry(generation)
-                .or_insert_with(Guard::new),
-        );
+        let guard = {
+            let mut requests = lock(&self.shared.requests);
+            // Checked again under the lock that writes: a close may have run since `call` looked.
+            if requests.closed.contains(&generation) {
+                return Err(RpcError::NotConnected);
+            }
+            Arc::clone(requests.guards.entry(generation).or_insert_with(Guard::new))
+        };
         let hub = self.shared.hub.clone();
         let scan = guard::Scan {
             node: node.to_owned(),

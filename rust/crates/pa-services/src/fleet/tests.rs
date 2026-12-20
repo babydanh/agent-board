@@ -75,6 +75,85 @@ fn concurrent_creators_end_with_one_key() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Admits `call` for generation 1 and ends it with one reply of `size` bytes.
+fn finish(fleet: &Fleet, call: &str, size: usize) {
+    let key = (1, call.to_owned());
+    lock(&fleet.shared.requests).by_call.insert(
+        key.clone(),
+        Record {
+            socket: "s".to_owned(),
+            frames: Vec::new(),
+            bytes: 0,
+            done: false,
+            tasks: Vec::new(),
+        },
+    );
+    let (sender, _frames) = tokio::sync::mpsc::unbounded_channel();
+    let out = Out {
+        shared: Arc::clone(&fleet.shared),
+        key,
+        sender,
+    };
+    out.send(
+        json!({ "type": "fleetHistory", "text": "x".repeat(size) }),
+        true,
+    );
+}
+
+#[tokio::test]
+async fn finished_replies_kept_for_a_resync_are_capped_in_bytes() {
+    let fleet = Fleet::new(Registry::new().hub(), None, None);
+    for n in 0..40 {
+        finish(&fleet, &format!("c{n}"), 1024 * 1024);
+    }
+    let requests = lock(&fleet.shared.requests);
+    let kept: usize = requests.by_call.values().map(|record| record.bytes).sum();
+    assert!(kept <= 32 * 1024 * 1024, "{kept} bytes kept");
+    assert!(requests.by_call.contains_key(&(1, "c39".to_owned())));
+    assert!(!requests.by_call.contains_key(&(1, "c0".to_owned())));
+    assert_eq!(requests.finished.len(), requests.by_call.len());
+}
+
+#[tokio::test]
+async fn a_generation_closed_between_the_check_and_the_write_records_nothing() {
+    let fleet = Fleet::new(Registry::new().hub(), None, None);
+    // `Service::call` saw generation 3 open; its close runs before `handle` takes the lock.
+    fleet.shared.close_generation(3);
+    let params = json!({ "callId": "c", "socketId": "s", "msg": { "type": "fleetCommandHistoryRequest", "requestId": "r" } });
+    assert!(matches!(
+        fleet.handle(3, &params),
+        Err(RpcError::NotConnected)
+    ));
+    let guard = json!({ "scriptPath": "g.mjs", "node": "node", "roots": [] });
+    assert!(matches!(
+        fleet.local_guard_start(3, &guard),
+        Err(RpcError::NotConnected)
+    ));
+    let requests = lock(&fleet.shared.requests);
+    assert!(requests.by_call.is_empty() && requests.guards.is_empty());
+}
+
+/// A child the slice starts dies with the host: it is in the host's kill-on-close job.
+#[cfg(windows)]
+#[tokio::test]
+async fn spawned_children_join_the_hosts_kill_on_close_job() {
+    let mut child = tokio::process::Command::new("cmd")
+        .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn");
+    instabox::contain(&child);
+    let pid = child.id().expect("pid");
+    assert!(
+        instabox::children_job()
+            .expect("job")
+            .contains(pid)
+            .expect("query")
+    );
+    let _ = child.kill().await;
+}
+
 #[tokio::test]
 async fn a_peer_without_a_generation_runs_nothing() {
     let fleet = Fleet::new(Registry::new().hub(), None, None);

@@ -98,6 +98,7 @@ impl Launcher {
                 ..Answer::default()
             };
         };
+        contain(&child);
         let stdin = child.stdin.take();
         let input = input.unwrap_or_default().to_owned();
         let feed = async move {
@@ -186,6 +187,7 @@ impl Launcher {
         #[cfg(unix)]
         command.process_group(0);
         let child = command.spawn().map_err(|_| fail())?;
+        contain(&child);
         let mut forward = Forward {
             local_port: local,
             child,
@@ -203,6 +205,28 @@ impl Launcher {
         }
         Ok(forward)
     }
+}
+
+/// The kill-on-close job of this host's fleet children: a host that is killed (not stopped)
+/// takes them along, as Node's children die with the Node child's job. `None` when it cannot
+/// be made; the children then only end by themselves.
+#[cfg(windows)]
+pub(crate) fn children_job() -> Option<&'static pa_os::job::KillOnCloseJob> {
+    static JOB: std::sync::OnceLock<Option<pa_os::job::KillOnCloseJob>> =
+        std::sync::OnceLock::new();
+    JOB.get_or_init(|| pa_os::job::KillOnCloseJob::new().ok())
+        .as_ref()
+}
+
+/// Puts a child this slice started into the host's job (Windows; a no-op elsewhere). Its own
+/// children started before this call are not in it.
+pub(crate) fn contain(child: &Child) {
+    #[cfg(windows)]
+    if let (Some(job), Some(pid)) = (children_job(), child.id()) {
+        let _ = job.assign_pid(pid);
+    }
+    #[cfg(not(windows))]
+    let _ = child;
 }
 
 /// `PortForward`: the CLI spawns ssh itself, so stopping ends the whole tree.

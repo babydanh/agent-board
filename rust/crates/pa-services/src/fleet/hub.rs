@@ -239,7 +239,12 @@ fn now_ms() -> u64 {
 /// The HTTPS client: no proxy (Node's fetch reads none) and Node's extra CA file trusted too.
 fn http_client() -> Result<reqwest::Client, FleetError> {
     crate::voice::install_ring_provider();
-    let mut builder = reqwest::Client::builder().no_proxy().timeout(FETCH_TIMEOUT);
+    // https only: a redirect never takes the Bearer token to http (reqwest keeps it on a
+    // same-host scheme change, Node's fetch does not).
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .timeout(FETCH_TIMEOUT);
     if let Some(file) = std::env::var_os("NODE_EXTRA_CA_CERTS") {
         // Node warns and goes on without an unreadable file; so does this.
         if let Ok(certs) =
