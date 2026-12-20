@@ -121,6 +121,7 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
         }
         seq += 1;
         let result = json!({ "v": 1, "t": "prompt_result", "id": frame["id"], "sessionId": session, "runEpoch": epoch_number, "ok": true });
+        let extra = scripted_events(frame["text"].as_str().unwrap_or_default());
         let text = event(json!({ "k": "text", "text": format!("Xin chào {seq}"), "seq": seq }));
         let quiet = event(json!({ "k": "quiescent", "idle": true }));
         if write.write_all(send(result).as_bytes()).await.is_err() {
@@ -128,11 +129,30 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
         }
         // A model turn takes a while: the host records the run before the turn ends.
         tokio::time::sleep(Duration::from_millis(100)).await;
-        for frame in [text, quiet] {
+        for frame in extra.into_iter().map(event).chain([text, quiet]) {
             if write.write_all(send(frame).as_bytes()).await.is_err() {
                 return;
             }
         }
+    }
+}
+
+/// What a prompt's text makes the fake extension report before its reply.
+fn scripted_events(text: &str) -> Vec<Value> {
+    let usage = |entry: &str, input: i64| {
+        json!({ "k": "usage", "responseId": entry, "model": "m/one", "provider": "p",
+                "input": input, "output": 2, "cacheRead": 0, "cacheWrite": 1, "totalTokens": 13,
+                "costUsd": 0.5, "contextTokens": 900 })
+    };
+    let insight = |phase: &str| {
+        json!({ "k": "insight", "planMode": "plan",
+                "todo": { "phases": [ { "name": phase, "tasks": [] } ] }, "subagents": [] })
+    };
+    match text {
+        // The second u1 is a repeat of the same native entry: it must not count twice.
+        "usage" => vec![usage("u1", 10), usage("u1", 10), usage("u2", 4)],
+        "insight" => vec![insight("A"), insight("A"), insight("B")],
+        _ => Vec::new(),
     }
 }
 
@@ -508,4 +528,93 @@ async fn a_burst_of_identical_run_writes_waits_once() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("the queued write never ran");
+}
+// TC-RUNS-USAGE-01 (companyRuntime.ts:1784-1853): usage the run reports is journaled once per
+// native entry, in order, on the session's usage record; a repeat changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn usage_is_journaled_once_per_native_entry() {
+    let f = Fixture::open("usage");
+    let replies = f
+        .run("companyPromptSubmit", chat_prompt("usage", None))
+        .await
+        .expect("submit");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    f.until("usage", |f| {
+        f.folder
+            .store()
+            .state()
+            .usage_index
+            .get(&id)
+            .map_or(0, Vec::len)
+            == 2
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let records = crate::company::coordinator::to_json(&f.folder.store().state().usage_index[&id]);
+    assert_eq!(records.as_array().map(Vec::len), Some(2), "{records}");
+    let first = &records[0];
+    assert_eq!(first["nativeSessionId"], "native-1");
+    assert_eq!(first["nativeEntryId"], "u1");
+    assert_eq!(first["role"], "chat");
+    assert_eq!(first["model"], "m/one");
+    assert_eq!(first["provider"], "p");
+    assert_eq!(first["purpose"], "model_usage");
+    assert_eq!(first["input"], 10);
+    assert_eq!(first["cacheWrite"], 1);
+    assert_eq!(first["totalTokens"], 13);
+    assert_eq!(first["costUsd"], 0.5);
+    assert_eq!(first["availability"], "cost_reported");
+    assert_eq!(first["source"], "provider");
+    assert_eq!(first["provenance"], "own_turn");
+    assert_eq!(first["runEpoch"], 1);
+    assert_eq!(records[1]["nativeEntryId"], "u2");
+}
+
+// TC-RUNS-INSIGHT-01 (companyRuntime.ts:1858-1893): the newest insight lands on the session;
+// a push with the same content is not journaled again (Node chains every push; here a push that
+// arrives while the write waits replaces it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_newest_insight_lands_on_the_session_once() {
+    let f = Fixture::open("insight");
+    let replies = f
+        .run("companyPromptSubmit", chat_prompt("insight", None))
+        .await
+        .expect("submit");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    f.until("insight B", |f| {
+        f.session(&id)["insight"]["todo"]["phases"][0]["name"] == "B"
+    })
+    .await;
+    let insight = &f.session(&id)["insight"];
+    assert_eq!(insight["planMode"], "plan");
+    assert!(insight["observedAt"].is_string());
+    // Every later session write carries the insight along, so count the writes that change it.
+    let mut seen: Vec<String> = Vec::new();
+    for frame in f.frames("companyStateChanged") {
+        let text = frame.to_string();
+        let Some(at) = text.find("\"insight\":") else {
+            continue;
+        };
+        let insight = text[at..]
+            .split("\"planMode\"")
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        if seen.last() != Some(&insight) {
+            seen.push(insight);
+        }
+    }
+    // A push that arrives while the write waits replaces it (newest wins), so A may be skipped.
+    assert!(
+        (1..=2).contains(&seen.len()),
+        "the repeat of A is not journaled: {seen:?}"
+    );
 }

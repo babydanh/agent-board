@@ -31,6 +31,7 @@ use crate::company::coordinator::{self as co, Sink};
 use crate::company::error::Failure;
 use crate::company::folder::Folder;
 use crate::company::handoff;
+use crate::company::insight::parse_session_insight;
 use crate::company::log_actor::LogActor;
 use crate::company::omp::OsLaunchHost;
 use crate::company::proc::{
@@ -84,6 +85,8 @@ struct RunState {
     stopping: bool,
     native_session_id: Option<String>,
     native_session_path: Option<String>,
+    /// The newest insight the run pushed and no write has taken yet.
+    insight: Option<Value>,
 }
 
 /// One live run (`ActiveRun`).
@@ -174,6 +177,9 @@ pub struct Runs {
     closed: AtomicBool,
     /// Keys of the jobs queued and not yet started: one of each, see [`Runs::enqueue`].
     queued: Arc<Mutex<HashSet<String>>>,
+    /// `UsageLedger`'s dedupe keys (`<nativeSessionId> <nativeEntryId>`), read from the
+    /// journaled usage on first use.
+    usage_seen: Mutex<Option<HashSet<String>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -463,6 +469,23 @@ impl Runs {
             tx
         });
         let _ = jobs.send(job);
+    }
+
+    /// Whether this native usage entry is new (`UsageLedger.record`'s duplicate check); the
+    /// first call reads the folder's journaled usage, as `hydrateFromState` does.
+    fn first_usage(&self, folder: &Folder, key: &str) -> bool {
+        let mut seen = lock(&self.usage_seen);
+        let seen = seen.get_or_insert_with(|| {
+            let store = folder.store();
+            store
+                .state()
+                .usage_index
+                .values()
+                .flatten()
+                .map(|r| format!("{} {}", r.native_session_id, r.native_entry_id))
+                .collect()
+        });
+        seen.insert(key.to_owned())
     }
 
     /// The live run of a session at this epoch.
@@ -1104,7 +1127,7 @@ fn text_field<'a>(event: &'a Value, key: &str) -> Option<&'a str> {
     event.get(key).and_then(Value::as_str)
 }
 
-/// `onNativeEvent` (usage and insight events are not recorded by this engine yet).
+/// `onNativeEvent`.
 fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
     if run.state().stopping {
         return;
@@ -1145,6 +1168,14 @@ fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
             runs.log(folder).text(&run.session_id, context, text);
         }
         Some("tool") => on_tool_event(folder, run, event),
+        Some("usage") => on_usage_event(folder, run, event),
+        Some("insight") => {
+            let Some(insight) = parse_session_insight(event, &co::now()) else {
+                return;
+            };
+            run.state().insight = Some(insight);
+            runs.enqueue(job(run, "insight", record_insight));
+        }
         Some("quiescent") => {
             runs.log(folder).flush(&run.session_id);
             if event["idle"] == json!(true) {
@@ -1165,6 +1196,122 @@ fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
         }
         _ => {}
     }
+}
+
+/// `recordRunInsight` (callers hold the queue): the newest insight the run pushed, unless the
+/// session moved to another epoch or already shows the same content (`observedAt` aside).
+fn record_insight(folder: &Folder, run: &Run) -> Result<(), Failure> {
+    let Some(insight) = run.state().insight.take() else {
+        return Ok(());
+    };
+    let Some(session) = folder
+        .store()
+        .state()
+        .sessions
+        .get(&run.session_id)
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if session.run_epoch != run.run_epoch {
+        return Ok(());
+    }
+    let mut value = co::to_json(&session);
+    let content = |v: &Value| {
+        let mut v = v.clone();
+        v["observedAt"] = json!("");
+        v
+    };
+    if value["insight"].is_object() && content(&value["insight"]) == content(&insight) {
+        return Ok(());
+    }
+    value["insight"] = insight;
+    co::commit(folder, vec![co::put("session", &run.session_id, value)?])
+}
+
+/// A finite number field (`readNumber`).
+fn number_field(event: &Value, key: &str) -> Option<f64> {
+    event
+        .get(key)
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+}
+
+/// A token count as the wire's integer (a fractional count is truncated).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "token counts are integers; a fraction or an out-of-range count saturates"
+)]
+fn count_field(event: &Value, key: &str) -> Option<i64> {
+    number_field(event, key).map(|n| n as i64)
+}
+
+/// `onUsageEvent` + `enqueueUsageCommit`: one usage record per native entry, journaled on the
+/// session's usage in the order the run reported it (the folder's job queue). Node also keeps the
+/// provider's context occupancy in memory; nothing reads it, so it is not kept here.
+fn on_usage_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
+    let text = |key: &str| {
+        text_field(event, key)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+    };
+    let native = text("nativeSessionId").or_else(|| run.native().0);
+    let (Some(native), Some(entry)) = (native, text("responseId")) else {
+        return;
+    };
+    let (native, entry) = (native.trim().to_owned(), entry.trim().to_owned());
+    if native.is_empty()
+        || !folder
+            .runs
+            .first_usage(folder, &format!("{native} {entry}"))
+    {
+        return;
+    }
+    let session = folder
+        .store()
+        .state()
+        .sessions
+        .get(&run.session_id)
+        .cloned();
+    let cost = number_field(event, "costUsd").filter(|c| *c >= 0.0);
+    let mut record = json!({
+        "sessionId": run.session_id, "nativeSessionId": native, "nativeEntryId": entry,
+        "role": session.as_ref().map_or_else(|| run.role.clone(), |s| co::wire(&s.role)),
+        "model": text("model").unwrap_or_else(|| run.effective_model.clone()),
+        "provider": text("provider").unwrap_or_else(|| "unknown".to_owned()),
+        "purpose": "model_usage",
+        "input": count_field(event, "input").unwrap_or(0),
+        "output": count_field(event, "output").unwrap_or(0),
+        "cacheRead": count_field(event, "cacheRead").unwrap_or(0),
+        "cacheWrite": count_field(event, "cacheWrite").unwrap_or(0),
+        "timestamp": co::now(), "source": "provider",
+        "availability": if cost.is_some() { "cost_reported" } else { "cost_unavailable" },
+        "provenance": "own_turn", "runEpoch": run.run_epoch,
+    });
+    if let Some(cost) = cost {
+        record["costUsd"] = json!(cost);
+    }
+    if let Some(task) = session.and_then(|s| s.active_task_id) {
+        record["taskId"] = json!(task);
+    }
+    if let Some(total) = count_field(event, "totalTokens") {
+        record["totalTokens"] = json!(total);
+    }
+    let session_id = run.session_id.clone();
+    let key = format!("usage:{native} {entry}");
+    let work: Work = Box::new(move |folder| {
+        Box::pin(async move {
+            let committed = co::put("usage", &session_id, record)
+                .and_then(|change| co::commit(&folder, vec![change]));
+            if let Err(error) = committed {
+                eprintln!(
+                    "[Pixel Agents] usage of {session_id} not recorded: {}",
+                    error.code
+                );
+            }
+        })
+    });
+    folder.runs.enqueue(Job { key, work });
 }
 
 /// `onToolEvent`.

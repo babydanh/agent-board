@@ -29,3 +29,6 @@ pub mod runs;
 pub mod services;
 pub mod turns;
 pub mod work;
+
+// The rest of the company runtime (task 3.10): what runs report on their own.
+pub mod insight;
