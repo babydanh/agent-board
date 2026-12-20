@@ -7,10 +7,28 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-pa-protocol = { path = "../pa-protocol" }
+# HTTP + WebSocket front door (task 3.10 a): http1 and ws only, no tracing or form extractors.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+# UUID v4 tokens and socket ids from the OS CSPRNG (as Node's crypto.randomUUID).
+getrandom.workspace = true
 pa-domain = { path = "../pa-domain" }
 pa-os = { path = "../pa-os" }
+pa-protocol = { path = "../pa-protocol" }
 pa-services = { path = "../pa-services" }
+# redactTokenQuery's two patterns.
+regex.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# Static SPA (ServeDir rejects .. and absolute segments).
+tower-http = { version = "0.6.11", default-features = false, features = ["fs"] }
+# WHATWG URL parsing, the same rules as Node's URL for Origin, Host and ?token=.
+url = "2.5.9"
+
+[dev-dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+tokio-tungstenite = "0.29.0"
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
 
 [lints]
 workspace = true
