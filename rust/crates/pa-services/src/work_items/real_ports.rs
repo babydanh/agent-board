@@ -460,49 +460,79 @@ fn clip(text: &str, max_chars: usize) -> String {
     format!("{kept}…")
 }
 
-/// Runs one command with argv as Node's `runCommand` does (`execFile`, `windowsHide`).
+/// Runs one command with argv as Node's `runCommand` does (`execFile`, `windowsHide`, `maxBuffer`):
+/// each stream is read as it comes, and one past `COMMAND_OUTPUT_MAX_BYTES` kills the command,
+/// which then fails with Node's `<stream> maxBuffer length exceeded` (CWE-400: a `gh api` answer
+/// is never held whole in memory).
 async fn run_command(plan: CommandPlan) -> CommandResult {
     let mut command = tokio::process::Command::new(&plan.file);
     command
         .args(&plan.args)
         .current_dir(&plan.cwd)
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
     {
         // CREATE_NO_WINDOW, as Node's `windowsHide`.
         command.creation_flags(0x0800_0000);
     }
-    let output = tokio::time::timeout(
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return CommandResult {
+                code: 1,
+                stdout: String::new(),
+                stderr: if error.kind() == std::io::ErrorKind::NotFound {
+                    format!("spawn {} ENOENT", plan.file)
+                } else {
+                    error.to_string()
+                },
+            };
+        }
+    };
+    let captured = tokio::time::timeout(
         Duration::from_millis(plan.timeout_ms.max(1)),
-        command.output(),
+        capture(&mut child),
     )
     .await;
-    match output {
-        Err(_) => CommandResult {
-            code: 1,
-            stdout: String::new(),
-            stderr: format!("Command failed: {} (timed out)", plan.file),
-        },
-        Ok(Err(error)) => CommandResult {
-            code: 1,
-            stdout: String::new(),
-            stderr: if error.kind() == std::io::ErrorKind::NotFound {
-                format!("spawn {} ENOENT", plan.file)
-            } else {
-                error.to_string()
-            },
-        },
-        Ok(Ok(output)) => {
-            let text = |bytes: &[u8]| {
-                String::from_utf8_lossy(&bytes[..bytes.len().min(COMMAND_OUTPUT_MAX_BYTES)])
-                    .into_owned()
-            };
-            let code = output.status.code().unwrap_or(1);
-            let stderr = text(&output.stderr);
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    match captured {
+        Err(_) => {
+            let _ = child.start_kill();
+            CommandResult {
+                code: 1,
+                stdout: String::new(),
+                stderr: format!("Command failed: {} (timed out)", plan.file),
+            }
+        }
+        Ok(Captured {
+            stdout,
+            stderr,
+            end: End::Overflow(stream),
+        }) => {
+            let _ = child.start_kill();
+            let stderr = text(&stderr);
+            CommandResult {
+                code: 1,
+                stdout: text(&stdout),
+                stderr: if stderr.is_empty() {
+                    format!("{stream} maxBuffer length exceeded")
+                } else {
+                    stderr
+                },
+            }
+        }
+        Ok(Captured {
+            stdout,
+            stderr,
+            end: End::Exited(code),
+        }) => {
+            let stderr = text(&stderr);
             CommandResult {
                 code,
-                stdout: text(&output.stdout),
+                stdout: text(&stdout),
                 stderr: if code != 0 && stderr.is_empty() {
                     format!("Command failed: {} {}", plan.file, plan.args.join(" "))
                 } else {
@@ -511,6 +541,76 @@ async fn run_command(plan: CommandPlan) -> CommandResult {
             }
         }
     }
+}
+
+/// How a captured command ended.
+enum End {
+    Exited(i32),
+    /// This stream passed the cap; the command still runs.
+    Overflow(&'static str),
+}
+
+struct Captured {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    end: End,
+}
+
+/// Reads both streams of `child` as they come, at most `COMMAND_OUTPUT_MAX_BYTES` each, then waits
+/// for its exit (not when a stream passed the cap).
+async fn capture(child: &mut tokio::process::Child) -> Captured {
+    let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let (mut out_buf, mut err_buf) = (vec![0u8; 16 * 1024], vec![0u8; 16 * 1024]);
+    while out.is_some() || err.is_some() {
+        tokio::select! {
+            read = read_some(&mut out, &mut out_buf), if out.is_some() => {
+                if read == 0 {
+                    out = None;
+                } else if keep(&mut stdout, &out_buf[..read]) {
+                    return Captured { stdout, stderr, end: End::Overflow("stdout") };
+                }
+            }
+            read = read_some(&mut err, &mut err_buf), if err.is_some() => {
+                if read == 0 {
+                    err = None;
+                } else if keep(&mut stderr, &err_buf[..read]) {
+                    return Captured { stdout, stderr, end: End::Overflow("stderr") };
+                }
+            }
+        }
+    }
+    let code = child
+        .wait()
+        .await
+        .ok()
+        .and_then(|status| status.code())
+        .unwrap_or(1);
+    Captured {
+        stdout,
+        stderr,
+        end: End::Exited(code),
+    }
+}
+
+/// One read; 0 at the end of the stream or on a read error.
+async fn read_some<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut Option<R>,
+    buf: &mut [u8],
+) -> usize {
+    match reader.as_mut() {
+        Some(reader) => tokio::io::AsyncReadExt::read(reader, buf)
+            .await
+            .unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// Appends `chunk` up to the cap; true when the stream went past it.
+fn keep(kept: &mut Vec<u8>, chunk: &[u8]) -> bool {
+    let room = COMMAND_OUTPUT_MAX_BYTES.saturating_sub(kept.len());
+    kept.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    chunk.len() > room
 }
 
 fn git_wt() -> Option<String> {

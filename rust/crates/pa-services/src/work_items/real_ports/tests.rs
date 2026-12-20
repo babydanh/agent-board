@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
+use pa_domain::company::work_items::worktree::CommandPlan;
 use pa_rpc::{Endpoint, Hub, Registry, RpcClient, RpcServer, Secret};
 use serde_json::{Value, json};
 
-use super::RealPorts;
+use super::{COMMAND_OUTPUT_MAX_BYTES, RealPorts, run_command};
 use crate::work_items::Deps;
 use crate::work_items::instance::StartInput;
 use crate::work_items::ports::Ports as _;
@@ -99,4 +100,40 @@ async fn the_resync_should_answer_only_the_frames_after_the_one_named_and_within
     let (alone, more) = ports.settled_frames(0, 1);
     assert_eq!(seqs(&alone), vec![1]);
     assert!(more);
+}
+/// Not a test: the child the output cap test runs (this binary again), printing 3 MiB.
+#[test]
+#[ignore = "helper process of command_output_past_the_cap_should_end_the_command_as_node_max_buffer_does"]
+fn print_three_mib_helper() {
+    use std::io::Write as _;
+    let line = "x".repeat(1023) + "\n";
+    let mut out = std::io::stdout().lock();
+    for _ in 0..3 * 1024 {
+        if out.write_all(line.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn command_output_past_the_cap_should_end_the_command_as_node_max_buffer_does() {
+    let exe = std::env::current_exe().expect("the test binary");
+    let result = run_command(CommandPlan {
+        file: exe.to_string_lossy().into_owned(),
+        args: [
+            "work_items::real_ports::tests::print_three_mib_helper",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+        timeout_ms: 60_000,
+    })
+    .await;
+    assert_ne!(result.code, 0, "a command past maxBuffer fails");
+    assert_eq!(result.stderr, "stdout maxBuffer length exceeded");
+    assert!(result.stdout.len() <= COMMAND_OUTPUT_MAX_BYTES);
 }
