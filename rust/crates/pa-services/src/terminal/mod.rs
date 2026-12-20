@@ -235,6 +235,20 @@ impl Terminal {
         Box::pin(async move { Ok(task.await.unwrap_or(Value::Null)) })
     }
 
+    /// `dispose` of terminal `serial` of a known `generation`, without asking the hub which
+    /// generation is connected: the fleet slice ends a cloud terminal Node never heard of even when
+    /// the pipe just broke (task 3.5b). The kill runs on its own thread.
+    pub(crate) fn dispose_of(&self, generation: u64, id: i64, serial: &str) {
+        let mark = self.engine.dispose_mark(generation, id, serial);
+        if mark.was_current {
+            self.hub.drop_ordered(NAME, &id.to_string());
+        }
+        if let Some(key) = mark.kill {
+            let engine = Arc::clone(&self.engine);
+            detach(move || engine.kill(&key));
+        }
+    }
+
     fn dispose_all(&self, generation: u64) -> BoxFuture<Result<Value, RpcError>> {
         let marked = self.engine.dispose_all_mark(generation);
         for (key, id) in &marked {
@@ -291,14 +305,7 @@ impl Terminal {
             },
             "dispose" => match (id_of(params), serial_of(params)) {
                 (Ok(id), Ok(serial)) => {
-                    let mark = self.engine.dispose_mark(generation, id, &serial);
-                    if mark.was_current {
-                        self.hub.drop_ordered(NAME, &id.to_string());
-                    }
-                    if let Some(key) = mark.kill {
-                        let engine = Arc::clone(&self.engine);
-                        detach(move || engine.kill(&key));
-                    }
+                    self.dispose_of(generation, id, &serial);
                     ready(Ok(Value::Null))
                 }
                 _ => ready(Err(invalid("dispose"))),
@@ -323,6 +330,44 @@ impl Service for Terminal {
             return Box::pin(async { Err(RpcError::NotConnected) });
         };
         self.route(generation, method, &params)
+    }
+}
+
+#[cfg(test)]
+impl Terminal {
+    /// For another slice's tests: the service on `hub`, outside any registry.
+    pub(crate) fn for_tests(hub: Hub) -> Arc<Self> {
+        Arc::new(Self::new(hub))
+    }
+
+    /// Spawns `file args` as terminal `id`/`serial` of `generation` straight in the engine.
+    pub(crate) fn spawn_for_tests(
+        &self,
+        generation: u64,
+        id: i64,
+        serial: &str,
+        file: String,
+        args: Vec<String>,
+    ) -> u32 {
+        let spec = CreateSpec {
+            id,
+            serial: serial.to_owned(),
+            file,
+            args,
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            env: std::env::vars().collect(),
+            cols: 80,
+            rows: 24,
+        };
+        let ticket = self.engine.reserve(generation, &spec).expect("reserve");
+        self.engine.spawn(&ticket, &spec).expect("spawn")
+    }
+
+    /// Whether `generation` still holds terminal `id` running (until its exit).
+    pub(crate) fn is_live_for_tests(&self, generation: u64, id: i64) -> bool {
+        self.engine.list(generation)["live"]
+            .as_array()
+            .is_some_and(|live| live.iter().any(|term| term["id"].as_i64() == Some(id)))
     }
 }
 

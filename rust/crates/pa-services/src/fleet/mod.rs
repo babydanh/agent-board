@@ -244,13 +244,12 @@ impl TerminalPort for Terminals {
     }
 
     fn dispose(&self, opened: &Opened) -> BoxFuture<()> {
-        let terminal = self.shared.terminal.clone();
-        let params = json!({ "id": opened.id, "serial": opened.serial });
-        Box::pin(async move {
-            if let Some(terminal) = terminal {
-                let _ = terminal.call("dispose", params).await;
-            }
-        })
+        // By the generation it was opened for, not through `Service::call`: the failed announce
+        // is mostly a broken pipe, when the hub names no generation and `call` would refuse.
+        if let (Some(terminal), Ok(id)) = (&self.shared.terminal, i64::try_from(opened.id)) {
+            terminal.dispose_of(self.generation, id, &opened.serial);
+        }
+        Box::pin(async {})
     }
 }
 

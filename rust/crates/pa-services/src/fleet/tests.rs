@@ -1,6 +1,7 @@
 //! Unit tests of the fleet port: the generation rule of the service and the command key file.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::*;
 
@@ -219,6 +220,55 @@ async fn spawned_children_join_the_hosts_kill_on_close_job() {
             .expect("query")
     );
     let _ = child.kill().await;
+}
+
+/// A program that runs for half a minute.
+fn long_running() -> (String, Vec<String>) {
+    #[cfg(windows)]
+    {
+        let cmd = pa_os::system::system_program("cmd.exe");
+        (
+            cmd.to_string_lossy().into_owned(),
+            ["/d", "/c", "ping -n 30 127.0.0.1 >NUL"]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+    }
+    #[cfg(unix)]
+    {
+        (
+            "/bin/sh".to_owned(),
+            vec!["-c".to_owned(), "sleep 30".to_owned()],
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_cloud_terminal_node_never_heard_of_is_killed_even_when_the_pipe_broke() {
+    // No peer: the pipe broke as `terminal.opened` went out, which is why the announce failed.
+    let hub = Registry::new().hub();
+    let terminal = Terminal::for_tests(hub.clone());
+    let fleet = Fleet::new(hub, None, Some(Arc::clone(&terminal)));
+    let (file, args) = long_running();
+    let pid = terminal.spawn_for_tests(1, 7, "r1", file, args);
+    assert!(terminal.is_live_for_tests(1, 7));
+    let port = Terminals {
+        shared: Arc::clone(&fleet.shared),
+        generation: 1,
+    };
+    let opened = Opened {
+        id: 7,
+        serial: "r1".to_owned(),
+        pid: json!(pid),
+    };
+    port.dispose(&opened).await;
+    let ended = tokio::time::timeout(Duration::from_secs(15), async {
+        while terminal.is_live_for_tests(1, 7) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the ssh terminal outlived its dispose");
 }
 
 #[tokio::test]
