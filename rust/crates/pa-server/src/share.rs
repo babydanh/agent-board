@@ -439,10 +439,31 @@ impl Shares {
         let share = self
             .get(token)
             .ok_or((WS_CLOSE_SHARE_UNKNOWN, "unknown link"))?;
+        // The feed first, then the seat, as Node (`feedFor` before the viewer cap).
+        let session = match &share.target {
+            Target::Cloud(terminal) if *terminal > FLEET_TERMINAL_ID_BASE => Some(
+                self.terminals
+                    .get(*terminal)
+                    .ok_or((WS_CLOSE_NO_SESSION, "no terminal"))?,
+            ),
+            Target::Herdr(pane) if self.herdr_has(pane) => None,
+            _ => return Err((WS_CLOSE_NO_SESSION, "no terminal")),
+        };
         let (ended_tx, ended) = oneshot::channel();
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         {
+            // Still there under the lock that seats: a revoke or expiry either came before this
+            // (unknown link) or comes after (it ends this viewer too), never in between.
+            let now = (self.now)();
             let mut state = lock(&self.state);
+            match state.shares.get(token) {
+                Some(live) if live.expires_at > now => {}
+                Some(_) => {
+                    Self::end(&mut state, token);
+                    return Err((WS_CLOSE_SHARE_UNKNOWN, "unknown link"));
+                }
+                None => return Err((WS_CLOSE_SHARE_UNKNOWN, "unknown link")),
+            }
             let watching = state.viewers.entry(token.to_owned()).or_default();
             if watching.len() >= MAX_VIEWERS {
                 return Err((WS_CLOSE_SHARE_FULL, "too many viewers"));
@@ -457,15 +478,10 @@ impl Shares {
             token: token.to_owned(),
             id,
         };
-        let frames = match &share.target {
-            Target::Cloud(terminal) if *terminal > FLEET_TERMINAL_ID_BASE => {
-                match self.terminals.get(*terminal) {
-                    Some(session) => session.attach().await,
-                    None => return Err((WS_CLOSE_NO_SESSION, "no terminal")),
-                }
-            }
-            Target::Herdr(pane) if self.herdr_has(pane) => self.herdr_feed(pane, id),
-            _ => return Err((WS_CLOSE_NO_SESSION, "no terminal")),
+        let frames = match (session, &share.target) {
+            (Some(session), _) => session.attach().await,
+            (None, Target::Herdr(pane)) => self.herdr_feed(pane, id),
+            (None, _) => return Err((WS_CLOSE_NO_SESSION, "no terminal")),
         };
         Ok(Viewer {
             frames,
@@ -789,7 +805,7 @@ mod tests {
             0,
             json!({ "snapshot": { "agents": [{ "paneId": "w1:p1" }] } }),
         )));
-        let shares = Shares::with_clock(terminals, services, herdr, Box::new(|| 1));
+        let shares = Shares::with_clock(terminals, services, Arc::clone(&herdr), Box::new(|| 1));
         let made = shares
             .handle(&msg(&json!({ "type": "shareCreate", "kind": "herdr", "paneId": "w1:p1", "label": "x" })), true)
             .expect("reply");
@@ -810,6 +826,12 @@ mod tests {
         assert_eq!(
             shares.open("unknown-token-000000").await.err(),
             Some((WS_CLOSE_SHARE_UNKNOWN, "unknown link"))
+        );
+        // Full and the pane gone: Node checks the feed before the cap.
+        *lock(&herdr) = (1, json!({ "snapshot": { "agents": [] } }));
+        assert_eq!(
+            shares.open(&token).await.err(),
+            Some((WS_CLOSE_NO_SESSION, "no terminal"))
         );
     }
 }

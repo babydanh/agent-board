@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -107,6 +107,23 @@ pub struct Session {
     pid: AtomicU32,
     state: Mutex<State>,
     owner: Weak<Terminals>,
+    /// This terminal's calls to the slice, run one at a time in the order they were made
+    /// (Node sends them synchronously; a task per call could reorder keystrokes).
+    jobs: OnceLock<mpsc::UnboundedSender<Job>>,
+}
+
+/// One call to the slice, not started until its turn.
+type Job = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// A queue whose jobs run one after another, each to its end, in send order.
+fn ordered() -> mpsc::UnboundedSender<Job> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+    tokio::spawn(async move {
+        while let Some(job) = rx.recv().await {
+            job.await;
+        }
+    });
+    tx
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -131,7 +148,13 @@ impl Session {
             pid: AtomicU32::new(0),
             state: Mutex::default(),
             owner,
+            jobs: OnceLock::new(),
         }
+    }
+
+    /// Runs `job` after every call this terminal made before it.
+    fn enqueue(&self, job: Job) {
+        let _ = self.jobs.get_or_init(ordered).send(job);
     }
 
     /// The process id, 0 until the slice reported it.
@@ -188,6 +211,9 @@ impl Session {
                 let _ = tx.try_send(Frame::Exit(code));
                 return rx;
             }
+            // Sockets that closed since the last output leave their viewer behind; drop them here
+            // so a quiet terminal reloaded many times does not keep them all.
+            state.viewers.retain(|viewer| !viewer.tx.is_closed());
             let id = NEXT_VIEWER.fetch_add(1, Ordering::Relaxed);
             state.viewers.push(Viewer {
                 id,
@@ -207,14 +233,22 @@ impl Session {
     /// ends the handle. `None` when the call failed.
     async fn fetch_snapshot(&self) -> Option<(String, u64)> {
         let services = self.services()?;
-        let answer = services
-            .call("terminal.snapshot", self.handle(), CALL_DEADLINE)
-            .await
-            .ok()?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let params = self.handle();
+        // In the queue: the screen comes after the keystrokes typed before the attach.
+        self.enqueue(Box::pin(async move {
+            let _ = tx.send(
+                services
+                    .call("terminal.snapshot", params, CALL_DEADLINE)
+                    .await,
+            );
+        }));
+        let answer = rx.await.ok()?.ok()?;
         let offset = answer["offset"].as_u64()?;
-        if let Some(exited) = answer.get("exited") {
+        if answer.get("exited").is_some() {
+            // The `terminal.exit` notification ends the handle, after the data queued before it:
+            // ending here would drop those last chunks for the viewers already watching.
             let tail = answer["tail"].as_str().unwrap_or_default().to_owned();
-            self.exited(exit_code(exited));
             return Some((tail, offset));
         }
         Some((answer["data"].as_str()?.to_owned(), offset))
@@ -326,9 +360,9 @@ impl Session {
         let Some(services) = self.services() else {
             return;
         };
-        tokio::spawn(async move {
+        self.enqueue(Box::pin(async move {
             let _ = services.call(method, params, CALL_DEADLINE).await;
-        });
+        }));
     }
 }
 
@@ -546,7 +580,8 @@ impl Terminals {
         let params = create_params(spawn, &serial);
         let services = Arc::clone(&self.services);
         let created = Arc::clone(&session);
-        tokio::spawn(async move {
+        // First in the terminal's queue: nothing reaches the slice before the spawn.
+        session.enqueue(Box::pin(async move {
             match services
                 .call("terminal.create", params, CREATE_DEADLINE)
                 .await
@@ -564,7 +599,7 @@ impl Terminals {
                     created.exited(SPAWN_FAILED_EXIT);
                 }
             }
-        });
+        }));
         Some(session)
     }
 }
@@ -693,6 +728,27 @@ mod tests {
         session.data("1", 1);
         session.data("2", 2);
         assert!(lock(&session.state).viewers.is_empty());
+    }
+
+    /// TC-TERM-ORDER-01: calls reach the slice in the order they were made, even when an
+    /// earlier one is slower than a later one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queued_calls_run_one_at_a_time_in_order() {
+        let session = session();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for n in 0..20_u64 {
+            let seen = Arc::clone(&seen);
+            session.enqueue(Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis((20 - n) % 7)).await;
+                lock(&seen).push(n);
+            }));
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        session.enqueue(Box::pin(async move {
+            let _ = tx.send(());
+        }));
+        rx.await.expect("the queue runs");
+        assert_eq!(*lock(&seen), (0..20).collect::<Vec<_>>());
     }
 
     #[test]

@@ -572,14 +572,19 @@ async fn watch_share(mut socket: WebSocket, mut viewer: crate::share::Viewer) {
     let mut live = true;
     loop {
         tokio::select! {
-            frame = viewer.frames.recv(), if live => match frame {
-                Some(frame) => {
-                    if !send_frame(&mut socket, &frame).await {
-                        return;
-                    }
+            frame = viewer.frames.recv(), if live => {
+                // Cut off before the exit: the viewer did not read its queue, so free the seat.
+                let Some(frame) = frame else {
+                    let frame = CloseFrame { code: WS_CLOSE_SLOW_READER, reason: Utf8Bytes::from_static("outbound queue full") };
+                    let _ = tokio::time::timeout(CLOSE_FLUSH, socket.send(Message::Close(Some(frame)))).await;
+                    return;
+                };
+                // After the exit the screen stays up, as in Node, until the link ends.
+                live = !matches!(frame, Frame::Exit(_));
+                if !send_frame(&mut socket, &frame).await {
+                    return;
                 }
-                None => live = false,
-            },
+            }
             _ = &mut viewer.ended => {
                 return close_with(socket, crate::share::WS_CLOSE_SHARE_ENDED, "share ended").await;
             }
