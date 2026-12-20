@@ -94,6 +94,8 @@ struct RunState {
     native_session_path: Option<String>,
     /// The newest insight the run pushed and no write has taken yet.
     insight: Option<Value>,
+    /// Usage records the run reported and no write has taken yet, in report order.
+    usage: Vec<Value>,
 }
 
 /// One live run (`ActiveRun`).
@@ -434,7 +436,7 @@ impl Runs {
 
     /// Queues a run's write behind the folder's other writes. Each write reads the run and the
     /// state when it runs, so one already waiting covers a repeat: the queue holds at most one
-    /// job per key (three kinds per live run), however fast a run reports.
+    /// job per key (one per kind and live run), however fast a run reports.
     fn enqueue(&self, job: Job) {
         if !lock(&self.queued).insert(job.key.clone()) {
             return;
@@ -794,30 +796,24 @@ impl Runs {
         attachments: &[PromptAttachment],
         dist_dir: &Path,
     ) -> Result<(), Failure> {
-        let Some(session) = folder.store().state().sessions.get(session_id).cloned() else {
-            return Ok(());
-        };
         // Refused before the session is marked busy: nothing is sent and nothing claims it was.
         let images = attachment_images(folder, attachments)?;
         let request_id = crate::discovery::random_uuid()
             .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
-        let mut prompt =
-            json!({ "requestId": request_id, "text": text, "runEpoch": session.run_epoch });
-        if !delivery.is_empty() {
-            prompt["delivery"] = json!(delivery);
-        }
-        if !images.is_empty() {
-            prompt["images"] = json!(images);
-        }
-        let mut busy = session.clone();
-        busy.status = CompanySessionStatus::Busy;
-        busy.last_used_at = co::now();
-        // A run of this epoch (live, or still starting after a double submit) takes the prompt.
-        let current = self
-            .of(session_id)
-            .filter(|r| r.run_epoch == session.run_epoch);
-        {
+        // The session and its run are read once the queue is ours: a park that held it meanwhile
+        // stopped the run and recorded the session parked (Node reads its runs after the commit).
+        let (busy, current) = {
             let _turn = folder.coordinator.turn().await;
+            let Some(session) = folder.store().state().sessions.get(session_id).cloned() else {
+                return Ok(());
+            };
+            let mut busy = session;
+            busy.status = CompanySessionStatus::Busy;
+            busy.last_used_at = co::now();
+            // A run of this epoch (live, or still starting after a double submit) takes it.
+            let current = self
+                .of(session_id)
+                .filter(|r| r.run_epoch == busy.run_epoch);
             // Busy before the commit: an idle job queued behind it must not idle the new turn.
             if let Some(run) = &current {
                 run.set_busy(true);
@@ -826,6 +822,15 @@ impl Runs {
                 folder,
                 vec![co::put("session", session_id, co::to_json(&busy))?],
             )?;
+            (busy, current)
+        };
+        let mut prompt =
+            json!({ "requestId": request_id, "text": text, "runEpoch": busy.run_epoch });
+        if !delivery.is_empty() {
+            prompt["delivery"] = json!(delivery);
+        }
+        if !images.is_empty() {
+            prompt["images"] = json!(images);
         }
         if let Some(run) = current {
             let _ = run
@@ -1282,13 +1287,15 @@ fn number_field(event: &Value, key: &str) -> Option<f64> {
         .filter(|n| n.is_finite())
 }
 
-/// A token count as the wire's integer (a fractional count is truncated).
+/// A token count as the wire's integer (a fractional count is truncated, a negative one is none).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "token counts are integers; a fraction or an out-of-range count saturates"
 )]
 fn count_field(event: &Value, key: &str) -> Option<i64> {
-    number_field(event, key).map(|n| n as i64)
+    number_field(event, key)
+        .filter(|n| *n >= 0.0)
+        .map(|n| n as i64)
 }
 
 /// `onUsageEvent` + `enqueueUsageCommit`: one usage record per native entry, journaled on the
@@ -1342,16 +1349,22 @@ fn on_usage_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
     if let Some(total) = count_field(event, "totalTokens") {
         record["totalTokens"] = json!(total);
     }
-    let session_id = run.session_id.clone();
-    let key = format!("usage:{native} {entry}");
+    run.state().usage.push(record);
+    // One write per run takes every record reported before it runs, so however many entries a
+    // run reports, the queue holds one usage job for it.
+    let (run, key) = (Arc::clone(run), format!("usage:{}", run.key()));
     let work: Work = Box::new(move |folder| {
         Box::pin(async move {
-            let committed = co::put("usage", &session_id, record)
-                .and_then(|change| co::commit(&folder, vec![change]));
+            let records = std::mem::take(&mut run.state().usage);
+            let committed = records
+                .into_iter()
+                .map(|record| co::put("usage", &run.session_id, record))
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|changes| co::commit(&folder, changes));
             if let Err(error) = committed {
                 eprintln!(
-                    "[Pixel Agents] usage of {session_id} not recorded: {}",
-                    error.code
+                    "[Pixel Agents] usage of {} not recorded: {}",
+                    run.session_id, error.code
                 );
             }
         })

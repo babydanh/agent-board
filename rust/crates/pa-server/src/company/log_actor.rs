@@ -110,8 +110,18 @@ impl LogActor {
             .clone();
         let Some(tx) = tx else { return };
         if let Err(mpsc::TrySendError::Full(command)) = tx.try_send(command) {
-            // Full: wait for the writer (it never waits on anything but the disk).
-            let _ = tx.send(command);
+            // Full: wait for the writer (it never waits on anything but the disk). On a runtime
+            // worker the wait hands the worker's other tasks on first, so a run that floods its
+            // log slows itself, not the server.
+            let wait = move || {
+                let _ = tx.send(command);
+            };
+            let flavor = tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor());
+            if matches!(flavor, Ok(tokio::runtime::RuntimeFlavor::MultiThread)) {
+                tokio::task::block_in_place(wait);
+            } else {
+                wait();
+            }
         }
     }
 

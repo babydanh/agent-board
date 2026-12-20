@@ -8,7 +8,7 @@
 use std::sync::Weak;
 
 use pa_os::omp_bridge::{BoxFuture as BridgeFuture, RpcHandler, RpcOutcome};
-use pa_protocol::messages::{CompanySessionLogEntryKind, Question, QuestionStatus};
+use pa_protocol::messages::{CompanySessionLogEntryKind, Question, QuestionKind, QuestionStatus};
 use serde_json::{Map, Value, json};
 
 use crate::company::coordinator as co;
@@ -16,6 +16,10 @@ use crate::company::error::Failure;
 use crate::company::folder::Folder;
 use crate::company::live::native_answers;
 use crate::ingress::{PENDING_CODE, PENDING_REASON};
+
+/// Pending questions one run may hold (Node has no cap): an extension that floods asks is
+/// refused instead of growing the journal.
+const MAX_PENDING_QUESTIONS: usize = 32;
 
 /// Answers one run's requests against its folder.
 pub(crate) struct RunRpc {
@@ -107,6 +111,20 @@ async fn publish(
         .to_owned();
     {
         let _turn = folder.coordinator.turn().await;
+        let pending = folder
+            .store()
+            .state()
+            .questions
+            .values()
+            .filter(|q| q.session_id == session_id && q.run_epoch == run_epoch)
+            .filter(|q| q.status == QuestionStatus::Pending)
+            .count();
+        if pending >= MAX_PENDING_QUESTIONS {
+            return Err(Failure::new(
+                "company_question_limit",
+                format!("This run already waits on {pending} questions."),
+            ));
+        }
         let task = folder
             .store()
             .state()
@@ -169,6 +187,14 @@ async fn answer(
     let question = question_of(folder, session_id, run_epoch, request)
         .await?
         .ok_or_else(|| Failure::new("question_not_found", format!("Unknown question: {id}")))?;
+    // Only the run's own native ask is answered from its terminal; an approval it raised is
+    // never released by the run itself.
+    if question.kind != QuestionKind::Clarification || question.native_tool_call_id.is_none() {
+        return Err(Failure::new(
+            "question_not_native",
+            "Only a native ask is answered from its own terminal.",
+        ));
+    }
     if question.status != QuestionStatus::Pending {
         let recorded = question
             .answer

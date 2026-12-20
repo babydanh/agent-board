@@ -1093,3 +1093,45 @@ async fn a_withdrawn_dialog_cancels_its_question() {
     assert!(question["resolvedAt"].is_string());
     assert!(question.get("answer").is_none());
 }
+
+// TC-RUNS-PARK-03 (companyRuntime.ts:1276): a turn that waited for the queue while the sweep
+// parked its run starts a fresh run instead of writing busy over parked on a stopped one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_queued_behind_a_park_starts_a_fresh_run() {
+    let f = Fixture::open("park-race");
+    let id = live_chat(&f).await;
+    let run = f.folder.runs.live(&id, 1).expect("live run");
+    let turn = f.folder.coordinator.turn().await;
+    let (folder, session) = (Arc::clone(&f.folder), id.clone());
+    let queued = tokio::spawn(async move {
+        let dist = std::path::Path::new("");
+        folder
+            .runs
+            .dispatch(&folder, &session, "sau khi đậu", "prompt", &[], dist)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // What the sweep's park does under the queue, while the turn above waits for it.
+    f.folder.runs.stop(&f.folder, &run).await;
+    let mut parked = f.session(&id);
+    parked["status"] = json!("parked");
+    let change = json!({ "entity": "session", "op": "put", "id": id, "value": parked });
+    crate::company::coordinator::commit(
+        &f.folder,
+        vec![serde_json::from_value(change).expect("change")],
+    )
+    .expect("parked");
+    drop(turn);
+    queued.await.expect("join").expect("the turn is delivered");
+    f.until("fresh run idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    assert_eq!(f.spawned.lock().expect("spawned").len(), 2, "a fresh run");
+}
+
+// TC-RUNS-USAGE-02: a negative token count is not a count; the record keeps 0 for it.
+#[test]
+fn a_negative_token_count_is_no_count() {
+    let event = json!({ "input": -5, "output": 7.9 });
+    assert_eq!(super::count_field(&event, "input"), None);
+    assert_eq!(super::count_field(&event, "output"), Some(7));
+}
