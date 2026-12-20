@@ -1,12 +1,12 @@
 //! The installed OMP as the Rust board finds and runs it: `resolveNativeLaunch`
 //! on the real machine, and the catalog read (`ompModelsCatalog.ts`).
 //!
-//! Scope: stateless; each read resolves the command again (Node caches the
-//! catalog for its TTL; this port does not, see the 3.10 report).
+//! Scope: stateless; each read resolves the command again. The catalog is cached per
+//! open folder by [`CatalogCache`] for Node's TTL.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pa_domain::company::native_launch::{
     LaunchHost, LaunchInput, RunnerCommand, resolve_native_launch,
@@ -212,6 +212,39 @@ pub fn parse_catalog(stdout: &[u8]) -> Result<Vec<Value>, Failure> {
     models.iter().map(catalog_entry).collect()
 }
 
+/// `COMPANY_MODEL_CATALOG_TTL_MS` (`constants.ts:143`).
+pub const CATALOG_TTL: Duration = Duration::from_secs(60);
+
+/// A folder's last catalog read (Node's `hostCatalog`, `companyRuntime.ts:802-818`): reused
+/// for 60 s from when it started, so launches do not each wait on a fresh OMP process; a
+/// failed read is not kept. Concurrent callers wait for the read in progress. Scope: one per
+/// open folder (Node: one per `CompanyRuntime`).
+#[derive(Debug, Default)]
+pub struct CatalogCache(tokio::sync::Mutex<Option<(Instant, Vec<Value>)>>);
+
+impl CatalogCache {
+    /// The catalog read at `now`, or the one read less than [`CATALOG_TTL`] before.
+    ///
+    /// # Errors
+    /// `read`'s failure.
+    pub async fn get<F, Fut>(&self, now: Instant, read: F) -> Result<Vec<Value>, Failure>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<Value>, Failure>>,
+    {
+        let mut slot = self.0.lock().await;
+        if let Some((started, entries)) = slot.as_ref()
+            && now.saturating_duration_since(*started) < CATALOG_TTL
+        {
+            return Ok(entries.clone());
+        }
+        *slot = None;
+        let entries = read().await?;
+        *slot = Some((now, entries.clone()));
+        Ok(entries)
+    }
+}
+
 /// `readOmpModelsCatalog` through the installed OMP, run in `cwd`.
 ///
 /// # Errors
@@ -241,6 +274,36 @@ pub async fn model_catalog(dist_dir: &Path, cwd: &str) -> Result<Vec<Value>, Fai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TC-CATALOG-TTL-01: one read is reused inside 60 s, read again after; a failure is not kept.
+    #[tokio::test]
+    async fn the_catalog_is_reused_for_sixty_seconds() {
+        let cache = CatalogCache::default();
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || async {
+            let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![json!({ "id": format!("m{n}") })])
+        };
+        let start = Instant::now();
+        let first = cache.get(start, read).await.expect("read");
+        let again = cache
+            .get(start + Duration::from_secs(59), read)
+            .await
+            .expect("cached");
+        assert_eq!(
+            (
+                first.clone(),
+                reads.load(std::sync::atomic::Ordering::SeqCst)
+            ),
+            (again, 1)
+        );
+        let later = start + Duration::from_secs(61);
+        let fail = || async { Err(unavailable("down")) };
+        assert!(cache.get(later, fail).await.is_err());
+        let fresh = cache.get(later, read).await.expect("read again");
+        assert_ne!(fresh, first);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn a_catalog_row_becomes_a_board_entry() {

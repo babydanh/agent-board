@@ -36,6 +36,8 @@ pub struct Folder {
     pub key: String,
     /// Canonical real path (what the board shows and tags messages with).
     pub path: String,
+    /// The model catalog read last (Node's per-runtime `hostCatalog`).
+    pub catalog: crate::company::omp::CatalogCache,
     store: Mutex<Store>,
 }
 
@@ -68,6 +70,7 @@ impl Folder {
         Ok(Self {
             key: crate::egress::path_key(store.workspace_path()),
             path: store.workspace_path().to_owned(),
+            catalog: crate::company::omp::CatalogCache::default(),
             store: Mutex::new(store),
         })
     }

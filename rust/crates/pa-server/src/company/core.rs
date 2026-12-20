@@ -86,7 +86,12 @@ pub async fn run(
     match kind {
         "companySnapshotRequest" => Ok(vec![snapshot_reply(folder, request_id)]),
         "companyModelCatalogRequest" => {
-            let entries = omp::model_catalog(env.dist_dir, &folder.path).await?;
+            let entries = folder
+                .catalog
+                .get(std::time::Instant::now(), || {
+                    omp::model_catalog(env.dist_dir, &folder.path)
+                })
+                .await?;
             Ok(vec![
                 json!({ "type": "companyModelCatalog", "requestId": rid(request_id), "entries": entries }),
             ])
