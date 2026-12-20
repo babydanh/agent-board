@@ -19,6 +19,7 @@ use crate::company::error::{Failure, ok};
 use crate::company::family::{self, Families};
 use crate::company::fields::{kind, object, request_id, text};
 use crate::company::folder::Folder;
+use crate::company::ledger::{self, Ledger};
 use crate::company::p2::{self, HERDR_TYPES, USAGE_TYPES};
 use crate::company::registry::Registry;
 use crate::company::services::{Mirror, Services};
@@ -83,6 +84,8 @@ pub struct Company {
     pub work: Arc<Work>,
     /// The fleet and projects families.
     pub families: Arc<Families>,
+    /// The ledger family and its snapshot subscribers.
+    pub ledger: Arc<Ledger>,
     sockets: Mutex<HashMap<String, Arc<dyn Outbound>>>,
     pending: PendingIngress,
     /// Folder list changes, run one at a time in arrival order (Node's registry queue).
@@ -124,6 +127,8 @@ pub struct Parts {
     pub work: Arc<Work>,
     /// See [`Company::families`].
     pub families: Arc<Families>,
+    /// See [`Company::ledger`].
+    pub ledger: Arc<Ledger>,
 }
 
 fn reply_or_fail(out: &dyn Outbound, request_id: Option<&str>, result: Result<Value, Failure>) {
@@ -145,6 +150,7 @@ impl Company {
             dist_dir: parts.dist_dir,
             work: parts.work,
             families: parts.families,
+            ledger: parts.ledger,
             sockets: Mutex::default(),
             pending: parts.pending,
             ordered,
@@ -405,6 +411,9 @@ impl Ingress for CompanyIngress {
         {
             return company.families.handle(slice, socket, msg, out);
         }
+        if socket.privileged && ledger::is_ledger_type(kind) {
+            return company.ledger.handle(msg.clone(), Arc::clone(out));
+        }
         // Read-only sockets get the refusals already ported, before anything else.
         if !socket.privileged
             || !(crate::ingress::is_company_type(kind)
@@ -441,9 +450,17 @@ impl Ingress for CompanyIngress {
         tokio::spawn(Arc::clone(company).company(msg.clone(), Arc::clone(out)));
     }
 
+    fn socket_opened(&self, socket: &SocketInfo, out: &Arc<dyn Outbound>) {
+        // Ledger snapshots reach privileged sockets only (`httpServer.ts` `ledger.subscribe`).
+        if socket.privileged {
+            self.0.ledger.subscribe(&socket.socket_id, out);
+        }
+    }
+
     fn socket_closed(&self, socket_id: &str) {
         let company = Arc::clone(&self.0);
         company.families.socket_closed(socket_id);
+        company.ledger.unsubscribe(socket_id);
         if company
             .sockets
             .lock()

@@ -701,7 +701,12 @@ pub struct WorkLife {
 impl crate::company::registry::FolderLife for WorkLife {
     fn opened(&self, folder: Arc<Folder>) -> pa_rpc::BoxFuture<Result<(), Failure>> {
         let work = Arc::clone(&self.work);
-        Box::pin(async move { work.start(&folder).await })
+        Box::pin(async move {
+            // The owner's runtime resolves the OMP launch first (`NativeCompanyRuntime`): a
+            // machine without one cannot open the folder, as in Node.
+            crate::company::omp::omp_command(&work.dist_dir)?;
+            work.start(&folder).await
+        })
     }
 
     fn closed(&self, folder: Arc<Folder>) -> pa_rpc::BoxFuture<()> {

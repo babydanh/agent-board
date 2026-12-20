@@ -52,6 +52,8 @@ pub struct SocketInfo {
 pub trait Ingress: Send + Sync {
     /// Handles one parsed client message (a JSON object).
     fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &Arc<dyn Outbound>);
+    /// A socket opened, before its first message (Node's per-connection subscriptions).
+    fn socket_opened(&self, _socket: &SocketInfo, _out: &Arc<dyn Outbound>) {}
     /// The socket closed: forget its per-socket state.
     fn socket_closed(&self, _socket_id: &str) {}
 }
@@ -138,7 +140,7 @@ const LIBRARY_TYPES: [&str; 8] = [
     "libraryAccountLogin",
     "libraryMcpCheckRequest",
 ];
-const LEDGER_TYPES: [&str; 9] = [
+pub(crate) const LEDGER_TYPES: [&str; 9] = [
     "ledgerViewRequest",
     "ledgerOpenSpecRequest",
     "ledgerOpenSpecFileRequest",

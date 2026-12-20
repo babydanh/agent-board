@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::company::dispatch::{Company, Parts};
 use crate::company::family::Families;
+use crate::company::ledger::Ledger;
 use crate::company::registry::{Broadcast, Registry};
 use crate::company::services::{ALL_SERVICES, Services};
 use crate::company::work::{Work, WorkLife};
@@ -264,6 +265,7 @@ pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
         pending: args.pending,
         work,
         families,
+        ledger: Ledger::new(Arc::clone(&services)),
     });
     wire_pushes(&company, &broadcast);
     let start = [

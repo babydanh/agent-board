@@ -517,6 +517,7 @@ async fn run_socket(state: St, mut socket: WebSocket, privileged: bool) {
         gate: Arc::clone(&gate),
         queue: Arc::clone(&queue),
     });
+    state.ingress.socket_opened(&info, &out);
     loop {
         tokio::select! {
             incoming = socket.recv() => match incoming {
