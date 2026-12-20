@@ -109,6 +109,14 @@ interface Folder {
   readonly judges: Map<string, AbortController>;
   /** A `scheduleReconcile` the pipe lost, sent again at the next resync. */
   reconcileLost: boolean;
+  /** The newest settle frame heard; a resync answer replays the newer ones the pipe lost. */
+  settledSeq: number;
+}
+
+/** One `workItems.itemSettled` frame, as notified and as replayed in a resync answer. */
+interface SettleFrame {
+  readonly seq: number;
+  readonly item: WorkItem;
 }
 
 /** What one client's stubs share: open folders by namespace dir and the disposes not answered yet. */
@@ -280,9 +288,9 @@ function clientState(client: RustRpcClient): ClientState {
     if (folder !== undefined) applyState(folder, state);
   });
   client.onNotification('workItems.itemSettled', (params) => {
-    const { namespaceDir, item } = params as { namespaceDir: string; item: WorkItem };
+    const { namespaceDir, ...frame } = params as SettleFrame & { namespaceDir: string };
     const folder = shared.folders.get(namespaceDir);
-    for (const listener of [...(folder?.settledListeners ?? [])]) listener(item);
+    if (folder !== undefined) settle(folder, frame);
   });
   client.onResync(() => {
     for (const resend of [...shared.closing.values()]) resend();
@@ -291,13 +299,31 @@ function clientState(client: RustRpcClient): ClientState {
   return shared;
 }
 
-/** At resync: Rust gets the replica again and answers its state; a lost reconcile is sent again. */
+/** Tells the settle listeners of a frame not heard yet (Node's squad counts a repeat once anyway). */
+function settle(folder: Folder, frame: SettleFrame): void {
+  if (frame.seq <= folder.settledSeq) return;
+  folder.settledSeq = frame.seq;
+  for (const listener of [...folder.settledListeners]) listener(frame.item);
+}
+
+/**
+ * At resync: Rust gets the replica again and answers its state with its newest settle frames, of
+ * which the ones the pipe lost are heard now; a lost reconcile is sent again.
+ */
 function attach(client: RustRpcClient, namespaceDir: string, folder: Folder): void {
   const replica = readReplica(folder);
   folder.lastSent = JSON.stringify(replica);
   client
-    .call<FolderState>('workItems.$nodeReplica', { namespaceDir, ...fresh(replica) })
-    .then((state) => applyState(folder, state))
+    .call<(FolderState & { settled?: SettleFrame[] }) | null>('workItems.$nodeReplica', {
+      namespaceDir,
+      ...fresh(replica),
+    })
+    .then((answer) => {
+      if (answer === null) return;
+      const { settled, ...state } = answer;
+      applyState(folder, state);
+      for (const frame of settled ?? []) settle(folder, frame);
+    })
     .catch((error: unknown) => {
       folder.lastSent = undefined;
       console.warn(`[Pixel Agents] rust workItems.$nodeReplica failed: ${message(error)}`);
@@ -380,11 +406,14 @@ function port(client: RustRpcClient, namespaceDir: string, folder: Folder): Work
   const call = async <T>(member: string, args: unknown[], proposal?: string): Promise<T> => {
     const replica = changedReplica(folder, proposal);
     try {
-      return await client.call<T>(
+      // The answer carries the state the command left, so a read right after it is exact.
+      const answer = await client.call<{ result: T; state: FolderState }>(
         `workItems.${member}`,
         { namespaceDir, args, ...(replica === undefined ? {} : { replica }) },
         null,
       );
+      applyState(folder, answer.state);
+      return answer.result;
     } catch (error) {
       if (replica !== undefined) folder.lastSent = undefined;
       throw error;
@@ -457,6 +486,7 @@ function startRustWorkItems(
       settledListeners: new Set(),
       judges: new Map(),
       reconcileLost: false,
+      settledSeq: 0,
     };
     shared.folders.set(namespaceDir, folder);
     const replica = readReplica(folder);

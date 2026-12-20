@@ -17,6 +17,7 @@ import { type Fakes, installFakes } from '../../../contract/src/fakes.js';
 import type { CompanyWorkItemsMessage, WorkItem } from '../../../core/src/messages.js';
 import { CompanyError } from '../../src/company/companyError.js';
 import type { LeaderRunner } from '../../src/company/squad/squadRunner.js';
+import { parseWorkItemsFile } from '../../src/company/workItems/workItemModel.js';
 import {
   NO_LEDGER,
   startWorkItems,
@@ -373,13 +374,23 @@ async function busyItem(world: World, wiring: WorkItemWiring, text: string): Pro
 }
 
 /** The file with ids, times and paths replaced, so two runs compare. */
-function normalizedFile(world: World): string {
-  const text = world.file() ?? '';
+function normalizedFile(world: World, text = world.file() ?? ''): string {
   return text
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>')
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, '<time>')
     .split(JSON.stringify(world.workspace).slice(1, -1))
     .join('<workspace>');
+}
+
+/**
+ * The file as Node writes it once it has read it back: `parseWorkItemsFile` rebuilds every object in
+ * one key order, while a file written straight from memory keeps the order its fields were first set
+ * in. Rust always writes the read-back form, so that is the form both sides are compared in.
+ */
+function readBackFile(world: World): string {
+  const raw = world.file();
+  if (raw === null) return '';
+  return normalizedFile(world, JSON.stringify(parseWorkItemsFile(JSON.parse(raw)).file, null, 2));
 }
 
 const formats = new Map<string, string>();
@@ -645,8 +656,10 @@ for (const implementation of implementations) {
       });
       await w().dispose();
       wiring = undefined;
-      formats.set(implementation.name, normalizedFile(world));
       expect(normalizedFile(world)).toContain('"status": "queued"');
+      // Rust's bytes are Node's read-back bytes; Node's in-memory key order is not a format.
+      if (implementation.rust) expect(normalizedFile(world)).toBe(readBackFile(world));
+      formats.set(implementation.name, readBackFile(world));
       const all = [...formats.values()];
       if (all.length === 2) expect(all[1]).toBe(all[0]);
     });
@@ -706,6 +719,34 @@ for (const implementation of implementations) {
           () => world.coordinator.submits.length === 1,
         );
         await until('the item running', () => itemOf(w(), id).status === 'running');
+      },
+    );
+
+    it.runIf(implementation.rust)(
+      'TC-CONF-WI-SETTLE-01 a settle frame the pipe lost is heard again after the reconnect',
+      async () => {
+        world.coordinator.add({ id: 's-worker', status: 'busy' });
+        const id = await w().service.create({
+          requestId: rid(),
+          text: 'Chốt qua lúc đứt ống',
+          assignee: { kind: 'session', sessionId: 's-worker' },
+        });
+        const heard: WorkItem[] = [];
+        w().service.onItemSettled((item) => heard.push(item));
+        // The itemSettled frame is lost, as one queued on a connection that then drops.
+        const client = implementation.client();
+        const listeners = (client as unknown as { listeners: Map<string, unknown> }).listeners;
+        const settled = listeners.get('workItems.itemSettled');
+        listeners.set('workItems.itemSettled', new Set());
+        try {
+          await w().service.mark({ requestId: rid(), id, verdict: 'done' });
+        } finally {
+          listeners.set('workItems.itemSettled', settled);
+        }
+        expect(heard).toEqual([]);
+        await dropPipe(client);
+        await until('the settle heard again', () => heard.length > 0);
+        expect(heard.map((item) => [item.id, item.status])).toEqual([[id, 'done']]);
       },
     );
 
