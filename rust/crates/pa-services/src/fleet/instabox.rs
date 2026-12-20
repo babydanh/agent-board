@@ -1,0 +1,286 @@
+//! The `InstaBox` CLI as cloudControl.ts `defaultDeps` runs it: argv only, the account chosen by
+//! `XDG_CONFIG_HOME`, the input on stdin, two minutes and 1 MiB per stream at most.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::process::{Child, Command};
+
+use super::consts::{FORWARD_READY, INSTABOX_TIMEOUT};
+use super::error::FleetError;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const MAX_BUFFER: usize = 1024 * 1024;
+
+/// `InstaboxResult`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Answer {
+    pub(crate) code: i64,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+/// The program and leading args that start the CLI (`defaultLauncher`): the script in
+/// `PIXEL_AGENTS_INSTABOX`, else on Windows the npm global install, run with Node; else `instabox`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Launcher {
+    pub(crate) file: String,
+    pub(crate) args: Vec<String>,
+}
+
+impl Launcher {
+    pub(crate) fn from_env() -> Self {
+        let script = std::env::var("PIXEL_AGENTS_INSTABOX").ok().or_else(|| {
+            let appdata = std::env::var("APPDATA").ok().filter(|_| cfg!(windows))?;
+            let path: PathBuf = [
+                appdata.as_str(),
+                "npm",
+                "node_modules",
+                "instabox",
+                "bin",
+                "instabox.mjs",
+            ]
+            .iter()
+            .collect();
+            Some(path.to_string_lossy().into_owned())
+        });
+        match script {
+            // The host's own Node rule (pa-cli): PIXEL_AGENTS_NODE, else `node` on PATH.
+            Some(script) => Self {
+                file: std::env::var("PIXEL_AGENTS_NODE").unwrap_or_else(|_| "node".to_owned()),
+                args: vec![script],
+            },
+            None => Self {
+                file: "instabox".to_owned(),
+                args: Vec::new(),
+            },
+        }
+    }
+
+    fn command(&self, args: &[String], home: &Path) -> Command {
+        let mut command = Command::new(&self.file);
+        command
+            .args(&self.args)
+            .args(args)
+            .env("XDG_CONFIG_HOME", home);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+
+    /// `deps.run`: never fails; a spawn error, a timeout or an overflow reads as exit 1.
+    pub(crate) async fn run(&self, args: &[String], home: &Path, input: Option<&str>) -> Answer {
+        let started = Instant::now();
+        let answer = self.run_inner(args, home, input).await;
+        println!(
+            "[Fleet] instabox {} {}: {} ms, exit {}",
+            args.first().map_or("", String::as_str),
+            args.get(1).map_or("", String::as_str),
+            started.elapsed().as_millis(),
+            answer.code
+        );
+        answer
+    }
+
+    async fn run_inner(&self, args: &[String], home: &Path, input: Option<&str>) -> Answer {
+        let mut command = self.command(args, home);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let Ok(mut child) = command.spawn() else {
+            return Answer {
+                code: 1,
+                ..Answer::default()
+            };
+        };
+        let stdin = child.stdin.take();
+        let input = input.unwrap_or_default().to_owned();
+        let feed = async move {
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(input.as_bytes()).await;
+                let _ = stdin.shutdown().await;
+            }
+        };
+        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            return Answer {
+                code: 1,
+                ..Answer::default()
+            };
+        };
+        let (overflow_tx, mut overflow_rx) = tokio::sync::mpsc::channel::<()>(2);
+        let read = |stream, overflow: tokio::sync::mpsc::Sender<()>| async move {
+            let read = capped(stream).await;
+            if read.1 {
+                let _ = overflow.send(()).await;
+            }
+            read
+        };
+        let reads = async {
+            tokio::join!(
+                feed,
+                read(
+                    Box::new(stdout) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+                    overflow_tx.clone()
+                ),
+                read(Box::new(stderr), overflow_tx)
+            )
+        };
+        // Output past the buffer kills the child at once, as `maxBuffer` does in Node.
+        let wait = async {
+            tokio::select! {
+                status = child.wait() => status,
+                Some(()) = overflow_rx.recv() => {
+                    let _ = child.start_kill();
+                    child.wait().await
+                }
+            }
+        };
+        let work = async {
+            let (((), out, err), status) = tokio::join!(reads, wait);
+            let code = match status.ok().and_then(|status| status.code()) {
+                _ if out.1 || err.1 => 1,
+                Some(code) => i64::from(code),
+                None => 1,
+            };
+            Answer {
+                code,
+                stdout: out.0,
+                stderr: err.0,
+            }
+        };
+        tokio::time::timeout(INSTABOX_TIMEOUT, work)
+            .await
+            .unwrap_or(Answer {
+                code: 1,
+                ..Answer::default()
+            })
+    }
+
+    /// `deps.forward`: `instabox port-forward <machine> <local>:<remote>` until the local port answers.
+    pub(crate) async fn forward(
+        &self,
+        machine: &str,
+        remote: u16,
+        home: &Path,
+    ) -> Result<Forward, FleetError> {
+        let fail = || FleetError::failed("port-forward did not start");
+        let local = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|listener| listener.local_addr())
+            .map_err(|_| fail())?
+            .port();
+        let args = [
+            "port-forward".to_owned(),
+            machine.to_owned(),
+            format!("{local}:{remote}"),
+        ];
+        let mut command = self.command(&args, home);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        command.process_group(0);
+        let child = command.spawn().map_err(|_| fail())?;
+        let mut forward = Forward {
+            local_port: local,
+            child,
+        };
+        let deadline = Instant::now() + FORWARD_READY;
+        while tokio::net::TcpStream::connect(("127.0.0.1", local))
+            .await
+            .is_err()
+        {
+            if !forward.alive() || Instant::now() > deadline {
+                forward.stop();
+                return Err(fail());
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        Ok(forward)
+    }
+}
+
+/// `PortForward`: the CLI spawns ssh itself, so stopping ends the whole tree.
+pub(crate) struct Forward {
+    pub(crate) local_port: u16,
+    child: Child,
+}
+
+impl Forward {
+    pub(crate) fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Ends the tree. The kill command runs and is waited for on its own thread: `stop` is
+    /// called from a generation's close and from async code, neither of which may block.
+    pub(crate) fn stop(&mut self) {
+        if !self.alive() {
+            return;
+        }
+        let Some(pid) = self.child.id() else { return };
+        #[cfg(windows)]
+        std::thread::spawn(move || {
+            let mut kill = std::process::Command::new("taskkill");
+            std::os::windows::process::CommandExt::creation_flags(&mut kill, CREATE_NO_WINDOW);
+            let _ = kill
+                .args(["/pid", &pid.to_string(), "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        });
+        #[cfg(unix)]
+        std::thread::spawn(move || {
+            let kill = |args: &[&str]| {
+                std::process::Command::new("kill")
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            };
+            // The group first, as Node's `process.kill(-pid)`; the child alone when that fails.
+            if !kill(&["-TERM", &format!("-{pid}")]) {
+                kill(&["-KILL", &pid.to_string()]);
+            }
+        });
+    }
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Reads one stream up to the 1 MiB `maxBuffer`; `true` once past it.
+async fn capped(stream: impl tokio::io::AsyncRead + Unpin) -> (String, bool) {
+    let mut bytes = Vec::new();
+    let _ = stream
+        .take((MAX_BUFFER + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await;
+    let over = bytes.len() > MAX_BUFFER;
+    bytes.truncate(MAX_BUFFER);
+    (String::from_utf8_lossy(&bytes).into_owned(), over)
+}
+
+/// `listConfigHomes`: ~/.config, then every folder in ~/.config-instabox.
+pub(crate) async fn config_homes(home: &Path) -> Vec<PathBuf> {
+    let mut homes = vec![home.join(".config")];
+    let extra = home.join(".config-instabox");
+    if let Ok(mut entries) = tokio::fs::read_dir(&extra).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if entry.file_type().await.is_ok_and(|kind| kind.is_dir()) {
+                homes.push(extra.join(entry.file_name()));
+            }
+        }
+    }
+    homes
+}

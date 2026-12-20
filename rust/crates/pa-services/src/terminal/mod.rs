@@ -332,6 +332,8 @@ impl Service for Terminal {
 #[must_use]
 pub fn register(registry: Registry, handles: &mut SliceHandles) -> Registry {
     let terminal = Arc::new(Terminal::new(registry.hub()));
+    // Published for the fleet slice, which opens cloud terminals here (design §12b.4.6).
+    handles.insert(NAME, Arc::clone(&terminal));
     let engine = Arc::clone(&terminal.engine);
     handles.on_generation_closed(Box::new(move |generation| {
         // Refused at once; the kills run on their own thread, which the host's wait cannot cut.

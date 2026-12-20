@@ -148,8 +148,8 @@ pub fn register_slices_with(
     list: &str,
     settings: &Settings,
 ) -> (pa_rpc::Registry, SliceHooks) {
-    let mut registry = slices::register(register_services(registry, list, settings));
     let mut handles = SliceHandles::default();
+    let mut registry = slices::register(register_services(registry, list, settings, &mut handles));
     for (name, register) in SLICES {
         if is_listed(list, name) {
             handles.registering(name);
@@ -164,6 +164,7 @@ fn register_services(
     mut registry: pa_rpc::Registry,
     list: &str,
     settings: &Settings,
+    handles: &mut SliceHandles,
 ) -> pa_rpc::Registry {
     // Taken before `with` consumes the registry: the usage reads call back into Node through it.
     let hub = registry.hub();
@@ -180,10 +181,10 @@ fn register_services(
         );
     }
     if is_listed(list, ledger::NAME) {
-        registry = registry.with(
-            ledger::NAME,
-            Arc::new(ledger::Ledger::new(hub.clone(), &settings.ledger)),
-        );
+        let ledger = Arc::new(ledger::Ledger::new(hub.clone(), &settings.ledger));
+        // Published for the slices that require the ledger (work items' conflict check, §12b.3).
+        handles.insert(ledger::NAME, Arc::clone(&ledger));
+        registry = registry.with(ledger::NAME, ledger);
     }
     if is_listed(list, usage::NAME) {
         registry = registry.with(usage::NAME, Arc::new(usage::Usage::new(hub.clone())));

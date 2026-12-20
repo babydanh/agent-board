@@ -2551,6 +2551,7 @@ dependencies = [
  "pa-rpc",
  "regex",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

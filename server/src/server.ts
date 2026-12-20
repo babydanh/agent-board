@@ -25,6 +25,8 @@ import type { HerdrLink } from './herdr/herdrLink.js';
 import { createHttpServer } from './httpServer.js';
 import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
 import type { ProjectCommandContext } from './projects/handler.js';
+import { type FleetSeam, type LocalGuardScannerPort, rustFleet } from './rust/fleet.js';
+import { rustSlice } from './rust/slices.js';
 import type { PtySessionManagerPort } from './rust/terminal.js';
 import type { ServerConfig, StandaloneAccess } from './serverConfig.js';
 import { isServerConfig, isServerTarget, sameStandaloneAccess } from './serverConfig.js';
@@ -61,7 +63,7 @@ export class PixelAgentsServer {
   private ownsServer = false;
   private callback: HookEventCallback | null = null;
   private stopPromise: Promise<void> | null = null;
-  private localGuard: LocalGuardScanner | null = null;
+  private localGuard: LocalGuardScannerPort | null = null;
   /** Register a callback for incoming hook events from any provider. */
   onHookEvent(callback: HookEventCallback): void {
     this.callback = callback;
@@ -166,10 +168,15 @@ export class PixelAgentsServer {
       ? crypto.randomUUID()
       : loadOrCreateStandaloneToken({ rotate: options?.rotateToken ?? false });
     const store = options?.store;
+    const guardScript = options?.gitGuardScriptPath;
+    // The Rust host runs the scanner when `fleet` is listed (task 3.5b).
     const localGuard =
-      options?.gitGuardScriptPath === undefined
+      guardScript === undefined
         ? null
-        : new LocalGuardScanner(options.gitGuardScriptPath, options.gitGuardRoots);
+        : (rustSlice<FleetSeam | null>('fleet', rustFleet, () => null)?.localGuardScanner(
+            guardScript,
+            options?.gitGuardRoots,
+          ) ?? new LocalGuardScanner(guardScript, options?.gitGuardRoots));
     const { app, port } = await createHttpServer({
       embedded,
       host,

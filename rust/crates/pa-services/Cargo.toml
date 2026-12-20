@@ -16,6 +16,8 @@ chrono.workspace = true
 pa-rpc = { path = "../pa-rpc" }
 regex.workspace = true
 reqwest.workspace = true
+# fleet: Ed25519 hub tokens (the board's keys), the same ring rustls already builds.
+ring = "0.17.14"
 rusqlite.workspace = true
 rustls.workspace = true
 # derive: the ledger's git scans and command outcomes serialize as Node shapes them.

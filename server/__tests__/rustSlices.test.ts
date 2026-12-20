@@ -182,11 +182,11 @@ function runBoard(services: string): { status: number | null; output: string } {
 
 describe('startup check of the slice tokens', () => {
   it('TC-SLICE-01: a listed token whose stub is a placeholder exits 78 with rust_service_not_ported', () => {
-    // `fleet` (its Requires listed too) stays a placeholder until task 3.5b.
-    const run = runBoard('terminal,ledger,fleet');
+    // `projects` (its Requires listed too) stays a placeholder until task 3.6.
+    const run = runBoard('herdr,ledger,terminal,fleet,projects');
     expect({
       status: run.status,
-      refused: run.output.includes('rust_service_not_ported: fleet'),
+      refused: run.output.includes('rust_service_not_ported: projects'),
     }).toEqual({ status: 78, refused: true });
   });
 
