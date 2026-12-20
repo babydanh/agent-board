@@ -680,6 +680,13 @@ async fn the_newest_insight_lands_on_the_session_once() {
         f.session(&id)["insight"]["todo"]["phases"][0]["name"] == "B"
     })
     .await;
+    // The store is written before the change is pushed: wait for the push as well.
+    f.until("insight B pushed", |f| {
+        f.frames("companyStateChanged")
+            .iter()
+            .any(|frame| frame.to_string().contains(r#""name":"B""#))
+    })
+    .await;
     let insight = &f.session(&id)["insight"];
     assert_eq!(insight["planMode"], "plan");
     assert!(insight["observedAt"].is_string());
