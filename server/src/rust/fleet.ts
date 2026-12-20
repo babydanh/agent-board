@@ -6,9 +6,10 @@
  * call id and `fleet.handle` is admitted at once. Rust's replies come back as the lossless
  * `fleet.reply {callId, socketId, index, message, final}` and go out through the socket's own
  * `send` in index order, each once. At every resync a handle the pipe lost is sent again (Rust runs
- * a call id once) and `fleet.status` returns what Rust answered for the admitted ones, so a reply
+ * a call id once) and `fleet.status` returns what Rust answered for the admitted ones (a re-sent
+ * one too, once Rust admits it again), page by page from the next undelivered index, so a reply
  * lost with the pipe is delivered late, never dropped; a request Rust no longer knows gets the
- * generic error. Nothing is concluded about a handle still in flight.
+ * generic error. Nothing is concluded about a handle still in flight: it has no deadline.
  *
  * What lives where: the requests are per socket (forgotten when it closes); the replica of the
  * local guard report and the stub itself are per Node generation (one per client, `rustSlice`).
@@ -131,6 +132,8 @@ interface Status {
     readonly callId: string;
     readonly state: 'running' | 'done' | 'unknown';
     readonly replies?: readonly Frame[];
+    /** More replies past this page: asked for at once. */
+    readonly more?: boolean;
   }[];
 }
 
@@ -206,11 +209,39 @@ export const rustFleet: ((client: RustRpcClient) => FleetSeam) | undefined = (cl
     calls.delete(call.callId);
     send(call, commandFailed(call.requestId));
   };
-  const admit = (call: Call): void => {
+  /** Reads back what Rust answered past what each call delivered; a page with more asks again. */
+  const readStatus = (admitted: readonly Call[]): void => {
+    if (admitted.length === 0) return;
+    const asked = admitted.map((call) => ({ callId: call.callId, from: call.next }));
+    client.call<Status>('fleet.status', { calls: asked }).then(
+      (status) => {
+        const more: Call[] = [];
+        for (const entry of status.calls) {
+          const call = calls.get(entry.callId);
+          if (call === undefined) continue;
+          if (entry.state === 'unknown') {
+            fail(call);
+            continue;
+          }
+          for (const frame of entry.replies ?? []) deliver(call, frame);
+          if (entry.more === true && calls.get(call.callId) === call) more.push(call);
+        }
+        readStatus(more);
+      },
+      // Lost again: the next resync asks again.
+      () => undefined,
+    );
+  };
+  const admit = (call: Call, resent = false): void => {
     call.handle = 'pending';
-    client.call('fleet.handle', call.params).then(
+    // No deadline: a handle in flight is never concluded about; only a lost pipe fails it.
+    client.call('fleet.handle', call.params, null).then(
       () => {
-        if (call.handle === 'pending') call.handle = 'answered';
+        if (call.handle !== 'pending') return;
+        call.handle = 'answered';
+        // Sent again after the pipe lost it: Rust may have run it already, and what it sent while
+        // the pipe was down comes back only through fleet.status.
+        if (resent) readStatus([call]);
       },
       (error: unknown) => {
         if (calls.get(call.callId) !== call) return;
@@ -263,22 +294,10 @@ export const rustFleet: ((client: RustRpcClient) => FleetSeam) | undefined = (cl
     startGuard();
     const admitted: Call[] = [];
     for (const call of calls.values()) {
-      if (call.handle === 'lost') admit(call);
+      if (call.handle === 'lost') admit(call, true);
       else if (call.handle === 'answered') admitted.push(call);
     }
-    if (admitted.length === 0) return;
-    client.call<Status>('fleet.status', { callIds: admitted.map((call) => call.callId) }).then(
-      (status) => {
-        for (const entry of status.calls) {
-          const call = calls.get(entry.callId);
-          if (call === undefined) continue;
-          if (entry.state === 'unknown') fail(call);
-          else for (const frame of entry.replies ?? []) deliver(call, frame);
-        }
-      },
-      // Lost again: the next resync asks again.
-      () => undefined,
-    );
+    readStatus(admitted);
   });
 
   const cloudCall = <T>(method: string, ...args: unknown[]): Promise<T> =>

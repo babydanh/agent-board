@@ -10,6 +10,7 @@
  */
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import * as fs from 'node:fs';
+import type * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as tls from 'node:tls';
@@ -725,17 +726,91 @@ function fleetConformance(implementation: FleetImplementation): void {
     );
 
     it.runIf(!implementation.reference)(
+      'TC-CONF-FLEET-17 a handle lost with the pipe right after it was written: the reply sent while the pipe was down arrives once',
+      async () => {
+        const client = implementation.client!();
+        const internals = client as unknown as {
+          reconnectDelay: number;
+          socket: (net.Socket & { write: net.Socket['write'] }) | null;
+        };
+        const socket = internals.socket!;
+        const write = socket.write.bind(socket) as (chunk: string, done?: () => void) => boolean;
+        // The pipe drops once the handle is on its way: Rust runs it, its admission is lost.
+        socket.write = ((chunk: string) => {
+          if (!chunk.includes('"method":"fleet.handle"')) return write(chunk);
+          socket.write = write as never;
+          return write(chunk, () => socket.destroy());
+        }) as never;
+        const resynced = new Promise<void>((resolve) => {
+          const off = client.onResync(() => {
+            off();
+            resolve();
+          });
+        });
+        internals.reconnectDelay = 4_000;
+        const mark = callCount(world);
+        const before = sock.inbox.length;
+        expect(
+          sock.claims({
+            type: 'fleetTaskCreate',
+            requestId: rid(45),
+            machine: 'danh1',
+            repo: 'api',
+            slug: 'slow-c',
+            prompt: 'Slow task',
+            engine: 'claude',
+          }),
+        ).toBe(true);
+        const slow = () => instaboxCalls(world, mark).filter((call) => call.includes('slow-c'));
+        // Rust got the first handle: the task runs while the pipe is still down.
+        await vi.waitFor(() => expect(slow()).toHaveLength(1), { timeout: 15_000 });
+        expect(client.connected).toBe(false);
+        await resynced;
+        const replies = () =>
+          sock.inbox.slice(before).filter((reply) => reply.requestId === rid(45));
+        await vi.waitFor(() => expect(replies().length).toBeGreaterThan(0), {
+          timeout: 30_000,
+          interval: 25,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(replies()).toEqual([
+          { type: 'fleetTaskCreated', requestId: rid(45), machine: 'danh1', session: 'slow-c' },
+        ]);
+        expect(slow()).toHaveLength(1);
+      },
+      60_000,
+    );
+
+    it.runIf(!implementation.reference)(
+      'TC-CONF-FLEET-18 a handle has no deadline: it fails only when the pipe is lost',
+      async () => {
+        const client = implementation.client!();
+        const spy = vi.spyOn(client, 'call');
+        try {
+          await sock.ask(
+            { type: 'fleetCommandHistoryRequest', requestId: rid(46) },
+            (reply) => reply.requestId === rid(46),
+          );
+          const handle = spy.mock.calls.find(([method]) => method === 'fleet.handle');
+          expect(handle?.[2]).toBeNull();
+        } finally {
+          spy.mockRestore();
+        }
+      },
+      60_000,
+    );
+
+    it.runIf(!implementation.reference)(
       'TC-CONF-FLEET-16 a cloud terminal whose ssh ended opens again: a new ssh and a new terminal.opened',
       async () => {
         const client = implementation.client!();
         const open = async (n: number) => {
-          const [reply] = await sock.ask({
-            type: 'fleetTerminalOpen',
-            requestId: rid(n),
-            machine: 'danh1',
-            session: 'brief',
-          });
-          return reply;
+          const mine = (reply: Reply) => reply.requestId === rid(n);
+          const replies = await sock.ask(
+            { type: 'fleetTerminalOpen', requestId: rid(n), machine: 'danh1', session: 'brief' },
+            mine,
+          );
+          return replies.find(mine)!;
         };
         const first = await open(43);
         const id = first.terminalId as number;

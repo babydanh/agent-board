@@ -115,6 +115,55 @@ async fn finished_replies_kept_for_a_resync_are_capped_in_bytes() {
 }
 
 #[tokio::test]
+async fn status_reads_the_replies_back_from_an_index_one_page_at_a_time() {
+    let fleet = Fleet::new(Registry::new().hub(), None, None);
+    let key = (1, "c".to_owned());
+    lock(&fleet.shared.requests).by_call.insert(
+        key.clone(),
+        Record {
+            socket: "s".to_owned(),
+            frames: Vec::new(),
+            bytes: 0,
+            done: false,
+            tasks: Vec::new(),
+        },
+    );
+    let (sender, _frames) = tokio::sync::mpsc::unbounded_channel();
+    let out = Out {
+        shared: Arc::clone(&fleet.shared),
+        key,
+        sender,
+    };
+    for n in 0..3 {
+        let text = "x".repeat(3 * 1024 * 1024);
+        out.send(
+            json!({ "type": "fleetHistory", "n": n, "text": text }),
+            n == 2,
+        );
+    }
+    let page = |from: usize| {
+        let status = fleet.status(1, &json!({ "calls": [{ "callId": "c", "from": from }] }));
+        let entry = status["calls"][0].clone();
+        let indexes: Vec<u64> = entry["replies"]
+            .as_array()
+            .expect("replies")
+            .iter()
+            .filter_map(|frame| frame["index"].as_u64())
+            .collect();
+        (
+            indexes,
+            entry["more"] == json!(true),
+            entry["state"].clone(),
+        )
+    };
+    // A 16 MiB frame cap on the pipe: one page never holds the whole history.
+    assert_eq!(page(0), (vec![0], true, json!("done")));
+    assert_eq!(page(1), (vec![1], true, json!("done")));
+    assert_eq!(page(2), (vec![2], false, json!("done")));
+    assert_eq!(page(3), (vec![], false, json!("done")));
+}
+
+#[tokio::test]
 async fn a_generation_closed_between_the_check_and_the_write_records_nothing() {
     let fleet = Fleet::new(Registry::new().hub(), None, None);
     // `Service::call` saw generation 3 open; its close runs before `handle` takes the lock.

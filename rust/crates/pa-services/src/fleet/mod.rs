@@ -4,7 +4,7 @@
 //! Stub kind F for the 16 `FLEET_TYPES`: `fleet.handle {callId, socketId, msg, terminal}` is
 //! admitted at once (`{}`) and runs here; each reply goes back as the lossless
 //! `fleet.reply {callId, socketId, index, message, final}`. Replies are kept until the request's
-//! final one and a while after (`fleet.status {callIds}` reads them again after a reconnect), so a
+//! final one and a while after (`fleet.status {calls}` reads them again after a reconnect), so a
 //! reply lost with the pipe is never lost for good. Requests belong to the Node generation that
 //! sent them: its close aborts them and a later frame of that generation is refused.
 //!
@@ -55,6 +55,8 @@ const FINISHED_KEPT: usize = 256;
 /// The bytes of those replies: a history reply alone can be 1.5 MB.
 const FINISHED_BYTES: usize = 32 * 1024 * 1024;
 const CALL_ID_MAX: usize = 64;
+/// The replies one `fleet.status` answer carries: well under the pipe's 16 MiB frame cap.
+const STATUS_PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Set when the first call arrives: the marker the contract tests look for is printed once.
 static ATTACHED: AtomicBool = AtomicBool::new(false);
@@ -411,15 +413,45 @@ impl Fleet {
         Ok(json!({}))
     }
 
-    /// `fleet.status {callIds}`: what each request answered so far.
+    /// `fleet.status {calls: [{callId, from}]}`: what each request answered from index `from`
+    /// on, at most `STATUS_PAGE_BYTES` per answer (at least one frame); `more` asks for the rest.
     fn status(&self, generation: u64, params: &Value) -> Value {
         let requests = lock(&self.shared.requests);
-        let calls: Vec<Value> = params.get("callIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|call| {
-            match requests.by_call.get(&(generation, call.to_owned())) {
-                None => json!({ "callId": call, "state": "unknown" }),
-                Some(record) => json!({ "callId": call, "state": if record.done { "done" } else { "running" }, "replies": record.frames }),
-            }
-        }).collect();
+        let mut budget = STATUS_PAGE_BYTES;
+        let mut paged = false;
+        let calls: Vec<Value> = params
+            .get("calls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let call = entry.get("callId").and_then(Value::as_str)?;
+                let from = entry
+                    .get("from")
+                    .and_then(Value::as_u64)
+                    .and_then(|from| usize::try_from(from).ok())
+                    .unwrap_or(0);
+                Some((call, from))
+            })
+            .map(|(call, from)| {
+                let Some(record) = requests.by_call.get(&(generation, call.to_owned())) else {
+                    return json!({ "callId": call, "state": "unknown" });
+                };
+                let mut replies = Vec::new();
+                for frame in record.frames.iter().skip(from) {
+                    let size = frame.to_string().len();
+                    if size > budget && paged {
+                        break;
+                    }
+                    budget = budget.saturating_sub(size);
+                    paged = true;
+                    replies.push(frame.clone());
+                }
+                let more = from + replies.len() < record.frames.len();
+                let state = if record.done { "done" } else { "running" };
+                json!({ "callId": call, "state": state, "replies": replies, "more": more })
+            })
+            .collect();
         json!({ "calls": calls })
     }
 
