@@ -8,6 +8,13 @@
 //! re-checks the request's privilege proof. A client connects once, sends once and never
 //! retries (the owner may already have applied it).
 //!
+//! Kept as Node has them (decided 3.10, not protocol changes): the `ack` echoes the client's
+//! nonce (`companyBroker.ts` hello/ack), so it proves nothing a squatter that read the hello
+//! could not repeat; a challenge on both sides would break every Node peer. The Windows pipe
+//! keeps the default DACL, as Node's `net.Server.listen(pipe)` does (`companyBroker.ts:433-456`
+//! sets none); remote clients are refused, and the unix socket is owner-only (0600, as
+//! `companyBroker.ts:284`). The nonce, read from the owner's descriptor, is the gate.
+//!
 //! Scope: one [`BrokerServer`] per owned folder (Node: per `WorkspaceCompanyHost`); its peers
 //! and requests in flight are per server; a client request is per call.
 
