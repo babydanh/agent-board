@@ -312,3 +312,40 @@ async fn load_should_mark_a_turn_the_board_stopped_in_as_interrupted() {
     );
     assert!(fake.clock.load(Ordering::SeqCst) > T0);
 }
+
+#[tokio::test]
+async fn load_should_tell_the_work_items_the_compact_proposals_of_its_file() {
+    let fake = Fake::new();
+    *lock(&fake.file) = Some(json!({
+        "version": 1,
+        "revision": 2,
+        "runs": [{
+            "id": "33333333-3333-4333-8333-333333333333",
+            "request": "Việc gọn",
+            "status": "done",
+            "turns": 1,
+            "proposals": [{
+                "id": "44444444-4444-4444-8444-444444444444",
+                "turn": 1,
+                "note": "",
+                "rows": [{ "text": "Làm", "assignee": { "kind": "new-session" }, "dependsOn": [] }],
+                "warnings": [],
+                "status": "approved",
+                "createdAt": "2026-05-01T07:00:00.000Z",
+            }],
+            "pendingReviews": [],
+            "history": [],
+            "createdAt": "2026-05-01T07:00:00.000Z",
+            "updatedAt": "2026-05-01T07:00:00.000Z",
+            "compact": true,
+        }],
+    }));
+    let service = service(&fake);
+    service.load().await.unwrap_or_else(|_| panic!("load"));
+    // Nothing was interrupted, so nothing is saved; the work items still read the set at once.
+    assert!(fake.last_file().is_none());
+    assert_eq!(
+        lock(&fake.compact).iter().cloned().collect::<Vec<_>>(),
+        vec!["44444444-4444-4444-8444-444444444444".to_owned()]
+    );
+}

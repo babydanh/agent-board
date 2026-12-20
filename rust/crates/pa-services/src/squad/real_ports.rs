@@ -282,8 +282,10 @@ impl SquadPorts for RealPorts {
         let dir = self.dir.clone();
         Box::pin(async move {
             let path = dir.join(SQUAD_FILE_NAME);
-            let text = match tokio::fs::read_to_string(&path).await {
-                Ok(text) => Some(text),
+            // Read as Node's utf-8 read does: bytes that are not UTF-8 make the file corrupt (moved
+            // aside below), never a folder that cannot open.
+            let text = match tokio::fs::read(&path).await {
+                Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error.to_string()),
             };
@@ -324,7 +326,10 @@ impl SquadPorts for RealPorts {
     fn publish_state(&self, version: u64, message: Value) {
         if self.connected() {
             let frame = json!({ "namespaceDir": self.namespace_dir(), "version": version, "message": message });
-            self.hub.notify(&format!("{NAME}.state"), &frame);
+            // Past the frame bound the board keeps its last state rather than losing the pipe.
+            if let Ok(frame) = super::bounded_state(frame) {
+                self.hub.notify(&format!("{NAME}.state"), &frame);
+            }
         }
     }
 

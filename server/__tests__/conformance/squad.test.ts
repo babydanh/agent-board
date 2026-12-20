@@ -678,6 +678,18 @@ for (const implementation of implementations) {
       if (all.length === 2) expect(all[1]).toEqual(all[0]);
     });
 
+    it('TC-SQUAD-FILES-01 a file with bytes that are not UTF-8 is moved aside and the folder opens', async () => {
+      await o().squad.dispose();
+      const file = path.join(world.namespaceDir, SQUAD_FILE);
+      fs.writeFileSync(file, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+      const squad = await implementation.startSquad(world, o().workItems);
+      opened = { ...o(), squad };
+      expect(squad.service.snapshot().runs).toEqual([]);
+      expect(fs.existsSync(file)).toBe(false);
+      const aside = fs.readdirSync(world.namespaceDir).filter((name) => name.includes('corrupt'));
+      expect(aside).toHaveLength(1);
+    });
+
     it.runIf(implementation.rust)(
       'TC-CONF-SQ-CLOSE-01 the squad close outlasts the work items close: the lock stays and acquire is a follower',
       async () => {

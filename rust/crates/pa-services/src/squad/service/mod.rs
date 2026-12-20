@@ -55,6 +55,8 @@ mod message {
     pub(super) const PROPOSAL_DISMISSED: &str = "Đề xuất này đã bỏ.";
     pub(super) const PROPOSAL_APPROVED: &str = "Đề xuất này đã duyệt, không bỏ được.";
     pub(super) const SAVE_FAILED: &str = "Không lưu được đội. Thử lại sau.";
+    /// The squad module's own refusal after dispose (`squad/mod.rs`).
+    pub(super) const DISPOSED: &str = "Đội của thư mục này đã đóng.";
     pub(super) const INTERRUPTED: &str =
         "Đội trưởng bị gián đoạn khi board tắt. Thử lại để hỏi lại.";
     pub(super) const RETRIED: &str = "Thử lại.";
@@ -204,8 +206,28 @@ impl SquadService {
         }
         if interrupted {
             self.commit(&mut st);
+        } else {
+            // Node's `isCompactProposal` reads the runs right after load; so must the work items.
+            self.core.ports.set_compact_proposals(compact_ids(&st));
         }
         Ok(())
+    }
+
+    /// [`Self::load`] as a tracked task: a close that starts meanwhile waits for it (and for its
+    /// move of a corrupt file) before it releases the folder's lock.
+    pub(crate) fn load_tracked(&self) -> BoxFuture<Res<()>> {
+        let (done, answer) = oneshot::channel();
+        let me = self.this();
+        self.core.track.spawn(async move {
+            if let Some(me) = me {
+                let _ = done.send(me.load().await);
+            }
+        });
+        Box::pin(async move {
+            answer
+                .await
+                .unwrap_or_else(|_| refuse("squad_disposed", message::DISPOSED))
+        })
     }
 
     /// Hears the work items' changes and settles until dispose (Node's two listeners).
@@ -364,13 +386,7 @@ impl SquadService {
         self.core
             .ports
             .publish_state(st.version, self.snapshot(st, &view));
-        let compact: HashSet<String> = st
-            .runs
-            .iter()
-            .filter(|run| run.compact)
-            .flat_map(|run| run.proposals.iter().map(|proposal| proposal.id.clone()))
-            .collect();
-        self.core.ports.set_compact_proposals(compact);
+        self.core.ports.set_compact_proposals(compact_ids(st));
         self.core
             .writer
             .push(file, &self.core.ports, &self.core.track);
@@ -431,6 +447,15 @@ fn answered(st: &State, request_id: &str) -> Option<String> {
 
 fn forget(st: &mut State, request_id: &str) {
     st.answers.retain(|(id, _)| id != request_id);
+}
+
+/// The proposals of compact runs: the work items read this set when they dispatch and settle.
+fn compact_ids(st: &State) -> HashSet<String> {
+    st.runs
+        .iter()
+        .filter(|run| run.compact)
+        .flat_map(|run| run.proposals.iter().map(|proposal| proposal.id.clone()))
+        .collect()
 }
 
 /// Keeps at most `SQUAD_RUNS_KEEP` runs, dropping the least recently changed finished ones first.

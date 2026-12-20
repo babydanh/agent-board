@@ -101,7 +101,7 @@ impl Instance {
 
     /// Loads the folder's file and answers its state; a failed load gives the folder back.
     pub(super) async fn load(self: Arc<Self>, folders: &Folders) -> Result<Value, RpcError> {
-        if let Err(error) = self.service.load().await {
+        if let Err(error) = self.service.load_tracked().await {
             let mut slots = lock(&folders.slots);
             if matches!(slots.get(&self.dir), Some(Slot::Live(live)) if Arc::ptr_eq(live, &self)) {
                 slots.remove(&self.dir);
@@ -145,11 +145,14 @@ impl Instance {
         command: Value,
     ) -> BoxFuture<Result<Value, RpcError>> {
         let me = Arc::clone(&self);
-        self.service.call_then(
-            member,
-            command,
-            move |result| json!({ "result": result, "state": me.service.state() }),
-        )
+        self.service.call_then(member, command, move |result| {
+            // A state past the frame bound is left out: the stub keeps its last one.
+            let mut answer = json!({ "result": result });
+            if let Ok(state) = super::bounded_state(me.service.state()) {
+                answer["state"] = state;
+            }
+            answer
+        })
     }
 
     pub(super) fn closed(&self) -> watch::Receiver<Option<bool>> {
