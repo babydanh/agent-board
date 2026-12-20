@@ -425,6 +425,12 @@ impl Host {
         lock(&self.events).publish(message);
     }
 
+    /// How many follower subscriptions are open.
+    #[must_use]
+    pub fn subscribers(&self) -> usize {
+        lock(&self.events).count()
+    }
+
     /// The folder is closing: every later request answers `company_owner_unavailable`.
     pub fn dispose(&self) {
         self.disposed.store(true, Ordering::SeqCst);
