@@ -7,10 +7,10 @@
 //! The project tree keeps its own Node reader of activity.db (§5.8.10).
 
 mod commands;
-mod constants;
+pub(crate) mod constants;
 mod coordination;
-mod db;
-mod git;
+pub(crate) mod db;
+pub(crate) mod git;
 mod merge_blocks;
 mod overlap;
 pub(crate) mod process;

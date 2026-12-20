@@ -7,7 +7,7 @@ mod error;
 mod info;
 mod json;
 mod link;
-mod node_path;
+pub(crate) mod node_path;
 mod roster;
 mod schedule;
 mod sleep;

@@ -24,6 +24,10 @@ pub(crate) struct SessionRow {
     pub(crate) agent_name: Option<String>,
     /// The agent name of the spawner, not a session id.
     pub(crate) parent_id: Option<String>,
+    /// The session's transcript; a subagent's sits in a folder named after its parent's file.
+    pub(crate) session_file: Option<String>,
+    pub(crate) started_at: Option<String>,
+    pub(crate) last_seen: Option<String>,
     pub(crate) ended_at: Option<String>,
     pub(crate) state: Option<String>,
     pub(crate) heartbeat: Option<String>,
@@ -75,7 +79,8 @@ pub(crate) struct NoticeRow {
     pub(crate) to_cwd: Option<String>,
 }
 
-const SESSIONS_SQL: &str = "SELECT session_id, pid, cwd, agent_kind, agent_name, parent_id, ended_at, state, heartbeat \
+const SESSIONS_SQL: &str = "SELECT session_id, pid, cwd, agent_kind, agent_name, parent_id, session_file, started_at, \
+    last_seen, ended_at, state, heartbeat \
     FROM sessions ORDER BY (ended_at IS NULL) DESC, COALESCE(heartbeat, last_seen) DESC";
 const EVENTS_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
     branch, intent FROM events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2";
@@ -167,6 +172,9 @@ impl Source {
                 agent_kind: row.text("agent_kind"),
                 agent_name: row.text("agent_name"),
                 parent_id: row.text("parent_id"),
+                session_file: row.text("session_file"),
+                started_at: row.text("started_at"),
+                last_seen: row.text("last_seen"),
                 ended_at: row.text("ended_at"),
                 state: row.text("state"),
                 heartbeat: row.text("heartbeat"),

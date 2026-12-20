@@ -23,11 +23,11 @@ mod consts;
 mod error;
 mod guard;
 mod handler;
-mod hub;
+pub(crate) mod hub;
 mod instabox;
 mod js;
 mod scripts;
-mod snapshot;
+pub(crate) mod snapshot;
 
 #[cfg(test)]
 mod tests;
