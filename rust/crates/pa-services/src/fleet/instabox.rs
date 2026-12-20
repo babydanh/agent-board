@@ -12,7 +12,7 @@ use super::consts::{FORWARD_READY, INSTABOX_TIMEOUT};
 use super::error::FleetError;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_BUFFER: usize = 1024 * 1024;
 
 /// `InstaboxResult`.

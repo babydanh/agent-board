@@ -1,18 +1,17 @@
 //! `LocalGuardScanner` (localGuard.ts): runs the git-guard script on this computer every
 //! 10 minutes (`--fetch --backup` every 30), and `who.py prune` every 6 hours. One per Node
 //! generation: started by it, stopped by it or by its close. Each start restarts the timer with a
-//! scan at once (the stub starts it again after every resync, so a reconnect resumes it); the
-//! backup and prune clocks survive a restart.
+//! scan at once (the stub starts it again after every resync, so a reconnect resumes it), except
+//! while the same scan is in flight, which goes on; the backup and prune clocks survive a restart.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::AsyncReadExt as _;
-
-use super::hub::home_dir;
 
 const SCAN_INTERVAL: Duration = Duration::from_mins(10);
 const BACKUP_INTERVAL: Duration = Duration::from_mins(30);
@@ -25,9 +24,14 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// What one generation's scanner shares with its timer task.
 pub(crate) struct Guard {
+    /// Where `who.py prune` is looked for (`~/.omp/scripts`).
+    home: PathBuf,
     report: Mutex<Option<Value>>,
     timer: Mutex<Option<tokio::task::AbortHandle>>,
     times: Mutex<Times>,
+    /// What the timer runs, and whether a scan of it is in flight now.
+    scan: Mutex<Option<Scan>>,
+    running: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -37,6 +41,7 @@ struct Times {
 }
 
 /// What one scan runs.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Scan {
     pub(crate) node: String,
     pub(crate) script: PathBuf,
@@ -44,11 +49,14 @@ pub(crate) struct Scan {
 }
 
 impl Guard {
-    pub(crate) fn new() -> Arc<Self> {
+    pub(crate) fn new(home: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            home,
             report: Mutex::new(None),
             timer: Mutex::new(None),
             times: Mutex::new(Times::default()),
+            scan: Mutex::new(None),
+            running: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -58,12 +66,19 @@ impl Guard {
     }
 
     /// `start`: a scan now, then every 10 minutes; `on_report` hears each good report. A start
-    /// while running restarts the timer (and a scan in flight, whose child is killed).
+    /// while the same scan is in flight leaves it alone (Node skips a tick while one runs, and a
+    /// `--fetch --backup` is never killed half-way by a resync); otherwise the timer restarts.
     pub(crate) fn start(
         self: &Arc<Self>,
         scan: Scan,
         on_report: impl Fn(&Value) + Send + Sync + 'static,
     ) {
+        let mut timer = lock(&self.timer);
+        let live = timer.as_ref().is_some_and(|task| !task.is_finished());
+        if live && self.running.load(Ordering::SeqCst) && lock(&self.scan).as_ref() == Some(&scan) {
+            return;
+        }
+        *lock(&self.scan) = Some(scan.clone());
         let guard = Arc::clone(self);
         let task = tokio::spawn(async move {
             let mut ticks = tokio::time::interval(SCAN_INTERVAL);
@@ -75,7 +90,7 @@ impl Guard {
                 }
             }
         });
-        if let Some(old) = lock(&self.timer).replace(task.abort_handle()) {
+        if let Some(old) = timer.replace(task.abort_handle()) {
             old.abort();
         }
     }
@@ -95,6 +110,7 @@ impl Guard {
         if !tokio::fs::try_exists(&scan.script).await.unwrap_or(false) {
             return Ok(());
         }
+        let _running = Running::set(&self.running);
         let times = *lock(&self.times);
         let backup = times
             .backup
@@ -106,10 +122,26 @@ impl Guard {
             lock(&self.times).backup = Some(Instant::now());
         }
         if times.prune.is_none_or(|at| at.elapsed() >= PRUNE_INTERVAL) {
-            prune().await?;
+            prune(&self.home).await?;
             lock(&self.times).prune = Some(Instant::now());
         }
         Ok(())
+    }
+}
+
+/// Marks a scan in flight until dropped (also when its timer task is aborted).
+struct Running(Arc<AtomicBool>);
+
+impl Running {
+    fn set(flag: &Arc<AtomicBool>) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(Arc::clone(flag))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -164,21 +196,26 @@ async fn run_guard(scan: &Scan, backup: bool) -> Result<Value, String> {
     Ok(parsed)
 }
 
-async fn prune() -> Result<(), String> {
-    let script = home_dir().join(".omp").join("scripts").join("who.py");
+async fn prune(home: &Path) -> Result<(), String> {
+    let script = home.join(".omp").join("scripts").join("who.py");
     if !tokio::fs::try_exists(&script).await.unwrap_or(false) {
         return Ok(());
     }
     let python = std::env::var("PYTHON").unwrap_or_else(|_| "python".to_owned());
-    let status = tokio::process::Command::new(python)
+    let mut command = tokio::process::Command::new(python);
+    command
         .arg(&script)
         .args(["prune", "--yes"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .await
-        .map_err(|error| error.to_string())?;
+        // A stop mid-prune, or a host killed outright, ends it as it ends a scan.
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(super::instabox::CREATE_NO_WINDOW);
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    super::instabox::contain(&child);
+    let status = child.wait().await.map_err(|error| error.to_string())?;
     if status.success() {
         return Ok(());
     }
@@ -187,3 +224,7 @@ async fn prune() -> Result<(), String> {
         .map_or_else(|| "null".to_owned(), |code| code.to_string());
     Err(format!("Local prune process exited with {code}."))
 }
+
+#[cfg(test)]
+#[path = "guard_tests.rs"]
+mod tests;

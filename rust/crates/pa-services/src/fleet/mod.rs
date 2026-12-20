@@ -494,7 +494,12 @@ impl Fleet {
             if requests.closed.contains(&generation) {
                 return Err(RpcError::NotConnected);
             }
-            Arc::clone(requests.guards.entry(generation).or_insert_with(Guard::new))
+            Arc::clone(
+                requests
+                    .guards
+                    .entry(generation)
+                    .or_insert_with(|| Guard::new(hub::home_dir())),
+            )
         };
         let hub = self.shared.hub.clone();
         let scan = guard::Scan {
