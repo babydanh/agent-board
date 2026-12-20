@@ -186,7 +186,7 @@ impl Turns {
     ) -> Result<String, RpcError> {
         // Keeps a cancel that came first (Node registers the turn before any await).
         self.with(|running| {
-            running.entry(key.to_owned()).or_default().since = std::time::Instant::now()
+            running.entry(key.to_owned()).or_default().since = std::time::Instant::now();
         });
         let first_key = if who == Who::Judge {
             "engineJudge"

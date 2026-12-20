@@ -19,6 +19,7 @@ use crate::company::error::{Failure, ok};
 use crate::company::family::{self, Families};
 use crate::company::fields::{kind, object, request_id, text};
 use crate::company::folder::Folder;
+use crate::company::inflight::InFlight;
 use crate::company::ledger::{self, Ledger};
 use crate::company::p2::{self, HERDR_TYPES, USAGE_TYPES};
 use crate::company::registry::Registry;
@@ -87,6 +88,7 @@ pub struct Company {
     /// The ledger family and its snapshot subscribers.
     pub ledger: Arc<Ledger>,
     sockets: Mutex<HashMap<String, Arc<dyn Outbound>>>,
+    in_flight: InFlight,
     pending: PendingIngress,
     /// Folder list changes, run one at a time in arrival order (Node's registry queue).
     ordered: mpsc::UnboundedSender<(Map<String, Value>, Arc<dyn Outbound>)>,
@@ -152,6 +154,7 @@ impl Company {
             families: parts.families,
             ledger: parts.ledger,
             sockets: Mutex::default(),
+            in_flight: InFlight::default(),
             pending: parts.pending,
             ordered,
         });
@@ -404,19 +407,12 @@ impl Ingress for CompanyIngress {
     fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &Arc<dyn Outbound>) {
         let company = &self.0;
         let kind = kind(msg);
-        // Fleet and projects run in their slices (`fleetHandler`, `projects` stub); read-only
-        // sockets keep the refusals already ported.
-        if socket.privileged
-            && let Some(slice) = family::slice_of(kind)
-        {
-            return company.families.handle(slice, socket, msg, out);
-        }
-        if socket.privileged && ledger::is_ledger_type(kind) {
-            return company.ledger.handle(msg.clone(), Arc::clone(out));
-        }
+        let slice = family::slice_of(kind);
         // Read-only sockets get the refusals already ported, before anything else.
         if !socket.privileged
-            || !(crate::ingress::is_company_type(kind)
+            || !(slice.is_some()
+                || ledger::is_ledger_type(kind)
+                || crate::ingress::is_company_type(kind)
                 || LIBRARY_TYPES.contains(&kind)
                 || kind == "browserReaperReapNow")
         {
@@ -424,15 +420,6 @@ impl Ingress for CompanyIngress {
         }
         if kind == "browserReaperReapNow" {
             return company.reap_now();
-        }
-        if LIBRARY_TYPES.contains(&kind) {
-            company
-                .sockets
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(socket.socket_id.clone(), Arc::clone(out));
-            tokio::spawn(Arc::clone(company).library(socket.clone(), msg.clone()));
-            return;
         }
         if kind == "companyViewMode" {
             // Synchronous, as Node's: a snapshot request sent right after must see the new mode.
@@ -443,11 +430,39 @@ impl Ingress for CompanyIngress {
                 set_view_mode(msg, rid.as_deref(), out.as_ref()),
             );
         }
-        if ORDERED_TYPES.contains(&kind) {
-            let _ = company.ordered.send((msg.clone(), Arc::clone(out)));
+        // Each request below runs on its own; the sender it holds counts against the cap.
+        let Some(held) = company.in_flight.admit(&socket.socket_id, out) else {
+            if let Some(reply) = crate::ingress::busy_failure(msg) {
+                out.reply(reply);
+            }
+            return;
+        };
+        // Fleet and projects run in their slices (`fleetHandler`, `projects` stub).
+        if let Some(slice) = slice {
+            return company.families.handle(slice, socket, msg, &held);
+        }
+        if ledger::is_ledger_type(kind) {
+            return company.ledger.handle(msg.clone(), held);
+        }
+        if LIBRARY_TYPES.contains(&kind) {
+            // Routed replies use the socket's own sender; the request holds the permit.
+            company
+                .sockets
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(socket.socket_id.clone(), Arc::clone(out));
+            let library = Arc::clone(company).library(socket.clone(), msg.clone());
+            tokio::spawn(async move {
+                library.await;
+                drop(held);
+            });
             return;
         }
-        tokio::spawn(Arc::clone(company).company(msg.clone(), Arc::clone(out)));
+        if ORDERED_TYPES.contains(&kind) {
+            let _ = company.ordered.send((msg.clone(), held));
+            return;
+        }
+        tokio::spawn(Arc::clone(company).company(msg.clone(), held));
     }
 
     fn socket_opened(&self, socket: &SocketInfo, out: &Arc<dyn Outbound>) {
@@ -459,6 +474,7 @@ impl Ingress for CompanyIngress {
 
     fn socket_closed(&self, socket_id: &str) {
         let company = Arc::clone(&self.0);
+        company.in_flight.forget(socket_id);
         company.families.socket_closed(socket_id);
         company.ledger.unsubscribe(socket_id);
         if company

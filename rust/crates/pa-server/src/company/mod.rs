@@ -11,6 +11,7 @@ pub mod family;
 pub mod fields;
 pub mod files;
 pub mod folder;
+pub mod inflight;
 pub mod ledger;
 pub mod omp;
 pub mod os_fs;

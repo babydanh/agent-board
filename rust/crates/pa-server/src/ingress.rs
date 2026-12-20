@@ -426,22 +426,51 @@ fn refusal(family: Family, msg: &Map<String, Value>, kind: &str) -> Option<Value
     }
 }
 
+/// Why a request past the socket's in-flight cap did not run.
+pub const BUSY_REASON: &str = "Kết nối này đang chạy quá nhiều yêu cầu; thử lại sau.";
+
+/// The family failure a request past the socket's in-flight cap gets; `None` outside the
+/// families (nothing is sent, as for an unknown type).
+#[must_use]
+pub fn busy_failure(msg: &Map<String, Value>) -> Option<Value> {
+    let kind = text(msg, "type")?;
+    let family = family_of(kind)?;
+    Some(family_failure(family, msg, kind, "busy", BUSY_REASON))
+}
+
 /// The failure a privileged socket gets for a family not ported yet.
 fn pending(family: Family, msg: &Map<String, Value>, kind: &str) -> Value {
+    family_failure(family, msg, kind, PENDING_CODE, PENDING_REASON)
+}
+
+/// A family's failure shape with `reason`; `code` goes where the family has a code
+/// (company `errorCode`; fleet keeps `unavailable` for pending, `busy` otherwise).
+fn family_failure(
+    family: Family,
+    msg: &Map<String, Value>,
+    kind: &str,
+    code: &str,
+    reason: &str,
+) -> Value {
     let rid = request_id(msg);
     match family {
-        Family::Company => company_fail(msg, PENDING_CODE, PENDING_REASON),
-        Family::Library => library_failure(msg, kind, &rid, PENDING_REASON),
+        Family::Company => company_fail(msg, code, reason),
+        Family::Library => library_failure(msg, kind, &rid, reason),
         Family::Ledger => {
-            json!({ "type": "ledgerCommandResult", "requestId": rid, "ok": false, "reason": PENDING_REASON })
+            json!({ "type": "ledgerCommandResult", "requestId": rid, "ok": false, "reason": reason })
         }
         Family::Fleet => {
-            json!({ "type": "fleetCommandResult", "requestId": rid, "ok": false, "code": "unavailable", "reason": PENDING_REASON })
+            let code = if code == PENDING_CODE {
+                "unavailable"
+            } else {
+                code
+            };
+            json!({ "type": "fleetCommandResult", "requestId": rid, "ok": false, "code": code, "reason": reason })
         }
         Family::Share => {
-            json!({ "type": "shareResult", "requestId": rid, "ok": false, "shares": [], "reason": PENDING_REASON })
+            json!({ "type": "shareResult", "requestId": rid, "ok": false, "shares": [], "reason": reason })
         }
-        Family::Project => project_failure(msg, kind, &rid, PENDING_REASON),
+        Family::Project => project_failure(msg, kind, &rid, reason),
     }
 }
 
@@ -557,6 +586,25 @@ mod tests {
     }
 
     const RID: &str = "00000000-0000-4000-8000-000000000001";
+
+    /// TC-INFLIGHT-02: a request past the socket's cap gets its family's failure shape.
+    #[test]
+    fn a_busy_request_gets_its_familys_failure() {
+        let failure = |msg: Value| busy_failure(msg.as_object().expect("object"));
+        assert_eq!(
+            failure(json!({ "type": "ledgerViewRequest", "requestId": RID })),
+            Some(
+                json!({ "type": "ledgerCommandResult", "requestId": RID, "ok": false, "reason": BUSY_REASON })
+            )
+        );
+        assert_eq!(
+            failure(json!({ "type": "companySnapshotRequest", "requestId": RID })),
+            Some(
+                json!({ "type": "companyCommandResult", "requestId": RID, "ok": false, "errorCode": "busy", "message": BUSY_REASON })
+            )
+        );
+        assert_eq!(failure(json!({ "type": "webviewReady" })), None);
+    }
 
     #[test]
     fn webview_ready_tells_the_tier_first() {

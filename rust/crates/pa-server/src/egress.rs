@@ -45,11 +45,10 @@ pub const COMPANY_PRIVATE_TYPES: [&str; 23] = [
 /// [`COMPANY_PRIVATE_TYPES`] reach an observer as office traffic; the Rust
 /// board classifies each type it broadcasts instead, and a type in neither
 /// list is withheld from read-only sockets (fail-closed, 3.10 decision 3).
-/// Public: the office's own traffic (what an observer always saw) and the
-/// ledger, the one family an observer may watch (its commands are refused,
-/// its view is not). Fleet, project, library and share state stays with
-/// privileged sockets.
-pub const PUBLIC_BROADCAST_TYPES: [&str; 21] = [
+/// Public: the office's own traffic (what an observer always saw). Ledger,
+/// fleet, project, library and share state stays with privileged sockets
+/// (Node sends ledger snapshots to privileged sockets only, `httpServer.ts:477-480`).
+pub const PUBLIC_BROADCAST_TYPES: [&str; 19] = [
     "agentClosed",
     "agentContextUsage",
     "agentCreated",
@@ -69,8 +68,6 @@ pub const PUBLIC_BROADCAST_TYPES: [&str; 21] = [
     "subagentToolStart",
     "terminalSessionClosed",
     "terminalSessionOpened",
-    "ledgerSnapshot",
-    "ledgerOpenSpecSnapshot",
 ];
 
 /// Server messages bound to exactly one attached session.
@@ -390,7 +387,6 @@ mod tests {
         assert!(!observer.allows_delivery(&json!({ "type": "fleetSnapshot" })));
         assert!(!observer.allows_delivery(&json!({ "type": "brandNewBroadcast" })));
         assert!(!observer.allows_delivery(&json!({ "untyped": true })));
-        assert!(observer.allows_delivery(&json!({ "type": "ledgerSnapshot" })));
         let owner = gate(true, &leases, Some("C:/work"));
         assert!(owner.allows_delivery(&json!({ "type": "brandNewBroadcast" })));
     }
@@ -413,6 +409,9 @@ mod tests {
             "ledgerCommandResult",
             "ledgerTimeline",
             "ledgerOpenSpecFile",
+            // Node sends ledger snapshots to privileged sockets only (`httpServer.ts:477-480`).
+            "ledgerSnapshot",
+            "ledgerOpenSpecSnapshot",
         ] {
             let message = json!({ "type": kind });
             assert!(
