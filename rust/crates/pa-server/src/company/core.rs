@@ -20,7 +20,7 @@ use crate::company::error::{Failure, ok};
 use crate::company::fields::{number, object, text};
 use crate::company::folder::Folder;
 use crate::company::os_fs::OsFs;
-use crate::company::{claude_log, files, omp};
+use crate::company::{claude_log, coordinator, files, omp};
 use crate::ingress::{FALLBACK_REQUEST_ID, PENDING_CODE, PENDING_REASON};
 
 const ARTIFACT_PAGE_BYTES: f64 = 64.0 * 1024.0;
@@ -104,27 +104,28 @@ pub async fn run(
         "companyOmpSessionsRequest" => omp_sessions(request_id, folder, env),
         "companySessionResume" => resume(msg, folder, env),
         "terminalAttach" => terminal_attach(msg, folder),
-        _ => run_coordinator(kind, msg, request_id, folder),
+        _ => run_coordinator(kind, msg, request_id, folder, env).await,
     }
 }
 
-/// The commands answered by the coordinator: validated here, refused when the
-/// target is unknown, pending when it exists (the runtime is not ported yet).
-fn run_coordinator(
+/// The commands answered by the coordinator: validated here as `clientCommands.ts` does, then
+/// run by [`coordinator`]; the ones that need a native run stay pending.
+async fn run_coordinator(
     kind: &str,
     msg: &Map<String, Value>,
     request_id: Option<&str>,
     folder: &Folder,
+    env: Env<'_>,
 ) -> Replies {
     match kind {
         "companyPromptSubmit" => prompt_submit(msg),
-        "companyContractDecision" => contract_decision(msg, folder),
-        "companyQuestionAnswer" => question_answer(msg, folder),
-        "companySessionControl" => session_control(msg, folder),
-        "companySessionRename" => session_rename(msg, folder),
+        "companyContractDecision" => contract_decision(msg, request_id, folder).await,
+        "companyQuestionAnswer" => question_answer(msg, request_id, folder).await,
+        "companySessionControl" => session_control(msg, request_id, folder, env).await,
+        "companySessionRename" => session_rename(msg, request_id, folder).await,
         "companySessionInfoRequest" => session_info(msg, folder),
-        "companyPromptCancel" => prompt_cancel(msg, folder),
-        "companySettingsUpdate" => settings_update(msg, folder),
+        "companyPromptCancel" => prompt_cancel(msg, request_id, folder, env).await,
+        "companySettingsUpdate" => settings_update(msg, request_id, folder, env).await,
         "companyChatNew" | "terminalInput" | "terminalResize" | "terminalDetach" => Err(pending()),
         _ if kind.starts_with("companyWorkItem") || kind.starts_with("companySquad") => {
             Err(pending())
@@ -408,33 +409,34 @@ fn known<T>(found: Option<T>, code: &str, message: String) -> Result<T, Failure>
     found.ok_or_else(|| Failure::new(code, message))
 }
 
-fn contract_decision(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn contract_decision(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+) -> Replies {
     let id = text(msg, "contractId").filter(|id| !id.is_empty());
     let decision = text(msg, "decision").filter(|d| CONTRACT_DECISIONS.contains(d));
-    let (Some(id), Some(_), Some(_)) = (id, number(msg, "revision"), decision) else {
+    let (Some(id), Some(revision), Some(decision)) = (id, number(msg, "revision"), decision) else {
         return Err(Failure::new(
             "invalid_contract_decision",
             "Cần có id hợp đồng, revision và quyết định.",
         ));
     };
-    known(
-        folder.store().state().contracts.get(id).map(|_| ()),
-        "contract_not_found",
-        format!("Unknown Contract: {id}"),
-    )?;
-    Err(pending())
+    let note = text(msg, "note");
+    coordinator::decide_contract(folder, id, revision, decision, note).await?;
+    Ok(vec![ok(request_id)])
 }
 
-fn question_answer(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn question_answer(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+) -> Replies {
     let answer = object(msg, "answer")
         .ok_or_else(|| Failure::new("invalid_answer", "Cần có payload trả lời."))?;
-    let id = text(answer, "questionId").unwrap_or("");
-    known(
-        folder.store().state().questions.get(id).map(|_| ()),
-        "question_not_found",
-        format!("Unknown question: {id}"),
-    )?;
-    Err(pending())
+    coordinator::answer_question(folder, answer).await?;
+    // Node answers on the answer's own request id when it has one.
+    Ok(vec![ok(text(answer, "requestId").or(request_id))])
 }
 
 fn session_known(folder: &Folder, id: &str) -> Result<(), Failure> {
@@ -445,20 +447,29 @@ fn session_known(folder: &Folder, id: &str) -> Result<(), Failure> {
     )
 }
 
-fn session_control(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn session_control(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+    env: Env<'_>,
+) -> Replies {
     let id = text(msg, "sessionId").filter(|id| !id.is_empty());
     let action = text(msg, "action").filter(|a| SESSION_ACTIONS.contains(a));
-    let (Some(id), Some(_), Some(_)) = (id, number(msg, "runEpoch"), action) else {
+    let (Some(id), Some(epoch), Some(action)) = (id, number(msg, "runEpoch"), action) else {
         return Err(Failure::new(
             "invalid_session_control",
             "Cần có id phiên, run epoch và hành động.",
         ));
     };
-    session_known(folder, id)?;
-    Err(pending())
+    coordinator::control_session(folder, env.home, id, action, epoch).await?;
+    Ok(vec![ok(request_id)])
 }
 
-fn session_rename(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn session_rename(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+) -> Replies {
     let id = text(msg, "sessionId").filter(|id| is_session_log_id(id));
     let name = text(msg, "name").unwrap_or("").trim();
     // JS length counts UTF-16 units.
@@ -469,8 +480,8 @@ fn session_rename(msg: &Map<String, Value>, folder: &Folder) -> Replies {
             format!("Cần có sessionId hợp lệ và tên từ 1 đến {SESSION_NAME_MAX} ký tự."),
         ));
     };
-    session_known(folder, id)?;
-    Err(pending())
+    coordinator::rename(folder, id, name).await?;
+    Ok(vec![ok(request_id)])
 }
 
 fn session_info(msg: &Map<String, Value>, folder: &Folder) -> Replies {
@@ -481,41 +492,35 @@ fn session_info(msg: &Map<String, Value>, folder: &Folder) -> Replies {
     Err(pending())
 }
 
-fn prompt_cancel(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn prompt_cancel(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+    env: Env<'_>,
+) -> Replies {
     let id = text(msg, "promptId").filter(|id| !id.is_empty());
     let id = id.ok_or_else(|| Failure::new("invalid_prompt_cancel", "Cần có id prompt."))?;
-    known(
-        folder.store().state().prompts.get(id).map(|_| ()),
-        "prompt_not_found",
-        format!("Unknown prompt: {id}"),
-    )?;
-    Err(pending())
+    coordinator::cancel_prompt(folder, env.home, id).await?;
+    Ok(vec![ok(request_id)])
 }
 
-fn settings_update(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn settings_update(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+    env: Env<'_>,
+) -> Replies {
     let profiles = object(msg, "roleProfiles")
         .ok_or_else(|| Failure::new("invalid_settings", "Cần có roleProfiles."))?;
-    let mut given: Vec<&String> = profiles.keys().collect();
-    given.sort();
-    let required: Vec<String> = folder
-        .store()
-        .state()
-        .settings
-        .role_profiles
-        .keys()
-        .cloned()
-        .collect();
-    if given
-        .iter()
-        .map(|k| k.as_str())
-        .ne(required.iter().map(String::as_str))
-    {
-        return Err(Failure::new(
-            "invalid_role_profiles",
-            "Mỗi vai trò công ty đều cần một hồ sơ, và không được phép có vai trò nào khác.",
-        ));
-    }
-    Err(pending())
+    // `getModelCatalog`: the folder's cached CLI read (the live-run fallback needs a live run,
+    // and none runs under this engine yet).
+    let catalog = || {
+        folder.catalog.get(std::time::Instant::now(), || {
+            omp::model_catalog(env.dist_dir, &folder.path)
+        })
+    };
+    coordinator::update_settings(folder, profiles, catalog).await?;
+    Ok(vec![ok(request_id)])
 }
 
 /// Node's `ok` for commands that reply nothing else.

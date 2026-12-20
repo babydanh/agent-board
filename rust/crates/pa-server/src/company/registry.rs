@@ -39,6 +39,8 @@ pub trait FolderLife: Send + Sync {
     fn closed(&self, folder: Arc<Folder>) -> BoxFuture<()>;
     /// The set of open folders changed (`onFoldersChanged`), before the list is broadcast.
     fn folders_changed(&self, open_paths: Vec<String>);
+    /// The folder's coordinator committed (`companyStateChanged`, `workspaceCompanyHost.ts:1102`).
+    fn state_changed(&self, _namespace_dir: &str) {}
 }
 
 #[derive(Default)]
@@ -324,6 +326,26 @@ impl Registry {
         (self.broadcast)(&json!({ "type": "companyWorkspaces", "workspaces": workspaces }));
     }
 
+    /// The folder's coordinator frames go out tagged with the folder (`receive`,
+    /// `workspaceRegistry.ts:472-483`); a state change first reaches what runs beside the folder.
+    fn bind_coordinator(&self, folder: &Arc<Folder>) {
+        let broadcast = Arc::clone(&self.broadcast);
+        let life = self.life.get().cloned();
+        let (path, dir) = (folder.path.clone(), folder.namespace_dir());
+        folder
+            .coordinator
+            .set_sink(Arc::new(move |message: &Value| {
+                if message.get("type").and_then(Value::as_str) == Some("companyStateChanged")
+                    && let Some(life) = &life
+                {
+                    life.state_changed(&dir);
+                }
+                let mut frame = message.clone();
+                frame["workspacePath"] = json!(path);
+                broadcast(&frame);
+            }));
+    }
+
     fn push_snapshot(&self, folder: &Folder) {
         (self.broadcast)(&json!({
             "type": "companySnapshot",
@@ -355,9 +377,12 @@ impl Registry {
             .unwrap_or_else(|e| Err(Failure::new("company_store_io", e.to_string())));
         let folder = Arc::new(finished.map_err(refused)?);
         folder.serve_broker().map_err(refused)?;
+        self.bind_coordinator(&folder);
         if let Some(life) = self.life.get() {
             life.opened(Arc::clone(&folder)).await.map_err(refused)?;
         }
+        // Node commits the reconciliation in the first dispatch pass after start: before any command.
+        crate::company::coordinator::recover(&folder);
         self.state().folders.push(Arc::clone(&folder));
         Ok(folder)
     }
@@ -474,6 +499,49 @@ mod tests {
             "contracts": [{ "status": "awaiting_approval" }, { "status": "approved" }],
         });
         assert_eq!(work_counts(&snapshot), (1, 3));
+    }
+
+    // TC-COORD-RECOVER-02: a folder opens with what a dead board left running recorded, and its
+    // coordinator frames go out tagged with the folder.
+    #[tokio::test]
+    async fn an_opened_folder_recovers_and_tags_its_state_changes() {
+        let root = std::env::temp_dir().join(format!("pa-registry-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, workspace) = (root.join("home"), root.join("ws"));
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        let id = "11111111-1111-4111-8111-111111111111";
+        {
+            let folder = Folder::open(&home, &workspace.to_string_lossy()).expect("seed open");
+            let session = json!({
+                "entity": "session", "op": "put", "id": id, "value": {
+                    "id": id, "code": "S1", "name": "S1", "role": "worker", "workstreamId": "w",
+                    "workspaceKey": "k", "requestedModel": "m", "runEpoch": 1, "status": "busy",
+                    "lastUsedAt": "2026-01-01T00:00:00.000Z"
+                }
+            });
+            let change = serde_json::from_value(session).expect("change");
+            crate::company::coordinator::commit(&folder, vec![change]).expect("seed");
+        }
+        let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = Arc::clone(&sent);
+        let broadcast: Broadcast =
+            Arc::new(move |m: &Value| seen.lock().expect("sent").push(m.clone()));
+        let registry = Registry::new(home, broadcast);
+        let folder = registry
+            .open(&workspace.to_string_lossy())
+            .await
+            .expect("open");
+        assert_eq!(
+            serde_json::to_value(folder.store().state().sessions[id].status).expect("status"),
+            "crashed"
+        );
+        let sent = sent.lock().expect("sent");
+        let changed = sent
+            .iter()
+            .find(|m| m["type"] == "companyStateChanged")
+            .expect("state change");
+        assert_eq!(changed["workspacePath"], json!(folder.path));
     }
 
     fn counting_registry(name: &str) -> (Arc<Registry>, Arc<Mutex<usize>>) {

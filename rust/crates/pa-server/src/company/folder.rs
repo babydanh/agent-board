@@ -45,6 +45,8 @@ pub struct Folder {
     owner: Option<Ownership>,
     /// The owner broker followers reach the folder through (dropped with the folder).
     broker: std::sync::OnceLock<BrokerServer>,
+    /// The write queue and frame sink of the folder's coordinator.
+    pub coordinator: crate::company::coordinator::Coordinator,
 }
 
 /// Why a folder another live process owns is not opened (no follower mode under rust yet).
@@ -124,6 +126,7 @@ impl Prepared {
             store: Mutex::new(store),
             owner,
             broker: std::sync::OnceLock::new(),
+            coordinator: crate::company::coordinator::Coordinator::default(),
         })
     }
 }

@@ -747,6 +747,10 @@ impl crate::company::registry::FolderLife for WorkLife {
         Box::pin(async move { work.stop(&folder.namespace_dir()).await })
     }
 
+    fn state_changed(&self, namespace_dir: &str) {
+        self.work.schedule_reconcile(namespace_dir);
+    }
+
     fn folders_changed(&self, _open_paths: Vec<String>) {
         // `onFoldersChanged` of cli.ts: herdr, then the ledger, re-tag their items against the
         // folders as they now stand; beside that, a newly opened folder gets its inherited settings.
