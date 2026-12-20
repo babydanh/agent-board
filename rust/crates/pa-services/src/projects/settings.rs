@@ -35,6 +35,9 @@ pub(crate) struct Layers {
 /// `project-settings.json`.
 pub(crate) struct SettingsFile {
     directory: PathBuf,
+    /// Held across each read-change-write: requests run in parallel tasks, and two writers would
+    /// lose a change or share the temp file (one per host process, like the file).
+    writes: tokio::sync::Mutex<()>,
 }
 
 impl SettingsFile {
@@ -42,6 +45,7 @@ impl SettingsFile {
     pub(crate) fn for_home(home: &Path) -> Self {
         Self {
             directory: home.join(LAYOUT_FILE_DIR),
+            writes: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -171,6 +175,15 @@ pub(crate) async fn migrate(
     file: &SettingsFile,
     targets: &[FolderSettings],
 ) -> Result<Layers, ProjectError> {
+    let _held = file.writes.lock().await;
+    migrate_held(file, targets).await
+}
+
+/// `migrate` with the file's write lock already held.
+async fn migrate_held(
+    file: &SettingsFile,
+    targets: &[FolderSettings],
+) -> Result<Layers, ProjectError> {
     let mut layers = file.load().await?;
     let mut changed = false;
     for target in targets {
@@ -275,7 +288,8 @@ pub(crate) async fn change(
         .and_then(Value::as_str)
         .and_then(|id| index.get(id).copied())
         .ok_or_else(|| ProjectError::user(NOT_FOUND))?;
-    let mut layers = migrate(file, targets).await?;
+    let _held = file.writes.lock().await;
+    let mut layers = migrate_held(file, targets).await?;
     let (layer, key) = if msg.get("scope").and_then(Value::as_str) == Some("project") {
         let project_id = match node.text("kind") {
             Some("project") => node.text("id").map(str::to_owned),

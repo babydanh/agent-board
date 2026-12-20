@@ -11,10 +11,13 @@ use crate::ledger::process::RunResult;
 use super::engine_fakes::FakeSessions;
 use super::error::ProjectError;
 use super::git_fixture::node;
+use super::ports::NodeReplica;
 use super::ports::ReopenedChat;
 use super::runner::{LiveAgent, Runner};
 use super::session_start::start_session;
-use super::session_stop::{StopDeps, kill_tree, own_lineage, pid_to_stop, process_alive};
+use super::session_stop::{
+    StopDeps, kill_tree, own_lineage, pid_to_stop, process_alive, protected_pids,
+};
 use super::session_wake::wake_session;
 use super::test_support::{TempDir, ok};
 use super::tree::{Fut, TreeNode};
@@ -430,4 +433,16 @@ async fn a_wake_should_reopen_the_board_chat_or_resume_in_herdr() {
         .await
         .unwrap_err();
     assert_eq!(user(gone), "Thư mục của phiên không còn nữa.");
+}
+
+#[test]
+fn the_node_process_the_replica_names_should_never_be_stopped() {
+    // Node is the host's child, not its ancestor: only the replica names it.
+    let replica = NodeReplica {
+        node_pid: Some(4242),
+        ..NodeReplica::default()
+    };
+    let protected = protected_pids(&replica);
+    assert!(protected.contains(&4242));
+    assert!(protected.contains(&i64::from(std::process::id())));
 }

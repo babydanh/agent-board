@@ -13,7 +13,7 @@ use super::merge::preview_merge;
 use super::replies::{command_for, command_result, text};
 use super::session_link::SessionLink;
 use super::session_start::{start_session, task_name};
-use super::session_stop::{StopDeps, kill_tree, own_lineage, pid_to_stop, process_alive};
+use super::session_stop::{StopDeps, kill_tree, pid_to_stop, process_alive, protected_pids};
 use super::session_wake::wake_session;
 use super::settings::{Change, apply_effective, change, resolve};
 use super::source::{LedgerLink, Reach};
@@ -169,10 +169,10 @@ impl ProjectsEngine {
     pub(super) fn session_stop(&self, call: &Call<'_>) -> Result<(), ProjectError> {
         let link = self.ledger_link(NO_LEDGER)?;
         let session_id = text(call.msg, "sessionId").unwrap_or_default();
-        let lineage = own_lineage();
+        let protected = protected_pids(&call.ports.replica());
         let deps = StopDeps {
             is_alive: &process_alive,
-            protected: &lineage,
+            protected: &protected,
         };
         let pid = pid_to_stop(session_id, &link.session_rows(), &deps)?;
         kill_tree(pid);

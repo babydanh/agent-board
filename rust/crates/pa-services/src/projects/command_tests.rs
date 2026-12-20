@@ -270,6 +270,37 @@ async fn settings_should_layer_folder_over_project_over_global_and_reach_open_fo
     assert_eq!(layers.folder_overrides[&paths::resolve(&folder)], json!({}));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_settings_changes_should_all_be_kept() {
+    let home = TempDir::new("settings-race");
+    let file = std::sync::Arc::new(SettingsFile::for_home(home.path()));
+    let nodes = std::sync::Arc::new(settings_tree(&home.join(&["work"])));
+    let fields = [
+        ("maxParallel", json!(6)),
+        ("maxClaudeRuns", json!(3)),
+        ("maxAgyRuns", json!(2)),
+        ("engineWorker", json!("claude")),
+    ];
+    let mut tasks = Vec::new();
+    for _ in 0..5 {
+        for (field, value) in fields.clone() {
+            let (file, nodes) = (std::sync::Arc::clone(&file), std::sync::Arc::clone(&nodes));
+            tasks.push(tokio::spawn(async move {
+                let msg = json!({ "nodeId": "f1", "scope": "folder", "field": field });
+                change(&file, &nodes, &msg, &[], Change::Set(&value)).await
+            }));
+        }
+    }
+    for task in tasks {
+        task.await.unwrap().unwrap();
+    }
+    let layers = file.load().await.unwrap();
+    let folder = &layers.folder_overrides[&paths::resolve(&home.join(&["work"]))];
+    for (field, value) in fields {
+        assert_eq!(folder[field], value, "{field} was lost");
+    }
+}
+
 #[tokio::test]
 async fn an_unreadable_settings_file_should_be_moved_aside() {
     let home = TempDir::new("settings-corrupt");

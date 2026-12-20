@@ -83,6 +83,8 @@ interface ReplicaBody {
   readonly agents: readonly AgentReplica[];
   /** [native session id, board session id], open folders in order, sessions in state order. */
   readonly natives: readonly (readonly [string, string])[];
+  /** This Node process: a session stop never kills it (`selfPid` of `sessionStop.ts`). */
+  readonly nodePid: number;
 }
 
 type Replica = ReplicaBody & { readonly version: number };
@@ -131,9 +133,16 @@ interface Answer {
 }
 
 const FALLBACK_REQUEST_ID = '00000000-0000-4000-8000-000000000000';
-/** Reverse-call answers kept, and how long a settled one is kept (Rust re-sends within minutes). */
-const ANSWER_MEMORY_MAX = 256;
-const ANSWER_TTL_MS = 10 * 60_000;
+/**
+ * How long a settled reverse-call answer is kept: past Rust's longest resend window
+ * (`SESSION_CALL`, 15 min in service.rs), whatever the count, so a resend never runs twice.
+ */
+const ANSWER_TTL_MS = 20 * 60_000;
+/**
+ * The largest request sent to Rust, as JSON: the pipe closes on a frame past 16 MiB, and a resend
+ * would close it again at every resync. A bigger request gets its generic failure here.
+ */
+const MAX_REQUEST_CHARS = 15 * 1024 * 1024;
 
 /** One counter per Node process, never reset (design §12b.2 RR item 1). */
 let replicaVersion = 0;
@@ -169,6 +178,7 @@ function readReplica(node: ProjectsNodeSide): ReplicaBody {
       ...(agent.teamName === undefined ? {} : { teamName: agent.teamName }),
     })),
     natives,
+    nodePid: process.pid,
   };
 }
 
@@ -358,8 +368,7 @@ export const rustProjects: ((client: RustRpcClient) => ProjectsSeam) | undefined
     for (const [old, entry] of answers) {
       // A running answer is never let go: Rust may still ask for it.
       if (entry.settledAt === undefined) continue;
-      if (now - entry.settledAt > ANSWER_TTL_MS || answers.size > ANSWER_MEMORY_MAX)
-        answers.delete(old);
+      if (now - entry.settledAt > ANSWER_TTL_MS) answers.delete(old);
     }
     return answer.promise;
   };
@@ -507,6 +516,10 @@ export const rustProjects: ((client: RustRpcClient) => ProjectsSeam) | undefined
       if (!context.privileged) return handleProjectMessage(msg, sendTo, { privileged: false });
       if (typeof msg.type !== 'string' || PROJECT_REQUEST_TYPES[msg.type] !== true) return false;
       const requestId = typeof msg.requestId === 'string' ? msg.requestId : FALLBACK_REQUEST_ID;
+      if (JSON.stringify(msg).length > MAX_REQUEST_CHARS) {
+        sendTo(projectRequestFailure(msg, requestId));
+        return true;
+      }
       sockets.set(context.socketId, sendTo);
       const call: Call = {
         callId: randomUUID(),

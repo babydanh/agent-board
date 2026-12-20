@@ -29,6 +29,9 @@ pub(crate) struct NodeReplica {
     pub(crate) agents: Vec<AgentReplica>,
     /// [native (omp) session id, board session id] of every open folder, folders in order.
     pub(crate) natives: Vec<(String, String)>,
+    /// The Node process's pid: the host's child, so not among the host's ancestors, and never
+    /// a session a stop may kill (`selfPid` of `sessionStop.ts`).
+    pub(crate) node_pid: Option<i64>,
 }
 
 impl NodeReplica {

@@ -1242,6 +1242,41 @@ describe.skipIf(!hasRust)(
       }
     }, 600_000);
 
+    it('TC-CONF-PROJ-15 a request too big for the pipe gets its generic failure and the pipe stays up', async () => {
+      const world = await createWorld();
+      const impl = rustImplementation();
+      try {
+        const { seam } = await impl.start(world);
+        const sock = socket(seam, 'sock-big');
+        const huge = 'x'.repeat(17 * 1024 * 1024);
+        const [refused] = await sock.ask({
+          type: 'projectComment',
+          requestId: rid(150),
+          checkout: world.feature,
+          file: 'a.txt',
+          line: 1,
+          snippet: '',
+          content: huge,
+          receivingSessionId: AGENT_SESSION,
+        });
+        expect(refused).toMatchObject({
+          type: 'projectCommandResult',
+          requestId: rid(150),
+          ok: false,
+        });
+        // The next request still reaches Rust over the same pipe.
+        const [settings] = await sock.ask({
+          type: 'projectSettingsRequest',
+          requestId: rid(151),
+          nodeId: 'p-alpha',
+        });
+        expect(settings?.type).toBe('projectSettings');
+      } finally {
+        await impl.stop();
+        destroyWorld(world);
+      }
+    }, 600_000);
+
     it('TC-CONF-PROJ-14 after its generation closed, or without one, a frame is refused and runs nothing', async () => {
       const world = await createWorld();
       const serve = await startServe(rustEnv(world), SERVICES);

@@ -1,7 +1,7 @@
 //! Port of `sessionStop.ts`: ends a live ledger session the Project tree lists by killing its
 //! process tree, the way closing its terminal would. A subagent shares its parent's process and
-//! cannot be stopped alone; the board never stops itself: neither this host's process nor any of
-//! its ancestors (Node, which started it) is ever a target.
+//! cannot be stopped alone; the board never stops itself: neither this host's process, any of its
+//! ancestors, nor the Node process it started (named by the reverse replica) is ever a target.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -12,6 +12,7 @@ use crate::ledger::db::SessionRow;
 use crate::ledger::process::{RunOptions, run};
 
 use super::error::ProjectError;
+use super::ports::NodeReplica;
 
 const ENDED: &str = "Phiên này đã kết thúc.";
 const SUBAGENT: &str = "Subagent chạy chung tiến trình với phiên cha: tắt phiên cha để dừng nó.";
@@ -50,10 +51,17 @@ pub(crate) fn own_lineage() -> Vec<i64> {
     lineage
 }
 
+/// The pids a stop never kills: this host, its ancestors and the Node child the replica names.
+pub(crate) fn protected_pids(replica: &NodeReplica) -> Vec<i64> {
+    let mut protected = own_lineage();
+    protected.extend(replica.node_pid.filter(|pid| *pid > 0));
+    protected
+}
+
 /// What a stop checks and kills; the real OS in production, fakes in the tests.
 pub(crate) struct StopDeps<'a> {
     pub(crate) is_alive: &'a (dyn Fn(i64) -> bool + Send + Sync),
-    /// Pids never stopped: the host's own and its ancestors'.
+    /// Pids never stopped: the host's own, its ancestors' and Node's.
     pub(crate) protected: &'a [i64],
 }
 
