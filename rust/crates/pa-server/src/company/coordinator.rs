@@ -474,12 +474,30 @@ where
     commit(folder, vec![put("settings", "settings", settings)?])
 }
 
-/// `answerQuestion`; `onQuestionAnswered` has nothing to tell when the question's run is not live,
-/// and no run is live under this engine.
+/// `answerQuestion`: the answer is journaled under the queue, then `onQuestionAnswered` tells the
+/// question's live run with the queue released (its follow-up turn commits on its own).
 ///
 /// # Errors
-/// `question_not_found`, `invalid_answer`, the engine's refusals, the commit's failure.
-pub async fn answer_question(folder: &Folder, answer: &Map<String, Value>) -> Result<(), Failure> {
+/// `question_not_found`, `invalid_answer`, the engine's refusals, the commit's failure, the
+/// follow-up turn's failure.
+pub async fn answer_question(
+    folder: &Folder,
+    dist_dir: &Path,
+    answer: &Map<String, Value>,
+) -> Result<(), Failure> {
+    let answered = record_answer(folder, answer).await?;
+    let empty = Map::new();
+    let answers = answer
+        .get("answers")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    crate::company::live::on_question_answered(folder, dist_dir, &answered, answers).await
+}
+
+async fn record_answer(
+    folder: &Folder,
+    answer: &Map<String, Value>,
+) -> Result<pa_protocol::messages::Question, Failure> {
     let _turn = folder.coordinator.queue.lock().await;
     let id = answer
         .get("questionId")
@@ -506,7 +524,19 @@ pub async fn answer_question(folder: &Folder, answer: &Map<String, Value>) -> Re
             "Chuyển trạng thái câu trả lời không tạo ra sự kiện nào.",
         )
     })?;
-    commit_event(folder, &event)
+    commit_event(folder, &event)?;
+    let record = folder
+        .store()
+        .state()
+        .questions
+        .get(&input.question_id)
+        .cloned();
+    record.ok_or_else(|| {
+        Failure::new(
+            "question_answer_failed",
+            "Câu hỏi đã trả lời biến mất sau khi commit.",
+        )
+    })
 }
 
 /// `decideContract`. A rejection is final here; an approval releases work through the
@@ -870,14 +900,15 @@ fn assert_control_result(action: &str, status: &str) -> Result<(), Failure> {
 
 /// `controlSession` with the runtime's effects (`companyRuntime.ts` 2292-2400): a live run is
 /// aborted, stopped or restarted, a chat session with no run reopens its OMP file, and without a
-/// live run the answer is the record's own status. Pausing a live run answers
-/// `engine_rust_pending` before anything moves (no process supervisor under this engine).
+/// live run the answer is the record's own status. A live run pauses cooperatively (aborted, then
+/// given the supervisor's quiescence deadline) and resumes on its own process
+/// ([`crate::company::live`]).
 ///
 /// The runtime acts on the run of the epoch the command named: Node hands it the epoch the
 /// transition already bumped, so a live kill or restart never matched its run there.
 ///
 /// # Errors
-/// Node's refusals for the action, `engine_rust_pending`, the run's and the commit's failure.
+/// Node's refusals for the action, the run's and the commit's failure.
 pub async fn control_session(
     folder: &Folder,
     home: &Path,
@@ -918,9 +949,6 @@ pub async fn control_session(
         )
     })?;
     assert_control_allowed(folder, &current, action)?;
-    if live.is_some() && (action == "pause" || action == "resume") {
-        return Err(pending());
-    }
     let result = {
         let store = folder.store();
         let new_event = EngineEvent {
@@ -1068,6 +1096,21 @@ async fn live_control(
 ) -> Result<Value, Failure> {
     let epoch = transitioned.run_epoch;
     let task = transitioned.active_task_id.clone();
+    if action == "pause" {
+        let answer = crate::company::live::pause(run).await?;
+        let text = if answer["status"] == "paused" {
+            "Phiên đã tạm dừng."
+        } else {
+            "Phiên đang tạm dừng."
+        };
+        log_state(folder, &transitioned.id, epoch, task, text).await;
+        return Ok(answer);
+    }
+    if action == "resume" {
+        let answer = crate::company::live::resume(run).await?;
+        log_state(folder, &transitioned.id, epoch, task, "Phiên đã tiếp tục.").await;
+        return Ok(answer);
+    }
     folder.runs.stop(folder, run).await;
     if action == "kill" {
         log_state(
@@ -1360,13 +1403,21 @@ mod tests {
             ],
         );
         let answer = json!({ "requestId": "r", "questionId": "q1", "runEpoch": 1, "answers": {} });
-        answer_question(&f.folder, answer.as_object().expect("answer"))
-            .await
-            .expect("answer");
+        answer_question(
+            &f.folder,
+            Path::new(""),
+            answer.as_object().expect("answer"),
+        )
+        .await
+        .expect("answer");
         assert_eq!(f.state()["questions"]["q1"]["status"], "answered");
-        let again = answer_question(&f.folder, answer.as_object().expect("answer"))
-            .await
-            .expect_err("second");
+        let again = answer_question(
+            &f.folder,
+            Path::new(""),
+            answer.as_object().expect("answer"),
+        )
+        .await
+        .expect_err("second");
         assert_eq!(again.code, "question_not_pending");
     }
 

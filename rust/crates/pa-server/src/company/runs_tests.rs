@@ -116,6 +116,22 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
     let mut seq = 0;
     while let Ok(Some(line)) = lines.next_line().await {
         let frame: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        // What the host asked besides prompts comes back as text, for the tests to read.
+        let reply = match frame["t"].as_str() {
+            Some("abort") => vec![
+                json!({ "v": 1, "t": "abort_result", "id": frame["id"], "sessionId": session, "runEpoch": epoch_number, "ok": true }),
+                event(json!({ "k": "text", "text": "aborted", "seq": 900 })),
+            ],
+            Some("question_result") => vec![event(
+                json!({ "k": "text", "text": format!("answered:{}", frame["answers"]), "seq": 901 }),
+            )],
+            _ => Vec::new(),
+        };
+        for frame in reply {
+            if write.write_all(send(frame).as_bytes()).await.is_err() {
+                return;
+            }
+        }
         if frame["t"] != "prompt" {
             continue;
         }
@@ -152,6 +168,9 @@ fn scripted_events(text: &str) -> Vec<Value> {
         // The second u1 is a repeat of the same native entry: it must not count twice.
         "usage" => vec![usage("u1", 10), usage("u1", 10), usage("u2", 4)],
         "insight" => vec![insight("A"), insight("A"), insight("B")],
+        _ if text.starts_with("The user answered") => {
+            vec![json!({ "k": "text", "text": text, "seq": 902 })]
+        }
         _ => Vec::new(),
     }
 }
@@ -617,4 +636,141 @@ async fn the_newest_insight_lands_on_the_session_once() {
         (1..=2).contains(&seen.len()),
         "the repeat of A is not journaled: {seen:?}"
     );
+}
+/// A pending question the live run of `session` asked at epoch 1.
+fn ask(f: &Fixture, session: &str, native_call: Option<&str>) {
+    let mut question = json!({
+        "id": "qa", "sessionId": session, "runEpoch": 1, "kind": "clarification", "title": "Q",
+        "questions": [ { "id": "q1", "question": "Chọn?", "options": [ { "label": "A" }, { "label": "B" } ] } ],
+        "status": "pending", "createdAt": "2026-12-20T00:00:00.000Z"
+    });
+    if let Some(call) = native_call {
+        question["nativeToolCallId"] = json!(call);
+    }
+    let change = json!({ "entity": "question", "op": "put", "id": "qa", "value": question });
+    let change = serde_json::from_value(change).expect("change");
+    crate::company::coordinator::commit(&f.folder, vec![change]).expect("seed");
+}
+
+fn deltas(f: &Fixture) -> Vec<String> {
+    f.frames("companyTextDelta")
+        .iter()
+        .map(|d| d["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+async fn live_chat(f: &Fixture) -> String {
+    let replies = f.run("companyChatNew", json!({})).await.expect("new chat");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    f.until("live", |f| {
+        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
+    })
+    .await;
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    id
+}
+
+fn answer() -> Value {
+    json!({ "answer": { "requestId": "a1", "questionId": "qa", "runEpoch": 1,
+                        "answers": { "q1": { "selectedIndices": [1], "text": "thêm", "isOther": false } } } })
+}
+
+// TC-RUNS-ANSWER-01 (companyRuntime.ts:2292-2320): a board answer to a native ask closes that
+// dialog in the live run with the chosen labels; no second turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_answer_closes_the_native_dialog_of_the_live_run() {
+    let f = Fixture::open("answer-native");
+    let id = live_chat(&f).await;
+    ask(&f, &id, Some("call-1"));
+    f.run("companyQuestionAnswer", answer())
+        .await
+        .expect("answer");
+    f.until("answer delivered", |f| {
+        deltas(f).iter().any(|d| d.starts_with("answered:"))
+    })
+    .await;
+    let delivered = deltas(&f)
+        .into_iter()
+        .find(|d| d.starts_with("answered:"))
+        .expect("answer");
+    let answers: Value = serde_json::from_str(&delivered["answered:".len()..]).expect("json");
+    assert_eq!(
+        answers,
+        json!([ { "id": "q1", "selectedOptions": ["B"], "customInput": "thêm", "multi": false } ])
+    );
+    f.until("log", |f| {
+        f.logged().contains("Người dùng đã trả lời câu hỏi.")
+    })
+    .await;
+    assert!(
+        !deltas(&f)
+            .iter()
+            .any(|d| d.starts_with("The user answered"))
+    );
+}
+
+// TC-RUNS-ANSWER-02 (companyRuntime.ts:2321-2337): an answer to a board question reaches the live
+// run as a follow-up turn naming the chosen labels.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_question_answer_is_a_follow_up_turn() {
+    let f = Fixture::open("answer-turn");
+    let id = live_chat(&f).await;
+    ask(&f, &id, None);
+    f.run("companyQuestionAnswer", answer())
+        .await
+        .expect("answer");
+    f.until("follow-up", |f| {
+        deltas(f).iter().any(|d| d.starts_with("The user answered"))
+    })
+    .await;
+    assert!(
+        deltas(&f).contains(&"The user answered Q:\nq1: B — thêm".to_owned()),
+        "{:?}",
+        deltas(&f)
+    );
+    f.until("idle again", |f| f.session(&id)["status"] == "idle")
+        .await;
+}
+
+// TC-RUNS-PAUSE-01 (companyRuntime.ts:2385-2393, processSupervisor pause): a live run is aborted
+// and, once quiet, recorded paused; resume hands the same process its next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_run_pauses_and_resumes_on_its_own_process() {
+    let f = Fixture::open("pause");
+    let id = live_chat(&f).await;
+    f.run(
+        "companySessionControl",
+        json!({ "sessionId": id, "action": "pause", "runEpoch": 1 }),
+    )
+    .await
+    .expect("pause");
+    assert_eq!(f.session(&id)["status"], "paused");
+    f.until("abort reached the run", |f| {
+        deltas(f).contains(&"aborted".to_owned())
+    })
+    .await;
+    f.until("pause log", |f| f.logged().contains("Phiên đã tạm dừng."))
+        .await;
+    let before = deltas(&f).len();
+    f.run(
+        "companySessionControl",
+        json!({ "sessionId": id, "action": "resume", "runEpoch": 1 }),
+    )
+    .await
+    .expect("resume");
+    f.until("resumed turn", |f| deltas(f).len() > before).await;
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    assert_eq!(
+        f.spawned.lock().expect("spawned").len(),
+        1,
+        "the same process"
+    );
+    assert_eq!(f.session(&id)["runEpoch"], 1);
+    f.until("resume log", |f| f.logged().contains("Phiên đã tiếp tục."))
+        .await;
 }

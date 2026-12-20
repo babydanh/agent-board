@@ -115,7 +115,7 @@ async fn run_coordinator(
     match kind {
         "companyPromptSubmit" => prompt_submit(msg, request_id, folder, env).await,
         "companyContractDecision" => contract_decision(msg, request_id, folder).await,
-        "companyQuestionAnswer" => question_answer(msg, request_id, folder).await,
+        "companyQuestionAnswer" => question_answer(msg, request_id, folder, env).await,
         "companySessionControl" => session_control(msg, request_id, folder, env).await,
         "companySessionRename" => session_rename(msg, request_id, folder).await,
         "companySessionInfoRequest" => session_info(msg, request_id, folder).await,
@@ -449,10 +449,11 @@ async fn question_answer(
     msg: &Map<String, Value>,
     request_id: Option<&str>,
     folder: &Folder,
+    env: Env<'_>,
 ) -> Replies {
     let answer = object(msg, "answer")
         .ok_or_else(|| Failure::new("invalid_answer", "Cần có payload trả lời."))?;
-    coordinator::answer_question(folder, answer).await?;
+    coordinator::answer_question(folder, env.dist_dir, answer).await?;
     // Node answers on the answer's own request id when it has one.
     Ok(vec![ok(text(answer, "requestId").or(request_id))])
 }

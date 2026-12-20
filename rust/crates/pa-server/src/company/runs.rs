@@ -136,8 +136,14 @@ impl Run {
         state.busy || !state.live_tools.is_empty()
     }
 
-    fn set_busy(&self, busy: bool) {
+    pub(crate) fn set_busy(&self, busy: bool) {
         self.state().busy = busy;
+    }
+
+    /// `${sessionId}:${runEpoch}`, the PTY key.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     /// The native session the run reported, if any.
