@@ -3,7 +3,7 @@
 //! role, scope and content; an approval is bound to the exact payload by [`action_digest`].
 //!
 //! Scope: per call. Every function is pure over its arguments plus the read-only [`FileStore`]
-//! probes (`is_file` / `is_dir` / `canonicalize`) that canonicalize a write target; nothing here writes,
+//! probes (`exists_no_follow` / `canonicalize`) that canonicalize a write target; nothing here writes,
 //! spawns, keeps state or belongs to a Node generation or a socket.
 //!
 //! Decisions (differences from Node):
@@ -17,8 +17,15 @@
 //! - `workspace_root` must be absolute; see [`resolve_workspace_target`]. The verification `cwd`
 //!   comparison folds `.` / `..` lexically and never consults a process cwd, so a relative `cwd` only
 //!   matches an approved `cwd` spelled the same way (Node resolves both against its own cwd).
-//! - The sensitive-path regular expressions are hand-matched (the crate has no regex); the dots
-//!   in the lockfile names stay "any character", as in the Node patterns.
+//! - The sensitive-path regular expressions are hand-matched (the crate has no regex); the
+//!   lockfile names match exactly (Node escapes their dots too).
+//! - The sensitive check runs on the target's real path relative to the canonical root (links
+//!   inside the workspace followed, see [`resolve_workspace_target`]), and folds each segment as
+//!   Windows does (trailing `.` and spaces dropped), so `src/.env `, `.git./hooks/x` or
+//!   `package-lock.json.` still ask; a segment with `:` (an NTFS alternate data stream) or an
+//!   8.3 short-name tail (`~` and a digit) always asks. Node matches the requested text
+//!   verbatim (`permissionPolicy.ts:74-84`) and still has this hole; Node parity is left to a
+//!   later task.
 //! - A repeated `company_*` branch for read-only roles in Node returns the same value on both
 //!   sides; here it is one branch.
 //!
@@ -158,24 +165,6 @@ fn is_inside_approved_scope(relative_path: &str, scopes: &[WriteScope]) -> bool 
     })
 }
 
-/// `pattern` with its dots matching any character but a line terminator, as in a regular
-/// expression.
-fn matches_with_wildcard_dots(text: &str, pattern: &str) -> bool {
-    let mut text_chars = text.chars();
-    for expected in pattern.chars() {
-        match text_chars.next() {
-            Some(c) if expected == '.' => {
-                if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
-                    return false;
-                }
-            }
-            Some(c) if c == expected => {}
-            _ => return false,
-        }
-    }
-    text_chars.next().is_none()
-}
-
 fn is_lockfile(name: &str) -> bool {
     [
         "package-lock.json",
@@ -184,8 +173,7 @@ fn is_lockfile(name: &str) -> bool {
         "bun.lockb",
         "bun.lock",
     ]
-    .iter()
-    .any(|pattern| matches_with_wildcard_dots(name, pattern))
+    .contains(&name)
 }
 
 /// `([^/]*\.)?env(\.[^/]*)?` over one path segment: `env` standing alone or after a dot, and
@@ -198,9 +186,26 @@ fn is_env_family(name: &str) -> bool {
     })
 }
 
+/// A segment Windows would open under another name: an alternate data stream (`name:stream`)
+/// or an 8.3 short name (`PACKAG~1.JSO`), which no name rule can see through.
+fn is_aliased_segment(segment: &str) -> bool {
+    segment.contains(':')
+        || segment
+            .as_bytes()
+            .windows(2)
+            .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
+}
+
 fn is_sensitive(relative_path: &str) -> bool {
     let normalized = normalize_relative(relative_path);
-    let mut segments: Vec<&str> = normalized.split('/').collect();
+    // Windows drops trailing dots and spaces of every segment when it opens a path.
+    let mut segments: Vec<&str> = normalized
+        .split('/')
+        .map(|segment| segment.trim_end_matches(['.', ' ']))
+        .collect();
+    if segments.iter().any(|segment| is_aliased_segment(segment)) {
+        return true;
+    }
     let name = segments.pop().unwrap_or_default();
     let named = [
         "secret",
@@ -217,7 +222,7 @@ fn is_sensitive(relative_path: &str) -> bool {
     is_lockfile(name)
         || is_env_family(name)
         || named.contains(&name)
-        || key_suffixes.iter().any(|ext| normalized.ends_with(ext))
+        || key_suffixes.iter().any(|ext| name.ends_with(ext))
         || segments.iter().any(|segment| dir_marked.contains(segment))
 }
 
@@ -265,14 +270,17 @@ fn decide_write(fs: &impl FileStore, request: &ToolCallRequest<'_>) -> Permissio
     let Some(target) = request.args.string("path") else {
         return ask("Ghi tệp cần một đường dẫn tường minh.");
     };
-    if resolve_workspace_target(fs, request.workspace_root, target).is_none() {
+    let Some(resolved) = paths::resolve_inside(fs, request.workspace_root, target) else {
         // Approve-once can expand scope inside the workspace, never leave it.
         return deny("Path resolves outside the canonical workspace.");
-    }
+    };
     if !is_inside_approved_scope(target, request.write_scopes) {
         return ask("Đường dẫn nằm ngoài mọi phạm vi ghi đã duyệt; cần một bản Hợp đồng sửa đổi.");
     }
-    if is_sensitive(target) {
+    if [&resolved.lexical, &resolved.real].into_iter().any(|path| {
+        path.strip_prefix(&resolved.real_root)
+            .map_or(true, |relative| is_sensitive(&relative.to_string_lossy()))
+    }) {
         return ask("Tệp khóa, bí mật, cơ sở dữ liệu và bản migration luôn cần người dùng.");
     }
     allow("Write is inside an approved scope.")

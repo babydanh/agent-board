@@ -594,3 +594,114 @@ fn tool_args_reject_non_objects_and_a_repeated_key_keeps_its_first_position() {
         (Some("x"), None, None)
     );
 }
+
+#[test]
+fn sensitive_names_match_after_windows_folds_trailing_dots_and_spaces() {
+    let home = fixture();
+    for path in [
+        "src/.env ",
+        ".git./hooks/pre-commit",
+        "src/app.key.",
+        "package-lock.json.",
+        "src/.env. .",
+        "node_modules /x/index.js",
+        "id_rsa.pub. ",
+    ] {
+        let decision = decide(&home, &write_to(path));
+        assert!(is_ask(&decision), "{path:?}: {decision:?}");
+    }
+}
+
+#[test]
+fn an_alternate_data_stream_or_a_short_8_3_name_is_sensitive() {
+    let home = fixture();
+    for path in [
+        "src/.env::$DATA",
+        "src/app.ts:hidden",
+        "PACKAG~1.JSO",
+        "src/SECRET~1",
+        "MIGRAT~1/001.sql",
+    ] {
+        let decision = decide(&home, &write_to(path));
+        assert!(is_ask(&decision), "{path:?}: {decision:?}");
+    }
+}
+
+#[test]
+fn an_absolute_path_inside_the_workspace_is_judged_relative_to_it() {
+    let home = fixture();
+    let inside = canonical(&home.0.join("workspace"))
+        .join("src")
+        .join("app.ts");
+    let decision = decide(&home, &write_to(&inside.to_string_lossy()));
+    assert!(is_allowed(&decision), "{decision:?}");
+}
+
+#[test]
+fn the_sensitive_check_follows_a_link_inside_the_workspace_to_its_real_path() {
+    let home = fixture();
+    let workspace = home.0.join("workspace");
+    std::fs::create_dir_all(workspace.join(".git").join("hooks")).unwrap();
+    link_dir(&workspace.join("cfg"), &workspace.join(".git"));
+    let decision = decide(&home, &write_to("cfg/hooks/pre-commit"));
+    assert!(is_ask(&decision), "{decision:?}");
+}
+
+#[test]
+fn a_dangling_link_is_refused_instead_of_judged_by_its_parent() {
+    let home = fixture();
+    let workspace = home.0.join("workspace");
+    link_dir(&workspace.join("dangling"), &home.0.join("outside-missing"));
+    for path in ["dangling", "dangling/x.txt"] {
+        let decision = decide(&home, &write_to(path));
+        assert!(is_deny(&decision), "{path}: {decision:?}");
+    }
+}
+
+/// A link to a FIFO outside: `is_file` and `is_dir` both say no, so the old walk judged the
+/// parent; the no-follow probe sees the link and its real target.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_fifo_outside_the_workspace_is_refused() {
+    let home = fixture();
+    let fifo = home.0.join("outside.fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::os::unix::fs::symlink(&fifo, home.0.join("workspace").join("pipe")).unwrap();
+    let decision = decide(&home, &write_to("pipe"));
+    assert!(is_deny(&decision), "{decision:?}");
+}
+
+#[test]
+fn lockfile_names_match_exactly_not_with_any_character_for_the_dot() {
+    let home = fixture();
+    for path in [
+        "yarnxlock",
+        "package-lockxjson",
+        "bun-lockb",
+        "pnpm-lockXyaml",
+    ] {
+        let decision = decide(&home, &write_to(path));
+        assert!(is_allowed(&decision), "{path}: {decision:?}");
+    }
+}
+
+#[test]
+fn array_index_keys_print_first_in_ascending_order_like_json_stringify() {
+    let args = ToolArgs::parse(r#"{"b":1,"1":2}"#).unwrap();
+    assert_eq!(args.to_js_json(), r#"{"1":2,"b":1}"#);
+    // Node: JSON.stringify(JSON.parse(raw)). Index keys are canonical decimals below 2^32 - 1.
+    let raw =
+        r#"{"z":0,"10":1,"2":2,"01":3,"4294967295":4,"4294967294":5,"-1":6,"n":{"b":0,"0":1}}"#;
+    assert_eq!(
+        ToolArgs::parse(raw).unwrap().to_js_json(),
+        r#"{"2":2,"10":1,"4294967294":5,"z":0,"01":3,"4294967295":4,"-1":6,"n":{"0":1,"b":0}}"#
+    );
+    assert_eq!(
+        digest(r#"{"b":1,"1":2}"#, 2, "write"),
+        digest(r#"{"1":2,"b":1}"#, 2, "write")
+    );
+}

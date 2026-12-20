@@ -44,6 +44,9 @@ impl FileStore for StdFs {
     fn is_dir(&self, path: &Path) -> bool {
         path.is_dir()
     }
+    fn exists_no_follow(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok()
+    }
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         std::fs::canonicalize(path).map(|p| strip_verbatim(&p))
     }

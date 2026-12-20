@@ -28,6 +28,9 @@ pub trait FileStore {
     fn is_file(&self, path: &Path) -> bool;
     /// True for an existing directory.
     fn is_dir(&self, path: &Path) -> bool;
+    /// `lstat` succeeded: something is at `path` itself, a final link not followed, so a
+    /// dangling link, a FIFO or a device counts as present.
+    fn exists_no_follow(&self, path: &Path) -> bool;
     /// `realpath`: an absolute path with links resolved and no verbatim prefix.
     ///
     /// # Errors
@@ -95,6 +98,9 @@ impl<T: FileStore + ?Sized> FileStore for &T {
     }
     fn is_dir(&self, path: &Path) -> bool {
         (**self).is_dir(path)
+    }
+    fn exists_no_follow(&self, path: &Path) -> bool {
+        (**self).exists_no_follow(path)
     }
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         (**self).canonicalize(path)

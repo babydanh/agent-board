@@ -361,6 +361,9 @@ impl FileStore for FailsFirstAppend {
     fn is_dir(&self, path: &Path) -> bool {
         self.inner.is_dir(path)
     }
+    fn exists_no_follow(&self, path: &Path) -> bool {
+        self.inner.exists_no_follow(path)
+    }
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         self.inner.canonicalize(path)
     }

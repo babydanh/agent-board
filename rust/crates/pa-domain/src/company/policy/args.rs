@@ -68,9 +68,19 @@ impl ToolArgs {
     }
 }
 
+/// ECMAScript array index: the canonical decimal of an integer below 2^32 - 1.
+fn array_index(key: &str) -> Option<u32> {
+    let value: u32 = key.parse().ok()?;
+    (value < u32::MAX && value.to_string() == key).then_some(value)
+}
+
+/// `JSON.stringify` member order: array-index keys first in ascending order, then the other
+/// keys in insertion order (ECMAScript `OrdinaryOwnPropertyKeys`).
 fn write_object(out: &mut String, members: &[(String, JsonValue)]) {
+    let mut ordered: Vec<&(String, JsonValue)> = members.iter().collect();
+    ordered.sort_by_key(|(key, _)| array_index(key).map_or((1, 0), |index| (0, index)));
     out.push('{');
-    for (index, (key, value)) in members.iter().enumerate() {
+    for (index, (key, value)) in ordered.into_iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
