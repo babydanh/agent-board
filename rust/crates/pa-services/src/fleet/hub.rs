@@ -176,6 +176,14 @@ static KEY_LOCK: Mutex<()> = Mutex::new(());
 /// `ensureCommandKey`: the board's command key, created once, owner-only and never replaced.
 /// `created` tells the caller the hub cannot know it yet.
 pub(crate) fn ensure_command_key(file: &Path) -> Result<(String, bool), FleetError> {
+    ensure_command_key_with(file, |from, to| std::fs::hard_link(from, to))
+}
+
+/// `ensure_command_key` with the link step given (a test stands in for a volume without links).
+pub(crate) fn ensure_command_key_with(
+    file: &Path,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(String, bool), FleetError> {
     let _turn = KEY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Ok(pem) = std::fs::read_to_string(file) {
         return Ok((pem, false));
@@ -200,11 +208,17 @@ pub(crate) fn ensure_command_key(file: &Path) -> Result<(String, bool), FleetErr
         let _ = std::fs::remove_file(&tmp);
         return read_theirs();
     }
-    let linked = std::fs::hard_link(&tmp, file);
+    let linked = link(&tmp, file);
     let _ = std::fs::remove_file(&tmp);
     match linked {
         Ok(()) => Ok((pem, true)),
-        Err(_) => read_theirs(),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_theirs(),
+        // No links on this volume (FAT, exFAT, some shares): written in place with `create_new`,
+        // Node's `wx`, which still never replaces a key another writer made first.
+        Err(_) => match write_owner_only(file, &pem) {
+            Ok(()) => Ok((pem, true)),
+            Err(_) => read_theirs(),
+        },
     }
 }
 

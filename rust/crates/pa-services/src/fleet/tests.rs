@@ -75,6 +75,24 @@ fn concurrent_creators_end_with_one_key() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn a_volume_without_hard_links_still_gets_the_key_written_once() {
+    let dir = temp_dir("nolink");
+    let file = dir.join("fleet-command-key.pem");
+    let unsupported =
+        |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    let (pem, created) = hub::ensure_command_key_with(&file, unsupported).expect("created");
+    assert!(created);
+    assert_eq!(std::fs::read_to_string(&file).expect("written"), pem);
+    assert_eq!(tmp_files(&dir), Vec::<String>::new());
+    // Never replaced afterwards.
+    assert_eq!(
+        hub::ensure_command_key_with(&file, unsupported).expect("read"),
+        (pem, false)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Admits `call` for generation 1 and ends it with one reply of `size` bytes.
 fn finish(fleet: &Fleet, call: &str, size: usize) {
     let key = (1, call.to_owned());
