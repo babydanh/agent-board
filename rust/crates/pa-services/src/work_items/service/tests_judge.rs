@@ -50,7 +50,7 @@ async fn judge_should_pass_a_reviewed_item_on_a_pass_verdict() {
         f.fake
             .answer_judge(Ok(&verdict("pass", "Đã có bằng chứng")))
     );
-    f.svc.idle().await;
+    f.svc.quiet().await;
     f.settle().await;
     assert_eq!(f.status(&id), "done");
     assert_eq!(f.item(&id)["judge"]["verdict"], "pass");
@@ -73,7 +73,7 @@ async fn judge_should_keep_the_item_in_review_when_the_port_rejects_and_judge_ag
         .await;
     finish_worker_turn(&f).await;
     assert!(f.fake.answer_judge(Err("omp không phản hồi")));
-    f.svc.idle().await;
+    f.svc.quiet().await;
     assert_eq!(f.status(&id), "review");
     assert_eq!(f.item(&id)["judge"]["status"], "error");
     assert!(
@@ -85,7 +85,7 @@ async fn judge_should_keep_the_item_in_review_when_the_port_rejects_and_judge_ag
     assert_eq!(f.fake.judge_prompts().len(), 2);
     assert_eq!(f.item(&id)["judge"]["status"], "running");
     assert!(f.fake.answer_judge(Ok(&verdict("pass", "Đã dọn xong"))));
-    f.svc.idle().await;
+    f.svc.quiet().await;
     f.settle().await;
     assert_eq!(f.status(&id), "done");
 }

@@ -80,6 +80,10 @@ pub(super) struct Data {
     pub worktree_on_disk: bool,
     pub remove_outcome: WorktreeRemoval,
     pub worktrees_removed: Vec<String>,
+    /// While `Some(false)`, removing a worktree waits: a slow `git worktree remove`.
+    pub remove_gate: Option<tokio::sync::watch::Sender<bool>>,
+    /// How many worktree removals began.
+    pub removes_started: usize,
     /// While `Some(false)`, making a worktree waits: a slow `git worktree add`.
     pub worktree_gate: Option<tokio::sync::watch::Sender<bool>>,
     pub disk_checks: Vec<String>,
@@ -151,6 +155,8 @@ impl Fake {
                 worktree_on_disk: true,
                 remove_outcome: WorktreeRemoval::Removed,
                 worktrees_removed: Vec::new(),
+                remove_gate: None,
+                removes_started: 0,
                 worktree_gate: None,
                 disk_checks: Vec::new(),
                 saves: Vec::new(),
@@ -479,11 +485,21 @@ impl Ports for Fake {
         worktree: &SquadWorktree,
     ) -> BoxFuture<Result<WorktreeRemoval, PortError>> {
         let mut d = self.d();
+        d.removes_started += 1;
         let outcome = d.remove_outcome;
         if outcome == WorktreeRemoval::Removed {
             d.worktrees_removed.push(worktree.path.clone());
         }
-        Self::ok(outcome)
+        let gate = d
+            .remove_gate
+            .as_ref()
+            .map(tokio::sync::watch::Sender::subscribe);
+        Box::pin(async move {
+            if let Some(mut gate) = gate {
+                let _ = gate.wait_for(|open| *open).await;
+            }
+            Ok(outcome)
+        })
     }
 
     fn worktree_exists(&self, _worktree: &SquadWorktree) -> bool {

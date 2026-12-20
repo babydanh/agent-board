@@ -140,9 +140,7 @@ impl Instance {
 
     /// `{version, message, archived, settings}`.
     pub(super) fn state(&self) -> Value {
-        let mut state = self.service.state();
-        state["version"] = json!(self.ports.version());
-        state
+        self.service.state_with(|| self.ports.version())
     }
 
     /// The resync answer: the state plus the newest settle frames (`{seq, item}`).
@@ -152,17 +150,19 @@ impl Instance {
         state
     }
 
-    /// One command; its answer carries the state it left.
+    /// One command; its answer carries the state it left. It starts now, in arrival order, and runs
+    /// to its end even if the caller goes away (see `WorkItemService::call_then`).
     pub(super) fn command(
         self: Arc<Self>,
         member: &str,
         args: Vec<Value>,
     ) -> BoxFuture<Result<Value, RpcError>> {
-        let call = self.service.call(member, args);
-        Box::pin(async move {
-            let result = call.await?;
-            Ok(json!({ "result": result, "state": self.state() }))
-        })
+        let me = Arc::clone(&self);
+        self.service.call_then(
+            member,
+            args,
+            move |result| json!({ "result": result, "state": me.state() }),
+        )
     }
 
     pub(super) fn closed(&self) -> watch::Receiver<Option<bool>> {

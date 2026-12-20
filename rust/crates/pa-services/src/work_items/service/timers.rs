@@ -70,6 +70,8 @@ pub(super) struct Writer {
     done: watch::Sender<u64>,
     failed: AtomicBool,
     error: Mutex<Option<PortError>>,
+    /// Set once the close ended: later saves are dropped.
+    sealed: AtomicBool,
 }
 
 impl Writer {
@@ -83,6 +85,7 @@ impl Writer {
             done: watch::Sender::new(0),
             failed: AtomicBool::new(false),
             error: Mutex::new(None),
+            sealed: AtomicBool::new(false),
         })
     }
 
@@ -95,6 +98,9 @@ impl Writer {
     ) {
         let start = {
             let mut queue = lock(&self.queue);
+            if self.sealed.load(Ordering::SeqCst) {
+                return;
+            }
             queue.files.push_back(file);
             self.enqueued.fetch_add(1, Ordering::SeqCst);
             !std::mem::replace(&mut queue.active, true)
@@ -132,6 +138,13 @@ impl Writer {
         let target = self.enqueued.load(Ordering::SeqCst);
         let mut seen = self.done.subscribe();
         let _ = seen.wait_for(|done| *done >= target).await;
+    }
+
+    /// Drops every later save (checked under the queue lock, so a push is either queued before the
+    /// seal or dropped).
+    pub(super) fn seal(&self) {
+        let _queue = lock(&self.queue);
+        self.sealed.store(true, Ordering::SeqCst);
     }
 
     /// Whether the newest save failed.

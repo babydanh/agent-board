@@ -35,17 +35,20 @@ mod tests_commands;
 #[cfg(test)]
 mod tests_judge;
 #[cfg(test)]
+mod tests_lifecycle;
+#[cfg(test)]
 mod tests_pass;
 #[cfg(test)]
 mod tests_runs;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll, Waker};
 
 use pa_domain::company::work_items::model::{WORK_ITEM_GRACE_MS, WORK_ITEM_HOLD_RETRY_MS};
 use pa_rpc::{BoxFuture, RpcError};
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use super::ports::{
     Abort, AgentStart, CancelTimer, Catalog, PortError, Ports, RosterView, RunKind, SessionView,
@@ -192,14 +195,51 @@ impl WorkItemService {
         Ok(())
     }
 
-    /// Runs one command by its JS name, with the JSON arguments the Node stub sends.
+    /// Runs one command by its JS name, with the JSON arguments the Node stub sends (test fixtures;
+    /// the instance answers through `call_then`).
+    #[cfg(test)]
     pub(super) fn call(
         &self,
         member: &str,
         args: Vec<Value>,
     ) -> BoxFuture<Result<Value, RpcError>> {
-        let (this, member) = (self.this(), member.to_owned());
-        Box::pin(async move { this?.execute(&member, args).await.map_err(RpcError::from) })
+        self.call_then(member, args, |result| result)
+    }
+
+    /// Runs one command and answers `finish(result)`, computed when the command ended. The command
+    /// runs up to its first await here, so commands change the state in the order they arrive, as
+    /// Node's do before their first await (§12b.2); the rest runs on a tracked task, so a caller
+    /// that goes away (a closed pipe) does not stop it halfway and `idle` waits for it. The
+    /// returned future only waits for the answer.
+    pub(super) fn call_then(
+        &self,
+        member: &str,
+        args: Vec<Value>,
+        finish: impl FnOnce(Value) -> Value + Send + 'static,
+    ) -> BoxFuture<Result<Value, RpcError>> {
+        let this = match self.this() {
+            Ok(this) => this,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+        let member = member.to_owned();
+        let mut body: BoxFuture<Result<Value, RpcError>> = Box::pin(async move {
+            this.execute(&member, args)
+                .await
+                .map(finish)
+                .map_err(RpcError::from)
+        });
+        if let Poll::Ready(answer) = body.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            return Box::pin(async move { answer });
+        }
+        let (answer, answered) = oneshot::channel();
+        self.core.track.spawn(async move {
+            let _ = answer.send(body.await);
+        });
+        Box::pin(async move {
+            answered
+                .await
+                .unwrap_or_else(|_| Err(plain("the work items command stopped").into()))
+        })
     }
 
     async fn execute(self: &Arc<Self>, member: &str, args: Vec<Value>) -> Res<Value> {
@@ -374,9 +414,19 @@ impl WorkItemService {
 
     // --- output and shutdown ----------------------------------------------------------------------
 
-    /// `{message, archived, settings}`; the caller adds `version`.
+    /// `{message, archived, settings}` (test fixtures; the instance reads `state_with`).
+    #[cfg(test)]
     pub(super) fn state(&self) -> Value {
         self.st().state_json()
+    }
+
+    /// The state with the version `version` reads, as one answer: both are read under the state
+    /// lock, which every publish holds, so the version is the one of the content read.
+    pub(super) fn state_with(&self, version: impl FnOnce() -> u64) -> Value {
+        let st = self.st();
+        let mut state = st.state_json();
+        state["version"] = serde_json::json!(version());
+        state
     }
 
     /// Stops what can stop at once: timers, the run listener, CLI runs, judge turns. A pass or a save
@@ -435,10 +485,21 @@ impl WorkItemService {
         }
     }
 
-    /// Resolves once every task of the service ended; true when the last save reached the disk.
+    /// Test fixtures: resolves once every task of the service ended, without sealing the saves.
+    #[cfg(test)]
+    pub(super) async fn quiet(&self) {
+        self.core.track.quiet().await;
+    }
+
+    /// Resolves once every task of the service ended, commands included; true when the last save
+    /// reached the disk. From then on no commit is saved: the folder's lock is given back next, and
+    /// another process may own the file (§12b.4.8, never two writers).
     pub(super) fn idle(&self) -> BoxFuture<bool> {
         let core = Arc::clone(&self.core);
         Box::pin(async move {
+            core.track.quiet().await;
+            core.writer.seal();
+            // A save queued just before the seal still ends before the answer.
             core.track.quiet().await;
             !core.writer.last_failed()
         })
