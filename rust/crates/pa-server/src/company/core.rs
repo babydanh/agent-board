@@ -20,7 +20,7 @@ use crate::company::error::{Failure, ok};
 use crate::company::fields::{number, object, text};
 use crate::company::folder::Folder;
 use crate::company::os_fs::OsFs;
-use crate::company::{files, omp};
+use crate::company::{claude_log, files, omp};
 use crate::ingress::{FALLBACK_REQUEST_ID, PENDING_CODE, PENDING_REASON};
 
 const ARTIFACT_PAGE_BYTES: f64 = 64.0 * 1024.0;
@@ -100,7 +100,7 @@ pub async fn run(
         "companyFileReadRequest" => file_read(msg, request_id, folder),
         "companyArtifactRequest" => artifact(msg, request_id, folder),
         "companyAttachmentUpload" => attachment(msg, request_id, folder),
-        "companySessionLogRequest" => session_log(msg, request_id, folder),
+        "companySessionLogRequest" => session_log(msg, request_id, folder, env.home),
         "companyOmpSessionsRequest" => omp_sessions(request_id, folder, env),
         "companySessionResume" => resume(msg, folder, env),
         "terminalAttach" => terminal_attach(msg, folder),
@@ -244,7 +244,12 @@ fn attachment(msg: &Map<String, Value>, request_id: Option<&str>, folder: &Folde
     clippy::cast_sign_loss,
     reason = "an integer from 1 to 500"
 )]
-fn session_log(msg: &Map<String, Value>, request_id: Option<&str>, folder: &Folder) -> Replies {
+fn session_log(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+    home: &Path,
+) -> Replies {
     let id = text(msg, "sessionId");
     let limit = if msg.contains_key("limit") {
         number(msg, "limit")
@@ -260,8 +265,19 @@ fn session_log(msg: &Map<String, Value>, request_id: Option<&str>, folder: &Fold
         ));
     };
     let directory = session_log_directory(folder.store().namespace_dir());
-    let entries = read_session_log(&OsFs, &directory, id, limit as usize)
+    let board = read_session_log(&OsFs, &directory, id, limit as usize)
         .map_err(|error| Failure::new("company_command_failed", format!("{error:?}")))?;
+    // A Claude Code run has no board log of its own: its transcript is the log.
+    let entries = if board.is_empty() {
+        let root = claude_log::claude_projects_root(home);
+        json!(claude_log::read_claude_transcript_log(
+            id,
+            limit as usize,
+            &root
+        ))
+    } else {
+        json!(board)
+    };
     Ok(vec![
         json!({ "type": "companySessionLog", "requestId": rid(request_id), "sessionId": id, "replay": true, "entries": entries }),
     ])

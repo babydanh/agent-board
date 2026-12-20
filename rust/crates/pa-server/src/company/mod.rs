@@ -2,6 +2,7 @@
 //! services in process and the client command dispatcher.
 
 pub mod boot;
+pub mod claude_log;
 pub mod config;
 pub mod coordinator;
 pub mod core;
