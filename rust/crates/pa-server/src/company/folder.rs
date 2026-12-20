@@ -47,6 +47,10 @@ pub struct Folder {
     broker: std::sync::OnceLock<BrokerServer>,
     /// The write queue and frame sink of the folder's coordinator.
     pub coordinator: crate::company::coordinator::Coordinator,
+    /// The folder's live OMP runs and its session-log writer.
+    pub runs: crate::company::runs::Runs,
+    /// OMP files being opened right now.
+    pub resuming: crate::company::chat::Resuming,
 }
 
 /// Why a folder another live process owns is not opened (no follower mode under rust yet).
@@ -127,6 +131,8 @@ impl Prepared {
             owner,
             broker: std::sync::OnceLock::new(),
             coordinator: crate::company::coordinator::Coordinator::default(),
+            runs: crate::company::runs::Runs::default(),
+            resuming: crate::company::chat::Resuming::default(),
         })
     }
 }

@@ -20,7 +20,7 @@ use crate::company::error::{Failure, ok};
 use crate::company::fields::{number, object, text};
 use crate::company::folder::Folder;
 use crate::company::os_fs::OsFs;
-use crate::company::{claude_log, coordinator, files, omp};
+use crate::company::{chat, claude_log, coordinator, files};
 use crate::ingress::{FALLBACK_REQUEST_ID, PENDING_CODE, PENDING_REASON};
 
 const ARTIFACT_PAGE_BYTES: f64 = 64.0 * 1024.0;
@@ -86,12 +86,7 @@ pub async fn run(
     match kind {
         "companySnapshotRequest" => Ok(vec![snapshot_reply(folder, request_id)]),
         "companyModelCatalogRequest" => {
-            let entries = folder
-                .catalog
-                .get(std::time::Instant::now(), || {
-                    omp::model_catalog(env.dist_dir, &folder.path)
-                })
-                .await?;
+            let entries = folder.runs.model_catalog(folder, env.dist_dir).await?;
             Ok(vec![
                 json!({ "type": "companyModelCatalog", "requestId": rid(request_id), "entries": entries }),
             ])
@@ -102,7 +97,7 @@ pub async fn run(
         "companyAttachmentUpload" => attachment(msg, request_id, folder),
         "companySessionLogRequest" => session_log(msg, request_id, folder, env.home),
         "companyOmpSessionsRequest" => omp_sessions(request_id, folder, env),
-        "companySessionResume" => resume(msg, folder, env),
+        "companySessionResume" => resume(msg, request_id, folder, env).await,
         "terminalAttach" => terminal_attach(msg, folder),
         _ => run_coordinator(kind, msg, request_id, folder, env).await,
     }
@@ -118,15 +113,19 @@ async fn run_coordinator(
     env: Env<'_>,
 ) -> Replies {
     match kind {
-        "companyPromptSubmit" => prompt_submit(msg),
+        "companyPromptSubmit" => prompt_submit(msg, request_id, folder, env).await,
         "companyContractDecision" => contract_decision(msg, request_id, folder).await,
         "companyQuestionAnswer" => question_answer(msg, request_id, folder).await,
         "companySessionControl" => session_control(msg, request_id, folder, env).await,
         "companySessionRename" => session_rename(msg, request_id, folder).await,
-        "companySessionInfoRequest" => session_info(msg, folder),
+        "companySessionInfoRequest" => session_info(msg, request_id, folder).await,
         "companyPromptCancel" => prompt_cancel(msg, request_id, folder, env).await,
         "companySettingsUpdate" => settings_update(msg, request_id, folder, env).await,
-        "companyChatNew" | "terminalInput" | "terminalResize" | "terminalDetach" => Err(pending()),
+        "companyChatNew" => {
+            let id = chat::open_chat(folder, env.dist_dir, None, None).await?;
+            Ok(vec![with_session(ok(request_id), &id)])
+        }
+        "terminalInput" | "terminalResize" | "terminalDetach" => Err(pending()),
         _ if kind.starts_with("companyWorkItem") || kind.starts_with("companySquad") => {
             Err(pending())
         }
@@ -331,13 +330,25 @@ fn omp_sessions(request_id: Option<&str>, folder: &Folder, env: Env<'_>) -> Repl
     ])
 }
 
-fn resume(msg: &Map<String, Value>, folder: &Folder, env: Env<'_>) -> Replies {
+async fn resume(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+    env: Env<'_>,
+) -> Replies {
     let file = text(msg, "file").filter(|f| !f.is_empty());
     let file = file.ok_or_else(|| {
         Failure::new("invalid_session_resume", "Cần có đường dẫn file phiên OMP.")
     })?;
-    assert_omp_session_file_in(&OsFs, file, &omp_dirs(folder, env))?;
-    Err(pending())
+    let resolved = assert_omp_session_file_in(&OsFs, file, &omp_dirs(folder, env))?;
+    let id = chat::resume_omp(folder, env.home, env.dist_dir, &resolved).await?;
+    Ok(vec![with_session(ok(request_id), &id)])
+}
+
+/// Node's `ok(send, requestId, undefined, sessionId)`.
+fn with_session(mut reply: Value, session_id: &str) -> Value {
+    reply["sessionId"] = json!(session_id);
+    reply
 }
 
 fn terminal_size(msg: &Map<String, Value>, key: &str, max: f64) -> Option<f64> {
@@ -378,7 +389,12 @@ fn terminal_attach(msg: &Map<String, Value>, _folder: &Folder) -> Replies {
     ))
 }
 
-fn prompt_submit(msg: &Map<String, Value>) -> Replies {
+async fn prompt_submit(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+    env: Env<'_>,
+) -> Replies {
     let prompt = object(msg, "prompt");
     let body = prompt.and_then(|p| text(p, "text"));
     let delivery = prompt
@@ -402,11 +418,13 @@ fn prompt_submit(msg: &Map<String, Value>) -> Replies {
             format!("Prompt vượt quá {MAX_PROMPT_BYTES} byte."),
         ));
     }
-    Err(pending())
-}
-
-fn known<T>(found: Option<T>, code: &str, message: String) -> Result<T, Failure> {
-    found.ok_or_else(|| Failure::new(code, message))
+    let answer_id = text(prompt, "requestId").or(request_id);
+    let routed = chat::submit(folder, env.dist_dir, prompt, rid(answer_id)).await?;
+    let reply = ok(answer_id);
+    Ok(vec![match routed {
+        Some(id) => with_session(reply, &id),
+        None => reply,
+    }])
 }
 
 async fn contract_decision(
@@ -439,14 +457,6 @@ async fn question_answer(
     Ok(vec![ok(text(answer, "requestId").or(request_id))])
 }
 
-fn session_known(folder: &Folder, id: &str) -> Result<(), Failure> {
-    known(
-        folder.store().state().sessions.get(id).map(|_| ()),
-        "session_not_found",
-        format!("Unknown session: {id}"),
-    )
-}
-
 async fn session_control(
     msg: &Map<String, Value>,
     request_id: Option<&str>,
@@ -461,7 +471,7 @@ async fn session_control(
             "Cần có id phiên, run epoch và hành động.",
         ));
     };
-    coordinator::control_session(folder, env.home, id, action, epoch).await?;
+    coordinator::control_session(folder, env.home, env.dist_dir, id, action, epoch).await?;
     Ok(vec![ok(request_id)])
 }
 
@@ -484,12 +494,18 @@ async fn session_rename(
     Ok(vec![ok(request_id)])
 }
 
-fn session_info(msg: &Map<String, Value>, folder: &Folder) -> Replies {
+async fn session_info(
+    msg: &Map<String, Value>,
+    request_id: Option<&str>,
+    folder: &Folder,
+) -> Replies {
     let id = text(msg, "sessionId").filter(|id| is_session_log_id(id));
     let id =
         id.ok_or_else(|| Failure::new("invalid_session_info_request", "Cần có sessionId hợp lệ."))?;
-    session_known(folder, id)?;
-    Err(pending())
+    let info = chat::session_info(folder, id).await?;
+    Ok(vec![
+        json!({ "type": "companySessionInfo", "requestId": rid(request_id), "sessionId": id, "info": info }),
+    ])
 }
 
 async fn prompt_cancel(
@@ -514,11 +530,7 @@ async fn settings_update(
         .ok_or_else(|| Failure::new("invalid_settings", "Cần có roleProfiles."))?;
     // `getModelCatalog`: the folder's cached CLI read (the live-run fallback needs a live run,
     // and none runs under this engine yet).
-    let catalog = || {
-        folder.catalog.get(std::time::Instant::now(), || {
-            omp::model_catalog(env.dist_dir, &folder.path)
-        })
-    };
+    let catalog = || folder.runs.model_catalog(folder, env.dist_dir);
     coordinator::update_settings(folder, profiles, catalog).await?;
     Ok(vec![ok(request_id)])
 }

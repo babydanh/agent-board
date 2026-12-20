@@ -9,9 +9,7 @@
 //! runtime effect takes Node's "no live run" branch, and a command whose effect would start a run
 //! (a chat reopen, a contract approval) answers `engine_rust_pending` before anything durable moves.
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use pa_domain::company::engine::{
@@ -21,8 +19,7 @@ use pa_domain::company::engine::{
 use pa_domain::company::pool::session_holds_runner;
 use pa_domain::company::session_files::{OmpEnv, omp_sessions_root, remove_session_file_within};
 use pa_domain::company::session_log::{
-    SessionLog, SessionLogInput, SessionLogOptions, is_session_log_id, remove_session_log,
-    session_log_directory,
+    SessionLogInput, is_session_log_id, remove_session_log, session_log_directory,
 };
 use pa_domain::company::state::CompanyEvent;
 use pa_domain::company::work_items::js::{js_trim, to_iso_string};
@@ -36,6 +33,7 @@ use serde_json::{Map, Value, json};
 use crate::company::error::Failure;
 use crate::company::folder::{CsprngIds, Folder};
 use crate::company::os_fs::OsFs;
+use crate::company::runs::{Run, StartRequest, bridge_failure};
 use crate::ingress::{PENDING_CODE, PENDING_REASON};
 
 /// `COMPANY_SESSION_NAME_MAX_LENGTH` (UTF-16 units).
@@ -98,7 +96,7 @@ pub type Sink = Arc<dyn Fn(&Value) + Send + Sync>;
 #[derive(Default)]
 pub struct Coordinator {
     queue: tokio::sync::Mutex<()>,
-    sink: OnceLock<Sink>,
+    sink: Arc<OnceLock<Sink>>,
 }
 
 impl Coordinator {
@@ -107,10 +105,26 @@ impl Coordinator {
         let _ = self.sink.set(sink);
     }
 
-    fn send(&self, frame: &Value) {
+    /// Where the folder's frames go, for a writer that outlives a borrow of the folder.
+    #[must_use]
+    pub fn sink_slot(&self) -> Arc<OnceLock<Sink>> {
+        Arc::clone(&self.sink)
+    }
+
+    /// Sends one frame to the folder's surfaces.
+    pub fn emit(&self, frame: &Value) {
         if let Some(sink) = self.sink.get() {
             sink(frame);
         }
+    }
+
+    /// Waits for the folder's write queue (Node's `serialize`).
+    pub async fn turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.queue.lock().await
+    }
+
+    fn send(&self, frame: &Value) {
+        self.emit(frame);
     }
 }
 
@@ -119,7 +133,7 @@ fn pending() -> Failure {
 }
 
 /// `new Date().toISOString()`.
-fn now() -> String {
+pub(crate) fn now() -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
@@ -127,7 +141,7 @@ fn now() -> String {
 }
 
 /// The wire spelling of an enum value.
-fn wire<T: Serialize>(value: &T) -> String {
+pub(crate) fn wire<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
@@ -175,11 +189,11 @@ fn change(
         .map_err(|e| Failure::new("company_command_failed", format!("{entity} change: {e}")))
 }
 
-fn to_json<T: Serialize>(value: &T) -> Value {
+pub(crate) fn to_json<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-fn put(entity: &str, id: &str, value: Value) -> Result<CompanyChange, Failure> {
+pub(crate) fn put(entity: &str, id: &str, value: Value) -> Result<CompanyChange, Failure> {
     change(entity, "put", id, Some(value))
 }
 
@@ -209,7 +223,7 @@ pub fn commit(folder: &Folder, changes: Vec<CompanyChange>) -> Result<(), Failur
     Ok(())
 }
 
-fn commit_event(folder: &Folder, event: &CompanyEvent) -> Result<(), Failure> {
+pub(crate) fn commit_event(folder: &Folder, event: &CompanyEvent) -> Result<(), Failure> {
     folder.store().commit(event)?;
     state_changed(folder, event);
     Ok(())
@@ -224,7 +238,8 @@ fn state_changed(folder: &Folder, event: &CompanyEvent) {
     }));
 }
 
-/// `logEntry`: one state line in the session's board log, then `companySessionLog`.
+/// `logEntry`: one state line in the session's board log, then `companySessionLog`. Written by
+/// the folder's log writer, after the text and tool entries queued before it.
 fn log_state(
     folder: &Folder,
     session_id: &str,
@@ -232,33 +247,9 @@ fn log_state(
     task_id: Option<String>,
     text: &str,
 ) {
-    let written: Rc<RefCell<Vec<Value>>> = Rc::default();
-    let sink = Rc::clone(&written);
-    let directory = session_log_directory(folder.store().namespace_dir());
-    let mut log = SessionLog::new(
-        OsFs,
-        SessionLogOptions {
-            directory,
-            now: Box::new(now),
-            on_entry: Box::new(move |_, entry| sink.borrow_mut().push(to_json(entry))),
-            on_write_error: Box::new(|id, error| {
-                eprintln!("[Pixel Agents] session log of {id} not written: {error}");
-            }),
-        },
-    );
     let mut input = SessionLogInput::new(CompanySessionLogEntryKind::State, run_epoch, text);
     input.task_id = task_id;
-    if let Err(error) = log.record(session_id, input) {
-        eprintln!(
-            "[Pixel Agents] session log of {session_id}: {}",
-            error.message
-        );
-    }
-    for entry in written.take() {
-        folder.coordinator.send(&json!({
-            "type": "companySessionLog", "sessionId": session_id, "replay": false, "entries": [entry],
-        }));
-    }
+    folder.runs.log(folder).record_sync(session_id, input);
 }
 
 /// `recover` + the first dispatch pass's commit (`reconcileInterruptedWork`): a session a dead
@@ -860,15 +851,20 @@ fn assert_control_result(action: &str, status: &str) -> Result<(), Failure> {
     ))
 }
 
-/// `controlSession` with the runtime's no-live-run answers (`companyRuntime.ts` 2343-2373): the
-/// record's own status, archive logged and archived, delete erased. A chat resume or restart would
-/// reopen its OMP file in a new run, so it answers `engine_rust_pending` before anything moves.
+/// `controlSession` with the runtime's effects (`companyRuntime.ts` 2292-2400): a live run is
+/// aborted, stopped or restarted, a chat session with no run reopens its OMP file, and without a
+/// live run the answer is the record's own status. Pausing a live run answers
+/// `engine_rust_pending` before anything moves (no process supervisor under this engine).
+///
+/// The runtime acts on the run of the epoch the command named: Node hands it the epoch the
+/// transition already bumped, so a live kill or restart never matched its run there.
 ///
 /// # Errors
-/// Node's refusals for the action, `engine_rust_pending`, the commit's failure.
+/// Node's refusals for the action, `engine_rust_pending`, the run's and the commit's failure.
 pub async fn control_session(
     folder: &Folder,
     home: &Path,
+    dist_dir: &Path,
     id: &str,
     action: &str,
     run_epoch: f64,
@@ -886,20 +882,17 @@ pub async fn control_session(
             ),
         ));
     }
+    let live = folder.runs.live(id, current.run_epoch);
     if action == "delete" {
         assert_deletable(folder, &current, false)?;
+        if let Some(run) = folder.runs.of(id) {
+            folder.runs.stop(folder, &run).await;
+        }
         erase_session(folder, home, id, Some(&current))?;
         return commit(folder, vec![change("session", "remove", id, None)?]);
     }
     if action == "interrupt" {
-        if !statuses(&["busy", "waiting_input"], &wire(&current.status)) {
-            return Err(Failure::new(
-                "session_not_busy",
-                format!("Phiên {} không có lượt đang chạy để dừng.", current.code),
-            ));
-        }
-        // No live run to abort: Node answers with the record as it is.
-        return Ok(());
+        return interrupt(folder, &current, live).await;
     }
     let transition = transition_action(action).ok_or_else(|| {
         Failure::new(
@@ -908,7 +901,7 @@ pub async fn control_session(
         )
     })?;
     assert_control_allowed(folder, &current, action)?;
-    if wire(&current.role) == "chat" && (action == "resume" || action == "restart") {
+    if live.is_some() && (action == "pause" || action == "resume") {
         return Err(pending());
     }
     let result = {
@@ -932,6 +925,9 @@ pub async fn control_session(
         )
     })?;
     if action == "archive" {
+        if let Some(run) = &live {
+            folder.runs.stop(folder, run).await;
+        }
         log_state(
             folder,
             id,
@@ -953,11 +949,45 @@ pub async fn control_session(
             "Phiên biến mất sau khi chuyển trạng thái.",
         )
     })?;
-    // No live run: the runtime answers the record's own status.
-    let status = wire(&transitioned.status);
-    if let Err(refused) = assert_control_result(action, &status) {
+    let outcome = match live {
+        Some(run) => live_control(folder, dist_dir, &transitioned, &run, action).await,
+        None if wire(&current.role) == "chat" && (action == "resume" || action == "restart") => {
+            reopen_chat(folder, dist_dir, &transitioned).await
+        }
+        // No live run: the runtime answers the record's own status.
+        None => Ok(json!({ "status": wire(&transitioned.status) })),
+    };
+    apply_control(folder, action, &transitioned, outcome)
+}
+
+/// Journals what the runtime answered; a refused answer leaves the session `crashed` (not for a
+/// pause), as Node does.
+fn apply_control(
+    folder: &Folder,
+    action: &str,
+    transitioned: &CompanySession,
+    outcome: Result<Value, Failure>,
+) -> Result<(), Failure> {
+    let id = transitioned.id.as_str();
+    let applied = outcome.and_then(|answer| {
+        let status = answer["status"].as_str().unwrap_or_default().to_owned();
+        assert_control_result(action, &status)?;
+        let changed = status != wire(&transitioned.status)
+            || answer.get("nativeSessionId").is_some()
+            || answer.get("nativeSessionPath").is_some();
+        if !changed {
+            return Ok(());
+        }
+        let mut updated = to_json(transitioned);
+        for (key, value) in answer.as_object().into_iter().flatten() {
+            updated[key] = value.clone();
+        }
+        updated["lastUsedAt"] = json!(now());
+        commit(folder, vec![put("session", id, updated)?])
+    });
+    if let Err(refused) = applied {
         if action != "pause" {
-            let mut value = to_json(&transitioned);
+            let mut value = to_json(transitioned);
             value["status"] = json!("crashed");
             value["lastUsedAt"] = json!(now());
             commit(folder, vec![put("session", id, value)?])?;
@@ -965,6 +995,132 @@ pub async fn control_session(
         return Err(refused);
     }
     Ok(())
+}
+
+/// `interruptSession`: Esc in omp; the native turn ends and the run-end path idles the session.
+async fn interrupt(
+    folder: &Folder,
+    current: &CompanySession,
+    live: Option<Arc<Run>>,
+) -> Result<(), Failure> {
+    if !statuses(&["busy", "waiting_input"], &wire(&current.status)) {
+        return Err(Failure::new(
+            "session_not_busy",
+            format!("Phiên {} không có lượt đang chạy để dừng.", current.code),
+        ));
+    }
+    // No live run to abort: Node answers with the record as it is.
+    let Some(run) = live else {
+        return Ok(());
+    };
+    run.bridge()?.abort().await.map_err(bridge_failure)?;
+    log_state(
+        folder,
+        &current.id,
+        current.run_epoch,
+        current.active_task_id.clone(),
+        "Lượt đang chạy đã được dừng theo yêu cầu của người dùng.",
+    );
+    Ok(())
+}
+
+/// `startResult`.
+fn start_result(run: &Run) -> Value {
+    let mut answer = json!({ "status": "starting" });
+    let (native_id, native_path) = run.native();
+    if let Some(native_id) = native_id {
+        answer["nativeSessionId"] = json!(native_id);
+    }
+    if let Some(native_path) = native_path {
+        answer["nativeSessionPath"] = json!(native_path);
+    }
+    answer["effectiveModel"] = json!(run.effective_model());
+    answer
+}
+
+/// The runtime's kill and restart of a live run (callers hold the queue, so nothing here
+/// commits: the caller journals the answer).
+async fn live_control(
+    folder: &Folder,
+    dist_dir: &Path,
+    transitioned: &CompanySession,
+    run: &Arc<Run>,
+    action: &str,
+) -> Result<Value, Failure> {
+    let epoch = transitioned.run_epoch;
+    let task = transitioned.active_task_id.clone();
+    folder.runs.stop(folder, run).await;
+    if action == "kill" {
+        log_state(
+            folder,
+            &transitioned.id,
+            epoch,
+            task,
+            "Phiên đã dừng theo yêu cầu của người dùng.",
+        );
+        return Ok(json!({ "status": "stopped" }));
+    }
+    let mut fresh = transitioned.clone();
+    if let Some(native_id) = run.native().0 {
+        fresh.native_session_id = Some(native_id);
+    }
+    let request_id = crate::discovery::random_uuid()
+        .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
+    let restarted = folder
+        .runs
+        .start(
+            folder,
+            StartRequest {
+                session: &fresh,
+                first_turn: Some(json!({ "requestId": request_id, "text": "You were restarted. Wait for the next instruction." })),
+                persist: false,
+                resume_file: None,
+                dist_dir,
+            },
+        )
+        .await?;
+    log_state(
+        folder,
+        &transitioned.id,
+        epoch,
+        task,
+        "Phiên đã được khởi động lại.",
+    );
+    Ok(start_result(&restarted))
+}
+
+/// `reopenChatSession`: a parked, stopped or crashed chat session starts again on its OMP file
+/// under the same record (callers hold the queue; nothing here commits).
+async fn reopen_chat(
+    folder: &Folder,
+    dist_dir: &Path,
+    session: &CompanySession,
+) -> Result<Value, Failure> {
+    let file = session
+        .native_session_path
+        .clone()
+        .ok_or_else(|| Failure::new("session_reopen_refused", CHAT_REOPEN_WITHOUT_FILE))?;
+    let reopened = folder
+        .runs
+        .start(
+            folder,
+            StartRequest {
+                session,
+                first_turn: None,
+                persist: false,
+                resume_file: Some(&file),
+                dist_dir,
+            },
+        )
+        .await?;
+    log_state(
+        folder,
+        &session.id,
+        session.run_epoch,
+        session.active_task_id.clone(),
+        "Phiên đã được mở lại từ file phiên OMP đã lưu.",
+    );
+    Ok(start_result(&reopened))
 }
 
 /// `cancelPrompt`: the prompt goes, and with it the session it was routed to when that session
@@ -1006,6 +1162,9 @@ pub async fn cancel_prompt(folder: &Folder, home: &Path, prompt_id: &str) -> Res
     let mut changes = vec![change("prompt", "remove", &prompt.id, None)?];
     if let Some(target) = target.filter(|t| wire(&t.role) != "chat" && !shared) {
         assert_deletable(folder, &target, true)?;
+        if let Some(run) = folder.runs.of(&target.id) {
+            folder.runs.stop(folder, &run).await;
+        }
         erase_session(folder, home, &target.id, Some(&target))?;
         changes.push(change("session", "remove", &target.id, None)?);
     }
@@ -1243,25 +1402,19 @@ mod tests {
                 put("session", S2, &chat),
             ],
         );
-        let busy = control_session(&f.folder, &f.home, S1, "interrupt", 1.0)
+        let busy = control_session(&f.folder, &f.home, Path::new(""), S1, "interrupt", 1.0)
             .await
             .expect_err("i");
         assert_eq!(busy.code, "session_not_busy");
-        let stale = control_session(&f.folder, &f.home, S1, "pause", 2.0)
+        let stale = control_session(&f.folder, &f.home, Path::new(""), S1, "pause", 2.0)
             .await
             .expect_err("e");
         assert_eq!(stale.code, "stale_run_epoch");
-        control_session(&f.folder, &f.home, S1, "pause", 1.0)
+        control_session(&f.folder, &f.home, Path::new(""), S1, "pause", 1.0)
             .await
             .expect("pause");
         assert_eq!(f.session(S1)["status"], "pausing");
-        // A chat reopen starts a native run: refused before anything durable moves.
-        let pending = control_session(&f.folder, &f.home, S2, "resume", 1.0)
-            .await
-            .expect_err("r");
-        assert_eq!(pending.code, crate::ingress::PENDING_CODE);
-        assert_eq!(f.session(S2)["status"], "parked");
-        control_session(&f.folder, &f.home, S2, "archive", 1.0)
+        control_session(&f.folder, &f.home, Path::new(""), S2, "archive", 1.0)
             .await
             .expect("archive");
         assert_eq!(f.session(S2)["status"], "archived");
@@ -1272,7 +1425,7 @@ mod tests {
         let text = std::fs::read_to_string(&log).expect("archive log");
         assert!(text.contains("Phiên đã được lưu trữ."), "{text}");
         assert!(f.sent_types().contains(&"companySessionLog".to_owned()));
-        control_session(&f.folder, &f.home, S2, "delete", 1.0)
+        control_session(&f.folder, &f.home, Path::new(""), S2, "delete", 1.0)
             .await
             .expect("delete");
         assert!(f.session(S2).is_null());
@@ -1287,7 +1440,7 @@ mod tests {
             &f,
             vec![put("session", S1, &session(S1, "worker", "crashed"))],
         );
-        let refused = control_session(&f.folder, &f.home, S1, "kill", 1.0)
+        let refused = control_session(&f.folder, &f.home, Path::new(""), S1, "kill", 1.0)
             .await
             .expect_err("k");
         assert_eq!(refused.code, "session_control_result_invalid");

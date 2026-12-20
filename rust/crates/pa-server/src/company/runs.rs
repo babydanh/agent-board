@@ -1,0 +1,1230 @@
+//! The live OMP runs of one folder: the run lifecycle of `companyRuntime.ts` (start, prompt,
+//! native events, PTY exit, stop) over [`OmpBridge`] and a [`ProcessPort`].
+//!
+//! Locking: public commands hold the coordinator queue. What a run reports on its own (identity,
+//! idle, exit) is written by one ordered job queue per folder that takes the coordinator queue per
+//! job, so a command waiting on a run (a restart waiting for the bridge) never waits on a writer
+//! that waits on it. Native events are read by one pump per run, PTY output and exits by one pump
+//! per folder; neither awaits a write.
+//!
+//! Scope: one [`Runs`] per open folder ([`Folder::runs`]), bound when the registry opens it.
+//! [`Runs::close`] stops every run and waits for the stops; dropping the folder drops the port,
+//! which kills whatever is left.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+
+use pa_domain::company::native_launch::{LaunchInput, resolve_native_launch};
+use pa_domain::company::session_log::{SessionLogContext, SessionLogInput, session_log_directory};
+use pa_os::omp_bridge::{
+    BoxFuture as BridgeFuture, BridgeConfig, DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_RPC_TIMEOUT,
+    Delivery, OmpBridge, RpcHandler, RpcOutcome,
+};
+use pa_protocol::messages::{CompanySession, CompanySessionLogEntryKind, CompanySessionStatus};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, watch};
+
+use crate::company::coordinator::{self as co, Sink};
+use crate::company::error::Failure;
+use crate::company::folder::Folder;
+use crate::company::handoff;
+use crate::company::log_actor::LogActor;
+use crate::company::omp::OsLaunchHost;
+use crate::company::proc::{
+    BoxFuture, EVENT_BUFFER, PortEvent, PortFactory, ProcessPort, SpawnSpec, pty_factory,
+};
+use crate::ingress::{PENDING_CODE, PENDING_REASON};
+
+/// `COMPANY_DEFAULT_TERMINAL_COLS` / `ROWS` / `COMPANY_TERMINAL_NAME`.
+const COLS: u16 = 120;
+const ROWS: u16 = 32;
+const TERM: &str = "xterm-256color";
+/// `SKILL_NAME_LOG_LIMIT` and `SKILL_READ_LOG_PREFIX`.
+const SKILL_NAME_LIMIT: usize = 300;
+const SKILL_PREFIX: &str = "skill://";
+/// Bridge deliveries buffered before the bridge waits for the pump.
+const DELIVERY_BUFFER: usize = 256;
+
+/// The command that starts omp and the extension it loads.
+#[derive(Debug, Clone)]
+pub struct Launch {
+    /// Executable.
+    pub file: String,
+    /// Arguments before the session flags.
+    pub args: Vec<String>,
+    /// The bridge extension.
+    pub extension: String,
+}
+
+/// What a folder's runs are started with instead of the installed OMP and a real PTY (tests).
+pub struct Setup {
+    /// The process host.
+    pub factory: PortFactory,
+    /// The command; `None` resolves the installed OMP.
+    pub launch: Option<Launch>,
+    /// The catalog a launch resolves its model against; `None` with a launch means none.
+    pub catalog: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Starting,
+    Ready,
+    Exited,
+    Closed,
+}
+
+#[derive(Default)]
+struct RunState {
+    busy: bool,
+    live_tools: BTreeMap<String, String>,
+    stopping: bool,
+    native_session_id: Option<String>,
+    native_session_path: Option<String>,
+}
+
+/// One live run (`ActiveRun`).
+pub struct Run {
+    /// Board session.
+    pub session_id: String,
+    /// Its epoch.
+    pub run_epoch: i64,
+    /// Company role.
+    pub role: String,
+    /// `${sessionId}:${runEpoch}`: the PTY.
+    key: String,
+    bridge: OmpBridge,
+    effective_model: String,
+    phase: watch::Sender<Phase>,
+    state: Mutex<RunState>,
+    seq: AtomicI64,
+}
+
+impl Run {
+    fn state(&self) -> MutexGuard<'_, RunState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn next_seq(&self) -> i64 {
+        self.seq.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The bridge of a run that is up (`assertActiveEpoch` + `requireBridge`).
+    ///
+    /// # Errors
+    /// `omp_runner_not_running` once the process exited or the bridge closed.
+    pub fn bridge(&self) -> Result<&OmpBridge, Failure> {
+        if self.bridge.is_disposed() || *self.phase.borrow() != Phase::Ready {
+            return Err(Failure::new(
+                "omp_runner_not_running",
+                "the OMP process is not accepting run operations",
+            ));
+        }
+        Ok(&self.bridge)
+    }
+
+    /// Whether a turn or a tool is still running.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        let state = self.state();
+        state.busy || !state.live_tools.is_empty()
+    }
+
+    fn set_busy(&self, busy: bool) {
+        self.state().busy = busy;
+    }
+
+    /// The native session the run reported, if any.
+    #[must_use]
+    pub fn native(&self) -> (Option<String>, Option<String>) {
+        let state = self.state();
+        (
+            state.native_session_id.clone(),
+            state.native_session_path.clone(),
+        )
+    }
+
+    /// The model the run launched with.
+    #[must_use]
+    pub fn effective_model(&self) -> &str {
+        &self.effective_model
+    }
+}
+
+type Job = Box<dyn FnOnce(Arc<Folder>) -> BoxFuture<()> + Send>;
+
+/// The runs of one folder.
+#[derive(Default)]
+pub struct Runs {
+    folder: OnceLock<Weak<Folder>>,
+    setup: OnceLock<Setup>,
+    port: OnceLock<Arc<dyn ProcessPort>>,
+    log: OnceLock<LogActor>,
+    jobs: OnceLock<mpsc::UnboundedSender<Job>>,
+    active: Mutex<HashMap<String, Arc<Run>>>,
+    closed: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Answers the extension's correlated requests. Chat runs send none; the company methods (tool
+/// and subagent gates, questions, company tools) are not served by this engine yet.
+struct RunRpc {
+    session_id: String,
+    run_epoch: i64,
+}
+
+impl RpcHandler for RunRpc {
+    fn call(&self, request: String) -> BridgeFuture<RpcOutcome> {
+        let request: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
+        let ours = request["sessionId"].as_str() == Some(self.session_id.as_str())
+            && request["runEpoch"].as_i64() == Some(self.run_epoch);
+        let (code, message) = if ours {
+            (PENDING_CODE, PENDING_REASON)
+        } else {
+            (
+                "stale_company_run_epoch",
+                "The bridge frame belongs to a run this runtime does not own.",
+            )
+        };
+        let outcome = RpcOutcome::Refused {
+            code: code.to_owned(),
+            message: message.to_owned(),
+        };
+        Box::pin(async move { outcome })
+    }
+}
+
+fn random_hex(bytes: usize) -> Result<String, Failure> {
+    let mut buffer = vec![0_u8; bytes];
+    getrandom::fill(&mut buffer)
+        .map_err(|e| Failure::new("company_command_failed", format!("no OS randomness: {e}")))?;
+    Ok(buffer.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    }))
+}
+
+/// `resolveOmpBridgeEndpoint`.
+fn endpoint(namespace: &Path, nonce: &str) -> String {
+    if cfg!(windows) {
+        format!(r"\\.\pipe\pixel-agents-company-{}", &nonce[..32])
+    } else {
+        namespace
+            .join(format!("omp-bridge-{}.sock", &nonce[..16]))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// `buildOmpRunnerArgs` (no run of this engine is unattended).
+fn runner_args(
+    launch: &Launch,
+    profile: &Value,
+    session_dir: Option<&str>,
+    resume: Option<&str>,
+) -> Vec<String> {
+    let text = |key: &str| profile[key].as_str().unwrap_or_default().to_owned();
+    let mut args = launch.args.clone();
+    args.extend([
+        "--extension".to_owned(),
+        launch.extension.clone(),
+        "--model".to_owned(),
+        text("requestedModel"),
+        "--thinking".to_owned(),
+        text("thinking"),
+    ]);
+    if text("toolsPolicy") != "omp" {
+        args.extend(["--approval-mode".to_owned(), "write".to_owned()]);
+    }
+    if let Some(dir) = session_dir {
+        args.extend(["--session-dir".to_owned(), dir.to_owned()]);
+    }
+    if let Some(resume) = resume.filter(|r| !r.is_empty()) {
+        args.extend(["--resume".to_owned(), resume.to_owned()]);
+    }
+    args
+}
+
+/// The child's environment: this process's, `HERDR_*` removed, the bridge's added.
+fn child_env(bridge: &[(&str, String)]) -> BTreeMap<String, String> {
+    let mut env: BTreeMap<String, String> = std::env::vars()
+        .filter(|(key, _)| {
+            // herdr's own variables would point omp at the board's pane; the host's RPC
+            // secret is never handed to a model process.
+            let key = key.to_ascii_uppercase();
+            !key.starts_with("HERDR_") && !key.starts_with("PIXEL_AGENTS_RPC")
+        })
+        .collect();
+    for (key, value) in bridge {
+        env.insert((*key).to_owned(), value.clone());
+    }
+    env.insert("TERM".to_owned(), TERM.to_owned());
+    env
+}
+
+type BridgeEnv = Vec<(&'static str, String)>;
+
+/// Binds a run's bridge on a fresh endpoint with a fresh 256-bit nonce; the child's bridge env.
+fn bind_bridge(
+    session: &CompanySession,
+    role: &str,
+    namespace: &Path,
+) -> Result<(OmpBridge, mpsc::Receiver<Delivery>, BridgeEnv), Failure> {
+    let nonce = random_hex(32)?;
+    let config = BridgeConfig {
+        session_id: session.id.clone(),
+        run_epoch: u64::try_from(session.run_epoch).unwrap_or_default(),
+        role: role.to_owned(),
+        endpoint: endpoint(namespace, &nonce),
+        nonce: nonce.clone(),
+        rpc_timeout: DEFAULT_RPC_TIMEOUT,
+        handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
+    };
+    let env = vec![
+        ("PIXEL_AGENTS_OMP_BRIDGE_SOCKET", config.endpoint.clone()),
+        ("PIXEL_AGENTS_OMP_BRIDGE_TOKEN", nonce),
+        ("PIXEL_AGENTS_OMP_BRIDGE_SESSION", session.id.clone()),
+        (
+            "PIXEL_AGENTS_OMP_BRIDGE_EPOCH",
+            session.run_epoch.to_string(),
+        ),
+        ("PIXEL_AGENTS_OMP_BRIDGE_ROLE", role.to_owned()),
+        (
+            "PIXEL_AGENTS_OMP_BRIDGE_RPC_TIMEOUT_MS",
+            DEFAULT_RPC_TIMEOUT.as_millis().to_string(),
+        ),
+    ];
+    let rpc = Arc::new(RunRpc {
+        session_id: session.id.clone(),
+        run_epoch: session.run_epoch,
+    });
+    let (tx, rx) = mpsc::channel(DELIVERY_BUFFER);
+    let bridge = OmpBridge::bind(config, rpc, tx)
+        .map_err(|e| Failure::new("omp_bridge_bind_failed", e.to_string()))?;
+    Ok((bridge, rx, env))
+}
+
+struct SpecInput<'a> {
+    folder_path: &'a str,
+    namespace: &'a Path,
+    session: &'a CompanySession,
+    resume_file: Option<&'a str>,
+    launch: &'a Launch,
+    profile: &'a Value,
+    bridge_env: &'a [(&'static str, String)],
+}
+
+/// The PTY spec of `OmpRunner.spawnSpec`: argv only, the session's own cwd.
+fn spawn_spec(input: &SpecInput<'_>) -> SpawnSpec {
+    let session = input.session;
+    // A run on omp's own tools keeps omp's session folder; any other keeps its transcript in
+    // the company namespace, never in the workspace.
+    let session_dir = (input.profile["toolsPolicy"].as_str() != Some("omp")).then(|| {
+        input
+            .namespace
+            .join("sessions")
+            .join(&session.id)
+            .to_string_lossy()
+            .into_owned()
+    });
+    let resume = input
+        .resume_file
+        .map(str::to_owned)
+        .or_else(|| session.native_session_id.clone());
+    SpawnSpec {
+        file: input.launch.file.clone(),
+        args: runner_args(
+            input.launch,
+            input.profile,
+            session_dir.as_deref(),
+            resume.as_deref(),
+        ),
+        cwd: session
+            .cwd
+            .clone()
+            .unwrap_or_else(|| input.folder_path.to_owned()),
+        env: child_env(input.bridge_env),
+        cols: COLS,
+        rows: ROWS,
+        term: TERM.to_owned(),
+    }
+}
+
+/// What a start needs to know about the session.
+pub struct StartRequest<'a> {
+    /// The session record (at the epoch the run starts under).
+    pub session: &'a CompanySession,
+    /// The first turn (`OmpBridgeSendPrompt` JSON), if any.
+    pub first_turn: Option<Value>,
+    /// Record the run's identity and log the start (false under `controlSession`).
+    pub persist: bool,
+    /// The OMP session file to resume exactly.
+    pub resume_file: Option<&'a str>,
+    /// `dist/` of the board.
+    pub dist_dir: &'a Path,
+}
+
+impl Runs {
+    /// Binds the folder these runs belong to (once, when the registry opens it).
+    pub fn bind(&self, folder: &Arc<Folder>) {
+        let _ = self.folder.set(Arc::downgrade(folder));
+    }
+
+    /// Replaces the installed OMP and the real PTY (tests; before the first run).
+    pub fn configure(&self, setup: Setup) {
+        let _ = self.setup.set(setup);
+    }
+
+    fn weak(&self) -> Weak<Folder> {
+        self.folder.get().cloned().unwrap_or_default()
+    }
+
+    /// The folder's session-log writer.
+    pub fn log(&self, folder: &Folder) -> &LogActor {
+        self.log.get_or_init(|| {
+            let sink: Arc<OnceLock<Sink>> = folder.coordinator.sink_slot();
+            let emit = Arc::new(move |session_id: &str, entry: Value| {
+                if let Some(sink) = sink.get() {
+                    sink(&json!({
+                        "type": "companySessionLog", "sessionId": session_id, "replay": false, "entries": [entry],
+                    }));
+                }
+            });
+            let directory = session_log_directory(folder.store().namespace_dir());
+            LogActor::start(directory, co::now, emit)
+        })
+    }
+
+    /// `logEntry`: the entry is attributed to the session's active task.
+    pub fn log_entry(
+        &self,
+        folder: &Folder,
+        session_id: &str,
+        run_epoch: i64,
+        kind: CompanySessionLogEntryKind,
+        text: &str,
+    ) {
+        let mut input = SessionLogInput::new(kind, run_epoch, text);
+        input.task_id = active_task(folder, session_id);
+        self.log(folder).record(session_id, input);
+    }
+
+    fn port(&self) -> Arc<dyn ProcessPort> {
+        Arc::clone(self.port.get_or_init(|| {
+            let (tx, rx) = mpsc::channel(EVENT_BUFFER);
+            tokio::spawn(pump_port(self.weak(), rx));
+            match self.setup.get() {
+                Some(setup) => (setup.factory)(tx),
+                None => pty_factory()(tx),
+            }
+        }))
+    }
+
+    fn enqueue(&self, job: Job) {
+        let jobs = self.jobs.get_or_init(|| {
+            let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+            let weak = self.weak();
+            tokio::spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    let Some(folder) = weak.upgrade() else { break };
+                    let turn = folder.coordinator.turn().await;
+                    job(Arc::clone(&folder)).await;
+                    drop(turn);
+                }
+            });
+            tx
+        });
+        let _ = jobs.send(job);
+    }
+
+    /// The live run of a session at this epoch.
+    #[must_use]
+    pub fn live(&self, session_id: &str, run_epoch: i64) -> Option<Arc<Run>> {
+        lock(&self.active)
+            .get(session_id)
+            .filter(|run| run.run_epoch == run_epoch)
+            .cloned()
+    }
+
+    /// The live run of a session, whatever its epoch.
+    #[must_use]
+    pub fn of(&self, session_id: &str) -> Option<Arc<Run>> {
+        lock(&self.active).get(session_id).cloned()
+    }
+
+    /// `liveCatalogRun`: the newest Director, else the newest run.
+    #[must_use]
+    pub fn catalog_run(&self) -> Option<Arc<Run>> {
+        let mut runs: Vec<Arc<Run>> = lock(&self.active).values().cloned().collect();
+        runs.sort_by_key(|r| std::cmp::Reverse(r.run_epoch));
+        runs.iter()
+            .find(|r| r.role == "director")
+            .or_else(|| runs.first())
+            .cloned()
+    }
+
+    fn launch(&self, dist_dir: &Path) -> Result<Launch, Failure> {
+        if let Some(launch) = self.setup.get().and_then(|s| s.launch.clone()) {
+            return Ok(launch);
+        }
+        let input = LaunchInput {
+            runner_command: None,
+            extension_path: None,
+            helper_path: None,
+            dist_dir: dist_dir.to_path_buf(),
+        };
+        let resolved = resolve_native_launch(&OsLaunchHost, input)
+            .map_err(|error| Failure::new(error.code, error.message))?;
+        Ok(Launch {
+            file: resolved.command.file,
+            args: resolved.command.args,
+            extension: resolved.extension_path,
+        })
+    }
+
+    /// The host catalog (cached 60 s); the configured one under a test launch.
+    async fn host_catalog(&self, folder: &Folder, dist_dir: &Path) -> Result<Vec<Value>, Failure> {
+        if let Some(setup) = self.setup.get().filter(|s| s.launch.is_some()) {
+            return setup.catalog.clone().ok_or_else(|| {
+                Failure::new("model_catalog_unavailable", "no catalog is configured")
+            });
+        }
+        folder
+            .catalog
+            .get(std::time::Instant::now(), || {
+                crate::company::omp::model_catalog(dist_dir, &folder.path)
+            })
+            .await
+    }
+
+    /// `modelCatalog`: the host read, else the live catalog of the newest run.
+    ///
+    /// # Errors
+    /// The host read's failure when no run answers; the run's refusal.
+    pub async fn model_catalog(
+        &self,
+        folder: &Folder,
+        dist_dir: &Path,
+    ) -> Result<Vec<Value>, Failure> {
+        let error = match self.host_catalog(folder, dist_dir).await {
+            Ok(entries) => return Ok(entries),
+            Err(error) => error,
+        };
+        let Some(run) = self.catalog_run() else {
+            return Err(error);
+        };
+        let raw = run
+            .bridge()?
+            .request_model_catalog()
+            .await
+            .map_err(bridge_failure)?;
+        let catalog: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        if catalog["sessionId"].as_str() != Some(run.session_id.as_str())
+            || catalog["runEpoch"].as_i64() != Some(run.run_epoch)
+        {
+            return Err(Failure::new(
+                "stale_company_run_epoch",
+                "The model catalog belongs to a different company run; read it again from the live session.",
+            ));
+        }
+        Ok(catalog["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(bridge_catalog_entry)
+            .collect())
+    }
+
+    /// `selectLaunchProfile`: the approved profile, its model resolved against the catalog.
+    async fn launch_profile(
+        &self,
+        folder: &Folder,
+        dist_dir: &Path,
+        role: &str,
+    ) -> Result<(Value, String), Failure> {
+        let approved = folder
+            .store()
+            .state()
+            .settings
+            .role_profiles
+            .get(role)
+            .map(co::to_json);
+        let mut profile = approved.ok_or_else(|| {
+            Failure::new(
+                "role_profile_missing",
+                format!("No role profile is configured for {role}."),
+            )
+        })?;
+        let requested = profile["requestedModel"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let Ok(catalog) = self.model_catalog(folder, dist_dir).await else {
+            return Ok((profile, requested));
+        };
+        let id = |entry: &Value| entry["id"].as_str().unwrap_or_default().to_owned();
+        if catalog.iter().any(|entry| id(entry) == requested) {
+            return Ok((profile, requested));
+        }
+        let Some((base, suffix)) = requested.rsplit_once(':').filter(|(b, _)| !b.is_empty()) else {
+            return Ok((profile, requested));
+        };
+        let offers = catalog.iter().any(|entry| {
+            id(entry) == base
+                && entry["thinking"]
+                    .as_array()
+                    .is_some_and(|levels| levels.iter().any(|l| l == suffix))
+        });
+        if !offers {
+            return Ok((profile, requested));
+        }
+        let (base, suffix) = (base.to_owned(), suffix.to_owned());
+        profile["requestedModel"] = json!(base);
+        profile["thinking"] = json!(suffix);
+        Ok((profile, base))
+    }
+
+    /// `startRun`: binds the bridge, spawns omp in a contained PTY, waits for the authenticated
+    /// hello, hands over the first turn. On any failure the run is removed and its process killed.
+    ///
+    /// # Errors
+    /// No profile, the bridge or the spawn refused, the process exited or never authenticated,
+    /// the first turn refused.
+    pub async fn start(
+        &self,
+        folder: &Folder,
+        request: StartRequest<'_>,
+    ) -> Result<Arc<Run>, Failure> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Failure::new(
+                "company_runtime_disposed",
+                "The folder is closing.",
+            ));
+        }
+        let session = request.session;
+        let role = co::wire(&session.role);
+        let model_role = crate::company::chat::model_role(&role, &session.workstream_id);
+        let (profile, effective_model) = self
+            .launch_profile(folder, request.dist_dir, &model_role)
+            .await?;
+        let launch = self.launch(request.dist_dir)?;
+        let namespace = PathBuf::from(folder.namespace_dir());
+        let (bridge, rx, bridge_env) = bind_bridge(session, &role, &namespace)?;
+        let key = format!("{}:{}", session.id, session.run_epoch);
+        let (phase, mut watcher) = watch::channel(Phase::Starting);
+        let run = Arc::new(Run {
+            session_id: session.id.clone(),
+            run_epoch: session.run_epoch,
+            role,
+            key: key.clone(),
+            bridge,
+            effective_model,
+            phase,
+            state: Mutex::new(RunState {
+                busy: request.first_turn.is_some(),
+                native_session_id: session.native_session_id.clone(),
+                ..RunState::default()
+            }),
+            seq: AtomicI64::new(0),
+        });
+        lock(&self.active).insert(session.id.clone(), Arc::clone(&run));
+        tokio::spawn(pump_bridge(self.weak(), Arc::clone(&run), rx));
+
+        let spec = spawn_spec(&SpecInput {
+            folder_path: &folder.path,
+            namespace: &namespace,
+            session,
+            resume_file: request.resume_file,
+            launch: &launch,
+            profile: &profile,
+            bridge_env: &bridge_env,
+        });
+        let started = async {
+            self.port().spawn(&key, &spec).await?;
+            let reached = watcher
+                .wait_for(|p| *p != Phase::Starting)
+                .await
+                .map(|p| *p);
+            if !matches!(reached, Ok(Phase::Ready)) {
+                return Err(Failure::new(
+                    "omp_runner_exited_during_start",
+                    "the OMP process exited before its run became ready",
+                ));
+            }
+            if let Some(turn) = &request.first_turn {
+                run.bridge
+                    .send_prompt(&turn.to_string())
+                    .await
+                    .map_err(bridge_failure)?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = started {
+            self.discard(&run).await;
+            return Err(error);
+        }
+        if request.persist {
+            let _turn = folder.coordinator.turn().await;
+            record_identity(folder, &run)?;
+            self.log_entry(
+                folder,
+                &run.session_id,
+                run.run_epoch,
+                CompanySessionLogEntryKind::State,
+                "Phiên đã khởi động.",
+            );
+        }
+        Ok(run)
+    }
+
+    /// Removes a run that never started and kills what it spawned.
+    async fn discard(&self, run: &Arc<Run>) {
+        run.state().stopping = true;
+        self.forget(run);
+        self.port().kill(&run.key).await;
+        run.bridge.dispose();
+    }
+
+    fn forget(&self, run: &Arc<Run>) -> bool {
+        let mut active = lock(&self.active);
+        if active
+            .get(&run.session_id)
+            .is_some_and(|r| Arc::ptr_eq(r, run))
+        {
+            active.remove(&run.session_id);
+            return true;
+        }
+        false
+    }
+
+    /// `stopRun`: the run is stopped on purpose, so its exit is not a crash.
+    pub async fn stop(&self, folder: &Folder, run: &Arc<Run>) {
+        {
+            let mut state = run.state();
+            if state.stopping {
+                return;
+            }
+            state.stopping = true;
+        }
+        self.log(folder).flush(&run.session_id);
+        self.port().kill(&run.key).await;
+        run.bridge.dispose();
+        self.forget(run);
+    }
+
+    /// `dispatchTurn` (callers do not hold the queue; it is taken per commit): the session is busy before the turn is handed
+    /// over; a live run gets the prompt, otherwise a run starts with it (once more after parking
+    /// an idle session when the PTY host is full).
+    ///
+    /// # Errors
+    /// The commit, the start or the delivery failure.
+    pub async fn dispatch(
+        &self,
+        folder: &Folder,
+        session_id: &str,
+        text: &str,
+        delivery: &str,
+        dist_dir: &Path,
+    ) -> Result<(), Failure> {
+        let Some(session) = folder.store().state().sessions.get(session_id).cloned() else {
+            return Ok(());
+        };
+        let request_id = crate::discovery::random_uuid()
+            .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
+        let mut prompt =
+            json!({ "requestId": request_id, "text": text, "runEpoch": session.run_epoch });
+        if !delivery.is_empty() {
+            prompt["delivery"] = json!(delivery);
+        }
+        let mut busy = session.clone();
+        busy.status = CompanySessionStatus::Busy;
+        busy.last_used_at = co::now();
+        {
+            let _turn = folder.coordinator.turn().await;
+            co::commit(
+                folder,
+                vec![co::put("session", session_id, co::to_json(&busy))?],
+            )?;
+        }
+        if let Some(run) = self.live(session_id, session.run_epoch) {
+            run.set_busy(true);
+            return run
+                .bridge()?
+                .send_prompt(&prompt.to_string())
+                .await
+                .map_err(bridge_failure);
+        }
+        let start = |prompt: Value| StartRequest {
+            session: &busy,
+            first_turn: Some(prompt),
+            persist: true,
+            resume_file: None,
+            dist_dir,
+        };
+        match self.start(folder, start(prompt.clone())).await {
+            Err(error) if error.code == "pty_capacity_reached" => {
+                if !self.park_one_idle(folder).await {
+                    return Err(error);
+                }
+                self.start(folder, start(prompt)).await.map(drop)
+            }
+            other => other.map(drop),
+        }
+    }
+
+    /// `parkOneIdleSession` (callers do not hold the queue; it is taken for the commit).
+    pub async fn park_one_idle(&self, folder: &Folder) -> bool {
+        let candidates: Vec<CompanySession> = {
+            let store = folder.store();
+            let state = store.state();
+            state
+                .sessions
+                .values()
+                .filter(|s| co::wire(&s.status) == "idle" && s.active_task_id.is_none())
+                .filter(|s| {
+                    !state
+                        .questions
+                        .values()
+                        .any(|q| q.session_id == s.id && co::wire(&q.status) == "pending")
+                })
+                .cloned()
+                .collect()
+        };
+        for session in candidates {
+            let Some(run) = self.of(&session.id) else {
+                continue;
+            };
+            if run.busy() {
+                continue;
+            }
+            self.stop(folder, &run).await;
+            let mut parked = session.clone();
+            parked.status = CompanySessionStatus::Parked;
+            parked.last_used_at = co::now();
+            let turn = folder.coordinator.turn().await;
+            let committed = co::put("session", &session.id, co::to_json(&parked))
+                .and_then(|c| co::commit(folder, vec![c]));
+            drop(turn);
+            if let Err(error) = committed {
+                eprintln!(
+                    "[Pixel Agents] parking {} not recorded: {}",
+                    session.code, error.code
+                );
+            }
+            self.log_entry(
+                folder,
+                &session.id,
+                session.run_epoch,
+                CompanySessionLogEntryKind::State,
+                "Phiên đã đậu để nhường chỗ cho phiên khác.",
+            );
+            return true;
+        }
+        false
+    }
+
+    /// Stops every run and waits for the stops (the folder is closing); later starts are refused.
+    pub async fn close(&self, folder: &Folder) {
+        self.closed.store(true, Ordering::Release);
+        let runs: Vec<Arc<Run>> = lock(&self.active).values().cloned().collect();
+        for run in runs {
+            self.stop(folder, &run).await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "runs_tests.rs"]
+mod tests;
+
+/// A bridge refusal as the command failure Node reports.
+#[must_use]
+pub fn bridge_failure(error: pa_os::omp_bridge::BridgeError) -> Failure {
+    Failure::new(&error.code, error.message)
+}
+
+/// `buildCompanyModelCatalog` for one descriptor the bridge validated.
+fn bridge_catalog_entry(model: &Value) -> Value {
+    let thinking = model
+        .get("thinkingLevels")
+        .filter(|t| t.is_array())
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    json!({
+        "id": model["id"],
+        "provider": model["provider"],
+        "model": model["model"],
+        "thinking": thinking,
+        "acceptsImages": model["input"].as_array().is_some_and(|i| i.iter().any(|x| x == "image")),
+        "credentialsConfigured": model["configured"] == json!(true),
+    })
+}
+
+fn active_task(folder: &Folder, session_id: &str) -> Option<String> {
+    folder
+        .store()
+        .state()
+        .sessions
+        .get(session_id)
+        .and_then(|s| s.active_task_id.clone())
+}
+
+/// `recordRunIdentity` (callers hold the queue).
+fn record_identity(folder: &Folder, run: &Run) -> Result<(), Failure> {
+    let Some(session) = folder
+        .store()
+        .state()
+        .sessions
+        .get(&run.session_id)
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let mut value = co::to_json(&session);
+    {
+        let state = run.state();
+        if let Some(id) = &state.native_session_id {
+            value["nativeSessionId"] = json!(id);
+        }
+        if let Some(path) = &state.native_session_path {
+            value["nativeSessionPath"] = json!(path);
+        }
+        value["status"] = json!(if state.busy { "busy" } else { "idle" });
+    }
+    value["effectiveModel"] = json!(run.effective_model);
+    value["lastUsedAt"] = json!(co::now());
+    co::commit(folder, vec![co::put("session", &run.session_id, value)?])
+}
+
+/// The handoff text of a session going idle (`buildSessionHandoff` as `recordRunIdle` calls it).
+fn idle_handoff(folder: &Folder, session: &CompanySession) -> Result<String, Failure> {
+    let store = folder.store();
+    let state = store.state();
+    let raw = co::to_json(session);
+    let contract = session
+        .active_task_id
+        .as_ref()
+        .and_then(|t| state.tasks.get(t))
+        .and_then(|t| state.contracts.get(&t.contract_id))
+        .or_else(|| {
+            state.contracts.values().find(|c| {
+                c.tasks
+                    .first()
+                    .map_or(c.id.as_str(), |t| t.workstream_id.as_str())
+                    == session.workstream_id
+            })
+        })
+        .map(co::to_json);
+    let tasks: Vec<Value> = state
+        .tasks
+        .values()
+        .filter(|t| t.session_id.as_deref() == Some(session.id.as_str()))
+        .map(co::to_json)
+        .collect();
+    let evidence: Vec<Value> = state.evidence.values().map(co::to_json).collect();
+    let attempts: Vec<Value> = state
+        .attempts
+        .values()
+        .filter(|a| a.session_id == session.id)
+        .map(co::to_json)
+        .collect();
+    let at = co::now();
+    let packet = handoff::build(&handoff::HandoffInput {
+        session: &raw,
+        contract: contract.as_ref(),
+        tasks: tasks.iter().collect(),
+        evidence: evidence.iter().collect(),
+        attempts: attempts.iter().collect(),
+        next_action: if session.active_task_id.is_none() {
+            "Await the next instruction."
+        } else {
+            "Continue the assigned task."
+        },
+        generated_at: &at,
+    })?;
+    Ok(handoff::render(&packet))
+}
+
+/// `recordRunIdle` (callers hold the queue): the handoff is written, the session idles.
+fn record_idle(folder: &Folder, run: &Run) -> Result<(), Failure> {
+    if run.busy() || folder.runs.live(&run.session_id, run.run_epoch).is_none() {
+        return Ok(());
+    }
+    let Some(session) = folder
+        .store()
+        .state()
+        .sessions
+        .get(&run.session_id)
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if co::wire(&session.status) != "busy" || session.run_epoch != run.run_epoch {
+        return Ok(());
+    }
+    let text = idle_handoff(folder, &session)?;
+    let artifact = folder
+        .store()
+        .write_artifact(text.as_bytes(), "application/json")?;
+    let mut idle = session;
+    idle.status = CompanySessionStatus::Idle;
+    idle.handoff_artifact_id = Some(artifact);
+    idle.last_used_at = co::now();
+    co::commit(
+        folder,
+        vec![co::put("session", &run.session_id, co::to_json(&idle))?],
+    )?;
+    folder.runs.log_entry(
+        folder,
+        &run.session_id,
+        run.run_epoch,
+        CompanySessionLogEntryKind::State,
+        "Phiên đang rảnh, chờ chỉ thị tiếp theo.",
+    );
+    Ok(())
+}
+
+/// `onRunExited` for a run nobody stopped (callers hold the queue).
+fn record_crash(folder: &Folder, run: &Run, code: u32) -> Result<(), Failure> {
+    let Some(session) = folder
+        .store()
+        .state()
+        .sessions
+        .get(&run.session_id)
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if matches!(co::wire(&session.status).as_str(), "archived" | "stopped") {
+        return Ok(());
+    }
+    let mut crashed = session;
+    crashed.status = CompanySessionStatus::Crashed;
+    crashed.last_used_at = co::now();
+    crashed.insight = None;
+    co::commit(
+        folder,
+        vec![co::put("session", &run.session_id, co::to_json(&crashed))?],
+    )?;
+    folder.runs.log_entry(
+        folder,
+        &run.session_id,
+        run.run_epoch,
+        CompanySessionLogEntryKind::State,
+        &format!("Phiên đã sập (mã thoát {code})."),
+    );
+    Ok(())
+}
+
+fn job(run: &Arc<Run>, write: fn(&Folder, &Run) -> Result<(), Failure>) -> Job {
+    let run = Arc::clone(run);
+    Box::new(move |folder| {
+        Box::pin(async move {
+            if let Err(error) = write(&folder, &run) {
+                eprintln!(
+                    "[Pixel Agents] run of {} not recorded: {}",
+                    run.session_id, error.code
+                );
+            }
+        })
+    })
+}
+
+fn text_field<'a>(event: &'a Value, key: &str) -> Option<&'a str> {
+    event.get(key).and_then(Value::as_str)
+}
+
+/// `onNativeEvent` (usage and insight events are not recorded by this engine yet).
+fn on_native_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
+    let runs = &folder.runs;
+    match event["k"].as_str() {
+        Some("session") => {
+            {
+                let mut state = run.state();
+                if let Some(id) = text_field(event, "nativeSessionId") {
+                    state.native_session_id = Some(id.to_owned());
+                }
+                if let Some(path) = text_field(event, "nativeSessionPath") {
+                    state.native_session_path = Some(path.to_owned());
+                }
+            }
+            runs.enqueue(job(run, record_identity));
+        }
+        Some("text") => {
+            let Some(text) = text_field(event, "text") else {
+                return;
+            };
+            if !event["seq"].is_number() {
+                return;
+            }
+            let task_id = active_task(folder, &run.session_id);
+            let mut frame = json!({ "type": "companyTextDelta", "sessionId": run.session_id, "runEpoch": run.run_epoch });
+            if let Some(task) = &task_id {
+                frame["taskId"] = json!(task);
+            }
+            frame["seq"] = event["seq"].clone();
+            frame["text"] = json!(text);
+            folder.coordinator.emit(&frame);
+            let context = SessionLogContext {
+                run_epoch: run.run_epoch,
+                task_id,
+            };
+            runs.log(folder).text(&run.session_id, context, text);
+        }
+        Some("tool") => on_tool_event(folder, run, event),
+        Some("quiescent") => {
+            runs.log(folder).flush(&run.session_id);
+            if event["idle"] == json!(true) {
+                run.set_busy(false);
+                runs.enqueue(job(run, record_idle));
+            }
+        }
+        Some("error") => {
+            let code = text_field(event, "code").unwrap_or("omp_bridge_error");
+            eprintln!("[Pixel Agents] OMP run {} reported {code}.", run.session_id);
+            runs.log_entry(
+                folder,
+                &run.session_id,
+                run.run_epoch,
+                CompanySessionLogEntryKind::Error,
+                &format!("Cầu nối OMP báo lỗi: {code}."),
+            );
+        }
+        _ => {}
+    }
+}
+
+/// `onToolEvent`.
+fn on_tool_event(folder: &Folder, run: &Arc<Run>, event: &Value) {
+    let Some(call) = text_field(event, "toolCallId") else {
+        return;
+    };
+    let runs = &folder.runs;
+    let task_id = active_task(folder, &run.session_id);
+    let entry = |name: &str, text: &str, ok: Option<bool>| {
+        let mut input = SessionLogInput::new(CompanySessionLogEntryKind::Tool, run.run_epoch, text);
+        input.task_id.clone_from(&task_id);
+        input.tool_name = Some(name.to_owned());
+        input.ok = ok;
+        input
+    };
+    if event["phase"] == json!("start") {
+        let started = text_field(event, "toolName")
+            .unwrap_or("unknown")
+            .to_owned();
+        run.state()
+            .live_tools
+            .insert(call.to_owned(), started.clone());
+        let skill = (started == "read")
+            .then(|| text_field(event, "skill"))
+            .flatten()
+            .filter(|s| s.encode_utf16().count() <= SKILL_NAME_LIMIT);
+        let text = skill.map_or_else(|| started.clone(), |s| format!("{SKILL_PREFIX}{s}"));
+        runs.log(folder)
+            .record(&run.session_id, entry(&started, &text, None));
+        return;
+    }
+    let (name, quiet) = {
+        let mut state = run.state();
+        let known = state.live_tools.remove(call);
+        let name = text_field(event, "toolName")
+            .map(str::to_owned)
+            .or(known)
+            .unwrap_or_else(|| "unknown".to_owned());
+        (name, state.live_tools.is_empty() && !state.busy)
+    };
+    if event["isError"] == json!(true) {
+        runs.log(folder)
+            .record(&run.session_id, entry(&name, &name, Some(false)));
+    }
+    if quiet {
+        runs.enqueue(job(run, record_idle));
+    }
+}
+
+/// Reads one run's bridge: readiness, then its events in pipe order.
+async fn pump_bridge(weak: Weak<Folder>, run: Arc<Run>, mut rx: mpsc::Receiver<Delivery>) {
+    while let Some(delivery) = rx.recv().await {
+        match delivery {
+            Delivery::Ready => advance(&run, Phase::Ready),
+            Delivery::Event(text) => {
+                let Some(folder) = weak.upgrade() else { break };
+                if let Ok(event) = serde_json::from_str::<Value>(&text) {
+                    on_native_event(&folder, &run, &event);
+                }
+            }
+        }
+    }
+    advance(&run, Phase::Closed);
+}
+
+/// Moves a starting run on; an exit also ends a ready one.
+fn advance(run: &Run, to: Phase) {
+    run.phase.send_if_modified(|phase| {
+        let moves = *phase == Phase::Starting || (to == Phase::Exited && *phase == Phase::Ready);
+        if moves {
+            *phase = to;
+        }
+        moves
+    });
+}
+
+/// Reads the folder's PTY output and exits.
+async fn pump_port(weak: Weak<Folder>, mut rx: mpsc::Receiver<PortEvent>) {
+    while let Some(event) = rx.recv().await {
+        let Some(folder) = weak.upgrade() else { break };
+        let key = match &event {
+            PortEvent::Data { key, .. } | PortEvent::Exit { key, .. } => key.clone(),
+        };
+        let run = lock(&folder.runs.active)
+            .values()
+            .find(|r| r.key == key)
+            .cloned();
+        let Some(run) = run else { continue };
+        match event {
+            PortEvent::Data { data, .. } => {
+                folder.coordinator.emit(&json!({
+                    "type": "terminalData", "sessionId": run.session_id, "runEpoch": run.run_epoch,
+                    "seq": run.next_seq(), "data": data,
+                }));
+            }
+            PortEvent::Exit { code, .. } => on_exit(&folder, &run, code),
+        }
+    }
+}
+
+/// The PTY's process exited: `terminalClosed`, then `onRunExited`.
+fn on_exit(folder: &Folder, run: &Arc<Run>, code: u32) {
+    folder.coordinator.emit(&json!({
+        "type": "terminalClosed", "sessionId": run.session_id, "runEpoch": run.run_epoch,
+        "seq": run.next_seq(), "reason": format!("the native process exited with code {code}"),
+    }));
+    advance(run, Phase::Exited);
+    let runs = &folder.runs;
+    if !runs.forget(run) {
+        return;
+    }
+    runs.log(folder).flush(&run.session_id);
+    run.bridge.dispose();
+    if run.state().stopping {
+        return;
+    }
+    let crashed = Arc::clone(run);
+    runs.enqueue(Box::new(move |folder| {
+        Box::pin(async move {
+            if let Err(error) = record_crash(&folder, &crashed, code) {
+                eprintln!(
+                    "[Pixel Agents] exit of {} not recorded: {}",
+                    crashed.session_id, error.code
+                );
+            }
+        })
+    }));
+}

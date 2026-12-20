@@ -1,0 +1,420 @@
+//! Runs end to end over the real bridge: a fake PTY host whose "process" is an in-process
+//! extension speaking the bridge protocol on the run's own pipe, with the nonce from its env.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+
+use crate::company::core::{self, Env};
+use crate::company::error::Failure;
+use crate::company::folder::Folder;
+use crate::company::proc::{BoxFuture, PortEvent, ProcessPort, SpawnSpec};
+use crate::company::runs::{Launch, Setup};
+
+const NATIVE_FILE: &str = "C:/omp/sessions/native-1.jsonl";
+
+type Spawned = Arc<Mutex<Vec<(String, SpawnSpec)>>>;
+
+/// A PTY host that starts no process: each spawn runs a fake extension instead.
+struct FakePort {
+    events: mpsc::Sender<PortEvent>,
+    spawned: Spawned,
+    killed: Arc<Mutex<Vec<String>>>,
+}
+
+impl ProcessPort for FakePort {
+    fn spawn(&self, key: &str, spec: &SpawnSpec) -> BoxFuture<Result<u32, Failure>> {
+        self.spawned
+            .lock()
+            .expect("spawned")
+            .push((key.to_owned(), spec.clone()));
+        tokio::spawn(fake_extension(spec.env.clone()));
+        Box::pin(async { Ok(4242) })
+    }
+
+    fn kill(&self, key: &str) -> BoxFuture<()> {
+        self.killed.lock().expect("killed").push(key.to_owned());
+        let (events, key) = (self.events.clone(), key.to_owned());
+        Box::pin(async move {
+            let _ = events.send(PortEvent::Exit { key, code: 1 }).await;
+        })
+    }
+}
+
+#[cfg(windows)]
+type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type Stream = tokio::net::UnixStream;
+
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::unused_async,
+        reason = "the unix client connects asynchronously"
+    )
+)]
+async fn connect(endpoint: &str) -> Stream {
+    #[cfg(windows)]
+    {
+        tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(endpoint)
+            .expect("pipe opens")
+    }
+    #[cfg(unix)]
+    {
+        tokio::net::UnixStream::connect(endpoint)
+            .await
+            .expect("socket")
+    }
+}
+
+/// The extension side: hello, the native session, then one text delta and idle per prompt.
+async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
+    let var = |k: &str| env.get(k).cloned().unwrap_or_default();
+    let (session, epoch) = (
+        var("PIXEL_AGENTS_OMP_BRIDGE_SESSION"),
+        var("PIXEL_AGENTS_OMP_BRIDGE_EPOCH"),
+    );
+    let stream = connect(&var("PIXEL_AGENTS_OMP_BRIDGE_SOCKET")).await;
+    let (read, mut write) = tokio::io::split(stream);
+    let mut lines = BufReader::new(read).lines();
+    let send = |frame: Value| format!("{frame}\n");
+    let epoch_number: i64 = epoch.parse().expect("epoch");
+    let hello = json!({ "v": 1, "t": "hello", "sessionId": session, "runEpoch": epoch_number, "nonce": var("PIXEL_AGENTS_OMP_BRIDGE_TOKEN") });
+    write
+        .write_all(send(hello).as_bytes())
+        .await
+        .expect("hello");
+    let _ack = lines.next_line().await;
+    let event = |e: Value| json!({ "v": 1, "t": "event", "event": e });
+    let native = event(
+        json!({ "k": "session", "nativeSessionId": "native-1", "nativeSessionPath": NATIVE_FILE }),
+    );
+    write
+        .write_all(send(native).as_bytes())
+        .await
+        .expect("session");
+    let mut seq = 0;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let frame: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if frame["t"] != "prompt" {
+            continue;
+        }
+        seq += 1;
+        let result = json!({ "v": 1, "t": "prompt_result", "id": frame["id"], "sessionId": session, "runEpoch": epoch_number, "ok": true });
+        let text = event(json!({ "k": "text", "text": format!("Xin chào {seq}"), "seq": seq }));
+        let quiet = event(json!({ "k": "quiescent", "idle": true }));
+        if write.write_all(send(result).as_bytes()).await.is_err() {
+            return;
+        }
+        // A model turn takes a while: the host records the run before the turn ends.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for frame in [text, quiet] {
+            if write.write_all(send(frame).as_bytes()).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+struct Fixture {
+    folder: Arc<Folder>,
+    home: PathBuf,
+    sent: Arc<Mutex<Vec<Value>>>,
+    spawned: Spawned,
+    killed: Arc<Mutex<Vec<String>>>,
+    events: Arc<Mutex<Option<mpsc::Sender<PortEvent>>>>,
+}
+
+impl Fixture {
+    fn open(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("pa-runs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, workspace) = (root.join("home"), root.join("ws"));
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        let folder = Arc::new(Folder::open(&home, &workspace.to_string_lossy()).expect("open"));
+        folder.runs.bind(&folder);
+        let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let seen = Arc::clone(&sent);
+        folder.coordinator.set_sink(Arc::new(move |m: &Value| {
+            seen.lock().expect("sent").push(m.clone());
+        }));
+        let (spawned, killed): (Spawned, Arc<Mutex<Vec<String>>>) =
+            (Arc::default(), Arc::default());
+        let events: Arc<Mutex<Option<mpsc::Sender<PortEvent>>>> = Arc::default();
+        let (s, k, e) = (
+            Arc::clone(&spawned),
+            Arc::clone(&killed),
+            Arc::clone(&events),
+        );
+        folder.runs.configure(Setup {
+            factory: Arc::new(move |tx: mpsc::Sender<PortEvent>| {
+                *e.lock().expect("events") = Some(tx.clone());
+                Arc::new(FakePort {
+                    events: tx,
+                    spawned: Arc::clone(&s),
+                    killed: Arc::clone(&k),
+                }) as Arc<dyn ProcessPort>
+            }),
+            launch: Some(Launch {
+                file: "fake-omp".to_owned(),
+                args: vec!["--fake".to_owned()],
+                extension: "ext.js".to_owned(),
+            }),
+            catalog: Some(Vec::new()),
+        });
+        Self {
+            folder,
+            home,
+            sent,
+            spawned,
+            killed,
+            events,
+        }
+    }
+
+    async fn run(&self, kind: &str, msg: Value) -> Result<Vec<Value>, Failure> {
+        let msg: Map<String, Value> = serde_json::from_value(msg).expect("msg");
+        let env = Env {
+            dist_dir: std::path::Path::new(""),
+            home: &self.home,
+        };
+        core::run(kind, &msg, Some("r1"), &self.folder, env).await
+    }
+
+    fn session(&self, id: &str) -> Value {
+        crate::company::coordinator::to_json(&self.folder.store().state().sessions.get(id).cloned())
+    }
+
+    fn frames(&self, kind: &str) -> Vec<Value> {
+        self.sent
+            .lock()
+            .expect("sent")
+            .iter()
+            .filter(|f| f["type"] == kind)
+            .cloned()
+            .collect()
+    }
+
+    fn logged(&self) -> String {
+        self.frames("companySessionLog")
+            .iter()
+            .map(|f| {
+                f["entries"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    async fn until(&self, what: &str, check: impl Fn(&Self) -> bool) {
+        for _ in 0..200 {
+            if check(self) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "timed out waiting for {what}: {:?}",
+            self.sent
+                .lock()
+                .expect("sent")
+                .iter()
+                .map(|f| f["type"].clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    async fn exit(&self, key: &str, code: u32) {
+        let events = self
+            .events
+            .lock()
+            .expect("events")
+            .clone()
+            .expect("port made");
+        events
+            .send(PortEvent::Exit {
+                key: key.to_owned(),
+                code,
+            })
+            .await
+            .expect("exit");
+    }
+}
+
+fn chat_prompt(text: &str, target: Option<&str>) -> Value {
+    let mut prompt =
+        json!({ "text": text, "delivery": "prompt", "mode": "chat", "requestId": "p1" });
+    if let Some(target) = target {
+        prompt["targetSessionId"] = json!(target);
+    }
+    json!({ "prompt": prompt })
+}
+
+// TC-RUNS-01: a chat prompt mints a session, starts omp in a contained PTY through the bridge,
+// streams its text, idles it with a handoff; the next prompt reuses the run; a dead child crashes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_prompt_runs_omp_and_a_dead_child_crashes_its_session() {
+    let f = Fixture::open("prompt");
+    let replies = f
+        .run("companyPromptSubmit", chat_prompt("hello", None))
+        .await
+        .expect("submit");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("routed session")
+        .to_owned();
+    assert_eq!(replies[0]["requestId"], "p1");
+    assert_eq!(replies[0]["ok"], true);
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    let session = f.session(&id);
+    assert_eq!(session["role"], "chat");
+    assert_eq!(session["nativeSessionId"], "native-1");
+    assert_eq!(session["nativeSessionPath"], NATIVE_FILE);
+    assert!(session["handoffArtifactId"].is_string(), "{session}");
+    let prompt = f
+        .folder
+        .store()
+        .state()
+        .prompts
+        .values()
+        .next()
+        .cloned()
+        .expect("prompt");
+    assert_eq!(prompt.target_session_id.as_deref(), Some(id.as_str()));
+    let deltas = f.frames("companyTextDelta");
+    assert_eq!(deltas[0]["text"], "Xin chào 1");
+    assert_eq!(deltas[0]["runEpoch"], 1);
+    assert_ne!(f.frames("companyStateChanged").len(), 0);
+    f.until("idle log", |f| f.logged().contains("Phiên đang rảnh"))
+        .await;
+    assert!(
+        f.logged().starts_with("Phiên đã khởi động."),
+        "{}",
+        f.logged()
+    );
+    assert!(f.logged().contains("Xin chào 1"), "{}", f.logged());
+    let (key, spec) = f.spawned.lock().expect("spawned")[0].clone();
+    assert_eq!(key, format!("{id}:1"));
+    assert_eq!(spec.file, "fake-omp");
+    assert_eq!(
+        &spec.args[..5],
+        [
+            "--fake",
+            "--extension",
+            "ext.js",
+            "--model",
+            session["requestedModel"].as_str().expect("model")
+        ]
+    );
+    assert_eq!(spec.env.get("PIXEL_AGENTS_OMP_BRIDGE_SESSION"), Some(&id));
+    assert_eq!(
+        spec.env.get("TERM").map(String::as_str),
+        Some("xterm-256color")
+    );
+    assert_eq!(
+        spec.env
+            .get("PIXEL_AGENTS_OMP_BRIDGE_TOKEN")
+            .map(String::len),
+        Some(64)
+    );
+
+    f.run("companyPromptSubmit", chat_prompt("again", Some(&id)))
+        .await
+        .expect("again");
+    f.until("second delta", |f| f.frames("companyTextDelta").len() == 2)
+        .await;
+    f.until("idle again", |f| f.session(&id)["status"] == "idle")
+        .await;
+    assert_eq!(
+        f.spawned.lock().expect("spawned").len(),
+        1,
+        "the live run took the prompt"
+    );
+
+    f.exit(&key, 3).await;
+    f.until("crashed", |f| f.session(&id)["status"] == "crashed")
+        .await;
+    f.until("crash log", |f| {
+        f.logged().contains("Phiên đã sập (mã thoát 3).")
+    })
+    .await;
+    assert_eq!(
+        f.frames("terminalClosed")[0]["reason"],
+        "the native process exited with code 3"
+    );
+    assert!(f.folder.runs.of(&id).is_none());
+}
+
+// TC-RUNS-02: a kill stops the live run on purpose (no crash), a restart of the crashed chat
+// reopens its OMP file at the next epoch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kill_is_not_a_crash_and_a_restart_resumes_the_omp_file() {
+    let f = Fixture::open("kill");
+    let replies = f.run("companyChatNew", json!({})).await.expect("new chat");
+    let id = replies[0]["sessionId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    f.until("live", |f| {
+        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
+    })
+    .await;
+    assert_eq!(f.session(&id)["status"], "idle");
+    f.run(
+        "companySessionControl",
+        json!({ "sessionId": id, "action": "kill", "runEpoch": 1 }),
+    )
+    .await
+    .expect("kill");
+    assert_eq!(f.session(&id)["status"], "stopped");
+    assert_eq!(f.session(&id)["runEpoch"], 2);
+    assert_eq!(
+        f.killed.lock().expect("killed").as_slice(),
+        [format!("{id}:1")]
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        f.session(&id)["status"],
+        "stopped",
+        "the exit of a stopped run is no crash"
+    );
+    assert!(
+        f.logged()
+            .contains("Phiên đã dừng theo yêu cầu của người dùng."),
+        "{}",
+        f.logged()
+    );
+
+    f.run(
+        "companySessionControl",
+        json!({ "sessionId": id, "action": "restart", "runEpoch": 2 }),
+    )
+    .await
+    .expect("restart");
+    assert_eq!(f.session(&id)["runEpoch"], 3);
+    let (key, spec) = f.spawned.lock().expect("spawned")[1].clone();
+    assert_eq!(key, format!("{id}:3"));
+    let resume = spec
+        .args
+        .iter()
+        .position(|a| a == "--resume")
+        .expect("resumes");
+    assert_eq!(spec.args[resume + 1], NATIVE_FILE);
+    f.until("reopened", |f| f.session(&id)["status"] == "idle")
+        .await;
+    assert!(
+        f.logged()
+            .contains("Phiên đã được mở lại từ file phiên OMP đã lưu."),
+        "{}",
+        f.logged()
+    );
+}

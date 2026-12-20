@@ -376,6 +376,7 @@ impl Registry {
             .await
             .unwrap_or_else(|e| Err(Failure::new("company_store_io", e.to_string())));
         let folder = Arc::new(finished.map_err(refused)?);
+        folder.runs.bind(&folder);
         folder.serve_broker().map_err(refused)?;
         self.bind_coordinator(&folder);
         if let Some(life) = self.life.get() {
@@ -451,6 +452,8 @@ impl Registry {
                     state.active = None;
                 }
             }
+            // Every live run stops, and its process is gone, before the folder is released.
+            folder.runs.close(&folder).await;
             if let Some(life) = self.life.get() {
                 life.closed(folder).await;
             }
