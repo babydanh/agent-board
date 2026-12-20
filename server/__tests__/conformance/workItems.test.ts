@@ -931,6 +931,28 @@ for (const implementation of implementations) {
     );
 
     it.runIf(implementation.rust)(
+      'TC-CONF-WI-CLOSE-02 a dispose sent again after the close ended gets the answer that close gave',
+      async () => {
+        // The last save fails: Rust's temp file name is taken by a folder.
+        fs.mkdirSync(path.join(world.namespaceDir, 'work-items.json.rust.tmp'));
+        await w()
+          .service.setRole({
+            requestId: rid(),
+            agent: { kind: 'session', sessionId: 's-any' },
+            description: 'Vai',
+          })
+          .catch(() => undefined);
+        await w().dispose();
+        wiring = undefined;
+        // As the answer a pipe drop lost: the tombstone answers, not the unknown-folder default.
+        const again = await implementation
+          .client()
+          .call<{ flushed: boolean }>('workItems.dispose', { namespaceDir: world.namespaceDir });
+        expect(again).toEqual({ flushed: false });
+      },
+    );
+
+    it.runIf(implementation.rust)(
       'TC-CONF-WI-CLOSE-02 a close past CLOSE_WAIT rejects with settled, holds the lock, and a new start gets work_items_closing',
       async () => {
         world.coordinator.add({ id: 's-worker' });
