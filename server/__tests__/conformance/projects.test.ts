@@ -1277,6 +1277,41 @@ describe.skipIf(!hasRust)(
       }
     }, 600_000);
 
+    it('TC-CONF-PROJ-16 a request past the frame limit only in UTF-8 bytes gets its generic failure and the pipe stays up', async () => {
+      const world = await createWorld();
+      const impl = rustImplementation();
+      try {
+        const { seam } = await impl.start(world);
+        const sock = socket(seam, 'sock-big-utf8');
+        // 3 bytes each in UTF-8: about 5.6 Mi UTF-16 units, past 16 MiB on the pipe.
+        const huge = 'ệ'.repeat(5_600_000);
+        const [refused] = await sock.ask({
+          type: 'projectComment',
+          requestId: rid(152),
+          checkout: world.feature,
+          file: 'a.txt',
+          line: 1,
+          snippet: '',
+          content: huge,
+          receivingSessionId: AGENT_SESSION,
+        });
+        expect(refused).toMatchObject({
+          type: 'projectCommandResult',
+          requestId: rid(152),
+          ok: false,
+        });
+        const [settings] = await sock.ask({
+          type: 'projectSettingsRequest',
+          requestId: rid(153),
+          nodeId: 'p-alpha',
+        });
+        expect(settings?.type).toBe('projectSettings');
+      } finally {
+        await impl.stop();
+        destroyWorld(world);
+      }
+    }, 600_000);
+
     it('TC-CONF-PROJ-14 after its generation closed, or without one, a frame is refused and runs nothing', async () => {
       const world = await createWorld();
       const serve = await startServe(rustEnv(world), SERVICES);

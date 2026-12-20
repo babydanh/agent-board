@@ -126,23 +126,24 @@ interface Resent {
   lost: boolean;
 }
 
-/** A reverse call Rust made, kept by its key: running, or settled at `settledAt`. */
-interface Answer {
-  readonly promise: Promise<unknown>;
-  settledAt: number | undefined;
-}
-
 const FALLBACK_REQUEST_ID = '00000000-0000-4000-8000-000000000000';
 /**
  * How long a settled reverse-call answer is kept: past Rust's longest resend window
- * (`SESSION_CALL`, 15 min in service.rs), whatever the count, so a resend never runs twice.
+ * (`SESSION_CALL`, 15 min in service.rs), so a resend never runs twice.
  */
 const ANSWER_TTL_MS = 20 * 60_000;
 /**
- * The largest request sent to Rust, as JSON: the pipe closes on a frame past 16 MiB, and a resend
- * would close it again at every resync. A bigger request gets its generic failure here.
+ * At most this many keyed answers (well past Rust's own 256): the oldest settled go first, a
+ * running one never does (Rust may still ask for it).
  */
-const MAX_REQUEST_CHARS = 15 * 1024 * 1024;
+const ANSWERS_KEPT = 1024;
+/**
+ * The largest request sent to Rust, as UTF-8 JSON: the pipe frame limit is 16 MiB in bytes; the
+ * rest is room for the call id, socket id, replica and envelope. A bigger request gets its generic
+ * failure here; a whole frame still past the limit is refused by the client (`frame_too_large`),
+ * which fails the request too, never a resend.
+ */
+const MAX_REQUEST_BYTES = 15 * 1024 * 1024;
 
 /** One counter per Node process, never reset (design §12b.2 RR item 1). */
 let replicaVersion = 0;
@@ -201,7 +202,9 @@ export const rustProjects: ((client: RustRpcClient) => ProjectsSeam) | undefined
   /** Socket closes the pipe lost: void, sent again at the next resync. */
   const unsentClosed = new Set<string>();
   const resent = new Map<string, Resent>();
-  const answers = new Map<string, Answer>();
+  /** Keyed reverse calls: running, or settled (then also in `settledAt`, oldest first). */
+  const answers = new Map<string, Promise<unknown>>();
+  const settledAt = new Map<string, number>();
   let node: ProjectsNodeSide | null = null;
   /** The replica body last carried to Rust, as JSON; null = send it with the next call. */
   let lastSent: string | null = null;
@@ -357,20 +360,21 @@ export const rustProjects: ((client: RustRpcClient) => ProjectsSeam) | undefined
   const once = (key: unknown, run: () => Promise<unknown>): Promise<unknown> => {
     if (typeof key !== 'string') return run();
     const known = answers.get(key);
-    if (known !== undefined) return known.promise;
-    const answer: Answer = { promise: run(), settledAt: undefined };
+    if (known !== undefined) return known;
+    const answer = run();
     const settled = (): void => {
-      answer.settledAt = Date.now();
+      settledAt.set(key, Date.now());
     };
-    answer.promise.then(settled, settled);
+    answer.then(settled, settled);
     answers.set(key, answer);
+    // Oldest settled first; a running answer is never in `settledAt`, so never let go.
     const now = Date.now();
-    for (const [old, entry] of answers) {
-      // A running answer is never let go: Rust may still ask for it.
-      if (entry.settledAt === undefined) continue;
-      if (now - entry.settledAt > ANSWER_TTL_MS) answers.delete(old);
+    for (const [old, at] of settledAt) {
+      if (now - at <= ANSWER_TTL_MS && answers.size <= ANSWERS_KEPT) break;
+      settledAt.delete(old);
+      answers.delete(old);
     }
-    return answer.promise;
+    return answer;
   };
   /** A reverse call's answer with the replica read after it (design §12b.2 RR item 2). */
   const withReplica = async (run: () => Promise<unknown>): Promise<unknown> => {
@@ -516,7 +520,7 @@ export const rustProjects: ((client: RustRpcClient) => ProjectsSeam) | undefined
       if (!context.privileged) return handleProjectMessage(msg, sendTo, { privileged: false });
       if (typeof msg.type !== 'string' || PROJECT_REQUEST_TYPES[msg.type] !== true) return false;
       const requestId = typeof msg.requestId === 'string' ? msg.requestId : FALLBACK_REQUEST_ID;
-      if (JSON.stringify(msg).length > MAX_REQUEST_CHARS) {
+      if (Buffer.byteLength(JSON.stringify(msg), 'utf8') > MAX_REQUEST_BYTES) {
         sendTo(projectRequestFailure(msg, requestId));
         return true;
       }
