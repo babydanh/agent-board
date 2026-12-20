@@ -7,7 +7,14 @@ import * as path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { assertBoardBuilt, boardEnv, DEFAULT_BOARD_CMD, REPO_ROOT } from '../src/launch.js';
+import {
+  assertBoardBuilt,
+  boardEngine,
+  boardEnv,
+  DEFAULT_BOARD_CMD,
+  REPO_ROOT,
+  resolveCommand,
+} from '../src/launch.js';
 
 const roots: string[] = [];
 function tempRoot(withCli: boolean): string {
@@ -71,5 +78,45 @@ describe('the default board command needs the CLI bundle', () => {
 
   it('does not check another board command', () => {
     expect(() => assertBoardBuilt('target/debug/pa-cli', tempRoot(false))).not.toThrow();
+  });
+});
+
+describe('the board command line (PIXEL_AGENTS_BOARD_CMD takes arguments)', () => {
+  const exe = path.join(REPO_ROOT, 'contract', 'no-such-host.exe');
+
+  it('keeps a bare engine name as an argument, even when the repo has a folder of that name', () => {
+    expect(fs.existsSync(path.join(REPO_ROOT, 'rust'))).toBe(true);
+    expect(resolveCommand(`${exe} --engine rust`)).toEqual({
+      file: exe,
+      args: ['--engine', 'rust'],
+    });
+  });
+
+  it('keeps --engine=rust as one argument', () => {
+    expect(resolveCommand(`${exe} --engine=rust`).args).toEqual(['--engine=rust']);
+  });
+
+  it('turns a repo-relative path into an absolute one', () => {
+    const { file, args } = resolveCommand('node dist/cli.js');
+    expect([file, args]).toEqual([process.execPath, [path.join(REPO_ROOT, 'dist', 'cli.js')]]);
+  });
+
+  it('honours double quotes around a path with spaces', () => {
+    expect(resolveCommand(`"${exe}" --engine node`)).toEqual({
+      file: exe,
+      args: ['--engine', 'node'],
+    });
+  });
+});
+
+describe('the engine under test', () => {
+  it.each([
+    ['node dist/cli.js', 'node'],
+    ['V:/t/pixel-agents.exe --engine rust', 'rust'],
+    ['V:/t/pixel-agents.exe --engine=rust', 'rust'],
+    ['V:/t/pixel-agents.exe --engine node', 'node'],
+    ['V:/t/pixel-agents.exe', 'node'],
+  ])('%s runs the %s engine', (command, engine) => {
+    expect(boardEngine(command)).toBe(engine);
   });
 });
