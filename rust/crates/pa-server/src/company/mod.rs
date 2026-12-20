@@ -15,6 +15,7 @@ pub mod fields;
 pub mod files;
 pub mod folder;
 pub mod handoff;
+pub mod host;
 pub mod inflight;
 pub mod ledger;
 pub mod log_actor;
