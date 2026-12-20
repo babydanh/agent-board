@@ -394,4 +394,35 @@ mod tests {
         let owner = gate(true, &leases, Some("C:/work"));
         assert!(owner.allows_delivery(&json!({ "type": "brandNewBroadcast" })));
     }
+
+    /// TC-EGRESS-02: the types the 3.10 (b) company core now sends (work items, squad, the
+    /// fleet / projects / ledger replies) never reach a read-only socket; the owner gets them.
+    #[test]
+    fn types_added_in_3_10_b_stay_with_privileged_sockets() {
+        let leases = TerminalLeases::default();
+        let observer = gate(false, &leases, Some("C:/work"));
+        let owner = gate(true, &leases, Some("C:/work"));
+        for kind in [
+            "companyWorkItems",
+            "companySquad",
+            "companySquadLive",
+            "fleetSnapshot",
+            "fleetCommandResult",
+            "projectTreeSnapshot",
+            "projectCommandResult",
+            "ledgerCommandResult",
+            "ledgerTimeline",
+            "ledgerOpenSpecFile",
+        ] {
+            let message = json!({ "type": kind });
+            assert!(
+                !observer.allows_delivery(&message),
+                "{kind} leaked to a read-only socket"
+            );
+            assert!(
+                owner.allows_delivery(&message),
+                "{kind} withheld from the owner"
+            );
+        }
+    }
 }
