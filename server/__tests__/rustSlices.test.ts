@@ -161,9 +161,13 @@ function runBoard(services: string): { status: number | null; output: string } {
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith('PIXEL_AGENTS_')) env[key] = value;
   }
+  // Dropped with the other PIXEL_AGENTS_* above: the board's git guard scans an empty folder.
+  const guardRoots = path.join(tempHome, 'git-guard-roots');
+  fs.mkdirSync(guardRoots, { recursive: true });
   Object.assign(env, {
     HOME: tempHome,
     USERPROFILE: tempHome,
+    PIXEL_AGENTS_GIT_GUARD_ROOTS: guardRoots,
     // A pipe nobody serves: the check must refuse before any connect.
     PIXEL_AGENTS_RPC:
       process.platform === 'win32'
