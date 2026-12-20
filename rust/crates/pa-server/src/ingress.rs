@@ -14,7 +14,7 @@
 //! asked.
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
@@ -26,8 +26,9 @@ pub const PENDING_CODE: &str = "engine_rust_pending";
 pub const PENDING_REASON: &str =
     "Lệnh này chưa chạy trên engine rust (task 3.10 b/c); chạy board với --engine node.";
 
-/// Where a reply goes: the socket that sent the message.
-pub trait Outbound {
+/// Where a reply goes: the socket that sent the message. Shared, so a
+/// command that answers later (an async family) keeps its socket's sender.
+pub trait Outbound: Send + Sync {
     /// Sends one reply to this socket (no egress filter, as Node's direct replies).
     fn reply(&self, message: Value);
 }
@@ -44,7 +45,7 @@ pub struct SocketInfo {
 /// What the front door does with one client message.
 pub trait Ingress: Send + Sync {
     /// Handles one parsed client message (a JSON object).
-    fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &dyn Outbound);
+    fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &Arc<dyn Outbound>);
     /// The socket closed: forget its per-socket state.
     fn socket_closed(&self, _socket_id: &str) {}
 }
@@ -445,7 +446,15 @@ impl PendingIngress {
 }
 
 impl Ingress for PendingIngress {
-    fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &dyn Outbound) {
+    fn handle(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &Arc<dyn Outbound>) {
+        self.handle_on(socket, msg, out.as_ref());
+    }
+}
+
+impl PendingIngress {
+    /// [`Ingress::handle`] on a borrowed sender: the families the Rust
+    /// engine does not run get their refusal or pending failure here.
+    pub fn handle_on(&self, socket: &SocketInfo, msg: &Map<String, Value>, out: &dyn Outbound) {
         let Some(kind) = text(msg, "type") else {
             return;
         };
@@ -499,7 +508,7 @@ mod tests {
             privileged,
         };
         if let Some(map) = msg.as_object() {
-            ingress.handle(&socket, map, &out);
+            ingress.handle_on(&socket, map, &out);
         }
         out.0.into_inner().unwrap_or_default()
     }
@@ -716,10 +725,10 @@ mod tests {
         for i in 0..400 {
             let mut msg = Map::new();
             msg.insert("type".to_owned(), json!(format!("{hostile}{i}")));
-            ingress.handle(&socket, &msg, &out);
+            ingress.handle_on(&socket, &msg, &out);
             let mut plain = Map::new();
             plain.insert("type".to_owned(), json!(format!("plainType{i}")));
-            ingress.handle(&socket, &plain, &out);
+            ingress.handle_on(&socket, &plain, &out);
         }
         let reported = ingress
             .reported

@@ -14,6 +14,7 @@ getrandom.workspace = true
 pa-domain = { path = "../pa-domain" }
 pa-os = { path = "../pa-os" }
 pa-protocol = { path = "../pa-protocol" }
+pa-rpc = { path = "../pa-rpc" }
 pa-services = { path = "../pa-services" }
 # redactTokenQuery's two patterns.
 regex.workspace = true

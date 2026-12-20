@@ -470,7 +470,7 @@ impl Outbound for SocketOut {
     }
 }
 
-fn dispatch(state: &Shared, socket: &SocketInfo, out: &SocketOut, raw: &str) {
+fn dispatch(state: &Shared, socket: &SocketInfo, out: &Arc<dyn Outbound>, raw: &str) {
     // Malformed JSON and non-objects are ignored, as Node does.
     let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(raw) else {
         return;
@@ -505,10 +505,10 @@ async fn run_socket(state: St, mut socket: WebSocket, privileged: bool) {
         socket_id: crate::discovery::random_uuid().unwrap_or_default(),
         privileged,
     };
-    let out = SocketOut {
+    let out: Arc<dyn Outbound> = Arc::new(SocketOut {
         gate: Arc::clone(&gate),
         queue: Arc::clone(&queue),
-    };
+    });
     loop {
         tokio::select! {
             incoming = socket.recv() => match incoming {

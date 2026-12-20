@@ -1,0 +1,399 @@
+//! `CompanyWorkspaceRegistry`: the open company folders, the active one,
+//! the recent list and display names, and the `companyWorkspaces` list the
+//! board shows (`server/src/company/workspaceRegistry.ts`).
+//!
+//! Scope: one [`Registry`] per board process. Opens, ensures and forgets run
+//! one at a time (Node's promise queue), the folder map is read at any time.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde_json::{Value, json};
+
+use crate::company::config;
+use crate::company::error::Failure;
+use crate::company::folder::Folder;
+use crate::egress::{CompanyViewSource, path_key};
+
+/// `COMPANY_WORKSPACE_PUSH_REQUEST_ID`: the correlation id of a pushed snapshot.
+pub const PUSH_REQUEST_ID: &str = "00000000-0000-4000-8000-000000000000";
+/// `COMPANY_WORKSPACE_SESSION_LIMIT`.
+const SESSION_LIMIT: usize = 100;
+
+/// Where registry pushes go (the front door's egress-gated broadcast).
+pub type Broadcast = Arc<dyn Fn(&Value) + Send + Sync>;
+
+#[derive(Default)]
+struct State {
+    folders: Vec<Arc<Folder>>,
+    active: Option<String>,
+    last_published: Option<String>,
+}
+
+/// The folder list of one board.
+pub struct Registry {
+    home: PathBuf,
+    state: Mutex<State>,
+    queue: tokio::sync::Mutex<()>,
+    broadcast: Broadcast,
+}
+
+impl std::fmt::Debug for Registry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Registry")
+            .field("home", &self.home)
+            .finish_non_exhaustive()
+    }
+}
+
+fn workspace_refused(message: String) -> Failure {
+    Failure::new("workspace_invalid", message)
+}
+
+/// `resolveFolder` of `workspaceRegistry.ts`: the canonical folder, or Node's refusal.
+fn resolve_folder(input: &str) -> Result<PathBuf, Failure> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(workspace_refused("Cần chọn một thư mục để mở.".to_owned()));
+    }
+    let requested = std::path::absolute(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+    let shown = requested.to_string_lossy().into_owned();
+    let meta = std::fs::metadata(&requested)
+        .map_err(|_| workspace_refused(format!("Không tìm thấy thư mục: {shown}")))?;
+    if !meta.is_dir() {
+        return Err(workspace_refused(format!(
+            "Đường dẫn không phải là thư mục: {shown}"
+        )));
+    }
+    Ok(requested)
+}
+
+fn rank(status: &str) -> u8 {
+    match status {
+        "waiting_input" => 0,
+        "starting" | "busy" => 1,
+        _ => 2,
+    }
+}
+
+/// `countCompanyWork`: (working, waiting).
+fn work_counts(snapshot: &Value) -> (usize, usize) {
+    let list = |key: &str| snapshot[key].as_array().cloned().unwrap_or_default();
+    let status = |v: &Value, s: &str| v["status"].as_str() == Some(s);
+    let sessions = list("sessions");
+    let working = sessions
+        .iter()
+        .filter(|s| rank(s["status"].as_str().unwrap_or("")) == 1)
+        .count();
+    let waiting = sessions
+        .iter()
+        .filter(|s| status(s, "waiting_input"))
+        .count()
+        + list("questions")
+            .iter()
+            .filter(|q| status(q, "pending"))
+            .count()
+        + list("contracts")
+            .iter()
+            .filter(|c| status(c, "awaiting_approval"))
+            .count();
+    (working, waiting)
+}
+
+/// `companyWorkspaceSessions`.
+fn workspace_sessions(snapshot: &Value) -> Vec<Value> {
+    let mut sessions: Vec<Value> = snapshot["sessions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s["status"].as_str() != Some("archived"))
+        .collect();
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
+    sessions.sort_by(|a, b| {
+        rank(a["status"].as_str().unwrap_or(""))
+            .cmp(&rank(b["status"].as_str().unwrap_or("")))
+            .then_with(|| natural_cmp(&text(a, "code"), &text(b, "code")))
+            .then_with(|| text(a, "id").cmp(&text(b, "id")))
+    });
+    sessions
+        .into_iter()
+        .take(SESSION_LIMIT)
+        .map(|s| json!({ "id": s["id"], "code": s["code"], "name": s["name"], "role": s["role"], "status": s["status"] }))
+        .collect()
+}
+
+/// `localeCompare(.., 'en', { numeric: true })` for session codes such as `S2` / `S10`.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let split = |s: &str| {
+        let digits = s.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let prefix = &s[..s.len() - digits.len()];
+        (prefix.to_lowercase(), digits.parse::<u64>().ok())
+    };
+    split(a).cmp(&split(b)).then_with(|| a.cmp(b))
+}
+
+impl Registry {
+    /// An empty registry over `home`'s config and company namespaces.
+    #[must_use]
+    pub fn new(home: PathBuf, broadcast: Broadcast) -> Self {
+        Self {
+            home,
+            state: Mutex::default(),
+            queue: tokio::sync::Mutex::new(()),
+            broadcast,
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The home the namespaces live under.
+    #[must_use]
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// The active folder.
+    #[must_use]
+    pub fn active(&self) -> Option<Arc<Folder>> {
+        let state = self.state();
+        let key = state.active.as_ref()?;
+        state.folders.iter().find(|f| &f.key == key).cloned()
+    }
+
+    /// The open folder at `workspace` (any spelling).
+    #[must_use]
+    pub fn folder_for(&self, workspace: &str) -> Option<Arc<Folder>> {
+        let key = path_key(workspace);
+        self.state().folders.iter().find(|f| f.key == key).cloned()
+    }
+
+    /// The open folder holding `id`.
+    #[must_use]
+    pub fn folder_holding(&self, id: &str) -> Option<Arc<Folder>> {
+        self.state()
+            .folders
+            .iter()
+            .find(|f| f.holds_id(id))
+            .cloned()
+    }
+
+    /// Every open folder, in open order.
+    #[must_use]
+    pub fn open_folders(&self) -> Vec<Arc<Folder>> {
+        self.state().folders.clone()
+    }
+
+    /// `entries()`: open folders first, then recent ones that still exist.
+    #[must_use]
+    pub fn entries(&self) -> Vec<Value> {
+        let names = config::names(&self.home);
+        let (folders, active) = {
+            let state = self.state();
+            (state.folders.clone(), state.active.clone())
+        };
+        let mut out = Vec::new();
+        for folder in &folders {
+            let snapshot = folder.snapshot();
+            let (working, waiting) = work_counts(&snapshot);
+            let mut entry = json!({ "path": folder.path });
+            if let Some(name) = config::name_for(&names, &folder.path) {
+                entry["name"] = json!(name);
+            }
+            entry["active"] = json!(active.as_deref() == Some(folder.key.as_str()));
+            entry["open"] = json!(true);
+            entry["working"] = json!(working);
+            entry["waiting"] = json!(waiting);
+            if !Path::new(&folder.path).is_dir() {
+                entry["missing"] = json!(true);
+            }
+            entry["sessions"] = Value::from(workspace_sessions(&snapshot));
+            out.push(entry);
+        }
+        for recent in config::recents(&self.home) {
+            let key = path_key(&recent);
+            if folders.iter().any(|f| f.key == key) || !Path::new(&recent).is_dir() {
+                continue;
+            }
+            let mut entry = json!({ "path": recent });
+            if let Some(name) = config::name_for(&names, &recent) {
+                entry["name"] = json!(name);
+            }
+            entry["active"] = json!(false);
+            entry["open"] = json!(false);
+            entry["working"] = json!(0);
+            entry["waiting"] = json!(0);
+            out.push(entry);
+        }
+        out
+    }
+
+    /// `publishWorkspaces`: broadcasts the list when it changed.
+    pub fn publish(&self) {
+        let workspaces = self.entries();
+        let text = serde_json::to_string(&workspaces).unwrap_or_default();
+        {
+            let mut state = self.state();
+            if state.last_published.as_deref() == Some(text.as_str()) {
+                return;
+            }
+            state.last_published = Some(text);
+        }
+        (self.broadcast)(&json!({ "type": "companyWorkspaces", "workspaces": workspaces }));
+    }
+
+    fn push_snapshot(&self, folder: &Folder) {
+        (self.broadcast)(&json!({
+            "type": "companySnapshot",
+            "requestId": PUSH_REQUEST_ID,
+            "snapshot": folder.snapshot(),
+            "workspacePath": folder.path,
+        }));
+    }
+
+    fn open_folder(&self, requested: &Path) -> Result<Arc<Folder>, Failure> {
+        let shown = requested.to_string_lossy().into_owned();
+        let folder = Folder::open(&self.home, &shown).map_err(|error| {
+            Failure::new(
+                "workspace_open_failed",
+                format!(
+                    "Không mở được thư mục công ty: {shown}. {}",
+                    error.message.unwrap_or_default()
+                ),
+            )
+        })?;
+        let mut state = self.state();
+        if let Some(existing) = state.folders.iter().find(|f| f.key == folder.key) {
+            return Ok(Arc::clone(existing));
+        }
+        let folder = Arc::new(folder);
+        state.folders.push(Arc::clone(&folder));
+        Ok(folder)
+    }
+
+    /// `open`: opens (or finds) the folder, remembers it and makes it active.
+    ///
+    /// # Errors
+    /// `workspace_invalid` or `workspace_open_failed` with Node's message.
+    pub async fn open(&self, workspace: &str) -> Result<Arc<Folder>, Failure> {
+        let _turn = self.queue.lock().await;
+        let requested = resolve_folder(workspace)?;
+        let folder = match self.folder_for(&requested.to_string_lossy()) {
+            Some(folder) => folder,
+            None => self.open_folder(&requested)?,
+        };
+        config::remember(&self.home, &folder.path);
+        self.state().active = Some(folder.key.clone());
+        self.publish();
+        self.push_snapshot(&folder);
+        Ok(folder)
+    }
+
+    /// `ensure`: the open folder at `workspace`, opened (not activated) when it is not.
+    ///
+    /// # Errors
+    /// As [`Registry::open`].
+    pub async fn ensure(&self, workspace: &str) -> Result<Arc<Folder>, Failure> {
+        let _turn = self.queue.lock().await;
+        let requested = resolve_folder(workspace)?;
+        if let Some(folder) = self.folder_for(&requested.to_string_lossy()) {
+            return Ok(folder);
+        }
+        let folder = self.open_folder(&requested)?;
+        self.publish();
+        self.push_snapshot(&folder);
+        Ok(folder)
+    }
+
+    /// `forget`: off the recent list, closed when open and idle.
+    ///
+    /// # Errors
+    /// `workspace_busy` while the folder has work; `company_command_failed` when the list cannot be saved.
+    pub async fn forget(&self, workspace: &str) -> Result<(), Failure> {
+        let _turn = self.queue.lock().await;
+        let open = self.folder_for(workspace);
+        if let Some(folder) = &open {
+            let (working, waiting) = work_counts(&folder.snapshot());
+            if working > 0 || waiting > 0 {
+                return Err(Failure::new(
+                    "workspace_busy",
+                    "Thư mục này còn phiên đang chạy hoặc đang chờ bạn. Hãy xử lý xong rồi gỡ.",
+                ));
+            }
+        }
+        if !config::forget(&self.home, workspace) {
+            return Err(Failure::new(
+                "company_command_failed",
+                "Không lưu được danh sách thư mục.",
+            ));
+        }
+        if let Some(folder) = open {
+            let mut state = self.state();
+            state.folders.retain(|f| f.key != folder.key);
+            if state.active.as_deref() == Some(folder.key.as_str()) {
+                state.active = None;
+            }
+        }
+        self.publish();
+        Ok(())
+    }
+
+    /// `setFolderName`.
+    ///
+    /// # Errors
+    /// `company_command_failed` when the name cannot be saved.
+    pub fn set_name(&self, canonical: &str, name: Option<&str>) -> Result<(), Failure> {
+        if !config::set_name(&self.home, canonical, name) {
+            return Err(Failure::new(
+                "company_command_failed",
+                "Không lưu được tên thư mục.",
+            ));
+        }
+        self.publish();
+        Ok(())
+    }
+}
+
+impl CompanyViewSource for Registry {
+    fn active_path(&self) -> Option<String> {
+        self.active().map(|f| f.path.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_codes_sort_numerically() {
+        assert_eq!(natural_cmp("S2", "S10"), std::cmp::Ordering::Less);
+        assert_eq!(natural_cmp("S10", "S9"), std::cmp::Ordering::Greater);
+    }
+
+    #[test]
+    fn waiting_counts_sessions_questions_and_contracts() {
+        let snapshot = json!({
+            "sessions": [{ "status": "busy" }, { "status": "waiting_input" }, { "status": "idle" }],
+            "questions": [{ "status": "pending" }],
+            "contracts": [{ "status": "awaiting_approval" }, { "status": "approved" }],
+        });
+        assert_eq!(work_counts(&snapshot), (1, 3));
+    }
+
+    #[tokio::test]
+    async fn a_missing_folder_is_refused_with_nodes_message() {
+        let registry = Registry::new(std::env::temp_dir(), Arc::new(|_: &Value| {}));
+        let missing = std::env::temp_dir().join("pa-registry-no-such-folder-x1");
+        let error = registry
+            .open(&missing.to_string_lossy())
+            .await
+            .expect_err("missing");
+        assert_eq!(error.code, "workspace_invalid");
+        assert_eq!(
+            error.message.as_deref(),
+            Some(format!("Không tìm thấy thư mục: {}", missing.display()).as_str())
+        );
+    }
+}

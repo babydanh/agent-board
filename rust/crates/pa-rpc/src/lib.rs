@@ -531,6 +531,13 @@ impl RpcClient {
     pub fn try_next_notification(&mut self) -> Option<Notification> {
         self.notifications.try_recv().ok()
     }
+
+    /// Moves the notification stream out, so one task reads it while the
+    /// client is shared for calls; the client itself then receives none.
+    pub fn take_notifications(&mut self) -> mpsc::UnboundedReceiver<Notification> {
+        let (_, empty) = mpsc::unbounded_channel();
+        std::mem::replace(&mut self.notifications, empty)
+    }
 }
 
 impl std::fmt::Debug for RpcClient {

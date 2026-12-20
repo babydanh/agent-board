@@ -2663,6 +2663,7 @@ dependencies = [
  "pa-domain",
  "pa-os",
  "pa-protocol",
+ "pa-rpc",
  "pa-services",
  "regex",
  "serde",

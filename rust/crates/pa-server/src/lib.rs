@@ -5,6 +5,7 @@
 
 pub mod args;
 pub mod auth;
+pub mod company;
 pub mod discovery;
 pub mod egress;
 pub mod engine;
