@@ -41,7 +41,9 @@ use serde_json::{Value, json};
 
 use crate::slices::SliceHandles;
 use exec::Cancel;
+pub(crate) use machine::Kind as RunKind;
 use machine::Kind;
+pub(crate) use run::ViewSink;
 use run::{Launch, RunCell};
 
 /// The slice name: RPC prefix and `PIXEL_AGENTS_RUST_SERVICES` token.
@@ -124,6 +126,9 @@ type RunKey = (u64, Kind, String);
 /// Everything the service keeps, by Node generation.
 struct State {
     runs: Mutex<HashMap<RunKey, Arc<RunCell>>>,
+    /// Runs other slices started in process (work items): Node's `views`, kills and forgets never
+    /// see them; a generation's end kills them as it kills Node's.
+    internal: Mutex<HashMap<RunKey, Arc<RunCell>>>,
     turns: Mutex<HashMap<(u64, String), Arc<Cancel>>>,
     /// Generations whose Node ended: a frame of theirs still read starts nothing. Locked after
     /// `runs` or `turns`, never before, so a start either sees its generation closed or is in the
@@ -136,7 +141,7 @@ struct State {
 impl State {
     /// A Node generation ended: its runs and turns are stopped, not left to outlive it.
     fn close_generation(&self, generation: u64) {
-        let runs: Vec<Arc<RunCell>> = {
+        let mut runs: Vec<Arc<RunCell>> = {
             let mut all = lock(&self.runs);
             lock(&self.closed).insert(generation);
             let keys: Vec<RunKey> = all
@@ -146,6 +151,16 @@ impl State {
                 .collect();
             keys.iter().filter_map(|key| all.remove(key)).collect()
         };
+        {
+            let mut all = lock(&self.internal);
+            all.retain(|key, cell| {
+                if key.0 != generation {
+                    return true;
+                }
+                runs.push(Arc::clone(cell));
+                false
+            });
+        }
         for cell in runs {
             cell.kill();
         }
@@ -190,6 +205,7 @@ impl Runners {
             settings: Arc::new(settings),
             state: Arc::new(State {
                 runs: Mutex::default(),
+                internal: Mutex::default(),
                 turns: Mutex::default(),
                 closed: Mutex::default(),
                 auth: auth::AuthProbe::default(),
@@ -211,6 +227,7 @@ impl Runners {
     }
 
     /// Adds a run and starts its task; a repeated id, or a generation that has closed, is refused.
+    /// A run with a `sink` is another slice's (kept apart from Node's runs).
     fn launch(
         &self,
         generation: u64,
@@ -218,10 +235,16 @@ impl Runners {
         id: &str,
         machine: machine::Machine,
         launch: Launch,
+        sink: Option<ViewSink>,
     ) -> Result<Value, RpcError> {
-        let cell = RunCell::new(self.hub.clone(), kind, id.to_owned(), machine);
+        let map = if sink.is_some() {
+            &self.state.internal
+        } else {
+            &self.state.runs
+        };
+        let cell = RunCell::new(self.hub.clone(), kind, id.to_owned(), machine, sink);
         {
-            let mut runs = lock(&self.state.runs);
+            let mut runs = lock(map);
             if self.state.is_closed(generation) {
                 return Err(RpcError::NotConnected);
             }
@@ -235,7 +258,12 @@ impl Runners {
         Ok(json!({}))
     }
 
-    fn claude_start(&self, generation: u64, params: Value) -> Result<Value, RpcError> {
+    fn claude_start(
+        &self,
+        generation: u64,
+        params: Value,
+        sink: Option<ViewSink>,
+    ) -> Result<Value, RpcError> {
         let start: wire::ClaudeStart = parse(params)?;
         let path = run::mcp_config_path(&self.settings.temp_dir, &start.run_id);
         let args = claude_cli::run_args(&RunArgs {
@@ -263,10 +291,16 @@ impl Runners {
             &start.run_id,
             run::claude_machine(&start.session_id),
             launch,
+            sink,
         )
     }
 
-    fn agy_start(&self, generation: u64, params: Value) -> Result<Value, RpcError> {
+    fn agy_start(
+        &self,
+        generation: u64,
+        params: Value,
+        sink: Option<ViewSink>,
+    ) -> Result<Value, RpcError> {
         let start: wire::AgyStart = parse(params)?;
         let timeout_ms = u64::try_from(self.settings.run_timeout.as_millis()).unwrap_or(u64::MAX);
         let launch = Launch {
@@ -283,7 +317,52 @@ impl Runners {
             &start.run_id,
             run::agy_machine(start.conversation_id.as_deref()),
             launch,
+            sink,
         )
+    }
+
+    /// Starts a run for another slice of this process (work items, which require runners): `params`
+    /// are those of `claudeStart`/`agyStart`, and every view goes to `sink`, the last one included.
+    ///
+    /// # Errors
+    /// Bad params, a repeated run id, or a generation that has closed (`NotConnected`).
+    pub(crate) fn start_internal(
+        &self,
+        generation: u64,
+        kind: RunKind,
+        params: Value,
+        sink: ViewSink,
+    ) -> Result<(), RpcError> {
+        match kind {
+            Kind::Claude => self.claude_start(generation, params, Some(sink)),
+            Kind::Agy => self.agy_start(generation, params, Some(sink)),
+        }
+        .map(drop)
+    }
+
+    /// Kills (and with `forget` drops) a run another slice started; an unknown run is ignored.
+    pub(crate) fn stop_internal(&self, generation: u64, kind: RunKind, run_id: &str, forget: bool) {
+        let key = (generation, kind, run_id.to_owned());
+        let cell = lock(&self.state.internal).get(&key).cloned();
+        if let Some(cell) = cell {
+            cell.kill();
+        }
+        if forget {
+            lock(&self.state.internal).remove(&key);
+        }
+    }
+
+    /// Node's `check(force)` for another slice of this process.
+    pub(crate) async fn auth_check(&self, generation: u64, force: bool) -> Value {
+        self.state
+            .auth
+            .check(generation, force, &self.settings)
+            .await
+    }
+
+    /// The sanitized Claude config as text, read fresh (`None`: missing or not JSON).
+    pub(crate) fn mcp_config(&self) -> Option<String> {
+        self.state.mcp.current()
     }
 
     fn stop(
@@ -397,8 +476,8 @@ impl Service for Runners {
             return ready(Err(RpcError::NotConnected));
         };
         match method {
-            "claudeStart" => ready(self.claude_start(generation, params)),
-            "agyStart" => ready(self.agy_start(generation, params)),
+            "claudeStart" => ready(self.claude_start(generation, params, None)),
+            "agyStart" => ready(self.agy_start(generation, params, None)),
             "claudeKill" => ready(self.stop(generation, Kind::Claude, params, false)),
             "claudeForget" => ready(self.stop(generation, Kind::Claude, params, true)),
             "agyKill" => ready(self.stop(generation, Kind::Agy, params, false)),
@@ -422,14 +501,16 @@ impl Service for Runners {
 /// closed Node generation's runs.
 #[must_use]
 pub fn register(registry: Registry, handles: &mut SliceHandles) -> Registry {
-    let runners = Runners::new(
+    let runners = Arc::new(Runners::new(
         registry.hub(),
         RunnersSettings::from_lookup(|name| std::env::var(name).ok()),
-    );
+    ));
+    // Published for the slices that require runners (work items start their runs in process).
+    handles.insert(NAME, Arc::clone(&runners));
     let state = Arc::clone(&runners.state);
     handles.on_generation_closed(Box::new(move |generation| {
         let state = Arc::clone(&state);
         Box::pin(async move { state.close_generation(generation) })
     }));
-    registry.with(NAME, Arc::new(runners))
+    registry.with(NAME, runners)
 }

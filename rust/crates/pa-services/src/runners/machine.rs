@@ -6,7 +6,7 @@ use serde_json::Value;
 
 /// Which command line a run drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Claude,
     Agy,
 }

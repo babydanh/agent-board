@@ -2,14 +2,14 @@
 //! `server/__tests__/agentCatalog.test.ts` and `folderRepos.test.ts`, ported in `catalog_tests.rs`):
 //! the omp subagents a squad work item may name, and the git repos and worktrees under a company
 //! folder. The rules are pure; disk access goes through the `AgentFileSource` and `RepoScanSource`
-//! traits, whose `Fs*` implementations use `std::fs` with the directories the caller passes.
+//! traits; the disk implementations live with their caller (`pa-services` work items), since
+//! pa-domain is IO-free.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use pa_protocol::messages::{OmpAgentInfo, OmpAgentInfoSource};
 
-use super::js::{cmp_utf16, js_trim, js_trim_end, node_basename, node_join, node_normalize};
+use super::js::{cmp_utf16, js_trim, js_trim_end, node_basename, node_join};
 
 /// `BUNDLED_AGENTS`: the agents shipped with omp, as their bundled frontmatter describes them.
 #[must_use]
@@ -54,45 +54,6 @@ pub trait AgentFileSource {
     ///
     /// Why the file could not be read; the catalog then skips the file.
     fn read(&self, file: &str) -> Result<String, String>;
-}
-
-/// Reads agent files from the real disk. A missing or unreadable directory lists as empty.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct FsAgentFileSource;
-
-impl AgentFileSource for FsAgentFileSource {
-    fn list_markdown(&self, dir: &str) -> Result<Vec<String>, String> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Ok(Vec::new());
-        };
-        // Node's `endsWith('.md')` is case-sensitive too.
-        #[expect(
-            clippy::case_sensitive_file_extension_comparisons,
-            reason = "parity with Node's endsWith('.md')"
-        )]
-        let files = entries
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_type()
-                    .is_ok_and(|kind| kind.is_file() || kind.is_symlink())
-            })
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".md"))
-            .map(|name| node_join(&[dir, &name]))
-            .collect();
-        Ok(files)
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "task 3.7: the catalog's disk source reads agent files with std::fs"
-    )]
-    fn read(&self, file: &str) -> Result<String, String> {
-        std::fs::read(file)
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .map_err(|error| error.to_string())
-    }
 }
 
 /// What an agent file's frontmatter says.
@@ -341,42 +302,6 @@ pub trait RepoScanSource {
     fn has_git_entry(&self, dir: &str) -> bool;
     /// The real path of `candidate`, or its normalized path when the real path cannot be read.
     fn canonical(&self, candidate: &str) -> String;
-}
-
-/// Scans the real disk. Symbolic-linked directories are not followed.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct FsRepoScanSource;
-
-impl RepoScanSource for FsRepoScanSource {
-    fn list_directories(&self, dir: &str) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| node_join(&[dir, &entry.file_name().to_string_lossy()]))
-            .collect()
-    }
-
-    fn has_git_entry(&self, dir: &str) -> bool {
-        Path::new(&node_join(&[dir, ".git"])).exists()
-    }
-
-    fn canonical(&self, candidate: &str) -> String {
-        match std::fs::canonicalize(candidate) {
-            Ok(real) => strip_verbatim(&real.to_string_lossy()),
-            Err(_) => node_normalize(candidate),
-        }
-    }
-}
-
-/// Drops the `\\\\?\\` prefix Windows `canonicalize` adds, so the path reads as Node's `realpath`.
-fn strip_verbatim(path: &str) -> String {
-    if let Some(unc) = path.strip_prefix("\\\\?\\UNC\\") {
-        return format!("\\\\{unc}");
-    }
-    path.strip_prefix("\\\\?\\").unwrap_or(path).to_owned()
 }
 
 const DEFAULT_MAX_DEPTH: usize = 3;

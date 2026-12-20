@@ -1,14 +1,14 @@
 //! Ports `server/__tests__/agentCatalog.test.ts` and `server/__tests__/folderRepos.test.ts`, on the
-//! same in-memory trees the Node tests use; one extra test reads a real temp directory with `std::fs`.
+//! same in-memory trees the Node tests use.
 
 use std::collections::HashMap;
 
 use pa_protocol::messages::{OmpAgentInfo, OmpAgentInfoSource};
 
 use super::catalog::{
-    AgentCatalogOptions, AgentFileSource, FsAgentFileSource, FsRepoScanSource, ParsedAgentFile,
-    RepoScanSource, agent_is_read_only, bundled_agents, find_agent, is_valid_agent_name,
-    list_folder_repos, load_agent_catalog, parse_agent_file,
+    AgentCatalogOptions, AgentFileSource, ParsedAgentFile, RepoScanSource, agent_is_read_only,
+    bundled_agents, find_agent, is_valid_agent_name, list_folder_repos, load_agent_catalog,
+    parse_agent_file,
 };
 use super::js::{node_dirname, node_join};
 
@@ -693,44 +693,4 @@ fn repos_are_empty_without_a_repo() {
         list_folder_repos(&root(), &dirs(vec![root(), at(&["docs"])], vec![]), None).len(),
         0
     );
-}
-
-// Extra (no Node test): the std::fs sources read a real directory the way Node's do.
-#[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "builds a real temp tree for the std::fs sources"
-)]
-fn fs_sources_read_a_real_tree() {
-    let base = std::env::temp_dir().join(format!("pa-work-items-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    let agents = base.join(".omp").join("agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(
-        agents.join("helper.md"),
-        agent_text(&["description: disk helper"]),
-    )
-    .unwrap();
-    std::fs::write(agents.join("notes.txt"), "x").unwrap();
-    std::fs::create_dir_all(base.join("app").join(".git")).unwrap();
-    std::fs::create_dir_all(base.join("node_modules").join("pkg").join(".git")).unwrap();
-    let root = base.to_string_lossy().into_owned();
-
-    let loaded = load_agent_catalog(
-        &AgentCatalogOptions {
-            home_dir: node_join(&[&root, "nohome"]),
-            folder_root: root.clone(),
-            repos: vec![],
-        },
-        &FsAgentFileSource,
-    );
-    assert_eq!(
-        find_agent(&loaded, "helper").map(|a| a.description.as_str()),
-        Some("disk helper")
-    );
-    let repos = list_folder_repos(&root, &FsRepoScanSource, None);
-    assert_eq!(repos.len(), 1);
-    assert!(repos[0].ends_with("app"));
-    assert!(!repos[0].starts_with("\\\\?\\"));
-    std::fs::remove_dir_all(&base).unwrap();
 }

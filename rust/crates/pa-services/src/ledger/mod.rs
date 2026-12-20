@@ -104,6 +104,11 @@ impl Ledger {
             inner: Inner::new(hub, config),
         }
     }
+
+    /// The ledger's state, for the slices that require it (work items' conflict check, §12b.3).
+    pub(crate) fn inner(&self) -> &Arc<Inner> {
+        &self.inner
+    }
 }
 
 fn invalid() -> RpcError {

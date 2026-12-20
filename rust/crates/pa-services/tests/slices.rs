@@ -36,10 +36,11 @@ async fn register_slices_serves_folder_state_for_every_list() {
 
 #[tokio::test]
 async fn a_listed_placeholder_slice_serves_nothing_yet() {
-    let (registry, _hooks) = pa_services::register_slices(Registry::new(), "workItems,squad");
+    // workItems is served since task 3.7; squad is still a placeholder.
+    let (registry, _hooks) = pa_services::register_slices(Registry::new(), "squad");
     let (_server, client) = serve(registry, Registry::new()).await;
     let error = client
-        .call("workItems.snapshot", Value::Null, QUICK)
+        .call("squad.snapshot", Value::Null, QUICK)
         .await
         .unwrap_err();
     assert!(matches!(error, RpcError::MethodNotFound(_)), "{error:?}");
