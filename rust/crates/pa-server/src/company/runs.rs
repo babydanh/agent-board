@@ -96,6 +96,8 @@ struct RunState {
     insight: Option<Value>,
     /// Usage records the run reported and no write has taken yet, in report order.
     usage: Vec<Value>,
+    /// Digests of the calls waiting on an approval question (`ActiveRun.approvals`).
+    approvals: HashSet<String>,
 }
 
 /// One live run (`ActiveRun`).
@@ -122,6 +124,16 @@ impl Run {
 
     fn next_seq(&self) -> i64 {
         self.seq.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Marks a call as waiting on its approval; false when it already was.
+    pub(crate) fn hold_approval(&self, digest: &str) -> bool {
+        self.state().approvals.insert(digest.to_owned())
+    }
+
+    /// An answered approval releases exactly its call; false when the run never held it.
+    pub(crate) fn release_approval(&self, digest: &str) -> bool {
+        self.state().approvals.remove(digest)
     }
 
     /// The bridge of a run that is up (`assertActiveEpoch` + `requireBridge`).
@@ -198,6 +210,9 @@ pub struct Runs {
     /// `handoffs`: the handoff each session last went idle with, carried into its next company
     /// turn until the session is reopened.
     handoffs: Mutex<HashMap<String, String>>,
+    /// `childLeases`: native children admitted under the shared model-call budget, by spawn key,
+    /// with the run (session, epoch) that holds each.
+    child_leases: Mutex<HashMap<String, (String, i64)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -486,6 +501,29 @@ impl Runs {
         lock(&self.handoffs).get(session_id).cloned()
     }
 
+    /// Admits a native child of `run` under `limit` model calls (`authorizeSubagent`): Some(true)
+    /// for a key already admitted, Some(false) for a new lease, None when the budget is spent.
+    /// The budget counts every live run, the dispatched work and the admitted children.
+    pub(crate) fn admit_child(&self, key: &str, run: &Run, limit: usize) -> Option<bool> {
+        let mut leases = lock(&self.child_leases);
+        if leases.contains_key(key) {
+            return Some(true);
+        }
+        // The model calls the scheduler grants dispatched work join this sum with the scheduler.
+        let live = lock(&self.active).len();
+        if live + leases.len() >= limit {
+            return None;
+        }
+        leases.insert(key.to_owned(), (run.session_id.clone(), run.run_epoch));
+        Some(false)
+    }
+
+    /// `releaseChildLeases`.
+    fn release_child_leases(&self, run: &Run) {
+        lock(&self.child_leases)
+            .retain(|_, (session, epoch)| !(*session == run.session_id && *epoch == run.run_epoch));
+    }
+
     /// Drops a session's handoff (`reopenSession`).
     pub fn forget_handoff(&self, session_id: &str) {
         lock(&self.handoffs).remove(session_id);
@@ -772,6 +810,8 @@ impl Runs {
             .is_some_and(|r| Arc::ptr_eq(r, run))
         {
             active.remove(&run.session_id);
+            drop(active);
+            self.release_child_leases(run);
             return true;
         }
         false

@@ -178,8 +178,9 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
         seq += 1;
         let text = frame["text"].as_str().unwrap_or_default();
         record_turn(&session, text);
-        if let Some(rpc) = scripted_rpc(text, &question, seq) {
-            let mut rpc = rpc;
+        let mut rpcs: Vec<Value> = scripted_rpc(text, &question, seq).into_iter().collect();
+        rpcs.extend(line_rpcs(text, seq));
+        for mut rpc in rpcs {
             rpc["params"]["sessionId"] = json!(session);
             rpc["params"]["runEpoch"] = json!(epoch_number);
             if write.write_all(send(rpc).as_bytes()).await.is_err() {
@@ -209,6 +210,19 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
             }
         }
     }
+}
+
+/// The calls a turn spells out, one per line `@rpc {"method": …, "params": {…}}`.
+fn line_rpcs(text: &str, seq: i64) -> Vec<Value> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("@rpc "))
+        .enumerate()
+        .filter_map(|(n, call)| {
+            let call: Value = serde_json::from_str(call).ok()?;
+            Some(json!({ "v": 1, "t": "rpc", "id": format!("rpc-{seq}-{n}"),
+                         "method": call["method"], "params": call["params"] }))
+        })
+        .collect()
 }
 
 /// The correlated call a prompt's text makes the fake extension send, as its native ask would.
@@ -1297,3 +1311,6 @@ async fn a_director_follow_up_is_a_planning_turn_after_its_handoff(
         "{second}"
     );
 }
+
+#[path = "roles_tests.rs"]
+mod roles;

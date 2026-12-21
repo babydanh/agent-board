@@ -99,8 +99,15 @@ pub async fn on_question_answered(
         );
     };
     log("Người dùng đã trả lời câu hỏi.");
-    // An approval waits on the extension's tool gate, which this engine does not serve yet, so
-    // no run holds an approval an answer could release.
+    // An answered approval releases exactly the call it was bound to; nothing else the session
+    // asked for becomes permitted, and the run hears no turn about it.
+    if question
+        .action_digest
+        .as_deref()
+        .is_some_and(|digest| run.release_approval(digest))
+    {
+        return Ok(());
+    }
     if question.kind == QuestionKind::Clarification && question.native_tool_call_id.is_some() {
         let input = json!({
             "questionId": question.id, "runEpoch": run.run_epoch,

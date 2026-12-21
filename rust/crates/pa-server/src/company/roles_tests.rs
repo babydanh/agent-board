@@ -1,0 +1,260 @@
+//! The company roles' correlated requests over the real bridge (`companyRuntime.ts` 2694-2862,
+//! 3436-3467): the tool gate, the native child gate and the company tools.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::{Fixture, rpc_results, turns_of};
+use crate::company::coordinator as co;
+
+fn put(entity: &str, id: &str, value: &Value) -> Value {
+    json!({ "entity": entity, "op": "put", "id": id, "value": value })
+}
+
+fn seed(f: &Fixture, changes: Vec<Value>) {
+    let changes = changes
+        .into_iter()
+        .map(|c| serde_json::from_value(c).expect("change"))
+        .collect();
+    co::commit(&f.folder, changes).expect("seed");
+}
+
+pub(super) fn task(id: &str, contract: &str, status: &str) -> Value {
+    json!({
+        "id": id, "code": "PA-T0001", "contractId": contract, "phaseId": "p1", "title": "Trang chủ",
+        "requirementIds": ["r1"], "dependsOn": [], "workstreamId": "ws-a",
+        "readScopes": [], "writeScopes": [ { "path": "src", "kind": "directory", "operations": ["create", "modify"] } ],
+        "sharedResources": [], "acceptance": ["ac1"], "executionMode": "session", "status": status,
+        "attemptIds": [], "routeReason": "",
+    })
+}
+
+pub(super) fn contract(id: &str, status: &str, tasks: &[Value]) -> Value {
+    json!({
+        "id": id, "code": "PA-C0001", "revision": 1, "promptIds": [], "requirements": [],
+        "phases": [ { "id": "p1", "ordinal": 1, "title": "Một", "taskIds": [], "acceptanceIds": [] } ], "tasks": tasks,
+        "assumptions": [], "decisions": [], "acceptance": [], "status": status,
+    })
+}
+
+fn worker(id: &str, task: Option<&str>) -> Value {
+    let mut session = json!({
+        "id": id, "code": "S7", "name": "Nhân viên S7", "role": "worker", "workstreamId": "ws-a",
+        "workspaceKey": "k", "requestedModel": "m", "runEpoch": 1, "status": "idle",
+        "lastUsedAt": "2026-01-01T00:00:00.000Z",
+    });
+    if let Some(task) = task {
+        session["activeTaskId"] = json!(task);
+    }
+    session
+}
+
+/// A worker session `id` on task `t1` (write scope `src`) of a running Contract. Ids are unique
+/// per test: the fake extensions' turns are kept in one list.
+fn worker_world(f: &Fixture, id: &str) {
+    let t1 = task("t1", "c1", "running");
+    seed(
+        f,
+        vec![
+            put(
+                "contract",
+                "c1",
+                &contract("c1", "running", std::slice::from_ref(&t1)),
+            ),
+            put("task", "t1", &t1),
+            put("session", id, &worker(id, Some("t1"))),
+        ],
+    );
+}
+
+/// One turn of `session` that makes the extension send `method`; the answer it got.
+async fn call(f: &Fixture, session: &str, method: &str, params: &Value) -> String {
+    let before = rpc_results(f).len();
+    let text = format!("@rpc {}", json!({ "method": method, "params": params }));
+    f.folder
+        .runs
+        .dispatch(&f.folder, session, &text, "prompt", &[], Path::new(""))
+        .await
+        .expect("turn");
+    f.until("rpc answered", |f| rpc_results(f).len() > before)
+        .await;
+    f.until("idle", |f| f.session(session)["status"] == "idle")
+        .await;
+    rpc_results(f)[before].clone()
+}
+
+fn write_call(id: &str, path: &str) -> Value {
+    json!({ "toolCallId": id, "toolName": "write", "input": { "path": path, "content": "x" } })
+}
+
+fn questions(f: &Fixture) -> Vec<Value> {
+    f.folder
+        .store()
+        .state()
+        .questions
+        .values()
+        .map(co::to_json)
+        .collect()
+}
+
+// TC-ROLE-TOOL-01 (companyRuntime.ts:2694-2808): a worker writes inside its task's scope; a write
+// outside raises one approval bound to the exact call and is refused meanwhile; asking again
+// raises nothing new; the board's answer releases the call without a turn; a native child is
+// judged as a read-only role.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tool_gate_follows_the_policy_and_binds_approvals_to_the_call() {
+    let f = Fixture::open("role-tool");
+    let w = "w-tool";
+    worker_world(&f, w);
+    let inside = call(&f, w, "authorize_tool", &write_call("c1", "src/a.ts")).await;
+    assert_eq!(
+        inside,
+        r#"rpc:{"allow":true,"reason":"Write is inside an approved scope."}"#
+    );
+    let outside = call(&f, w, "authorize_tool", &write_call("c2", "README.md")).await;
+    let reason = "Đường dẫn nằm ngoài mọi phạm vi ghi đã duyệt; cần một bản Hợp đồng sửa đổi.";
+    let waiting =
+        format!(r#"rpc:{{"allow":false,"reason":"Waiting for the user to answer: {reason}"}}"#);
+    assert_eq!(outside, waiting);
+    f.until("approval recorded", |f| questions(f).len() == 1)
+        .await;
+    let question = questions(&f).remove(0);
+    let digest = question["actionDigest"]
+        .as_str()
+        .expect("digest")
+        .to_owned();
+    assert_eq!(question["id"], format!("q_{}", &digest[..24]));
+    assert_eq!(
+        (
+            &question["kind"],
+            &question["title"],
+            &question["taskId"],
+            &question["nativeToolCallId"]
+        ),
+        (
+            &json!("approval"),
+            &json!("Duyệt write"),
+            &json!("t1"),
+            &json!("c2")
+        )
+    );
+    assert_eq!(question["questions"][0]["question"], reason);
+    assert_eq!(
+        call(&f, w, "authorize_tool", &write_call("c2", "README.md")).await,
+        waiting
+    );
+    assert_eq!(
+        questions(&f).len(),
+        1,
+        "the same call raises no second question"
+    );
+    f.until("approval log", |f| {
+        f.logged().contains("Chờ người dùng duyệt write")
+    })
+    .await;
+
+    let turns = turns_of(w).len();
+    let answer = json!({ "answer": {
+        "requestId": "a1", "questionId": question["id"], "runEpoch": 1, "actionDigest": digest,
+        "answers": { "approve": { "selectedIndices": [0], "isOther": false } },
+    } });
+    f.run("companyQuestionAnswer", answer)
+        .await
+        .expect("answer");
+    f.until("answer log", |f| {
+        f.logged().contains("Người dùng đã trả lời câu hỏi.")
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(turns_of(w).len(), turns, "an answered approval is no turn");
+
+    let mut child = write_call("c3", "src/a.ts");
+    child["agentKind"] = json!("subagent");
+    let refused = call(&f, w, "authorize_tool", &child).await;
+    assert!(
+        refused.starts_with(r#"rpc:{"allow":false,"reason":"#),
+        "{refused}"
+    );
+    assert!(refused.contains("not approvable"), "{refused}");
+}
+
+// TC-ROLE-SUB-01 (companyRuntime.ts:2816-2862): only a task invocation; one lease per spawn key;
+// the live runs and the admitted children share the four model calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_children_share_the_model_call_budget() {
+    let f = Fixture::open("role-sub");
+    let w = "w-sub";
+    worker_world(&f, w);
+    let spawn = |key: &str, kind: &str| json!({ "agent": "explore", "invocationKind": kind, "patterns": [], "spawnKey": key });
+    let eval = call(&f, w, "authorize_subagent", &spawn("e", "eval")).await;
+    assert!(
+        eval.contains(r#""allow":false"#) && eval.contains("Only task invocations"),
+        "{eval}"
+    );
+    for key in ["k1", "k2", "k3"] {
+        let admitted = call(&f, w, "authorize_subagent", &spawn(key, "task")).await;
+        assert_eq!(
+            admitted,
+            format!(
+                r#"rpc:{{"allow":true,"note":"{key}","reason":"A read-only native child was admitted within the shared model-call budget."}}"#
+            )
+        );
+    }
+    let again = call(&f, w, "authorize_subagent", &spawn("k2", "task")).await;
+    assert!(again.contains("already admitted"), "{again}");
+    let full = call(&f, w, "authorize_subagent", &spawn("k4", "task")).await;
+    assert_eq!(
+        full,
+        r#"rpc:{"allow":false,"reason":"No shared model-call capacity is free, so a native child spawn is refused."}"#
+    );
+}
+
+// TC-ROLE-ASK-01 (companyRuntime.ts:3436-3467, 481-490, 3796-3819): a role asks the user through
+// the board; an unknown payload field or a question with no option is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_role_asks_the_user_through_the_board() {
+    let f = Fixture::open("role-ask");
+    let w = "w-ask";
+    worker_world(&f, w);
+    let tool = |payload: Value| json!({ "toolCallId": "t", "toolName": "company_ask_user", "role": "worker", "payload": payload });
+    let unknown = call(
+        &f,
+        w,
+        "company_tool",
+        &tool(json!({ "title": "T", "questions": [], "extra": 1 })),
+    )
+    .await;
+    assert_eq!(unknown, r#"rpc:"company_payload_unknown_field""#);
+    let bare = json!({ "title": "T", "questions": [ { "question": "Màu?", "options": [] } ] });
+    assert_eq!(
+        call(&f, w, "company_tool", &tool(bare)).await,
+        r#"rpc:"company_payload_invalid""#
+    );
+    let asked = json!({ "title": "Chọn màu", "questions": [ { "id": "c", "question": "Màu?",
+        "options": [ { "label": "Xanh", "description": "  " }, { "label": "Đỏ", "description": "nóng" } ] } ] });
+    let answer = call(&f, w, "company_tool", &tool(asked)).await;
+    let question = questions(&f).remove(0);
+    assert_eq!(
+        answer,
+        format!(r#"rpc:{{"accepted":true,"questionId":{}}}"#, question["id"])
+    );
+    assert_eq!(
+        (
+            &question["kind"],
+            &question["title"],
+            &question["taskId"],
+            &question["status"]
+        ),
+        (
+            &json!("clarification"),
+            &json!("Chọn màu"),
+            &json!("t1"),
+            &json!("pending")
+        )
+    );
+    assert_eq!(
+        question["questions"],
+        json!([ { "id": "c", "question": "Màu?", "options": [ { "label": "Xanh" }, { "label": "Đỏ", "description": "nóng" } ] } ])
+    );
+}
