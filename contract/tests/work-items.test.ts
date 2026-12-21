@@ -55,7 +55,7 @@ async function exchange(send: Message, broadcast: boolean): Promise<GoldenLine> 
 async function commands(): Promise<GoldenLine[]> {
   const lines: GoldenLine[] = [];
   const ask = async (command: Message, broadcast = true) => {
-    const send = { ...command, workspacePath: board.workspace };
+    const send: Message = { ...command, workspacePath: board.workspace };
     const line = await exchange(send, broadcast);
     lines.push(line);
     return conn.messages.filter((m) => m.requestId === send.requestId);

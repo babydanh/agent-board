@@ -192,7 +192,7 @@ fn draft_text(contract: &Value) -> String {
 
 /// `dispatchReviewer` (`companyRuntime.ts:2236-2270`): a reviewer session of the Contract's
 /// workstream gets the instruction (the Advisor also gets the draft itself, which exists only in
-/// company state); nothing when the pool is full. True when a session took the instruction.
+/// company state); nothing when the pool is full. The session that took the instruction.
 ///
 /// # Errors
 /// The pool's, the brief's and the dispatch's failures.
@@ -201,11 +201,11 @@ pub async fn dispatch_reviewer(
     role: &str,
     contract: &Value,
     instruction: &str,
-) -> Result<bool, Failure> {
+) -> Result<Option<String>, Failure> {
     let Some(session): Option<CompanySession> =
         acquire_role(folder, role, &workstream_of(contract)).await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let draft = if role == "advisor" {
         format!("\n\nThe draft under review:\n{}", draft_text(contract))
@@ -224,7 +224,7 @@ pub async fn dispatch_reviewer(
         .runs
         .dispatch(folder, &session.id, &text, "prompt", &[], &dist_dir)
         .await?;
-    Ok(true)
+    Ok(Some(session.id))
 }
 
 /// `readStringArray`: every element a string, or nothing.

@@ -1137,6 +1137,130 @@ async fn a_queued_report_request_goes_out_on_the_next_drain() {
     .await;
 }
 
+/// The judge turns, across every Judge session, that asked for the final report.
+fn report_asks(f: &Fixture) -> usize {
+    let asked = "Every task in PA-C0001 is done. Publish the final report with company_report.";
+    sessions_of(f, "judge")
+        .iter()
+        .map(|s| {
+            turns_of(s["id"].as_str().unwrap_or_default())
+                .iter()
+                .filter(|t| t.contains(asked))
+                .count()
+        })
+        .sum()
+}
+
+/// A running Contract whose two tasks are both done, with no report yet, and one idle Judge.
+fn two_done_world(f: &Fixture, j: &str) {
+    let mut judge = worker(j, None);
+    judge["role"] = json!("judge");
+    judge["code"] = json!("S9");
+    let mut t2 = task("t2", "c1", "done");
+    t2["code"] = json!("PA-T0002");
+    seed(
+        f,
+        vec![
+            put(
+                "contract",
+                "c1",
+                &contract("c1", "running", &[task("t1", "c1", "running"), t2.clone()]),
+            ),
+            put("task", "t1", &task("t1", "c1", "done")),
+            put("task", "t2", &t2),
+            put("session", j, &judge),
+        ],
+    );
+}
+
+// TC-REVIEW-REPORT-ONCE-01: the last two tasks of a Contract pass at the same time; each pass asks
+// for the report, but one request per Contract waits or runs at a time, so a Judge is asked once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_last_passes_at_once_ask_for_the_report_once() {
+    let f = Fixture::open("review-report-once");
+    two_done_world(&f, "j-report-once");
+    let report = crate::company::results::dispatch_or_queue;
+    let (first, second) = tokio::join!(
+        report(&f.folder, "report", "t1", "a1"),
+        report(&f.folder, "report", "t2", "a2"),
+    );
+    assert!(first.expect("first") && second.expect("second"));
+    f.until("report turn", |f| report_asks(f) >= 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    crate::company::results::drain_pending(&f.folder).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(report_asks(&f), 1);
+}
+
+// TC-REVIEW-REPORT-ONCE-02: the claim lasts while the request waits or its Judge turn runs; a turn
+// that ended without a report leaves the Contract free to be asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_report_turn_that_ended_lets_the_report_be_asked_again() {
+    let f = Fixture::open("review-report-again");
+    let j = "j-report-again";
+    two_done_world(&f, j);
+    let report = crate::company::results::dispatch_or_queue;
+    assert!(
+        report(&f.folder, "report", "t1", "a1")
+            .await
+            .expect("first")
+    );
+    // The pool may give the request to a new Judge rather than `j`: wait for every Judge.
+    f.until("asked, then idle", |f| {
+        report_asks(f) == 1
+            && sessions_of(f, "judge")
+                .iter()
+                .all(|s| s["status"] != "busy")
+    })
+    .await;
+    assert!(
+        report(&f.folder, "report", "t2", "a2")
+            .await
+            .expect("again")
+    );
+    f.until("asked again", |f| report_asks(f) == 2).await;
+}
+
+// TC-REVIEW-REPORT-ONCE-03: the claim ends with the report turn itself. A Judge that went idle
+// without publishing and is busy again with another turn does not hold back the next request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_judge_busy_after_its_report_turn_does_not_block_the_report() {
+    let f = Fixture::open("review-report-busy-again");
+    two_done_world(&f, "j-report-busy");
+    let report = crate::company::results::dispatch_or_queue;
+    assert!(
+        report(&f.folder, "report", "t1", "a1")
+            .await
+            .expect("first")
+    );
+    f.until("asked, then idle", |f| {
+        report_asks(f) == 1
+            && sessions_of(f, "judge")
+                .iter()
+                .all(|s| s["status"] != "busy")
+    })
+    .await;
+    // The Judge that was asked starts another turn (a task review, say).
+    let asked = "Every task in PA-C0001 is done. Publish the final report with company_report.";
+    let mut judge = sessions_of(&f, "judge")
+        .into_iter()
+        .find(|s| {
+            turns_of(s["id"].as_str().unwrap_or_default())
+                .iter()
+                .any(|t| t.contains(asked))
+        })
+        .expect("the asked judge");
+    judge["status"] = json!("busy");
+    let id = judge["id"].as_str().unwrap_or_default().to_owned();
+    seed(&f, vec![put("session", &id, &judge)]);
+    assert!(
+        report(&f.folder, "report", "t2", "a2")
+            .await
+            .expect("again")
+    );
+    f.until("asked again", |f| report_asks(f) == 2).await;
+}
+
 // TC-REVIEW-QUEUE-01 (companyRuntime.ts:1997-2028, 3114-3131): with every live runner slot taken
 // and no idle session to park, QA waits in the queue instead of being dropped; once a slot frees,
 // the next run that goes idle drains the queue (parking that idle run to make room) and QA goes out.

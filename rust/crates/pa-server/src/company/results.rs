@@ -337,6 +337,54 @@ pub async fn dispatch_or_queue(
     task_id: &str,
     attempt_id: &str,
 ) -> Result<bool, Failure> {
+    // One report request per Contract waits or runs at a time: the last two tasks passing at
+    // once would otherwise ask a Judge twice.
+    let report_of = if role == "report" {
+        contract_of(folder, task_id)
+    } else {
+        None
+    };
+    if let Some(contract_id) = &report_of
+        && !folder
+            .runs
+            .claim_report(contract_id, |session| judge_busy(folder, session))
+    {
+        return Ok(true);
+    }
+    let result = send_or_queue(folder, role, task_id, attempt_id).await;
+    if result.is_err()
+        && let Some(contract_id) = &report_of
+    {
+        folder.runs.release_report(contract_id);
+    }
+    result
+}
+
+fn contract_of(folder: &Folder, task_id: &str) -> Option<String> {
+    let store = folder.store();
+    store
+        .state()
+        .tasks
+        .get(task_id)
+        .map(|task| task.contract_id.clone())
+}
+
+/// The session is still in a turn (the report request it took is running).
+fn judge_busy(folder: &Folder, session_id: &str) -> bool {
+    let store = folder.store();
+    store
+        .state()
+        .sessions
+        .get(session_id)
+        .is_some_and(|s| co::wire(&s.status) == "busy")
+}
+
+async fn send_or_queue(
+    folder: &Arc<Folder>,
+    role: &'static str,
+    task_id: &str,
+    attempt_id: &str,
+) -> Result<bool, Failure> {
     if send(folder, role, task_id, attempt_id).await? {
         return Ok(true);
     }
@@ -829,6 +877,32 @@ async fn request_repair(folder: &Folder, run: &Run, task_id: &str) -> Result<(),
 /// is done, a Judge publishes the final report. True when nothing is left to send (no Contract, a
 /// task still open, or a Judge took the instruction); false when no Judge was free.
 async fn maybe_publish_report(folder: &Folder, task_id: &str) -> Result<bool, Failure> {
+    let Some(contract_id) = contract_of(folder, task_id) else {
+        return Ok(true);
+    };
+    match ask_for_report(folder, task_id).await {
+        // No Judge free yet: the claim waits with the request.
+        Ok(Some(None)) => Ok(false),
+        Ok(Some(Some(session_id))) => {
+            folder
+                .runs
+                .report_asked(&contract_id, session_id, |s| judge_busy(folder, s));
+            Ok(true)
+        }
+        // Not due or already published: the claim ends.
+        Ok(None) => {
+            folder.runs.release_report(&contract_id);
+            Ok(true)
+        }
+        // A queued request stays queued and keeps the claim; `dispatch_or_queue` ends the
+        // claim of a direct request that failed.
+        Err(error) => Err(error),
+    }
+}
+
+/// The Judge session asked for the report (`Some(None)`: none free yet); `None` when nothing
+/// is to ask.
+async fn ask_for_report(folder: &Folder, task_id: &str) -> Result<Option<Option<String>>, Failure> {
     let (contract, open) = {
         let store = folder.store();
         let state = store.state();
@@ -837,11 +911,11 @@ async fn maybe_publish_report(folder: &Folder, task_id: &str) -> Result<bool, Fa
             .get(task_id)
             .and_then(|task| state.contracts.get(&task.contract_id));
         let Some(contract) = contract else {
-            return Ok(true);
+            return Ok(None);
         };
         // Already published (another task's pass asked first): nothing more to ask.
         if state.reports.contains_key(&contract.id) {
-            return Ok(true);
+            return Ok(None);
         }
         // Deviation from Node 3391 (contract.tasks, frozen at approval): the live task rows decide.
         let open = crate::company::report::live_tasks(state, contract)
@@ -850,11 +924,13 @@ async fn maybe_publish_report(folder: &Folder, task_id: &str) -> Result<bool, Fa
         (co::to_json(contract), open)
     };
     if open {
-        return Ok(true);
+        return Ok(None);
     }
     let instruction = format!(
         "Every task in {} is done. Publish the final report with company_report.",
         contract["code"].as_str().unwrap_or_default()
     );
-    crate::company::review::dispatch_reviewer(folder, "judge", &contract, &instruction).await
+    crate::company::review::dispatch_reviewer(folder, "judge", &contract, &instruction)
+        .await
+        .map(Some)
 }

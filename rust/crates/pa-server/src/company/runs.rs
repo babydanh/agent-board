@@ -235,6 +235,9 @@ pub struct Runs {
     /// `pendingReviewerDispatches`, oldest first; whether a drain of them is running, and whether
     /// a run went idle meanwhile (one more drain after it).
     reviewers: Mutex<(VecDeque<PendingReviewer>, bool, bool)>,
+    /// The report request of each Contract that waits (`None`) or was given to a Judge session
+    /// (`Some`): one at a time per Contract.
+    report_claims: Mutex<HashMap<String, Option<String>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -604,6 +607,45 @@ impl Runs {
                 flags.1 = false;
             }
         });
+    }
+
+    /// Claims the report request of `contract_id`; false while one waits, or while the Judge
+    /// it went to is still in that turn (`busy`).
+    pub(crate) fn claim_report(&self, contract_id: &str, busy: impl Fn(&str) -> bool) -> bool {
+        let mut claims = lock(&self.report_claims);
+        match claims.get(contract_id) {
+            Some(None) => return false,
+            Some(Some(session)) if busy(session) => return false,
+            _ => {}
+        }
+        claims.insert(contract_id.to_owned(), None);
+        true
+    }
+
+    /// The claimed report request went to `session_id`; a turn that already ended (`busy`
+    /// false) ends the claim.
+    pub(crate) fn report_asked(
+        &self,
+        contract_id: &str,
+        session_id: String,
+        busy: impl Fn(&str) -> bool,
+    ) {
+        let mut claims = lock(&self.report_claims);
+        if !busy(&session_id) {
+            claims.remove(contract_id);
+        } else if let Some(asked) = claims.get_mut(contract_id) {
+            *asked = Some(session_id);
+        }
+    }
+
+    /// The turn of `session_id` ended: a report request it held is no longer running.
+    fn report_turn_ended(&self, session_id: &str) {
+        lock(&self.report_claims).retain(|_, asked| asked.as_deref() != Some(session_id));
+    }
+
+    /// Nothing more to ask for `contract_id` (published, not due, or the request failed).
+    pub(crate) fn release_report(&self, contract_id: &str) {
+        lock(&self.report_claims).remove(contract_id);
     }
 
     /// Keeps a reviewer dispatch for the next idle run.
@@ -1334,6 +1376,7 @@ fn record_idle(folder: &Folder, run: &Run) -> Result<(), Failure> {
         "Phiên đang rảnh, chờ chỉ thị tiếp theo.",
     );
     lock(&folder.runs.handoffs).insert(run.session_id.clone(), text);
+    folder.runs.report_turn_ended(&run.session_id);
     // Work is finished only now the tools are quiet, so the task's lock and leases go back here,
     // from the live row (`onRunIdle`).
     if let Some(task) = &idle.active_task_id {

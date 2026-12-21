@@ -179,7 +179,8 @@ impl Surface {
         let Some(tree) = trees.get_mut(socket_id) else {
             return;
         };
-        if tree.requested {
+        // A read-only socket never gets a refresh (`scheduleProjectTree`, httpServer.ts:422).
+        if tree.requested || !tree.socket.privileged {
             return;
         }
         tree.requested = true;
@@ -461,6 +462,30 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// A read-only socket never gets a tree refresh (`scheduleProjectTree` returns for it,
+    /// httpServer.ts:421-422), so its `projectTreeRequest` starts no poll task.
+    #[tokio::test]
+    async fn a_read_only_tree_request_starts_no_poll() {
+        let surface = surface(Arc::new(Inner::default())).await;
+        let ingress = SurfaceIngress(Arc::clone(&surface));
+        let out: Arc<dyn Outbound> = Arc::new(Out::default());
+        for (id, privileged) in [("p", true), ("r", false)] {
+            let socket = SocketInfo {
+                socket_id: id.to_owned(),
+                privileged,
+            };
+            ingress.socket_opened(&socket, &out);
+            ingress.handle(
+                &socket,
+                &msg(&json!({ "type": "projectTreeRequest", "requestId": "r1" })),
+                &out,
+            );
+        }
+        let trees = lock(&surface.trees);
+        assert!(trees["p"].poll.is_some());
+        assert!(trees["r"].poll.is_none());
     }
 
     /// The terminal and share commands need the token; a read-only socket's go to the company

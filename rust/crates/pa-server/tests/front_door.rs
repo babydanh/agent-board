@@ -12,7 +12,9 @@ use axum::http::{Request, StatusCode};
 use futures_util::{SinkExt, StreamExt};
 use pa_server::egress::{COMPANY_PRIVATE_TYPES, NoCompanyView, TERMINAL_SESSION_TYPES};
 use pa_server::ingress::PendingIngress;
-use pa_server::{FrontDoor, FrontDoorConfig, MAX_WS_MESSAGE_BYTES};
+use pa_server::{
+    FrontDoor, FrontDoorConfig, MAX_READ_ONLY_WS_SOCKETS, MAX_WS_MESSAGE_BYTES, MAX_WS_SOCKETS,
+};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -703,4 +705,72 @@ async fn a_client_close_is_answered_with_a_close() {
         matches!(reply, Some(Ok(Message::Close(_)))),
         "got {reply:?}"
     );
+}
+
+/// Opens a `/ws` socket and waits for its `officeAccess`, so the server counted it.
+async fn open_counted(port: u16, token: Option<&str>) -> Ws {
+    let mut ws = connect(
+        port,
+        Opts {
+            token,
+            ..opts("/ws")
+        },
+    )
+    .await;
+    assert_eq!(office_access(&mut ws).await, token.is_none());
+    ws
+}
+
+/// The close code a socket over the cap gets before any message.
+async fn refused(port: u16, token: Option<&str>) -> u16 {
+    let mut ws = connect(
+        port,
+        Opts {
+            token,
+            ..opts("/ws")
+        },
+    )
+    .await;
+    close_of(&mut ws).await.0
+}
+
+/// TC-WS-CAP-01 (CWE-770): `/ws` holds at most `MAX_WS_SOCKETS` sockets, read-only ones at most
+/// `MAX_READ_ONLY_WS_SOCKETS`; one over is closed with 1013 before it subscribes, a privileged
+/// socket still gets in while the read-only share is full, and a closed socket frees its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ws_socket_caps_close_the_extra_socket_with_1013() {
+    let door = door(None);
+    let port = serve(&door).await;
+    let mut open = Vec::new();
+    for _ in 0..MAX_READ_ONLY_WS_SOCKETS {
+        open.push(open_counted(port, None).await);
+    }
+    assert_eq!(refused(port, None).await, 1013, "read-only share full");
+    for _ in MAX_READ_ONLY_WS_SOCKETS..MAX_WS_SOCKETS {
+        open.push(open_counted(port, Some(TOKEN)).await);
+    }
+    assert_eq!(refused(port, Some(TOKEN)).await, 1013, "every socket taken");
+    let mut first = open.swap_remove(0);
+    first.close(None).await.unwrap();
+    let _ = close_of(&mut first).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let mut ws = connect(port, opts("/ws")).await;
+        // A refused socket is closed at once; an admitted one stays quiet until it speaks.
+        if tokio::time::timeout(Duration::from_millis(300), ws.next())
+            .await
+            .is_err()
+        {
+            assert!(
+                !office_access(&mut ws).await,
+                "a closed socket frees its place"
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "a closed socket frees its place"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

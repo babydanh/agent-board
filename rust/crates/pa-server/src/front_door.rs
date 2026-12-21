@@ -37,6 +37,10 @@ use crate::voice_routes::{MAX_AUDIO_BYTES, VoiceRoutes};
 /// Largest WebSocket message or frame a client may send (Node's `ws` takes
 /// 100 MiB; the largest real message, a 6 MiB attachment in base64, fits).
 pub const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Open `/ws` sockets a board holds at once (CWE-770: every broadcast visits each one).
+pub const MAX_WS_SOCKETS: usize = 256;
+/// Of those, read-only ones; the rest stays free for privileged sockets.
+pub const MAX_READ_ONLY_WS_SOCKETS: usize = 192;
 /// `MAX_HOOK_BODY_SIZE`: Fastify's body limit for the hook route.
 const MAX_HOOK_BODY_SIZE: usize = 65_536;
 /// Messages queued for one socket before it counts as a stalled reader.
@@ -54,6 +58,8 @@ const WS_CLOSE_FORBIDDEN_ORIGIN: u16 = 4003;
 const WS_CLOSE_NO_SESSION: u16 = 4004;
 /// RFC 6455 "try again later": the socket did not read its queue.
 const WS_CLOSE_SLOW_READER: u16 = 1013;
+/// RFC 6455 "try again later": the board holds as many sockets as it takes.
+const WS_CLOSE_FULL: u16 = 1013;
 const CLOSE_FLUSH: Duration = Duration::from_secs(1);
 const LIBRARY_ACCESS_DENIED_REASON: &str = "Không có quyền truy cập.";
 const LIBRARY_PROOF_NOT_FOUND_REASON: &str = "Không tìm thấy tệp minh chứng.";
@@ -175,8 +181,59 @@ impl Hub {
     }
 }
 
+/// Open `/ws` sockets: all of them, and the read-only ones among them.
+#[derive(Default)]
+struct SocketCount {
+    total: AtomicUsize,
+    read_only: AtomicUsize,
+}
+
+/// One counted socket; dropping it frees the place.
+struct SocketSlot {
+    count: Arc<SocketCount>,
+    privileged: bool,
+}
+
+fn take_one(counter: &AtomicUsize, cap: usize) -> bool {
+    if counter.fetch_add(1, Ordering::AcqRel) < cap {
+        return true;
+    }
+    counter.fetch_sub(1, Ordering::AcqRel);
+    false
+}
+
+impl SocketCount {
+    /// A place for one more socket, or `None` past `MAX_WS_SOCKETS` (read-only sockets past
+    /// `MAX_READ_ONLY_WS_SOCKETS`).
+    fn admit(self: &Arc<Self>, privileged: bool) -> Option<SocketSlot> {
+        if !privileged && !take_one(&self.read_only, MAX_READ_ONLY_WS_SOCKETS) {
+            return None;
+        }
+        if !take_one(&self.total, MAX_WS_SOCKETS) {
+            if !privileged {
+                self.read_only.fetch_sub(1, Ordering::AcqRel);
+            }
+            return None;
+        }
+        Some(SocketSlot {
+            count: Arc::clone(self),
+            privileged,
+        })
+    }
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        self.count.total.fetch_sub(1, Ordering::AcqRel);
+        if !self.privileged {
+            self.count.read_only.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
 struct Shared {
     token: String,
+    sockets: Arc<SocketCount>,
     allowed_hostnames: BTreeSet<String>,
     hub: Arc<Hub>,
     ingress: Arc<dyn Ingress>,
@@ -211,6 +268,7 @@ impl FrontDoor {
         let shared = Arc::new(Shared {
             allowed_hostnames: auth::privileged_hostnames(&config.bind_host, &config.allowed_hosts),
             token: config.token,
+            sockets: Arc::default(),
             hub: Arc::new(Hub::default()),
             ingress: config.ingress,
             leases: TerminalLeases::default(),
@@ -721,11 +779,16 @@ async fn ws_route(
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .max_frame_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            if origin_ok {
-                run_socket(state, socket, verdict == HandshakeVerdict::Privileged).await;
-            } else {
-                close_with(socket, WS_CLOSE_FORBIDDEN_ORIGIN, "forbidden origin").await;
+            if !origin_ok {
+                return close_with(socket, WS_CLOSE_FORBIDDEN_ORIGIN, "forbidden origin").await;
             }
+            let privileged = verdict == HandshakeVerdict::Privileged;
+            // Counted before it subscribes: past the cap it never joins the broadcast fan-out.
+            let Some(slot) = state.sockets.admit(privileged) else {
+                return close_with(socket, WS_CLOSE_FULL, "too many sockets").await;
+            };
+            run_socket(state, socket, privileged).await;
+            drop(slot);
         })
 }
 
