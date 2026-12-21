@@ -177,6 +177,9 @@ struct Subscriber {
 struct Claim {
     subscriber_lease: Option<String>,
     control_lease: Option<String>,
+    /// Which claim this is: an attach binds its lease, or gives the claim back on failure, only
+    /// while the session's claim is still the one it took.
+    token: u64,
 }
 
 /// `OwnerEventRegistry`: bounded per-subscriber buffers and the viewer claims.
@@ -184,6 +187,8 @@ struct Claim {
 pub struct OwnerEvents {
     subscribers: HashMap<String, Subscriber>,
     claims: HashMap<String, Claim>,
+    /// The token of the last claim taken.
+    last_token: u64,
 }
 
 impl OwnerEvents {
@@ -247,11 +252,12 @@ impl OwnerEvents {
         self.subscribers.len()
     }
 
-    /// `claimRemoteSession`: the follower's viewer claim, before the PTY sends anything.
+    /// `claimRemoteSession`: the follower's viewer claim, before the PTY sends anything; its
+    /// token.
     ///
     /// # Errors
     /// `company_drain_lease_unknown`; `company_command_invalid` past the retained sessions.
-    pub fn claim_remote(&mut self, lease: &str, key: &str) -> Result<(), Code> {
+    pub fn claim_remote(&mut self, lease: &str, key: &str) -> Result<u64, Code> {
         let subscriber = self
             .subscribers
             .get_mut(lease)
@@ -261,26 +267,26 @@ impl OwnerEvents {
             return Err(code("command_invalid"));
         }
         subscriber.sessions.insert(key.to_owned());
-        self.claims.insert(
-            key.to_owned(),
-            Claim {
-                subscriber_lease: Some(lease.to_owned()),
-                control_lease: None,
-            },
-        );
-        Ok(())
+        Ok(self.claim(key, Some(lease)))
     }
 
-    /// `claimLocalSession`: the owner's surface takes the session from any follower.
-    pub fn claim_local(&mut self, key: &str) {
+    /// `claimLocalSession`: the owner's surface takes the session from any follower; its token.
+    pub fn claim_local(&mut self, key: &str) -> u64 {
         self.detach_from_subscriber(key);
+        self.claim(key, None)
+    }
+
+    fn claim(&mut self, key: &str, subscriber_lease: Option<&str>) -> u64 {
+        self.last_token += 1;
         self.claims.insert(
             key.to_owned(),
             Claim {
-                subscriber_lease: None,
+                subscriber_lease: subscriber_lease.map(str::to_owned),
                 control_lease: None,
+                token: self.last_token,
             },
         );
+        self.last_token
     }
 
     /// `isLocallyViewed`.
@@ -301,9 +307,9 @@ impl OwnerEvents {
         }
     }
 
-    /// `bindControlLease`.
-    pub fn bind_control_lease(&mut self, key: &str, control_lease: &str) {
-        if let Some(claim) = self.claims.get_mut(key) {
+    /// `bindControlLease` for the claim `token` names.
+    pub fn bind_control_lease(&mut self, key: &str, token: u64, control_lease: &str) {
+        if let Some(claim) = self.claims.get_mut(key).filter(|c| c.token == token) {
             claim.control_lease = Some(control_lease.to_owned());
         }
     }
@@ -319,6 +325,13 @@ impl OwnerEvents {
     /// `releaseSession`: drops the claim only for the control lease it carries.
     pub fn release(&mut self, key: &str, control_lease: &str) {
         if self.controls(key, control_lease) {
+            self.drop_claim(key);
+        }
+    }
+
+    /// `dropClaim` after a failed attach, for the claim `token` names.
+    pub fn abandon(&mut self, key: &str, token: u64) {
+        if self.claims.get(key).is_some_and(|c| c.token == token) {
             self.drop_claim(key);
         }
     }
@@ -567,11 +580,11 @@ impl Host {
         let lease = bounded(body, "leaseId", MAX_ID)?;
         let key = session_key(session, epoch);
         // Claim first: the attach reply and every frame after it belong to this viewer.
-        lock(&self.events).claim_remote(lease, &key)?;
+        let token = lock(&self.events).claim_remote(lease, &key)?;
         let granted = folder
             .terminal
             .attach(folder, session, epoch, size, |control| {
-                lock(&self.events).bind_control_lease(&key, control);
+                lock(&self.events).bind_control_lease(&key, token, control);
             })
             .await;
         match granted {
@@ -580,23 +593,30 @@ impl Host {
                 "replay": { "seq": handle.seq, "data": handle.data },
             })),
             Err(failure) => {
-                lock(&self.events).drop_claim(&key);
+                lock(&self.events).abandon(&key, token);
                 Err(company_code(failure))
             }
         }
     }
 
-    /// `claimLocalSession`: the owner's own surface takes the session before it attaches.
-    pub fn claim_local(&self, session_id: &str, run_epoch: f64) {
-        lock(&self.events).claim_local(&session_key(session_id, run_epoch));
+    /// `claimLocalSession`: the owner's own surface takes the session before it attaches; the
+    /// claim's token.
+    pub fn claim_local(&self, session_id: &str, run_epoch: f64) -> u64 {
+        lock(&self.events).claim_local(&session_key(session_id, run_epoch))
     }
 
-    /// `bindControlLease`: the lease the attach granted belongs to the session's claim.
-    pub fn bind_control_lease(&self, session_id: &str, run_epoch: f64, control_lease: &str) {
-        lock(&self.events).bind_control_lease(&session_key(session_id, run_epoch), control_lease);
+    /// `bindControlLease`: the lease the attach granted belongs to the claim `token` names,
+    /// while it is still the session's claim.
+    pub fn bind_control_lease(&self, session_id: &str, run_epoch: f64, token: u64, lease: &str) {
+        lock(&self.events).bind_control_lease(&session_key(session_id, run_epoch), token, lease);
     }
 
-    /// `dropClaim`: the attach failed.
+    /// `dropClaim`: the attach that took the claim `token` failed; a claim taken since stays.
+    pub fn abandon_claim(&self, session_id: &str, run_epoch: f64, token: u64) {
+        lock(&self.events).abandon(&session_key(session_id, run_epoch), token);
+    }
+
+    /// `dropClaim`: the session's run is gone.
     pub fn drop_claim(&self, session_id: &str, run_epoch: f64) {
         lock(&self.events).drop_claim(&session_key(session_id, run_epoch));
     }

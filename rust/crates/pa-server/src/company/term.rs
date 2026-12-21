@@ -67,17 +67,17 @@ pub async fn attach(
         ));
     };
     // Claim first (`ownerSurfaceTerminal`): a follower viewing the session stops getting its frames.
-    folder.host.claim_local(session, epoch);
+    let claim = folder.host.claim_local(session, epoch);
     let granted = folder
         .terminal
         .attach(folder, session, epoch, (Some(cols), Some(rows)), |lease| {
-            folder.host.bind_control_lease(session, epoch, lease);
+            folder.host.bind_control_lease(session, epoch, claim, lease);
             // The socket's egress lease moves with the grant, not with the reply, so a frame
             // the run writes meanwhile is not withheld (`onTerminalAttached`).
             on_grant(session, lease);
         })
         .await;
-    let granted = granted.inspect_err(|_| folder.host.drop_claim(session, epoch))?;
+    let granted = granted.inspect_err(|_| folder.host.abandon_claim(session, epoch, claim))?;
     Ok(vec![
         json!({
             "type": "terminalAttached", "requestId": request_id.unwrap_or(FALLBACK_REQUEST_ID),

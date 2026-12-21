@@ -99,8 +99,8 @@ fn a_control_lease_belongs_to_its_claim() {
         "company_drain_lease_unknown"
     );
     events.subscribe("l", "c").expect("subscribe");
-    events.claim_remote("l", "s:1").expect("claim");
-    events.bind_control_lease("s:1", "lease-a");
+    let claim = events.claim_remote("l", "s:1").expect("claim");
+    events.bind_control_lease("s:1", claim, "lease-a");
     assert!(events.controls("s:1", "lease-a"));
     assert!(!events.controls("s:1", "lease-b"));
     events.release("s:1", "lease-b");
@@ -510,6 +510,45 @@ async fn a_remote_viewer_controls_a_live_terminal() {
         ask("terminal.write", write).await.expect_err("released"),
         "company_terminal_lease_denied"
     );
+}
+
+/// TC-HOST-06 (review P3): an attach binds its control lease, or gives the claim back when it
+/// fails, only while the session's claim is still the one it took: a local attach waiting for its
+/// screen and a follower's attach of the same session leave each other's claim alone.
+#[test]
+fn an_attach_acts_only_on_its_own_claim() {
+    let mut events = OwnerEvents::default();
+    events.subscribe("l", "c").expect("subscribe");
+    // The owner's surface claims first; a follower's attach takes the session before the
+    // owner's grant lands.
+    let local = events.claim_local("s:1");
+    let remote = events.claim_remote("l", "s:1").expect("follower takes it");
+    events.bind_control_lease("s:1", local, "lease-local");
+    assert!(
+        !events.controls("s:1", "lease-local"),
+        "a superseded attach binds nothing"
+    );
+    events.bind_control_lease("s:1", remote, "lease-remote");
+    assert!(events.controls("s:1", "lease-remote"));
+    events.abandon("s:1", local);
+    assert!(
+        events.controls("s:1", "lease-remote"),
+        "a superseded attach that fails drops nothing"
+    );
+    events.abandon("s:1", remote);
+    assert!(!events.controls("s:1", "lease-remote"));
+    // The other order: the owner's surface takes the session from a waiting follower.
+    let remote = events.claim_remote("l", "s:2").expect("claim");
+    let local = events.claim_local("s:2");
+    events.bind_control_lease("s:2", remote, "lease-remote");
+    assert!(!events.controls("s:2", "lease-remote"));
+    events.abandon("s:2", remote);
+    assert!(
+        events.is_locally_viewed("s:2"),
+        "the owner's claim stays when the follower's attach fails"
+    );
+    events.bind_control_lease("s:2", local, "lease-local");
+    assert!(events.controls("s:2", "lease-local"));
 }
 
 /// TC-HOST-05 (security P1): a terminal frame goes to the session's one viewer: the owner's own
