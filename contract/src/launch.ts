@@ -217,8 +217,12 @@ async function healthy(port: number): Promise<boolean> {
 
 /** Starts the board on an OS-assigned port and waits until it is ready. */
 export async function launch(options: LaunchOptions = {}): Promise<Board> {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-home-'));
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-ws-'));
+  // Canonical spellings: the board reports real paths, and the OS temp dir may not be one
+  // (an 8.3 short name such as RUNNER~1 on Windows runners, /var -> /private/var on macOS).
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-home-')));
+  const workspace = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-contract-ws-')),
+  );
   const { file, args } = resolveCommand(boardCommand());
   const fakes = options.fakes?.length
     ? installFakes(path.join(home, '.contract-fakes'), options.fakes)

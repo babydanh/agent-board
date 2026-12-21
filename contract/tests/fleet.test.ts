@@ -298,7 +298,9 @@ describe('TC-CONTRACT-FLEET-03 a cloud terminal', () => {
         .map((frame) => String(frame.data))
         .join('');
     await eventually(() => text().includes('fake ssh'), WAIT_MS);
-    const shown = /fake ssh [^\r\n]*/.exec(text())?.[0];
+    // A replay serializes the screen, so the line may end in cursor moves (ESC [1B ESC [65D) where
+    // live output ends in CR LF: which one comes depends on when the socket attached.
+    const shown = /fake ssh [^\r\n\x1b]*/.exec(text())?.[0];
     socket.close();
     const lines: GoldenLine[] = [
       opened,

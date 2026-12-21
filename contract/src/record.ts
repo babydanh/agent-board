@@ -35,9 +35,29 @@ export function writeGolden(file: string, lines: GoldenLine[]): void {
 }
 
 export function readGolden(file: string): GoldenLine[] {
-  return fs
+  const lines = fs
     .readFileSync(file, 'utf-8')
     .split('\n')
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as GoldenLine);
+  return process.platform === 'win32' ? lines : (slashPlaceholderPaths(lines) as GoldenLine[]);
+}
+
+/** A path under a placeholder, up to the next whitespace or quote. */
+const PLACEHOLDER_PATH = /<(?:home|workspace|root)>[^\s"']*/g;
+
+/**
+ * Goldens are recorded on Windows, where a path under a placeholder reads `<home>\\.claude\\x`;
+ * a board on any other OS says `<home>/.claude/x`. Every string of the golden gets forward
+ * slashes in such paths there, so the separator is the only thing forgiven.
+ */
+function slashPlaceholderPaths(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.replace(PLACEHOLDER_PATH, (match) => match.replaceAll('\\', '/'));
+  }
+  if (Array.isArray(value)) return value.map(slashPlaceholderPaths);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, slashPlaceholderPaths(item)]),
+  );
 }
