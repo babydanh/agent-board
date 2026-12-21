@@ -419,9 +419,17 @@ impl Registry {
                 {
                     life.state_changed(&dir);
                 }
-                // Followers drain the owner's frames untagged; they tag them with the folder.
-                if let Some(folder) = owner.upgrade() {
+                // Followers drain the owner's frames untagged; they tag them with the folder. A
+                // terminal frame goes to the session's one viewer only.
+                let folder = owner.upgrade();
+                let (local, remote) = folder
+                    .as_ref()
+                    .map_or((true, false), |f| f.host.route(message));
+                if remote && let Some(folder) = &folder {
                     folder.host.publish(message);
+                }
+                if !local {
+                    return;
                 }
                 let mut frame = message.clone();
                 frame["workspacePath"] = json!(path);

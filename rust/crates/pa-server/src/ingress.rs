@@ -37,6 +37,9 @@ pub trait Outbound: Send + Sync {
     fn company_view(&self) -> crate::egress::CompanyViewMode {
         crate::egress::CompanyViewMode::Folder
     }
+    /// An attach granted `lease_id` on `session_id` (`onTerminalAttached`): the socket's egress
+    /// lease moves to it; a sink without a gate ignores it.
+    fn terminal_attached(&self, _session_id: &str, _lease_id: &str) {}
     /// A detach of `session_id` with `lease_id` went through (`onTerminalDetached`): the
     /// socket's egress lease goes back; a sink without a gate ignores it.
     fn terminal_detached(&self, _session_id: &str, _lease_id: &str) {}

@@ -122,6 +122,12 @@ impl Gateway {
         run_epoch.fract() == 0.0 && folder.runs.live(session_id, epoch).is_some()
     }
 
+    fn is_live_key(&self, folder: &Folder, key: &str) -> bool {
+        key.rsplit_once(':')
+            .and_then(|(session, epoch)| Some((session, epoch.parse::<f64>().ok()?)))
+            .is_some_and(|(session, epoch)| self.is_live(folder, session, epoch))
+    }
+
     /// `assertLive`.
     ///
     /// # Errors
@@ -185,7 +191,13 @@ impl Gateway {
         self.assert_live(folder, session_id, run_epoch)?;
         let lease_id = crate::discovery::random_uuid()
             .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
-        self.leases().insert(key, lease_id.clone());
+        {
+            let mut leases = self.leases();
+            // No hook tells this gateway a run ended (Node's `forgetRun`): an attach drops the
+            // leases of runs that are gone, so the map holds at most the live runs and this one.
+            leases.retain(|held, _| self.is_live_key(folder, held));
+            leases.insert(key, lease_id.clone());
+        }
         on_grant(&lease_id);
         Ok(Handle {
             lease_id,

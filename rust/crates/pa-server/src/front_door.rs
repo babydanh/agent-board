@@ -752,6 +752,10 @@ impl Outbound for SocketOut {
         lock(&self.gate).company_view_mode()
     }
 
+    fn terminal_attached(&self, session_id: &str, lease_id: &str) {
+        lock(&self.gate).grant(session_id, lease_id);
+    }
+
     fn terminal_detached(&self, session_id: &str, lease_id: &str) {
         lock(&self.gate).release(session_id, Some(lease_id));
     }

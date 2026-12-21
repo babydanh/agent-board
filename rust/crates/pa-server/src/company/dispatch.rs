@@ -295,7 +295,10 @@ impl Company {
             return reply_or_fail(out, rid, result);
         }
         let ran = if kind == "terminalAttach" {
-            term::attach(msg, rid, &folder).await
+            term::attach(msg, rid, &folder, |session, lease| {
+                out.terminal_attached(session, lease);
+            })
+            .await
         } else if term::TYPES.contains(&kind) {
             term::run(kind, msg, rid, &folder).await
         } else {

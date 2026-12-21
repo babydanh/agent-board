@@ -259,14 +259,24 @@ impl ProcessPort for PtyPort {
     fn spawn(&self, key: &str, spec: &SpawnSpec) -> BoxFuture<Result<u32, Failure>> {
         let mut spec = json!(spec);
         spec["contain"] = json!(true);
+        // Reachable before the child can exit: an exit removes the key, so it never comes back.
+        lock(&LIVE).insert(key.to_owned(), Arc::downgrade(&self.inner));
         let reply = self.inner.request(
             json!({ "op": "spawn", "sessionId": key, "spec": spec }),
             None,
         );
         let (weak, key) = (Arc::downgrade(&self.inner), key.to_owned());
         Box::pin(async move {
-            let frame = reply.await?;
-            lock(&LIVE).insert(key, weak);
+            let frame = match reply.await {
+                Ok(frame) => frame,
+                Err(failure) => {
+                    let mut live = lock(&LIVE);
+                    if live.get(&key).is_some_and(|w| w.ptr_eq(&weak)) {
+                        live.remove(&key);
+                    }
+                    return Err(failure);
+                }
+            };
             frame["pid"]
                 .as_u64()
                 .and_then(|pid| u32::try_from(pid).ok())

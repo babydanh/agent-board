@@ -586,12 +586,35 @@ impl Host {
         }
     }
 
-    /// `claimLocalSession` + `bindControlLease`: the owner's own surface attached.
-    pub fn claim_local(&self, session_id: &str, run_epoch: f64, control_lease: &str) {
-        let key = session_key(session_id, run_epoch);
-        let mut events = lock(&self.events);
-        events.claim_local(&key);
-        events.bind_control_lease(&key, control_lease);
+    /// `claimLocalSession`: the owner's own surface takes the session before it attaches.
+    pub fn claim_local(&self, session_id: &str, run_epoch: f64) {
+        lock(&self.events).claim_local(&session_key(session_id, run_epoch));
+    }
+
+    /// `bindControlLease`: the lease the attach granted belongs to the session's claim.
+    pub fn bind_control_lease(&self, session_id: &str, run_epoch: f64, control_lease: &str) {
+        lock(&self.events).bind_control_lease(&session_key(session_id, run_epoch), control_lease);
+    }
+
+    /// `dropClaim`: the attach failed.
+    pub fn drop_claim(&self, session_id: &str, run_epoch: f64) {
+        lock(&self.events).drop_claim(&session_key(session_id, run_epoch));
+    }
+
+    /// Whether a frame goes to this board's own sockets rather than to followers
+    /// (`workspaceCompanyHost.ts` 1101-1115): a terminal frame goes to the session's one viewer,
+    /// the owner's surface when it holds the session, else the followers' fan-out; every other
+    /// frame goes to both.
+    #[must_use]
+    pub fn route(&self, message: &Value) -> (bool, bool) {
+        match scope_of(message) {
+            Scope::Board => (true, true),
+            Scope::Nowhere => (false, false),
+            Scope::Session(key) => {
+                let local = lock(&self.events).is_locally_viewed(&key);
+                (local, !local)
+            }
+        }
     }
 
     /// `isLocallyViewed`: the owner's own surface holds the session.

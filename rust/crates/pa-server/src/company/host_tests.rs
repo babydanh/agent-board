@@ -511,3 +511,34 @@ async fn a_remote_viewer_controls_a_live_terminal() {
         "company_terminal_lease_denied"
     );
 }
+
+/// TC-HOST-05 (security P1): a terminal frame goes to the session's one viewer: the owner's own
+/// sockets while its surface holds the session, the followers' fan-out once a follower took it;
+/// board frames go to both.
+#[test]
+fn a_terminal_frame_goes_to_its_one_viewer() {
+    let host = Host::default();
+    let data = terminal(1);
+    assert_eq!(host.route(&board("x")), (true, true));
+    assert_eq!(
+        host.route(&data),
+        (false, true),
+        "no viewer: the fan-out drops it"
+    );
+    host.claim_local("s", 1.0);
+    assert_eq!(host.route(&data), (true, false));
+    {
+        let mut events = lock(&host.events);
+        events.subscribe("l", "c").expect("subscribe");
+        events.claim_remote("l", "s:1").expect("follower takes it");
+    }
+    assert_eq!(
+        host.route(&data),
+        (false, true),
+        "the owner's sockets stop getting it"
+    );
+    assert_eq!(
+        host.route(&json!({ "type": "terminalData", "data": "" })),
+        (false, false)
+    );
+}

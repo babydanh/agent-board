@@ -46,6 +46,7 @@ pub async fn attach(
     msg: &Map<String, Value>,
     request_id: Option<&str>,
     folder: &Folder,
+    on_grant: impl FnOnce(&str, &str) + Send,
 ) -> Result<Vec<Value>, Failure> {
     let (session, epoch) = (
         text(msg, "sessionId").filter(|s| !s.is_empty()),
@@ -65,12 +66,18 @@ pub async fn attach(
             "cols và rows phải là số nguyên từ 1 đến 1000 và 500.",
         ));
     };
+    // Claim first (`ownerSurfaceTerminal`): a follower viewing the session stops getting its frames.
+    folder.host.claim_local(session, epoch);
     let granted = folder
         .terminal
         .attach(folder, session, epoch, (Some(cols), Some(rows)), |lease| {
-            folder.host.claim_local(session, epoch, lease);
+            folder.host.bind_control_lease(session, epoch, lease);
+            // The socket's egress lease moves with the grant, not with the reply, so a frame
+            // the run writes meanwhile is not withheld (`onTerminalAttached`).
+            on_grant(session, lease);
         })
-        .await?;
+        .await;
+    let granted = granted.inspect_err(|_| folder.host.drop_claim(session, epoch))?;
     Ok(vec![
         json!({
             "type": "terminalAttached", "requestId": request_id.unwrap_or(FALLBACK_REQUEST_ID),
@@ -298,9 +305,33 @@ mod tests {
         assert_eq!(after.code, "invalid_terminal_lease");
     }
 
+    /// TC-TERM-CMD-03: a failed attach gives the owner's claim back.
+    #[tokio::test]
+    async fn a_failed_attach_drops_the_claim() {
+        let (folder, _) = crate::company::gateway::tests::live_folder("term-fail");
+        let msg = json!({ "sessionId": SESSION, "runEpoch": 1 });
+        let refused = attach(
+            msg.as_object().expect("object"),
+            Some("r1"),
+            &folder,
+            |_, _| {
+                panic!("no grant");
+            },
+        )
+        .await
+        .expect_err("not live");
+        assert_eq!(refused.code, "terminal_session_not_live");
+        assert!(!folder.host.is_locally_viewed(SESSION, 1.0));
+    }
+
     async fn attach_replies(folder: &Folder, msg: &serde_json::Value) -> Vec<serde_json::Value> {
-        attach(msg.as_object().expect("object"), Some("r1"), folder)
-            .await
-            .expect("attach")
+        attach(
+            msg.as_object().expect("object"),
+            Some("r1"),
+            folder,
+            |_, _| {},
+        )
+        .await
+        .expect("attach")
     }
 }
