@@ -272,7 +272,8 @@ function reportOf(text: string | undefined): Report {
 }
 
 function sameDir(a: string, b: string): boolean {
-  const norm = (value: string): string => fs.realpathSync(value).toLowerCase();
+  // native expands Windows 8.3 names (CI temp is C:\Users\RUNNER~1\...); the JS realpath keeps them.
+  const norm = (value: string): string => fs.realpathSync.native(value).toLowerCase();
   return norm(a) === norm(b);
 }
 

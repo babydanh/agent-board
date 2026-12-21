@@ -579,6 +579,8 @@ function ledgerConformance(implementation: LedgerImplementation): void {
         await ledger().getView();
         const before = messages.length;
         const db = new DatabaseSync(path.join(setup().home, '.omp', 'agent', 'activity.db'));
+        // Wait out the serve's poll read, as the real writer does (Python sqlite3 waits 5 s).
+        db.exec('PRAGMA busy_timeout = 5000');
         db.prepare(
           'INSERT INTO sessions (session_id, agent_kind, agent_name, state) VALUES (?, ?, ?, ?)',
         ).run('session-new', 'main', 'New', 'idle');
@@ -770,6 +772,8 @@ describe.runIf(hasRust)('swap: ledger listed', () => {
       // A snapshot goes out when the content changes: a new row, seen by the poll alone.
       const insert = (sessionId: string) => {
         const db = new DatabaseSync(path.join(setup.home, '.omp', 'agent', 'activity.db'));
+        // Wait out the serve's poll read, as the real writer does (Python sqlite3 waits 5 s).
+        db.exec('PRAGMA busy_timeout = 5000');
         db.prepare(
           'INSERT INTO sessions (session_id, agent_kind, agent_name, state) VALUES (?, ?, ?, ?)',
         ).run(sessionId, 'main', sessionId, 'idle');
@@ -806,6 +810,8 @@ describe.runIf(hasRust)('swap: ledger listed', () => {
       ledger.subscribe((message) => seen.push(message));
       // A new row changes the content, so the first snapshot goes out whatever came before.
       const db = new DatabaseSync(path.join(setup.home, '.omp', 'agent', 'activity.db'));
+      // Wait out the serve's poll read, as the real writer does (Python sqlite3 waits 5 s).
+      db.exec('PRAGMA busy_timeout = 5000');
       db.prepare(
         'INSERT INTO sessions (session_id, agent_kind, agent_name, state) VALUES (?, ?, ?, ?)',
       ).run('session-unchanged', 'main', 'session-unchanged', 'idle');
