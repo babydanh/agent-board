@@ -53,7 +53,7 @@ interface Implementation {
    * and the pipe drops once a frame containing `marker` came in (frames Rust queued just before
    * the pipe broke); resolves once the client resynced.
    */
-  losePipeAfter?(marker: string): Promise<void>;
+  losePipeAfter?(marker: string, from?: string): Promise<void>;
   /** Rust only: what the host printed since it was ready. */
   output?(): string;
 }
@@ -95,10 +95,14 @@ function rustImplementation(): Implementation {
       (client as unknown as { socket: { destroy(): void } | null }).socket?.destroy();
       return resynced;
     },
-    losePipeAfter: (marker) => {
+    losePipeAfter: (marker, from) => {
       const client = rust?.client;
       const socket = (client as unknown as { socket: net.Socket | null } | undefined)?.socket;
       if (client === undefined || !socket) throw new Error('the Rust serve example is not running');
+      // With `from`, chunks still reach the client until one carries `from`; that one and
+      // every later one are lost. Each frame here is far smaller than a chunk.
+      const reader = socket.listeners('data') as ((chunk: string) => void)[];
+      let losing = from === undefined;
       const resynced = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`no frame with ${marker} came`)), 5000);
         const off = client.onResync(() => {
@@ -110,6 +114,11 @@ function rustImplementation(): Implementation {
       socket.removeAllListeners('data');
       let unread = '';
       socket.on('data', (chunk: string) => {
+        losing ||= chunk.includes(from ?? '');
+        if (!losing) {
+          for (const read of reader) read(chunk);
+          return;
+        }
         unread += chunk;
         if (unread.includes(marker)) socket.destroy();
       });
@@ -827,9 +836,12 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
           settled = error;
         },
       );
+      // The timeout's error event and the closed frame are lost, then the pipe breaks. The loss
+      // starts at the error event, set before the 500 ms timer can fire: a runner slow to read
+      // the open answer must not see the event (or the closed frame) arrive first.
+      const lost = impl.losePipeAfter?.('"ompBridge.closed"', '"ompBridge.event"');
       await handle.bound;
-      // The timeout's error event and the closed frame are queued, then the pipe breaks.
-      await impl.losePipeAfter?.('"ompBridge.closed"');
+      await lost;
       await waitFor(() => settled !== 'pending', 'ready to settle after the resync');
       expect(settled).toMatchObject({ code: 'omp_bridge_disposed' });
       expect(events).toContainEqual(

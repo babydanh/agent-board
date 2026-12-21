@@ -1034,15 +1034,20 @@ function projectsConformance(implementation: Implementation): void {
         nativeSessionId: S_ENDED,
       });
       world.coordinator.calls.length = 0;
+      // A wake answers its result, then the tree; wait for the tree so it never lands in the
+      // next request's replies (Rust's tree comes well after the result on a slow runner).
       same(
         'wake',
         settled(
-          await sock.ask({
-            type: 'projectSessionWake',
-            requestId: rid(82),
-            sessionId: S_ENDED,
-            prompt: 'tiếp',
-          }),
+          await sock.ask(
+            {
+              type: 'projectSessionWake',
+              requestId: rid(82),
+              sessionId: S_ENDED,
+              prompt: 'tiếp',
+            },
+            isFullTree,
+          ),
         ),
       );
       same('wake.coordinator', world.coordinator.calls);
