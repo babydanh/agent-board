@@ -299,9 +299,57 @@ fn trustees(sddl: &str) -> (bool, Vec<String>) {
         .split('(')
         .skip(1)
         .filter_map(|ace| ace.trim_end_matches(')').rsplit(';').next())
-        .map(str::to_owned)
+        .map(canonical_sid)
         .collect();
     (sddl.starts_with("D:P"), sids)
+}
+
+/// SDDL prints well-known SIDs as aliases (the built-in Administrator, RID 500,
+/// as `LA`, which is who CI runners run as); this turns a trustee back into
+/// its `S-1-...` form so it compares with the user's SID.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "SID string conversion through Win32")]
+fn canonical_sid(trustee: &str) -> String {
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSidToSidW,
+    };
+    use windows_sys::Win32::Security::PSID;
+
+    let wide: Vec<u16> = trustee.encode_utf16().chain(Some(0)).collect();
+    let mut sid: PSID = null_mut();
+    // SAFETY: `wide` is NUL-terminated; `sid` receives a LocalAlloc'd SID freed below.
+    assert_ne!(
+        unsafe { ConvertStringSidToSidW(wide.as_ptr(), &raw mut sid) },
+        0,
+        "{trustee} is a SID string"
+    );
+    let mut text: *mut u16 = null_mut();
+    // SAFETY: `sid` is valid; `text` receives a LocalAlloc'd NUL-terminated string.
+    let converted = unsafe { ConvertSidToStringSidW(sid, &raw mut text) };
+    assert_ne!(converted, 0, "the SID converts back to a string");
+    // SAFETY: `text` is NUL-terminated; both allocations are freed exactly once.
+    unsafe {
+        let len = (0..256).take_while(|&i| *text.add(i) != 0).count();
+        let canonical = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        LocalFree(sid);
+        canonical
+    }
+}
+
+/// The built-in Administrator (CI runners) reads as `LA` in SDDL, not as its SID.
+#[cfg(windows)]
+#[test]
+fn an_sddl_alias_reads_as_its_sid() {
+    let (protected, sids) = trustees("D:P(A;;GA;;;LA)");
+    assert!(protected);
+    assert!(
+        sids[0].starts_with("S-1-5-21-") && sids[0].ends_with("-500"),
+        "{sids:?}"
+    );
 }
 
 #[cfg(windows)]
