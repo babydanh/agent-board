@@ -26,7 +26,7 @@ import { PANE_PROMPTS_SCRIPT } from '../../src/fleet/panePrompts.js';
 import { type FleetSeam, rustFleet } from '../../src/rust/fleet.js';
 import { RustRpcClient, type RustRpcError } from '../../src/rust/rpcClient.js';
 import { type PtySessionManagerPort, rustTerminal } from '../../src/rust/terminal.js';
-import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+import { connectAgain, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 type Reply = Record<string, unknown>;
 const rid = (n: number) => `00000000-0000-4000-8000-0000000005${n.toString().padStart(2, '0')}`;
@@ -963,11 +963,7 @@ function nodeImplementation(): FleetImplementation {
 async function startFleetServe(env: NodeJS.ProcessEnv): Promise<RustServe> {
   const rust = await startServe(env, 'ledger,terminal,fleet');
   rust.client.close();
-  const client = await RustRpcClient.connect({
-    endpoint: rust.endpoint,
-    secret: rust.secret,
-    generation: 1,
-  });
+  const client = await connectAgain(rust, 1);
   return { ...rust, client };
 }
 
@@ -1016,11 +1012,7 @@ describe.skipIf(!hasRust)('fleet stub + rust: the end of a Node generation', () 
         .catch((error: unknown) => error);
       expect((anonymous as RustRpcError).code).toBe('not_connected');
       rust.client.close();
-      const old = await RustRpcClient.connect({
-        endpoint: rust.endpoint,
-        secret: rust.secret,
-        generation: 7,
-      });
+      const old = await connectAgain(rust, 7);
       await old.call('fleet.localGuardStart', {
         scriptPath: world.guardScript,
         node: process.execPath,

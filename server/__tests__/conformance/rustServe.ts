@@ -9,11 +9,13 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { RustRpcClient } from '../../src/rust/rpcClient.js';
+import { RustRpcClient, RustRpcError } from '../../src/rust/rpcClient.js';
 
 const RUST_DIR = fileURLToPath(new URL('../../../rust', import.meta.url));
 export const BUILD_TIMEOUT_MS = 600_000;
 const READY_TIMEOUT_MS = 15_000;
+const RECONNECT_ATTEMPTS = 50;
+const RECONNECT_EVERY_MS = 100;
 /** PA_SERVICES_SERVE_BIN may name a prebuilt `pa-services` serve example. */
 export const hasRust =
   Boolean(process.env.PA_SERVICES_SERVE_BIN) || spawnSync('cargo', ['--version']).status === 0;
@@ -90,6 +92,34 @@ export async function startServe(env: NodeJS.ProcessEnv, services: string): Prom
     child.once('exit', (code) => reject(new Error(`serve exited early with ${code}`)));
   });
   return { child, client: await RustRpcClient.connect({ endpoint, secret }), endpoint, secret };
+}
+
+/**
+ * A new client on `rust`'s endpoint after the previous one was closed. The server serves one
+ * connection at a time and may not have seen the last one close yet (a Unix socket tells it later
+ * than a Windows pipe does), so a `busy` refusal is tried again.
+ */
+export async function connectAgain(
+  rust: Pick<RustServe, 'endpoint' | 'secret'>,
+  generation?: number,
+): Promise<RustRpcClient> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await RustRpcClient.connect({
+        endpoint: rust.endpoint,
+        secret: rust.secret,
+        ...(generation === undefined ? {} : { generation }),
+      });
+    } catch (error) {
+      if (
+        !(error instanceof RustRpcError) ||
+        error.code !== 'busy' ||
+        attempt >= RECONNECT_ATTEMPTS
+      )
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_EVERY_MS));
+    }
+  }
 }
 
 export async function stopServe(rust: RustServe | undefined): Promise<void> {

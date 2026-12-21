@@ -34,7 +34,7 @@ import {
 } from '../../src/company/squad/squadRunner.js';
 import { RustRpcClient } from '../../src/rust/rpcClient.js';
 import { type RunnersSeam, rustRunners } from '../../src/rust/runners.js';
-import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+import { connectAgain, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 const CONTRACT_FAKES = fileURLToPath(new URL('../../../contract/fakes/bin', import.meta.url));
 const FAKE_OMP_LEADER = path.join(CONTRACT_FAKES, 'omp-leader.cjs');
@@ -244,11 +244,7 @@ function rustImplementation(): RunnersImplementation {
       );
       // The host always tells Node its generation; the MCP replica polls only while one is attached.
       rust.client.close();
-      rust.client = await RustRpcClient.connect({
-        endpoint: rust.endpoint,
-        secret: rust.secret,
-        generation: 1,
-      });
+      rust.client = await connectAgain(rust, 1);
       if (rustRunners === undefined) throw new Error('rustRunners is not defined');
       return rustRunners(rust.client);
     },

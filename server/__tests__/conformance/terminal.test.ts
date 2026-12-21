@@ -24,7 +24,7 @@ import {
   rustTerminal,
 } from '../../src/rust/terminal.js';
 import { PtySessionManager } from '../../src/terminal/ptySessionManager.js';
-import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+import { connectAgain, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 // Compile-time check: Node's classes satisfy the ports the stub implements.
 const nodeManagerIsAPort: (manager: PtySessionManager) => PtySessionManagerPort = (m) => m;
@@ -179,7 +179,7 @@ let rust: RustServe | undefined;
 /** Connects as Node generation `generation`; serve takes one connection, so its own goes first. */
 async function connectAs(serve: RustServe, generation: number): Promise<RustRpcClient> {
   serve.client.close();
-  return RustRpcClient.connect({ endpoint: serve.endpoint, secret: serve.secret, generation });
+  return connectAgain(serve, generation);
 }
 
 const implementations: TerminalImplementation[] = [

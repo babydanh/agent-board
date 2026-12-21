@@ -21,7 +21,7 @@ import { registerWorkItemService } from '../../src/library/workItemRegistry.js';
 import { type LibrarySeam, rustLibrary } from '../../src/rust/library.js';
 import { RustRpcClient, RustRpcError } from '../../src/rust/rpcClient.js';
 import { setRustSlices } from '../../src/rust/slices.js';
-import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+import { connectAgain, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 // Passes through to Node's handler; the swap test checks it is never called when `library` is listed.
 vi.mock('../../src/library/handler.js', async (importOriginal) => {
@@ -277,11 +277,7 @@ function socket(seam: LibrarySeam, socketId: string, privileged = true) {
 async function startLibraryServe(env: NodeJS.ProcessEnv, generation = 1): Promise<RustServe> {
   const rust = await startServe(env, 'library');
   rust.client.close();
-  const client = await RustRpcClient.connect({
-    endpoint: rust.endpoint,
-    secret: rust.secret,
-    generation,
-  });
+  const client = await connectAgain(rust, generation);
   return { ...rust, client };
 }
 
@@ -1425,11 +1421,7 @@ describe.runIf(hasRust)('swap: library listed', () => {
   it('TC-CONF-LIB-GEN-01 requests of a Node generation that ended are cancelled, with no reply', async () => {
     const serve = rust as RustServe;
     serve.client.close();
-    const client = await RustRpcClient.connect({
-      endpoint: serve.endpoint,
-      secret: serve.secret,
-      generation: 7,
-    });
+    const client = await connectAgain(serve, 7);
     const seam = (rustLibrary as NonNullable<typeof rustLibrary>)(client);
     const sock = socket(seam, 'gen-socket');
     expect(sock.claims({ type: 'libraryMcpCheckRequest', requestId: rid(84), name: 'fs' })).toBe(

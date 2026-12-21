@@ -46,11 +46,11 @@ import {
   type ProjectsSeam,
   rustProjects,
 } from '../../src/rust/projects.js';
-import { RustRpcClient, type RustRpcError } from '../../src/rust/rpcClient.js';
+import type { RustRpcError } from '../../src/rust/rpcClient.js';
 import { herdrLinkFor, rustLedger } from '../../src/rust/services.js';
 import { stubReady } from '../../src/rust/stub.js';
 import type { AgentState } from '../../src/types.js';
-import { hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+import { connectAgain, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
 
 // Counts every ProjectStore built in Node: with the stub none may be (TC-CONF-PROJ-OWNER-01).
 vi.mock('../../src/projects/projectStore.js', async (importOriginal) => {
@@ -639,11 +639,7 @@ function rustImplementation(): Implementation {
       const serve = await startServe(rustEnv(world), SERVICES);
       serve.client.close();
       // The host always names a generation; Rust runs no request for a peer without one.
-      const client = await RustRpcClient.connect({
-        endpoint: serve.endpoint,
-        secret: serve.secret,
-        generation: 1,
-      });
+      const client = await connectAgain(serve, 1);
       rust = { ...serve, client };
       rustLedger(client, {
         extraRepoPaths: () => [world.app],
@@ -1191,8 +1187,7 @@ describe.skipIf(!hasRust)(
       const world = await createWorld();
       const serve = await startServe(rustEnv(world), SERVICES);
       serve.client.close();
-      const connect = () =>
-        RustRpcClient.connect({ endpoint: serve.endpoint, secret: serve.secret, generation: 1 });
+      const connect = () => connectAgain(serve, 1);
       let client = await connect();
       try {
         // Admitted, then the pipe drops before (or while) the replies go out.
@@ -1321,11 +1316,7 @@ describe.skipIf(!hasRust)(
           .catch((error: unknown) => error);
         expect((anonymous as RustRpcError).code).toBe('not_connected');
         serve.client.close();
-        const old = await RustRpcClient.connect({
-          endpoint: serve.endpoint,
-          secret: serve.secret,
-          generation: 7,
-        });
+        const old = await connectAgain(serve, 7);
         await old.call('serve.closeGeneration', [7]);
         const before = fs.readFileSync(
           path.join(world.home, '.pixel-agents', 'projects.json'),
@@ -1371,11 +1362,7 @@ describe('TC-PROJECTS-FILES-01 projects.json: each side reads what the other wro
         await store.addFolder(project.id, other);
         const serve = await startServe(rustEnv(world), SERVICES);
         serve.client.close();
-        const client = await RustRpcClient.connect({
-          endpoint: serve.endpoint,
-          secret: serve.secret,
-          generation: 1,
-        });
+        const client = await connectAgain(serve, 1);
         rust = { ...serve, client };
         rustLedger(client, {});
         const factory = rustProjects;
