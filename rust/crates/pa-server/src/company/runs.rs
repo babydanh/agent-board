@@ -260,10 +260,11 @@ fn endpoint(nonce: &str) -> Result<String, Failure> {
     if cfg!(windows) {
         return Ok(format!(r"\\.\pipe\pixel-agents-company-{}", &nonce[..32]));
     }
+    // Node's runner gets this directory from companyBrokerSocketDir(), whose error it passes on.
     let dir = crate::company::broker::socket_dir().map_err(|_| {
         Failure::new(
-            "omp_bridge_socket_dir_missing",
-            "a POSIX company bridge needs a private socket directory",
+            "company_broker_endpoint_not_private",
+            "The company broker socket is not owner-only.",
         )
     })?;
     Ok(dir

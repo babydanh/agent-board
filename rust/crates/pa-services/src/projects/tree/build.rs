@@ -328,7 +328,6 @@ impl Build<'_> {
     }
 }
 
-/// `applyAggregates`: from the last node up, each node's counts and flags, added into its parent's.
 /// `aggregateKey`: a repository and its main checkout share an id (the repo path, whenever the
 /// folder's spelling is git's: always on unix), so the repository's counts live under their own
 /// key; a checkout's parent is always its repository.
@@ -340,6 +339,7 @@ fn aggregate_key(kind: &str, id: &str) -> String {
     }
 }
 
+/// `applyAggregates`: from the last node up, each node's counts and flags, added into its parent's.
 fn apply_aggregates(nodes: &mut [TreeNode], aggregates: &mut HashMap<String, Aggregate>) {
     for node in nodes.iter_mut().rev() {
         let kind = node.text("kind").unwrap_or_default().to_owned();
