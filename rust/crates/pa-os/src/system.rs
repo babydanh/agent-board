@@ -15,11 +15,17 @@ pub fn system_program(name: &str) -> PathBuf {
     system_dir().join(name)
 }
 
-/// Elsewhere system programs are found on PATH, as Node finds them.
+/// Elsewhere `/bin/<name>`, then `/usr/bin/<name>`, so a PATH that holds only the agent CLIs
+/// (or none) neither hides nor shadows a program such as `kill`; a name in neither stays a PATH
+/// lookup, as Node finds it.
 #[cfg(not(windows))]
 #[must_use]
 pub fn system_program(name: &str) -> PathBuf {
-    PathBuf::from(name)
+    ["/bin", "/usr/bin"]
+        .iter()
+        .map(|dir| std::path::Path::new(dir).join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 #[cfg(windows)]
@@ -67,6 +73,27 @@ mod tests {
         assert!(
             !root.is_empty() && reg.starts_with(&root),
             "{reg} not in {root}"
+        );
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod posix_tests {
+    use super::*;
+
+    /// A tree stop must not depend on PATH: the runners' serve may run with a PATH that holds
+    /// only the agent CLIs (no /bin), and `kill` would then not be found at all.
+    #[test]
+    fn kill_should_be_found_without_path() {
+        let kill = system_program("kill");
+        assert!(kill.is_absolute() && kill.is_file(), "{kill:?}");
+    }
+
+    #[test]
+    fn a_program_in_no_system_dir_should_stay_a_path_lookup() {
+        assert_eq!(
+            system_program("pa-no-such-program"),
+            PathBuf::from("pa-no-such-program")
         );
     }
 }

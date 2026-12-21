@@ -136,13 +136,9 @@ fn kill_commands(pid: i64) -> Vec<Vec<String>> {
 
 #[cfg(not(windows))]
 fn kill_commands(pid: i64) -> Vec<Vec<String>> {
-    let kill = |target: String| {
-        vec![
-            "kill".to_owned(),
-            "-TERM".to_owned(),
-            "--".to_owned(),
-            target,
-        ]
-    };
+    let program = pa_os::system::system_program("kill")
+        .to_string_lossy()
+        .into_owned();
+    let kill = |target: String| vec![program.clone(), "-TERM".to_owned(), "--".to_owned(), target];
     vec![kill(format!("-{pid}")), kill(pid.to_string())]
 }
