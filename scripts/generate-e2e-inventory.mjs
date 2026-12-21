@@ -129,7 +129,12 @@ function splice(readme, payload) {
 
 function main() {
   const result = listTests();
-  const specs = [...walkSpecs(result.suites)];
+  // One entry per test: each Playwright project lists the same spec again.
+  const specs = [
+    ...new Map(
+      [...walkSpecs(result.suites)].map((s) => [`${s.file}:${s.line}:${s.title}`, s]),
+    ).values(),
+  ];
   const groups = groupByArea(specs);
   const payload = renderInventory(groups);
   const readme = readFileSync(README_PATH, 'utf8');
