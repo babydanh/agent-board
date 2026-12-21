@@ -1149,3 +1149,6 @@ async fn a_reviewer_waits_for_a_free_runner_slot() {
     f.until("queue drained", |f| f.folder.runs.next_reviewer().is_none())
         .await;
 }
+
+#[path = "verify_tests.rs"]
+mod verify;

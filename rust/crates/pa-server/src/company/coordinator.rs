@@ -997,6 +997,11 @@ pub async fn control_session(
             .extend(interrupted_run_changes(folder, &current, action)?);
     }
     commit_event(folder, &event)?;
+    if action == "restart" || action == "kill" {
+        // A command started under the old epoch may no longer report into it, so its run is
+        // killed rather than left to finish into a dead attempt (companyCoordinatorRuntime.ts:1246-1248).
+        folder.verifications.abort_session(id);
+    }
     let transitioned = session_of(folder, id).map_err(|_| {
         Failure::new(
             "session_control_failed",

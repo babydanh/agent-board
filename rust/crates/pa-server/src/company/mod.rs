@@ -49,3 +49,9 @@ pub mod live;
 pub mod rpc;
 pub mod sweep;
 pub mod verify_discovery;
+
+// The verification chain under --engine rust (company_verify, company_report).
+pub mod prerequisite;
+pub mod report;
+pub mod verify;
+pub mod verify_proc;

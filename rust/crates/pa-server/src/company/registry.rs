@@ -499,11 +499,9 @@ impl Registry {
         }
         // Node commits the reconciliation in the first dispatch pass after start: before any command.
         crate::company::coordinator::recover(&folder);
-        // The first dispatch pass seeds the verification profiles; the park sweep runs from here.
-        let seeding = Arc::clone(&folder);
-        tokio::spawn(
-            async move { crate::company::sweep::seed_verification_profiles(&seeding).await },
-        );
+        // Node's `onStarted`: the first dispatch pass (it seeds the verification profiles); the
+        // park sweep runs from here.
+        folder.runs.request_dispatch(None);
         crate::company::sweep::start_park_sweep(&folder, crate::company::sweep::PARK_SWEEP);
         self.state().folders.push(Arc::clone(&folder));
         Ok(Opened::Owned(folder))
@@ -592,6 +590,8 @@ impl Registry {
             }
             // Followers are refused from here on; every live run stops before the folder goes.
             folder.host.dispose();
+            // A verification still running must not outlive the folder that authorized it.
+            folder.verifications.abort_all();
             folder.runs.close(&folder).await;
             if let Some(life) = self.life.get() {
                 life.closed(folder).await;

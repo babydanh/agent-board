@@ -2,6 +2,15 @@
 //! running Contract is planned from the canonical task rows, and each task the scheduler hands
 //! out starts one attempt on a worker session whose run gets the role brief with the task's ids.
 //!
+//! Every pass opens as Node's does (2101-2107): the verification profiles the workspace offers
+//! are seeded while the folder has none ([`crate::company::sweep::seed_verification_profiles`]),
+//! before anything else and even before a command named the board's `dist/`.
+//!
+//! Decision (difference from Node): Node's `pendingRecovery` (what `recover` found a dead board
+//! left running) is committed by the first pass after start; here
+//! [`crate::company::coordinator::recover`] commits it when the folder opens, before any command
+//! can reach the folder (TC-COORD-RECOVER-01), so no pass has anything pending.
+//!
 //! Scope: called by [`crate::company::runs::Runs::request_dispatch`], one pass at a time per
 //! folder; nothing here outlives the pass.
 
@@ -21,6 +30,7 @@ use crate::company::folder::Folder;
 /// # Errors
 /// The first task that could not start (its lock and leases already given back).
 pub(crate) async fn drain(folder: &Arc<Folder>) -> Result<(), Failure> {
+    crate::company::sweep::seed_verification_profiles(folder).await;
     // A pass needs the board's `dist/` a command named; until one does (after a restart), it
     // starts nothing and the next command that names it asks again.
     if folder.runs.dist_dir().is_none() {
