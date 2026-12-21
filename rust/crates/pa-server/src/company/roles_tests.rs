@@ -258,3 +258,87 @@ async fn a_role_asks_the_user_through_the_board() {
         json!([ { "id": "c", "question": "Màu?", "options": [ { "label": "Xanh" }, { "label": "Đỏ", "description": "nóng" } ] } ])
     );
 }
+
+fn sessions_of(f: &Fixture, role: &str) -> Vec<Value> {
+    f.folder
+        .store()
+        .state()
+        .sessions
+        .values()
+        .filter(|s| co::wire(&s.role) == role)
+        .map(co::to_json)
+        .collect()
+}
+
+// TC-COMPANY-APPROVE-01 (companyCoordinatorRuntime.ts:602-649, companyRuntime.ts:2082-2225):
+// approving a Contract releases its runnable task to a Worker: the approval is durable, the task
+// runs under one attempt in a minted worker session, and that session's real run gets the brief
+// with the task's identity. Going idle frees the lock and starts nothing twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_contract_starts_its_task_on_a_worker_run() {
+    let f = Fixture::open("approve");
+    let t1 = task("t1", "c1", "planned");
+    seed(
+        &f,
+        vec![
+            put(
+                "contract",
+                "c1",
+                &contract("c1", "awaiting_approval", std::slice::from_ref(&t1)),
+            ),
+            put("task", "t1", &t1),
+        ],
+    );
+    let decision = json!({ "contractId": "c1", "revision": 1, "decision": "approve" });
+    f.run("companyContractDecision", decision)
+        .await
+        .expect("approve");
+    assert_eq!(
+        co::wire(&f.folder.store().state().contracts["c1"].status),
+        "approved"
+    );
+    f.until("worker session", |f| sessions_of(f, "worker").len() == 1)
+        .await;
+    let worker = sessions_of(&f, "worker").remove(0);
+    let id = worker["id"].as_str().expect("id").to_owned();
+    f.until("worker turn", |_| !turns_of(&id).is_empty()).await;
+    let state = co::to_json(f.folder.store().state());
+    let task = &state["tasks"]["t1"];
+    let attempt_id = task["attemptIds"][0].as_str().expect("attempt").to_owned();
+    assert_eq!(
+        (&task["status"], &task["sessionId"], &task["routeReason"]),
+        (
+            &json!("running"),
+            &json!(id),
+            &json!(format!(
+                "đã được phân phối tới {}",
+                worker["code"].as_str().unwrap_or_default()
+            ))
+        )
+    );
+    let attempt = &state["attempts"][&attempt_id];
+    assert_eq!(
+        (
+            &attempt["taskId"],
+            &attempt["sessionId"],
+            &attempt["status"]
+        ),
+        (&json!("t1"), &json!(id), &json!("running"))
+    );
+    assert_eq!(f.session(&id)["activeTaskId"], "t1");
+    let turn = turns_of(&id).remove(0);
+    assert!(
+        turn.starts_with("# Company rules\n"),
+        "the role brief comes first: {turn}"
+    );
+    let instruction = format!(
+        "Implement task PA-T0001 (task id t1, attempt id {attempt_id}): Trang chủ. Report the outcome with company_task_result."
+    );
+    assert!(turn.contains(&instruction), "{turn}");
+    f.until("worker idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let attempts = f.folder.store().state().tasks["t1"].attempt_ids.len();
+    assert_eq!(attempts, 1, "a running task is not started twice");
+    assert_eq!(turns_of(&id).len(), 1);
+}

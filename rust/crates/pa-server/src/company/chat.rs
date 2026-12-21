@@ -23,7 +23,9 @@ use pa_domain::company::store::FileStore as _;
 use pa_domain::company::transcript::{omp_agent_fields, read_omp_transcript};
 use pa_domain::company::work_items::js::js_trim;
 use pa_domain::company::work_items::scheduler::squad_workstream_role;
-use pa_protocol::messages::{CompanyRole, CompanySession, CompanySessionStatus, SubmitPromptInput};
+use pa_protocol::messages::{
+    CompanyRole, CompanySession, CompanySessionStatus, SubmitPromptInput, Task,
+};
 use serde_json::{Map, Value, json};
 
 use crate::company::briefs;
@@ -187,6 +189,75 @@ fn plan(folder: &Folder, request: &SessionRequest) -> AllocationDecision {
     pool.plan(request)
 }
 
+/// The model a role's profile asks for (`profileFor`).
+fn requested_model(folder: &Folder, profile_role: &str) -> Result<String, Failure> {
+    let requested = folder
+        .store()
+        .state()
+        .settings
+        .role_profiles
+        .get(profile_role)
+        .map(|p| p.requested_model.clone());
+    requested.ok_or_else(|| {
+        Failure::new(
+            "role_profile_missing",
+            format!("No role profile is configured for {profile_role}."),
+        )
+    })
+}
+
+/// `acquireWorkerSession`: the task's own session unless archived, else the pool's reuse
+/// (reopened) or a new worker. None when the pool is full: the task's lock and leases go back so
+/// it keeps its place in the queue.
+pub(crate) async fn acquire_worker(
+    folder: &Folder,
+    task: &Task,
+) -> Result<Option<CompanySession>, Failure> {
+    let pinned = task
+        .session_id
+        .as_deref()
+        .and_then(|id| session(folder, id));
+    if let Some(pinned) = pinned.filter(|s| s.status != CompanySessionStatus::Archived) {
+        return Ok(Some(pinned));
+    }
+    let request = SessionRequest {
+        role: CompanyRole::Worker,
+        workstream_id: task.workstream_id.clone(),
+        requested_model: requested_model(folder, "worker")?,
+        prefer_session_id: None,
+        pinned_session_ids: Vec::new(),
+        require_live_runner: Some(true),
+    };
+    match plan(folder, &request) {
+        AllocationDecision::Queue { .. } => {
+            folder.runs.release_task(&task.id);
+            Ok(None)
+        }
+        AllocationDecision::Reuse {
+            session, run_epoch, ..
+        } => reopen(folder, *session, run_epoch).await.map(Some),
+        AllocationDecision::Allocate {
+            archive_candidates,
+            run_epoch,
+            mint: wanted,
+            ..
+        } => {
+            for candidate in archive_candidates {
+                archive(folder, candidate).await?;
+            }
+            let worker = mint(
+                folder,
+                "worker",
+                &task.workstream_id,
+                &wanted.requested_model,
+                run_epoch,
+                None,
+            );
+            worker.await.map(Some)
+        }
+    }
+}
+
 /// `acquireNewSession`.
 async fn acquire_new(
     folder: &Folder,
@@ -194,20 +265,7 @@ async fn acquire_new(
     workstream_id: &str,
     cwd: Option<String>,
 ) -> Result<CompanySession, Failure> {
-    let profile_role = model_role(role, workstream_id);
-    let requested = folder
-        .store()
-        .state()
-        .settings
-        .role_profiles
-        .get(&profile_role)
-        .map(|p| p.requested_model.clone());
-    let requested = requested.ok_or_else(|| {
-        Failure::new(
-            "role_profile_missing",
-            format!("No role profile is configured for {profile_role}."),
-        )
-    })?;
+    let requested = requested_model(folder, &model_role(role, workstream_id))?;
     let company_role: CompanyRole = serde_json::from_value(json!(role)).map_err(failed)?;
     let request = SessionRequest {
         role: company_role,

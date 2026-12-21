@@ -39,6 +39,7 @@ use crate::company::proc::{
     BoxFuture, EVENT_BUFFER, PortEvent, PortFactory, ProcessPort, SpawnSpec, pty_factory,
 };
 use crate::company::rpc::RunRpc;
+use crate::company::scheduler::Scheduler;
 
 /// `COMPANY_DEFAULT_TERMINAL_COLS` / `ROWS` / `COMPANY_TERMINAL_NAME`.
 const COLS: u16 = 120;
@@ -213,6 +214,12 @@ pub struct Runs {
     /// `childLeases`: native children admitted under the shared model-call budget, by spawn key,
     /// with the run (session, epoch) that holds each.
     child_leases: Mutex<HashMap<String, (String, i64)>>,
+    /// The folder's `Scheduler` over its `WorkspaceLockTable`, made on first use.
+    scheduler: Mutex<Option<Scheduler>>,
+    /// `dispatching` and `dispatchPending`: one dispatch pass at a time, one more if asked meanwhile.
+    dispatching: Mutex<(bool, bool)>,
+    /// `dist/` of the board, as the last command that may start a run named it.
+    dist_dir: Mutex<Option<PathBuf>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -505,13 +512,15 @@ impl Runs {
     /// for a key already admitted, Some(false) for a new lease, None when the budget is spent.
     /// The budget counts every live run, the dispatched work and the admitted children.
     pub(crate) fn admit_child(&self, key: &str, run: &Run, limit: usize) -> Option<bool> {
+        let dispatched = lock(&self.scheduler)
+            .as_ref()
+            .map_or(0, |s| s.in_use().model_calls);
+        let live = lock(&self.active).len();
         let mut leases = lock(&self.child_leases);
         if leases.contains_key(key) {
             return Some(true);
         }
-        // The model calls the scheduler grants dispatched work join this sum with the scheduler.
-        let live = lock(&self.active).len();
-        if live + leases.len() >= limit {
+        if live + dispatched + leases.len() >= limit {
             return None;
         }
         leases.insert(key.to_owned(), (run.session_id.clone(), run.run_epoch));
@@ -522,6 +531,64 @@ impl Runs {
     fn release_child_leases(&self, run: &Run) {
         lock(&self.child_leases)
             .retain(|_, (session, epoch)| !(*session == run.session_id && *epoch == run.run_epoch));
+    }
+
+    /// Runs `f` on the folder's scheduler.
+    pub(crate) fn with_scheduler<T>(
+        &self,
+        folder: &Folder,
+        f: impl FnOnce(&mut Scheduler) -> T,
+    ) -> T {
+        let mut scheduler = lock(&self.scheduler);
+        f(scheduler.get_or_insert_with(|| Scheduler::new(Path::new(&folder.path))))
+    }
+
+    /// `scheduler.release`: a task's lock and leases go back.
+    pub(crate) fn release_task(&self, task_id: &str) {
+        if let Some(scheduler) = lock(&self.scheduler).as_mut() {
+            scheduler.release(task_id);
+        }
+    }
+
+    /// The board's `dist/` a dispatched run starts with.
+    pub(crate) fn dist_dir(&self) -> PathBuf {
+        lock(&self.dist_dir).clone().unwrap_or_default()
+    }
+
+    /// `requestDispatch`: one pass of `drainDispatch` at a time; a request while one runs
+    /// asks for exactly one more after it.
+    pub(crate) fn request_dispatch(&self, dist_dir: Option<&Path>) {
+        if let Some(dir) = dist_dir {
+            *lock(&self.dist_dir) = Some(dir.to_path_buf());
+        }
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut flags = lock(&self.dispatching);
+            if flags.0 {
+                flags.1 = true;
+                return;
+            }
+            flags.0 = true;
+        }
+        let Some(folder) = self.weak().upgrade() else {
+            lock(&self.dispatching).0 = false;
+            return;
+        };
+        tokio::spawn(async move {
+            loop {
+                if let Err(error) = crate::company::drain::drain(&folder).await {
+                    eprintln!("[Pixel Agents] a dispatch pass failed: {}", error.code);
+                }
+                let mut flags = lock(&folder.runs.dispatching);
+                if !flags.1 || folder.runs.closed.load(Ordering::SeqCst) {
+                    flags.0 = false;
+                    return;
+                }
+                flags.1 = false;
+            }
+        });
     }
 
     /// Drops a session's handoff (`reopenSession`).
@@ -1177,6 +1244,12 @@ fn record_idle(folder: &Folder, run: &Run) -> Result<(), Failure> {
         "Phiên đang rảnh, chờ chỉ thị tiếp theo.",
     );
     lock(&folder.runs.handoffs).insert(run.session_id.clone(), text);
+    // Work is finished only now the tools are quiet, so the task's lock and leases go back here,
+    // from the live row (`onRunIdle`).
+    if let Some(task) = &idle.active_task_id {
+        folder.runs.release_task(task);
+    }
+    folder.runs.request_dispatch(None);
     Ok(())
 }
 

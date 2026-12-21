@@ -114,7 +114,7 @@ async fn run_coordinator(
 ) -> Replies {
     match kind {
         "companyPromptSubmit" => prompt_submit(msg, request_id, folder, env).await,
-        "companyContractDecision" => contract_decision(msg, request_id, folder).await,
+        "companyContractDecision" => contract_decision(msg, request_id, folder, env.dist_dir).await,
         "companyQuestionAnswer" => question_answer(msg, request_id, folder, env).await,
         "companySessionControl" => session_control(msg, request_id, folder, env).await,
         "companySessionRename" => session_rename(msg, request_id, folder).await,
@@ -431,6 +431,7 @@ async fn contract_decision(
     msg: &Map<String, Value>,
     request_id: Option<&str>,
     folder: &Folder,
+    dist_dir: &Path,
 ) -> Replies {
     let id = text(msg, "contractId").filter(|id| !id.is_empty());
     let decision = text(msg, "decision").filter(|d| CONTRACT_DECISIONS.contains(d));
@@ -441,7 +442,7 @@ async fn contract_decision(
         ));
     };
     let note = text(msg, "note");
-    coordinator::decide_contract(folder, id, revision, decision, note).await?;
+    coordinator::decide_contract(folder, dist_dir, id, revision, decision, note).await?;
     Ok(vec![ok(request_id)])
 }
 

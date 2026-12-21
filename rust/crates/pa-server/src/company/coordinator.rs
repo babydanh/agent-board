@@ -34,7 +34,6 @@ use crate::company::error::Failure;
 use crate::company::folder::{CsprngIds, Folder};
 use crate::company::os_fs::OsFs;
 use crate::company::runs::{Run, StartRequest, bridge_failure};
-use crate::ingress::{PENDING_CODE, PENDING_REASON};
 
 /// `COMPANY_SESSION_NAME_MAX_LENGTH` (UTF-16 units).
 const SESSION_NAME_MAX: usize = 60;
@@ -126,10 +125,6 @@ impl Coordinator {
     fn send(&self, frame: &Value) {
         self.emit(frame);
     }
-}
-
-fn pending() -> Failure {
-    Failure::new(PENDING_CODE, PENDING_REASON)
 }
 
 /// `new Date().toISOString()`.
@@ -539,21 +534,22 @@ pub(crate) async fn record_answer(
     })
 }
 
-/// `decideContract`. A rejection is final here; an approval releases work through the
-/// scheduler and native runs, so it answers `engine_rust_pending` once Node's own checks pass,
-/// with nothing committed.
+/// `decideContract` + `onContractDecision`. A rejection is final; an approval is durable first,
+/// then (with the queue released) asks the scheduler to start the Contract's runnable work on
+/// runs started from `dist_dir`.
 ///
 /// # Errors
 /// `contract_not_found`, `company_revision_conflict`, `contract_not_awaiting_approval`,
-/// `contract_invalid`, `engine_rust_pending`, the commit's failure.
+/// `contract_invalid`, `contract_approval_failed`, the commit's failure.
 pub async fn decide_contract(
     folder: &Folder,
+    dist_dir: &Path,
     id: &str,
     revision: f64,
     decision: &str,
     note: Option<&str>,
 ) -> Result<(), Failure> {
-    let _turn = folder.coordinator.queue.lock().await;
+    let turn = folder.coordinator.queue.lock().await;
     let contract = folder.store().state().contracts.get(id).cloned();
     let contract = contract
         .ok_or_else(|| Failure::new("contract_not_found", format!("Unknown Contract: {id}")))?;
@@ -569,9 +565,21 @@ pub async fn decide_contract(
         ));
     }
     if decision == "approve" {
-        let store = folder.store();
-        approve_contract(store.state(), id, contract.revision, &now(), &mut CsprngIds)?;
-        return Err(pending());
+        let result = {
+            let store = folder.store();
+            approve_contract(store.state(), id, contract.revision, &now(), &mut CsprngIds)?
+        };
+        let event = result.events.into_iter().next().ok_or_else(|| {
+            Failure::new(
+                "contract_approval_failed",
+                "Duyệt không tạo ra sự kiện nào.",
+            )
+        })?;
+        commit_event(folder, &event)?;
+        drop(turn);
+        // Approval is what releases work, so it schedules.
+        folder.runs.request_dispatch(Some(dist_dir));
+        return Ok(());
     }
     let status = wire(&contract.status);
     if status != "awaiting_approval" {
@@ -1423,37 +1431,35 @@ mod tests {
 
     // TC-COORD-CONTRACT-01 (companyCoordinatorRuntime.ts:602-649)
     #[tokio::test]
-    async fn a_rejection_cancels_the_contract_and_an_approval_waits_for_the_runtime() {
+    async fn a_rejection_cancels_the_contract_and_an_approval_is_durable() {
         let f = open("contract");
         seed(
             &f,
-            vec![put("contract", "c1", &contract("c1", "awaiting_approval"))],
+            vec![
+                put("contract", "c1", &contract("c1", "awaiting_approval")),
+                put("contract", "c2", &contract("c2", "awaiting_approval")),
+            ],
         );
-        let stale = decide_contract(&f.folder, "c1", 1.0, "reject", None)
+        let dist = std::path::Path::new("");
+        let stale = decide_contract(&f.folder, dist, "c1", 1.0, "reject", None)
             .await
             .expect_err("rev");
         assert_eq!(stale.code, "company_revision_conflict");
-        let revision = f.state()["revision"].clone();
-        let approve = decide_contract(&f.folder, "c1", 2.0, "approve", None)
+        decide_contract(&f.folder, dist, "c2", 2.0, "approve", None)
             .await
-            .expect_err("ap");
-        assert_eq!(approve.code, crate::ingress::PENDING_CODE);
-        assert_eq!(
-            f.state()["revision"],
-            revision,
-            "an approval commits nothing yet"
-        );
-        decide_contract(&f.folder, "c1", 2.0, "reject", Some("no"))
+            .expect("approve");
+        assert_eq!(f.state()["contracts"]["c2"]["status"], "approved");
+        decide_contract(&f.folder, dist, "c1", 2.0, "reject", Some("no"))
             .await
             .expect("reject");
         let stored = &f.state()["contracts"]["c1"];
         assert_eq!(stored["status"], "cancelled");
         assert_eq!(stored["decisions"], json!(["d0", "no"]));
-        let again = decide_contract(&f.folder, "c1", 2.0, "reject", None)
+        let again = decide_contract(&f.folder, dist, "c1", 2.0, "reject", None)
             .await
             .expect_err("again");
         assert_eq!(again.code, "contract_not_awaiting_approval");
-        let late = decide_contract(&f.folder, "c1", 2.0, "approve", None)
+        let late = decide_contract(&f.folder, dist, "c1", 2.0, "approve", None)
             .await
             .expect_err("late");
         assert_eq!(

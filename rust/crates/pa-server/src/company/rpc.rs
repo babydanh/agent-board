@@ -30,13 +30,12 @@ use crate::company::folder::Folder;
 use crate::company::live::native_answers;
 use crate::company::os_fs::OsFs;
 use crate::company::runs::Run;
+use crate::company::scheduler::MAX_MODEL_CALLS;
 use crate::ingress::{PENDING_CODE, PENDING_REASON};
 
 /// Pending questions one run may hold (Node has no cap): an extension that floods asks is
 /// refused instead of growing the journal.
 const MAX_PENDING_QUESTIONS: usize = 32;
-/// `COMPANY_MAX_MODEL_CALLS`: the shared model-call budget native children draw from.
-pub(crate) const MAX_MODEL_CALLS: usize = 4;
 
 /// Answers one run's requests against its folder.
 pub(crate) struct RunRpc {
