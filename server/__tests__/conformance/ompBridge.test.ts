@@ -60,6 +60,9 @@ interface Implementation {
 
 const nodeImplementation: Implementation = { name: 'node', create: createOmpBridge };
 
+/** What the last losePipeAfter let through and lost, for a failure message. */
+const pipeTrace: string[] = [];
+
 function rustImplementation(): Implementation {
   let rust: RustServe | undefined;
   let factory: ((options: OmpBridgeOptions) => OmpBridgeHandle) | undefined;
@@ -99,26 +102,39 @@ function rustImplementation(): Implementation {
       const client = rust?.client;
       const socket = (client as unknown as { socket: net.Socket | null } | undefined)?.socket;
       if (client === undefined || !socket) throw new Error('the Rust serve example is not running');
-      // With `from`, chunks still reach the client until one carries `from`; that one and
-      // every later one are lost. Each frame here is far smaller than a chunk.
+      // With `from`, whole frames (lines) still reach the client until one carries `from`;
+      // that one and everything after it are lost. Lines, not chunks: a frame split across two
+      // reads must not slip through. `pipeTrace` notes what passed and what was lost.
       const reader = socket.listeners('data') as ((chunk: string) => void)[];
       let losing = from === undefined;
+      pipeTrace.length = 0;
       const resynced = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`no frame with ${marker} came`)), 5000);
         const off = client.onResync(() => {
+          pipeTrace.push('resync');
           clearTimeout(timer);
           off();
           resolve();
         });
       });
       socket.removeAllListeners('data');
+      let partial = '';
       let unread = '';
       socket.on('data', (chunk: string) => {
-        losing ||= chunk.includes(from ?? '');
         if (!losing) {
-          for (const read of reader) read(chunk);
-          return;
+          const lines = (partial + chunk).split('\n');
+          partial = lines.pop() ?? '';
+          const at = lines.findIndex((line) => line.includes(from ?? ''));
+          const passed = at === -1 ? lines : lines.slice(0, at);
+          for (const line of passed) pipeTrace.push(`passed ${line.slice(0, 120)}`);
+          if (passed.length > 0)
+            for (const read of reader) read(passed.map((l) => l + '\n').join(''));
+          if (at === -1) return;
+          losing = true;
+          chunk = [...lines.slice(at), partial].join('\n');
+          partial = '';
         }
+        pipeTrace.push(`lost ${chunk.slice(0, 120)}`);
         unread += chunk;
         if (unread.includes(marker)) socket.destroy();
       });
@@ -844,7 +860,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
       await lost;
       await waitFor(() => settled !== 'pending', 'ready to settle after the resync');
       expect(settled).toMatchObject({ code: 'omp_bridge_disposed' });
-      expect(events).toContainEqual(
+      expect(events, pipeTrace.join('\n')).toContainEqual(
         expect.objectContaining({ k: 'error', code: 'omp_bridge_disconnected' }),
       );
     },
