@@ -34,7 +34,7 @@ use crate::company::runs::Run;
 /// A reviewer dispatch waiting for a runner slot (`pendingReviewerDispatches`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingReviewer {
-    /// `qa` or `judge`.
+    /// `qa`, `judge` or `report` (the Judge asked for the Contract's report).
     pub role: &'static str,
     /// Task under review.
     pub task_id: String,
@@ -357,10 +357,10 @@ async fn send(
     task_id: &str,
     attempt_id: &str,
 ) -> Result<bool, Failure> {
-    if role == "judge" {
-        dispatch_judge(folder, task_id, attempt_id).await
-    } else {
-        dispatch_qa(folder, task_id, attempt_id).await
+    match role {
+        "judge" => dispatch_judge(folder, task_id, attempt_id).await,
+        "report" => maybe_publish_report(folder, task_id).await,
+        _ => dispatch_qa(folder, task_id, attempt_id).await,
     }
 }
 
@@ -716,21 +716,19 @@ async fn after_review(
     let passed = input.verdict == ReviewVerdictKind::Pass;
     if passed && task_status == "done" {
         folder.runs.release_task(&input.task_id);
-        let contract_id = folder
-            .store()
-            .state()
-            .tasks
-            .get(&input.task_id)
-            .map(|t| t.contract_id.clone());
-        if let Some(contract_id) = contract_id {
-            // Publishing can start another Judge turn, so it runs after this call answers.
-            let folder = Arc::clone(folder);
-            tokio::spawn(async move {
-                if let Err(error) = maybe_publish_report(&folder, &contract_id).await {
-                    eprintln!("[Pixel Agents] report publish failed: {}", error.code);
-                }
-            });
-        }
+        // Publishing can start another Judge turn, so it runs after this call answers. It waits
+        // for a Judge like any reviewer dispatch (deviation: Node's dispatchReviewer drops it
+        // when the only Judge is still in this turn and no runner slot is free).
+        let (shared, task_id, attempt_id) = (
+            Arc::clone(folder),
+            input.task_id.clone(),
+            input.attempt_id.clone(),
+        );
+        tokio::spawn(async move {
+            if let Err(error) = dispatch_or_queue(&shared, "report", &task_id, &attempt_id).await {
+                eprintln!("[Pixel Agents] report publish failed: {}", error.code);
+            }
+        });
         folder.runs.request_dispatch(None);
         return Ok(());
     }
@@ -827,23 +825,32 @@ async fn request_repair(folder: &Folder, run: &Run, task_id: &str) -> Result<(),
         .await
 }
 
-/// `maybePublishReport` (`companyRuntime.ts:3390-3398`): once every task of the Contract is
-/// done, a Judge publishes the final report.
-async fn maybe_publish_report(folder: &Folder, contract_id: &str) -> Result<(), Failure> {
-    let Some(contract) = folder
-        .store()
-        .state()
-        .contracts
-        .get(contract_id)
-        .map(co::to_json)
-    else {
-        return Ok(());
+/// `maybePublishReport` (`companyRuntime.ts:3390-3398`): once every task of `task_id`'s Contract
+/// is done, a Judge publishes the final report. True when nothing is left to send (no Contract, a
+/// task still open, or a Judge took the instruction); false when no Judge was free.
+async fn maybe_publish_report(folder: &Folder, task_id: &str) -> Result<bool, Failure> {
+    let (contract, open) = {
+        let store = folder.store();
+        let state = store.state();
+        let contract = state
+            .tasks
+            .get(task_id)
+            .and_then(|task| state.contracts.get(&task.contract_id));
+        let Some(contract) = contract else {
+            return Ok(true);
+        };
+        // Already published (another task's pass asked first): nothing more to ask.
+        if state.reports.contains_key(&contract.id) {
+            return Ok(true);
+        }
+        // Deviation from Node 3391 (contract.tasks, frozen at approval): the live task rows decide.
+        let open = crate::company::report::live_tasks(state, contract)
+            .iter()
+            .any(|t| t.status != TaskStatus::Done);
+        (co::to_json(contract), open)
     };
-    let open = contract["tasks"]
-        .as_array()
-        .is_some_and(|tasks| tasks.iter().any(|t| t["status"] != "done"));
     if open {
-        return Ok(());
+        return Ok(true);
     }
     let instruction = format!(
         "Every task in {} is done. Publish the final report with company_report.",

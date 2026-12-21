@@ -627,6 +627,62 @@ async fn the_judge_publishes_the_report_of_a_finished_contract() {
     assert_eq!(report["requirements"], json!([]));
 }
 
+// TC-REPORT-03 (companyRuntime.ts:3399-3434, 2111-2118): the task rows, not the Contract's
+// embedded copies frozen at approval, decide whether every task is done and which attempts and
+// evidence the report cites (deliberate deviation: Node reads `contract.tasks` and refuses).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_report_reads_the_live_task_rows() {
+    let f = Fixture::open("report-live");
+    let j = "j-report-live";
+    // The Contract embeds t1 as it was approved: running, no attempt yet.
+    let mut c1 = contract("c1", "running", &[task("t1", "c1", "running")]);
+    c1["requirements"] = json!([requirement("r1")]);
+    c1["acceptance"] = json!([criterion("ac1", true)]);
+    let mut row = task("t1", "c1", "done");
+    row["attemptIds"] = json!(["a1"]);
+    let mut settings = co::to_json(&f.folder.store().state().settings);
+    let command =
+        json!({ "id": "cmd", "executable": "node", "argv": [], "cwd": ".", "timeoutSeconds": 60 });
+    settings["verificationProfiles"] = json!({ "unit": { "id": "unit", "criterionIds": ["ac1"],
+        "commands": [command], "prerequisites": [], "outputScopes": [] } });
+    let judge = json!({ "id": j, "code": "S9", "name": "Giám khảo", "role": "judge", "workstreamId": "ws-a",
+                        "workspaceKey": "k", "requestedModel": "m", "runEpoch": 1, "status": "idle",
+                        "lastUsedAt": "2026-01-01T00:00:00.000Z" });
+    seed(
+        &f,
+        vec![
+            put("contract", "c1", &c1),
+            put("task", "t1", &row),
+            put(
+                "attempt",
+                "a1",
+                &attempt("a1", "t1", "passed", &["e1"], "src/a.ts"),
+            ),
+            put("evidence", "e1", &evidence("e1", "cmd", 0)),
+            put("settings", "settings", &settings),
+            put("session", j, &judge),
+        ],
+    );
+    assert_eq!(
+        call(
+            &f,
+            j,
+            "company_tool",
+            &report_call(&json!({ "contractId": "c1" }))
+        )
+        .await,
+        r#"rpc:{"accepted":true,"contractId":"c1","revision":1}"#
+    );
+    let report = co::to_json(&f.folder.store().state().reports["c1"]);
+    assert_eq!(report["requirements"][0]["result"], "satisfied");
+    assert_eq!(report["requirements"][0]["attemptIds"], json!(["a1"]));
+    assert_eq!(report["verificationEvidenceIds"], json!(["e1"]));
+    assert_eq!(
+        report["relatedChanges"],
+        json!([{ "path": "src/a.ts", "kind": "modify", "summary": "x" }])
+    );
+}
+
 // TC-DRAIN-SEED-01 (companyRuntime.ts:2101-2102, 3479-3500): every dispatch pass first seeds the
 // verification profiles while the folder has none, even before a command named the board's dist/.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

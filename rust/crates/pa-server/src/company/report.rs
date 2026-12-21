@@ -7,9 +7,10 @@
 //! attempts' recorded changes, not from prose. Everything comes from `CompanyState`, so a report
 //! can be rebuilt after a crash.
 //!
-//! Node parity kept on purpose: the tasks are the Contract's embedded copies (their status and
-//! attempt ids as of the approval), exactly as Node reads `contract.tasks`; the canonical task
-//! rows are not consulted.
+//! Deliberate deviation from Node (which reads `contract.tasks`): the tasks are the canonical task
+//! rows of the Contract's tasks (`live_tasks`), as `drainDispatch` does (companyRuntime.ts:
+//! 2111-2118); the embedded copies keep their approval-time status and attempt ids, so Node refuses
+//! every report and cites no attempt.
 //!
 //! Scope: per call; nothing is kept.
 
@@ -56,15 +57,30 @@ fn evidence_for<'a>(
     (attempts, evidence, ids)
 }
 
+/// The Contract's tasks as their canonical rows; the embedded copy stands in for a missing row
+/// or a row of another Contract.
+pub(crate) fn live_tasks(state: &CompanyState, contract: &Contract) -> Vec<Task> {
+    contract
+        .tasks
+        .iter()
+        .map(|task| {
+            let row = state.tasks.get(&task.id);
+            row.filter(|row| row.contract_id == contract.id)
+                .unwrap_or(task)
+                .clone()
+        })
+        .collect()
+}
+
 /// `summariseRequirement`.
 fn summarise(
     state: &CompanyState,
     contract: &Contract,
+    tasks: &[Task],
     requirement: &Requirement,
     commands: &BTreeMap<String, Vec<String>>,
 ) -> Value {
-    let covering: Vec<&Task> = contract
-        .tasks
+    let covering: Vec<&Task> = tasks
         .iter()
         .filter(|task| task.requirement_ids.contains(&requirement.id))
         .collect();
@@ -114,16 +130,17 @@ pub fn build_company_report(
             format!("Unknown contract: {contract_id}"),
         ));
     };
+    let tasks = live_tasks(state, contract);
     let requirements: Vec<Value> = contract
         .requirements
         .iter()
-        .map(|requirement| summarise(state, contract, requirement, commands))
+        .map(|requirement| summarise(state, contract, &tasks, requirement, commands))
         .collect();
     // A JS Map keyed `${kind}:${path}`: the first position, the last value.
     let (mut changes, mut at): (Vec<Value>, HashMap<String, usize>) = (Vec::new(), HashMap::new());
     let (mut evidence_ids, mut seen_evidence) = (Vec::new(), HashSet::new());
     let (mut session_ids, mut seen_sessions) = (Vec::new(), HashSet::new());
-    for task in &contract.tasks {
+    for task in &tasks {
         if let Some(session) = &task.session_id {
             push_unique(&mut session_ids, &mut seen_sessions, session);
         }
@@ -209,14 +226,16 @@ pub async fn publish_report(
                 format!("Unknown contract: {contract_id}."),
             ));
         };
-        if contract.tasks.iter().any(|t| t.status != TaskStatus::Done) {
+        // Deviation from Node (contract.tasks): the live rows decide, see the module doc.
+        let tasks = live_tasks(state, contract);
+        if tasks.iter().any(|t| t.status != TaskStatus::Done) {
             return Err(refused(
                 "contract_incomplete",
                 "A report can only be published for a Contract whose tasks are all done.",
             ));
         }
         let mut commands = BTreeMap::new();
-        for task in &contract.tasks {
+        for task in &tasks {
             commands.extend(approved_commands_by_criterion(state, task));
         }
         build_company_report(state, contract_id, &commands)?

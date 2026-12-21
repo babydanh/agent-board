@@ -278,8 +278,8 @@ impl Company {
         let folder = match self.resolve(kind, msg).await {
             Ok(Some(Opened::Owned(folder))) => folder,
             Ok(Some(Opened::Followed(follower))) => {
-                let ran = follower.run(kind, msg, rid).await;
-                return send_replies(kind, msg, rid, ran, out);
+                let deliver = |ran| send_replies(kind, msg, rid, ran, out);
+                return follower.run_and_deliver(kind, msg, rid, deliver).await;
             }
             Ok(None) => {
                 return out.reply(Failure::new("company_unavailable", NO_FOLDER).reply(rid));

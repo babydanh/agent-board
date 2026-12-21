@@ -1047,15 +1047,85 @@ async fn a_qa_pass_goes_to_the_judge_and_its_pass_closes_the_task() {
 }
 
 // TC-REVIEW-PASS-02 (companyRuntime.ts:3236-3243, 3388-3397 maybePublishReport): once the last task
-// of the Contract is done, a Judge is asked for the final report. Red today: `maybe_publish_report`
-// (results.rs) reads the Contract's embedded task copies, which keep the status the Contract was
-// approved with (Node 3391 does the same; 2111-2118 already reads `state.tasks` for that reason),
-// so the report is never asked for. results.rs belongs to the parallel lane.
+// of the Contract is done, a Judge is asked for the final report. The task rows decide, not the
+// Contract's embedded copies, which keep the status the Contract was approved with (deliberate
+// deviation: Node 3391 reads the copies and never asks; 2111-2118 already reads `state.tasks`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "maybe_publish_report reads stale embedded task copies (results.rs, other lane)"]
 async fn the_last_done_task_asks_a_judge_for_the_report() {
     let f = Fixture::open("review-report");
     judged_done(&f, "w-report", "q-report").await;
+    let asked = "Every task in PA-C0001 is done. Publish the final report with company_report.";
+    f.until("report turn", |f| {
+        sessions_of(f, "judge").iter().any(|s| {
+            turns_of(s["id"].as_str().unwrap_or_default())
+                .iter()
+                .any(|t| t.contains(asked))
+        })
+    })
+    .await;
+}
+
+// TC-REVIEW-REPORT-QUEUE-01 (companyRuntime.ts:3388-3397, 3114-3131): the report request waits for
+// a Judge like any reviewer dispatch. When the only Judge is still in the turn that passed the
+// last task and no live runner slot is free, an idle run is parked to make room (or the request
+// is queued, TC-REVIEW-REPORT-QUEUE-02) instead of being dropped (deliberate deviation: Node's
+// maybePublishReport uses dispatchReviewer and drops it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_report_request_waits_for_a_judge() {
+    let f = Fixture::open("review-report-queue");
+    // Two busy sessions hold live runner slots; with the Worker, QA and the Judge's own run every
+    // slot is taken when the Judge passes the task.
+    let fillers: Vec<Value> = (1..=2)
+        .map(|i| {
+            let id = format!("busy-report-{i}");
+            let mut session = worker(&id, None);
+            session["status"] = json!("busy");
+            session["code"] = json!(format!("S{}", 40 + i));
+            put("session", &id, &session)
+        })
+        .collect();
+    seed(&f, fillers);
+    judged_done(&f, "w-report-q", "q-report-q").await;
+    let asked = "Every task in PA-C0001 is done. Publish the final report with company_report.";
+    f.until("report turn", |f| {
+        sessions_of(f, "judge").iter().any(|s| {
+            turns_of(s["id"].as_str().unwrap_or_default())
+                .iter()
+                .any(|t| t.contains(asked))
+        })
+    })
+    .await;
+}
+
+// TC-REVIEW-REPORT-QUEUE-02: a queued report request goes out on the next drain: a Judge (the pool
+// picks or mints it) is asked for the report, and the queue empties.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_report_request_goes_out_on_the_next_drain() {
+    let f = Fixture::open("review-report-drain");
+    let j = "j-report-drain";
+    let mut judge = worker(j, None);
+    judge["role"] = json!("judge");
+    judge["code"] = json!("S9");
+    seed(
+        &f,
+        vec![
+            put(
+                "contract",
+                "c1",
+                &contract("c1", "running", &[task("t1", "c1", "running")]),
+            ),
+            put("task", "t1", &task("t1", "c1", "done")),
+            put("session", j, &judge),
+        ],
+    );
+    let pending = crate::company::results::PendingReviewer {
+        role: "report",
+        task_id: "t1".to_owned(),
+        attempt_id: "a1".to_owned(),
+    };
+    f.folder.runs.queue_reviewer(pending);
+    crate::company::results::drain_pending(&f.folder).await;
+    assert_eq!(f.folder.runs.next_reviewer(), None);
     let asked = "Every task in PA-C0001 is done. Publish the final report with company_report.";
     f.until("report turn", |f| {
         sessions_of(f, "judge").iter().any(|s| {

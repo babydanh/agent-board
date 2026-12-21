@@ -150,6 +150,9 @@ pub struct Follower {
     namespace: PathBuf,
     /// Session key to the control lease the owner granted this board.
     terminals: Mutex<HashMap<String, String>>,
+    /// A drain sinks its frames under the read half; an attach holds the write half until its
+    /// replies are delivered, so no live frame of the session overtakes the lease grant.
+    sinking: tokio::sync::RwLock<()>,
     stop: watch::Sender<bool>,
 }
 
@@ -190,6 +193,7 @@ impl Follower {
             home,
             namespace: namespace.to_path_buf(),
             terminals: Mutex::default(),
+            sinking: tokio::sync::RwLock::new(()),
             stop: watch::channel(false).0,
         });
         let started = async {
@@ -245,6 +249,7 @@ impl Follower {
     }
 
     async fn drain(&self, sink: &Sink) -> Result<(), Failure> {
+        let _sinking = self.sinking.read().await;
         let body = json!({ "leaseId": self.lease, "limit": DRAIN_LIMIT });
         let value = self.send("company.events.drain", body).await?;
         let messages = value["messages"].as_array().cloned().unwrap_or_default();
@@ -369,6 +374,25 @@ fn epoch_ok(epoch: f64) -> bool {
 }
 
 impl Follower {
+    /// [`Self::run`], its result handed to `deliver`. A `terminalAttach` keeps the drain poll
+    /// quiet until `deliver` returns: the reply grants the socket's egress lease and must reach
+    /// the socket before the session's live frames (`clientCommands.ts` 1735-1747 sends the reply
+    /// and the replay in one turn); a frame drained first would be dropped by the gate.
+    pub async fn run_and_deliver(
+        &self,
+        kind: &str,
+        msg: &Map<String, Value>,
+        request_id: Option<&str>,
+        deliver: impl FnOnce(Result<Vec<Value>, Failure>),
+    ) {
+        let _quiet = if kind == "terminalAttach" {
+            Some(self.sinking.write().await)
+        } else {
+            None
+        };
+        deliver(self.run(kind, msg, request_id).await);
+    }
+
     /// One `/ws` company command over the owner (`clientCommands.ts` on the proxied
     /// coordinator and terminal); the replies to send, in order.
     ///

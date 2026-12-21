@@ -352,3 +352,87 @@ async fn a_follower_reads_the_folder_from_disk() {
         Some("Thư mục này chưa sẵn sàng để giao cho đội.")
     );
 }
+
+/// A scripted owner: its attach answer is slow, and from the moment it took the attach its
+/// event buffer holds one live frame of the session (what the PTY wrote after the replay).
+fn slow_attach_owner(name: &str) -> (PathBuf, BrokerServer) {
+    let namespace = std::env::temp_dir().join(format!("pa-follow-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&namespace);
+    std::fs::create_dir_all(&namespace).expect("namespace");
+    let nonce = "0123456789abcdef0123456789abcdef";
+    let descriptor =
+        json!({ "pid": std::process::id(), "instanceNonce": nonce, "brokerEndpoint": null });
+    std::fs::write(
+        namespace.join(crate::company::ownership::DESCRIPTOR_FILE),
+        descriptor.to_string(),
+    )
+    .expect("descriptor");
+    let endpoint = broker::endpoint_for(&namespace, nonce).expect("endpoint");
+    let attached = Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let handler: Handler = Arc::new(move |command: String, _params: Value| {
+        let attached = Arc::clone(&attached);
+        Box::pin(async move {
+            use std::sync::atomic::Ordering::SeqCst;
+            match command.as_str() {
+                "company.snapshot" => Ok(json!({ "snapshot": { "revision": 1 } })),
+                "terminal.attach" => {
+                    attached.store(1, SeqCst);
+                    tokio::time::sleep(EVENT_POLL_INTERVAL * 3).await;
+                    Ok(json!({ "leaseId": "L1", "cols": 120, "rows": 32,
+                               "replay": { "seq": 1, "data": "a" } }))
+                }
+                "company.events.drain"
+                    if attached.compare_exchange(1, 2, SeqCst, SeqCst).is_ok() =>
+                {
+                    Ok(
+                        json!({ "messages": [ { "type": "terminalData", "sessionId": "s1",
+                                               "runEpoch": 1, "seq": 2, "data": "b" } ] }),
+                    )
+                }
+                "company.events.drain" => Ok(json!({ "messages": [] })),
+                _ => Ok(json!({})),
+            }
+        })
+    });
+    let server = BrokerServer::serve(&endpoint, nonce, handler).expect("serve");
+    (namespace, server)
+}
+
+/// TC-FOLLOW-09: a followed attach's reply (which grants the socket's egress lease) reaches the
+/// socket before any live frame of that session the drain poll brings; a frame first would be
+/// dropped by the gate and the viewer would miss output written after the replay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_followed_attach_reply_precedes_the_live_frames() {
+    let (namespace, _server) = slow_attach_owner("attach-order");
+    let order: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let into = Arc::clone(&order);
+    let sink: Sink = Arc::new(move |message: &Value| {
+        let kind = message["type"].as_str().unwrap_or_default();
+        into.lock().expect("order").push(kind.to_owned());
+    });
+    let follower = Follower::start("C:/followed", &namespace, sink)
+        .await
+        .expect("follow");
+    let attach = msg(json!({ "sessionId": "s1", "runEpoch": 1 }));
+    let into = Arc::clone(&order);
+    let deliver = move |ran: Result<Vec<Value>, Failure>| {
+        for reply in ran.expect("attach") {
+            let kind = reply["type"].as_str().unwrap_or_default().to_owned();
+            into.lock().expect("order").push(kind);
+        }
+    };
+    follower
+        .run_and_deliver("terminalAttach", &attach, Some("r1"), deliver)
+        .await;
+    for _ in 0..40 {
+        if order.lock().expect("order").len() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        order.lock().expect("order").clone(),
+        ["terminalAttached", "terminalSnapshot", "terminalData"]
+    );
+    follower.dispose().await;
+}
