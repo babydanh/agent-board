@@ -25,6 +25,21 @@ fn fake_cli() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_pa-fake-cli"))
 }
 
+/// `pa-fake-cli` under the name `stem` (it plays the part its name says). A hard link, never a
+/// copy: a copy is open for writing while it is written, and a child another test forks in that
+/// moment keeps the write fd until it execs, so spawning the copy can fail with `ETXTBSY` on Linux
+/// (the auth probe then reads `unknown`). The link sits in `CARGO_TARGET_TMPDIR`, on the binary's
+/// own file system.
+fn named_fake(stem: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("pa-runners-{stem}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::hard_link(fake_cli(), &program).unwrap();
+    program
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pa-runners-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -487,9 +502,7 @@ async fn an_omp_turn_should_read_the_prompt_from_a_private_file_report_live_and_
 
 #[tokio::test]
 async fn the_auth_probe_should_read_signed_in_cache_it_and_forget_it_for_a_new_generation() {
-    let dir = scratch("auth-bin");
-    let program = dir.join(format!("claude-in{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(fake_cli(), &program).unwrap();
+    let program = named_fake("claude-in");
     let rig = boot("auth", 1, |s| {
         s.claude = program.clone().into_os_string();
     })
@@ -516,9 +529,7 @@ async fn the_auth_probe_should_read_signed_in_cache_it_and_forget_it_for_a_new_g
 
 #[tokio::test]
 async fn concurrent_auth_checks_should_share_one_probe() {
-    let dir = scratch("authslow-bin");
-    let program = dir.join(format!("claude-slow{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(fake_cli(), &program).unwrap();
+    let program = named_fake("claude-slow");
     let rig = boot("authslow", 1, |s| {
         s.claude = program.clone().into_os_string();
     })
@@ -544,9 +555,7 @@ async fn a_missing_claude_should_read_as_missing_and_a_signed_out_one_as_signed_
         rig.call("claudeAuthCheck", json!({})).await.unwrap()["state"],
         "missing"
     );
-    let dir = scratch("authout-bin");
-    let program = dir.join(format!("claude-out{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(fake_cli(), &program).unwrap();
+    let program = named_fake("claude-out");
     let rig = boot("authout", 1, |s| {
         s.claude = program.clone().into_os_string();
     })
