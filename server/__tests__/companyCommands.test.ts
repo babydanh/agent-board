@@ -338,6 +338,19 @@ describe('company client commands', () => {
     });
   });
 
+  it('lists the one workspace a registry-less host serves, active, on a snapshot request', async () => {
+    handleCompanyCommand(
+      { type: 'companySnapshotRequest', requestId: randomUUID() },
+      send,
+      context({ workspaces: null }),
+    );
+
+    await vi.waitFor(() => expect(replies('companyWorkspaces')).toHaveLength(1));
+    expect(replies('companyWorkspaces')[0].workspaces).toEqual([
+      { path: workspace, active: true, open: true, working: 0, waiting: 0 },
+    ]);
+  });
+
   it('sends the current snapshot for an authorized snapshot request', async () => {
     const requestId = randomUUID();
     handleCompanyCommand({ type: 'companySnapshotRequest', requestId }, send, context());

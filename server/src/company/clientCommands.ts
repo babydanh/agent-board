@@ -521,6 +521,15 @@ export function handleCompanyCommand(
   }
   if (msg.type === 'companySnapshotRequest' && ctx.workspaces) {
     send({ type: 'companyWorkspaces', workspaces: ctx.workspaces.entries() });
+  } else if (msg.type === 'companySnapshotRequest' && ctx.services) {
+    // A host serving one workspace has no registry; its folder list is that workspace, active.
+    // The board reads the active folder's work from its snapshot, so no counts are kept here.
+    send({
+      type: 'companyWorkspaces',
+      workspaces: [
+        { path: ctx.services.workspaceRoot, active: true, open: true, working: 0, waiting: 0 },
+      ],
+    });
   }
   if (HERDR_COMMAND_TYPES.has(String(msg.type))) {
     void herdrCommand(msg, requestId, ctx.herdr ?? null, send);
