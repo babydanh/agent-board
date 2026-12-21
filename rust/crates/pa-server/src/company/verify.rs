@@ -16,9 +16,10 @@
 //! Scope: one [`Verifications`] per open folder (owned by its [`Folder`]); one running command
 //! per (attempt, command); nothing per socket or per Node generation.
 //!
-//! Decisions (differences from Node):
-//! - A caller that goes away before the run ends (its future dropped) aborts the run, so a
-//!   command never outlives the request that authorized it.
+//! The run and its commit are a task of their own: a caller that stops waiting (the bridge's RPC
+//! deadline answers `omp_bridge_rpc_timeout`) does not stop the command, whose evidence is still
+//! committed, as Node's handler runs on (`ompBridge.ts` 1864-1873). Only killing or restarting
+//! the QA session and closing the folder abort it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -87,20 +88,21 @@ impl Verifications {
     }
 }
 
-/// One registered run; dropping it unregisters the key, and aborts the run when it had not ended.
-struct Running<'a> {
-    owner: &'a Verifications,
+/// One registered run; dropping it unregisters the key, and aborts the run when it had not ended
+/// (the runtime shutting down drops the task that owns it).
+struct Running {
+    folder: Arc<Folder>,
     key: String,
     cancel: Arc<AtomicBool>,
     ended: bool,
 }
 
-impl Drop for Running<'_> {
+impl Drop for Running {
     fn drop(&mut self) {
         if !self.ended {
             self.cancel.store(true, Ordering::SeqCst);
         }
-        self.owner.lock().remove(&self.key);
+        self.folder.verifications.lock().remove(&self.key);
     }
 }
 
@@ -158,12 +160,12 @@ fn live_attempt(
 }
 
 /// The first half of `verifyTask`, under the queue: who may run what, then the run is registered.
-async fn plan<'a>(
-    folder: &'a Folder,
+async fn plan(
+    folder: &Arc<Folder>,
     session_id: &str,
     run_epoch: i64,
     ids: (&str, &str, &str),
-) -> Result<(Plan, Running<'a>), Failure> {
+) -> Result<(Plan, Running), Failure> {
     let (task_id, attempt_id, command_id) = ids;
     let _turn = folder.coordinator.turn().await;
     let session = crate::company::results::role_session(folder, session_id, run_epoch, "qa")?;
@@ -227,7 +229,7 @@ async fn plan<'a>(
         );
     }
     let running = Running {
-        owner: &folder.verifications,
+        folder: Arc::clone(folder),
         key,
         cancel,
         ended: false,
@@ -451,15 +453,59 @@ pub async fn company_verify(
                 .to_owned(),
         ));
     };
-    let ids = (task_id, attempt_id, command_id);
-    let (plan, mut running) = plan(folder, session_id, run_epoch, ids).await?;
-    let outcome = execute(folder, &plan.approved, &running.cancel).await;
+    let (plan, running) = plan(
+        folder,
+        session_id,
+        run_epoch,
+        (task_id, attempt_id, command_id),
+    )
+    .await?;
+    let owned = Owned {
+        session_id: session_id.to_owned(),
+        task_id: task_id.to_owned(),
+        attempt_id: attempt_id.to_owned(),
+        command_id: command_id.to_owned(),
+    };
+    tokio::spawn(finish(Arc::clone(folder), plan, running, owned, run_epoch))
+        .await
+        .map_err(|e| fail("company_command_failed", e.to_string()))?
+}
+
+/// The ids of one run, owned by its task.
+struct Owned {
+    session_id: String,
+    task_id: String,
+    attempt_id: String,
+    command_id: String,
+}
+
+/// The run, its commit and its log line; the second half of `verifyTask`.
+async fn finish(
+    folder: Arc<Folder>,
+    plan: Plan,
+    mut running: Running,
+    owned: Owned,
+    run_epoch: i64,
+) -> Result<Value, Failure> {
+    let Owned {
+        session_id,
+        task_id,
+        attempt_id,
+        command_id,
+    } = &owned;
+    let outcome = execute(&folder, &plan.approved, &running.cancel).await;
     running.ended = true;
     let aborted = running.cancel.load(Ordering::SeqCst);
     drop(running);
     let outcome = outcome?;
-    record(folder, &plan, ids, session_id, run_epoch, aborted, &outcome).await?;
-    log_command(folder, session_id, run_epoch, task_id, command_id, &outcome);
+    let ids = (task_id.as_str(), attempt_id.as_str(), command_id.as_str());
+    record(
+        &folder, &plan, ids, session_id, run_epoch, aborted, &outcome,
+    )
+    .await?;
+    log_command(
+        &folder, session_id, run_epoch, task_id, command_id, &outcome,
+    );
     let mut answer = json!({
         "status": outcome.status.as_str(),
         "evidenceId": outcome.evidence.id,

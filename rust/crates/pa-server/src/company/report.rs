@@ -13,7 +13,7 @@
 //!
 //! Scope: per call; nothing is kept.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pa_domain::company::engine::{approved_commands_by_criterion, evaluate_verification};
 use pa_domain::company::state::CompanyState;
@@ -120,7 +120,7 @@ pub fn build_company_report(
         .map(|requirement| summarise(state, contract, requirement, commands))
         .collect();
     // A JS Map keyed `${kind}:${path}`: the first position, the last value.
-    let mut changes: Vec<(String, Value)> = Vec::new();
+    let (mut changes, mut at): (Vec<Value>, HashMap<String, usize>) = (Vec::new(), HashMap::new());
     let (mut evidence_ids, mut seen_evidence) = (Vec::new(), HashSet::new());
     let (mut session_ids, mut seen_sessions) = (Vec::new(), HashSet::new());
     for task in &contract.tasks {
@@ -135,9 +135,12 @@ pub fn build_company_report(
             for change in &attempt.changes {
                 let key = format!("{}:{}", co::wire(&change.kind), change.path);
                 let value = co::to_json(change);
-                match changes.iter_mut().find(|(k, _)| *k == key) {
-                    Some(slot) => slot.1 = value,
-                    None => changes.push((key, value)),
+                match at.get(&key) {
+                    Some(&index) => changes[index] = value,
+                    None => {
+                        at.insert(key, changes.len());
+                        changes.push(value);
+                    }
                 }
             }
             for id in &attempt.evidence_ids {
@@ -168,7 +171,7 @@ pub fn build_company_report(
         "contractId": contract_id,
         "revision": contract.revision,
         "requirements": requirements,
-        "relatedChanges": changes.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "relatedChanges": changes,
         "verificationEvidenceIds": evidence_ids,
         "advisorNotes": [],
         "usage": usage,

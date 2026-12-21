@@ -301,6 +301,15 @@ fn run(spec: &ProcessSpec, cancel: &AtomicBool) -> Result<ProcessResult, String>
             stderr: lock(&stderr).clone(),
         }
     };
+    // An abort that landed during the prerequisite checks starts nothing (the runner looked once,
+    // before them).
+    if cancel.load(Ordering::SeqCst) {
+        let aborted = Waited {
+            killed: Some(Kill::Abort),
+            ..Waited::default()
+        };
+        return Ok(result(aborted, None));
+    }
     let mut started = match start(spec) {
         Ok(started) => started,
         Err(StartError::Spawn(error)) => return Ok(result(Waited::default(), Some(errno(&error)))),

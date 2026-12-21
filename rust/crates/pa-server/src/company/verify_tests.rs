@@ -244,6 +244,33 @@ async fn killing_the_qa_session_aborts_its_command() {
     );
 }
 
+// TC-VERIFY-06 (ompBridge.ts:1864-1873, companyCoordinatorRuntime.ts:940-948): when the bridge's
+// RPC deadline passes first, the extension gets omp_bridge_rpc_timeout but the command runs on and
+// its evidence is still committed; only kill, restart and closing the folder abort it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_caller_deadline_does_not_kill_the_command() {
+    let f = Fixture::open("verify-deadline");
+    let (w, q) = ("w-vdeadline", "q-vdeadline");
+    review_task_world(&f, w, q, &["a1"]);
+    profile_world(&f, "setTimeout(() => console.log('late'), 1500)", 600);
+    let payload = qa_payload("cmd");
+    let gave_up = tokio::time::timeout(
+        Duration::from_millis(300),
+        company_verify(&f.folder, q, 1, &payload),
+    )
+    .await;
+    assert!(gave_up.is_err(), "the caller's deadline passed first");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while f.folder.store().state().evidence.is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let state = f.folder.store().state().clone();
+    assert_eq!(state.evidence.len(), 1, "the run committed its evidence");
+    let evidence = state.evidence.values().next().expect("evidence");
+    assert_eq!(evidence.exit_code, Some(0));
+    assert_eq!(state.attempts["a1"].evidence_ids, vec![evidence.id.clone()]);
+}
+
 fn spec(script: &str, timeout_ms: u64, capture_limit: usize) -> ProcessSpec {
     ProcessSpec {
         executable: "node".to_owned(),
