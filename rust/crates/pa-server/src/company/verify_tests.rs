@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use pa_domain::company::verification::{ProcessSpec, VerificationProcess};
@@ -353,7 +353,7 @@ async fn a_cancelled_command_dies_with_its_children() {
     let run =
         tokio::task::spawn_blocking(move || OsProcess::new(flag).run(&spec(&script, 60_000, 1024)));
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    cancel.store(true, Ordering::SeqCst);
+    cancel.store(true, std::sync::atomic::Ordering::SeqCst);
     let result = run.await.expect("join").expect("run");
     assert!(result.aborted);
     assert_eq!(result.signal.as_deref(), Some("SIGKILL"));

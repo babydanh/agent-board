@@ -14,6 +14,7 @@ pub struct Owner {
 }
 
 /// What the OS says about a process opened by handle.
+#[cfg(any(windows, test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessFacts {
     /// Full path of its executable.
@@ -22,9 +23,11 @@ pub struct ProcessFacts {
 }
 
 /// Executables a board runs as: the Node board or the Rust `pixel-agents`.
+#[cfg(any(windows, test))]
 const BOARD_IMAGES: [&str; 2] = ["node.exe", "pixel-agents.exe"];
 
 /// Whether the executable path names a board process.
+#[cfg(any(windows, test))]
 pub fn is_board_image(image: &str) -> bool {
     let name = image.rsplit(['\\', '/']).next().unwrap_or_default();
     BOARD_IMAGES
@@ -34,6 +37,7 @@ pub fn is_board_image(image: &str) -> bool {
 
 /// The checks right before terminating `pid`: its image is a board of the
 /// current user, and the port still answers as, and is owned by, that pid.
+#[cfg(any(windows, test))]
 pub fn check_stop(
     pid: u32,
     process: &ProcessFacts,
