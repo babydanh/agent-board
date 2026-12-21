@@ -90,6 +90,11 @@ export async function startServe(env: NodeJS.ProcessEnv, services: string): Prom
       resolve();
     });
     child.once('exit', (code) => reject(new Error(`serve exited early with ${code}`)));
+    // A spawn failure (e.g. ENOENT for a wrong PA_SERVICES_SERVE_BIN) emits 'error', never 'exit'.
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
   });
   return { child, client: await RustRpcClient.connect({ endpoint, secret }), endpoint, secret };
 }

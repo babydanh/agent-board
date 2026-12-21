@@ -1187,11 +1187,28 @@ describe.skipIf(!hasRust)(
       const world = await createWorld();
       const serve = await startServe(rustEnv(world), SERVICES);
       serve.client.close();
-      const connect = () => connectAgain(serve, 1);
+      // Each connection resyncs as the host does (`$nodeReplica` at attach and every resync):
+      // a reverse call the drop left unknown waits for it to be sent again.
+      let replicaVersion = 0;
+      const connect = async () => {
+        const next = await connectAgain(serve, 1);
+        await next.call('projects.$nodeReplica', { version: ++replicaVersion });
+        return next;
+      };
       let client = await connect();
       try {
-        // Admitted, then the pipe drops before (or while) the replies go out.
+        // Admitted, then the pipe drops while the request's reverse call is out: on every platform
+        // the server sees the drop before the next connection (a Unix socket tells it late).
+        const first = client;
+        const asked = new Promise<void>((resolve) => {
+          first.handle('projects.folderSettings', () => {
+            first.close();
+            resolve();
+            return new Promise(() => {});
+          });
+        });
         await client.call('projects.handle', handle('lost-1', rid(130)));
+        await asked;
         client.close();
         client = await connect();
         let status: {
