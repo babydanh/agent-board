@@ -71,6 +71,7 @@ fn worker_world(f: &Fixture, id: &str) {
 /// One turn of `session` that makes the extension send `method`; the answer it got.
 async fn call(f: &Fixture, session: &str, method: &str, params: &Value) -> String {
     let before = rpc_results(f).len();
+    let sent = f.sent.lock().expect("sent").len();
     let text = format!("@rpc {}", json!({ "method": method, "params": params }));
     f.folder
         .runs
@@ -79,9 +80,22 @@ async fn call(f: &Fixture, session: &str, method: &str, params: &Value) -> Strin
         .expect("turn");
     f.until("rpc answered", |f| rpc_results(f).len() > before)
         .await;
-    f.until("idle", |f| f.session(session)["status"] == "idle")
-        .await;
+    // The turn's end is read from its broadcast, not the live row: the scheduler may park the
+    // session the moment it idles (to make room for the reviewer its verdict asked for).
+    f.until("idle", |f| went_idle(f, session, sent)).await;
     rpc_results(f)[before].clone()
+}
+
+/// A state broadcast after the first `from` frames recorded `session` idle.
+fn went_idle(f: &Fixture, session: &str, from: usize) -> bool {
+    f.sent.lock().expect("sent").iter().skip(from).any(|frame| {
+        frame["type"] == "companyStateChanged"
+            && frame["changes"].as_array().is_some_and(|changes| {
+                changes.iter().any(|c| {
+                    c["entity"] == "session" && c["id"] == session && c["value"]["status"] == "idle"
+                })
+            })
+    })
 }
 
 fn write_call(id: &str, path: &str) -> Value {
