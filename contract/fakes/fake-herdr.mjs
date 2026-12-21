@@ -29,7 +29,9 @@ export class FakeHerdr {
   endpoint =
     process.platform === 'win32'
       ? `\\\\.\\pipe\\omp-herdr-test-${randomUUID()}`
-      : path.join(os.tmpdir(), `omp-herdr-test-${randomUUID()}.sock`);
+      : // Kept short: macOS's tmpdir is ~48 bytes and a unix socket path holds 103; Node cuts a
+        // longer one silently, the Rust client refuses it.
+        path.join(os.tmpdir(), `omp-herdr-${randomUUID().slice(0, 8)}.sock`);
   requests = [];
   #replies = new Map();
   #open = new Set();
