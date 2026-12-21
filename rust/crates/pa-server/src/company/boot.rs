@@ -231,6 +231,7 @@ pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
         Arc::clone(&broadcast),
     ));
     let _ = recount.set(Arc::downgrade(&registry));
+    registry.set_dist_dir(args.dist_dir.to_path_buf());
     Registry::watch_presence(&registry);
     let work_slot: WorkSlot = Arc::default();
     let services = Services::start(
@@ -286,7 +287,6 @@ pub async fn start(args: BootArgs<'_>) -> std::io::Result<Booted> {
         work,
         families,
         ledger: Ledger::new(Arc::clone(&services)),
-        broadcast: Arc::clone(&broadcast),
     });
     wire_pushes(&company, &broadcast);
     let start = [

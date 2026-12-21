@@ -9,14 +9,17 @@
 //! sends only waits on its own PTY.
 //!
 //! Scope: one port per open folder (Node: one PTY client per company runtime), made on the first
-//! run start and dropped with the folder, which kills every PTY it still holds.
+//! run start and dropped with the folder, which kills every PTY it still holds. The viewer half
+//! ([`TerminalControl`], `TerminalControlPort` of `companyTerminalGateway.ts`) finds a run's PTY
+//! by its key in one map per board process: a key is `<session uuid>:<epoch>`, unique in the
+//! process, and the map holds weak references, so it never keeps a folder's host alive.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io::Write;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 use pa_os::pty::PtyHost;
 use serde::Serialize;
@@ -90,12 +93,90 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-type Replies = Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>;
+/// A request waiting for its reply; a snapshot names its PTY, so the reply can carry the seq.
+struct Pending {
+    tx: oneshot::Sender<Value>,
+    snapshot_of: Option<String>,
+}
+
+type Replies = Arc<Mutex<HashMap<String, Pending>>>;
+/// Output frames handed on per PTY key (the seq the run gives the last of them).
+type Delivered = Arc<Mutex<HashMap<String, i64>>>;
+
+/// The PTYs a viewer can reach, by key (scope: per board process).
+static LIVE: LazyLock<Mutex<HashMap<String, Weak<Inner>>>> = LazyLock::new(Mutex::default);
+
+/// A run's screen as a returning viewer gets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// The framebuffer, base64.
+    pub data: String,
+    /// The seq of the last output frame the screen already shows: the run numbers its
+    /// `terminalData` frames 1, 2, ... in the order the PTY wrote them, so a frame with a
+    /// higher seq is newer than the screen.
+    pub seq: i64,
+}
+
+/// What a viewer may do to a live run's PTY (`TerminalControlPort`): no spawn, no kill.
+pub trait TerminalControl: Send + Sync {
+    /// Writes the viewer's own keystrokes.
+    fn write(&self, key: &str, data: &str) -> BoxFuture<Result<(), Failure>>;
+    /// Resizes the PTY.
+    fn resize(&self, key: &str, cols: u16, rows: u16) -> BoxFuture<Result<(), Failure>>;
+    /// The screen now.
+    fn snapshot(&self, key: &str) -> BoxFuture<Result<Screen, Failure>>;
+}
+
+/// The production [`TerminalControl`]: the PTY of any live run of this process.
+#[must_use]
+pub fn pty_control() -> Arc<dyn TerminalControl> {
+    Arc::new(PtyControl)
+}
+
+struct PtyControl;
+
+fn reach(key: &str) -> Result<Arc<Inner>, Failure> {
+    lock(&LIVE)
+        .get(key)
+        .and_then(Weak::upgrade)
+        .ok_or_else(|| Failure::new("pty_session_not_found", "No PTY runs under this key."))
+}
+
+impl TerminalControl for PtyControl {
+    fn write(&self, key: &str, data: &str) -> BoxFuture<Result<(), Failure>> {
+        let op = json!({ "op": "write", "sessionId": key, "data": data });
+        let inner = reach(key);
+        Box::pin(async move { inner?.request(op, None).await.map(|_| ()) })
+    }
+
+    fn resize(&self, key: &str, cols: u16, rows: u16) -> BoxFuture<Result<(), Failure>> {
+        let op = json!({ "op": "resize", "sessionId": key, "cols": cols, "rows": rows });
+        let inner = reach(key);
+        Box::pin(async move { inner?.request(op, None).await.map(|_| ()) })
+    }
+
+    fn snapshot(&self, key: &str) -> BoxFuture<Result<Screen, Failure>> {
+        let op = json!({ "op": "snapshot", "sessionId": key });
+        let (inner, key) = (reach(key), key.to_owned());
+        Box::pin(async move {
+            let frame = inner?.request(op, Some(key)).await?;
+            Ok(Screen {
+                data: frame["snapshot"].as_str().unwrap_or_default().to_owned(),
+                seq: frame["seq"].as_i64().unwrap_or_default(),
+            })
+        })
+    }
+}
 
 /// [`ProcessPort`] over an in-process [`PtyHost`].
 pub struct PtyPort {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
     host: Arc<PtyHost>,
     replies: Replies,
+    delivered: Delivered,
     next: AtomicU64,
 }
 
@@ -104,23 +185,47 @@ impl PtyPort {
     #[must_use]
     pub fn new(events: mpsc::Sender<PortEvent>) -> Self {
         let replies: Replies = Arc::default();
+        let delivered: Delivered = Arc::default();
         let sink = LineSink {
             pending: Vec::new(),
             replies: Arc::clone(&replies),
+            delivered: Arc::clone(&delivered),
             events,
         };
-        Self {
+        let inner = Inner {
             host: Arc::new(PtyHost::new(Box::new(sink))),
             replies,
+            delivered,
             next: AtomicU64::new(0),
+        };
+        Self {
+            inner: Arc::new(inner),
         }
     }
 
+    fn forget(&self, key: &str) {
+        let mut live = lock(&LIVE);
+        if live
+            .get(key)
+            .is_some_and(|w| w.ptr_eq(&Arc::downgrade(&self.inner)))
+        {
+            live.remove(key);
+        }
+        drop(live);
+        lock(&self.inner.delivered).remove(key);
+    }
+}
+
+impl Inner {
     /// One request line; every op the host knows answers before `handle_line` returns.
-    fn request(&self, mut op: Value) -> BoxFuture<Result<Value, Failure>> {
+    fn request(
+        &self,
+        mut op: Value,
+        snapshot_of: Option<String>,
+    ) -> BoxFuture<Result<Value, Failure>> {
         let id = format!("r{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
-        lock(&self.replies).insert(id.clone(), tx);
+        lock(&self.replies).insert(id.clone(), Pending { tx, snapshot_of });
         op["id"] = json!(id);
         let (host, replies) = (Arc::clone(&self.host), Arc::clone(&self.replies));
         Box::pin(async move {
@@ -154,9 +259,24 @@ impl ProcessPort for PtyPort {
     fn spawn(&self, key: &str, spec: &SpawnSpec) -> BoxFuture<Result<u32, Failure>> {
         let mut spec = json!(spec);
         spec["contain"] = json!(true);
-        let reply = self.request(json!({ "op": "spawn", "sessionId": key, "spec": spec }));
+        // Reachable before the child can exit: an exit removes the key, so it never comes back.
+        lock(&LIVE).insert(key.to_owned(), Arc::downgrade(&self.inner));
+        let reply = self.inner.request(
+            json!({ "op": "spawn", "sessionId": key, "spec": spec }),
+            None,
+        );
+        let (weak, key) = (Arc::downgrade(&self.inner), key.to_owned());
         Box::pin(async move {
-            let frame = reply.await?;
+            let frame = match reply.await {
+                Ok(frame) => frame,
+                Err(failure) => {
+                    let mut live = lock(&LIVE);
+                    if live.get(&key).is_some_and(|w| w.ptr_eq(&weak)) {
+                        live.remove(&key);
+                    }
+                    return Err(failure);
+                }
+            };
             frame["pid"]
                 .as_u64()
                 .and_then(|pid| u32::try_from(pid).ok())
@@ -170,7 +290,10 @@ impl ProcessPort for PtyPort {
     }
 
     fn kill(&self, key: &str) -> BoxFuture<()> {
-        let reply = self.request(json!({ "op": "kill", "sessionId": key }));
+        self.forget(key);
+        let reply = self
+            .inner
+            .request(json!({ "op": "kill", "sessionId": key }), None);
         Box::pin(async move {
             let _ = reply.await;
         })
@@ -179,7 +302,9 @@ impl ProcessPort for PtyPort {
 
 impl Drop for PtyPort {
     fn drop(&mut self) {
-        self.host.dispose();
+        self.inner.host.dispose();
+        let mine = Arc::downgrade(&self.inner);
+        lock(&LIVE).retain(|_, port| !port.ptr_eq(&mine));
     }
 }
 
@@ -187,6 +312,7 @@ impl Drop for PtyPort {
 struct LineSink {
     pending: Vec<u8>,
     replies: Replies,
+    delivered: Delivered,
     events: mpsc::Sender<PortEvent>,
 }
 
@@ -209,22 +335,39 @@ impl LineSink {
                     .unwrap_or_default(),
             },
             _ => {
-                if let Some(tx) = frame["id"]
+                if let Some(pending) = frame["id"]
                     .as_str()
                     .and_then(|id| lock(&self.replies).remove(id))
                 {
-                    let _ = tx.send(frame);
+                    let mut frame = frame;
+                    // The host answers a snapshot after every output frame the screen holds:
+                    // the count handed on so far is the seq of the newest of them.
+                    if let Some(key) = &pending.snapshot_of {
+                        frame["seq"] = json!(lock(&self.delivered).get(key).copied().unwrap_or(0));
+                    }
+                    let _ = pending.tx.send(frame);
                 }
                 return;
             }
         };
+        let (data_of, exited) = match &event {
+            PortEvent::Data { key, .. } => (Some(key.clone()), None),
+            PortEvent::Exit { key, .. } => (None, Some(key.clone())),
+        };
         // Output and exits are written by the host's own threads, never on an async worker, so
         // waiting for room here bounds what is held without dropping an exit. A closed channel
         // means the folder is gone.
-        if tokio::runtime::Handle::try_current().is_ok() {
-            let _ = self.events.try_send(event);
+        let sent = if tokio::runtime::Handle::try_current().is_ok() {
+            self.events.try_send(event).is_ok()
         } else {
-            let _ = self.events.blocking_send(event);
+            self.events.blocking_send(event).is_ok()
+        };
+        if let (true, Some(key)) = (sent, data_of) {
+            *lock(&self.delivered).entry(key).or_default() += 1;
+        }
+        if let Some(key) = exited {
+            lock(&self.delivered).remove(&key);
+            lock(&LIVE).remove(&key);
         }
     }
 }
@@ -241,5 +384,84 @@ impl Write for LineSink {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use base64::Engine as _;
+
+    use super::*;
+
+    fn shell_spec() -> SpawnSpec {
+        let (file, args) = if cfg!(windows) {
+            (
+                std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()),
+                vec!["/d".to_owned()],
+            )
+        } else {
+            ("/bin/sh".to_owned(), vec!["-i".to_owned()])
+        };
+        SpawnSpec {
+            file,
+            args,
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            env: std::env::vars().collect(),
+            cols: 80,
+            rows: 24,
+            term: "xterm-256color".to_owned(),
+        }
+    }
+
+    fn decode(data: &str) -> String {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// TC-PTY-CTL-01: a viewer reaches a live run's PTY by its key: its keystrokes reach the
+    /// child, a resize is accepted, the screen comes with the seq of the last frame it shows;
+    /// a killed PTY is out of reach.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_viewer_writes_resizes_and_reads_a_live_pty() {
+        let (tx, mut rx) = mpsc::channel(EVENT_BUFFER);
+        let port = PtyPort::new(tx);
+        let key = format!("{}:1", crate::discovery::random_uuid().expect("uuid"));
+        port.spawn(&key, &shell_spec()).await.expect("spawn");
+        let control = pty_control();
+        control
+            .write(&key, "echo viewer-round-trip\r")
+            .await
+            .expect("write");
+        let (mut frames, mut output) = (0_i64, String::new());
+        while output.matches("viewer-round-trip").count() < 2 {
+            let event = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+                .await
+                .expect("output in time")
+                .expect("open");
+            if let PortEvent::Data { key: k, data } = event {
+                assert_eq!(k, key);
+                frames += 1;
+                output.push_str(&decode(&data));
+            }
+        }
+        control.resize(&key, 100, 30).await.expect("resize");
+        let screen = control.snapshot(&key).await.expect("snapshot");
+        assert!(
+            decode(&screen.data).contains("viewer-round-trip"),
+            "{screen:?}"
+        );
+        // Every frame received before the snapshot is on the screen: its seq is not older.
+        assert!(
+            screen.seq >= frames && frames > 0,
+            "{} < {frames}",
+            screen.seq
+        );
+        port.kill(&key).await;
+        let gone = control.write(&key, "x").await.expect_err("killed");
+        assert_eq!(gone.code, "pty_session_not_found");
     }
 }

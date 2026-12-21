@@ -265,3 +265,90 @@ async fn one_follower_per_folder() {
     assert!(followers.get(&o.folder.path).is_none());
     assert_eq!(o.host.subscribers(), 0);
 }
+
+/// TC-FOLLOW-08: what Node's follower serves from the folder's own disk (files, artifacts,
+/// attachments, the session log) is served here too; work items and squads have no follower
+/// half and answer Node's refusal.
+#[tokio::test]
+async fn a_follower_reads_the_folder_from_disk() {
+    let o = owner("local");
+    std::fs::write(
+        std::path::Path::new(&o.folder.path).join("note.txt"),
+        "xin chào",
+    )
+    .expect("file");
+    let (sink, _) = sink();
+    let follower = Follower::start(&o.folder.path, &o.namespace, sink)
+        .await
+        .expect("follow");
+    let listed = follower
+        .run(
+            "companyFileListRequest",
+            &msg(json!({ "path": "" })),
+            Some("r1"),
+        )
+        .await
+        .expect("list");
+    assert_eq!(listed[0]["type"], "companyFileList");
+    assert!(
+        listed[0]["entries"].to_string().contains("note.txt"),
+        "{listed:?}"
+    );
+    let read = follower
+        .run(
+            "companyFileReadRequest",
+            &msg(json!({ "path": "note.txt" })),
+            Some("r2"),
+        )
+        .await
+        .expect("read");
+    assert_eq!(read[0]["type"], "companyFileRead");
+    let uploaded = follower
+        .run(
+            "companyAttachmentUpload",
+            &msg(json!({ "fileName": "a.txt", "mediaType": "text/plain", "dataBase64": "aGk=" })),
+            Some("r3"),
+        )
+        .await
+        .expect("upload");
+    let artifact = uploaded[0]["attachment"]["artifactId"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let page = follower
+        .run(
+            "companyArtifactRequest",
+            &msg(json!({ "artifactId": artifact })),
+            Some("r4"),
+        )
+        .await
+        .expect("artifact");
+    assert_eq!(page[0]["type"], "companyArtifactPage");
+    let log = follower
+        .run(
+            "companySessionLogRequest",
+            &msg(json!({ "sessionId": UNKNOWN_SESSION })),
+            Some("r5"),
+        )
+        .await
+        .expect("log");
+    assert_eq!(log[0]["type"], "companySessionLog");
+    assert_eq!(log[0]["entries"], json!([]));
+    let work = follower
+        .run("companyWorkItemCreate", &msg(json!({})), Some("r6"))
+        .await
+        .expect_err("no follower half");
+    assert_eq!(work.code, "company_unavailable");
+    assert_eq!(
+        work.message.as_deref(),
+        Some("Thư mục này chưa sẵn sàng để giao việc.")
+    );
+    let squad = follower
+        .run("companySquadRequest", &msg(json!({})), Some("r7"))
+        .await
+        .expect_err("no follower half");
+    assert_eq!(
+        squad.message.as_deref(),
+        Some("Thư mục này chưa sẵn sàng để giao cho đội.")
+    );
+}

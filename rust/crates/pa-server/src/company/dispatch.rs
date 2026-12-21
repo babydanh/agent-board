@@ -18,13 +18,12 @@ use crate::company::core::{self, Env};
 use crate::company::error::{Failure, ok};
 use crate::company::family::{self, Families};
 use crate::company::fields::{kind, object, request_id, text};
-use crate::company::folder::Folder;
-use crate::company::follower::{Follower, Followers};
+use crate::company::follower::Follower;
 use crate::company::inflight::InFlight;
 use crate::company::ledger::{self, Ledger};
 use crate::company::p2::{self, HERDR_TYPES, USAGE_TYPES};
 use crate::company::per_socket::PerSocket;
-use crate::company::registry::{Broadcast, Registry};
+use crate::company::registry::{Opened, Registry};
 use crate::company::services::{Mirror, Services};
 use crate::company::term;
 use crate::company::work::{SQUAD_TYPES, WORK_ITEM_TYPES, Work};
@@ -93,10 +92,6 @@ pub struct Company {
     sockets: Mutex<HashMap<String, Arc<dyn Outbound>>>,
     in_flight: InFlight,
     pending: PendingIngress,
-    /// The folders another live board owns, followed (scope: per board process).
-    followers: Followers,
-    /// Where a followed folder's events go (the egress-gated broadcast).
-    broadcast: Broadcast,
     /// Each socket's terminal commands, in the order it sent them.
     terminal_order: PerSocket,
     /// Folder list changes, run one at a time in arrival order (Node's registry queue).
@@ -140,8 +135,6 @@ pub struct Parts {
     pub families: Arc<Families>,
     /// See [`Company::ledger`].
     pub ledger: Arc<Ledger>,
-    /// Where a followed folder's events go.
-    pub broadcast: Broadcast,
 }
 
 fn reply_or_fail(out: &dyn Outbound, request_id: Option<&str>, result: Result<Value, Failure>) {
@@ -167,8 +160,6 @@ impl Company {
             sockets: Mutex::default(),
             in_flight: InFlight::default(),
             pending: parts.pending,
-            followers: Followers::default(),
-            broadcast: parts.broadcast,
             terminal_order: PerSocket::default(),
             ordered,
         });
@@ -240,54 +231,20 @@ impl Company {
     async fn open(&self, msg: &Map<String, Value>, rid: Option<&str>) -> Result<Value, Failure> {
         let path = text(msg, "path")
             .ok_or_else(|| Failure::new("invalid_request", "Cần đường dẫn thư mục để mở."))?;
-        let Err(refused) = self.registry.open(path).await else {
-            // This board owns the folder now: a follower of a gone owner is dropped.
-            if let Ok(canonical) = p2::resolve_folder_path(path) {
-                self.followers.forget(&canonical).await;
-            }
-            return Ok(ok(rid));
-        };
-        let follower = self.follow(path).await?.ok_or(refused)?;
-        if let Some(snapshot) = follower.snapshot() {
-            (self.broadcast)(&json!({
-                "type": "companySnapshot",
-                "requestId": crate::company::registry::PUSH_REQUEST_ID,
-                "snapshot": snapshot,
-                "workspacePath": follower.path,
-            }));
-        }
+        // Owned or followed, the registry lists it, makes it active and pushes its snapshot.
+        self.registry.open(path).await?;
         Ok(ok(rid))
-    }
-
-    /// `openFollowerCompanyHost`: a folder another live board owns is followed, never opened
-    /// as a second writer; `None` when no other live board owns it.
-    async fn follow(&self, workspace: &str) -> Result<Option<Arc<Follower>>, Failure> {
-        let Ok(prepared) = Folder::prepare(self.registry.home(), workspace) else {
-            return Ok(None);
-        };
-        let namespace = prepared.namespace_dir();
-        if !crate::company::follower::owned_elsewhere(&namespace) {
-            return Ok(None);
-        }
-        let path = prepared.path().to_owned();
-        let sink = Arc::clone(&self.broadcast);
-        let follower = self.followers.follow(&path, &namespace, sink).await?;
-        Ok(Some(follower))
     }
 
     /// The follower of the folder at `workspace`, when it is followed.
     fn followed(&self, workspace: &str) -> Option<Arc<Follower>> {
-        let canonical = p2::resolve_folder_path(workspace).ok()?;
-        self.followers.get(&canonical)
+        self.registry.followers().get(workspace)
     }
 
     async fn forget(&self, msg: &Map<String, Value>, rid: Option<&str>) -> Result<Value, Failure> {
         let path = text(msg, "path").filter(|p| !p.trim().is_empty());
         let path =
             path.ok_or_else(|| Failure::new("invalid_request", "Cần đường dẫn thư mục để gỡ."))?;
-        if let Ok(canonical) = p2::resolve_folder_path(path) {
-            self.followers.forget(&canonical).await;
-        }
         self.registry.forget(path).await?;
         Ok(ok(rid))
     }
@@ -319,12 +276,10 @@ impl Company {
             return self.answer_snapshot(msg, rid, out);
         }
         let folder = match self.resolve(kind, msg).await {
-            Ok(Some(Target::Owned(folder))) => folder,
-            Ok(Some(Target::Followed(follower))) => {
-                return match follower.run(kind, msg, rid).await {
-                    Ok(replies) => replies.into_iter().for_each(|reply| out.reply(reply)),
-                    Err(failure) => out.reply(failure.reply(rid)),
-                };
+            Ok(Some(Opened::Owned(folder))) => folder,
+            Ok(Some(Opened::Followed(follower))) => {
+                let ran = follower.run(kind, msg, rid).await;
+                return send_replies(kind, msg, rid, ran, out);
             }
             Ok(None) => {
                 return out.reply(Failure::new("company_unavailable", NO_FOLDER).reply(rid));
@@ -339,15 +294,17 @@ impl Company {
             let result = self.work.squad_command(kind, msg, rid, &folder).await;
             return reply_or_fail(out, rid, result);
         }
-        let ran = if term::TYPES.contains(&kind) {
-            term::run(kind, msg, &folder)
+        let ran = if kind == "terminalAttach" {
+            term::attach(msg, rid, &folder, |session, lease| {
+                out.terminal_attached(session, lease);
+            })
+            .await
+        } else if term::TYPES.contains(&kind) {
+            term::run(kind, msg, rid, &folder).await
         } else {
             core::run(kind, msg, rid, &folder, self.env()).await
         };
-        match ran {
-            Ok(replies) => replies.into_iter().for_each(|reply| out.reply(reply)),
-            Err(failure) => out.reply(failure.reply(rid)),
-        }
+        send_replies(kind, msg, rid, ran, out);
     }
 
     /// `resolveServices`.
@@ -355,30 +312,24 @@ impl Company {
         &self,
         kind: &str,
         msg: &Map<String, Value>,
-    ) -> Result<Option<Target>, Failure> {
+    ) -> Result<Option<Opened>, Failure> {
         if let Some(workspace) = text(msg, "workspacePath") {
             if let Some(folder) = self.registry.folder_for(workspace) {
-                return Ok(Some(Target::Owned(folder)));
+                return Ok(Some(Opened::Owned(folder)));
             }
             if let Some(follower) = self.followed(workspace) {
-                return Ok(Some(Target::Followed(follower)));
+                return Ok(Some(Opened::Followed(follower)));
             }
-            return match self.registry.ensure(workspace).await {
-                Ok(folder) => Ok(Some(Target::Owned(folder))),
-                Err(refused) => {
-                    let follower = self.follow(workspace).await?.ok_or(refused)?;
-                    Ok(Some(Target::Followed(follower)))
-                }
-            };
+            return self.registry.ensure(workspace).await.map(Some);
         }
         if let Some(id) = routed_id(kind, msg) {
             if let Some(folder) = self.registry.folder_holding(id) {
-                return Ok(Some(Target::Owned(folder)));
+                return Ok(Some(Opened::Owned(folder)));
             }
-            if let Some(follower) = self.followers.holding(id) {
-                return Ok(Some(Target::Followed(follower)));
+            if let Some(follower) = self.registry.followers().holding(id) {
+                return Ok(Some(Opened::Followed(follower)));
             }
-            return Ok(self.registry.active().map(Target::Owned));
+            return Ok(self.registry.active_target());
         }
         if CREATION_TYPES.contains(&kind) {
             return Err(Failure::new(
@@ -386,18 +337,18 @@ impl Company {
                 "Chọn thư mục để thực hiện thao tác này.",
             ));
         }
-        Ok(self.registry.active().map(Target::Owned))
+        Ok(self.registry.active_target())
     }
 
     /// `answerSnapshotRequest`.
     fn answer_snapshot(&self, msg: &Map<String, Value>, rid: Option<&str>, out: &dyn Outbound) {
-        let followed =
+        let remote =
             |follower: Arc<Follower>| follower_snapshot(follower.snapshot(), &follower.path, rid);
         let mut answered = false;
         let folders = if let Some(workspace) = text(msg, "workspacePath") {
             let owned = self.registry.folder_for(workspace);
             if let (None, Some(follower)) = (&owned, self.followed(workspace)) {
-                for reply in followed(follower) {
+                for reply in remote(follower) {
                     out.reply(reply);
                 }
                 return;
@@ -409,15 +360,29 @@ impl Company {
             };
             vec![folder]
         } else if out.company_view() == CompanyViewMode::All {
-            for follower in self.followers.all() {
+            for follower in self.registry.followers().all() {
                 answered = true;
-                for reply in followed(follower) {
+                for reply in remote(follower) {
                     out.reply(reply);
                 }
             }
             self.registry.open_folders()
         } else {
-            self.registry.active().into_iter().collect()
+            match self.registry.active_target() {
+                Some(Opened::Followed(follower)) => {
+                    for reply in remote(follower) {
+                        out.reply(reply);
+                    }
+                    return;
+                }
+                active => active
+                    .and_then(|t| match t {
+                        Opened::Owned(folder) => Some(folder),
+                        Opened::Followed(_) => None,
+                    })
+                    .into_iter()
+                    .collect(),
+            }
         };
         if folders.is_empty() && !answered {
             return out.reply(Failure::new("company_unavailable", NO_FOLDER).reply(rid));
@@ -456,10 +421,28 @@ impl Company {
     }
 }
 
-/// Where a routed command runs: an open folder of this board, or a followed one.
-enum Target {
-    Owned(Arc<Folder>),
-    Followed(Arc<Follower>),
+/// Sends a command's replies; a detach that went through gives the socket's egress lease back
+/// (`onTerminalDetached`, `clientCommands.ts` 1822-1823), so its frames stop at once.
+fn send_replies(
+    kind: &str,
+    msg: &Map<String, Value>,
+    rid: Option<&str>,
+    ran: Result<Vec<Value>, Failure>,
+    out: &dyn Outbound,
+) {
+    match ran {
+        Ok(replies) => {
+            if kind == "terminalDetach"
+                && let (Some(session), Some(lease)) = (text(msg, "sessionId"), text(msg, "leaseId"))
+            {
+                out.terminal_detached(session, lease);
+            }
+            for reply in replies {
+                out.reply(reply);
+            }
+        }
+        Err(failure) => out.reply(failure.reply(rid)),
+    }
 }
 
 /// A followed folder's snapshot reply, from the owner's last polled projection.
@@ -625,6 +608,58 @@ impl Ingress for CompanyIngress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records what a socket was sent and which egress leases it gave back.
+    #[derive(Default)]
+    struct Recorder {
+        sent: Mutex<Vec<Value>>,
+        released: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Outbound for Recorder {
+        fn reply(&self, message: Value) {
+            self.sent.lock().expect("sent").push(message);
+        }
+
+        fn terminal_detached(&self, session_id: &str, lease_id: &str) {
+            self.released
+                .lock()
+                .expect("released")
+                .push((session_id.to_owned(), lease_id.to_owned()));
+        }
+    }
+
+    /// TC-EGRESS-03 (P3): a detach that went through gives the socket's egress lease back before
+    /// its reply; a refused one keeps it.
+    #[test]
+    fn a_successful_detach_releases_the_egress_lease() {
+        let out = Recorder::default();
+        let msg = json!({ "sessionId": "s1", "runEpoch": 1, "leaseId": "l1" });
+        let msg = msg.as_object().expect("object");
+        let refused = Err(Failure::new("terminal_not_attached", "x"));
+        send_replies("terminalDetach", msg, Some("r"), refused, &out);
+        assert!(out.released.lock().expect("released").is_empty());
+        send_replies(
+            "terminalDetach",
+            msg,
+            Some("r"),
+            Ok(vec![ok(Some("r"))]),
+            &out,
+        );
+        assert_eq!(
+            *out.released.lock().expect("released"),
+            vec![("s1".to_owned(), "l1".to_owned())]
+        );
+        send_replies(
+            "terminalInput",
+            msg,
+            Some("r"),
+            Ok(vec![ok(Some("r"))]),
+            &out,
+        );
+        assert_eq!(out.released.lock().expect("released").len(), 1);
+        assert_eq!(out.sent.lock().expect("sent").len(), 3);
+    }
 
     #[test]
     fn routed_ids_follow_node() {

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::company::config;
 use crate::company::error::Failure;
 use crate::company::folder::Folder;
+use crate::company::follower::{Follower, Followers};
 use crate::egress::{CompanyViewSource, path_key};
 
 /// `COMPANY_WORKSPACE_PUSH_REQUEST_ID`: the correlation id of a pushed snapshot.
@@ -43,6 +44,35 @@ pub trait FolderLife: Send + Sync {
     fn state_changed(&self, _namespace_dir: &str) {}
 }
 
+/// A folder of the list: opened here, or followed through the board that owns it.
+#[derive(Debug, Clone)]
+pub enum Opened {
+    /// This board owns the folder.
+    Owned(Arc<Folder>),
+    /// Another live board owns it (`openFollowerCompanyHost`).
+    Followed(Arc<Follower>),
+}
+
+impl Opened {
+    /// The canonical folder path.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Owned(folder) => &folder.path,
+            Self::Followed(follower) => &follower.path,
+        }
+    }
+
+    /// The owner's projection: the folder's own, or the last one the follower polled.
+    #[must_use]
+    pub fn snapshot(&self) -> Option<Value> {
+        match self {
+            Self::Owned(folder) => Some(folder.snapshot()),
+            Self::Followed(follower) => follower.snapshot(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     folders: Vec<Arc<Folder>>,
@@ -63,6 +93,10 @@ pub struct Registry {
     /// One publish at a time: the timers publish beside the queue, and an older list must
     /// not go out after a newer one.
     publish_turn: Mutex<()>,
+    /// `dist/` of the board, for the commands followers send (set once at boot).
+    dist_dir: std::sync::OnceLock<PathBuf>,
+    /// The folders another live board owns, followed (scope: per board process).
+    followers: Followers,
 }
 
 impl std::fmt::Debug for Registry {
@@ -165,14 +199,25 @@ impl Registry {
     #[must_use]
     pub fn new(home: PathBuf, broadcast: Broadcast) -> Self {
         Self {
-            home,
             state: Mutex::default(),
             queue: tokio::sync::Mutex::new(()),
             broadcast,
             life: std::sync::OnceLock::new(),
             recount_armed: AtomicBool::new(false),
             publish_turn: Mutex::new(()),
+            dist_dir: std::sync::OnceLock::new(),
+            followers: Followers::with_home(home.clone()),
+            home,
         }
+    }
+
+    /// Sets `dist/` of the board (once, before the first open).
+    pub fn set_dist_dir(&self, dist_dir: PathBuf) {
+        let _ = self.dist_dir.set(dist_dir);
+    }
+
+    fn dist_dir(&self) -> PathBuf {
+        self.dist_dir.get().cloned().unwrap_or_default()
     }
 
     /// Re-publishes the list every 5 s, so a folder removed while open shows as missing
@@ -254,6 +299,29 @@ impl Registry {
         self.state().folders.clone()
     }
 
+    /// The followed folders.
+    #[must_use]
+    pub fn followers(&self) -> &Followers {
+        &self.followers
+    }
+
+    /// Every followed folder, by path (a stable list order).
+    fn followed(&self) -> Vec<Arc<Follower>> {
+        let mut all = self.followers.all();
+        all.sort_by(|a, b| a.path.cmp(&b.path));
+        all
+    }
+
+    /// The active folder, owned or followed.
+    #[must_use]
+    pub fn active_target(&self) -> Option<Opened> {
+        let key = self.state().active.clone()?;
+        if let Some(folder) = self.active() {
+            return Some(Opened::Owned(folder));
+        }
+        self.followers.get(&key).map(Opened::Followed)
+    }
+
     /// `entries()`: open folders first, then recent ones that still exist.
     #[must_use]
     pub fn entries(&self) -> Vec<Value> {
@@ -262,27 +330,36 @@ impl Registry {
             let state = self.state();
             (state.folders.clone(), state.active.clone())
         };
+        let followed = self.followed();
+        let open: Vec<(String, Value)> = folders
+            .iter()
+            .map(|f| (f.path.clone(), f.snapshot()))
+            .chain(
+                followed
+                    .iter()
+                    .map(|f| (f.path.clone(), f.snapshot().unwrap_or_else(|| json!({})))),
+            )
+            .collect();
         let mut out = Vec::new();
-        for folder in &folders {
-            let snapshot = folder.snapshot();
-            let (working, waiting) = work_counts(&snapshot);
-            let mut entry = json!({ "path": folder.path });
-            if let Some(name) = config::name_for(&names, &folder.path) {
+        for (path, snapshot) in &open {
+            let (working, waiting) = work_counts(snapshot);
+            let mut entry = json!({ "path": path });
+            if let Some(name) = config::name_for(&names, path) {
                 entry["name"] = json!(name);
             }
-            entry["active"] = json!(active.as_deref() == Some(folder.key.as_str()));
+            entry["active"] = json!(active.as_deref() == Some(path_key(path).as_str()));
             entry["open"] = json!(true);
             entry["working"] = json!(working);
             entry["waiting"] = json!(waiting);
-            if !Path::new(&folder.path).is_dir() {
+            if !Path::new(path).is_dir() {
                 entry["missing"] = json!(true);
             }
-            entry["sessions"] = Value::from(workspace_sessions(&snapshot));
+            entry["sessions"] = Value::from(workspace_sessions(snapshot));
             out.push(entry);
         }
         for recent in config::recents(&self.home) {
             let key = path_key(&recent);
-            if folders.iter().any(|f| f.key == key) || !Path::new(&recent).is_dir() {
+            if open.iter().any(|(p, _)| path_key(p) == key) || !Path::new(&recent).is_dir() {
                 continue;
             }
             let mut entry = json!({ "path": recent });
@@ -332,6 +409,8 @@ impl Registry {
         let broadcast = Arc::clone(&self.broadcast);
         let life = self.life.get().cloned();
         let (path, dir) = (folder.path.clone(), folder.namespace_dir());
+        // Weak: the sink lives in the folder.
+        let owner = Arc::downgrade(folder);
         folder
             .coordinator
             .set_sink(Arc::new(move |message: &Value| {
@@ -340,23 +419,46 @@ impl Registry {
                 {
                     life.state_changed(&dir);
                 }
+                // Followers drain the owner's frames untagged; they tag them with the folder. A
+                // terminal frame goes to the session's one viewer only.
+                let folder = owner.upgrade();
+                let (local, remote) = folder
+                    .as_ref()
+                    .map_or((true, false), |f| f.host.route(message));
+                if remote && let Some(folder) = &folder {
+                    folder.host.publish(message);
+                }
+                if !local {
+                    return;
+                }
                 let mut frame = message.clone();
                 frame["workspacePath"] = json!(path);
                 broadcast(&frame);
             }));
     }
 
-    fn push_snapshot(&self, folder: &Folder) {
+    fn push_snapshot(&self, opened: &Opened) {
+        let Some(snapshot) = opened.snapshot() else {
+            return;
+        };
         (self.broadcast)(&json!({
             "type": "companySnapshot",
             "requestId": PUSH_REQUEST_ID,
-            "snapshot": folder.snapshot(),
-            "workspacePath": folder.path,
+            "snapshot": snapshot,
+            "workspacePath": opened.path(),
         }));
     }
 
-    /// Opens a folder not open yet (callers hold the queue), with what runs beside it.
-    async fn open_folder(&self, requested: &Path) -> Result<Arc<Folder>, Failure> {
+    /// `openFollowerCompanyHost`: the folder another live board owns, followed.
+    async fn follow(&self, path: &str, namespace: &Path) -> Result<Opened, Failure> {
+        let sink = Arc::clone(&self.broadcast);
+        let follower = self.followers.follow(path, namespace, sink).await?;
+        Ok(Opened::Followed(follower))
+    }
+
+    /// Opens a folder not open yet (callers hold the queue), with what runs beside it; a folder
+    /// another live board owns is followed instead.
+    async fn open_folder(&self, requested: &Path) -> Result<Opened, Failure> {
         let shown = requested.to_string_lossy().into_owned();
         let refused = |error: Failure| {
             Failure::new(
@@ -369,15 +471,28 @@ impl Registry {
         };
         let prepared = Folder::prepare(&self.home, &shown).map_err(refused)?;
         if let Some(existing) = self.folder_for(prepared.path()) {
-            return Ok(existing);
+            return Ok(Opened::Owned(existing));
+        }
+        let (path, namespace) = (prepared.path().to_owned(), prepared.namespace_dir());
+        if let Some(follower) = self.followers.get(&path) {
+            if crate::company::follower::owned_elsewhere(&namespace) {
+                return Ok(Opened::Followed(follower));
+            }
+            // Its owner is gone: this board may own the folder now.
+            self.followers.forget(&path).await;
         }
         // The owner claim can wait out a torn descriptor (std sleep): off the async workers.
-        let finished = tokio::task::spawn_blocking(move || prepared.finish())
+        let claimed = tokio::task::spawn_blocking(move || prepared.claim())
             .await
             .unwrap_or_else(|e| Err(Failure::new("company_store_io", e.to_string())));
-        let folder = Arc::new(finished.map_err(refused)?);
+        let folder = match claimed.map_err(refused)? {
+            Ok(folder) => Arc::new(folder),
+            Err(_unloaded) => return self.follow(&path, &namespace).await.map_err(refused),
+        };
         folder.runs.bind(&folder);
-        folder.serve_broker().map_err(refused)?;
+        folder
+            .serve_broker(&self.dist_dir(), &self.home)
+            .map_err(refused)?;
         self.bind_coordinator(&folder);
         if let Some(life) = self.life.get() {
             life.opened(Arc::clone(&folder)).await.map_err(refused)?;
@@ -391,41 +506,41 @@ impl Registry {
         );
         crate::company::sweep::start_park_sweep(&folder, crate::company::sweep::PARK_SWEEP);
         self.state().folders.push(Arc::clone(&folder));
-        Ok(folder)
+        Ok(Opened::Owned(folder))
     }
 
     /// `open`: opens (or finds) the folder, remembers it and makes it active.
     ///
     /// # Errors
     /// `workspace_invalid` or `workspace_open_failed` with Node's message.
-    pub async fn open(&self, workspace: &str) -> Result<Arc<Folder>, Failure> {
+    pub async fn open(&self, workspace: &str) -> Result<Opened, Failure> {
         let _turn = self.queue.lock().await;
         let requested = resolve_folder(workspace)?;
-        let folder = match self.folder_for(&requested.to_string_lossy()) {
-            Some(folder) => folder,
+        let opened = match self.folder_for(&requested.to_string_lossy()) {
+            Some(folder) => Opened::Owned(folder),
             None => self.open_folder(&requested).await?,
         };
-        config::remember(&self.home, &folder.path);
-        self.state().active = Some(folder.key.clone());
+        config::remember(&self.home, opened.path());
+        self.state().active = Some(path_key(opened.path()));
         self.publish();
-        self.push_snapshot(&folder);
-        Ok(folder)
+        self.push_snapshot(&opened);
+        Ok(opened)
     }
 
     /// `ensure`: the open folder at `workspace`, opened (not activated) when it is not.
     ///
     /// # Errors
     /// As [`Registry::open`].
-    pub async fn ensure(&self, workspace: &str) -> Result<Arc<Folder>, Failure> {
+    pub async fn ensure(&self, workspace: &str) -> Result<Opened, Failure> {
         let _turn = self.queue.lock().await;
         let requested = resolve_folder(workspace)?;
         if let Some(folder) = self.folder_for(&requested.to_string_lossy()) {
-            return Ok(folder);
+            return Ok(Opened::Owned(folder));
         }
-        let folder = self.open_folder(&requested).await?;
+        let opened = self.open_folder(&requested).await?;
         self.publish();
-        self.push_snapshot(&folder);
-        Ok(folder)
+        self.push_snapshot(&opened);
+        Ok(opened)
     }
 
     /// `forget`: off the recent list, closed when open and idle.
@@ -435,8 +550,14 @@ impl Registry {
     pub async fn forget(&self, workspace: &str) -> Result<(), Failure> {
         let _turn = self.queue.lock().await;
         let open = self.folder_for(workspace);
-        if let Some(folder) = &open {
-            let (working, waiting) = work_counts(&folder.snapshot());
+        let followed = self.followers.get(workspace);
+        let snapshot = match (&open, &followed) {
+            (Some(folder), _) => Some(folder.snapshot()),
+            (None, Some(remote)) => remote.snapshot(),
+            (None, None) => None,
+        };
+        if let Some(snapshot) = &snapshot {
+            let (working, waiting) = work_counts(snapshot);
             if working > 0 || waiting > 0 {
                 return Err(Failure::new(
                     "workspace_busy",
@@ -450,6 +571,17 @@ impl Registry {
                 "Không lưu được danh sách thư mục.",
             ));
         }
+        if let Some(follower) = followed {
+            let key = path_key(&follower.path);
+            {
+                let mut state = self.state();
+                if state.active.as_deref() == Some(key.as_str()) {
+                    state.active = None;
+                }
+            }
+            // The owner's work keeps running; this board only stops following it.
+            self.followers.forget(&follower.path).await;
+        }
         if let Some(folder) = open {
             {
                 let mut state = self.state();
@@ -458,7 +590,8 @@ impl Registry {
                     state.active = None;
                 }
             }
-            // Every live run stops, and its process is gone, before the folder is released.
+            // Followers are refused from here on; every live run stops before the folder goes.
+            folder.host.dispose();
             folder.runs.close(&folder).await;
             if let Some(life) = self.life.get() {
                 life.closed(folder).await;
@@ -486,7 +619,7 @@ impl Registry {
 
 impl CompanyViewSource for Registry {
     fn active_path(&self) -> Option<String> {
-        self.active().map(|f| f.path.clone())
+        self.active_target().map(|t| t.path().to_owned())
     }
 }
 
@@ -537,10 +670,9 @@ mod tests {
         let broadcast: Broadcast =
             Arc::new(move |m: &Value| seen.lock().expect("sent").push(m.clone()));
         let registry = Registry::new(home, broadcast);
-        let folder = registry
-            .open(&workspace.to_string_lossy())
-            .await
-            .expect("open");
+        let Ok(Opened::Owned(folder)) = registry.open(&workspace.to_string_lossy()).await else {
+            panic!("owned");
+        };
         assert_eq!(
             serde_json::to_value(folder.store().state().sessions[id].status).expect("status"),
             "crashed"
@@ -620,12 +752,14 @@ mod tests {
     }
 
     /// TC-BROKER-01 (Rust↔Rust, through a folder): the owner serves its snapshot to a follower
-    /// holding the descriptor's nonce, after the privilege proof; nothing else runs yet.
+    /// holding the descriptor's nonce, after the privilege proof; its commands run on the folder.
     #[tokio::test]
     async fn an_owned_folder_serves_its_snapshot_over_the_broker() {
         let (home, workspace) = fresh_dirs("owned");
         let registry = Registry::new(home, Arc::new(|_: &Value| {}));
-        let folder = registry.open(&workspace).await.expect("open");
+        let Ok(Opened::Owned(folder)) = registry.open(&workspace).await else {
+            panic!("owned");
+        };
         let namespace = PathBuf::from(folder.namespace_dir());
         let descriptor: Value = serde_json::from_slice(
             &std::fs::read(namespace.join("owner.json")).expect("descriptor"),
@@ -650,16 +784,80 @@ mod tests {
                 .await
                 .expect_err("no proof");
         assert_eq!(unproven.code, "company_privileged_required");
-        let pending = crate::company::broker::request(
+        let rename = json!({ "privileged": true, "executionAllowed": true, "clientId": "c",
+            "id": "0b9c7a52-5b35-4b52-9d1c-2f6a4c3a8e11", "name": "x" });
+        let unknown = crate::company::broker::request(
             &endpoint,
             nonce,
-            "company.prompt.submit",
-            Some(json!({ "privileged": true, "clientId": "c" })),
+            "company.session.rename",
+            Some(rename),
             wait,
         )
         .await
-        .expect_err("not ported");
-        assert_eq!(pending.code, "company_engine_rust_pending");
+        .expect_err("no such session");
+        assert_eq!(unknown.code, "company_session_not_found");
+    }
+
+    /// TC-FOLLOW-07 (P2): a folder another live board owns is followed: it is listed open and
+    /// active, the owner's frames reach this board tagged with it, and forgetting it leaves it.
+    #[tokio::test]
+    async fn a_folder_another_board_owns_is_followed_and_listed() {
+        let (home, workspace) = fresh_dirs("followed");
+        let owner = Registry::new(home.clone(), Arc::new(|_: &Value| {}));
+        let Ok(Opened::Owned(folder)) = owner.open(&workspace).await else {
+            panic!("owned");
+        };
+        let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = Arc::clone(&sent);
+        let broadcast: Broadcast =
+            Arc::new(move |m: &Value| seen.lock().expect("sent").push(m.clone()));
+        let follower = Registry::new(home, broadcast);
+        assert!(
+            follower.open(&workspace).await.is_ok(),
+            "followed, not refused"
+        );
+        let entries = follower.entries();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0]["path"], json!(folder.path));
+        assert_eq!(
+            (entries[0]["open"].clone(), entries[0]["active"].clone()),
+            (json!(true), json!(true))
+        );
+        assert_eq!(follower.active_path(), Some(folder.path.clone()));
+        let pushed = |kind: &str| {
+            sent.lock()
+                .expect("sent")
+                .iter()
+                .filter(|m| m["type"] == kind)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pushed("companySnapshot")[0]["workspacePath"],
+            json!(folder.path)
+        );
+        assert_ne!(pushed("companyWorkspaces").len(), 0);
+        folder
+            .coordinator
+            .emit(&json!({ "type": "companyStateChanged", "revision": 42 }));
+        for _ in 0..80 {
+            if pushed("companyStateChanged")
+                .iter()
+                .any(|m| m["revision"] == 42)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let changed = pushed("companyStateChanged");
+        let changed = changed
+            .iter()
+            .find(|m| m["revision"] == 42)
+            .expect("drained");
+        assert_eq!(changed["workspacePath"], json!(folder.path));
+        follower.forget(&workspace).await.expect("forget");
+        assert!(follower.entries().iter().all(|e| e["open"] == false));
+        assert_eq!(follower.active_path(), None);
     }
 
     #[tokio::test]

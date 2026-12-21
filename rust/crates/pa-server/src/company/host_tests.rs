@@ -433,3 +433,112 @@ async fn a_follower_request_crosses_the_pipe_to_the_folder() {
     .expect_err("unknown session");
     assert_eq!(refused.code, "company_session_not_found");
 }
+
+/// TC-HOST-04: a follower's viewer attaches to a live run's PTY through the owner: the claim and
+/// the control lease are the owner's; only that lease writes, resizes and detaches; the
+/// session's frames go to that viewer alone.
+#[tokio::test]
+async fn a_remote_viewer_controls_a_live_terminal() {
+    let (folder, control) = crate::company::gateway::tests::live_folder("host-remote");
+    let session = "0b9c7a52-5b35-4b52-9d1c-2f6a4c3a8e11";
+    let (home, dist) = (std::env::temp_dir(), std::env::temp_dir());
+    let host = &folder.host;
+    let ask = |command: &'static str, body: Value| {
+        let mut params =
+            json!({ "privileged": true, "executionAllowed": true, "clientId": "follower-1" });
+        for (key, value) in body.as_object().cloned().unwrap_or_default() {
+            params[key] = value;
+        }
+        let (folder, home, dist) = (Arc::clone(&folder), home.clone(), dist.clone());
+        async move {
+            let env = Env {
+                dist_dir: &dist,
+                home: &home,
+            };
+            folder.host.answer(&folder, env, command, &params).await
+        }
+    };
+    ask("company.events.subscribe", json!({ "leaseId": "sub-1" }))
+        .await
+        .expect("subscribe");
+    let attached = ask(
+        "terminal.attach",
+        json!({ "sessionId": session, "runEpoch": 2, "leaseId": "sub-1" }),
+    )
+    .await
+    .expect("attach");
+    let lease = attached["leaseId"].as_str().expect("lease").to_owned();
+    assert_eq!(
+        (attached["cols"].clone(), attached["rows"].clone()),
+        (json!(120.0), json!(32.0))
+    );
+    assert_eq!(attached["replay"]["seq"], 7);
+    assert!(attached["replay"]["data"].is_string());
+    let write = json!({ "sessionId": session, "runEpoch": 2, "data": "ls", "leaseId": lease });
+    assert_eq!(
+        ask("terminal.write", write.clone()).await.expect("write"),
+        Value::Null
+    );
+    let resize =
+        json!({ "sessionId": session, "runEpoch": 2, "cols": 80, "rows": 20, "leaseId": lease });
+    assert_eq!(
+        ask("terminal.resize", resize).await.expect("resize"),
+        Value::Null
+    );
+    assert!(
+        control
+            .calls
+            .lock()
+            .expect("calls")
+            .contains(&format!("write {session}:2 ls"))
+    );
+    host.publish(&json!({ "type": "terminalData", "sessionId": session, "runEpoch": 2, "seq": 8, "data": "eA==" }));
+    let page = ask(
+        "company.events.drain",
+        json!({ "leaseId": "sub-1", "limit": 32 }),
+    )
+    .await
+    .expect("drain");
+    assert_eq!(page["messages"][0]["seq"], 8);
+    let detach = json!({ "sessionId": session, "runEpoch": 2, "leaseId": lease });
+    assert_eq!(
+        ask("terminal.detach", detach).await.expect("detach"),
+        Value::Null
+    );
+    assert!(!folder.terminal.has_viewer(session, 2.0));
+    assert_eq!(
+        ask("terminal.write", write).await.expect_err("released"),
+        "company_terminal_lease_denied"
+    );
+}
+
+/// TC-HOST-05 (security P1): a terminal frame goes to the session's one viewer: the owner's own
+/// sockets while its surface holds the session, the followers' fan-out once a follower took it;
+/// board frames go to both.
+#[test]
+fn a_terminal_frame_goes_to_its_one_viewer() {
+    let host = Host::default();
+    let data = terminal(1);
+    assert_eq!(host.route(&board("x")), (true, true));
+    assert_eq!(
+        host.route(&data),
+        (false, true),
+        "no viewer: the fan-out drops it"
+    );
+    host.claim_local("s", 1.0);
+    assert_eq!(host.route(&data), (true, false));
+    {
+        let mut events = lock(&host.events);
+        events.subscribe("l", "c").expect("subscribe");
+        events.claim_remote("l", "s:1").expect("follower takes it");
+    }
+    assert_eq!(
+        host.route(&data),
+        (false, true),
+        "the owner's sockets stop getting it"
+    );
+    assert_eq!(
+        host.route(&json!({ "type": "terminalData", "data": "" })),
+        (false, false)
+    );
+}
