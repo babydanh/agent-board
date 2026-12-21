@@ -126,6 +126,8 @@ pub struct Work {
     /// Runners turn id -> the squad run its live lines belong to.
     live_turns: Mutex<std::collections::HashMap<String, LiveTurn>>,
     prepare_ids: PrepareIds,
+    /// The squad reverse calls' answers by key (`once`).
+    answers: crate::company::answers::Answers,
 }
 
 impl std::fmt::Debug for Work {
@@ -225,6 +227,7 @@ impl Work {
             models: tokio::sync::OnceCell::new(),
             live_turns: Mutex::default(),
             prepare_ids: PrepareIds::default(),
+            answers: crate::company::answers::Answers::default(),
         })
     }
 
@@ -641,13 +644,25 @@ impl Work {
                 let folder = self
                     .folder(&dir)
                     .ok_or_else(|| RpcError::Protocol("the folder is closed".to_owned()))?;
-                let result =
-                    crate::company::chat::squad_reverse(&folder, &self.dist_dir, method, &params)
-                        .await
-                        .map_err(|f| {
-                            RpcError::service("Error", Some(&f.code), f.message.unwrap_or_default())
-                        })?;
-                Ok(json!({ "result": result, "replica": self.replica(&dir) }))
+                // A call sent again with its key after a pipe drop joins the first (`once`).
+                let once_key = params["key"].as_str().map(|k| format!("{dir}\u{0}{k}"));
+                let (work, method, keep) = (
+                    Arc::clone(self),
+                    method.to_owned(),
+                    params["keepMs"].clone(),
+                );
+                let run = async move {
+                    let result = crate::company::chat::squad_reverse(
+                        &folder,
+                        &work.dist_dir,
+                        &method,
+                        &params,
+                    )
+                    .await
+                    .map_err(|f| (Some(f.code), f.message.unwrap_or_default()))?;
+                    Ok(json!({ "result": result, "replica": work.replica(&dir) }))
+                };
+                self.answers.once(once_key.as_deref(), &keep, run).await
             }
             _ => Err(crate::company::coordinator::reverse_unavailable(
                 service, method,

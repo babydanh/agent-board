@@ -232,8 +232,9 @@ pub struct Runs {
     dispatching: Mutex<(bool, bool)>,
     /// `dist/` of the board, as the last command that may start a run named it.
     dist_dir: Mutex<Option<PathBuf>>,
-    /// `pendingReviewerDispatches`, oldest first, and whether a drain of them is running.
-    reviewers: Mutex<(VecDeque<PendingReviewer>, bool)>,
+    /// `pendingReviewerDispatches`, oldest first; whether a drain of them is running, and whether
+    /// a run went idle meanwhile (one more drain after it).
+    reviewers: Mutex<(VecDeque<PendingReviewer>, bool, bool)>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -623,11 +624,16 @@ impl Runs {
         }
     }
 
-    /// `drainPendingReviewerDispatches` after a run went idle: one drain at a time.
+    /// `drainPendingReviewerDispatches` after a run went idle: one drain at a time, and one more
+    /// when a run goes idle during it (that run may be the one to park).
     fn drain_reviewers(&self) {
         {
             let mut reviewers = lock(&self.reviewers);
-            if reviewers.1 || reviewers.0.is_empty() || self.closed.load(Ordering::SeqCst) {
+            if reviewers.0.is_empty() || self.closed.load(Ordering::SeqCst) {
+                return;
+            }
+            if reviewers.1 {
+                reviewers.2 = true;
                 return;
             }
             reviewers.1 = true;
@@ -637,8 +643,15 @@ impl Runs {
             return;
         };
         tokio::spawn(async move {
-            crate::company::results::drain_pending(&folder).await;
-            lock(&folder.runs.reviewers).1 = false;
+            loop {
+                crate::company::results::drain_pending(&folder).await;
+                let mut reviewers = lock(&folder.runs.reviewers);
+                if !reviewers.2 || folder.runs.closed.load(Ordering::SeqCst) {
+                    reviewers.1 = false;
+                    return;
+                }
+                reviewers.2 = false;
+            }
         });
     }
 
@@ -671,8 +684,9 @@ impl Runs {
     /// The sessions whose live run has a viewer on its terminal (Node's `attachedTerminalSessionIds`).
     #[must_use]
     pub fn viewed(&self, folder: &Folder) -> Vec<String> {
-        lock(&self.active)
-            .values()
+        // Copied out first: `Gateway::attach` takes the leases, then this map (`is_live`).
+        let runs: Vec<Arc<Run>> = lock(&self.active).values().cloned().collect();
+        runs.into_iter()
             .filter(|run| folder.terminal.has_viewer(&run.session_id, run.epoch()))
             .map(|run| run.session_id.clone())
             .collect()

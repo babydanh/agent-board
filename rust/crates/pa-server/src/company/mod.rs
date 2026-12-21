@@ -1,6 +1,7 @@
 //! The company core under `--engine rust` (task 3.10 b): the ported
 //! services in process and the client command dispatcher.
 
+pub mod answers;
 pub mod boot;
 pub mod briefs;
 pub mod broker;
