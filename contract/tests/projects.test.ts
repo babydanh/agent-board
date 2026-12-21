@@ -126,6 +126,9 @@ function seedHome(home: string): void {
       rel_key TEXT, content TEXT, delivered INTEGER);
   `);
   const session = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  // One reading of the clock for both live sessions: the route lists them by heartbeat, newest
+  // first, and a second ticking between two readings put Feature before Main.
+  const seen = ledgerTime(0.5);
   session.run(
     'sess-live-0001',
     process.pid,
@@ -135,10 +138,10 @@ function seedHome(home: string): void {
     null,
     null,
     ledgerTime(30),
-    ledgerTime(0.5),
+    seen,
     null,
     'working',
-    ledgerTime(0.5),
+    seen,
   );
   session.run(
     'sess-feat-0002',
@@ -149,10 +152,10 @@ function seedHome(home: string): void {
     null,
     null,
     ledgerTime(20),
-    ledgerTime(0.5),
+    seen,
     null,
     'idle',
-    ledgerTime(0.5),
+    seen,
   );
   session.run(
     'sess-ended-0003',
