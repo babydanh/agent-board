@@ -7,7 +7,7 @@
     "paths": {
       "pngjs": ["./node_modules/@types/pngjs/index.d.ts"]
     },
-    "types": ["node"],
+    "types": ["node", "vite/client"],
     "jsx": "react-jsx",
     "lib": ["ES2023", "DOM"],
     "skipLibCheck": true,
