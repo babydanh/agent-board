@@ -59,7 +59,9 @@ class FakeHerdr {
   readonly endpoint: string =
     process.platform === 'win32'
       ? `\\\\.\\pipe\\omp-herdr-test-${randomUUID()}`
-      : path.join(os.tmpdir(), `omp-herdr-test-${randomUUID()}.sock`);
+      : // Kept short: macOS's tmpdir is ~50 bytes and a unix socket path holds 103. Node cuts a
+        // longer path on listen and connect alike, but the Rust client refuses it.
+        path.join(os.tmpdir(), `omp-herdr-${randomUUID().slice(0, 8)}.sock`);
   readonly requests: RecordedRequest[] = [];
   private readonly replies = new Map<string, Handler>();
   private readonly open = new Set<net.Socket>();
