@@ -912,8 +912,23 @@ async fn a_failed_review_goes_back_to_the_worker() {
         json!(["thiếu test"])
     );
     assert!(state["sessions"][q].get("activeTaskId").is_none());
-    let t1 = &state["tasks"]["t1"];
-    assert_eq!(t1["status"], "changes_requested");
+    // The fixture's Worker answers its repair turn at once, and that turn's idle gives the task
+    // back to the scheduler, which starts it again (Node's onRunIdle + drainDispatch): by now the
+    // task may read `running`. What the repair committed is the broadcast that put it.
+    let committed = f
+        .frames("companyStateChanged")
+        .iter()
+        .flat_map(|frame| frame["changes"].as_array().cloned().unwrap_or_default())
+        .filter(|change| change["entity"] == "task" && change["id"] == "t1")
+        .map(|change| change["value"].clone())
+        .find(|task| {
+            task["status"] == "changes_requested"
+                && task["attemptIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.len() == 2)
+        })
+        .expect("the repair's task commit");
+    let t1 = &committed;
     assert_eq!(t1["routeReason"], "được QA yêu cầu sửa chữa");
     let a2 = t1["attemptIds"][1]
         .as_str()
