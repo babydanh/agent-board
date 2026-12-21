@@ -982,6 +982,54 @@ async fn parking_for_a_slot_skips_a_viewed_session() {
     assert!(f.folder.runs.of(&id).is_some());
 }
 
+// TC-RUNS-LOCK-01 (review P1, fixed in 8af364fd): the sweep's viewer check (`Runs::viewed`) and a
+// terminal attach (`Gateway::attach` re-checks the held leases against the live runs) take the run
+// map and the lease map; many rounds of both at once must finish, whatever the order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_viewer_check_and_an_attach_never_deadlock() {
+    const ROUNDS: usize = 3000;
+    let f = Fixture::open("lock-order");
+    let id = live_chat(&f).await;
+    // A held lease: every attach below checks it against the runs.
+    let _ = view(&f, &id).await;
+    let (done, finished) = std::sync::mpsc::channel();
+    let sweep = {
+        let (folder, done) = (Arc::clone(&f.folder), done.clone());
+        move || {
+            for _ in 0..ROUNDS {
+                let _ = folder.runs.viewed(&folder);
+            }
+            let _ = done.send("sweep");
+        }
+    };
+    let attach = {
+        let (folder, id) = (Arc::clone(&f.folder), id.clone());
+        move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            runtime.block_on(async {
+                for _ in 0..ROUNDS {
+                    let attached = folder
+                        .terminal
+                        .attach(&folder, &id, 1.0, (None, None), |_| {});
+                    attached.await.expect("attach");
+                }
+            });
+            let _ = done.send("attach");
+        }
+    };
+    // Plain threads: a deadlock blocks them, not the runtime that has to report it.
+    std::thread::spawn(sweep);
+    std::thread::spawn(attach);
+    for _ in 0..2 {
+        finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the sweep and the attach both finish (no lock-order deadlock)");
+    }
+}
+
 // TC-RUNS-FORGET-01 (companyRuntime.ts:1527,1638 `forgetRun`): a run that exits takes its viewer
 // lease with it, and the host's viewer claim goes once `terminalClosed` was sent; a run stopped on
 // purpose drops its lease before the kill.

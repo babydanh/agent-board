@@ -947,3 +947,207 @@ async fn the_last_failed_repair_fails_the_task() {
     assert_eq!(t1["routeReason"], "đã hết 3 lần thử sửa chữa");
     assert!(turns_of(w).is_empty(), "no repair for an exhausted task");
 }
+
+/// `review_task_world` with criterion `ac1` required and proven: the profile `unit` binds
+/// command `cmd-1` to it, and attempt `a1` carries its evidence `e1`, which exited 0.
+fn proven_world(f: &Fixture, w: &str, q: &str) {
+    review_task_world(f, w, q, &["a1"]);
+    let state = co::to_json(f.folder.store().state());
+    let mut contract = state["contracts"]["c1"].clone();
+    contract["acceptance"] = json!([{ "id": "ac1", "requirementIds": ["r1"], "description": "tests pass",
+                                      "kind": "command", "required": true }]);
+    let command = json!({ "id": "cmd-1", "executable": "npm", "argv": ["test"], "cwd": ".", "timeoutSeconds": 600 });
+    let mut settings = state["settings"].clone();
+    settings["verificationProfiles"] = json!({ "unit": { "id": "unit", "criterionIds": ["ac1"],
+        "commands": [command], "prerequisites": [], "outputScopes": [] } });
+    let evidence = json!({ "id": "e1", "command": command, "startedAt": "2026-01-01T00:00:01.000Z",
+                           "endedAt": "2026-01-01T00:00:09.000Z", "exitCode": 0, "criterionIds": ["ac1"] });
+    let mut attempt = state["attempts"]["a1"].clone();
+    attempt["evidenceIds"] = json!(["e1"]);
+    seed(
+        f,
+        vec![
+            put("contract", "c1", &contract),
+            put("settings", "settings", &settings),
+            put("evidence", "e1", &evidence),
+            put("attempt", "a1", &attempt),
+        ],
+    );
+}
+
+fn pass_call(tool: &str, role: &str) -> Value {
+    json!({ "toolCallId": "t", "toolName": tool, "role": role, "payload": {
+        "taskId": "t1", "attemptId": "a1", "verdict": "pass", "criterionIds": ["ac1"],
+        "evidenceIds": ["e1"], "notes": [] } })
+}
+
+/// The id of the first `role` session that got a turn.
+fn first_with_turn(f: &Fixture, role: &str) -> Option<String> {
+    sessions_of(f, role)
+        .iter()
+        .filter_map(|s| s["id"].as_str().map(str::to_owned))
+        .find(|id| !turns_of(id).is_empty())
+}
+
+/// QA passes the proven attempt, then the Judge it hands the task to passes it: the Judge's id.
+async fn judged_done(f: &Fixture, w: &str, q: &str) -> String {
+    proven_world(f, w, q);
+    let answer = call(f, q, "company_tool", &pass_call("company_qa_result", "qa")).await;
+    assert!(
+        answer.starts_with(r#"rpc:{"accepted":true,"revision":"#)
+            && answer.ends_with(r#","taskStatus":"verifying"}"#),
+        "{answer}"
+    );
+    let state = co::to_json(f.folder.store().state());
+    assert_eq!(state["attempts"]["a1"]["qaVerdict"]["verdict"], "pass");
+    assert_eq!(
+        state["attempts"]["a1"]["status"], "running",
+        "a QA pass does not close the attempt"
+    );
+    assert!(state["sessions"][q].get("activeTaskId").is_none());
+    f.until("judge turn", |f| first_with_turn(f, "judge").is_some())
+        .await;
+    let judge = first_with_turn(f, "judge").expect("judge");
+    assert_eq!(f.session(&judge)["activeTaskId"], "t1");
+    let turn = &turns_of(&judge)[0];
+    assert!(
+        turn.contains("Contract PA-C0001, id c1, revision 1. Judge task PA-T0001 (task id t1, attempt id a1). Evidence: e1. Criteria: ac1. Submit both with the verdict to company_judge_result."),
+        "{turn}"
+    );
+    f.until("judge idle", |f| f.session(&judge)["status"] == "idle")
+        .await;
+    let answer = call(
+        f,
+        &judge,
+        "company_tool",
+        &pass_call("company_judge_result", "judge"),
+    )
+    .await;
+    assert!(
+        answer.starts_with(r#"rpc:{"accepted":true,"revision":"#)
+            && answer.ends_with(r#","taskStatus":"done"}"#),
+        "{answer}"
+    );
+    judge
+}
+
+// TC-REVIEW-PASS-01 (companyRuntime.ts:3166-3263, 3242-3280; companyCoordinatorRuntime.ts:
+// 963-1041; recordQaVerdict/recordJudgeVerdict): a QA pass backed by the attempt's own passing
+// evidence keeps the task verifying and hands it to a Judge bound to the task; the Judge's pass
+// closes the attempt, marks the task done and frees the Judge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_qa_pass_goes_to_the_judge_and_its_pass_closes_the_task() {
+    let f = Fixture::open("review-pass");
+    let judge = judged_done(&f, "w-pass", "q-pass").await;
+    let state = co::to_json(f.folder.store().state());
+    assert_eq!(state["tasks"]["t1"]["status"], "done");
+    assert_eq!(state["attempts"]["a1"]["status"], "passed");
+    assert_eq!(state["attempts"]["a1"]["judgeVerdict"]["verdict"], "pass");
+    assert!(state["sessions"][&judge].get("activeTaskId").is_none());
+}
+
+// TC-REVIEW-PASS-02 (companyRuntime.ts:3236-3243, 3388-3397 maybePublishReport): once the last task
+// of the Contract is done, a Judge is asked for the final report. Red today: `maybe_publish_report`
+// (results.rs) reads the Contract's embedded task copies, which keep the status the Contract was
+// approved with (Node 3391 does the same; 2111-2118 already reads `state.tasks` for that reason),
+// so the report is never asked for. results.rs belongs to the parallel lane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "maybe_publish_report reads stale embedded task copies (results.rs, other lane)"]
+async fn the_last_done_task_asks_a_judge_for_the_report() {
+    let f = Fixture::open("review-report");
+    judged_done(&f, "w-report", "q-report").await;
+    let asked = "Every task in PA-C0001 is done. Publish the final report with company_report.";
+    f.until("report turn", |f| {
+        sessions_of(f, "judge").iter().any(|s| {
+            turns_of(s["id"].as_str().unwrap_or_default())
+                .iter()
+                .any(|t| t.contains(asked))
+        })
+    })
+    .await;
+}
+
+// TC-REVIEW-QUEUE-01 (companyRuntime.ts:1997-2028, 3114-3131): with every live runner slot taken
+// and no idle session to park, QA waits in the queue instead of being dropped; once a slot frees,
+// the next run that goes idle drains the queue (parking that idle run to make room) and QA goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reviewer_waits_for_a_free_runner_slot() {
+    let f = Fixture::open("review-queue");
+    let w = "w-queue";
+    attempt_world(&f, w);
+    // Four busy sessions hold every live runner slot (`COMPANY_MAX_LIVE_RUNNERS`); busy, none parks.
+    let busy = |i: usize| {
+        let id = format!("busy-queue-{i}");
+        let mut session = worker(&id, None);
+        session["status"] = json!("busy");
+        session["code"] = json!(format!("S{}", 20 + i));
+        (id, session)
+    };
+    seed(
+        &f,
+        (1..=4)
+            .map(&busy)
+            .map(|(id, s)| put("session", &id, &s))
+            .collect(),
+    );
+    let before = rpc_results(&f).len();
+    let text = format!(
+        "@rpc {}",
+        json!({ "method": "company_tool", "params": result_call("src/a.ts") })
+    );
+    let dispatched = f
+        .folder
+        .runs
+        .dispatch(&f.folder, w, &text, "prompt", &[], Path::new(""));
+    dispatched.await.expect("turn");
+    f.until("result answered", |f| rpc_results(f).len() > before)
+        .await;
+    assert!(
+        rpc_results(&f)[before].contains(r#""taskStatus":"verifying""#),
+        "{:?}",
+        rpc_results(&f)
+    );
+    // The Worker's run went idle and was parked to make room; the four busy sessions still fill
+    // every slot, so QA waits.
+    f.until("worker parked", |f| f.session(w)["status"] == "parked")
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let waiting = crate::company::results::PendingReviewer {
+        role: "qa",
+        task_id: "t1".to_owned(),
+        attempt_id: "a1".to_owned(),
+    };
+    assert_eq!(f.folder.runs.next_reviewer(), Some(waiting));
+    assert!(
+        sessions_of(&f, "qa").is_empty(),
+        "no QA while every slot is taken"
+    );
+    // A slot frees; the next run that goes idle drains the queue.
+    let (freed, mut stopped) = busy(1);
+    stopped["status"] = json!("stopped");
+    let x = "x-queue";
+    let mut other = worker(x, None);
+    other["code"] = json!("S30");
+    seed(
+        &f,
+        vec![put("session", &freed, &stopped), put("session", x, &other)],
+    );
+    let turn = f
+        .folder
+        .runs
+        .dispatch(&f.folder, x, "hello", "prompt", &[], Path::new(""));
+    turn.await.expect("turn");
+    f.until("qa turn", |f| first_with_turn(f, "qa").is_some())
+        .await;
+    let qa = first_with_turn(&f, "qa").expect("qa");
+    assert_eq!(f.session(&qa)["activeTaskId"], "t1");
+    assert!(
+        turns_of(&qa)[0].contains("Verify task PA-T0001 (task id t1, attempt id a1)."),
+        "{:?}",
+        turns_of(&qa)
+    );
+    assert!(
+        f.folder.runs.next_reviewer().is_none(),
+        "the queue is drained"
+    );
+}
