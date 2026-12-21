@@ -49,6 +49,9 @@ fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new("company_command_failed", error.to_string())
 }
 
+/// `COMPANY_ROLES`: the roles a session may be opened for.
+pub const SESSION_ROLES: [&str; 6] = ["director", "advisor", "worker", "qa", "judge", "chat"];
+
 /// `ROLE_LABELS`.
 fn role_label(role: &str) -> &str {
     match role {
@@ -539,7 +542,9 @@ pub async fn submit(
     Ok(Some(session.id))
 }
 
-/// `openChatSession`: a chat session with no turn, on a fresh or a resumed OMP session.
+/// `openChatSession`: a session with no turn, on a fresh or a resumed OMP session. A non-chat
+/// `role` opens a standalone session in its own squad workstream; a squad names its workstream
+/// (`workstream_key`) so the pool reuses its parked session for the same repo and role.
 ///
 /// # Errors
 /// The pool's and the run's failures.
@@ -548,9 +553,17 @@ pub async fn open_chat(
     dist_dir: &Path,
     resume_file: Option<&str>,
     cwd: Option<String>,
+    role: &str,
+    workstream_key: Option<&str>,
 ) -> Result<String, Failure> {
-    let workstream = format!("chat-{}", CsprngIds.next_id());
-    let session = acquire_new(folder, "chat", &workstream, cwd).await?;
+    let workstream = workstream_key.map_or_else(
+        || {
+            let kind = if role == "chat" { "chat" } else { "squad" };
+            format!("{kind}-{}", CsprngIds.next_id())
+        },
+        str::to_owned,
+    );
+    let session = acquire_new(folder, role, &workstream, cwd).await?;
     if folder.runs.live(&session.id, session.run_epoch).is_none() {
         let request = StartRequest {
             session: &session,
@@ -564,14 +577,136 @@ pub async fn open_chat(
     Ok(session.id)
 }
 
-/// `resolveFolderCwd`, `None` when it is not a directory inside the folder.
-fn folder_cwd(cwd: &str, root: &str) -> Option<String> {
-    let canonical = OsFs.canonicalize(Path::new(cwd)).ok()?;
+/// The session calls the work items and squad slices make of the folder's runtime
+/// (`rust/workItems.ts:285-318`): `submit`, `openChat`, `wake`, `park`; the `result` they get.
+///
+/// # Errors
+/// The runtime's refusal; `command_invalid` for a call with missing or wrong fields;
+/// `owner_unavailable` for any other method.
+pub async fn squad_reverse(
+    folder: &Folder,
+    dist_dir: &Path,
+    method: &str,
+    params: &Value,
+) -> Result<Value, Failure> {
+    let field = |key: &str| params.get(key).and_then(Value::as_str);
+    let invalid = || {
+        Failure::new(
+            "command_invalid",
+            format!("{method}: thiếu hoặc sai tham số."),
+        )
+    };
+    match method {
+        "submit" => {
+            let mut prompt = Map::new();
+            for (to, from) in [
+                ("requestId", "requestId"),
+                ("text", "text"),
+                ("targetSessionId", "sessionId"),
+                ("mode", "mode"),
+            ] {
+                prompt.insert(to.to_owned(), json!(field(from).ok_or_else(invalid)?));
+            }
+            prompt.insert("delivery".to_owned(), json!("prompt"));
+            let request_id = field("requestId").unwrap_or_default();
+            submit(folder, dist_dir, &prompt, request_id).await?;
+            Ok(Value::Null)
+        }
+        "openChat" => {
+            let role = field("role").filter(|r| SESSION_ROLES.contains(r));
+            let cwd = field("cwd")
+                .map(|c| resolve_folder_cwd(c, &folder.path))
+                .transpose()?;
+            let id = open_chat(
+                folder,
+                dist_dir,
+                None,
+                cwd,
+                role.ok_or_else(invalid)?,
+                field("workstreamKey"),
+            );
+            Ok(json!(id.await?))
+        }
+        "park" => {
+            let id = field("sessionId").ok_or_else(invalid)?;
+            Ok(json!(
+                crate::company::sweep::park_squad_session(folder, id).await
+            ))
+        }
+        "wake" => wake(folder, dist_dir, field("sessionId").ok_or_else(invalid)?)
+            .await
+            .map(|()| Value::Null),
+        _ => Err(Failure::new(
+            "owner_unavailable",
+            format!("{method}: phiên điều phối chưa chạy trên engine rust."),
+        )),
+    }
+}
+
+/// `wake` of `rust/workItems.ts:354-364`: a parked session reopened in its checkout, as the same
+/// session; any other session is left as it is.
+async fn wake(folder: &Folder, dist_dir: &Path, session_id: &str) -> Result<(), Failure> {
+    let Some(parked) = session(folder, session_id) else {
+        return Ok(());
+    };
+    let Some(cwd) = parked.cwd.clone() else {
+        return Ok(());
+    };
+    if parked.status != CompanySessionStatus::Parked {
+        return Ok(());
+    }
+    let role = co::wire(&parked.role);
+    let key = pa_domain::company::work_items::scheduler::squad_workstream_key(parked.role, &cwd);
+    let cwd = resolve_folder_cwd(&cwd, &folder.path)?;
+    let reopened = open_chat(folder, dist_dir, None, Some(cwd), &role, Some(&key)).await?;
+    if reopened != session_id {
+        return Err(Failure::new(
+            "company_command_failed",
+            "Phiên đã đậu chưa mở lại được.",
+        ));
+    }
+    Ok(())
+}
+
+/// `resolveFolderCwd` (`folderScope.ts:160-175`): an existing directory that is the folder
+/// root, lies inside it, or (for a git repo root) lies in its sibling `<root>.worktrees`
+/// (`inFolder`, `folderScope.ts:145-152`). Both paths are canonical, so a junction out is refused.
+///
+/// # Errors
+/// `cwd_invalid` (missing, not a directory), `cwd_outside_folder`, with Node's texts.
+pub fn resolve_folder_cwd(cwd: &str, root: &str) -> Result<String, Failure> {
+    let invalid = || {
+        Failure::new(
+            "cwd_invalid",
+            "Thư mục làm việc phải là một thư mục có thật trên máy này.",
+        )
+    };
+    let canonical = OsFs.canonicalize(Path::new(cwd)).map_err(|_| invalid())?;
     let root = OsFs
         .canonicalize(Path::new(root))
         .unwrap_or_else(|_| PathBuf::from(root));
-    (canonical.starts_with(&root) && canonical.is_dir())
-        .then(|| canonical.to_string_lossy().into_owned())
+    let sibling = {
+        let mut name = root.as_os_str().to_owned();
+        name.push(".worktrees");
+        PathBuf::from(name)
+    };
+    let inside = canonical.starts_with(&root)
+        || (root.join(".git").exists() && canonical.starts_with(&sibling));
+    if !inside {
+        return Err(Failure::new(
+            "cwd_outside_folder",
+            "Thư mục làm việc phải là thư mục của workspace này hoặc nằm bên trong nó.",
+        ));
+    }
+    if !canonical.is_dir() {
+        return Err(invalid());
+    }
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+/// `resolveFolderCwd`, `None` when it is refused.
+fn folder_cwd(cwd: &str, root: &str) -> Option<String> {
+    resolve_folder_cwd(cwd, root).ok()
 }
 
 enum Target {
@@ -651,7 +786,7 @@ pub async fn resume_omp(
             let file = resolved.to_string_lossy().into_owned();
             let cwd =
                 read_omp_session_cwd(&OsFs, resolved).and_then(|c| folder_cwd(&c, &folder.path));
-            open_chat(folder, dist_dir, Some(&file), cwd).await
+            open_chat(folder, dist_dir, Some(&file), cwd, "chat", None).await
         }
         Target::Reopen(id, action, epoch) => {
             #[allow(clippy::cast_precision_loss, reason = "run epochs are small integers")]

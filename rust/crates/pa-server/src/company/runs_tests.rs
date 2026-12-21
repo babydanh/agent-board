@@ -1037,6 +1037,165 @@ async fn an_ended_run_forgets_its_viewers() {
     assert!(!f.folder.terminal.has_viewer(&other, 1.0));
 }
 
+/// The owner's broker command `command` from a follower, as `host.rs` answers it.
+async fn host_ask(f: &Fixture, command: &str, body: Value) -> Result<Value, String> {
+    let mut params =
+        json!({ "privileged": true, "executionAllowed": true, "clientId": "follower-1" });
+    for (key, value) in body.as_object().cloned().unwrap_or_default() {
+        params[key] = value;
+    }
+    let env = Env {
+        dist_dir: std::path::Path::new(""),
+        home: &f.home,
+    };
+    f.folder.host.answer(&f.folder, env, command, &params).await
+}
+
+// TC-SQUAD-CHAT-01 (workspaceCompanyHost.ts:787-810, companyRuntime.ts:1210-1222,3545-3555): a
+// follower opens a squad session for a role in a named workstream; it parks once idle long enough,
+// and the same key reopens the same session; a plain chat is no squad session and does not park.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_squad_session_opens_for_its_role_parks_and_reopens_by_key() {
+    let f = Fixture::open("squad-chat");
+    let opened = host_ask(
+        &f,
+        "company.chat.new",
+        json!({ "role": "worker", "workstreamKey": "squad:repo:worker" }),
+    )
+    .await
+    .expect("open squad");
+    let id = opened["sessionId"].as_str().expect("session").to_owned();
+    assert_eq!(f.session(&id)["role"], "worker");
+    assert_eq!(f.session(&id)["workstreamId"], "squad:repo:worker");
+    f.until("live", |f| {
+        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
+    })
+    .await;
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    assert!(
+        f.folder.runs.of(&id).is_some(),
+        "a run waits for the first prompt"
+    );
+    let early = host_ask(&f, "company.session.parkSquad", json!({ "id": id }))
+        .await
+        .expect("park");
+    assert_eq!(early, json!({ "parked": false }), "not idle long enough");
+    age(&f, &id);
+    let parked = host_ask(&f, "company.session.parkSquad", json!({ "id": id }))
+        .await
+        .expect("park");
+    assert_eq!(parked, json!({ "parked": true }));
+    assert_eq!(f.session(&id)["status"], "parked");
+    assert!(f.folder.runs.of(&id).is_none());
+    let again = host_ask(
+        &f,
+        "company.chat.new",
+        json!({ "role": "worker", "workstreamKey": "squad:repo:worker" }),
+    )
+    .await
+    .expect("reopen");
+    assert_eq!(
+        again["sessionId"],
+        json!(id),
+        "the key reuses the parked session"
+    );
+    f.until("live again", |f| f.folder.runs.of(&id).is_some())
+        .await;
+
+    let unnamed = host_ask(&f, "company.chat.new", json!({ "role": "qa" }))
+        .await
+        .expect("open qa");
+    let qa = unnamed["sessionId"].as_str().expect("session").to_owned();
+    let workstream = f.session(&qa)["workstreamId"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    assert!(workstream.starts_with("squad-"), "{workstream}");
+
+    let chat = live_chat(&f).await;
+    age(&f, &chat);
+    let refused = host_ask(&f, "company.session.parkSquad", json!({ "id": chat }))
+        .await
+        .expect("park chat");
+    assert_eq!(
+        refused,
+        json!({ "parked": false }),
+        "a chat is no squad session"
+    );
+    assert_eq!(f.session(&chat)["status"], "idle");
+}
+
+// TC-SQUAD-REVERSE-01 (rust/workItems.ts:285-318,354-364): the slices' submit, openChat, park
+// and wake reach the folder's runtime: a compact squad's chat takes a prompt; a role session
+// parks and wakes as the same session in its checkout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_squad_slice_reverse_calls_drive_the_runtime() {
+    let f = Fixture::open("squad-reverse");
+    let dist = std::path::Path::new("");
+    let call = |method: &'static str, params: Value| {
+        let folder = Arc::clone(&f.folder);
+        async move { crate::company::chat::squad_reverse(&folder, dist, method, &params).await }
+    };
+    // A compact squad works in a chat session under its item's role key (no contract).
+    let opened = call(
+        "openChat",
+        json!({ "cwd": f.folder.path, "role": "chat", "workstreamKey": "squad:worker:r" }),
+    )
+    .await
+    .expect("openChat");
+    let chat = opened.as_str().expect("session id").to_owned();
+    f.until("idle", |f| f.session(&chat)["status"] == "idle")
+        .await;
+    call(
+        "submit",
+        json!({ "sessionId": chat, "text": "hello", "mode": "chat", "requestId": "sq-1" }),
+    )
+    .await
+    .expect("submit");
+    f.until("delta", |f| !f.frames("companyTextDelta").is_empty())
+        .await;
+
+    let cwd =
+        crate::company::chat::resolve_folder_cwd(&f.folder.path, &f.folder.path).expect("cwd");
+    let key = pa_domain::company::work_items::scheduler::squad_workstream_key(
+        pa_protocol::messages::CompanyRole::Worker,
+        &cwd,
+    );
+    let opened = call(
+        "openChat",
+        json!({ "cwd": cwd, "role": "worker", "workstreamKey": key }),
+    )
+    .await
+    .expect("openChat worker");
+    let id = opened.as_str().expect("session id").to_owned();
+    // The run's identity is recorded before the session counts as idle long enough.
+    f.until("worker live", |f| {
+        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
+    })
+    .await;
+    f.until("worker idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    age(&f, &id);
+    let parked = call("park", json!({ "sessionId": id }))
+        .await
+        .expect("park");
+    assert_eq!(parked, json!(true));
+    assert_eq!(f.session(&id)["status"], "parked");
+    call("wake", json!({ "sessionId": id }))
+        .await
+        .expect("wake");
+    f.until("woken", |f| f.folder.runs.of(&id).is_some()).await;
+    assert_ne!(f.session(&id)["status"], "parked");
+    assert_eq!(
+        call("wake", json!({ "sessionId": "unknown" }))
+            .await
+            .expect("unknown"),
+        Value::Null,
+        "a session that is not parked is left alone"
+    );
+}
+
 // TC-SEED-01 (companyRuntime.ts:3479-3500): a folder with no verification profile gets the ones
 // its workspace offers; one that has profiles keeps them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

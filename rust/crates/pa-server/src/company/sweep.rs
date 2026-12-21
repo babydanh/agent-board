@@ -74,11 +74,11 @@ fn now_ms() -> i64 {
 }
 
 /// `parkRun`: the pool decides; a parked run's process stops and the session is recorded
-/// parked. Under the queue, so a turn handed over meanwhile keeps its run.
-async fn park_run(folder: &Folder, session: &CompanySession, run: &Arc<Run>) {
+/// parked. Under the queue, so a turn handed over meanwhile keeps its run. Whether it parked.
+async fn park_run(folder: &Folder, session: &CompanySession, run: &Arc<Run>) -> bool {
     let _turn = folder.coordinator.turn().await;
     if run.busy() || folder.runs.live(&run.session_id, run.run_epoch).is_none() {
-        return;
+        return false;
     }
     let decision = {
         let store = folder.store();
@@ -96,7 +96,7 @@ async fn park_run(folder: &Folder, session: &CompanySession, run: &Arc<Run>) {
         pool.plan_park(&session.id, &pending, &folder.runs.viewed(folder), now_ms())
     };
     if !matches!(decision, ParkDecision::Park) {
-        return;
+        return false;
     }
     folder.runs.stop(folder, run).await;
     let current = folder.store().state().sessions.get(&session.id).cloned();
@@ -119,6 +119,20 @@ async fn park_run(folder: &Folder, session: &CompanySession, run: &Arc<Run>) {
         CompanySessionLogEntryKind::State,
         "Phiên đã đậu sau thời gian rảnh.",
     );
+    true
+}
+
+/// `parkSquadSession` (`companyRuntime.ts:3545-3555`): parks one live squad session the squad
+/// no longer needs, when the pool agrees; false for any other session.
+pub async fn park_squad_session(folder: &Folder, session_id: &str) -> bool {
+    let session = folder.store().state().sessions.get(session_id).cloned();
+    let (Some(session), Some(run)) = (session, folder.runs.of(session_id)) else {
+        return false;
+    };
+    if !is_squad_workstream(&session.workstream_id) || run.busy() {
+        return false;
+    }
+    park_run(folder, &session, &run).await
 }
 
 /// `parkIdleSessions`: offers every quiet live run but a squad's (the squad parks its own).

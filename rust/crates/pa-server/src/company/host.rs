@@ -469,9 +469,9 @@ impl Host {
             "company.prompt.submit" => submit(folder, env, body).await,
             "company.chat.new" => open_chat(folder, env, body).await,
             "company.session.parkSquad" => {
-                bounded(body, "id", MAX_ID)?;
-                // The squad pool's park is not served by this engine yet.
-                Err(code("engine_rust_pending"))
+                let id = bounded(body, "id", MAX_ID)?;
+                let parked = crate::company::sweep::park_squad_session(folder, id).await;
+                Ok(json!({ "parked": parked }))
             }
             _ => coordinate(folder, env, command, body).await,
         }
@@ -769,7 +769,8 @@ async fn submit(folder: &Folder, env: Env<'_>, body: &Map<String, Value>) -> Res
     Ok(json!({ "prompt": prompt }))
 }
 
-/// `company.chat.new`: this engine opens chat sessions only.
+/// `company.chat.new` (`workspaceCompanyHost.ts:787-803`): a chat, or a squad session for a
+/// role, optionally in the squad workstream the key names.
 async fn open_chat(
     folder: &Folder,
     env: Env<'_>,
@@ -786,11 +787,9 @@ async fn open_chat(
     if workstream.is_some_and(|key| !key.starts_with("squad:")) {
         return Err(code("command_invalid"));
     }
-    if role.is_some_and(|r| r != "chat") || workstream.is_some() {
-        return Err(code("engine_rust_pending"));
-    }
     let cwd = cwd.map(|c| folder_cwd(c, &folder.path)).transpose()?;
-    let id = crate::company::chat::open_chat(folder, env.dist_dir, None, cwd)
+    let role = role.unwrap_or("chat");
+    let id = crate::company::chat::open_chat(folder, env.dist_dir, None, cwd, role, workstream)
         .await
         .map_err(company_code)?;
     Ok(json!({ "sessionId": id }))
@@ -798,21 +797,7 @@ async fn open_chat(
 
 /// `resolveFolderCwd` (`folderScope.ts:160-175`).
 fn folder_cwd(cwd: &str, root: &str) -> Result<String, Code> {
-    use pa_domain::company::store::FileStore as _;
-    let fs = crate::company::os_fs::OsFs;
-    let canonical = fs
-        .canonicalize(std::path::Path::new(cwd))
-        .map_err(|_| code("cwd_invalid"))?;
-    let root = fs
-        .canonicalize(std::path::Path::new(root))
-        .unwrap_or_else(|_| std::path::PathBuf::from(root));
-    if !canonical.starts_with(&root) {
-        return Err(code("cwd_outside_folder"));
-    }
-    if !canonical.is_dir() {
-        return Err(code("cwd_invalid"));
-    }
-    Ok(canonical.to_string_lossy().into_owned())
+    crate::company::chat::resolve_folder_cwd(cwd, root).map_err(company_code)
 }
 
 /// The coordinator commands, each validated as Node's dispatcher does, then run on the

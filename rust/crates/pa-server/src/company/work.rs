@@ -637,7 +637,18 @@ impl Work {
                 self.turns.cancel(&self.services, &key);
                 Ok(Value::Null)
             }
-            // The coordinator's chats (submit, openChat, park, wake) need its runtime.
+            ("workItems", "submit" | "openChat" | "wake" | "park") => {
+                let folder = self
+                    .folder(&dir)
+                    .ok_or_else(|| RpcError::Protocol("the folder is closed".to_owned()))?;
+                let result =
+                    crate::company::chat::squad_reverse(&folder, &self.dist_dir, method, &params)
+                        .await
+                        .map_err(|f| {
+                            RpcError::service("Error", Some(&f.code), f.message.unwrap_or_default())
+                        })?;
+                Ok(json!({ "result": result, "replica": self.replica(&dir) }))
+            }
             _ => Err(crate::company::coordinator::reverse_unavailable(
                 service, method,
             )),

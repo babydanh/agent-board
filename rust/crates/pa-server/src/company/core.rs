@@ -122,7 +122,7 @@ async fn run_coordinator(
         "companyPromptCancel" => prompt_cancel(msg, request_id, folder, env).await,
         "companySettingsUpdate" => settings_update(msg, request_id, folder, env).await,
         "companyChatNew" => {
-            let id = chat::open_chat(folder, env.dist_dir, None, None).await?;
+            let id = chat::open_chat(folder, env.dist_dir, None, None, "chat", None).await?;
             Ok(vec![with_session(ok(request_id), &id)])
         }
         "terminalInput" | "terminalResize" | "terminalDetach" => Err(pending()),

@@ -364,8 +364,8 @@ async fn the_commands_reach_the_folder() {
             json!({ "id": UNKNOWN_SESSION })
         )
         .await
-        .expect_err("no squad pool"),
-        "company_engine_rust_pending"
+        .expect("an unknown session does not park"),
+        json!({ "parked": false })
     );
     let subscribed = f
         .ask("company.events.subscribe", json!({ "leaseId": "lease-1" }))
