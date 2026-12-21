@@ -558,6 +558,47 @@ fn an_attach_acts_only_on_its_own_claim() {
     assert!(!events.is_locally_viewed("s:2"));
 }
 
+/// TC-HOST-07 (review P2/P3 of the re-claim): a follower at its retained-session bound still
+/// takes back a session it already counts when its grant comes last, and another viewer's
+/// bookkeeping is untouched when a re-claim is refused; a grant that lands after the run's claim
+/// was dropped (the run ended) claims nothing.
+#[test]
+fn a_late_grant_reclaims_only_what_it_may() {
+    let mut events = OwnerEvents::default();
+    events.subscribe("a", "c").expect("subscribe a");
+    events.subscribe("b", "c").expect("subscribe b");
+    let mut tokens = Vec::new();
+    for i in 0..MAX_RETAINED_SESSIONS {
+        tokens.push(events.claim_remote("a", &format!("s{i}:1")).expect("claim"));
+    }
+    // B claims a session A counts while A's attach of it waits; A is granted last.
+    let b = events.claim_remote("b", "s0:1").expect("b claims");
+    events.bind_control_lease("s0:1", b, Some("b"), "lease-b");
+    events.bind_control_lease("s0:1", tokens[0], Some("a"), "lease-a");
+    assert!(events.controls("s0:1", "lease-a"), "A's grant came last");
+    events.publish(
+        &json!({ "type": "terminalData", "sessionId": "s0", "runEpoch": 1, "seq": 1, "data": "" }),
+    );
+    assert_eq!(drained(&mut events, "b")["messages"], json!([]));
+    assert_eq!(
+        drained(&mut events, "a")["messages"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    // A grant for a follower that left changes nothing.
+    let b = events.claim_remote("b", "t:1").expect("b claims t");
+    events.bind_control_lease("t:1", b, Some("b"), "lease-b");
+    events.bind_control_lease("t:1", 0, Some("gone"), "lease-gone");
+    assert!(events.controls("t:1", "lease-b"), "B keeps its claim");
+    // The run ended and dropped its claim before the grant landed: nothing is claimed again.
+    let local = events.claim_local("u:1");
+    events.drop_claim("u:1");
+    events.bind_control_lease("u:1", local, None, "lease-u");
+    assert!(!events.is_locally_viewed("u:1"));
+    assert!(!events.controls("u:1", "lease-u"));
+}
+
 /// TC-HOST-05 (security P1): a terminal frame goes to the session's one viewer: the owner's own
 /// sockets while its surface holds the session, the followers' fan-out once a follower took it;
 /// board frames go to both.

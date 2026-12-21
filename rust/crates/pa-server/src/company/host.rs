@@ -318,17 +318,23 @@ impl OwnerEvents {
         viewer: Option<&str>,
         control_lease: &str,
     ) {
-        let own = self.claims.get(key).is_some_and(|c| c.token == token);
-        if !own {
-            self.detach_from_subscriber(key);
+        // No claim at all: the run ended (or its follower left) before this grant landed.
+        let Some(current) = self.claims.get(key) else {
+            return;
+        };
+        if current.token != token {
+            // Checked before anything moves: a follower that left, or that has its retained
+            // sessions full without this one, takes nothing and the current claim stays whole.
             if let Some(lease) = viewer {
-                // A follower that left, or that took its retained sessions since, gets nothing.
-                let Some(subscriber) = self.subscribers.get_mut(lease) else {
-                    return;
-                };
-                if subscriber.sessions.len() >= MAX_RETAINED_SESSIONS {
+                let eligible = self.subscribers.get(lease).is_some_and(|s| {
+                    s.sessions.contains(key) || s.sessions.len() < MAX_RETAINED_SESSIONS
+                });
+                if !eligible {
                     return;
                 }
+            }
+            self.detach_from_subscriber(key);
+            if let Some(subscriber) = viewer.and_then(|lease| self.subscribers.get_mut(lease)) {
                 subscriber.sessions.insert(key.to_owned());
             }
             self.claim(key, viewer);
