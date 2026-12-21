@@ -48,6 +48,16 @@ impl Outbound for Held {
     fn company_view(&self) -> CompanyViewMode {
         self.out.company_view()
     }
+
+    // The socket's gate moves its egress lease on these; a wrapper that dropped them would
+    // starve an attach of its frames and keep a detached socket on another viewer's session.
+    fn terminal_attached(&self, session_id: &str, lease_id: &str) {
+        self.out.terminal_attached(session_id, lease_id);
+    }
+
+    fn terminal_detached(&self, session_id: &str, lease_id: &str) {
+        self.out.terminal_detached(session_id, lease_id);
+    }
 }
 
 impl InFlight {

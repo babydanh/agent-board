@@ -661,6 +661,112 @@ mod tests {
         assert_eq!(out.sent.lock().expect("sent").len(), 3);
     }
 
+    /// A socket's gate as the company ingress reaches it: what it was sent, and the egress
+    /// leases it was granted and gave back.
+    #[derive(Default)]
+    struct Gate {
+        sent: Mutex<Vec<Value>>,
+        granted: Mutex<Vec<(String, String)>>,
+        released: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Outbound for Gate {
+        fn reply(&self, message: Value) {
+            self.sent.lock().expect("sent").push(message);
+        }
+
+        fn terminal_attached(&self, session_id: &str, lease_id: &str) {
+            let lease = (session_id.to_owned(), lease_id.to_owned());
+            self.granted.lock().expect("granted").push(lease);
+        }
+
+        fn terminal_detached(&self, session_id: &str, lease_id: &str) {
+            let lease = (session_id.to_owned(), lease_id.to_owned());
+            self.released.lock().expect("released").push(lease);
+        }
+    }
+
+    /// A company core with no slices and one open folder whose run `SESSION:2` is live.
+    async fn company_with_live_run(name: &str) -> (Arc<Company>, String) {
+        let root = std::env::temp_dir().join(format!("pa-dispatch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("work");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        let settings = pa_services::Settings::default();
+        let services = Services::start("", &settings, pa_rpc::Registry::new()).await;
+        let services = Arc::new(services.expect("services"));
+        let broadcast: crate::company::registry::Broadcast = Arc::new(|_: &Value| {});
+        let registry = Arc::new(Registry::new(root.join("home"), Arc::clone(&broadcast)));
+        let opened = registry.open(&workspace.to_string_lossy()).await;
+        let Ok(Opened::Owned(folder)) = opened else {
+            panic!("owned folder");
+        };
+        let live = |s: &str, e: f64| s == SESSION && (e - 2.0).abs() < 0.5;
+        let control = crate::company::gateway::tests::FakeControl::default();
+        folder.terminal.configure(Arc::new(control), Arc::new(live));
+        let mirror = || -> Mirror { Arc::new(Mutex::new((-1, json!({})))) };
+        let company = Company::new(Parts {
+            registry: Arc::clone(&registry),
+            services: Arc::clone(&services),
+            herdr: mirror(),
+            reaper: mirror(),
+            reaper_enabled: false,
+            dist_dir: PathBuf::new(),
+            pending: PendingIngress::new("t".to_owned()),
+            work: Work::new(Arc::clone(&services), broadcast, PathBuf::new()),
+            families: Families::new(Arc::clone(&services), &registry),
+            ledger: Ledger::new(services),
+        });
+        (company, folder.path.clone())
+    }
+
+    const SESSION: &str = "0b9c7a52-5b35-4b52-9d1c-2f6a4c3a8e11";
+
+    async fn replied(gate: &Gate, request_id: &str) -> Vec<Value> {
+        for _ in 0..200 {
+            let sent = gate.sent.lock().expect("sent").clone();
+            if sent.iter().any(|m| m["requestId"] == request_id) {
+                return sent;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no reply to {request_id}");
+    }
+
+    /// TC-EGRESS-04 (review P2, CWE-200): a terminal attach sent through the company ingress
+    /// grants the socket's egress lease, and a detach gives it back. The request's in-flight
+    /// sender wraps the socket's own, so both calls must pass through it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_ingress_moves_the_egress_lease_with_attach_and_detach() {
+        let (company, workspace) = company_with_live_run("egress-lease").await;
+        let ingress = CompanyIngress(company);
+        let socket = SocketInfo {
+            socket_id: "s1".to_owned(),
+            privileged: true,
+        };
+        let gate = Arc::new(Gate::default());
+        let out: Arc<dyn Outbound> = Arc::clone(&gate) as Arc<dyn Outbound>;
+        let attach = json!({ "type": "terminalAttach", "requestId": "r1", "workspacePath": workspace,
+                             "sessionId": SESSION, "runEpoch": 2 });
+        ingress.handle(&socket, attach.as_object().expect("object"), &out);
+        let sent = replied(&gate, "r1").await;
+        let lease = sent[0]["leaseId"].as_str().expect("attached").to_owned();
+        assert_eq!(
+            *gate.granted.lock().expect("granted"),
+            vec![(SESSION.to_owned(), lease.clone())],
+            "the attach grants the egress lease"
+        );
+        let detach = json!({ "type": "terminalDetach", "requestId": "r2", "workspacePath": workspace,
+                             "sessionId": SESSION, "runEpoch": 2, "leaseId": lease });
+        ingress.handle(&socket, detach.as_object().expect("object"), &out);
+        replied(&gate, "r2").await;
+        assert_eq!(
+            *gate.released.lock().expect("released"),
+            vec![(SESSION.to_owned(), lease)],
+            "the detach gives the egress lease back"
+        );
+    }
+
     #[test]
     fn routed_ids_follow_node() {
         let msg = json!({ "answer": { "questionId": "q1" }, "sessionId": "s1" });
