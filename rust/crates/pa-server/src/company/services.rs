@@ -200,9 +200,15 @@ mod tests {
             .expect("in time")
             .expect("a reply");
         assert_eq!(reply["socketId"], "s1");
+        // openLogin (server/src/library/accounts.ts:98) refuses any other OS before it reads the tool.
+        let reason = if cfg!(windows) {
+            "Công cụ đăng nhập không hợp lệ."
+        } else {
+            "Mở cửa sổ đăng nhập chỉ được hỗ trợ trên Windows."
+        };
         assert_eq!(
             reply["message"],
-            json!({ "type": "libraryCommandResult", "requestId": "r1", "command": "login", "ok": false, "reason": "Công cụ đăng nhập không hợp lệ." })
+            json!({ "type": "libraryCommandResult", "requestId": "r1", "command": "login", "ok": false, "reason": reason })
         );
     }
 

@@ -856,7 +856,9 @@ mod tests {
             .find(|m| m["revision"] == 42)
             .expect("drained");
         assert_eq!(changed["workspacePath"], json!(folder.path));
-        follower.forget(&workspace).await.expect("forget");
+        // Forget takes the path as listed (workspaceRegistry.ts forget), never resolved on disk: the
+        // listed one is canonical, the temp spelling may not be (/var -> /private/var on macOS).
+        follower.forget(&folder.path).await.expect("forget");
         assert!(follower.entries().iter().all(|e| e["open"] == false));
         assert_eq!(follower.active_path(), None);
     }
