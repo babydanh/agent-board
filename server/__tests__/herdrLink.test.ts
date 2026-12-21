@@ -515,7 +515,10 @@ describe('HerdrLink against a herdr socket', () => {
       { method: 'tab.create', params: { cwd: 'C:\\work', label: 'codex-fix', focus: false } },
     ]);
     expect(fake.requestsTo('pane.send_text')).toEqual([
-      { method: 'pane.send_text', params: { pane_id: 'wA:p30', text: "& 'C:\\Users\\GIGABYTE\\.local\\bin\\codex.cmd'" } },
+      {
+        method: 'pane.send_text',
+        params: { pane_id: 'wA:p30', text: "& 'C:\\Users\\GIGABYTE\\.local\\bin\\codex.cmd'" },
+      },
       { method: 'pane.send_text', params: { pane_id: 'wA:p30', text: prompt } },
     ]);
     expect(fake.requestsTo('pane.send_keys')).toEqual([
@@ -1627,7 +1630,10 @@ describe('HerdrLink sleeping sessions and wake', () => {
     it('wakes in a new tab of its workspace, running the wake script at once with the prompt', async () => {
       await writeRegistry([deep()]);
       fake.reply('pane.list', () => ({ panes: [] }));
-      fake.reply('tab.create', () => ({ tab: { tab_id: 'wD:t9' }, root_pane: { pane_id: 'wD:p20' } }));
+      fake.reply('tab.create', () => ({
+        tab: { tab_id: 'wD:t9' },
+        root_pane: { pane_id: 'wD:p20' },
+      }));
       fake.reply('pane.send_text', () => ({ type: 'ok' }));
       fake.reply('pane.send_keys', () => ({ type: 'ok' }));
 
@@ -1648,7 +1654,12 @@ describe('HerdrLink sleeping sessions and wake', () => {
     });
 
     it('drops the woken session from the registry, keeping every other entry as written', async () => {
-      const other = { ...SLEPT, pane: 'wE:p1', file: 'C:/omp/sessions/x_00000000-0000-4000-8000-000000000001.jsonl', extra: 1 };
+      const other = {
+        ...SLEPT,
+        pane: 'wE:p1',
+        file: 'C:/omp/sessions/x_00000000-0000-4000-8000-000000000001.jsonl',
+        extra: 1,
+      };
       await writeRegistry([other, deep()]);
       fake.reply('pane.list', () => ({ panes: [] }));
       fake.reply('tab.create', () => ({ root_pane: { pane_id: 'wD:p21' } }));
@@ -1661,7 +1672,12 @@ describe('HerdrLink sleeping sessions and wake', () => {
     });
 
     it('removes it by dropping its record, never asking herdr to close a pane that is gone', async () => {
-      const other = { ...SLEPT, pane: 'wE:p1', file: 'C:/omp/sessions/x_00000000-0000-4000-8000-000000000001.jsonl', extra: 1 };
+      const other = {
+        ...SLEPT,
+        pane: 'wE:p1',
+        file: 'C:/omp/sessions/x_00000000-0000-4000-8000-000000000001.jsonl',
+        extra: 1,
+      };
       await writeRegistry([other, deep()]);
       fake.reply('pane.list', () => ({ panes: [] }));
 
@@ -1692,7 +1708,14 @@ describe('HerdrLink sleeping sessions and wake', () => {
     it('refuses and opens no tab once a pane has the session open again', async () => {
       await writeRegistry([deep()]);
       fake.reply('pane.list', () => ({
-        panes: [sleepingPane({ pane_id: 'wA:p9', label: '', agent: 'omp', agent_session: { kind: 'path', value: SESSION_FILE } })],
+        panes: [
+          sleepingPane({
+            pane_id: 'wA:p9',
+            label: '',
+            agent: 'omp',
+            agent_session: { kind: 'path', value: SESSION_FILE },
+          }),
+        ],
       }));
 
       const error = await herdrFailure(link.wake(ID));
@@ -1705,7 +1728,14 @@ describe('HerdrLink sleeping sessions and wake', () => {
       const claudeId = 'f3b70de3-a936-4580-a14e-6e4c69403e36';
       await writeRegistry([{ ...deep(), agent: 'claude', file: claudeId }]);
       fake.reply('pane.list', () => ({
-        panes: [sleepingPane({ pane_id: 'wA:p9', label: '', agent: 'claude', agent_session: { kind: 'id', value: claudeId } })],
+        panes: [
+          sleepingPane({
+            pane_id: 'wA:p9',
+            label: '',
+            agent: 'claude',
+            agent_session: { kind: 'id', value: claudeId },
+          }),
+        ],
       }));
 
       const error = await herdrFailure(link.wake(closedSleepId(claudeId)));

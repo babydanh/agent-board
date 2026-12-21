@@ -49,7 +49,8 @@ import {
 
 /** Actions available for a run, as pure status rules shared by the board and its tests. */
 export function squadRunActions(status: SquadRunStatus): { cancel: boolean; remove: boolean } {
-  const finished = status === 'done' || status === 'dismissed' || status === 'stopped' || status === 'failed';
+  const finished =
+    status === 'done' || status === 'dismissed' || status === 'stopped' || status === 'failed';
   return { cancel: !finished, remove: finished };
 }
 

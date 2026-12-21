@@ -22,11 +22,11 @@ export class MergeBlockCache {
     const key = repo.toLowerCase();
     let commonDir = this.commonDirs.get(key);
     if (commonDir === undefined) {
-      const commonDirResult = await git.run(
-        repo,
-        ['rev-parse', '--git-common-dir'],
-        { timeoutMs: LEDGER_GIT_TIMEOUT_MS, okCodes: [0], maxBytes: LEDGER_GIT_MAX_BYTES },
-      );
+      const commonDirResult = await git.run(repo, ['rev-parse', '--git-common-dir'], {
+        timeoutMs: LEDGER_GIT_TIMEOUT_MS,
+        okCodes: [0],
+        maxBytes: LEDGER_GIT_MAX_BYTES,
+      });
       commonDir =
         commonDirResult.ok && commonDirResult.stdout.trim() !== ''
           ? path.resolve(repo, commonDirResult.stdout.trim())
@@ -101,7 +101,14 @@ function timestampOf(value: string): string | null {
   const hour = value.slice(9, 11);
   const minute = value.slice(11, 13);
   const second = value.slice(13, 15);
-  const local = new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second));
+  const local = new Date(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second),
+  );
   if (
     local.getFullYear() !== Number(year) ||
     local.getMonth() !== Number(month) - 1 ||
@@ -109,7 +116,8 @@ function timestampOf(value: string): string | null {
     local.getHours() !== Number(hour) ||
     local.getMinutes() !== Number(minute) ||
     local.getSeconds() !== Number(second)
-  ) return null;
+  )
+    return null;
   return local.toISOString();
 }
 function fallbackCommonDir(repo: string): string | null {

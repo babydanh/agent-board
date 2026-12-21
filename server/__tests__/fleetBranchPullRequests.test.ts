@@ -14,11 +14,15 @@ import type { ProcessResult, ProcessRunner } from '../src/ledger/processRunner.j
 import { runProcess } from '../src/ledger/processRunner.js';
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
-    cwd,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  ).trim();
 }
 
 function repository() {
@@ -44,10 +48,16 @@ describe('fleet branch actions', () => {
   it('pushes only the selected work branch to its bare origin', async () => {
     const repo = repository();
     try {
-      const output = await runFleetBranchAction({ action: 'push', checkout: repo.checkout, branch: 'feature/task' });
+      const output = await runFleetBranchAction({
+        action: 'push',
+        checkout: repo.checkout,
+        branch: 'feature/task',
+      });
       expect(output).toEqual({ ok: true });
       expect(git(repo.origin, 'show-ref', '--verify', 'refs/heads/feature/task')).not.toBe('');
-      expect(git(repo.checkout, 'for-each-ref', '--format=%(upstream:short)', 'refs/heads/feature/task')).toBe('origin/feature/task');
+      expect(
+        git(repo.checkout, 'for-each-ref', '--format=%(upstream:short)', 'refs/heads/feature/task'),
+      ).toBe('origin/feature/task');
     } finally {
       rmSync(repo.root, { recursive: true, force: true });
     }
@@ -79,16 +89,22 @@ describe('fleet branch actions', () => {
     }
   });
 
-  it.each(['main', 'staging'])('refuses protected branch %s before running commands', async (branch) => {
-    const calls: string[][] = [];
-    const run: ProcessRunner = async (_file, args) => {
-      calls.push([...args]);
-      return result('');
-    };
-    const output = await runFleetBranchAction({ action: 'push', checkout: '/not-a-repo', branch }, { run });
-    expect(output.ok).toBe(false);
-    expect(calls).toEqual([]);
-  });
+  it.each(['main', 'staging'])(
+    'refuses protected branch %s before running commands',
+    async (branch) => {
+      const calls: string[][] = [];
+      const run: ProcessRunner = async (_file, args) => {
+        calls.push([...args]);
+        return result('');
+      };
+      const output = await runFleetBranchAction(
+        { action: 'push', checkout: '/not-a-repo', branch },
+        { run },
+      );
+      expect(output.ok).toBe(false);
+      expect(calls).toEqual([]);
+    },
+  );
 
   it('creates a draft PR with commit subjects and the matching OpenSpec proposal using gh argv', async () => {
     const repo = repository();
@@ -103,18 +119,31 @@ describe('fleet branch actions', () => {
         return file === 'gh' ? result('') : runProcess(file, args, options);
       };
 
-      const output = await runFleetBranchAction({
-        action: 'create-draft',
-        checkout: repo.checkout,
-        branch: 'feature/task',
-      }, { run });
+      const output = await runFleetBranchAction(
+        {
+          action: 'create-draft',
+          checkout: repo.checkout,
+          branch: 'feature/task',
+        },
+        { run },
+      );
       const gh = calls.find((call) => call.file === 'gh');
       const bodyIndex = gh?.args.indexOf('--body') ?? -1;
-      const body = bodyIndex < 0 ? '' : gh?.args[bodyIndex + 1] ?? '';
+      const body = bodyIndex < 0 ? '' : (gh?.args[bodyIndex + 1] ?? '');
       expect(output).toEqual({ ok: true });
-      expect(gh?.args).toEqual(expect.arrayContaining([
-        'pr', 'create', '--draft', '--base', 'main', '--head', 'feature/task', '--repo', 'org/repo',
-      ]));
+      expect(gh?.args).toEqual(
+        expect.arrayContaining([
+          'pr',
+          'create',
+          '--draft',
+          '--base',
+          'main',
+          '--head',
+          'feature/task',
+          '--repo',
+          'org/repo',
+        ]),
+      );
       expect(body).toContain('feature work');
       expect(body).toContain('# Proposal');
       expect(body).toContain('Add the branch flow.');
@@ -135,27 +164,40 @@ describe('fleet branch actions', () => {
         if (file === 'gh' && args[1] === 'list') {
           const requestedState = args[args.indexOf('--state') + 1];
           if (requestedState === 'open' && malformedOpenQuery) return result('not json');
-          const matches = requestedState === 'open' ? prStates.filter((state) => state === 'OPEN') : prStates;
+          const matches =
+            requestedState === 'open' ? prStates.filter((state) => state === 'OPEN') : prStates;
           return result(JSON.stringify(matches.map((state) => ({ state }))));
         }
         if (file === 'gh' || (file === 'git' && args[0] === 'push')) return result('');
         return runProcess(file, args, options);
       };
       const input = { checkout: repo.checkout, branch: 'feature/task' };
-      expect(await runFleetBranchAction({ ...input, action: 'ready' }, { run })).toEqual({ ok: true });
-      expect((await runFleetBranchAction({ ...input, action: 'delete-remote' }, { run })).ok).toBe(false);
+      expect(await runFleetBranchAction({ ...input, action: 'ready' }, { run })).toEqual({
+        ok: true,
+      });
+      expect((await runFleetBranchAction({ ...input, action: 'delete-remote' }, { run })).ok).toBe(
+        false,
+      );
       expect(calls.some((call) => call.file === 'gh' && call.args[1] === 'ready')).toBe(true);
       expect(calls.some((call) => call.file === 'git' && call.args[0] === 'push')).toBe(false);
 
       prStates = ['CLOSED'];
       malformedOpenQuery = true;
-      expect((await runFleetBranchAction({ ...input, action: 'delete-remote' }, { run })).ok).toBe(false);
+      expect((await runFleetBranchAction({ ...input, action: 'delete-remote' }, { run })).ok).toBe(
+        false,
+      );
       expect(calls.some((call) => call.file === 'git' && call.args[0] === 'push')).toBe(false);
 
       malformedOpenQuery = false;
-      expect(await runFleetBranchAction({ ...input, action: 'delete-remote' }, { run })).toEqual({ ok: true });
-      expect(calls.find((call) => call.file === 'git' && call.args[0] === 'push')?.args)
-        .toEqual(['push', 'origin', '--delete', 'feature/task']);
+      expect(await runFleetBranchAction({ ...input, action: 'delete-remote' }, { run })).toEqual({
+        ok: true,
+      });
+      expect(calls.find((call) => call.file === 'git' && call.args[0] === 'push')?.args).toEqual([
+        'push',
+        'origin',
+        '--delete',
+        'feature/task',
+      ]);
     } finally {
       rmSync(repo.root, { recursive: true, force: true });
     }
@@ -173,8 +215,19 @@ const prJson = JSON.stringify([
     reviewDecision: 'CHANGES_REQUESTED',
     url: 'https://github.com/org/repo/pull/42',
     statusCheckRollup: [
-      { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/org/repo/actions/runs/1' },
-      { __typename: 'StatusContext', context: 'typecheck', state: 'SUCCESS', targetUrl: 'https://example.test/check' },
+      {
+        __typename: 'CheckRun',
+        name: 'lint',
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+        detailsUrl: 'https://github.com/org/repo/actions/runs/1',
+      },
+      {
+        __typename: 'StatusContext',
+        context: 'typecheck',
+        state: 'SUCCESS',
+        targetUrl: 'https://example.test/check',
+      },
     ],
   },
 ]);
@@ -210,8 +263,18 @@ describe('fleet pull request lookup', () => {
     expect(concurrent).toEqual(first);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual([
-      'pr', 'list', '--head', 'feature/task', '--state', 'all', '--limit', '1',
-      '--json', 'number,state,isDraft,reviewDecision,url,statusCheckRollup', '--repo', 'org/repo',
+      'pr',
+      'list',
+      '--head',
+      'feature/task',
+      '--state',
+      'all',
+      '--limit',
+      '1',
+      '--json',
+      'number,state,isDraft,reviewDecision,url,statusCheckRollup',
+      '--repo',
+      'org/repo',
     ]);
 
     now += 74_999;
@@ -231,7 +294,10 @@ describe('fleet pull request lookup', () => {
       },
       now: () => 0,
     });
-    const queries = Array.from({ length: 20 }, (_, index) => ({ repo: 'org/repo', branch: `branch-${index}` }));
+    const queries = Array.from({ length: 20 }, (_, index) => ({
+      repo: 'org/repo',
+      branch: `branch-${index}`,
+    }));
 
     expect(await lookup.lookupMany(queries)).toEqual(Array(20).fill(null));
     expect(calls).toBe(12);

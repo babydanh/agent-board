@@ -37,14 +37,27 @@ describe('handleShareMessage', () => {
     const share = shares.get(reply.token as string)!;
     expect(share).toMatchObject({ target: CLOUD, label: 'danh · fix' });
     expect(share.expiresAt - share.createdAt).toBe(30 * 60_000);
-    expect(reply.shares).toEqual([{ token: share.token, kind: 'cloud', label: 'danh · fix', createdAt: share.createdAt, expiresAt: share.expiresAt }]);
+    expect(reply.shares).toEqual([
+      {
+        token: share.token,
+        kind: 'cloud',
+        label: 'danh · fix',
+        createdAt: share.createdAt,
+        expiresAt: share.expiresAt,
+      },
+    ]);
   });
 
   it('TC-SHARE-48 creates links for a board omp session and for a herdr pane', () => {
     const { create, shares } = setup();
     create({ kind: 'company', sessionId: 'session-1' });
     create({ kind: 'herdr', paneId: 'w1:p2' });
-    expect(shares.list().map((share) => share.target).sort((a, b) => a.kind.localeCompare(b.kind))).toEqual([
+    expect(
+      shares
+        .list()
+        .map((share) => share.target)
+        .sort((a, b) => a.kind.localeCompare(b.kind)),
+    ).toEqual([
       { kind: 'company', sessionId: 'session-1' },
       { kind: 'herdr', paneId: 'w1:p2' },
     ]);
@@ -63,7 +76,11 @@ describe('handleShareMessage', () => {
     create({ kind: 'cloud', terminalId: 1 });
     create({ kind: 'company', sessionId: 'gone' });
     create({ kind: 'herdr', paneId: 'w9:p9' });
-    expect(sent.map((reply) => [reply.ok, reply.reason])).toEqual([[false, REFUSED], [false, REFUSED], [false, REFUSED]]);
+    expect(sent.map((reply) => [reply.ok, reply.reason])).toEqual([
+      [false, REFUSED],
+      [false, REFUSED],
+      [false, REFUSED],
+    ]);
     expect(shares.list()).toEqual([]);
   });
 
@@ -76,7 +93,15 @@ describe('handleShareMessage', () => {
     create({ kind: 'cloud' });
     create({ kind: 'company', sessionId: '' });
     create({ kind: 'herdr', paneId: 'w1:p1', terminalId: CLOUD.terminalId });
-    expect(sent.map((reply) => reply.ok)).toEqual([false, false, false, false, false, false, false]);
+    expect(sent.map((reply) => reply.ok)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it('TC-SHARE-22 says so at the cap instead of crashing', () => {

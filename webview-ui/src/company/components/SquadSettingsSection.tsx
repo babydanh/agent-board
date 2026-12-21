@@ -345,9 +345,7 @@ function SquadSettingsForm({
           {reading.reason}
         </p>
       )}
-      {command.notice === null ? null : (
-        <p className="text-2xs text-warning">{command.notice}</p>
-      )}
+      {command.notice === null ? null : <p className="text-2xs text-warning">{command.notice}</p>}
       <div className="flex flex-wrap gap-1.5">
         <CompanyButton
           type="submit"
@@ -420,7 +418,15 @@ interface SelectSettingProps {
   onChange(value: string): void;
 }
 
-function SelectSetting({ id, label, hint, value, options, disabled, onChange }: SelectSettingProps) {
+function SelectSetting({
+  id,
+  label,
+  hint,
+  value,
+  options,
+  disabled,
+  onChange,
+}: SelectSettingProps) {
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-text-muted">
@@ -573,9 +579,9 @@ function WorkerMcpSetting({ id, names, selected, disabled, onChange }: WorkerMcp
         Máy chủ MCP cho việc chạy Claude Code
       </legend>
       <p id={hintId} className="text-2xs text-text-muted">
-        Chỉ máy chủ được chọn mới được nạp khi chạy việc, không nạp máy chủ khác trong cấu hình.
-        Máy chủ có token ghi thẳng trong cấu hình (headers, hoặc biến môi trường như TOKEN, KEY,
-        SECRET) không hiện ở đây. Mặc định: không máy chủ nào.
+        Chỉ máy chủ được chọn mới được nạp khi chạy việc, không nạp máy chủ khác trong cấu hình. Máy
+        chủ có token ghi thẳng trong cấu hình (headers, hoặc biến môi trường như TOKEN, KEY, SECRET)
+        không hiện ở đây. Mặc định: không máy chủ nào.
       </p>
       {shown.length === 0 ? (
         <p className="text-2xs text-text-muted">

@@ -29,7 +29,11 @@ class OrderedClaudeRuns extends FakeClaudeRuns {
 function createService(input: {
   readonly events: string[];
   readonly prepareWorktree?: NonNullable<WorkItemPorts['prepareWorktree']>;
-}): { readonly service: WorkItemService; readonly claude: OrderedClaudeRuns; readonly worktrees: string[] } {
+}): {
+  readonly service: WorkItemService;
+  readonly claude: OrderedClaudeRuns;
+  readonly worktrees: string[];
+} {
   const published: CompanyWorkItemsMessage[] = [];
   const claude = new OrderedClaudeRuns(input.events);
   const agy = new FakeAgyRuns();
@@ -37,7 +41,11 @@ function createService(input: {
   const claudeMcp = new FakeClaudeMcp();
   const worktrees: string[] = [];
   const service = new WorkItemService(FOLDER, {
-    roster: { panes: () => ({ available: false, panes: [] }), prompt: async () => undefined, screenText: async () => '' },
+    roster: {
+      panes: () => ({ available: false, panes: [] }),
+      prompt: async () => undefined,
+      screenText: async () => '',
+    },
     sessions: {
       list: () => [],
       submit: async () => undefined,
@@ -75,7 +83,11 @@ function createService(input: {
   return { service, claude, worktrees };
 }
 
-async function startClaude(service: WorkItemService, repo = REPO, inPlace = false): Promise<string> {
+async function startClaude(
+  service: WorkItemService,
+  repo = REPO,
+  inPlace = false,
+): Promise<string> {
   return service.create({
     requestId: randomUUID(),
     text: 'Thực hiện công việc được giao.',
@@ -119,7 +131,10 @@ describe('Project work item worktree integration', () => {
     const id = await startClaude(service);
     expect(events).toEqual(['worktree', 'prepare']);
     expect(claude.starts).toHaveLength(0);
-    expect(service.get(id)).toMatchObject({ status: 'failed', reason: expect.stringContaining('Script chuẩn bị worktree thất bại') });
+    expect(service.get(id)).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('Script chuẩn bị worktree thất bại'),
+    });
     service.dispose();
   });
 

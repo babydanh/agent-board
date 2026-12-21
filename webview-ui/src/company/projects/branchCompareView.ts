@@ -29,11 +29,21 @@ export function classifyComparedFiles(files: readonly ProjectBranchCompareFile[]
   return { both, onlyA, onlyB };
 }
 
-export function chooseMergeFirst(countA: number, countB: number, branchA: string, branchB: string): string {
+export function chooseMergeFirst(
+  countA: number,
+  countB: number,
+  branchA: string,
+  branchB: string,
+): string {
   if (countA === countB) return branchA;
   return countA < countB ? branchA : branchB;
 }
 
-export function composeRebaseMessage(input: { file: string; line: number; checkout: string; branch: string }): string {
+export function composeRebaseMessage(input: {
+  file: string;
+  line: number;
+  checkout: string;
+  branch: string;
+}): string {
   return `Hãy xử lý xung đột tại ${input.file}:${input.line}, giữ lại ý của cả hai nhánh rồi kiểm tra lại.\nChạy lệnh: git -C ${input.checkout} rebase ${input.branch}`;
 }

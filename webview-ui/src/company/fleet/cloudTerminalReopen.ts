@@ -16,7 +16,9 @@ export const CLOUD_TERMINAL_RETRY_DELAYS_MS: readonly number[] = [0, 3_000, 10_0
 export const CLOUD_TERMINAL_STABLE_MS = 30_000;
 
 /** How a terminal stopped: its board socket closed with a code, or the ssh behind it exited. */
-export type CloudTerminalEnd = { readonly kind: 'closed'; readonly code: number } | { readonly kind: 'exited'; readonly exitCode: number };
+export type CloudTerminalEnd =
+  | { readonly kind: 'closed'; readonly code: number }
+  | { readonly kind: 'exited'; readonly exitCode: number };
 
 /** Tries used since each terminal id was last up for long. Kept outside the view: every reconnect mounts a new one. */
 const triesUsed = new Map<number, number>();
@@ -28,7 +30,9 @@ const triesUsed = new Map<number, number>();
  * reconnect to handle; leaving tmux (0) or a tmux session that is gone (1) must stay closed.
  */
 export function isRecoverableEnd(end: CloudTerminalEnd): boolean {
-  return end.kind === 'closed' ? end.code === CLOUD_TERMINAL_GONE_CODE : end.exitCode === SSH_CONNECTION_LOST_EXIT;
+  return end.kind === 'closed'
+    ? end.code === CLOUD_TERMINAL_GONE_CODE
+    : end.exitCode === SSH_CONNECTION_LOST_EXIT;
 }
 
 /**
@@ -36,7 +40,11 @@ export function isRecoverableEnd(end: CloudTerminalEnd): boolean {
  * when the end is not recoverable or the tries are used up (the reader then gets "Nối lại").
  * `liveForMs` is how long the terminal showed the session before it ended.
  */
-export function planReconnect(terminalId: number, end: CloudTerminalEnd, liveForMs: number): number | null {
+export function planReconnect(
+  terminalId: number,
+  end: CloudTerminalEnd,
+  liveForMs: number,
+): number | null {
   if (!isRecoverableEnd(end)) return null;
   if (liveForMs >= CLOUD_TERMINAL_STABLE_MS) triesUsed.delete(terminalId);
   const used = triesUsed.get(terminalId) ?? 0;

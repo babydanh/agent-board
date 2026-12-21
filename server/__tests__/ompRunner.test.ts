@@ -133,13 +133,23 @@ describe('buildOmpRunnerArgs approval mode', () => {
 
   it('stops a role run on exec approval, but leaves the user chat on its own omp default', () => {
     expect(approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: profile }))).toBe('write');
-    expect(approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: { ...profile, toolsPolicy: 'omp' } }))).toBeNull();
+    expect(
+      approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: { ...profile, toolsPolicy: 'omp' } })),
+    ).toBeNull();
   });
 
   it('never stops an unattended run on an approval nobody can answer, whatever its role policy', () => {
-    expect(approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: profile, unattended: true }))).toBe('yolo');
     expect(
-      approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: { ...profile, toolsPolicy: 'omp' }, unattended: true })),
+      approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: profile, unattended: true })),
+    ).toBe('yolo');
+    expect(
+      approvalOf(
+        buildOmpRunnerArgs({
+          ...base,
+          roleProfile: { ...profile, toolsPolicy: 'omp' },
+          unattended: true,
+        }),
+      ),
     ).toBe('yolo');
   });
 });

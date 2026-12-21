@@ -1,7 +1,15 @@
-import { type BlockingPair, blockingPairs, type BlockOverlap } from '../../../core/src/cleanupBlock.js';
+import {
+  type BlockingPair,
+  blockingPairs,
+  type BlockOverlap,
+} from '../../../core/src/cleanupBlock.js';
 import type { CleanupItem } from './cleanupPlan.js';
 import type { FleetCommandInput } from './commandQueue.js';
-import { FLEET_CLEANUP_READBACK_GAP_MS, FLEET_CLEANUP_READBACK_TRIES, FLEET_PROTECTED_BRANCHES } from './constants.js';
+import {
+  FLEET_CLEANUP_READBACK_GAP_MS,
+  FLEET_CLEANUP_READBACK_TRIES,
+  FLEET_PROTECTED_BRANCHES,
+} from './constants.js';
 
 export type CleanupStep = 'backup' | 'tests' | 'staging' | 'readback' | 'clean';
 
@@ -50,23 +58,37 @@ export interface CleanupSummary {
 
 const LOCAL_REPORTER_PREFIX = 'local-';
 
-const bareBranch = (branch: string): string => branch.replace(/^refs\/heads\//, '').replace(/^(refs\/remotes\/)?origin\//, '').toLowerCase();
+const bareBranch = (branch: string): string =>
+  branch
+    .replace(/^refs\/heads\//, '')
+    .replace(/^(refs\/remotes\/)?origin\//, '')
+    .toLowerCase();
 
 /** Why this selection must not run at all, or null. Nothing is queued when this answers. */
 function selectionError(selection: CleanupSelection): string | null {
   for (const item of [...selection.staging, ...selection.junk]) {
-    if (item.machine.startsWith(LOCAL_REPORTER_PREFIX)) return `Máy ${item.machine} không nhận lệnh dọn qua hub.`;
+    if (item.machine.startsWith(LOCAL_REPORTER_PREFIX))
+      return `Máy ${item.machine} không nhận lệnh dọn qua hub.`;
   }
   for (const item of selection.staging) {
     if (item.branch === null) return `Nhánh của ${item.path} không xác định.`;
-    if (FLEET_PROTECTED_BRANCHES.includes(bareBranch(item.branch))) return `Nhánh ${item.branch} được bảo vệ, không đưa qua đây.`;
+    if (FLEET_PROTECTED_BRANCHES.includes(bareBranch(item.branch)))
+      return `Nhánh ${item.branch} được bảo vệ, không đưa qua đây.`;
   }
   return null;
 }
 
-export async function runCleanup(selection: CleanupSelection, deps: CleanupDeps): Promise<CleanupSummary> {
+export async function runCleanup(
+  selection: CleanupSelection,
+  deps: CleanupDeps,
+): Promise<CleanupSummary> {
   const tally = { staged: 0, cleaned: 0, failed: 0, skipped: 0 };
-  const done = (extra: Partial<CleanupSummary> = {}): CleanupSummary => ({ ok: tally.failed === 0 && extra.refused === undefined, blocked: [], ...tally, ...extra });
+  const done = (extra: Partial<CleanupSummary> = {}): CleanupSummary => ({
+    ok: tally.failed === 0 && extra.refused === undefined,
+    blocked: [],
+    ...tally,
+    ...extra,
+  });
   const refused = selectionError(selection);
   if (refused !== null) return done({ refused });
   const blocked = blockingPairs(selection.staging, deps.overlaps);
@@ -75,12 +97,28 @@ export async function runCleanup(selection: CleanupSelection, deps: CleanupDeps)
     return done({ refused: `Các nhánh này chưa gộp được với nhau: ${names}`, blocked });
   }
 
-  const emit = (step: CleanupStep, item: CleanupItem, status: CleanupEvent['status'], detail?: string): void => {
-    deps.progress({ step, machine: item.machine, path: item.path, branch: item.branch, status, ...(detail === undefined ? {} : { detail }) });
+  const emit = (
+    step: CleanupStep,
+    item: CleanupItem,
+    status: CleanupEvent['status'],
+    detail?: string,
+  ): void => {
+    deps.progress({
+      step,
+      machine: item.machine,
+      path: item.path,
+      branch: item.branch,
+      status,
+      ...(detail === undefined ? {} : { detail }),
+    });
     if (status === 'failed') tally.failed += 1;
     if (status === 'skipped') tally.skipped += 1;
   };
-  const command = async (step: CleanupStep, item: CleanupItem, input: FleetCommandInput): Promise<CleanupOutcome> => {
+  const command = async (
+    step: CleanupStep,
+    item: CleanupItem,
+    input: FleetCommandInput,
+  ): Promise<CleanupOutcome> => {
     emit(step, item, 'running');
     let outcome: CleanupOutcome;
     try {
@@ -91,7 +129,12 @@ export async function runCleanup(selection: CleanupSelection, deps: CleanupDeps)
     return outcome;
   };
   const fail = (step: CleanupStep, item: CleanupItem, outcome: CleanupOutcome): false => {
-    emit(step, item, outcome.state === 'refused' && step === 'clean' ? 'skipped' : 'failed', outcome.detail ?? outcome.state);
+    emit(
+      step,
+      item,
+      outcome.state === 'refused' && step === 'clean' ? 'skipped' : 'failed',
+      outcome.detail ?? outcome.state,
+    );
     return false;
   };
 
@@ -109,28 +152,55 @@ export async function runCleanup(selection: CleanupSelection, deps: CleanupDeps)
     emit('staging', item, 'ok', sync.detail);
     emit('readback', item, 'running');
     for (let attempt = 0; attempt < FLEET_CLEANUP_READBACK_TRIES; attempt += 1) {
-      if (await deps.isStaged(item).catch(() => false)) { emit('readback', item, 'ok'); tally.staged += 1; return true; }
+      if (await deps.isStaged(item).catch(() => false)) {
+        emit('readback', item, 'ok');
+        tally.staged += 1;
+        return true;
+      }
       await deps.sleep(FLEET_CLEANUP_READBACK_GAP_MS);
     }
-    return fail('readback', item, { state: 'failed', detail: `${branch}: chưa thấy trên staging, không dọn gì thêm` });
+    return fail('readback', item, {
+      state: 'failed',
+      detail: `${branch}: chưa thấy trên staging, không dọn gì thêm`,
+    });
   };
 
   const cleanOne = async (item: CleanupItem): Promise<void> => {
-    const backup = await command('backup', item, { machine: item.machine, verb: 'snapshot-push', path: item.path });
-    if (backup.state !== 'success') { fail('backup', item, backup); return; }
+    const backup = await command('backup', item, {
+      machine: item.machine,
+      verb: 'snapshot-push',
+      path: item.path,
+    });
+    if (backup.state !== 'success') {
+      fail('backup', item, backup);
+      return;
+    }
     emit('backup', item, 'ok', backup.detail);
-    const input: FleetCommandInput = { machine: item.machine, verb: 'clean-worktree', path: item.path, ...(item.branch === null ? {} : { branch: item.branch }) };
+    const input: FleetCommandInput = {
+      machine: item.machine,
+      verb: 'clean-worktree',
+      path: item.path,
+      ...(item.branch === null ? {} : { branch: item.branch }),
+    };
     const removed = await command('clean', item, input);
-    if (removed.state !== 'success') { fail('clean', item, removed); return; }
+    if (removed.state !== 'success') {
+      fail('clean', item, removed);
+      return;
+    }
     emit('clean', item, 'ok', removed.detail);
     tally.cleaned += 1;
   };
 
   // One branch at a time, the smallest first; the first failure stops every later branch and the whole cleanup.
-  const order = [...selection.staging].sort((a, b) => a.dirty + a.unpushed - (b.dirty + b.unpushed) || a.path.localeCompare(b.path));
+  const order = [...selection.staging].sort(
+    (a, b) => a.dirty + a.unpushed - (b.dirty + b.unpushed) || a.path.localeCompare(b.path),
+  );
   let halted: string | null = null;
   for (const item of order) {
-    if (halted !== null) { emit('staging', item, 'skipped', halted); continue; }
+    if (halted !== null) {
+      emit('staging', item, 'skipped', halted);
+      continue;
+    }
     if (!(await stageOne(item))) halted = `Dừng vì ${item.branch} chưa lên staging`;
   }
   for (const item of selection.junk) {

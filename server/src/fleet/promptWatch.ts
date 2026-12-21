@@ -20,7 +20,11 @@ export function createPromptWatch(peek: PeekPrompts, now: () => number = Date.no
   const cache = new Map<string, Entry>();
 
   function refresh(machine: string): void {
-    const entry = cache.get(machine) ?? { at: Number.NEGATIVE_INFINITY, prompts: new Map<string, string[]>(), running: false };
+    const entry = cache.get(machine) ?? {
+      at: Number.NEGATIVE_INFINITY,
+      prompts: new Map<string, string[]>(),
+      running: false,
+    };
     cache.set(machine, entry);
     if (entry.running || now() - entry.at <= FLEET_PROMPT_CACHE_MS) return;
     entry.running = true;
@@ -40,7 +44,8 @@ export function createPromptWatch(peek: PeekPrompts, now: () => number = Date.no
       return {
         ...snapshot,
         machines: snapshot.machines.map((machine: Machine) => {
-          if (machine.state !== 'online' || (machine.tmuxSessions ?? []).length === 0) return machine;
+          if (machine.state !== 'online' || (machine.tmuxSessions ?? []).length === 0)
+            return machine;
           refresh(machine.agentId);
           const prompts = cache.get(machine.agentId)?.prompts;
           if (prompts === undefined || prompts.size === 0) return machine;
@@ -48,7 +53,9 @@ export function createPromptWatch(peek: PeekPrompts, now: () => number = Date.no
             ...machine,
             tmuxSessions: (machine.tmuxSessions ?? []).map((session) => {
               const recent = prompts.get(session.name);
-              return recent === undefined || recent.length === 0 ? session : { ...session, recentRequests: recent };
+              return recent === undefined || recent.length === 0
+                ? session
+                : { ...session, recentRequests: recent };
             }),
           };
         }),

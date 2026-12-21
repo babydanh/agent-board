@@ -64,12 +64,18 @@ export const HERDR_START_GRACE_MS = 60_000;
  * What the drawer shows for a pane herdr does not list. A pane the board just started or woke
  * takes a few seconds to appear (the agent is still launching): that is a wait, not a loss.
  */
-export function missingPaneView(starting: boolean, elapsedMs: number): { readonly loading: boolean; readonly text: string } {
+export function missingPaneView(
+  starting: boolean,
+  elapsedMs: number,
+): { readonly loading: boolean; readonly text: string } {
   if (starting && elapsedMs < HERDR_START_GRACE_MS) {
     return { loading: true, text: 'Đang khởi động phiên trong tab herdr mới…' };
   }
   if (starting) {
-    return { loading: false, text: 'Phiên chưa lên sau 1 phút. Xem tab herdr mới mở để biết lỗi, hoặc đánh thức lại.' };
+    return {
+      loading: false,
+      text: 'Phiên chưa lên sau 1 phút. Xem tab herdr mới mở để biết lỗi, hoặc đánh thức lại.',
+    };
   }
   return { loading: false, text: 'Agent này không còn trong herdr.' };
 }
@@ -97,7 +103,11 @@ export const PERMISSION_MODE_CHOICES: readonly { readonly label: string | null }
 const MODE_SWITCH_MAX_PRESSES = PERMISSION_MODE_CHOICES.length;
 
 /** What to do next on the way to `target`: `current` is the mode the screen shows after `presses` presses so far. */
-export function modeSwitchStep(current: string | null, target: string | null, presses: number): 'done' | 'press' | 'give-up' {
+export function modeSwitchStep(
+  current: string | null,
+  target: string | null,
+  presses: number,
+): 'done' | 'press' | 'give-up' {
   if (current === target) return 'done';
   return presses >= MODE_SWITCH_MAX_PRESSES ? 'give-up' : 'press';
 }
@@ -133,14 +143,27 @@ export function paneStartSteps(listed: boolean, hasScreen: boolean): readonly St
  * prepare script, then opens the tab. `seen` is what the server has reported so far; the setup step
  * only appears once it reports it, as most folders have no script.
  */
-export function sessionRequestSteps(worktreePath: string | null, seen: readonly ProjectSessionStage[]): readonly StartStep[] {
-  const steps: readonly { readonly stage: ProjectSessionStage | 'sent'; readonly label: string }[] = [
-    { stage: 'sent', label: 'Đã gửi yêu cầu tới máy chủ' },
-    { stage: 'worktree', label: worktreePath === null ? 'Mở phiên trong thư mục này' : `Tạo worktree ${worktreePath}` },
-    ...(seen.includes('setup') ? [{ stage: 'setup' as const, label: 'Chạy script chuẩn bị worktree' }] : []),
-    { stage: 'launch', label: 'Mở tab herdr và chạy CLI' },
-  ];
+export function sessionRequestSteps(
+  worktreePath: string | null,
+  seen: readonly ProjectSessionStage[],
+): readonly StartStep[] {
+  const steps: readonly { readonly stage: ProjectSessionStage | 'sent'; readonly label: string }[] =
+    [
+      { stage: 'sent', label: 'Đã gửi yêu cầu tới máy chủ' },
+      {
+        stage: 'worktree',
+        label:
+          worktreePath === null ? 'Mở phiên trong thư mục này' : `Tạo worktree ${worktreePath}`,
+      },
+      ...(seen.includes('setup')
+        ? [{ stage: 'setup' as const, label: 'Chạy script chuẩn bị worktree' }]
+        : []),
+      { stage: 'launch', label: 'Mở tab herdr và chạy CLI' },
+    ];
   const current = seen[seen.length - 1] ?? 'worktree';
   const at = steps.findIndex((step) => step.stage === current);
-  return steps.map((step, index) => ({ label: step.label, state: index < at ? 'done' : index === at ? 'active' : 'todo' }));
+  return steps.map((step, index) => ({
+    label: step.label,
+    state: index < at ? 'done' : index === at ? 'active' : 'todo',
+  }));
 }

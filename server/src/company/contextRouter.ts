@@ -38,11 +38,7 @@ import type {
   Contract,
   SubmitPromptInput,
 } from '../../../core/src/company.js';
-import {
-  CONTRACT_STATUS_LABELS,
-  PROMPT_DELIVERY_LABELS,
-  SESSION_STATUS_LABELS,
-} from './labels.js';
+import { CONTRACT_STATUS_LABELS, PROMPT_DELIVERY_LABELS, SESSION_STATUS_LABELS } from './labels.js';
 
 export const ROUTE_STRATEGIES = [
   'explicit_session',

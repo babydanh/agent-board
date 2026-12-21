@@ -8,7 +8,17 @@ import { busyView } from './busyView.js';
  * than usual, a way to stop waiting. Pass `since` (ms epoch) to get the clock; `onCancel` to get the way out.
  * `skeleton` adds placeholder bars for a panel whose content has not arrived yet.
  */
-export function BusyNote({ text, since, onCancel, skeleton = false }: { text: string; since?: number; onCancel?: () => void; skeleton?: boolean }) {
+export function BusyNote({
+  text,
+  since,
+  onCancel,
+  skeleton = false,
+}: {
+  text: string;
+  since?: number;
+  onCancel?: () => void;
+  skeleton?: boolean;
+}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (since === undefined) return;
@@ -20,14 +30,21 @@ export function BusyNote({ text, since, onCancel, skeleton = false }: { text: st
   return (
     <div role="status" aria-live="polite" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
-        <span aria-hidden className="inline-block size-3 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" />
+        <span
+          aria-hidden
+          className="inline-block size-3 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"
+        />
         <span className="min-w-0 flex-1">
           {text}
           {view !== null && ` · ${view.seconds} giây`}
           {view?.slow === true && ' · lâu hơn thường'}
         </span>
         {view?.slow === true && onCancel && (
-          <button type="button" className="company-btn company-btn-sm company-btn-ghost" onClick={onCancel}>
+          <button
+            type="button"
+            className="company-btn company-btn-sm company-btn-ghost"
+            onClick={onCancel}
+          >
             Dừng chờ
           </button>
         )}

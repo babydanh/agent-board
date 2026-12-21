@@ -12,7 +12,8 @@ export interface VoiceCommandResult {
 }
 
 // Whisper writes Vietnamese with or without diacritics, so both spellings count.
-const CAPTURE = /(^|[\s,.!?])(chụp|chup)(\s+lại|\s+lai)?\s+(màn|man)(\s+(hình|hinh))?(\s+(này|nay))?(?=$|[\s,.!?])/iu;
+const CAPTURE =
+  /(^|[\s,.!?])(chụp|chup)(\s+lại|\s+lai)?\s+(màn|man)(\s+(hình|hinh))?(\s+(này|nay))?(?=$|[\s,.!?])/iu;
 const SEND = /(^|[\s,.!?])(gửi|gui)\s+(đi|di)[\s.!?]*$/iu;
 
 export function readVoiceCommands(transcript: string): VoiceCommandResult {
@@ -21,5 +22,12 @@ export function readVoiceCommands(transcript: string): VoiceCommandResult {
   if (send) text = text.replace(SEND, '$1');
   const capture = CAPTURE.test(text);
   if (capture) text = text.replace(CAPTURE, '$1');
-  return { text: text.replace(/\s+/g, ' ').replace(/^[\s,.!?]+|[\s,]+$/g, '').trim(), capture, send };
+  return {
+    text: text
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s,.!?]+|[\s,]+$/g, '')
+      .trim(),
+    capture,
+    send,
+  };
 }

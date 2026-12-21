@@ -109,7 +109,8 @@ export class FolderScope {
    */
   private contains(folderKey: string, targetKey: string): boolean {
     const sep = this.pathApi.sep;
-    const under = (root: string): boolean => targetKey === root || targetKey.startsWith(root.endsWith(sep) ? root : root + sep);
+    const under = (root: string): boolean =>
+      targetKey === root || targetKey.startsWith(root.endsWith(sep) ? root : root + sep);
     return under(folderKey) || (!folderKey.endsWith(sep) && under(`${folderKey}.worktrees`));
   }
 }

@@ -55,7 +55,14 @@ export interface ProjectDiffDeps {
 }
 
 /** Flags shared by every patch read: plain text, no external drivers, renames detected. */
-const PATCH_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--patch', '-U3'] as const;
+const PATCH_FLAGS = [
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--find-renames',
+  '--patch',
+  '-U3',
+] as const;
 /** Non-ASCII paths (Vietnamese file names) printed as-is instead of octal escapes. */
 const CONFIG_FLAGS = ['-c', 'core.quotePath=false'] as const;
 
@@ -65,7 +72,11 @@ export async function readCheckoutDiff(
 ): Promise<ProjectDiffMessage> {
   const checkout = knownCheckout(request.checkout, deps.knownCheckouts);
   const budget = deps.maxBytes ?? PROJECT_DIFF_MAX_BYTES;
-  const options: GitRunOptions = { timeoutMs: PROJECT_DIFF_TIMEOUT_MS, okCodes: [0], maxBytes: budget };
+  const options: GitRunOptions = {
+    timeoutMs: PROJECT_DIFF_TIMEOUT_MS,
+    okCodes: [0],
+    maxBytes: budget,
+  };
 
   let base: string;
   let target: string | null = null;
@@ -78,7 +89,12 @@ export async function readCheckoutDiff(
   } else if (request.scope === 'branch') {
     base = await mergeBase(deps.git, checkout);
   } else if (request.scope === 'compare') {
-    if (request.sha.length === 0 || request.sha.length > 255 || request.sha.startsWith('-') || /[\s\0~^:?*[\\]/.test(request.sha)) {
+    if (
+      request.sha.length === 0 ||
+      request.sha.length > 255 ||
+      request.sha.startsWith('-') ||
+      /[\s\0~^:?*[\\]/.test(request.sha)
+    ) {
       throw new LibraryUserError(PROJECT_DIFF_TEXT.missingBranch);
     }
     const branch = await revParse(deps.git, checkout, request.sha);
@@ -91,14 +107,22 @@ export async function readCheckoutDiff(
   }
 
   const range = target === null ? [base] : [base, target];
-  const tracked = await deps.git.run(checkout, [...CONFIG_FLAGS, 'diff', ...PATCH_FLAGS, ...range, '--'], options);
+  const tracked = await deps.git.run(
+    checkout,
+    [...CONFIG_FLAGS, 'diff', ...PATCH_FLAGS, ...range, '--'],
+    options,
+  );
   failOn(tracked);
   const files = parsePatch(tracked.stdout, tracked.truncated);
   let truncated = tracked.truncated;
   let reason: string | undefined = truncated ? PROJECT_DIFF_TEXT.truncated : undefined;
 
   if (withUntracked && !truncated) {
-    const extra = await untrackedFiles(deps.git, checkout, budget - Buffer.byteLength(tracked.stdout));
+    const extra = await untrackedFiles(
+      deps.git,
+      checkout,
+      budget - Buffer.byteLength(tracked.stdout),
+    );
     files.push(...extra.files);
     if (extra.truncated) {
       truncated = true;
@@ -107,14 +131,15 @@ export async function readCheckoutDiff(
   }
 
   const authors = authorsByFile(checkout, deps.events ?? [], deps.sessions ?? []);
-  for (const file of files) file.author = authors.get(ledgerPathKey(`${checkout}/${file.path}`)) ?? '';
+  for (const file of files)
+    file.author = authors.get(ledgerPathKey(`${checkout}/${file.path}`)) ?? '';
 
   return {
     type: 'projectDiff',
     requestId: request.requestId,
     checkout,
     scope: request.scope,
-    sha: request.scope === 'compare' ? request.sha : target ?? base,
+    sha: request.scope === 'compare' ? request.sha : (target ?? base),
     files,
     truncated,
     ...(reason === undefined ? {} : { reason }),
@@ -133,7 +158,11 @@ function failOn(result: { readonly ok: boolean; readonly timedOut: boolean }): v
   if (!result.ok) throw new LibraryUserError(PROJECT_DIFF_TEXT.failed);
 }
 
-const REV_OPTIONS: GitRunOptions = { timeoutMs: PROJECT_DIFF_TIMEOUT_MS, okCodes: [0], maxBytes: 4096 };
+const REV_OPTIONS: GitRunOptions = {
+  timeoutMs: PROJECT_DIFF_TIMEOUT_MS,
+  okCodes: [0],
+  maxBytes: 4096,
+};
 
 /** The commit a revision names, or null when it names none (e.g. HEAD in an empty repo). */
 async function revParse(git: GitRunner, checkout: string, rev: string): Promise<string | null> {
@@ -172,15 +201,27 @@ async function mergeBase(git: GitRunner, checkout: string): Promise<string> {
   throw new LibraryUserError(PROJECT_DIFF_TEXT.noBase);
 }
 
-async function mergeBaseWith(git: GitRunner, checkout: string, ref: string): Promise<string | null> {
+async function mergeBaseWith(
+  git: GitRunner,
+  checkout: string,
+  ref: string,
+): Promise<string | null> {
   if ((await revParse(git, checkout, ref)) === null) return null;
-  const result = await git.run(checkout, ['merge-base', 'HEAD', ref], { ...REV_OPTIONS, okCodes: [0, 1] });
+  const result = await git.run(checkout, ['merge-base', 'HEAD', ref], {
+    ...REV_OPTIONS,
+    okCodes: [0, 1],
+  });
   if (result.timedOut) throw new LibraryUserError(PROJECT_DIFF_TEXT.timeout);
   const sha = result.stdout.trim();
   return result.code === 0 && SHA_PATTERN.test(sha) ? sha : null;
 }
 
-async function isAncestor(git: GitRunner, checkout: string, ancestor: string, descendant: string): Promise<boolean> {
+async function isAncestor(
+  git: GitRunner,
+  checkout: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
   // Exit 1 is the "not an ancestor" answer.
   const result = await git.run(checkout, ['merge-base', '--is-ancestor', ancestor, descendant], {
     ...REV_OPTIONS,
@@ -226,7 +267,12 @@ async function untrackedFiles(
     if (!result.ok) continue;
     left -= Buffer.byteLength(result.stdout);
     const [file] = parsePatch(result.stdout, result.truncated);
-    if (file !== undefined) files.push({ ...file, path: filePath, status: file.status === 'binary' ? 'binary' : 'added' });
+    if (file !== undefined)
+      files.push({
+        ...file,
+        path: filePath,
+        status: file.status === 'binary' ? 'binary' : 'added',
+      });
     if (result.truncated) return { files, truncated: true, reason: PROJECT_DIFF_TEXT.truncated };
   }
   // Cut by bytes: how many files exist is unknown, so say "too large", not "more than 100".
@@ -240,7 +286,9 @@ async function untrackedFiles(
 /** Unquotes a path git printed in C-style quotes (only when it holds special characters). */
 function unquote(raw: string): string {
   if (!raw.startsWith('"') || !raw.endsWith('"')) return raw;
-  return raw.slice(1, -1).replace(/\\(["\\tn])/g, (_m, c: string) => (c === 't' ? '\t' : c === 'n' ? '\n' : c));
+  return raw
+    .slice(1, -1)
+    .replace(/\\(["\\tn])/g, (_m, c: string) => (c === 't' ? '\t' : c === 'n' ? '\n' : c));
 }
 
 /** `diff --git a/X b/X` header path when both sides are the same file. */
@@ -255,12 +303,16 @@ function headerPath(line: string): string | null {
   if (!Number.isInteger(half)) return null;
   const left = rest.slice(0, half);
   const right = rest.slice(half + 1);
-  return left.startsWith('a/') && right.startsWith('b/') && left.slice(2) === right.slice(2) ? right.slice(2) : null;
+  return left.startsWith('a/') && right.startsWith('b/') && left.slice(2) === right.slice(2)
+    ? right.slice(2)
+    : null;
 }
 
 /** Splits a unified patch into files and hunks. A cut-off last file is dropped when truncated. */
 export function parsePatch(patch: string, truncated: boolean): ProjectDiffFile[] {
-  const blocks = patch.split(/^(?=diff --git )/m).filter((block) => block.startsWith('diff --git '));
+  const blocks = patch
+    .split(/^(?=diff --git )/m)
+    .filter((block) => block.startsWith('diff --git '));
   if (truncated && blocks.length > 0) blocks.pop();
   const files: ProjectDiffFile[] = [];
   for (const block of blocks) {
@@ -295,16 +347,23 @@ function parseBlock(block: string): ProjectDiffFile | null {
     if (line.startsWith('@@')) current = { header: line, body: [] };
     else if (line.startsWith('new file mode')) status = 'added';
     else if (line.startsWith('deleted file mode')) status = 'deleted';
-    else if (line.startsWith('rename from ')) { oldPath = unquote(line.slice(12)); status = 'renamed'; }
-    else if (line.startsWith('rename to ')) path = unquote(line.slice(10));
-    else if (line.startsWith('copy from ')) { oldPath = unquote(line.slice(10)); status = 'copied'; }
-    else if (line.startsWith('copy to ')) path = unquote(line.slice(8));
+    else if (line.startsWith('rename from ')) {
+      oldPath = unquote(line.slice(12));
+      status = 'renamed';
+    } else if (line.startsWith('rename to ')) path = unquote(line.slice(10));
+    else if (line.startsWith('copy from ')) {
+      oldPath = unquote(line.slice(10));
+      status = 'copied';
+    } else if (line.startsWith('copy to ')) path = unquote(line.slice(8));
     else if (line.startsWith('Binary files ') || line === 'GIT binary patch') status = 'binary';
-    else if (line.startsWith('+++ ') && line !== '+++ /dev/null') path = stripPrefix(unquote(line.slice(4)), 'b/');
-    else if (line.startsWith('--- ') && line !== '--- /dev/null' && path === null) path = stripPrefix(unquote(line.slice(4)), 'a/');
+    else if (line.startsWith('+++ ') && line !== '+++ /dev/null')
+      path = stripPrefix(unquote(line.slice(4)), 'b/');
+    else if (line.startsWith('--- ') && line !== '--- /dev/null' && path === null)
+      path = stripPrefix(unquote(line.slice(4)), 'a/');
   }
   if (current !== null) hunks.push({ header: current.header, content: current.body.join('\n') });
-  if (path === null || !safeRelative(path) || (oldPath !== undefined && !safeRelative(oldPath))) return null;
+  if (path === null || !safeRelative(path) || (oldPath !== undefined && !safeRelative(oldPath)))
+    return null;
   return {
     path,
     ...(oldPath === undefined ? {} : { oldPath }),

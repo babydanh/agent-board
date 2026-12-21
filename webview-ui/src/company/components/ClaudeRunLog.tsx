@@ -30,7 +30,13 @@ export function ClaudeRunLog({ client, state, sessionId, running }: ClaudeRunLog
 
   return (
     <div data-testid="claude-run-log" className="mt-1 max-h-[60vh] overflow-y-auto">
-      <SessionActivityTab state={state} sessionId={sessionId} taskId={null} live={false} onJump={() => {}} />
+      <SessionActivityTab
+        state={state}
+        sessionId={sessionId}
+        taskId={null}
+        live={false}
+        onJump={() => {}}
+      />
     </div>
   );
 }

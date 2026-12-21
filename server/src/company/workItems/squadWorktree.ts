@@ -222,7 +222,12 @@ async function isCleanApartFromLineEndings(path: string, run: CommandRunner): Pr
   if (entries.length === 0) return true;
   // Only " M" (modified in the working tree, nothing staged) can be a line-ending rewrite.
   if (!entries.every((line) => line.startsWith(' M '))) return false;
-  const content = await run('git', ['diff', '--ignore-cr-at-eol', '--quiet'], path, LIST_TIMEOUT_MS);
+  const content = await run(
+    'git',
+    ['diff', '--ignore-cr-at-eol', '--quiet'],
+    path,
+    LIST_TIMEOUT_MS,
+  );
   if (content.code !== 0) return false;
   const files = entries.map((line) => line.slice(3));
   requireOk(await run('git', ['checkout', '--', ...files], path, LIST_TIMEOUT_MS), 'git checkout');
@@ -234,6 +239,13 @@ async function isCleanApartFromLineEndings(path: string, run: CommandRunner): Pr
 /** Whether merging the branch into origin/main changes nothing: its content already landed (a squash). */
 async function contentInMain(repo: string, branch: string, run: CommandRunner): Promise<boolean> {
   const tree = await run('git', ['rev-parse', 'origin/main^{tree}'], repo, LIST_TIMEOUT_MS);
-  const merged = await run('git', ['merge-tree', '--write-tree', 'origin/main', branch], repo, LIST_TIMEOUT_MS);
-  return tree.code === 0 && merged.code === 0 && merged.stdout.split(/\r?\n/)[0] === tree.stdout.trim();
+  const merged = await run(
+    'git',
+    ['merge-tree', '--write-tree', 'origin/main', branch],
+    repo,
+    LIST_TIMEOUT_MS,
+  );
+  return (
+    tree.code === 0 && merged.code === 0 && merged.stdout.split(/\r?\n/)[0] === tree.stdout.trim()
+  );
 }

@@ -29,6 +29,9 @@ export async function openPickedFolder(client: CompanyClient): Promise<FolderOpe
   const picked = await pickFolder(client);
   if (picked === null) return 'cancelled';
   if ('notice' in picked) return picked;
-  const refused = failureNotice(await client.waitForCommand(client.openWorkspace(picked.path)), OPEN_FALLBACK);
+  const refused = failureNotice(
+    await client.waitForCommand(client.openWorkspace(picked.path)),
+    OPEN_FALLBACK,
+  );
   return refused === null ? 'opened' : { notice: refused };
 }

@@ -18,7 +18,15 @@ import { failureNotice } from '../commandResults.js';
 import type { CompanyClient, CompanyCommandHandle } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';
 import { useNow } from '../useNow.js';
-import { followUpDraftFor, NEXT_STEP_LABEL, type NextStep, type NextStepAction, nextStepFor, retryAssignee, summaryLine } from '../workItemNextStep.js';
+import {
+  followUpDraftFor,
+  NEXT_STEP_LABEL,
+  type NextStep,
+  type NextStepAction,
+  nextStepFor,
+  retryAssignee,
+  summaryLine,
+} from '../workItemNextStep.js';
 import {
   conflictText,
   isParkedAssignee,
@@ -114,7 +122,9 @@ export function WorkItemPanel({
   const [sent, setSent] = useState<SentCommand | null>(null);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [reassigning, setReassigning] = useState(false);
-  const [confirming, setConfirming] = useState<'cancel' | 'failed' | 'cleanWorktree' | 'cloudPush' | null>(null);
+  const [confirming, setConfirming] = useState<
+    'cancel' | 'failed' | 'cleanWorktree' | 'cloudPush' | null
+  >(null);
   const followUpRef = useRef<HTMLTextAreaElement>(null);
   const handledActionToken = useRef<number | null>(null);
 
@@ -152,7 +162,8 @@ export function WorkItemPanel({
           : action === 'judge'
             ? client.judgeWorkItem(workspacePath, id)
             : client.requestSquadFromWorkItem(workspacePath, id);
-      const panelAction: PanelAction = action === 'done' ? 'verdict' : action === 'judge' ? 'judge' : 'squad';
+      const panelAction: PanelAction =
+        action === 'done' ? 'verdict' : action === 'judge' ? 'judge' : 'squad';
       setLocalNotice(failureNotice(command, FALLBACK_NOTICE[panelAction]));
       setSent(command.ok ? { requestId: command.requestId, action: panelAction } : null);
     }
@@ -262,7 +273,9 @@ export function WorkItemPanel({
   const step = nextStepFor(item, waitText, canCleanWorktree);
   // The next step's buttons lead; the row below keeps only the moves it does not offer. While the
   // agent or the judge works, the only move left is to stop it ("Hỏng"): no verdict before it ends.
-  const inStep = new Set<string>(step.tone === 'wait' ? ['finish', 'rejudge', 'reassign', 'cleanWorktree'] : step.actions);
+  const inStep = new Set<string>(
+    step.tone === 'wait' ? ['finish', 'rejudge', 'reassign', 'cleanWorktree'] : step.actions,
+  );
   const runStep = (action: NextStepAction): void => {
     if (action === 'rejudge') send('judge', client.judgeWorkItem(workspacePath, id));
     else if (action === 'finish') send('verdict', client.markWorkItem(workspacePath, id, 'done'));
@@ -270,18 +283,19 @@ export function WorkItemPanel({
       // Asking for more starts from what the judge found missing; an answer to the agent starts empty.
       if (action === 'followUp' && draft.trim() === '') setDraft(followUpDraftFor(item));
       followUpRef.current?.focus();
-    }
-    else if (action === 'reassign') openReassign();
+    } else if (action === 'reassign') openReassign();
     else if (action === 'retry') {
       // Tried again as it was filed: same repo, role, areas and agent; the board picks who runs it.
-      send('assign', client.assignWorkItem(workspacePath, id, retryAssignee(item), {
-        ...(item.repo === undefined ? {} : { repo: item.repo }),
-        ...(item.role === undefined ? {} : { role: item.role }),
-        ...(item.areas === undefined ? {} : { areas: item.areas }),
-        ...(item.agent === undefined ? {} : { agent: item.agent }),
-      }));
-    }
-    else if (action === 'cleanWorktree') setConfirming('cleanWorktree');
+      send(
+        'assign',
+        client.assignWorkItem(workspacePath, id, retryAssignee(item), {
+          ...(item.repo === undefined ? {} : { repo: item.repo }),
+          ...(item.role === undefined ? {} : { role: item.role }),
+          ...(item.areas === undefined ? {} : { areas: item.areas }),
+          ...(item.agent === undefined ? {} : { agent: item.agent }),
+        }),
+      );
+    } else if (action === 'cleanWorktree') setConfirming('cleanWorktree');
     else setConfirming('cancel');
   };
 
@@ -302,7 +316,8 @@ export function WorkItemPanel({
             <p className="mt-1 text-xs text-text">
               <span className="font-medium">{delivery.text}</span>
               <span className="text-text-muted">
-                {' '}· nhánh {item.delivery.branch}
+                {' '}
+                · nhánh {item.delivery.branch}
                 {/* After a squash merge the branch's own commits stay unknown to main by hash; the content is there. */}
                 {item.delivery.inMain
                   ? ' · nội dung đã có trong main'
@@ -310,8 +325,12 @@ export function WorkItemPanel({
                 {item.delivery.inStaging === null ? ' · repo không có staging' : ''}
               </span>
             </p>
-            <p className="mt-1 break-words text-xs text-text-muted">Tiếp theo: {delivery.nextStep}</p>
-            {delivery.stale !== null && <p className="mt-1 text-2xs text-warning">Lưu ý: {delivery.stale}.</p>}
+            <p className="mt-1 break-words text-xs text-text-muted">
+              Tiếp theo: {delivery.nextStep}
+            </p>
+            {delivery.stale !== null && (
+              <p className="mt-1 text-2xs text-warning">Lưu ý: {delivery.stale}.</p>
+            )}
           </section>
         );
       })()}
@@ -321,8 +340,8 @@ export function WorkItemPanel({
           <p className="mt-1 text-xs text-text">
             <a href={item.cloud.url} target="_blank" rel="noreferrer" className="underline">
               Issue #{item.cloud.issue}
-            </a>
-            {' '}· {WORK_ITEM_CLOUD_LABELS[item.cloud.state]}
+            </a>{' '}
+            · {WORK_ITEM_CLOUD_LABELS[item.cloud.state]}
           </p>
           {item.cloud.summary && (
             <p className="mt-1 whitespace-pre-wrap break-words text-xs text-text-muted">
@@ -425,7 +444,10 @@ export function WorkItemPanel({
           <span className="text-text-muted">Giao: </span>
           {summaryLine(item.text, 110) ?? 'Nội dung việc'}
         </summary>
-        <p data-testid="work-item-text" className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary">
+        <p
+          data-testid="work-item-text"
+          className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary"
+        >
           {item.text}
         </p>
         {acceptance !== null && (
@@ -512,20 +534,12 @@ export function WorkItemPanel({
             </CompanyButton>
           )}
           {canCleanWorktree && !inStep.has('cleanWorktree') && (
-            <CompanyButton
-              size="sm"
-              disabled={busy}
-              onClick={() => setConfirming('cleanWorktree')}
-            >
+            <CompanyButton size="sm" disabled={busy} onClick={() => setConfirming('cleanWorktree')}>
               Dọn worktree
             </CompanyButton>
           )}
           {canPushToCloud && (
-            <CompanyButton
-              size="sm"
-              disabled={busy}
-              onClick={() => setConfirming('cloudPush')}
-            >
+            <CompanyButton size="sm" disabled={busy} onClick={() => setConfirming('cloudPush')}>
               Đẩy lên cloud
             </CompanyButton>
           )}
@@ -619,7 +633,9 @@ export function WorkItemPanel({
       )}
 
       <details className="px-2.5">
-        <summary className="cursor-pointer text-2xs text-text-muted">Lịch sử ({item.history.length})</summary>
+        <summary className="cursor-pointer text-2xs text-text-muted">
+          Lịch sử ({item.history.length})
+        </summary>
         <ol className="mt-1.5 flex flex-col gap-1.5">
           {item.history.map((event, index) => (
             <HistoryRow key={`${event.at}:${event.kind}:${index}`} event={event} now={now} />
@@ -666,16 +682,37 @@ const STEP_TONE: Record<NextStep['tone'], string> = {
 };
 
 /** What the item asks for now, and the buttons that do it. */
-function NextStepBanner({ step, busy, onAction }: { step: NextStep; busy: boolean; onAction: (action: NextStepAction) => void }) {
+function NextStepBanner({
+  step,
+  busy,
+  onAction,
+}: {
+  step: NextStep;
+  busy: boolean;
+  onAction: (action: NextStepAction) => void;
+}) {
   return (
-    <section aria-label="Bước tiếp theo" data-testid="work-item-next-step" className={`mx-2.5 rounded-(--company-radius-sm) border bg-well p-2 ${STEP_TONE[step.tone]}`}>
+    <section
+      aria-label="Bước tiếp theo"
+      data-testid="work-item-next-step"
+      className={`mx-2.5 rounded-(--company-radius-sm) border bg-well p-2 ${STEP_TONE[step.tone]}`}
+    >
       <p className="text-sm font-semibold">{step.title}</p>
-      {step.detail !== undefined && <p className="mt-0.5 text-2xs text-text-secondary">{step.detail}</p>}
+      {step.detail !== undefined && (
+        <p className="mt-0.5 text-2xs text-text-secondary">{step.detail}</p>
+      )}
       {step.actions.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {step.actions.map((action, index) => (
             // Xoá never leads: red text on the accent fill could not be read.
-            <CompanyButton key={action} size="sm" variant={index === 0 && action !== 'remove' ? 'accent' : undefined} className={action === 'remove' ? 'text-danger' : undefined} disabled={busy} onClick={() => onAction(action)}>
+            <CompanyButton
+              key={action}
+              size="sm"
+              variant={index === 0 && action !== 'remove' ? 'accent' : undefined}
+              className={action === 'remove' ? 'text-danger' : undefined}
+              disabled={busy}
+              onClick={() => onAction(action)}
+            >
               {NEXT_STEP_LABEL[action]}
             </CompanyButton>
           ))}

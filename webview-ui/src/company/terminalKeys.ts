@@ -16,7 +16,10 @@ export interface TerminalKeyEvent {
 
 export type TerminalClipboardAction = 'copy' | 'paste';
 
-export function terminalClipboardKey(event: TerminalKeyEvent, hasSelection: boolean): TerminalClipboardAction | null {
+export function terminalClipboardKey(
+  event: TerminalKeyEvent,
+  hasSelection: boolean,
+): TerminalClipboardAction | null {
   if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) return null;
   const key = event.key.toLowerCase();
   if (key === 'c') return hasSelection ? 'copy' : null;

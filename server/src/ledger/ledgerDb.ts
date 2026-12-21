@@ -187,9 +187,7 @@ class SqliteLedgerSource implements LedgerSource {
   }
 
   sessionRows(): SessionRow[] {
-    return this.read([], (db) =>
-      rowsOf(db.prepare(SESSIONS_SQL).all()).map(sessionRowOf),
-    );
+    return this.read([], (db) => rowsOf(db.prepare(SESSIONS_SQL).all()).map(sessionRowOf));
   }
 
   eventRows(sinceTs: string): EventRow[] {

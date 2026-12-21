@@ -23,12 +23,16 @@ export interface SessionStopDeps {
 
 export function stopLedgerSession(sessionId: string, deps: SessionStopDeps): void {
   const row = deps.sessionRows().find((candidate) => candidate.sessionId === sessionId);
-  if (row === undefined || row.endedAt !== null) throw new LibraryUserError('Phiên này đã kết thúc.');
+  if (row === undefined || row.endedAt !== null)
+    throw new LibraryUserError('Phiên này đã kết thúc.');
   if (row.agentKind?.toLowerCase() === 'sub') {
-    throw new LibraryUserError('Subagent chạy chung tiến trình với phiên cha: tắt phiên cha để dừng nó.');
+    throw new LibraryUserError(
+      'Subagent chạy chung tiến trình với phiên cha: tắt phiên cha để dừng nó.',
+    );
   }
   const pid = row.pid;
-  if (pid === null || !Number.isInteger(pid) || pid <= 0) throw new LibraryUserError('Sổ hoạt động không ghi tiến trình của phiên này.');
+  if (pid === null || !Number.isInteger(pid) || pid <= 0)
+    throw new LibraryUserError('Sổ hoạt động không ghi tiến trình của phiên này.');
   if (pid === deps.selfPid) throw new LibraryUserError('Đây là tiến trình của chính board.');
   if (!deps.isAlive(pid)) throw new LibraryUserError('Tiến trình của phiên đã dừng.');
   deps.killTree(pid);

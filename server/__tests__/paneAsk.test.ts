@@ -20,7 +20,14 @@ const QUESTION_MENU = [
   ' Enter to select · ↑/↓ to navigate · Esc to cancel',
 ].join('\n');
 
-const IDLE_PROMPT = ['● Done. The report is written.', '', '────────────', '❯ ', '────────────', '  ⏵⏵ auto mode on (shift+tab to cycle)'].join('\n');
+const IDLE_PROMPT = [
+  '● Done. The report is written.',
+  '',
+  '────────────',
+  '❯ ',
+  '────────────',
+  '  ⏵⏵ auto mode on (shift+tab to cycle)',
+].join('\n');
 
 describe('screenAsksUser', () => {
   it('recognises a permission menu and a question menu', () => {
@@ -46,7 +53,9 @@ describe('screenAsksUser', () => {
 
 describe('askedQuestion', () => {
   it('TC-CLOUD-ASK-01 reads the question above the options, then the options', () => {
-    expect(askedQuestion(QUESTION_MENU)).toBe('Which database should the report use? — 1. Postgres / 2. SQLite');
+    expect(askedQuestion(QUESTION_MENU)).toBe(
+      'Which database should the report use? — 1. Postgres / 2. SQLite',
+    );
     expect(askedQuestion(PERMISSION_MENU)).toBe(
       'Allow this read outside the working directories? — 1. Yes, and keep allowing any reads outside the working directories / 2. No, and block reads outside the working directories from now on / 3. No, and ask again next time',
     );
@@ -65,7 +74,14 @@ describe('askedQuestion', () => {
 
 describe('parsePanePeek', () => {
   it('splits the dump per session and keeps only the sessions that ask, with their question', () => {
-    const dump = ['@@BOARD-PEEK@@ fix-aqp', PERMISSION_MENU, '@@BOARD-PEEK@@ audit-aqp', IDLE_PROMPT, '@@BOARD-PEEK@@ other', QUESTION_MENU].join('\n');
+    const dump = [
+      '@@BOARD-PEEK@@ fix-aqp',
+      PERMISSION_MENU,
+      '@@BOARD-PEEK@@ audit-aqp',
+      IDLE_PROMPT,
+      '@@BOARD-PEEK@@ other',
+      QUESTION_MENU,
+    ].join('\n');
     const asking = parsePanePeek(dump);
     expect([...asking.keys()].sort()).toEqual(['fix-aqp', 'other']);
     expect(asking.get('other')).toContain('Which database should the report use?');

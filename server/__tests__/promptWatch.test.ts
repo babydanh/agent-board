@@ -19,7 +19,8 @@ function snapshot(...machines: Machine[]): FleetSnapshotMessage {
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-const promptsOf = (snap: FleetSnapshotMessage, name: string) => snap.machines[0]?.tmuxSessions?.find((s) => s.name === name)?.recentRequests;
+const promptsOf = (snap: FleetSnapshotMessage, name: string) =>
+  snap.machines[0]?.tmuxSessions?.find((s) => s.name === name)?.recentRequests;
 
 describe('createPromptWatch', () => {
   it('never waits: the first snapshot is unchanged, the next carries the prompts', async () => {
@@ -30,7 +31,10 @@ describe('createPromptWatch', () => {
     await flush();
 
     expect(peek).toHaveBeenCalledWith('danh1');
-    expect(promptsOf(watch.annotate(snapshot(machine('danh1', ['fix']))), 'fix')).toEqual(['new', 'old']);
+    expect(promptsOf(watch.annotate(snapshot(machine('danh1', ['fix']))), 'fix')).toEqual([
+      'new',
+      'old',
+    ]);
   });
 
   it('does not read an offline machine', async () => {
@@ -61,10 +65,13 @@ describe('createPromptWatch', () => {
   it('keeps the last good answer when a later read fails', async () => {
     let now = 0;
     let fail = false;
-    const watch = createPromptWatch(async () => {
-      if (fail) throw new Error('timeout');
-      return new Map([['fix', ['kept']]]);
-    }, () => now);
+    const watch = createPromptWatch(
+      async () => {
+        if (fail) throw new Error('timeout');
+        return new Map([['fix', ['kept']]]);
+      },
+      () => now,
+    );
     watch.annotate(snapshot(machine('danh1', ['fix'])));
     await flush();
     fail = true;
@@ -77,7 +84,12 @@ describe('createPromptWatch', () => {
 
   it('starts only one read per machine at a time', async () => {
     let release: () => void = () => undefined;
-    const peek = vi.fn(() => new Promise<Map<string, string[]>>((resolve) => { release = () => resolve(new Map()); }));
+    const peek = vi.fn(
+      () =>
+        new Promise<Map<string, string[]>>((resolve) => {
+          release = () => resolve(new Map());
+        }),
+    );
     const watch = createPromptWatch(peek, () => 0);
     watch.annotate(snapshot(machine('danh1', ['fix'])));
     watch.annotate(snapshot(machine('danh1', ['fix'])));

@@ -38,7 +38,8 @@ export function LedgerSidePanels({ view }: { view: LedgerView }) {
                 className="truncate text-sm text-text-secondary"
                 title={`${nameOf(view, notice.fromSession)} → ${nameOf(view, notice.toSession)} · ${notice.content}`}
               >
-                {nameOf(view, notice.fromSession)} → {nameOf(view, notice.toSession)} · {notice.content}
+                {nameOf(view, notice.fromSession)} → {nameOf(view, notice.toSession)} ·{' '}
+                {notice.content}
               </li>
             ))}
           </ul>

@@ -20,7 +20,11 @@
 import { randomUUID } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 
-import type { CompanyTerminalGateway, CompanyTerminalHandle, TerminalPeek } from './clientCommands.js';
+import type {
+  CompanyTerminalGateway,
+  CompanyTerminalHandle,
+  TerminalPeek,
+} from './clientCommands.js';
 import { CompanyError } from './companyError.js';
 import {
   COMPANY_DEFAULT_TERMINAL_COLS,
@@ -133,7 +137,10 @@ export class RunnerTerminalGateway implements CompanyTerminalGateway {
       onExit: (listener) =>
         events((event) => {
           if (event.type !== 'exit' || event.sessionId !== key) return;
-          listener({ exitCode: event.exitCode, ...(event.signal === undefined ? {} : { signal: event.signal }) });
+          listener({
+            exitCode: event.exitCode,
+            ...(event.signal === undefined ? {} : { signal: event.signal }),
+          });
         }),
     };
   }

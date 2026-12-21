@@ -1,4 +1,9 @@
-import { AGENT_ENGINES, type AgentEngine,agentEngineForCommand, agentEngineForKind } from '../../../core/src/agentEngines.js';
+import {
+  AGENT_ENGINES,
+  type AgentEngine,
+  agentEngineForCommand,
+  agentEngineForKind,
+} from '../../../core/src/agentEngines.js';
 import type { FleetMachineSnapshot, LedgerSession } from '../../../core/src/messages.js';
 
 export type UnifiedAgentEngine = AgentEngine | 'unknown';
@@ -39,7 +44,7 @@ export function buildUnifiedAgentSessions(
       machine: 'local',
       cwd: session.cwd,
       branch: session.branch,
-      status: session.open ? session.live ? 'running' : 'idle' : 'ended',
+      status: session.open ? (session.live ? 'running' : 'idle') : 'ended',
       agentKind: session.agentKind,
     };
   });
@@ -68,9 +73,10 @@ export function filterUnifiedAgentSessions(
   sessions: readonly UnifiedAgentSession[],
   filter: UnifiedAgentSessionFilter,
 ): UnifiedAgentSession[] {
-  return sessions.filter((session) =>
-    (filter.engine === 'all' || session.engine === filter.engine) &&
-    (filter.machine === 'all' || session.machine === filter.machine),
+  return sessions.filter(
+    (session) =>
+      (filter.engine === 'all' || session.engine === filter.engine) &&
+      (filter.machine === 'all' || session.machine === filter.machine),
   );
 }
 
@@ -81,5 +87,7 @@ function engineLabel(engine: UnifiedAgentEngine, kind?: string): string {
 }
 
 function iconFor(engine: UnifiedAgentEngine): string {
-  return engine === 'unknown' ? '·' : AGENT_ENGINES.find((candidate) => candidate.id === engine)?.icon ?? '·';
+  return engine === 'unknown'
+    ? '·'
+    : (AGENT_ENGINES.find((candidate) => candidate.id === engine)?.icon ?? '·');
 }

@@ -88,7 +88,9 @@ export function usePromptImages(
         added.push({ path: result.path, url: entry.url });
       } else {
         URL.revokeObjectURL(entry.url);
-        onNotice((result !== undefined && 'reason' in result && result.reason) || IMAGE_SAVE_FALLBACK);
+        onNotice(
+          (result !== undefined && 'reason' in result && result.reason) || IMAGE_SAVE_FALLBACK,
+        );
       }
     }
     updateImages((current) => ({
@@ -102,7 +104,10 @@ export function usePromptImages(
     const gone = saved.filter((preview) => !draftText.includes(preview.path));
     if (gone.length === 0) return;
     for (const preview of gone) URL.revokeObjectURL(preview.url);
-    updateImages((current) => ({ ...current, saved: current.saved.filter((preview) => !gone.includes(preview)) }));
+    updateImages((current) => ({
+      ...current,
+      saved: current.saved.filter((preview) => !gone.includes(preview)),
+    }));
   }, [draftText, saved]);
 
   const attach = (files: readonly File[]) => {
@@ -123,7 +128,10 @@ export function usePromptImages(
             dataBase64,
             ...(machine === undefined ? {} : { machine }),
           });
-          updateImages((current) => ({ ...current, pending: [...current.pending, { id, url: URL.createObjectURL(file) }] }));
+          updateImages((current) => ({
+            ...current,
+            pending: [...current.pending, { id, url: URL.createObjectURL(file) }],
+          }));
         },
         () => onNotice(IMAGE_SAVE_FALLBACK),
       );

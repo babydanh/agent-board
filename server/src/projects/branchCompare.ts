@@ -1,4 +1,7 @@
-import type { ProjectBranchCompareMessage, ProjectBranchCompareRequestMessage } from '../../../core/src/messages.js';
+import type {
+  ProjectBranchCompareMessage,
+  ProjectBranchCompareRequestMessage,
+} from '../../../core/src/messages.js';
 import { createGitRunner, type GitRunner } from '../ledger/git.js';
 import type { ProcessRunner } from '../ledger/processRunner.js';
 import { compareProjectBranches } from './branchCompareEngine.js';
@@ -8,7 +11,9 @@ export interface ProjectBranchCompareServices {
   readonly git: GitRunner;
 }
 
-export function createProjectBranchCompareServices(runtime: { readonly runProcess: ProcessRunner }): ProjectBranchCompareServices {
+export function createProjectBranchCompareServices(runtime: {
+  readonly runProcess: ProcessRunner;
+}): ProjectBranchCompareServices {
   return { git: createGitRunner(runtime.runProcess) };
 }
 

@@ -10,10 +10,18 @@ import type { HerdrLink } from '../herdr/herdrLink.js';
 import type { ProcessRunner } from '../ledger/processRunner.js';
 import type { ProjectSessionServices } from './newSession.js';
 
-type SessionCoordinator = Pick<CompanyCoordinator, 'openNewChat' | 'submitPrompt' | 'sessionForNative' | 'snapshot' | 'controlSession'>;
+type SessionCoordinator = Pick<
+  CompanyCoordinator,
+  'openNewChat' | 'submitPrompt' | 'sessionForNative' | 'snapshot' | 'controlSession'
+>;
 
 /** How a board chat with no process comes back: a parked or paused one resumes, a stopped or crashed one restarts. */
-const REOPEN_ACTION: Readonly<Record<string, 'resume' | 'restart'>> = { parked: 'resume', paused: 'resume', stopped: 'restart', crashed: 'restart' };
+const REOPEN_ACTION: Readonly<Record<string, 'resume' | 'restart'>> = {
+  parked: 'resume',
+  paused: 'resume',
+  stopped: 'restart',
+  crashed: 'restart',
+};
 
 /** A Claude opened from the Project tree never asks for permission (the user's choice: these are their own repos). */
 const CLAUDE_START_ARGS = ['--dangerously-skip-permissions'] as const;
@@ -34,7 +42,11 @@ export interface ProjectSessionRuntimeOptions {
 export function createPrepareWorktree(input: {
   readonly effectivePrepareFor: (folder: string) => Promise<ProjectPrepareScript | undefined>;
   readonly runProcess: ProcessRunner;
-}): (args: { readonly folder: string; readonly repo: string; readonly worktree: string }) => Promise<void> {
+}): (args: {
+  readonly folder: string;
+  readonly repo: string;
+  readonly worktree: string;
+}) => Promise<void> {
   return async ({ folder, worktree }) => {
     const script = await input.effectivePrepareFor(folder);
     if (script === undefined) return;
@@ -47,13 +59,17 @@ export function createPrepareWorktree(input: {
       maxBytes: MAX_PROCESS_OUTPUT_BYTES,
     });
     if (!result.ok) {
-      const detail = result.timedOut ? 'đã hết thời gian' : result.stderr.trim() || `mã ${result.code ?? 1}`;
+      const detail = result.timedOut
+        ? 'đã hết thời gian'
+        : result.stderr.trim() || `mã ${result.code ?? 1}`;
       throw new Error(detail);
     }
   };
 }
 /** Adapt the real folder runtimes to the small Project session service surface. */
-export function createProjectSessionRuntime(options: ProjectSessionRuntimeOptions): ProjectSessionServices {
+export function createProjectSessionRuntime(
+  options: ProjectSessionRuntimeOptions,
+): ProjectSessionServices {
   return {
     effectiveSettings: options.effectiveSettings,
     async runGit(file, argv, cwd, timeoutMs) {
@@ -115,16 +131,27 @@ export function createProjectSessionRuntime(options: ProjectSessionRuntimeOption
     async reopenBoardChat({ nativeSessionId, cwd, prompt }) {
       // Folders nest (a repo and a worktree beside it may both be board folders): only the one whose
       // board ran this session can reopen it, and missing it would start a second process on its file.
-      for (const folder of options.boardFolders().filter((candidate) => isInsideRepo(cwd, candidate))) {
+      for (const folder of options
+        .boardFolders()
+        .filter((candidate) => isInsideRepo(cwd, candidate))) {
         const coordinator = await options.coordinatorFor(folder);
         const sessionId = coordinator.sessionForNative?.(nativeSessionId) ?? null;
-        const session = coordinator.snapshot().sessions.find((candidate) => candidate.id === sessionId);
+        const session = coordinator
+          .snapshot()
+          .sessions.find((candidate) => candidate.id === sessionId);
         if (sessionId === null || session === undefined) continue;
         const action = REOPEN_ACTION[session.status];
-        if (action !== undefined) await coordinator.controlSession(sessionId, action, session.runEpoch);
+        if (action !== undefined)
+          await coordinator.controlSession(sessionId, action, session.runEpoch);
         const text = prompt.trim();
         if (text !== '') {
-          await coordinator.submitPrompt({ requestId: randomUUID(), text, targetSessionId: sessionId, delivery: 'prompt', mode: 'chat' });
+          await coordinator.submitPrompt({
+            requestId: randomUUID(),
+            text,
+            targetSessionId: sessionId,
+            delivery: 'prompt',
+            mode: 'chat',
+          });
         }
         return { folder, sessionId };
       }

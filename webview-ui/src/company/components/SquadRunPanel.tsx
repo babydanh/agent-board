@@ -7,7 +7,13 @@
 
 import { useRef, useState } from 'react';
 
-import type { SquadDependency, SquadEvent, SquadLeaderLive, SquadProposal, WorkItemAssignee } from '../../../../core/src/messages.js';
+import type {
+  SquadDependency,
+  SquadEvent,
+  SquadLeaderLive,
+  SquadProposal,
+  WorkItemAssignee,
+} from '../../../../core/src/messages.js';
 import { relativeTimeVi } from '../agentSidebarView.js';
 import { assigneeOptionsFor } from '../assigneeOptions.js';
 import type { CompanyClient } from '../companyClient.js';
@@ -54,7 +60,6 @@ export interface SquadRunPanelProps {
   onOpenHolder: (assignee: WorkItemAssignee) => void;
 }
 
-
 export function SquadRunPanel({
   client,
   state,
@@ -87,10 +92,12 @@ export function SquadRunPanel({
   const error = run.status === 'failed' ? run.error?.trim() || 'Đội gặp lỗi.' : null;
   const actions = squadRunActions(run.status);
   const canRemove = actions.remove && (!isCompact || run.status !== 'done' || run.closed);
-  const proposalIds = new Set(run.proposalIds ?? (run.proposal === undefined ? [] : [run.proposal.id]));
+  const proposalIds = new Set(
+    run.proposalIds ?? (run.proposal === undefined ? [] : [run.proposal.id]),
+  );
   const childItems = isCompact
-    ? workItemsOf(state, workspacePath).items
-        .filter((item) => item.squadRunId !== undefined && proposalIds.has(item.squadRunId))
+    ? workItemsOf(state, workspacePath)
+        .items.filter((item) => item.squadRunId !== undefined && proposalIds.has(item.squadRunId))
         .sort((left, right) => left.sequence - right.sequence)
     : [];
   const cancelRun = (): void => {
@@ -121,7 +128,10 @@ export function SquadRunPanel({
         </span>
         {progress !== null && <span className="tabular-nums">{progress}</span>}
       </div>
-      <p className={`whitespace-pre-wrap break-words text-text ${isCompact ? 'line-clamp-3' : ''}`} title={run.request}>
+      <p
+        className={`whitespace-pre-wrap break-words text-text ${isCompact ? 'line-clamp-3' : ''}`}
+        title={run.request}
+      >
         {run.request}
       </p>
       {isCompact && run.status === 'proposed' && !autoApprovalFailed && (
@@ -139,7 +149,10 @@ export function SquadRunPanel({
         />
       )}
       {isCompact && run.status === 'done' && note !== '' && (
-        <section aria-label="Bản tổng kết" className="rounded-(--company-radius-sm) border border-accent/40 bg-accent/10 p-3">
+        <section
+          aria-label="Bản tổng kết"
+          className="rounded-(--company-radius-sm) border border-accent/40 bg-accent/10 p-3"
+        >
           <h3 className="mb-1 font-semibold text-text">Bản tổng kết</h3>
           <p className="whitespace-pre-wrap break-words text-text">{note}</p>
         </section>
@@ -149,7 +162,9 @@ export function SquadRunPanel({
       )}
       {isCompact && run.status === 'done' && !run.closed && (
         <section aria-label="Trả lời trưởng đội" className="flex flex-col gap-2">
-          <label htmlFor="squad-leader-reply" className="font-semibold text-text">Trả lời trưởng đội</label>
+          <label htmlFor="squad-leader-reply" className="font-semibold text-text">
+            Trả lời trưởng đội
+          </label>
           <textarea
             id="squad-leader-reply"
             className="min-h-20 rounded-(--company-radius-sm) border border-border bg-well p-2 text-text"
@@ -159,7 +174,12 @@ export function SquadRunPanel({
             onChange={(event) => setAnswer(event.currentTarget.value)}
           />
           <div className="flex flex-wrap gap-1.5">
-            <CompanyButton size="sm" variant="accent" disabled={command.pending || answer.trim() === ''} onClick={replyToLeader}>
+            <CompanyButton
+              size="sm"
+              variant="accent"
+              disabled={command.pending || answer.trim() === ''}
+              onClick={replyToLeader}
+            >
               Gửi
             </CompanyButton>
             <CompanyButton size="sm" disabled={command.pending} onClick={closeCompactRun}>
@@ -198,9 +218,13 @@ export function SquadRunPanel({
                     onClick={() => (hasLog ? onOpenHolder(item.assignee) : onOpenWorkItem(item.id))}
                   >
                     <span className="font-medium text-text">{repoName(item.repo)}</span>
-                    <span className="text-text-muted">{assigneeLabel(item.assignee, state, workspacePath)}</span>
+                    <span className="text-text-muted">
+                      {assigneeLabel(item.assignee, state, workspacePath)}
+                    </span>
                     <span className="text-text-muted">{statusWordVi(item.status)}</span>
-                    {result !== undefined && <span className="break-words text-text-secondary">{result}</span>}
+                    {result !== undefined && (
+                      <span className="break-words text-text-secondary">{result}</span>
+                    )}
                   </button>
                 </li>
               );
@@ -211,7 +235,11 @@ export function SquadRunPanel({
       {(actions.cancel || canRemove) && (
         <div className="flex flex-wrap gap-1.5">
           {actions.cancel && (
-            <CompanyButton size="sm" disabled={command.pending} onClick={() => setConfirming('cancel')}>
+            <CompanyButton
+              size="sm"
+              disabled={command.pending}
+              onClick={() => setConfirming('cancel')}
+            >
               Huỷ lượt
             </CompanyButton>
           )}
@@ -228,7 +256,11 @@ export function SquadRunPanel({
       )}
       {confirming !== null && (
         <ConfirmAction
-          message={confirming === 'cancel' ? 'Huỷ lượt Đội này? Việc đã duyệt vẫn tiếp tục.' : 'Xoá lượt Đội khỏi bảng? Việc đã tạo vẫn được giữ.'}
+          message={
+            confirming === 'cancel'
+              ? 'Huỷ lượt Đội này? Việc đã duyệt vẫn tiếp tục.'
+              : 'Xoá lượt Đội khỏi bảng? Việc đã tạo vẫn được giữ.'
+          }
           confirmLabel={confirming === 'cancel' ? 'Huỷ lượt' : 'Xoá khỏi bảng'}
           danger
           disabled={command.pending || removeCommand.pending}
@@ -238,7 +270,9 @@ export function SquadRunPanel({
       )}
       {isCompact ? (
         <details>
-          <summary className="cursor-pointer text-2xs font-semibold text-text-muted">Lịch sử</summary>
+          <summary className="cursor-pointer text-2xs font-semibold text-text-muted">
+            Lịch sử
+          </summary>
           <HistoryList events={run.history} now={now} />
         </details>
       ) : (
@@ -271,14 +305,21 @@ function repoName(repo: string | undefined): string {
 function LeaderLiveBlock({ live, now }: { live: SquadLeaderLive | undefined; now: number }) {
   if (live === undefined) return null;
   const seconds = Math.max(0, Math.round((now - Date.parse(live.startedAt)) / 1000));
-  const head = live.phase === 'thinking'
-    ? `Đội trưởng đang suy nghĩ… ${seconds} giây${live.chars > 0 ? ` · ${live.chars.toLocaleString('vi-VN')} ký tự suy luận` : ''}`
-    : `Đội trưởng đang viết đề xuất… ${seconds} giây · ${live.chars.toLocaleString('vi-VN')} ký tự`;
+  const head =
+    live.phase === 'thinking'
+      ? `Đội trưởng đang suy nghĩ… ${seconds} giây${live.chars > 0 ? ` · ${live.chars.toLocaleString('vi-VN')} ký tự suy luận` : ''}`
+      : `Đội trưởng đang viết đề xuất… ${seconds} giây · ${live.chars.toLocaleString('vi-VN')} ký tự`;
   return (
-    <section aria-label="Đội trưởng đang làm" aria-live="polite" className="rounded-(--company-radius-sm) bg-well p-2">
+    <section
+      aria-label="Đội trưởng đang làm"
+      aria-live="polite"
+      className="rounded-(--company-radius-sm) bg-well p-2"
+    >
       <p className="text-2xs text-text-muted">{head}</p>
       {live.text !== undefined && live.text !== '' && (
-        <pre className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-2xs text-text-secondary">{live.text}</pre>
+        <pre className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-2xs text-text-secondary">
+          {live.text}
+        </pre>
       )}
     </section>
   );

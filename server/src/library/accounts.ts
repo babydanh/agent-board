@@ -3,7 +3,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import type { LibraryAccount, LibraryAccountLogin, LibraryCredential } from '../../../core/src/messages.js';
+import type {
+  LibraryAccount,
+  LibraryAccountLogin,
+  LibraryCredential,
+} from '../../../core/src/messages.js';
 import { LibraryUserError } from './libraryError.js';
 
 const ACCOUNT_CACHE_MS = 60_000;
@@ -44,11 +48,13 @@ export function mapClaudeStatus(output: string): ClaudeStatus {
     throw new Error('Không đọc được trạng thái Claude Code.');
   }
   const status = value as Record<string, unknown>;
-  if (typeof status.loggedIn !== 'boolean') throw new Error('Không đọc được trạng thái Claude Code.');
+  if (typeof status.loggedIn !== 'boolean')
+    throw new Error('Không đọc được trạng thái Claude Code.');
   return {
     loggedIn: status.loggedIn,
     authMethod: typeof status.authMethod === 'string' ? status.authMethod : undefined,
-    subscriptionType: typeof status.subscriptionType === 'string' ? status.subscriptionType : undefined,
+    subscriptionType:
+      typeof status.subscriptionType === 'string' ? status.subscriptionType : undefined,
     orgName: typeof status.orgName === 'string' ? status.orgName : undefined,
     email: maskAccountEmail(typeof status.email === 'string' ? status.email : undefined),
   };
@@ -123,7 +129,11 @@ async function readClaudeAccount(): Promise<LibraryAccount> {
   try {
     const result = await execute('claude', ['auth', 'status', '--json'], COMMAND_TIMEOUT_MS);
     if (result.code !== 0) {
-      return { tool: 'claude', loggedIn: false, reason: 'Không thể đọc trạng thái đăng nhập Claude Code.' };
+      return {
+        tool: 'claude',
+        loggedIn: false,
+        reason: 'Không thể đọc trạng thái đăng nhập Claude Code.',
+      };
     }
     const status = mapClaudeStatus(result.stdout);
     return { tool: 'claude', ...status };
@@ -147,7 +157,11 @@ async function readAgyAccount(): Promise<LibraryAccount> {
       ? { tool: 'agy', loggedIn: true, modelCount }
       : { tool: 'agy', loggedIn: false };
   } catch {
-    return { tool: 'agy', loggedIn: false, reason: 'Không tìm thấy lệnh agy hoặc lệnh đã hết thời gian chờ.' };
+    return {
+      tool: 'agy',
+      loggedIn: false,
+      reason: 'Không tìm thấy lệnh agy hoặc lệnh đã hết thời gian chờ.',
+    };
   }
 }
 
@@ -168,15 +182,19 @@ async function readOmpAccount(): Promise<LibraryAccount> {
       disabled: row.disabled_cause !== null,
       ...(row.disabled_cause === null ? {} : { disabledCause: row.disabled_cause }),
       updatedAt: String(row.updated_at),
-      ...(row.blocked_until_ms === null || row.blocked_until_ms === undefined ? {} : { blockedUntilMs: row.blocked_until_ms }),
+      ...(row.blocked_until_ms === null || row.blocked_until_ms === undefined
+        ? {}
+        : { blockedUntilMs: row.blocked_until_ms }),
     }));
     return {
       tool: 'omp',
       loggedIn: credentials.some((credential) => !credential.disabled),
       providers: [...new Set(credentials.map((credential) => credential.provider))],
       credentials,
-      updatedAt: credentials.reduce((latest, credential) =>
-        credential.updatedAt > latest ? credential.updatedAt : latest, ''),
+      updatedAt: credentials.reduce(
+        (latest, credential) => (credential.updatedAt > latest ? credential.updatedAt : latest),
+        '',
+      ),
     };
   } catch {
     return {
@@ -198,7 +216,9 @@ async function readOmpAccount(): Promise<LibraryAccount> {
 async function readOmpProviders(): Promise<Set<string>> {
   const database = new DatabaseSync(databaseFile(), { readOnly: true });
   try {
-    const rows = database.prepare('SELECT provider FROM auth_credentials').all() as Array<{ provider: string }>;
+    const rows = database.prepare('SELECT provider FROM auth_credentials').all() as Array<{
+      provider: string;
+    }>;
     return new Set(rows.map((row) => row.provider).filter(isValidOmpProvider));
   } finally {
     database.close();
@@ -214,7 +234,13 @@ function execute(
     execFile(
       file,
       [...args],
-      { timeout: timeoutMs, windowsHide: true, shell: false, maxBuffer: 1024 * 1024, encoding: 'utf8' },
+      {
+        timeout: timeoutMs,
+        windowsHide: true,
+        shell: false,
+        maxBuffer: 1024 * 1024,
+        encoding: 'utf8',
+      },
       (error, stdout) => {
         if (error !== null) {
           const childError = error as NodeJS.ErrnoException & { code?: number | string | null };

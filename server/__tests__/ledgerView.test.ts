@@ -105,7 +105,6 @@ describe('buildLedgerView: activity session list', () => {
   });
 });
 
-
 describe('buildLedgerView: checkout mapping', () => {
   it('maps a session to its checkout case-insensitively and lists it under that worktree', () => {
     const view = buildLedgerView(

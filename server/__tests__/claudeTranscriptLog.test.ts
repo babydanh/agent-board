@@ -13,7 +13,10 @@ function transcript(lines: unknown[]): string {
   roots.push(root);
   const dir = path.join(root, 'V--repo-worktrees-squad-1');
   fs.mkdirSync(dir);
-  fs.writeFileSync(path.join(dir, 'run-1.jsonl'), lines.map((line) => JSON.stringify(line)).join('\n'));
+  fs.writeFileSync(
+    path.join(dir, 'run-1.jsonl'),
+    lines.map((line) => JSON.stringify(line)).join('\n'),
+  );
   return root;
 }
 
@@ -40,23 +43,52 @@ describe('readClaudeTranscriptLog', () => {
       {
         type: 'assistant',
         timestamp: '2026-10-24T11:31:00.000Z',
-        message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npx tsc --noEmit' } }] },
+        message: {
+          content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npx tsc --noEmit' } }],
+        },
       },
     ]);
 
     expect(await readClaudeTranscriptLog('run-1', 50, root)).toEqual([
-      { seq: 1, at: '2026-10-24T11:30:40.000Z', kind: 'text', runEpoch: 1, text: 'Đọc trang quản lý trước.' },
-      { seq: 2, at: '2026-10-24T11:30:40.000Z', kind: 'tool', runEpoch: 1, toolName: 'Read', text: 'src/page.tsx' },
-      { seq: 3, at: '2026-10-24T11:31:00.000Z', kind: 'tool', runEpoch: 1, toolName: 'Bash', text: 'npx tsc --noEmit' },
+      {
+        seq: 1,
+        at: '2026-10-24T11:30:40.000Z',
+        kind: 'text',
+        runEpoch: 1,
+        text: 'Đọc trang quản lý trước.',
+      },
+      {
+        seq: 2,
+        at: '2026-10-24T11:30:40.000Z',
+        kind: 'tool',
+        runEpoch: 1,
+        toolName: 'Read',
+        text: 'src/page.tsx',
+      },
+      {
+        seq: 3,
+        at: '2026-10-24T11:31:00.000Z',
+        kind: 'tool',
+        runEpoch: 1,
+        toolName: 'Bash',
+        text: 'npx tsc --noEmit',
+      },
     ]);
   });
 
   it('keeps only the newest entries past the limit, and an unknown run has none', async () => {
     const root = transcript(
-      ['a', 'b', 'c'].map((text) => ({ type: 'assistant', timestamp: 't', message: { content: [{ type: 'text', text }] } })),
+      ['a', 'b', 'c'].map((text) => ({
+        type: 'assistant',
+        timestamp: 't',
+        message: { content: [{ type: 'text', text }] },
+      })),
     );
 
-    expect((await readClaudeTranscriptLog('run-1', 2, root)).map((entry) => entry.text)).toEqual(['b', 'c']);
+    expect((await readClaudeTranscriptLog('run-1', 2, root)).map((entry) => entry.text)).toEqual([
+      'b',
+      'c',
+    ]);
     expect(await readClaudeTranscriptLog('run-2', 50, root)).toEqual([]);
   });
 });

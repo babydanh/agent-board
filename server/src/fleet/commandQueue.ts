@@ -3,7 +3,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
 
-import type { FleetCommandRow, FleetCommandState, FleetCommandVerb } from '../../../core/src/messages.js';
+import type {
+  FleetCommandRow,
+  FleetCommandState,
+  FleetCommandVerb,
+} from '../../../core/src/messages.js';
 import { type FleetConfig, readFleetConfig } from './config.js';
 import {
   FLEET_COMMAND_ISSUER,
@@ -41,7 +45,14 @@ export class FleetCommandKeyError extends Error {
   }
 }
 
-const STATES: ReadonlySet<string> = new Set<FleetCommandState>(['queued', 'delivered', 'success', 'failed', 'refused', 'expired']);
+const STATES: ReadonlySet<string> = new Set<FleetCommandState>([
+  'queued',
+  'delivered',
+  'success',
+  'failed',
+  'refused',
+  'expired',
+]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -53,8 +64,19 @@ const registerMessage = (publicKey: string): string =>
   `Khoá lệnh của board chưa được đăng ký trên hub. Thêm khoá công khai này vào keys.json của hub với id "${FLEET_COMMAND_ISSUER}" và role "command", rồi thử lại:\n${publicKey}`;
 
 function toRow(value: unknown): FleetCommandRow | null {
-  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.target !== 'string' || typeof value.verb !== 'string') return null;
-  if (typeof value.state !== 'string' || !STATES.has(value.state) || typeof value.created_at !== 'number') return null;
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.target !== 'string' ||
+    typeof value.verb !== 'string'
+  )
+    return null;
+  if (
+    typeof value.state !== 'string' ||
+    !STATES.has(value.state) ||
+    typeof value.created_at !== 'number'
+  )
+    return null;
   const args = isRecord(value.args) ? value.args : {};
   const result = isRecord(value.result) ? value.result : {};
   return {
@@ -70,7 +92,9 @@ function toRow(value: unknown): FleetCommandRow | null {
   };
 }
 
-export function createFleetCommandService(options: FleetCommandServiceOptions = {}): FleetCommandService {
+export function createFleetCommandService(
+  options: FleetCommandServiceOptions = {},
+): FleetCommandService {
   const now = options.now ?? Date.now;
   const fetcher = options.fetch ?? globalThis.fetch;
   const log = options.log ?? ((line: string) => console.log(`[Pixel Agents] ${line}`));
@@ -79,13 +103,16 @@ export function createFleetCommandService(options: FleetCommandServiceOptions = 
   /** Creates the key once, owner-only and never replaced; `created` tells the caller it cannot be registered yet. */
   async function ensureCommandKey(): Promise<{ readonly pem: string; readonly created: boolean }> {
     // Resolved on use, not at import: the default service is built while the module loads.
-    const commandKeyPath = options.commandKeyPath ?? path.join(homedir(), ...FLEET_COMMAND_KEY_PATH_SEGMENTS);
+    const commandKeyPath =
+      options.commandKeyPath ?? path.join(homedir(), ...FLEET_COMMAND_KEY_PATH_SEGMENTS);
     try {
       return { pem: await readFile(commandKeyPath, 'utf8'), created: false };
     } catch {
       // Not there yet: fall through and create it.
     }
-    const pem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const pem = generateKeyPairSync('ed25519')
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
     await mkdir(path.dirname(commandKeyPath), { recursive: true });
     try {
       await writeFile(commandKeyPath, pem, { mode: 0o600, flag: 'wx' });
@@ -118,13 +145,16 @@ export function createFleetCommandService(options: FleetCommandServiceOptions = 
       body: JSON.stringify({ target: input.machine, verb: input.verb, args }),
       signal: AbortSignal.timeout(FLEET_FETCH_TIMEOUT_MS),
     });
-    if (response.status === 401) throw new FleetCommandKeyError(registerMessage(publicKeyOf(key.pem)));
+    if (response.status === 401)
+      throw new FleetCommandKeyError(registerMessage(publicKeyOf(key.pem)));
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      const reason = isRecord(body) && typeof body.error === 'string' ? body.error : `HTTP ${response.status}`;
+      const reason =
+        isRecord(body) && typeof body.error === 'string' ? body.error : `HTTP ${response.status}`;
       throw new Error(`Hub từ chối lệnh: ${reason}`);
     }
-    if (!isRecord(body) || typeof body.id !== 'string') throw new Error('Hub trả về phản hồi lệnh không hợp lệ.');
+    if (!isRecord(body) || typeof body.id !== 'string')
+      throw new Error('Hub trả về phản hồi lệnh không hợp lệ.');
     return { id: body.id };
   }
 
@@ -141,7 +171,8 @@ export function createFleetCommandService(options: FleetCommandServiceOptions = 
     });
     if (!response.ok) throw new Error(`Fleet hub responded with ${response.status}.`);
     const body: unknown = await response.json();
-    if (!isRecord(body) || !Array.isArray(body.commands)) throw new Error('Fleet hub returned an invalid response.');
+    if (!isRecord(body) || !Array.isArray(body.commands))
+      throw new Error('Fleet hub returned an invalid response.');
     return body.commands.map(toRow).filter((row): row is FleetCommandRow => row !== null);
   }
 

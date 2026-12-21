@@ -5,7 +5,14 @@ import { serverToken } from '../../transport/serverToken.js';
 import { libraryStore } from './libraryClient.js';
 import type { LibraryStorageKind } from './libraryStore.js';
 import { useLibraryState } from './libraryStore.js';
-import { LibraryCards, LibraryEmpty, LibraryError, LibraryLoading, LibraryPage, LibraryToolbar } from './LibraryUi.js';
+import {
+  LibraryCards,
+  LibraryEmpty,
+  LibraryError,
+  LibraryLoading,
+  LibraryPage,
+  LibraryToolbar,
+} from './LibraryUi.js';
 
 const TABS: ReadonlyArray<{ id: LibraryStorageKind; label: string }> = [
   { id: 'workItems', label: 'Việc cũ' },
@@ -33,7 +40,8 @@ export function StoragePage() {
   const [restoreError, setRestoreError] = useState('');
   const library = useLibraryState(libraryStore);
   const result = library.storage[kind];
-  const restoreResult = restoreRequestId === '' ? undefined : library.commandResults[restoreRequestId];
+  const restoreResult =
+    restoreRequestId === '' ? undefined : library.commandResults[restoreRequestId];
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -76,14 +84,25 @@ export function StoragePage() {
     title: entry.title,
     description: entry.description,
     detail: storageDetail(entry),
-    tags: [entry.status, entry.repo, entry.assignee, entry.uri].filter((tag): tag is string => Boolean(tag)),
+    tags: [entry.status, entry.repo, entry.assignee, entry.uri].filter((tag): tag is string =>
+      Boolean(tag),
+    ),
     ...(kind === 'workItems'
-      ? { action: { label: restoreId === entry.id ? 'Đang khôi phục…' : 'Khôi phục', onClick: () => restore(entry.id), disabled: restoreId === entry.id } }
+      ? {
+          action: {
+            label: restoreId === entry.id ? 'Đang khôi phục…' : 'Khôi phục',
+            onClick: () => restore(entry.id),
+            disabled: restoreId === entry.id,
+          },
+        }
       : {}),
   }));
 
   return (
-    <LibraryPage title="Lưu trữ" description="Tìm việc cũ, phiên làm việc, OpenViking và minh chứng kiểm thử.">
+    <LibraryPage
+      title="Lưu trữ"
+      description="Tìm việc cũ, phiên làm việc, OpenViking và minh chứng kiểm thử."
+    >
       <LibraryToolbar
         query={query}
         onQueryChange={setQuery}
@@ -93,48 +112,94 @@ export function StoragePage() {
         onFilterChange={(value) => setKind(value as LibraryStorageKind)}
       />
       {kind === 'workItems' && (
-        <label className="mb-5 grid max-w-sm gap-1 text-xs text-text-secondary">Repo
-          <input value={repo} onChange={(event) => setRepo(event.target.value)} className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text" placeholder="Đường dẫn repo" />
+        <label className="mb-5 grid max-w-sm gap-1 text-xs text-text-secondary">
+          Repo
+          <input
+            value={repo}
+            onChange={(event) => setRepo(event.target.value)}
+            className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+            placeholder="Đường dẫn repo"
+          />
         </label>
       )}
       {kind === 'sessions' && (
         <div className="mb-5 flex flex-wrap items-end gap-3">
-          <label className="grid gap-1 text-xs text-text-secondary">Loại agent
-            <select value={agentType} onChange={(event) => setAgentType(event.target.value)} className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text">
-              {AGENT_TYPES.map((type) => <option key={type.id} value={type.id}>{type.label}</option>)}
+          <label className="grid gap-1 text-xs text-text-secondary">
+            Loại agent
+            <select
+              value={agentType}
+              onChange={(event) => setAgentType(event.target.value)}
+              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+            >
+              {AGENT_TYPES.map((type) => (
+                <option key={type.id} value={type.id}>
+                  {type.label}
+                </option>
+              ))}
             </select>
           </label>
-          <label className="grid gap-1 text-xs text-text-secondary">Repo
-            <input value={repo} onChange={(event) => setRepo(event.target.value)} className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text" placeholder="Đường dẫn repo" />
+          <label className="grid gap-1 text-xs text-text-secondary">
+            Repo
+            <input
+              value={repo}
+              onChange={(event) => setRepo(event.target.value)}
+              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+              placeholder="Đường dẫn repo"
+            />
           </label>
-          <label className="grid gap-1 text-xs text-text-secondary">Từ ngày
-            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text" />
+          <label className="grid gap-1 text-xs text-text-secondary">
+            Từ ngày
+            <input
+              type="date"
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+            />
           </label>
-          <label className="grid gap-1 text-xs text-text-secondary">Đến ngày
-            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text" />
+          <label className="grid gap-1 text-xs text-text-secondary">
+            Đến ngày
+            <input
+              type="date"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+            />
           </label>
         </div>
       )}
       {error && <LibraryError message={error} />}
       {restoreError && <LibraryError message={restoreError} />}
-      {loading && visibleResults.length === 0 ? <LibraryLoading label="Đang tìm trong lưu trữ…" /> : null}
+      {loading && visibleResults.length === 0 ? (
+        <LibraryLoading label="Đang tìm trong lưu trữ…" />
+      ) : null}
       {!loading && visibleResults.length === 0 && !error ? (
-        <LibraryEmpty title="Chưa có mục phù hợp" description="Thử đổi nội dung tìm kiếm hoặc bộ lọc." />
+        <LibraryEmpty
+          title="Chưa có mục phù hợp"
+          description="Thử đổi nội dung tìm kiếm hoặc bộ lọc."
+        />
       ) : null}
       {kind === 'proofs' && visibleResults.some((entry) => entry.proofUrl) && (
         <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visibleResults.map((entry) => entry.proofUrl && <ProofCard key={entry.id} proof={entry} />)}
+          {visibleResults.map(
+            (entry) => entry.proofUrl && <ProofCard key={entry.id} proof={entry} />,
+          )}
         </div>
       )}
-      {(kind !== 'proofs' || visibleResults.every((entry) => !entry.proofUrl)) && <LibraryCards cards={cards} />}
+      {(kind !== 'proofs' || visibleResults.every((entry) => !entry.proofUrl)) && (
+        <LibraryCards cards={cards} />
+      )}
     </LibraryPage>
   );
 }
 
 function storageDetail(entry: LibraryStorageResult): string | undefined {
-  const details = [entry.cwd, entry.timestamp ? formatDate(entry.timestamp) : undefined,
+  const details = [
+    entry.cwd,
+    entry.timestamp ? formatDate(entry.timestamp) : undefined,
     entry.editedFileCount === undefined ? undefined : `${entry.editedFileCount} tệp đã sửa`,
-    entry.transcriptPath, entry.score === undefined ? undefined : `Điểm ${entry.score}`];
+    entry.transcriptPath,
+    entry.score === undefined ? undefined : `Điểm ${entry.score}`,
+  ];
   return details.filter(Boolean).join(' · ') || undefined;
 }
 
@@ -153,14 +218,17 @@ function ProofCard({ proof }: { proof: LibraryStorageResult }) {
     let disposed = false;
     let createdUrl: string | null = null;
     const headers = serverToken === null ? undefined : { Authorization: `Bearer ${serverToken}` };
-    void fetch(proof.proofUrl, { headers }).then((response) => {
-      if (!response.ok) throw new Error('Tải minh chứng thất bại');
-      return response.blob();
-    }).then((blob) => {
-      if (disposed) return;
-      createdUrl = URL.createObjectURL(blob);
-      setObjectUrl(createdUrl);
-    }).catch(() => setObjectUrl(null));
+    void fetch(proof.proofUrl, { headers })
+      .then((response) => {
+        if (!response.ok) throw new Error('Tải minh chứng thất bại');
+        return response.blob();
+      })
+      .then((blob) => {
+        if (disposed) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+      })
+      .catch(() => setObjectUrl(null));
     return () => {
       disposed = true;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
@@ -182,12 +250,30 @@ function ProofCard({ proof }: { proof: LibraryStorageResult }) {
 
   return (
     <article className="overflow-hidden rounded-(--company-radius-md) border border-hairline bg-panel p-4">
-      <h3 className="mb-2 truncate font-medium text-text" title={proof.title}>{proof.title}</h3>
-      {isImage && objectUrl && <img src={objectUrl} alt={proof.title} className="max-h-80 w-full rounded-(--company-radius-sm) object-contain" />}
-      {isVideo && objectUrl && <video src={objectUrl} controls className="max-h-80 w-full rounded-(--company-radius-sm)" />}
-      {(isImage || isVideo) && !objectUrl && <p className="text-sm text-text-secondary">Đang tải xem trước…</p>}
-      <p className="mt-2 break-all text-xs text-text-secondary">{proof.timestamp ? formatDate(proof.timestamp) : proof.description}</p>
-      <button type="button" onClick={() => void download()} className="mt-3 rounded-(--company-radius-sm) border border-hairline px-3 py-2 text-sm text-text hover:bg-raised">
+      <h3 className="mb-2 truncate font-medium text-text" title={proof.title}>
+        {proof.title}
+      </h3>
+      {isImage && objectUrl && (
+        <img
+          src={objectUrl}
+          alt={proof.title}
+          className="max-h-80 w-full rounded-(--company-radius-sm) object-contain"
+        />
+      )}
+      {isVideo && objectUrl && (
+        <video src={objectUrl} controls className="max-h-80 w-full rounded-(--company-radius-sm)" />
+      )}
+      {(isImage || isVideo) && !objectUrl && (
+        <p className="text-sm text-text-secondary">Đang tải xem trước…</p>
+      )}
+      <p className="mt-2 break-all text-xs text-text-secondary">
+        {proof.timestamp ? formatDate(proof.timestamp) : proof.description}
+      </p>
+      <button
+        type="button"
+        onClick={() => void download()}
+        className="mt-3 rounded-(--company-radius-sm) border border-hairline px-3 py-2 text-sm text-text hover:bg-raised"
+      >
         {isImage || isVideo ? 'Tải xuống' : 'Mở / tải xuống'}
       </button>
     </article>

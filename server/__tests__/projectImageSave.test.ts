@@ -5,7 +5,11 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { ProjectImageSaveMessage } from '../../core/src/messages.js';
-import { PROMPT_IMAGE_MAX_BYTES, savePromptImage, savePromptImageFor } from '../src/projects/imageSave.js';
+import {
+  PROMPT_IMAGE_MAX_BYTES,
+  savePromptImage,
+  savePromptImageFor,
+} from '../src/projects/imageSave.js';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
 
@@ -23,7 +27,11 @@ afterEach(async () => {
 describe('savePromptImage', () => {
   it('writes the bytes under a name of its own, with the extension of the type', async () => {
     const dir = await tempDir();
-    const file = await savePromptImage({ mediaType: 'image/png', dataBase64: PNG }, dir, new Date('2026-10-21T10:05:06Z'));
+    const file = await savePromptImage(
+      { mediaType: 'image/png', dataBase64: PNG },
+      dir,
+      new Date('2026-10-21T10:05:06Z'),
+    );
     expect(path.dirname(file)).toBe(dir);
     expect(path.basename(file)).toMatch(/^20261021100506-[0-9a-f]{8}\.png$/);
     expect((await fs.readFile(file)).toString('base64')).toBe(PNG);
@@ -43,7 +51,9 @@ describe('savePromptImage', () => {
 
     const saved = await savePromptImage({ mediaType: 'image/png', dataBase64: PNG }, dir, now);
 
-    expect((await fs.readdir(dir)).sort()).toEqual([path.basename(recent), 'notes.txt', path.basename(saved)].sort());
+    expect((await fs.readdir(dir)).sort()).toEqual(
+      [path.basename(recent), 'notes.txt', path.basename(saved)].sort(),
+    );
   });
 
   it('refuses a type it does not keep, a payload that is not base64, and one over the limit', async () => {
@@ -61,7 +71,11 @@ describe('savePromptImage', () => {
 describe('savePromptImageFor (TC-CLOUDIMG-02)', () => {
   it('answers with the local path when no machine is named', async () => {
     const dir = await tempDir();
-    const file = await savePromptImageFor({ mediaType: 'image/png', dataBase64: PNG }, undefined, dir);
+    const file = await savePromptImageFor(
+      { mediaType: 'image/png', dataBase64: PNG },
+      undefined,
+      dir,
+    );
     expect(path.dirname(file)).toBe(dir);
   });
 
@@ -73,7 +87,11 @@ describe('savePromptImageFor (TC-CLOUDIMG-02)', () => {
       return `/data/home/.board-images/${fileName}`;
     };
 
-    const result = await savePromptImageFor({ mediaType: 'image/png', dataBase64: PNG, machine: 'danh1' }, cloudImage, dir);
+    const result = await savePromptImageFor(
+      { mediaType: 'image/png', dataBase64: PNG, machine: 'danh1' },
+      cloudImage,
+      dir,
+    );
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ machine: 'danh1', dataBase64: PNG });
@@ -83,6 +101,12 @@ describe('savePromptImageFor (TC-CLOUDIMG-02)', () => {
 
   it('refuses a machine image when cloud upload is not wired, instead of answering a path the machine cannot open', async () => {
     const dir = await tempDir();
-    await expect(savePromptImageFor({ mediaType: 'image/png', dataBase64: PNG, machine: 'danh1' }, undefined, dir)).rejects.toThrow();
+    await expect(
+      savePromptImageFor(
+        { mediaType: 'image/png', dataBase64: PNG, machine: 'danh1' },
+        undefined,
+        dir,
+      ),
+    ).rejects.toThrow();
   });
 });

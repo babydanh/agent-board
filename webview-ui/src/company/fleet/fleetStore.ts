@@ -63,7 +63,20 @@ export interface FleetTerminal {
 /** One in-flight action (open a terminal / create a task); only the latest one is tracked. */
 export interface FleetAction {
   readonly requestId: string;
-  readonly kind: 'terminal' | 'task' | 'clean' | 'wake' | 'lavish' | 'lavishDelete' | 'restart' | 'diff' | 'history' | 'comment' | 'branch' | 'command' | 'commands';
+  readonly kind:
+    | 'terminal'
+    | 'task'
+    | 'clean'
+    | 'wake'
+    | 'lavish'
+    | 'lavishDelete'
+    | 'restart'
+    | 'diff'
+    | 'history'
+    | 'comment'
+    | 'branch'
+    | 'command'
+    | 'commands';
   readonly machine: string;
   readonly session: string;
   /** Epoch ms the request was sent; the board shows the wait from it. */
@@ -140,13 +153,20 @@ export interface FleetStore {
   closeHistory: () => void;
   sendCloudComment: (comment: Omit<FleetCloudCommentSendMessage, 'type' | 'requestId'>) => void;
   runBranchAction: (action: Omit<FleetBranchActionMessage, 'type' | 'requestId'>) => void;
-  sendLocalCiFailureComment: (checkout: string, receivingSessionId: string, pr: FleetPullRequest) => void;
+  sendLocalCiFailureComment: (
+    checkout: string,
+    receivingSessionId: string,
+    pr: FleetPullRequest,
+  ) => void;
   /** Queues one fixed remote command through the board's command key; the history is asked again once the hub accepted it. */
   queueCommand: (command: Omit<FleetCommandQueueMessage, 'type' | 'requestId'>) => void;
   requestCommands: () => void;
   requestCleanupPlan: () => void;
   /** Starts the cleanup for the ticked items; the server plans again and refuses anything the new plan does not list. */
-  startCleanup: (staging: FleetCleanupStartMessage['staging'], junk: FleetCleanupStartMessage['junk']) => void;
+  startCleanup: (
+    staging: FleetCleanupStartMessage['staging'],
+    junk: FleetCleanupStartMessage['junk'],
+  ) => void;
   closeDiff: () => void;
 }
 
@@ -160,7 +180,8 @@ export interface FleetStoreEnvironment {
   readonly openUrl?: (url: string) => void;
 }
 
-const TIMED_OUT_REASON = 'Máy chủ chưa trả lời. Việc có thể vẫn đang chạy trên máy: làm mới danh sách để kiểm tra, hoặc thử lại.';
+const TIMED_OUT_REASON =
+  'Máy chủ chưa trả lời. Việc có thể vẫn đang chạy trên máy: làm mới danh sách để kiểm tra, hoặc thử lại.';
 const NO_CONNECTION_REASON = 'Chưa kết nối tới máy chủ, yêu cầu chưa được gửi.';
 const SEND_FAILED_REASON = 'Không gửi được yêu cầu xem Cloud.';
 
@@ -233,14 +254,24 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       const wanted = queuedReopen;
       queuedReopen = null;
       const shown = state.terminal;
-      if (shown !== null && shown.machine === wanted.machine && shown.session === wanted.session) reopenNow(shown);
+      if (shown !== null && shown.machine === wanted.machine && shown.session === wanted.session)
+        reopenNow(shown);
     }
   }
 
   /** The board gives a reopened session the same id, so the old one must leave first or the view would not reconnect. */
   function reopenNow(dead: FleetTerminal): void {
     commit({ ...state, terminal: null });
-    act({ type: 'fleetTerminalOpen', requestId: newRequestId(), machine: dead.machine, session: dead.session }, 'terminal', dead.session);
+    act(
+      {
+        type: 'fleetTerminalOpen',
+        requestId: newRequestId(),
+        machine: dead.machine,
+        session: dead.session,
+      },
+      'terminal',
+      dead.session,
+    );
   }
 
   function transmit(request: FleetRequestMessage): void {
@@ -258,7 +289,20 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
   }
 
   function act(
-    request: FleetTerminalOpenMessage | FleetTaskCreateMessage | FleetTaskCleanMessage | FleetMachineWakeMessage | FleetLavishOpenMessage | FleetLavishDeleteMessage | FleetSessionRestartMessage | FleetDiffRequestMessage | FleetHistoryRequestMessage | FleetCloudCommentSendMessage | FleetBranchActionMessage | FleetCommandQueueMessage | FleetCommandHistoryRequestMessage,
+    request:
+      | FleetTerminalOpenMessage
+      | FleetTaskCreateMessage
+      | FleetTaskCleanMessage
+      | FleetMachineWakeMessage
+      | FleetLavishOpenMessage
+      | FleetLavishDeleteMessage
+      | FleetSessionRestartMessage
+      | FleetDiffRequestMessage
+      | FleetHistoryRequestMessage
+      | FleetCloudCommentSendMessage
+      | FleetBranchActionMessage
+      | FleetCommandQueueMessage
+      | FleetCommandHistoryRequestMessage,
     kind: FleetAction['kind'],
     session: string,
   ): void {
@@ -269,7 +313,12 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       action: {
         requestId: request.requestId,
         kind,
-        machine: request.type === 'fleetBranchAction' ? 'local' : request.type === 'fleetCommandHistoryRequest' ? 'hub' : request.machine,
+        machine:
+          request.type === 'fleetBranchAction'
+            ? 'local'
+            : request.type === 'fleetCommandHistoryRequest'
+              ? 'hub'
+              : request.machine,
         session,
         startedAt: Date.now(),
       },
@@ -282,7 +331,12 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       if (kind === 'lavish') settleTab(null);
-      commit({ ...state, action: null, actionError: detail === TRANSPORT_DISCONNECTED_ERROR ? NO_CONNECTION_REASON : SEND_FAILED_REASON });
+      commit({
+        ...state,
+        action: null,
+        actionError:
+          detail === TRANSPORT_DISCONNECTED_ERROR ? NO_CONNECTION_REASON : SEND_FAILED_REASON,
+      });
       return;
     }
     // A machine that never answers must not lock every button for good: only a reconnect used to clear it.
@@ -298,25 +352,71 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
     const action = state.action;
     if (action === null || message.requestId !== action.requestId) return false;
     if (message.type === 'fleetTerminalOpened') {
-      commit({ ...state, action: null, terminal: { machine: action.machine, session: action.session, terminalId: message.terminalId } });
+      commit({
+        ...state,
+        action: null,
+        terminal: {
+          machine: action.machine,
+          session: action.session,
+          terminalId: message.terminalId,
+        },
+      });
     } else if (message.type === 'fleetLavishOpened') {
       commit({ ...state, action: null });
       settleTab(message.url);
     } else if (message.type === 'fleetDiff') {
-      commit({ ...state, action: null, diff: { machine: message.machine, path: message.path, text: message.text, truncated: message.truncated } });
+      commit({
+        ...state,
+        action: null,
+        diff: {
+          machine: message.machine,
+          path: message.path,
+          text: message.text,
+          truncated: message.truncated,
+        },
+      });
     } else if (message.type === 'fleetHistory') {
-      commit({ ...state, action: null, history: { machine: message.machine, session: message.session, text: message.text, truncated: message.truncated } });
+      commit({
+        ...state,
+        action: null,
+        history: {
+          machine: message.machine,
+          session: message.session,
+          text: message.text,
+          truncated: message.truncated,
+        },
+      });
     } else if (message.type === 'fleetCommandHistory') {
       commit({ ...state, action: null, commands: message.commands });
     } else if (message.type === 'fleetTaskCreated') {
-      commit({ ...state, action: null, createdTask: { machine: message.machine, session: message.session } });
+      commit({
+        ...state,
+        action: null,
+        createdTask: { machine: message.machine, session: message.session },
+      });
     } else if (message.type === 'fleetTaskCleaned') {
-      commit({ ...state, action: null, cleanedTask: { machine: message.machine, session: message.session } });
+      commit({
+        ...state,
+        action: null,
+        cleanedTask: { machine: message.machine, session: message.session },
+      });
     } else if (message.type === 'fleetCommandResult') {
       if (action.kind === 'lavish') settleTab(null);
-      commit({ ...state, action: null, actionError: message.ok ? null : message.reason ?? SEND_FAILED_REASON });
-      if (action.kind === 'command' && message.ok) act({ type: 'fleetCommandHistoryRequest', requestId: newRequestId() }, 'commands', 'lịch sử lệnh');
-      if ((action.kind === 'branch' || action.kind === 'wake' || action.kind === 'lavishDelete') && message.ok) {
+      commit({
+        ...state,
+        action: null,
+        actionError: message.ok ? null : (message.reason ?? SEND_FAILED_REASON),
+      });
+      if (action.kind === 'command' && message.ok)
+        act(
+          { type: 'fleetCommandHistoryRequest', requestId: newRequestId() },
+          'commands',
+          'lịch sử lệnh',
+        );
+      if (
+        (action.kind === 'branch' || action.kind === 'wake' || action.kind === 'lavishDelete') &&
+        message.ok
+      ) {
         transmit({ type: 'fleetRequest', requestId: newRequestId() });
       }
     }
@@ -329,37 +429,63 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
     const run = cleanup.run;
     if (message.type === 'fleetCleanupPlan') {
       if (message.requestId !== cleanup.planRequestId) return true;
-      commit({ ...state, cleanup: { ...cleanup, planRequestId: null, plan: message, error: null } });
+      commit({
+        ...state,
+        cleanup: { ...cleanup, planRequestId: null, plan: message, error: null },
+      });
       return true;
     }
     if (message.type === 'fleetCleanupProgress') {
-      if (run !== null && run.requestId === message.requestId) commit({ ...state, cleanup: { ...cleanup, run: { ...run, events: [...run.events, message] } } });
+      if (run !== null && run.requestId === message.requestId)
+        commit({
+          ...state,
+          cleanup: { ...cleanup, run: { ...run, events: [...run.events, message] } },
+        });
       return true;
     }
     if (message.type === 'fleetCleanupDone') {
-      if (run !== null && run.requestId === message.requestId) commit({ ...state, cleanup: { ...cleanup, run: { ...run, done: message } } });
+      if (run !== null && run.requestId === message.requestId)
+        commit({ ...state, cleanup: { ...cleanup, run: { ...run, done: message } } });
       return true;
     }
     if (message.type === 'fleetCommandResult' && !message.ok) {
       if (message.requestId === cleanup.planRequestId) {
-        commit({ ...state, cleanup: { ...cleanup, planRequestId: null, error: message.reason ?? SEND_FAILED_REASON } });
+        commit({
+          ...state,
+          cleanup: { ...cleanup, planRequestId: null, error: message.reason ?? SEND_FAILED_REASON },
+        });
         return true;
       }
       if (run !== null && run.done === null && message.requestId === run.requestId) {
-        commit({ ...state, cleanup: { ...cleanup, run: null, error: message.reason ?? SEND_FAILED_REASON } });
+        commit({
+          ...state,
+          cleanup: { ...cleanup, run: null, error: message.reason ?? SEND_FAILED_REASON },
+        });
         return true;
       }
     }
     return false;
   }
 
-  function sendCleanup(request: FleetCleanupPlanRequestMessage | FleetCleanupStartMessage, next: FleetCleanupState): void {
+  function sendCleanup(
+    request: FleetCleanupPlanRequestMessage | FleetCleanupStartMessage,
+    next: FleetCleanupState,
+  ): void {
     commit({ ...state, cleanup: next });
     try {
       send(request);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      commit({ ...state, cleanup: { ...next, planRequestId: null, run: null, error: detail === TRANSPORT_DISCONNECTED_ERROR ? NO_CONNECTION_REASON : SEND_FAILED_REASON } });
+      commit({
+        ...state,
+        cleanup: {
+          ...next,
+          planRequestId: null,
+          run: null,
+          error:
+            detail === TRANSPORT_DISCONNECTED_ERROR ? NO_CONNECTION_REASON : SEND_FAILED_REASON,
+        },
+      });
     }
   }
 
@@ -420,7 +546,11 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       return requestId;
     },
     openTerminal: (machine, session) => {
-      act({ type: 'fleetTerminalOpen', requestId: newRequestId(), machine, session }, 'terminal', session);
+      act(
+        { type: 'fleetTerminalOpen', requestId: newRequestId(), machine, session },
+        'terminal',
+        session,
+      );
     },
     cancelAction: () => {
       if (state.action === null) return;
@@ -444,7 +574,17 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       act({ type: 'fleetTaskCreate', requestId: newRequestId(), ...task }, 'task', task.slug);
     },
     cleanTask: (machine, session, pushFirst = false) => {
-      act({ type: 'fleetTaskClean', requestId: newRequestId(), machine, session, ...(pushFirst ? { pushFirst: true } : {}) }, 'clean', session);
+      act(
+        {
+          type: 'fleetTaskClean',
+          requestId: newRequestId(),
+          machine,
+          session,
+          ...(pushFirst ? { pushFirst: true } : {}),
+        },
+        'clean',
+        session,
+      );
     },
     wakeMachine: (machine) => {
       act({ type: 'fleetMachineWake', requestId: newRequestId(), machine }, 'wake', machine);
@@ -458,23 +598,43 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
       act({ type: 'fleetLavishOpen', requestId: newRequestId(), machine, key }, 'lavish', key);
     },
     deleteLavish: (machine, key) => {
-      act({ type: 'fleetLavishDelete', requestId: newRequestId(), machine, key }, 'lavishDelete', key);
+      act(
+        { type: 'fleetLavishDelete', requestId: newRequestId(), machine, key },
+        'lavishDelete',
+        key,
+      );
     },
     restartSession: (machine, session) => {
-      act({ type: 'fleetSessionRestart', requestId: newRequestId(), machine, session }, 'restart', session);
+      act(
+        { type: 'fleetSessionRestart', requestId: newRequestId(), machine, session },
+        'restart',
+        session,
+      );
     },
     requestHistory: (machine, session) => {
-      act({ type: 'fleetHistoryRequest', requestId: newRequestId(), machine, session }, 'history', session);
+      act(
+        { type: 'fleetHistoryRequest', requestId: newRequestId(), machine, session },
+        'history',
+        session,
+      );
     },
     closeHistory: () => commit({ ...state, history: null }),
     requestDiff: (machine, path) => {
       act({ type: 'fleetDiffRequest', requestId: newRequestId(), machine, path }, 'diff', path);
     },
     sendCloudComment: (comment) => {
-      act({ type: 'fleetCloudCommentSend', requestId: newRequestId(), ...comment }, 'comment', comment.session);
+      act(
+        { type: 'fleetCloudCommentSend', requestId: newRequestId(), ...comment },
+        'comment',
+        comment.session,
+      );
     },
     runBranchAction: (action) => {
-      act({ type: 'fleetBranchAction', requestId: newRequestId(), ...action }, 'branch', action.branch);
+      act(
+        { type: 'fleetBranchAction', requestId: newRequestId(), ...action },
+        'branch',
+        action.branch,
+      );
     },
     sendLocalCiFailureComment: (checkout, receivingSessionId, pr) => {
       if (state.action !== null) return;
@@ -491,27 +651,45 @@ export function createFleetStore(options: FleetStoreOptions & FleetStoreEnvironm
         } satisfies ProjectCommentMessage);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        commit({ ...state, actionError: detail === TRANSPORT_DISCONNECTED_ERROR ? NO_CONNECTION_REASON : SEND_FAILED_REASON });
+        commit({
+          ...state,
+          actionError:
+            detail === TRANSPORT_DISCONNECTED_ERROR ? NO_CONNECTION_REASON : SEND_FAILED_REASON,
+        });
       }
     },
     queueCommand: (command) => {
-      act({ type: 'fleetCommandQueue', requestId: newRequestId(), ...command }, 'command', command.verb);
+      act(
+        { type: 'fleetCommandQueue', requestId: newRequestId(), ...command },
+        'command',
+        command.verb,
+      );
     },
     requestCleanupPlan: () => {
       const requestId = newRequestId();
       const run = state.cleanup.run;
       // A finished run is replaced; one still going is left alone.
       if (run !== null && run.done === null) return;
-      sendCleanup({ type: 'fleetCleanupPlanRequest', requestId }, { ...state.cleanup, planRequestId: requestId, run: null, error: null });
+      sendCleanup(
+        { type: 'fleetCleanupPlanRequest', requestId },
+        { ...state.cleanup, planRequestId: requestId, run: null, error: null },
+      );
     },
     startCleanup: (staging, junk) => {
       const run = state.cleanup.run;
       if (run !== null && run.done === null) return;
       const requestId = newRequestId();
-      sendCleanup({ type: 'fleetCleanupStart', requestId, staging, junk }, { ...state.cleanup, run: { requestId, events: [], done: null }, error: null });
+      sendCleanup(
+        { type: 'fleetCleanupStart', requestId, staging, junk },
+        { ...state.cleanup, run: { requestId, events: [], done: null }, error: null },
+      );
     },
     requestCommands: () => {
-      act({ type: 'fleetCommandHistoryRequest', requestId: newRequestId() }, 'commands', 'lịch sử lệnh');
+      act(
+        { type: 'fleetCommandHistoryRequest', requestId: newRequestId() },
+        'commands',
+        'lịch sử lệnh',
+      );
     },
     closeDiff: () => commit({ ...state, diff: null }),
   };

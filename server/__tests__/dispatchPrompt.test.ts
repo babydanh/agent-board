@@ -15,9 +15,7 @@ describe('composeDispatchPrompt', () => {
   });
 
   it('trims the text before composing', () => {
-    expect(composeDispatchPrompt({ text: '  Sửa lỗi  ', readOnly: false })).toMatch(
-      /^Sửa lỗi\n\n/,
-    );
+    expect(composeDispatchPrompt({ text: '  Sửa lỗi  ', readOnly: false })).toMatch(/^Sửa lỗi\n\n/);
   });
 
   it('puts the acceptance line last, after the safe-work block', () => {

@@ -21,19 +21,34 @@ describe('agyWorkerArgs', () => {
 
 describe('parseAgyStreamLine', () => {
   it('reads the init conversation id, beside init as agy 1.x writes it or inside it', () => {
-    expect(parseAgyStreamLine(JSON.stringify({ event: 'init', conversation_id: 'chat-2', init: { cwd: 'V:/r' } }))).toEqual({
+    expect(
+      parseAgyStreamLine(
+        JSON.stringify({ event: 'init', conversation_id: 'chat-2', init: { cwd: 'V:/r' } }),
+      ),
+    ).toEqual({
       kind: 'init',
       conversationId: 'chat-2',
     });
-    expect(parseAgyStreamLine(JSON.stringify({ event: 'init', init: { conversation_id: 'chat-1' } }))).toEqual({
+    expect(
+      parseAgyStreamLine(JSON.stringify({ event: 'init', init: { conversation_id: 'chat-1' } })),
+    ).toEqual({
       kind: 'init',
       conversationId: 'chat-1',
     });
   });
 
   it('reads the actions headless agy denied', () => {
-    const line = JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '', denied_actions: [{ action: 'command', display_name: 'RunCommand' }] } });
-    expect(parseAgyStreamLine(line)).toMatchObject({ deniedActions: [{ action: 'command', displayName: 'RunCommand' }] });
+    const line = JSON.stringify({
+      event: 'result',
+      result: {
+        status: 'SUCCESS',
+        response: '',
+        denied_actions: [{ action: 'command', display_name: 'RunCommand' }],
+      },
+    });
+    expect(parseAgyStreamLine(line)).toMatchObject({
+      deniedActions: [{ action: 'command', displayName: 'RunCommand' }],
+    });
   });
 
   it('formats step progress from step type and text delta', () => {
@@ -52,7 +67,12 @@ describe('parseAgyStreamLine', () => {
       parseAgyStreamLine(
         JSON.stringify({
           event: 'result',
-          result: { status: 'SUCCESS', response: 'Xong', usage: { input_tokens: 12 }, num_turns: 3 },
+          result: {
+            status: 'SUCCESS',
+            response: 'Xong',
+            usage: { input_tokens: 12 },
+            num_turns: 3,
+          },
         }),
       ),
     ).toEqual({

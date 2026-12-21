@@ -145,22 +145,46 @@ describe('createSquadWorktree', () => {
   });
 
   it('accepts the sibling `<folder>.worktrees` git-wt uses when the folder is the repo itself, and nothing beside it', async () => {
-    const answer = (placed: string) => recordingRunner((line) => {
-      if (line === 'git fetch origin') return OK;
-      if (line === LIST) return { code: 0, stdout: `worktree ${placed}\nHEAD 2\nbranch refs/heads/squad-${SHORT}\n\n`, stderr: '' };
-      return unexpected(line);
-    }).run;
+    const answer = (placed: string) =>
+      recordingRunner((line) => {
+        if (line === 'git fetch origin') return OK;
+        if (line === LIST)
+          return {
+            code: 0,
+            stdout: `worktree ${placed}\nHEAD 2\nbranch refs/heads/squad-${SHORT}\n\n`,
+            stderr: '',
+          };
+        return unexpected(line);
+      }).run;
     const sibling = `${REPO}.worktrees/squad-${SHORT}`;
     await expect(
-      createSquadWorktree({ repo: REPO, folderRoot: REPO, shortId: SHORT, gitWt: GIT_WT, run: answer(sibling) }),
+      createSquadWorktree({
+        repo: REPO,
+        folderRoot: REPO,
+        shortId: SHORT,
+        gitWt: GIT_WT,
+        run: answer(sibling),
+      }),
     ).resolves.toEqual({ path: sibling, branch: `squad-${SHORT}` });
     const lookalike = `${REPO}.worktrees-old/squad-${SHORT}`;
     await expect(
-      createSquadWorktree({ repo: REPO, folderRoot: REPO, shortId: SHORT, gitWt: GIT_WT, run: answer(lookalike) }),
+      createSquadWorktree({
+        repo: REPO,
+        folderRoot: REPO,
+        shortId: SHORT,
+        gitWt: GIT_WT,
+        run: answer(lookalike),
+      }),
     ).rejects.toThrow('worktree nằm ngoài thư mục của đội');
     // A folder that only holds the repo gets no sibling of its own.
     await expect(
-      createSquadWorktree({ repo: REPO, folderRoot: FOLDER, shortId: SHORT, gitWt: GIT_WT, run: answer(`${FOLDER}.worktrees/squad-${SHORT}`) }),
+      createSquadWorktree({
+        repo: REPO,
+        folderRoot: FOLDER,
+        shortId: SHORT,
+        gitWt: GIT_WT,
+        run: answer(`${FOLDER}.worktrees/squad-${SHORT}`),
+      }),
     ).rejects.toThrow('worktree nằm ngoài thư mục của đội');
   });
 
@@ -198,44 +222,60 @@ describe('removeSquadWorktree', () => {
       return unexpected(line);
     });
 
-    await expect(removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run })).resolves.toBe('removed');
+    await expect(
+      removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run }),
+    ).resolves.toBe('removed');
     expect(calls.map((call) => call.line)).toContain(RESTORE);
   });
 
   it('keeps a worktree dirty when a change is more than line endings, touching nothing', async () => {
     const { run, calls } = recordingRunner((line) => {
-      if (line === 'git status --porcelain') return { code: 0, stdout: ` M ${REGISTRANT}\n`, stderr: '' };
-      if (line === 'git diff --ignore-cr-at-eol --quiet') return { code: 1, stdout: '', stderr: '' };
+      if (line === 'git status --porcelain')
+        return { code: 0, stdout: ` M ${REGISTRANT}\n`, stderr: '' };
+      if (line === 'git diff --ignore-cr-at-eol --quiet')
+        return { code: 1, stdout: '', stderr: '' };
       return unexpected(line);
     });
 
-    await expect(removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run })).resolves.toBe('dirty');
+    await expect(
+      removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run }),
+    ).resolves.toBe('dirty');
     expect(calls.some((call) => call.line === RESTORE)).toBe(false);
   });
 
   it('keeps a worktree with an untracked file dirty', async () => {
     const { run } = recordingRunner((line) => {
-      if (line === 'git status --porcelain') return { code: 0, stdout: '?? notes.md\n', stderr: '' };
+      if (line === 'git status --porcelain')
+        return { code: 0, stdout: '?? notes.md\n', stderr: '' };
       return unexpected(line);
     });
 
-    await expect(removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run })).resolves.toBe('dirty');
+    await expect(
+      removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run }),
+    ).resolves.toBe('dirty');
   });
 
   it('removes a clean worktree whose branch landed by squash: not an ancestor, but its content is in main', async () => {
-    const runFor = (mergedTree: string) => recordingRunner((line) => {
-      if (line === 'git status --porcelain') return OK;
-      if (line.startsWith('git merge-base')) return { code: 1, stdout: '', stderr: '' };
-      if (line === 'git rev-parse origin/main^{tree}') return { code: 0, stdout: 'tree-main\n', stderr: '' };
-      if (line.startsWith('git merge-tree --write-tree origin/main')) return { code: 0, stdout: `${mergedTree}\n`, stderr: '' };
-      if (line === `git worktree remove ${worktree.path}`) return OK;
-      return unexpected(line);
-    });
+    const runFor = (mergedTree: string) =>
+      recordingRunner((line) => {
+        if (line === 'git status --porcelain') return OK;
+        if (line.startsWith('git merge-base')) return { code: 1, stdout: '', stderr: '' };
+        if (line === 'git rev-parse origin/main^{tree}')
+          return { code: 0, stdout: 'tree-main\n', stderr: '' };
+        if (line.startsWith('git merge-tree --write-tree origin/main'))
+          return { code: 0, stdout: `${mergedTree}\n`, stderr: '' };
+        if (line === `git worktree remove ${worktree.path}`) return OK;
+        return unexpected(line);
+      });
 
     const landed = runFor('tree-main');
-    await expect(removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run: landed.run })).resolves.toBe('removed');
+    await expect(
+      removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run: landed.run }),
+    ).resolves.toBe('removed');
     const pending = runFor('tree-with-branch-changes');
-    await expect(removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run: pending.run })).resolves.toBe('unmerged');
+    await expect(
+      removeSquadWorktree({ repo: REPO, worktree, gitWt: undefined, run: pending.run }),
+    ).resolves.toBe('unmerged');
     expect(pending.calls.some((call) => call.line.startsWith('git worktree remove'))).toBe(false);
   });
 });

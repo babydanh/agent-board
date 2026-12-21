@@ -130,7 +130,9 @@ function tokenRow(value: unknown): LedgerTokenUsageRow | null {
 }
 
 function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : [];
 }
 
 function isErrorCount(value: unknown): value is [string, number] {

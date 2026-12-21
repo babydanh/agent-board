@@ -55,7 +55,13 @@ const DEFAULT_FOLDER_NAME = (folderPath: string): string => path.basename(folder
 
 function parseNode(value: unknown): ProjectNode | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const node = value as { id?: unknown; name?: unknown; type?: unknown; path?: unknown; children?: unknown };
+  const node = value as {
+    id?: unknown;
+    name?: unknown;
+    type?: unknown;
+    path?: unknown;
+    children?: unknown;
+  };
   if (typeof node.id !== 'string' || typeof node.name !== 'string') return null;
   if (node.type === 'folder' && typeof node.path === 'string') {
     return { id: node.id, type: 'folder', path: node.path, name: node.name };
@@ -71,7 +77,11 @@ function parseNode(value: unknown): ProjectNode | null {
 function parseProject(value: unknown, index: number): Project | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const project = value as {
-    id?: unknown; name?: unknown; color?: unknown; order?: unknown; children?: unknown;
+    id?: unknown;
+    name?: unknown;
+    color?: unknown;
+    order?: unknown;
+    children?: unknown;
   };
   if (
     typeof project.id !== 'string' ||
@@ -79,7 +89,8 @@ function parseProject(value: unknown, index: number): Project | null {
     typeof project.color !== 'string' ||
     typeof project.order !== 'number' ||
     !Array.isArray(project.children)
-  ) return null;
+  )
+    return null;
   const children = project.children.map(parseNode);
   if (children.some((child) => child === null)) return null;
   return {
@@ -111,7 +122,6 @@ function parsedState(raw: unknown): ProjectState & { corrupt: boolean; missing: 
     missing: false,
   };
 }
-
 
 function walk(nodes: readonly ProjectNode[], visit: (node: ProjectNode) => boolean): boolean {
   for (const node of nodes) {
@@ -147,12 +157,19 @@ export class ProjectStore {
   private serial: Promise<void> = Promise.resolve();
 
   constructor(options: ProjectStoreOptions = {}) {
-    const filePath = options.filePath ?? path.join(os.homedir(), LAYOUT_FILE_DIR, PROJECT_FILE_NAME);
+    const filePath =
+      options.filePath ?? path.join(os.homedir(), LAYOUT_FILE_DIR, PROJECT_FILE_NAME);
     this.file = new DurableJsonFile(path.dirname(filePath), path.basename(filePath), parsedState);
-    this.canonicalize = options.canonicalize ?? (async (candidate) => {
-      const absolute = path.resolve(candidate);
-      try { return await fs.realpath(absolute); } catch { return absolute; }
-    });
+    this.canonicalize =
+      options.canonicalize ??
+      (async (candidate) => {
+        const absolute = path.resolve(candidate);
+        try {
+          return await fs.realpath(absolute);
+        } catch {
+          return absolute;
+        }
+      });
     this.recentFolders = options.recentFolders ?? readRecentCompanyWorkspaces;
     this.folderNames = options.folderNames ?? readCompanyFolderNames;
   }
@@ -178,7 +195,11 @@ export class ProjectStore {
   async createProject(name: string, color = DEFAULT_COLOR): Promise<Project> {
     return this.change(async () => {
       const project: Project = {
-        id: randomUUID(), name: this.requiredName(name), color, order: this.state.projects.length, children: [],
+        id: randomUUID(),
+        name: this.requiredName(name),
+        color,
+        order: this.state.projects.length,
+        children: [],
       };
       this.state.projects.push(project);
       return structuredClone(project);
@@ -208,23 +229,35 @@ export class ProjectStore {
       const index = this.state.projects.findIndex((project) => project.id === projectId);
       if (index < 0) throw new Error('Không tìm thấy Project.');
       this.state.projects.splice(index, 1);
-      this.state.projects.forEach((project, order) => { project.order = order; });
+      this.state.projects.forEach((project, order) => {
+        project.order = order;
+      });
     });
   }
 
-  async addFolder(projectId: string, folderPath: string, parentGroupId?: string): Promise<ProjectFolderNode> {
+  async addFolder(
+    projectId: string,
+    folderPath: string,
+    parentGroupId?: string,
+  ): Promise<ProjectFolderNode> {
     return this.change(async () => {
       const canonicalPath = await this.canonicalize(folderPath);
       // These refusals reach the user as they are: a plain Error would read "Không thể tạo nút Project."
       const stat = await fs.stat(canonicalPath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new LibraryUserError('Không tìm thấy thư mục này.');
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+          throw new LibraryUserError('Không tìm thấy thư mục này.');
         throw error;
       });
       if (!stat.isDirectory()) throw new LibraryUserError('Đường dẫn phải là thư mục.');
-      if (this.folderPathExists(canonicalPath)) throw new LibraryUserError('Thư mục này đã có trong cây Project.');
+      if (this.folderPathExists(canonicalPath))
+        throw new LibraryUserError('Thư mục này đã có trong cây Project.');
       const node: ProjectFolderNode = {
-        id: randomUUID(), type: 'folder', path: canonicalPath,
-        name: companyFolderNameFor(this.folderNames(), canonicalPath) ?? DEFAULT_FOLDER_NAME(canonicalPath),
+        id: randomUUID(),
+        type: 'folder',
+        path: canonicalPath,
+        name:
+          companyFolderNameFor(this.folderNames(), canonicalPath) ??
+          DEFAULT_FOLDER_NAME(canonicalPath),
       };
       this.targetChildren(projectId, parentGroupId).push(node);
       return node;
@@ -235,10 +268,17 @@ export class ProjectStore {
     await this.removeNode(nodeId, 'folder');
   }
 
-  async createGroup(projectId: string, name: string, parentGroupId?: string): Promise<ProjectGroupNode> {
+  async createGroup(
+    projectId: string,
+    name: string,
+    parentGroupId?: string,
+  ): Promise<ProjectGroupNode> {
     return this.change(async () => {
       const group: ProjectGroupNode = {
-        id: randomUUID(), type: 'group', name: this.requiredName(name), children: [],
+        id: randomUUID(),
+        type: 'group',
+        name: this.requiredName(name),
+        children: [],
       };
       this.targetChildren(projectId, parentGroupId).push(group);
       return structuredClone(group);
@@ -268,7 +308,12 @@ export class ProjectStore {
     await this.removeNode(groupId, 'group');
   }
 
-  async moveNode(nodeId: string, targetProjectId: string, targetGroupId?: string, index?: number): Promise<void> {
+  async moveNode(
+    nodeId: string,
+    targetProjectId: string,
+    targetGroupId?: string,
+    index?: number,
+  ): Promise<void> {
     await this.change(async () => {
       const source = findParentList(this.state.projects, nodeId);
       if (source === null) throw new Error('Không tìm thấy nút cần di chuyển.');
@@ -285,7 +330,8 @@ export class ProjectStore {
         throw new Error('Không thể di chuyển nhóm vào chính nó hoặc nhóm con.');
       }
       const target = this.targetChildren(targetProjectId, targetGroupId);
-      const targetIndex = index === undefined ? target.length : Math.max(0, Math.min(index, target.length));
+      const targetIndex =
+        index === undefined ? target.length : Math.max(0, Math.min(index, target.length));
       target.splice(targetIndex, 0, node);
     });
   }
@@ -294,7 +340,8 @@ export class ProjectStore {
     await this.change(async () => {
       const parent = findParentList(this.state.projects, nodeId);
       const index = parent?.findIndex((node) => node.id === nodeId) ?? -1;
-      if (parent === null || index < 0 || parent[index]?.type !== expected) throw new Error(`Không tìm thấy ${expected === 'folder' ? 'thư mục' : 'nhóm'}.`);
+      if (parent === null || index < 0 || parent[index]?.type !== expected)
+        throw new Error(`Không tìm thấy ${expected === 'folder' ? 'thư mục' : 'nhóm'}.`);
       const [removed] = parent.splice(index, 1);
       // A group is only an arrangement: deleting it lifts its children into
       // its place instead of dropping the folders they hold.
@@ -316,19 +363,24 @@ export class ProjectStore {
         continue;
       }
       children.push({
-        id: randomUUID(), type: 'folder', path: canonical,
+        id: randomUUID(),
+        type: 'folder',
+        path: canonical,
         name: companyFolderNameFor(this.folderNames(), canonical) ?? DEFAULT_FOLDER_NAME(canonical),
       });
     }
     if (children.length === 0) return [];
-    return [{ id: randomUUID(), name: DEFAULT_PROJECT_NAME, color: DEFAULT_COLOR, order: 0, children }];
+    return [
+      { id: randomUUID(), name: DEFAULT_PROJECT_NAME, color: DEFAULT_COLOR, order: 0, children },
+    ];
   }
 
   private targetChildren(projectId: string, groupId?: string): ProjectNode[] {
     const project = this.requireProject(projectId);
     if (groupId === undefined) return project.children;
     const group = this.requireNode(groupId, 'group') as ProjectGroupNode;
-    if (!walk(project.children, (node) => node.id === groupId)) throw new Error('Nhóm đích không thuộc Project đã chọn.');
+    if (!walk(project.children, (node) => node.id === groupId))
+      throw new Error('Nhóm đích không thuộc Project đã chọn.');
     return group.children;
   }
 
@@ -340,24 +392,37 @@ export class ProjectStore {
 
   private requireNode(nodeId: string, type: ProjectNode['type']): ProjectNode {
     let found: ProjectNode | undefined;
-    for (const project of this.state.projects) walk(project.children, (node) => {
-      if (node.id === nodeId) { found = node; return true; }
-      return false;
-    });
-    if (found === undefined || found.type !== type) throw new Error(`Không tìm thấy ${type === 'group' ? 'nhóm' : 'thư mục'}.`);
+    for (const project of this.state.projects)
+      walk(project.children, (node) => {
+        if (node.id === nodeId) {
+          found = node;
+          return true;
+        }
+        return false;
+      });
+    if (found === undefined || found.type !== type)
+      throw new Error(`Không tìm thấy ${type === 'group' ? 'nhóm' : 'thư mục'}.`);
     return found;
   }
 
   private folderPathExists(canonicalPath: string): boolean {
-    const needle = process.platform === 'win32' ? canonicalPath.toLocaleLowerCase('en-US') : canonicalPath;
-    return this.state.projects.some((project) => walk(project.children, (node) =>
-      node.type === 'folder' && (process.platform === 'win32' ? node.path.toLocaleLowerCase('en-US') : node.path) === needle,
-    ));
+    const needle =
+      process.platform === 'win32' ? canonicalPath.toLocaleLowerCase('en-US') : canonicalPath;
+    return this.state.projects.some((project) =>
+      walk(
+        project.children,
+        (node) =>
+          node.type === 'folder' &&
+          (process.platform === 'win32' ? node.path.toLocaleLowerCase('en-US') : node.path) ===
+            needle,
+      ),
+    );
   }
 
   private requiredName(name: string): string {
     const value = name.trim();
-    if (value.length === 0 || value.length > 120) throw new Error('Tên không được để trống và tối đa 120 ký tự.');
+    if (value.length === 0 || value.length > 120)
+      throw new Error('Tên không được để trống và tối đa 120 ký tự.');
     return value;
   }
 
@@ -367,7 +432,9 @@ export class ProjectStore {
       const previous = structuredClone(this.state);
       try {
         const result = await operation();
-        this.state.projects.forEach((project, order) => { project.order = order; });
+        this.state.projects.forEach((project, order) => {
+          project.order = order;
+        });
         await this.persist();
         return result;
       } catch (error) {
@@ -384,8 +451,14 @@ export class ProjectStore {
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     let release!: () => void;
     const previous = this.serial;
-    this.serial = new Promise<void>((resolve) => { release = resolve; });
+    this.serial = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await previous;
-    try { return await operation(); } finally { release(); }
+    try {
+      return await operation();
+    } finally {
+      release();
+    }
   }
 }

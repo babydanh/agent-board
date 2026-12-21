@@ -23,7 +23,8 @@ const FOLDER_ERROR_MESSAGES = {
   folder_path_invalid: 'Đường dẫn không hợp lệ.',
   folder_not_found: 'Thư mục không tồn tại.',
   not_a_folder: 'Đây không phải thư mục.',
-  folder_pick_unsupported: 'Hộp chọn thư mục chỉ có khi board chạy trên Windows. Hãy dán đường dẫn thư mục.',
+  folder_pick_unsupported:
+    'Hộp chọn thư mục chỉ có khi board chạy trên Windows. Hãy dán đường dẫn thư mục.',
   folder_pick_busy: 'Hộp chọn thư mục đang mở. Chọn xong hoặc đóng nó trước.',
   folder_pick_failed: 'Không mở được hộp chọn thư mục của Windows.',
 } as const;
@@ -49,7 +50,12 @@ export const NODE_FOLDER_FS: FolderFs = {
 /** What running the dialog's PowerShell gave back: nothing when the program is not installed. */
 export type PickerRunResult =
   | { readonly kind: 'missing' }
-  | { readonly kind: 'ran'; readonly ok: boolean; readonly stdout: string; readonly stderr: string };
+  | {
+      readonly kind: 'ran';
+      readonly ok: boolean;
+      readonly stdout: string;
+      readonly stderr: string;
+    };
 
 /** Runs one PowerShell with the dialog's script and the extra environment it reads. */
 export type PickerRun = (
@@ -134,7 +140,15 @@ const PICK_SCRIPT = [
   '[Environment]::Exit(0)',
 ].join('\n');
 
-const PICK_ARGS = ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', PICK_SCRIPT];
+const PICK_ARGS = [
+  '-NoProfile',
+  '-NonInteractive',
+  '-STA',
+  '-ExecutionPolicy',
+  'Bypass',
+  '-Command',
+  PICK_SCRIPT,
+];
 
 /**
  * PowerShell 7 shows the current Explorer-style dialog; Windows PowerShell, always present, is the
@@ -153,7 +167,12 @@ export const runPickerProcess: PickerRun = (program, args, env) =>
     execFile(
       program,
       [...args],
-      { env: { ...process.env, ...env }, windowsHide: true, encoding: 'utf8', timeout: FOLDER_PICK_TIMEOUT_MS },
+      {
+        env: { ...process.env, ...env },
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: FOLDER_PICK_TIMEOUT_MS,
+      },
       (error, stdout, stderr) => {
         if (error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT') {
           resolve({ kind: 'missing' });

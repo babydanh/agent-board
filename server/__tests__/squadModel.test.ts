@@ -212,7 +212,10 @@ describe('parseLeaderReply', () => {
   });
 
   it('accepts a wait (nothing new, not done) while items it was shown are still open', () => {
-    const wait = parseReply({ assignments: [], note: 'Chờ việc App xong.', done: false }, new Set([17]));
+    const wait = parseReply(
+      { assignments: [], note: 'Chờ việc App xong.', done: false },
+      new Set([17]),
+    );
     expect(wait).toMatchObject({ ok: true, value: { assignments: [], done: false } });
   });
 

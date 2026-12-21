@@ -7,7 +7,9 @@ const WARN_FROM = 0.7;
 const ERROR_FROM = 0.9;
 
 /** The "ctx 62%" chip on an agent row; null when the session reports no context. */
-export function contextChip(occupancy: number | null): { readonly text: string; readonly tone: ContextTone } | null {
+export function contextChip(
+  occupancy: number | null,
+): { readonly text: string; readonly tone: ContextTone } | null {
   if (occupancy === null || !Number.isFinite(occupancy)) return null;
   const share = Math.min(1, Math.max(0, occupancy));
   const tone = share >= ERROR_FROM ? 'error' : share >= WARN_FROM ? 'warn' : 'calm';

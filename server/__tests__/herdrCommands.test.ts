@@ -199,7 +199,6 @@ describe('herdr board commands', () => {
     expect(herdr.close).toHaveBeenCalledWith('wA:p2');
   });
 
-
   it('wakes a sleeping session with the typed prompt and answers with the pane it now runs in', async () => {
     // A deep sleep closed the pane: the session comes back in a new tab, and the board opens that one.
     const herdr = stubLink({ wake: vi.fn(async (): Promise<string> => 'wA:p21') });
@@ -211,7 +210,12 @@ describe('herdr board commands', () => {
       context({ herdr }),
     );
 
-    expect(await rec.next()).toEqual({ type: 'companyCommandResult', requestId: 'w-1', ok: true, paneId: 'wA:p21' });
+    expect(await rec.next()).toEqual({
+      type: 'companyCommandResult',
+      requestId: 'w-1',
+      ok: true,
+      paneId: 'wA:p21',
+    });
     expect(herdr.wake).toHaveBeenCalledWith('zz:13ad3c46fac4c0e4', 'tiếp tục');
   });
 

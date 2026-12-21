@@ -138,7 +138,9 @@ function makeRunner(sessionId: string, runEpoch: number): FakeRunner {
       async () => LIVE_SESSION_DESCRIPTION,
     ),
     abort: vi.fn(async () => undefined),
-    answerQuestion: vi.fn<(runEpoch: number, input: unknown) => Promise<void>>(async () => undefined),
+    answerQuestion: vi.fn<(runEpoch: number, input: unknown) => Promise<void>>(
+      async () => undefined,
+    ),
     sendPrompt: vi.fn(async (_epoch: number, prompt: { text: string; runEpoch?: number }) => {
       runner.prompts.push(prompt);
     }),
@@ -895,11 +897,18 @@ describe('chat sessions', () => {
     const repo = path.join(WORKSPACE, 'repo-a');
     await fs.promises.mkdir(repo, { recursive: true });
 
-    const squad = await h.coordinator.openNewChat({ cwd: repo, role: 'chat', workstreamKey: 'squad:worker:repo-a' });
+    const squad = await h.coordinator.openNewChat({
+      cwd: repo,
+      role: 'chat',
+      workstreamKey: 'squad:worker:repo-a',
+    });
     const plain = await h.coordinator.openNewChat({ cwd: repo, role: 'chat' });
 
     const sessions = h.coordinator.readState().sessions;
-    expect(sessions[squad]).toMatchObject({ role: 'chat', requestedModel: 'provider/worker-model' });
+    expect(sessions[squad]).toMatchObject({
+      role: 'chat',
+      requestedModel: 'provider/worker-model',
+    });
     expect(sessions[plain]?.requestedModel).toBe(settings.roleProfiles.chat?.requestedModel);
   });
 
@@ -910,7 +919,13 @@ describe('chat sessions', () => {
     const key = 'squad:worker:repo-a';
 
     const first = await h.coordinator.openNewChat({ cwd: repo, role: 'chat', workstreamKey: key });
-    await h.coordinator.submitPrompt({ requestId: 'p-1', text: 'Tính 3 + 3', delivery: 'prompt', targetSessionId: first, mode: 'chat' });
+    await h.coordinator.submitPrompt({
+      requestId: 'p-1',
+      text: 'Tính 3 + 3',
+      delivery: 'prompt',
+      targetSessionId: first,
+      mode: 'chat',
+    });
     // The turn ends: the bridge reports the run quiet, and the session settles idle with its process alive.
     h.runners[0]?.listener?.({ event: { k: 'quiescent', idle: true } } as never);
     await vi.waitFor(() => expect(h.coordinator.readState().sessions[first]?.status).toBe('idle'));
@@ -965,8 +980,16 @@ describe('chat sessions', () => {
         method: 'publish_question',
         toolCallId,
         questions: [
-          { id: 'product', question: 'Gói 50.000đ bán gì?', options: [{ label: 'Gemini' }, { label: 'API' }] },
-          { id: 'telegram', question: 'Telegram dùng thế nào?', options: [{ label: 'Thủ công' }, { label: 'Bot' }] },
+          {
+            id: 'product',
+            question: 'Gói 50.000đ bán gì?',
+            options: [{ label: 'Gemini' }, { label: 'API' }],
+          },
+          {
+            id: 'telegram',
+            question: 'Telegram dùng thế nào?',
+            options: [{ label: 'Thủ công' }, { label: 'Bot' }],
+          },
         ],
       } as never) as Promise<{ questionId: string }>;
     const promptsBefore = runner.prompts.length;

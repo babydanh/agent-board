@@ -102,7 +102,9 @@ async function runLedgerRequest(
         return;
       }
       const view = await ledger.getView();
-      const tracked = view.repos.some((repo) => repo.worktrees.some((entry) => entry.path === worktree));
+      const tracked = view.repos.some((repo) =>
+        repo.worktrees.some((entry) => entry.path === worktree),
+      );
       if (!tracked) {
         send({
           type: 'ledgerOpenSpecFile',

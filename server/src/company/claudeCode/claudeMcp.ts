@@ -22,7 +22,8 @@ export const CLAUDE_MCP_NAMES_MAX = 200;
 const CREDENTIAL_ENV_NAME = /TOKEN|KEY|SECRET|PASSWORD|PAT|AUTH|CREDENTIAL/i;
 
 /** An argument that names or carries a credential: a credential-like flag or a known token prefix. */
-const CREDENTIAL_ARG = /token|secret|password|passwd|api[-_]?key|auth|bearer|ghp_|gho_|github_pat_|sk-/i;
+const CREDENTIAL_ARG =
+  /token|secret|password|passwd|api[-_]?key|auth|bearer|ghp_|gho_|github_pat_|sk-/i;
 
 /** Whether a URL carries a credential inline: user info before the host, or any query string. */
 function urlHasCredential(url: unknown): boolean {
@@ -47,7 +48,10 @@ export function isShareableEntry(entry: unknown): boolean {
   if (!isRecord(entry)) return false;
   if (Object.hasOwn(entry, 'headers')) return false;
   if (urlHasCredential(entry.url)) return false;
-  if (Array.isArray(entry.args) && entry.args.some((a) => typeof a === 'string' && CREDENTIAL_ARG.test(a))) {
+  if (
+    Array.isArray(entry.args) &&
+    entry.args.some((a) => typeof a === 'string' && CREDENTIAL_ARG.test(a))
+  ) {
     return false;
   }
   if (!isRecord(entry.env)) return true;

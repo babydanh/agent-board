@@ -147,7 +147,9 @@ export function squadWorkstreamKey(role: CompanyRole, cwd: string): string {
  */
 export function squadWorkstreamRole(workstreamId: string): CompanyRole | undefined {
   const role = /^squad:([a-z]+):/.exec(workstreamId)?.[1];
-  return role !== undefined && Object.hasOwn(COMPANY_HOST_ROLE_BY_ROLE, role) ? (role as CompanyRole) : undefined;
+  return role !== undefined && Object.hasOwn(COMPANY_HOST_ROLE_BY_ROLE, role)
+    ? (role as CompanyRole)
+    : undefined;
 }
 
 /** Whether a checkout is the repo itself or a folder inside it. Undefined is never inside. */
@@ -165,7 +167,12 @@ export function areasOverlap(a: string, b: string): boolean {
 
 /** The last segment of a checkout path, as the board names it. */
 export function checkoutName(checkout: string): string {
-  return checkout.split(/[\\/]/).filter((part) => part !== '').pop() ?? checkout;
+  return (
+    checkout
+      .split(/[\\/]/)
+      .filter((part) => part !== '')
+      .pop() ?? checkout
+  );
 }
 
 /** Decides one ready item. Callers check dependencies first; this only looks at agents and limits. */
@@ -231,8 +238,7 @@ function decideAuto(item: SchedulerItem, ctx: SchedulerContext): SchedulerDecisi
   // A subagent runs only in an omp session, where the dispatch asks for its task tool; a pane cannot.
   const subagent = item.agent !== undefined && item.agent !== DEFAULT_AGENT;
   const serving = ctx.members.filter(
-    (member) =>
-      servesRepo(member, item.repo) && (!subagent || member.assignee.kind === 'session'),
+    (member) => servesRepo(member, item.repo) && (!subagent || member.assignee.kind === 'session'),
   );
   const idle = serving.filter(
     (member) =>
@@ -255,8 +261,7 @@ function decideAuto(item: SchedulerItem, ctx: SchedulerContext): SchedulerDecisi
   if (blocked !== undefined) return waitWith(blocked);
   if (ctx.engineWorker === 'claude' && ctx.claudeRunsOpen < ctx.maxClaudeRuns)
     return decideClaude(item, ctx);
-  if (ctx.engineWorker === 'agy' && ctx.agyRunsOpen < ctx.maxAgyRuns)
-    return decideAgy(item, ctx);
+  if (ctx.engineWorker === 'agy' && ctx.agyRunsOpen < ctx.maxAgyRuns) return decideAgy(item, ctx);
   const busy = serving.filter((member) => !member.free || held.has(member.key)).length;
   return openOrRefuse(item, ctx, busy);
 }
@@ -311,7 +316,11 @@ function tierOf(member: SchedulerMember, item: SchedulerItem): number {
   if (item.role !== undefined && member.note?.toLowerCase().includes(item.role)) return 0;
   const ownSession =
     member.squadRepo !== undefined && checkoutKey(member.squadRepo) === checkoutKey(item.repo);
-  if (ownSession && (item.role === undefined || member.role === item.role || member.role === 'chat')) return 1;
+  if (
+    ownSession &&
+    (item.role === undefined || member.role === item.role || member.role === 'chat')
+  )
+    return 1;
   return 2;
 }
 

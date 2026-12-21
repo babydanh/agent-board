@@ -14,7 +14,12 @@ export const AGY_RUN_TIMEOUT_MS = 30 * 60_000;
 export function agyWorkerArgs(timeoutMs = AGY_RUN_TIMEOUT_MS, conversationId?: string): string[] {
   const timeout = timeoutMs === AGY_RUN_TIMEOUT_MS ? '30m' : `${Math.ceil(timeoutMs / 1000)}s`;
   return [
-    '--output-format', 'stream-json', '--input-format', 'text', '--print-timeout', timeout,
+    '--output-format',
+    'stream-json',
+    '--input-format',
+    'text',
+    '--print-timeout',
+    timeout,
     ...(conversationId === undefined ? [] : ['--conversation', conversationId]),
   ];
 }
@@ -55,9 +60,12 @@ export function parseAgyStreamLine(line: string): AgyStreamEvent | undefined {
   if (value['event'] === 'init') {
     // agy 1.x puts conversation_id beside `init`, not in it; both are read.
     const init = value['init'];
-    const id = typeof value['conversation_id'] === 'string'
-      ? value['conversation_id']
-      : isRecord(init) && typeof init['conversation_id'] === 'string' ? init['conversation_id'] : undefined;
+    const id =
+      typeof value['conversation_id'] === 'string'
+        ? value['conversation_id']
+        : isRecord(init) && typeof init['conversation_id'] === 'string'
+          ? init['conversation_id']
+          : undefined;
     return { kind: 'init', ...(id === undefined ? {} : { conversationId: id }) };
   }
   if (value['event'] === 'step_update') {
@@ -65,7 +73,8 @@ export function parseAgyStreamLine(line: string): AgyStreamEvent | undefined {
     if (!isRecord(update)) return undefined;
     const textDelta = typeof update['text_delta'] === 'string' ? update['text_delta'].trim() : '';
     const stepType = typeof update['step_type'] === 'string' ? update['step_type'].trim() : '';
-    const text = textDelta === '' ? stepType : stepType === '' ? textDelta : `${stepType}: ${textDelta}`;
+    const text =
+      textDelta === '' ? stepType : stepType === '' ? textDelta : `${stepType}: ${textDelta}`;
     return text === '' ? undefined : { kind: 'progress', text: clipText(text, MAX_PROGRESS_CHARS) };
   }
   if (value['event'] === 'result') {
@@ -73,9 +82,18 @@ export function parseAgyStreamLine(line: string): AgyStreamEvent | undefined {
     if (!isRecord(result)) return undefined;
     const denied = Array.isArray(result['denied_actions'])
       ? result['denied_actions'].flatMap((entry): AgyDeniedAction[] =>
-        isRecord(entry) && typeof entry['action'] === 'string'
-          ? [{ action: entry['action'], displayName: typeof entry['display_name'] === 'string' ? entry['display_name'] : entry['action'] }]
-          : [])
+          isRecord(entry) && typeof entry['action'] === 'string'
+            ? [
+                {
+                  action: entry['action'],
+                  displayName:
+                    typeof entry['display_name'] === 'string'
+                      ? entry['display_name']
+                      : entry['action'],
+                },
+              ]
+            : [],
+        )
       : [];
     return {
       kind: 'result',

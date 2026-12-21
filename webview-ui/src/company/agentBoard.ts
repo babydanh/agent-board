@@ -216,7 +216,9 @@ export function buildAgentCards(
  * The lane and tone a cloud session's tree state shows. A free (idle) session, a sleeping one and an unknown one are not
  * work in progress, so they are not cards, as a free herdr pane is not.
  */
-const CLOUD_LANE_BY_STATE: Readonly<Record<string, { lane: CompanyLaneId; tone: AgentTone | HerdrTone }>> = {
+const CLOUD_LANE_BY_STATE: Readonly<
+  Record<string, { lane: CompanyLaneId; tone: AgentTone | HerdrTone }>
+> = {
   working: { lane: 'running', tone: 'working' },
   waiting_input: { lane: 'needs_input', tone: 'needs' },
   done: { lane: 'done', tone: 'done' },

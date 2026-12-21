@@ -163,15 +163,24 @@ describe('judgeSleepRecords for a session whose pane the sleep closed', () => {
   });
 
   it('drops once any pane has the session open again', () => {
-    const woken = paneFact({ paneId: 'wA:p9', label: undefined, agent: 'omp', sessionFile: SESSION_FILE });
+    const woken = paneFact({
+      paneId: 'wA:p9',
+      label: undefined,
+      agent: 'omp',
+      sessionFile: SESSION_FILE,
+    });
 
-    expect(judgeSleepRecords([closed()], [woken], NOW).map((v) => v.status === 'dropped' && v.reason)).toEqual(['awake']);
+    expect(
+      judgeSleepRecords([closed()], [woken], NOW).map((v) => v.status === 'dropped' && v.reason),
+    ).toEqual(['awake']);
   });
 
   it('drops after seven days asleep', () => {
     const later = Date.parse(SLEPT_AT) + 7 * DAY + 1;
 
-    expect(judgeSleepRecords([closed()], [], later).map((v) => v.status === 'dropped' && v.reason)).toEqual(['expired']);
+    expect(
+      judgeSleepRecords([closed()], [], later).map((v) => v.status === 'dropped' && v.reason),
+    ).toEqual(['expired']);
   });
 
   it('claims no pane id: a later sleep in a pane herdr gave the same id still stands', () => {
@@ -246,12 +255,25 @@ describe('parseSleepRegistry', () => {
 
   it('reads what a deep sleep adds: agent, empty session, closed pane, task and workspace', () => {
     const entry = {
-      agent: 'claude', pane: 'wA:p7', terminal: 't', file: 'abc', cwd: CWD, phase: 'sleeping',
-      ts: '2026-01-01T00:00:00Z', fresh: true, closed: true, title: 'Sửa modal', workspace: 'wA',
+      agent: 'claude',
+      pane: 'wA:p7',
+      terminal: 't',
+      file: 'abc',
+      cwd: CWD,
+      phase: 'sleeping',
+      ts: '2026-01-01T00:00:00Z',
+      fresh: true,
+      closed: true,
+      title: 'Sửa modal',
+      workspace: 'wA',
     };
 
     expect(parseSleepRegistry(JSON.stringify([entry])).records[0]).toMatchObject({
-      agent: 'claude', fresh: true, closed: true, title: 'Sửa modal', workspace: 'wA',
+      agent: 'claude',
+      fresh: true,
+      closed: true,
+      title: 'Sửa modal',
+      workspace: 'wA',
     });
   });
 });

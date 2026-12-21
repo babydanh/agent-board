@@ -17,10 +17,14 @@ let repo: string;
 let worktreeB: string;
 
 function sh(cwd: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=Tester', '-c', 'user.email=test@example.com', ...args], {
-    cwd,
-    encoding: 'utf8',
-  }).trim();
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=Tester', '-c', 'user.email=test@example.com', ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+    },
+  ).trim();
 }
 
 function commit(cwd: string, file: string, content: string, subject: string): void {
@@ -75,11 +79,13 @@ describe('compareProjectBranches', () => {
     expect(result.a.checkout).toBe(repo);
     expect(result.b.checkout).toBe(worktreeB);
     expect(result.b.dirtyFiles).toContainEqual({ path: 'dirty.txt', status: '??' });
-    expect(result.files).toEqual(expect.arrayContaining([
-      { path: 'a.txt', inA: true, inB: false, conflict: false },
-      { path: 'b.txt', inA: false, inB: true, conflict: false },
-      { path: 'shared.txt', inA: true, inB: true, conflict: true },
-    ]));
+    expect(result.files).toEqual(
+      expect.arrayContaining([
+        { path: 'a.txt', inA: true, inB: false, conflict: false },
+        { path: 'b.txt', inA: false, inB: true, conflict: false },
+        { path: 'shared.txt', inA: true, inB: true, conflict: true },
+      ]),
+    );
     expect(result.mergeClean).toBe(false);
     expect(result.conflicts).toEqual([
       { file: 'shared.txt', hunks: [{ line: 1, ours: 'A version', theirs: 'B version' }] },
@@ -90,7 +96,9 @@ describe('compareProjectBranches', () => {
     sh(repo, 'config', 'merge.conflictStyle', 'diff3');
     try {
       const result = await compareProjectBranches(request(), deps());
-      expect(result.conflicts[0]?.hunks).toEqual([{ line: 1, ours: 'A version', theirs: 'B version' }]);
+      expect(result.conflicts[0]?.hunks).toEqual([
+        { line: 1, ours: 'A version', theirs: 'B version' },
+      ]);
     } finally {
       // The repo is shared by the file's tests: the default style comes back for the next one.
       sh(repo, 'config', '--unset', 'merge.conflictStyle');
@@ -102,15 +110,26 @@ describe('compareProjectBranches', () => {
     expect(clean.mergeClean).toBe(true);
     expect(clean.conflicts).toEqual([]);
 
-    await expect(compareProjectBranches(request('branch-a', 'absent'), deps())).rejects.toThrow('Không tìm thấy nhánh absent');
+    await expect(compareProjectBranches(request('branch-a', 'absent'), deps())).rejects.toThrow(
+      'Không tìm thấy nhánh absent',
+    );
   });
 
   it('reads a named branch against the checkout HEAD for compare diff scope', async () => {
-    const result = await readCheckoutDiff({
-      type: 'projectDiffRequest', requestId: 'd1', checkout: repo, scope: 'compare', sha: 'branch-b',
-    }, { git, knownCheckouts: [repo] });
+    const result = await readCheckoutDiff(
+      {
+        type: 'projectDiffRequest',
+        requestId: 'd1',
+        checkout: repo,
+        scope: 'compare',
+        sha: 'branch-b',
+      },
+      { git, knownCheckouts: [repo] },
+    );
     expect(result.scope).toBe('compare');
     expect(result.files.map((file) => file.path)).toContain('b.txt');
-    expect(result.files.find((file) => file.path === 'shared.txt')?.hunks[0]?.content).toContain('B version');
+    expect(result.files.find((file) => file.path === 'shared.txt')?.hunks[0]?.content).toContain(
+      'B version',
+    );
   });
 });

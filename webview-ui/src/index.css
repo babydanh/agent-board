@@ -246,12 +246,18 @@
   }
 
   .company-shell-page {
-    animation: company-page-enter var(--company-page-transition) cubic-bezier(.33,1,.68,1) both;
+    animation: company-page-enter var(--company-page-transition) cubic-bezier(0.33, 1, 0.68, 1) both;
   }
 
   @keyframes company-page-enter {
-    from { opacity: 0; transform: translateY(5px); }
-    to { opacity: 1; transform: translateY(0); }
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -262,13 +268,21 @@
   }
 
   @media (max-width: 768px) {
-    .company-nav-desktop { display: none; }
-    .company-nav-mobile { display: flex; }
+    .company-nav-desktop {
+      display: none;
+    }
+    .company-nav-mobile {
+      display: flex;
+    }
   }
 
   @media (min-width: 769px) {
-    .company-nav-desktop { display: flex; }
-    .company-nav-mobile { display: none; }
+    .company-nav-desktop {
+      display: flex;
+    }
+    .company-nav-mobile {
+      display: none;
+    }
   }
 
   /* The office canvas and its overlays draw over the artwork, so they keep the

@@ -9,8 +9,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { parseServerFrame, type TerminalServerFrame } from '../../core/src/terminalFrames.js';
-import { WS_CLOSE_FORBIDDEN_ORIGIN, WS_CLOSE_NO_SESSION, WS_CLOSE_SHARE_ENDED, WS_CLOSE_SHARE_FULL, WS_CLOSE_SHARE_UNKNOWN } from '../src/constants.js';
-import { registerShareRoutes, SHARE_MAX_VIEWERS, type ShareFeed } from '../src/share/shareRoutes.js';
+import {
+  WS_CLOSE_FORBIDDEN_ORIGIN,
+  WS_CLOSE_NO_SESSION,
+  WS_CLOSE_SHARE_ENDED,
+  WS_CLOSE_SHARE_FULL,
+  WS_CLOSE_SHARE_UNKNOWN,
+} from '../src/constants.js';
+import {
+  registerShareRoutes,
+  SHARE_MAX_VIEWERS,
+  type ShareFeed,
+} from '../src/share/shareRoutes.js';
 import { ShareStore } from '../src/share/shareStore.js';
 
 const cloud = (terminalId: number) => ({ kind: 'cloud' as const, terminalId });
@@ -56,7 +66,10 @@ async function start(feeds: Map<number, FakeFeed>) {
   const shares = new ShareStore();
   app = Fastify();
   await app.register(fastifyWebsocket);
-  registerShareRoutes(app, { shares, feedFor: (target) => (target.kind === 'cloud' ? feeds.get(target.terminalId) : undefined) });
+  registerShareRoutes(app, {
+    shares,
+    feedFor: (target) => (target.kind === 'cloud' ? feeds.get(target.terminalId) : undefined),
+  });
   await app.listen({ port: 0, host: '127.0.0.1' });
   const address = app.server.address();
   const port = typeof address === 'object' && address !== null ? address.port : 0;
@@ -83,7 +96,8 @@ function watch(port: number, token: string, headers: Record<string, string> = {}
 }
 
 const until = async (condition: () => boolean): Promise<void> => {
-  for (let tries = 0; tries < 100 && !condition(); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (let tries = 0; tries < 100 && !condition(); tries++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
   expect(condition()).toBe(true);
 };
 
@@ -124,7 +138,10 @@ describe('share viewer socket', () => {
     feed.emit('hello');
     feed.end(3);
     await until(() => viewer.frames.length === 3);
-    expect(viewer.frames.slice(1)).toEqual([{ type: 'output', data: 'hello' }, { type: 'exit', exitCode: 3 }]);
+    expect(viewer.frames.slice(1)).toEqual([
+      { type: 'output', data: 'hello' },
+      { type: 'exit', exitCode: 3 },
+    ]);
   });
 
   it('TC-SHARE-12 never lets a viewer write, resize or otherwise reach the terminal', async () => {
@@ -158,7 +175,9 @@ describe('share viewer socket', () => {
     const orphan = shares.create({ target: cloud(99), label: 'gone' });
     expect(await watch(port, orphan.token).closed).toBe(WS_CLOSE_NO_SESSION);
     const live = shares.create({ target: cloud(7), label: 'a' });
-    expect(await watch(port, live.token, { Origin: 'http://evil.example' }).closed).toBe(WS_CLOSE_FORBIDDEN_ORIGIN);
+    expect(await watch(port, live.token, { Origin: 'http://evil.example' }).closed).toBe(
+      WS_CLOSE_FORBIDDEN_ORIGIN,
+    );
 
     const watchers = Array.from({ length: SHARE_MAX_VIEWERS }, () => watch(port, live.token));
     await until(() => watchers.every((viewer) => viewer.frames.length === 1));

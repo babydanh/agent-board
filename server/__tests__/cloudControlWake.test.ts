@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { CloudControl, type CloudControlDeps, type InstaboxResult } from '../src/fleet/cloudControl.js';
+import {
+  CloudControl,
+  type CloudControlDeps,
+  type InstaboxResult,
+} from '../src/fleet/cloudControl.js';
 
 function fakeCloud(answers: Partial<Record<'start' | 'wake', InstaboxResult | 'throw'>>) {
   const calls: { args: readonly string[]; home: string }[] = [];
@@ -27,7 +31,10 @@ describe('CloudControl.wakeMachine', () => {
     await expect(cloud.wakeMachine('danh1')).resolves.toBeUndefined();
 
     const asked = calls.filter((call) => call.args[0] === 'start' || call.args[0] === 'wake');
-    expect(asked.map((call) => call.args)).toEqual([['start', 'danh1'], ['wake', 'danh1']]);
+    expect(asked.map((call) => call.args)).toEqual([
+      ['start', 'danh1'],
+      ['wake', 'danh1'],
+    ]);
     expect(asked.every((call) => call.home === '/config')).toBe(true);
   });
 
@@ -38,7 +45,10 @@ describe('CloudControl.wakeMachine', () => {
   });
 
   it('says it failed when neither start nor wake worked', async () => {
-    const { cloud } = fakeCloud({ start: 'throw', wake: { code: 3, stdout: '', stderr: 'no such machine' } });
+    const { cloud } = fakeCloud({
+      start: 'throw',
+      wake: { code: 3, stdout: '', stderr: 'no such machine' },
+    });
 
     await expect(cloud.wakeMachine('danh1')).rejects.toMatchObject({ code: 'failed' });
   });

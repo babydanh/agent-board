@@ -864,7 +864,10 @@ function applySquad(state: CompanyViewState, message: CompanySquadMessage): Comp
 }
 
 /** A leader turn's progress replaces the last one; a message without live ends the turn. */
-function applySquadLive(state: CompanyViewState, message: CompanySquadLiveMessage): CompanyViewState {
+function applySquadLive(
+  state: CompanyViewState,
+  message: CompanySquadLiveMessage,
+): CompanyViewState {
   const live = { ...state.squadLive };
   if (message.live === undefined) delete live[message.runId];
   else live[message.runId] = message.live;
@@ -899,7 +902,9 @@ function project(state: CompanyViewState): CompanyViewState {
   // A Claude Code run is no board session, but its work item shows its log: keep that log too.
   const claudeRuns = new Set(
     Object.values(state.workItems).flatMap((folder) =>
-      folder.items.flatMap((item) => (item.claudeRun?.sessionId === undefined ? [] : [item.claudeRun.sessionId])),
+      folder.items.flatMap((item) =>
+        item.claudeRun?.sessionId === undefined ? [] : [item.claudeRun.sessionId],
+      ),
     ),
   );
   return {

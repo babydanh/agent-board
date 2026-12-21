@@ -1,36 +1,41 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  mergeMcpCandidates,
-  parseClaudeMcpList,
-  parseMcpJson,
-} from '../src/library/mcp.js';
+import { mergeMcpCandidates, parseClaudeMcpList, parseMcpJson } from '../src/library/mcp.js';
 
 describe('library MCP data handling', () => {
   it('merges matching servers from omp, Claude and agy without exposing credentials or arguments', () => {
-    const omp = parseMcpJson(JSON.stringify({
-      mcpServers: {
-        shared: {
-          command: '/opt/private/bin/secret-command',
-          args: ['ARG_SECRET_7f2'],
-          env: { API_TOKEN: 'ENV_SECRET_9a1' },
+    const omp = parseMcpJson(
+      JSON.stringify({
+        mcpServers: {
+          shared: {
+            command: '/opt/private/bin/secret-command',
+            args: ['ARG_SECRET_7f2'],
+            env: { API_TOKEN: 'ENV_SECRET_9a1' },
+          },
         },
-      },
-    }), 'omp');
-    const claude = parseMcpJson(JSON.stringify({
-      mcpServers: {
-        shared: {
-          type: 'http',
-          url: 'https://user:PASS_SECRET_3c4@example.test:8443/api?token=URL_SECRET_6b8#FRAGMENT_SECRET_2d0',
-          headers: { Authorization: 'HEADER_SECRET_4e5' },
+      }),
+      'omp',
+    );
+    const claude = parseMcpJson(
+      JSON.stringify({
+        mcpServers: {
+          shared: {
+            type: 'http',
+            url: 'https://user:PASS_SECRET_3c4@example.test:8443/api?token=URL_SECRET_6b8#FRAGMENT_SECRET_2d0',
+            headers: { Authorization: 'HEADER_SECRET_4e5' },
+          },
         },
-      },
-    }), 'claude');
-    const agy = parseMcpJson(JSON.stringify({
-      mcpServers: {
-        shared: { url: 'https://example.test/mcp', type: 'http' },
-      },
-    }), 'agy');
+      }),
+      'claude',
+    );
+    const agy = parseMcpJson(
+      JSON.stringify({
+        mcpServers: {
+          shared: { url: 'https://example.test/mcp', type: 'http' },
+        },
+      }),
+      'agy',
+    );
 
     const merged = mergeMcpCandidates([...omp, ...claude, ...agy]);
     expect(merged).toHaveLength(1);
@@ -59,12 +64,14 @@ describe('library MCP data handling', () => {
   });
 
   it('parses Claude connection markers without exposing CLI details', () => {
-    const statuses = parseClaudeMcpList([
-      'connected-server: command - √ Connected',
-      'failed-server: URL https://host/?token=CLI_SECRET_12a - ✗ Connection refused',
-      'auth-server: command - ! Needs authentication',
-      'a noisy status line without a marker',
-    ].join('\n'));
+    const statuses = parseClaudeMcpList(
+      [
+        'connected-server: command - √ Connected',
+        'failed-server: URL https://host/?token=CLI_SECRET_12a - ✗ Connection refused',
+        'auth-server: command - ! Needs authentication',
+        'a noisy status line without a marker',
+      ].join('\n'),
+    );
 
     expect([...statuses]).toEqual([
       ['connected-server', 'connected'],

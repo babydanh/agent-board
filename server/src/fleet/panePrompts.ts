@@ -65,7 +65,8 @@ export function parsePanePrompts(dump: string): Map<string, string[]> {
     } else if (session !== null && line.startsWith('P ')) {
       const text = promptOf(line.slice(2));
       const list = bySession.get(session) ?? [];
-      if (text !== null && list.length < FLEET_PROMPT_COUNT) bySession.set(session, [...list, text]);
+      if (text !== null && list.length < FLEET_PROMPT_COUNT)
+        bySession.set(session, [...list, text]);
     }
   }
   return bySession;

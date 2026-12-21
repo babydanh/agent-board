@@ -8,7 +8,12 @@
  */
 
 /** The image types the server keeps. */
-export const PROMPT_IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+export const PROMPT_IMAGE_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
 
 /** Largest image sent, matching the server's limit: 10 MiB. */
 export const PROMPT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;

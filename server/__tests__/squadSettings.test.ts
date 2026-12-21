@@ -158,7 +158,9 @@ describe('isSquadSettings', () => {
   });
 
   it('accepts bounds and an older settings object without maxPerRepo', () => {
-    expect(isSquadSettings({ ...VALID, maxParallel: 24, maxSquadSessions: 24, maxPerRepo: 8 })).toBe(true);
+    expect(
+      isSquadSettings({ ...VALID, maxParallel: 24, maxSquadSessions: 24, maxPerRepo: 8 }),
+    ).toBe(true);
     expect(isSquadSettings({ ...VALID, maxParallel: 1, maxSquadSessions: 0 })).toBe(true);
     expect(isSquadSettings({ ...VALID, minFreeDiskGb: undefined })).toBe(true);
   });

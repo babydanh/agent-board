@@ -11,11 +11,15 @@ import { probeDelivery, toDelivery } from '../src/company/workItems/workItemDeli
 const dirs: string[] = [];
 afterEach(() => {
   // Git on Windows may still hold a handle for a moment after it exits.
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 function git(cwd: string, ...args: string[]): void {
-  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+    cwd,
+    stdio: 'ignore',
+  });
 }
 
 /** A repo whose "origin" refs are local refs under refs/remotes/origin, a branch with two commits, and a worktree. */
@@ -54,7 +58,12 @@ describe('probeDelivery', { timeout: 120_000 }, () => {
     const branch = { path: worktree, branch: 'squad-1' };
 
     const before = await probeDelivery(repo, branch, true, runCommand);
-    expect(before).toMatchObject({ dirtyFiles: 0, commitsAhead: 2, inMain: false, inStaging: false });
+    expect(before).toMatchObject({
+      dirtyFiles: 0,
+      commitsAhead: 2,
+      inMain: false,
+      inStaging: false,
+    });
     expect(toDelivery(before!, 't').stage).toBe('branch');
 
     squashInto(repo, 'staging');
@@ -73,7 +82,12 @@ describe('probeDelivery', { timeout: 120_000 }, () => {
     writeFileSync(join(worktree, 'b.txt'), 'edited\n');
     writeFileSync(join(worktree, '.ripwire_quality_baseline'), 'tool output\n');
 
-    const facts = await probeDelivery(repo, { path: worktree, branch: 'squad-1' }, true, runCommand);
+    const facts = await probeDelivery(
+      repo,
+      { path: worktree, branch: 'squad-1' },
+      true,
+      runCommand,
+    );
     const delivery = toDelivery(facts!, 't');
 
     expect(facts).toMatchObject({ dirtyFiles: 1, inStaging: null });
@@ -83,15 +97,21 @@ describe('probeDelivery', { timeout: 120_000 }, () => {
 
   it('has nothing to say for a branch that no longer exists', async () => {
     const { repo, worktree } = repoWithBranch();
-    expect(await probeDelivery(repo, { path: worktree, branch: 'gone' }, true, runCommand)).toBeUndefined();
+    expect(
+      await probeDelivery(repo, { path: worktree, branch: 'gone' }, true, runCommand),
+    ).toBeUndefined();
   });
 
   it('reads nothing, rather than a clean worktree, when git status fails', async () => {
     const { repo, worktree } = repoWithBranch();
     const failingStatus: typeof runCommand = (file, argv, cwd, timeoutMs) =>
-      argv[0] === 'status' ? Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: index.lock' }) : runCommand(file, argv, cwd, timeoutMs);
+      argv[0] === 'status'
+        ? Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: index.lock' })
+        : runCommand(file, argv, cwd, timeoutMs);
 
-    expect(await probeDelivery(repo, { path: worktree, branch: 'squad-1' }, true, failingStatus)).toBeNull();
+    expect(
+      await probeDelivery(repo, { path: worktree, branch: 'squad-1' }, true, failingStatus),
+    ).toBeNull();
   });
 });
 
@@ -109,7 +129,10 @@ describe('deliveryNextStep', () => {
   });
 
   it('names the runnable staging-sync command with the worktree and branch', () => {
-    const step = toDelivery({ ...base, dirtyFiles: 0, inMain: false, inStaging: false }, 't').nextStep;
+    const step = toDelivery(
+      { ...base, dirtyFiles: 0, inMain: false, inStaging: false },
+      't',
+    ).nextStep;
 
     expect(step).toContain('staging-sync.py D:/w/squad-1 --branch squad-1');
   });

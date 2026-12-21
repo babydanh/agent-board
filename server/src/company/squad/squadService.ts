@@ -137,7 +137,8 @@ const MESSAGE = {
   interrupted: 'Đội trưởng bị gián đoạn khi board tắt. Thử lại để hỏi lại.',
   retried: 'Thử lại.',
   doneDefault: 'Đội đã xong.',
-  compactPlanned: 'Đã chia việc. Mỗi phiên tự làm việc của mình tới hết; đội trưởng không được hỏi lại.',
+  compactPlanned:
+    'Đã chia việc. Mỗi phiên tự làm việc của mình tới hết; đội trưởng không được hỏi lại.',
   unknownError: 'lỗi không rõ',
   requestShape:
     'Yêu cầu đội cần đúng một trong hai: nội dung, hoặc việc đã xong để hỏi đội trưởng bước tiếp.',
@@ -420,7 +421,8 @@ export class SquadService {
   async remove(command: SquadCommand & { runId: string }): Promise<void> {
     if (this.answers.has(command.requestId)) return;
     const run = this.requireRun(command.runId);
-    if (!REMOVABLE_STATUSES.includes(run.status)) throw new CompanyError('squad_status', MESSAGE.removeNotFinished);
+    if (!REMOVABLE_STATUSES.includes(run.status))
+      throw new CompanyError('squad_status', MESSAGE.removeNotFinished);
     this.runs.delete(run.id);
     this.remember(command.requestId, run.id);
     this.commit();
@@ -467,7 +469,6 @@ export class SquadService {
       (run) => run.compact === true && run.proposals.some((proposal) => proposal.id === proposalId),
     );
   }
-
 
   /** Stops the leader processes and the listeners. Turns that were in flight are not saved. */
   dispose(): void {
@@ -543,7 +544,12 @@ export class SquadService {
     const startedAt = this.iso();
     const sendLive = (live?: CompanySquadLiveMessage['live']): void => {
       if (this.disposed) return;
-      this.ports.publish({ type: 'companySquadLive', workspacePath: this.workspacePath, runId: run.id, ...(live === undefined ? {} : { live }) });
+      this.ports.publish({
+        type: 'companySquadLive',
+        workspacePath: this.workspacePath,
+        runId: run.id,
+        ...(live === undefined ? {} : { live }),
+      });
     };
     sendLive({ phase: 'thinking', chars: 0, startedAt });
     try {
@@ -573,17 +579,19 @@ export class SquadService {
         controller.signal,
         (live) => sendLive({ ...live, startedAt }),
       );
-      const checked = parseLeaderReply(output, members, catalog, openSequences, run.compact === true);
+      const checked = parseLeaderReply(
+        output,
+        members,
+        catalog,
+        openSequences,
+        run.compact === true,
+      );
       if (!checked.ok) throw new SquadLeaderError(checked.message);
       if (this.disposed || this.runs.get(runId) !== run || FINISHED_STATUSES.includes(run.status))
         return;
       this.applyReply(run, checked.value, reviews);
     } catch (error) {
-      if (
-        this.disposed ||
-        this.runs.get(runId) !== run ||
-        FINISHED_STATUSES.includes(run.status)
-      )
+      if (this.disposed || this.runs.get(runId) !== run || FINISHED_STATUSES.includes(run.status))
         return;
       this.failRun(run, leaderFailureMessage(error));
     } finally {

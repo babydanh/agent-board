@@ -224,7 +224,11 @@ export function settingsUnusableBackupMessage(backupPath: string): string {
  * swallowed: a caller that hears no error installs an entry pointing at a file
  * that was never written.
  */
-function writeClaudeSettings(settings: ClaudeSettings, expectedRaw: string | null, homeDir = os.homedir()): void {
+function writeClaudeSettings(
+  settings: ClaudeSettings,
+  expectedRaw: string | null,
+  homeDir = os.homedir(),
+): void {
   const settingsPath = getClaudeSettingsPath(homeDir);
   const dir = path.dirname(settingsPath);
   const tmpPath = settingsPath + SETTINGS_TMP_SUFFIX;

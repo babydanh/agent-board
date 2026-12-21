@@ -16,7 +16,13 @@ const latestReasons = new Map<string, string>();
 const latestSourceReasons = new Map<string, string>();
 
 export type ToolName = LibraryMcpServer['tools'][number];
-export type McpCandidate = { readonly name: string; readonly tools: readonly ToolName[]; readonly transport: LibraryMcpServer['transport']; readonly commandName?: string; readonly endpoint?: string };
+export type McpCandidate = {
+  readonly name: string;
+  readonly tools: readonly ToolName[];
+  readonly transport: LibraryMcpServer['transport'];
+  readonly commandName?: string;
+  readonly endpoint?: string;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -44,7 +50,9 @@ function candidate(name: string, value: unknown, tool: ToolName): McpCandidate |
   const type = typeof value.type === 'string' ? value.type.toLowerCase() : '';
   const transport: LibraryMcpServer['transport'] = command
     ? 'stdio'
-    : type === 'sse' || type === 'http-sse' || (typeof value.url === 'string' && /\/sse(?:[?#]|$)/i.test(value.url))
+    : type === 'sse' ||
+        type === 'http-sse' ||
+        (typeof value.url === 'string' && /\/sse(?:[?#]|$)/i.test(value.url))
       ? 'sse'
       : 'http';
   if (!command && !endpoint) return undefined;
@@ -76,7 +84,9 @@ export function parseMcpJson(source: string, tool: ToolName): McpCandidate[] {
 export function parseClaudeMcpList(output: string): Map<string, LibraryMcpServer['status']> {
   const statuses = new Map<string, LibraryMcpServer['status']>();
   for (const line of output.split(/\r?\n/)) {
-    const match = /^\s*(.+?):\s*.*-\s*(√\s*Connected|✗.*|!\s*Needs authentication.*)\s*$/i.exec(line);
+    const match = /^\s*(.+?):\s*.*-\s*(√\s*Connected|✗.*|!\s*Needs authentication.*)\s*$/i.exec(
+      line,
+    );
     if (!match) continue;
     const marker = match[2];
     statuses.set(match[1].trim(), marker.startsWith('√') ? 'connected' : 'error');
@@ -163,7 +173,12 @@ export async function readMcpServers(refresh: boolean): Promise<LibraryMcpServer
   latestSourceReasons.clear();
   const home = os.homedir();
   const candidates: McpCandidate[] = [];
-  await addFileSource(path.join(home, '.omp', 'agent', 'mcp.json'), 'omp', candidates, '~/.omp/agent/mcp.json');
+  await addFileSource(
+    path.join(home, '.omp', 'agent', 'mcp.json'),
+    'omp',
+    candidates,
+    '~/.omp/agent/mcp.json',
+  );
   const claudeFile = path.join(home, '.claude.json');
   try {
     const claude = await readJson(claudeFile);
@@ -173,10 +188,12 @@ export async function readMcpServers(refresh: boolean): Promise<LibraryMcpServer
       for (const [projectPath, project] of Object.entries(claude.projects)) {
         if (!isRecord(project)) continue;
         const shortName = path.basename(projectPath) || projectPath;
-        candidates.push(...parseMcpServers(project.mcpServers, 'claude').map((item) => ({
-          ...item,
-          name: `${item.name} (${shortName})`,
-        })));
+        candidates.push(
+          ...parseMcpServers(project.mcpServers, 'claude').map((item) => ({
+            ...item,
+            name: `${item.name} (${shortName})`,
+          })),
+        );
       }
     }
   } catch (error) {
@@ -188,7 +205,12 @@ export async function readMcpServers(refresh: boolean): Promise<LibraryMcpServer
   for (const pluginFile of await enabledClaudePluginConfigs(home)) {
     await addFileSource(pluginFile, 'claude', candidates, 'Claude plugin .mcp.json');
   }
-  await addFileSource(path.join(home, '.gemini', 'config', 'mcp_config.json'), 'agy', candidates, '~/.gemini/config/mcp_config.json');
+  await addFileSource(
+    path.join(home, '.gemini', 'config', 'mcp_config.json'),
+    'agy',
+    candidates,
+    '~/.gemini/config/mcp_config.json',
+  );
   return mergeMcpCandidates(candidates);
 }
 
@@ -202,18 +224,26 @@ export async function checkMcpConnection(name: string): Promise<void> {
   const selected = servers.find((server) => server.name === name);
   if (!selected) throw new LibraryUserError('Không tìm thấy máy chủ MCP cần kiểm tra.');
   const claudeServers = servers.filter((server) => server.tools.includes('claude'));
-  const run = await new Promise<{ error: Error | null; stdout: string; stderr: string }>((resolve) => {
-    execFile('claude', ['mcp', 'list'], {
-      windowsHide: true,
-      timeout: MCP_CHECK_TIMEOUT_MS,
-      maxBuffer: MCP_CHECK_MAX_BUFFER,
-      encoding: 'utf8',
-    }, (error, stdout, stderr) => resolve({
-      error,
-      stdout: typeof stdout === 'string' ? stdout : '',
-      stderr: typeof stderr === 'string' ? stderr : '',
-    }));
-  });
+  const run = await new Promise<{ error: Error | null; stdout: string; stderr: string }>(
+    (resolve) => {
+      execFile(
+        'claude',
+        ['mcp', 'list'],
+        {
+          windowsHide: true,
+          timeout: MCP_CHECK_TIMEOUT_MS,
+          maxBuffer: MCP_CHECK_MAX_BUFFER,
+          encoding: 'utf8',
+        },
+        (error, stdout, stderr) =>
+          resolve({
+            error,
+            stdout: typeof stdout === 'string' ? stdout : '',
+            stderr: typeof stderr === 'string' ? stderr : '',
+          }),
+      );
+    },
+  );
   if (run.error) {
     for (const server of claudeServers) {
       latestStatuses.set(server.name, 'error');

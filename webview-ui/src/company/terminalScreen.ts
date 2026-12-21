@@ -384,7 +384,10 @@ export function screenFitPx(
   charEm: number = MONO_CHAR_EM,
 ): number | undefined {
   const columns = lines.reduce((widest, line) => {
-    const text = line.map((segment) => segment.text).join('').trimEnd();
+    const text = line
+      .map((segment) => segment.text)
+      .join('')
+      .trimEnd();
     return RULE_ROW.test(text) ? widest : Math.max(widest, text.length);
   }, 0);
   if (widthPx <= 0 || columns === 0 || charEm <= 0) return undefined;
@@ -405,7 +408,9 @@ export function clipRuleRows(lines: readonly ScreenLine[], columns: number): rea
     let room = columns;
     for (const segment of line) {
       if (room <= 0) break;
-      clipped.push(segment.text.length <= room ? segment : { ...segment, text: segment.text.slice(0, room) });
+      clipped.push(
+        segment.text.length <= room ? segment : { ...segment, text: segment.text.slice(0, room) },
+      );
       room -= segment.text.length;
     }
     return clipped;
@@ -443,10 +448,16 @@ function backgroundOf(segment: ScreenSegment): string | undefined {
  */
 export function rowBand(line: ScreenLine): ScreenRowBand {
   const text = line.map((segment) => segment.text).join('');
-  if (/[─━═]/.test(text) && (BOX_RULE_ROW.test(text) || BOX_LABELLED_RULE.test(text))) return { segments: line, rule: true };
+  if (/[─━═]/.test(text) && (BOX_RULE_ROW.test(text) || BOX_LABELLED_RULE.test(text)))
+    return { segments: line, rule: true };
   const segments = [...line];
   // Uncoloured spaces after the box are the terminal's own tail: not part of the row.
-  while (segments.length > 0 && backgroundOf(segments[segments.length - 1]) === undefined && !/\S/.test(segments[segments.length - 1].text)) segments.pop();
+  while (
+    segments.length > 0 &&
+    backgroundOf(segments[segments.length - 1]) === undefined &&
+    !/\S/.test(segments[segments.length - 1].text)
+  )
+    segments.pop();
   const last = segments[segments.length - 1];
   if (last !== undefined && BOX_RIGHT_EDGE.test(last.text)) {
     const kept = last.text.replace(BOX_RIGHT_EDGE, '');

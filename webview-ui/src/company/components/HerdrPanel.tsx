@@ -55,7 +55,14 @@ export interface HerdrPanelProps {
   starting?: boolean;
 }
 
-export function HerdrPanel({ client, state, paneId, tab, onTabChange, starting = false }: HerdrPanelProps) {
+export function HerdrPanel({
+  client,
+  state,
+  paneId,
+  tab,
+  onTabChange,
+  starting = false,
+}: HerdrPanelProps) {
   const [openedAt] = useState(() => Date.now());
   const now = useNow();
   const agent = state.herdr.agents.find((entry) => entry.paneId === paneId);
@@ -85,7 +92,11 @@ export function HerdrPanel({ client, state, paneId, tab, onTabChange, starting =
   useEffect(() => {
     if (tab !== 'screen') return undefined;
     const onPaste = (event: ClipboardEvent) => {
-      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]') !== null) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest('input, textarea, select, [contenteditable]') !== null
+      )
+        return;
       const text = event.clipboardData?.getData('text/plain') ?? '';
       if (text === '') return;
       event.preventDefault();
@@ -113,14 +124,20 @@ export function HerdrPanel({ client, state, paneId, tab, onTabChange, starting =
     mode,
     screen !== undefined,
     () => sendKey('shift+tab'),
-    (target) => setLocalNotice(`Không chuyển được sang chế độ ${target ?? 'mặc định'}: phiên này không có chế độ đó trong vòng Shift+Tab, hoặc Claude đang bận.`),
+    (target) =>
+      setLocalNotice(
+        `Không chuyển được sang chế độ ${target ?? 'mặc định'}: phiên này không có chế độ đó trong vòng Shift+Tab, hoặc Claude đang bận.`,
+      ),
   );
 
   if (agent === undefined) {
     const missing = missingPaneView(starting, now - openedAt);
     if (missing.loading) {
       return (
-        <div data-testid="herdr-pane-starting" className="flex flex-1 flex-col items-center justify-center">
+        <div
+          data-testid="herdr-pane-starting"
+          className="flex flex-1 flex-col items-center justify-center"
+        >
           <PetLoader text={missing.text} />
           <StartLog steps={paneStartSteps(false, false)} since={openedAt} />
         </div>
@@ -158,7 +175,9 @@ export function HerdrPanel({ client, state, paneId, tab, onTabChange, starting =
           className="min-w-0 flex-1 truncate text-right text-2xs text-text-muted"
           title={[agent.title, agent.cwd].filter(Boolean).join('\n')}
         >
-          {[agent.kind, agent.cwd, screen ? formatLogTime(screen.at) : null].filter(Boolean).join(' · ')}
+          {[agent.kind, agent.cwd, screen ? formatLogTime(screen.at) : null]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       </div>
 
@@ -183,7 +202,12 @@ export function HerdrPanel({ client, state, paneId, tab, onTabChange, starting =
 
           {agent.kind === 'claude' && screen && (
             // The CLI only cycles modes (Shift+Tab): the picker presses it until the footer shows the chosen one.
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Chế độ quyền của Claude Code" aria-busy={modePicker.busy}>
+            <div
+              className="flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Chế độ quyền của Claude Code"
+              aria-busy={modePicker.busy}
+            >
               {PERMISSION_MODE_CHOICES.map((choice) => (
                 <CompanyButton
                   key={choice.label ?? 'default'}
@@ -192,7 +216,9 @@ export function HerdrPanel({ client, state, paneId, tab, onTabChange, starting =
                   aria-pressed={choice.label === mode}
                   // aria-disabled, not disabled: a disabled button drops the keyboard focus it was just given.
                   aria-disabled={modePicker.busy}
-                  onClick={() => { if (!modePicker.busy) modePicker.choose(choice.label); }}
+                  onClick={() => {
+                    if (!modePicker.busy) modePicker.choose(choice.label);
+                  }}
                 >
                   {choice.label ?? 'Mặc định'}
                 </CompanyButton>
@@ -259,7 +285,8 @@ function HerdrScreenView({
   }, [preRef]);
   const fitPx = fit ? screenFitPx(lines, widthPx, charEm) : undefined;
   // Rows wrap at the fitted size, so a full-width divider is cut to the frame instead of folding.
-  const shown = fitPx === undefined ? lines : clipRuleRows(lines, Math.floor(widthPx / (fitPx * charEm)));
+  const shown =
+    fitPx === undefined ? lines : clipRuleRows(lines, Math.floor(widthPx / (fitPx * charEm)));
   return (
     <div
       ref={scrollRef}

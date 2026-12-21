@@ -20,7 +20,11 @@ const source = (worktree: string) => ({
 
 describe('OpenSpec changes', () => {
   it('counts checked tasks and ignores checkbox examples in fenced code', () => {
-    expect(parseOpenSpecTasks(`- [x] Finished\n- [ ] Pending\n  - [X] Nested\n\n\`\`\`md\n- [ ] Example\n\`\`\``)).toEqual({
+    expect(
+      parseOpenSpecTasks(
+        `- [x] Finished\n- [ ] Pending\n  - [X] Nested\n\n\`\`\`md\n- [ ] Example\n\`\`\``,
+      ),
+    ).toEqual({
       completed: 2,
       total: 3,
       percent: 67,
@@ -30,7 +34,11 @@ describe('OpenSpec changes', () => {
       total: 0,
       percent: null,
     });
-    expect(parseOpenSpecTasks('No task list yet')).toEqual({ completed: 0, total: 0, percent: null });
+    expect(parseOpenSpecTasks('No task list yet')).toEqual({
+      completed: 0,
+      total: 0,
+      percent: null,
+    });
   });
 
   it('lists worktree changes and opens only the three supported markdown files', async () => {
@@ -39,7 +47,10 @@ describe('OpenSpec changes', () => {
     const change = join(checkout, 'openspec', 'changes', 'feature-one');
     try {
       mkdirSync(change, { recursive: true });
-      writeFileSync(join(change, 'proposal.md'), '# Feature One\n\n## Why\nShow the tracked proposal summary.\n');
+      writeFileSync(
+        join(change, 'proposal.md'),
+        '# Feature One\n\n## Why\nShow the tracked proposal summary.\n',
+      );
       writeFileSync(join(change, 'tasks.md'), '- [x] List changes\n- [ ] Open files\n');
       writeFileSync(join(change, 'handoff.md'), 'handoff note');
 
@@ -62,7 +73,9 @@ describe('OpenSpec changes', () => {
           hasHandoff: true,
         }),
       ]);
-      expect(await readOpenSpecFile(checkout, 'feature-one', 'proposal.md')).toContain('Feature One');
+      expect(await readOpenSpecFile(checkout, 'feature-one', 'proposal.md')).toContain(
+        'Feature One',
+      );
       expect(await readOpenSpecFile(checkout, 'feature-one', 'handoff.md')).toBe('handoff note');
       expect(await readOpenSpecFile(checkout, '../outside', 'proposal.md')).toBeNull();
       expect(await readOpenSpecFile(checkout, 'feature-one', 'README.md')).toBeNull();

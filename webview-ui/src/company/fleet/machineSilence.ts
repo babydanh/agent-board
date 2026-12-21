@@ -12,7 +12,11 @@ function span(minutes: number): string {
 }
 
 /** The state line of a machine card. A silent machine is a warning with its silence length, not an error: it may just be asleep. */
-export function silenceLabel(state: FleetMachineSnapshot['state'], receivedAt: number, nowMs: number): { text: string; className: string } {
+export function silenceLabel(
+  state: FleetMachineSnapshot['state'],
+  receivedAt: number,
+  nowMs: number,
+): { text: string; className: string } {
   if (state !== 'stale') return { text: 'Đang hoạt động', className: 'text-text-muted' };
   const minutes = Math.floor(Math.max(0, nowMs - receivedAt) / MINUTE_MS);
   return { text: `Im lặng ${span(minutes)} (ngủ hoặc mất kết nối)`, className: 'text-warning' };

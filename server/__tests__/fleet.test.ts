@@ -50,7 +50,14 @@ describe('fleet snapshot calculations', () => {
         [],
       ),
     ).toEqual([
-      { repo: 'pixel-agents', path: 'server/src/fleet.ts', machines: ['danh1', 'danh4'], local: false, level: 'file', detail: '' },
+      {
+        repo: 'pixel-agents',
+        path: 'server/src/fleet.ts',
+        machines: ['danh1', 'danh4'],
+        local: false,
+        level: 'file',
+        detail: '',
+      },
     ]);
   });
 
@@ -61,7 +68,14 @@ describe('fleet snapshot calculations', () => {
         [{ repo: 'C:/work/pixel-agents/.worktrees/local', dirtyFiles: ['server/src/fleet.ts'] }],
       ),
     ).toEqual([
-      { repo: 'pixel-agents', path: 'server/src/fleet.ts', machines: ['danh5'], local: true, level: 'file', detail: '' },
+      {
+        repo: 'pixel-agents',
+        path: 'server/src/fleet.ts',
+        machines: ['danh5'],
+        local: true,
+        level: 'file',
+        detail: '',
+      },
     ]);
   });
 
@@ -82,20 +96,54 @@ describe('fleet snapshot calculations', () => {
       agent_id: id,
       received_at: 1_000,
       sessions: [],
-      repos: [{ path: '/data/home/api', branch: `cloud/${id}`, ahead: 1, behind: 0, dirty_files: [], changes: [{ path: 'src/a.ts', ranges }] }],
+      repos: [
+        {
+          path: '/data/home/api',
+          branch: `cloud/${id}`,
+          ahead: 1,
+          behind: 0,
+          dirty_files: [],
+          changes: [{ path: 'src/a.ts', ranges }],
+        },
+      ],
     });
-    expect(computeFleetOverlaps([withRanges('danh', [[10, 20]]), withRanges('danh4', [[40, 50]])], [])).toEqual([]);
-    expect(computeFleetOverlaps([withRanges('danh', [[10, 20]]), withRanges('danh4', [[18, 25]])], [])).toEqual([
-      { repo: 'api', path: 'src/a.ts', machines: ['danh', 'danh4'], local: false, level: 'line', detail: 'danh: dòng 10–20 · danh4: dòng 18–25' },
+    expect(
+      computeFleetOverlaps([withRanges('danh', [[10, 20]]), withRanges('danh4', [[40, 50]])], []),
+    ).toEqual([]);
+    expect(
+      computeFleetOverlaps([withRanges('danh', [[10, 20]]), withRanges('danh4', [[18, 25]])], []),
+    ).toEqual([
+      {
+        repo: 'api',
+        path: 'src/a.ts',
+        machines: ['danh', 'danh4'],
+        local: false,
+        level: 'line',
+        detail: 'danh: dòng 10–20 · danh4: dòng 18–25',
+      },
     ]);
   });
 
   it('falls back to a file-level warning when one side has no line data', () => {
     const ranged: FleetHubMachine = {
-      agent_id: 'danh', received_at: 1_000, sessions: [],
-      repos: [{ path: '/data/home/api', branch: 'x', ahead: 1, behind: 0, dirty_files: [], changes: [{ path: 'src/a.ts', ranges: [[10, 20]] }] }],
+      agent_id: 'danh',
+      received_at: 1_000,
+      sessions: [],
+      repos: [
+        {
+          path: '/data/home/api',
+          branch: 'x',
+          ahead: 1,
+          behind: 0,
+          dirty_files: [],
+          changes: [{ path: 'src/a.ts', ranges: [[10, 20]] }],
+        },
+      ],
     };
-    const [warning] = computeFleetOverlaps([ranged, machine('danh4', '/data/home/api', ['src/a.ts'])], []);
+    const [warning] = computeFleetOverlaps(
+      [ranged, machine('danh4', '/data/home/api', ['src/a.ts'])],
+      [],
+    );
     expect(warning).toMatchObject({ machines: ['danh', 'danh4'], level: 'file' });
   });
 
@@ -132,23 +180,31 @@ describe('handleFleetMessage', () => {
 
   it('only runs branch actions for a checkout and branch present in the local ledger', async () => {
     const sent: ServerMessage[] = [];
-    const processRunner = vi.fn(async () => { throw new Error('unexpected process'); });
+    const processRunner = vi.fn(async () => {
+      throw new Error('unexpected process');
+    });
     const view = {
-      repos: [{
-        repo: '/repo',
-        name: 'repo',
-        worktrees: [{ path: '/repo/worktrees/task', branch: 'feature/task' }],
-      }],
+      repos: [
+        {
+          repo: '/repo',
+          name: 'repo',
+          worktrees: [{ path: '/repo/worktrees/task', branch: 'feature/task' }],
+        },
+      ],
     } as unknown as LedgerView;
     const ledger = { getView: vi.fn(async () => view) };
 
-    const handled = handleFleetMessage({
-      type: 'fleetBranchAction',
-      requestId: 'branch-1',
-      action: 'push',
-      checkout: '/not-reported',
-      branch: 'feature/task',
-    }, (message) => sent.push(message), { ledger, processRunner, privileged: true });
+    const handled = handleFleetMessage(
+      {
+        type: 'fleetBranchAction',
+        requestId: 'branch-1',
+        action: 'push',
+        checkout: '/not-reported',
+        branch: 'feature/task',
+      },
+      (message) => sent.push(message),
+      { ledger, processRunner, privileged: true },
+    );
     expect(handled).toBe(true);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
@@ -206,12 +262,16 @@ describe('handleFleetMessage', () => {
             : { code: 0, stdout: 'hi-dnma|0|990|/data/home/wt/x\n', stderr: '' },
       }),
     );
-    handleFleetMessage({ type: 'fleetRequest', requestId: 'request-3' }, (message) => sent.push(message), {
-      fleet,
-      cloud,
-      ledger: null,
-      privileged: true,
-    });
+    handleFleetMessage(
+      { type: 'fleetRequest', requestId: 'request-3' },
+      (message) => sent.push(message),
+      {
+        fleet,
+        cloud,
+        ledger: null,
+        privileged: true,
+      },
+    );
     await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1));
     expect(sent[0]).toMatchObject({
       type: 'fleetSnapshot',
@@ -247,7 +307,15 @@ describe('cloud tmux sessions in the snapshot', () => {
       null,
     );
     expect(snapshot.machines[0].tmuxSessions).toEqual([
-      { name: 'xep-san', attached: true, idleSeconds: 90, engine: 'claude', command: 'claude', branch: 'cloud/danh-xep-san', cwd: '/data/home/Backend/wt' },
+      {
+        name: 'xep-san',
+        attached: true,
+        idleSeconds: 90,
+        engine: 'claude',
+        command: 'claude',
+        branch: 'cloud/danh-xep-san',
+        cwd: '/data/home/Backend/wt',
+      },
     ]);
     expect(snapshot.machines[0].activePaths).toEqual(['/data/home/Backend/wt']);
   });
@@ -262,15 +330,28 @@ function fakeCloud(machines: Record<string, string[]>) {
     listConfigHomes: async () => Object.keys(machines),
     run: async (args, home, input) => {
       calls.push({ args, home, input });
-      if (args[0] === 'ls') return { code: 0, stdout: JSON.stringify(machines[home].map((name) => ({ name }))), stderr: '' };
-      if (args[0] === 'exec' && args.includes('cloud-giao')) return { code: 0, stdout: `OK ${args[7]} /wt cloud/x\n`, stderr: '' };
-      if (args[0] === 'exec') return { code: 0, stdout: '### git status\n## cloud/danh-x\n M src/a.ts\n', stderr: '' };
+      if (args[0] === 'ls')
+        return {
+          code: 0,
+          stdout: JSON.stringify(machines[home].map((name) => ({ name }))),
+          stderr: '',
+        };
+      if (args[0] === 'exec' && args.includes('cloud-giao'))
+        return { code: 0, stdout: `OK ${args[7]} /wt cloud/x\n`, stderr: '' };
+      if (args[0] === 'exec')
+        return { code: 0, stdout: '### git status\n## cloud/danh-x\n M src/a.ts\n', stderr: '' };
       return { code: 0, stdout: '', stderr: '' };
     },
     forward: async (machine, remotePort, home) => {
       const record = { machine, remotePort, home, stopped: false };
       forwards.push(record);
-      return { localPort: 40000 + forwards.length, alive: () => !record.stopped, stop: () => { record.stopped = true; } };
+      return {
+        localPort: 40000 + forwards.length,
+        alive: () => !record.stopped,
+        stop: () => {
+          record.stopped = true;
+        },
+      };
     },
   };
   return { cloud: new CloudControl(deps), calls, forwards };
@@ -281,11 +362,15 @@ describe('cloud control', () => {
     const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
     for (const type of ['fleetTerminalOpen', 'fleetTaskCreate']) {
       const sent: ServerMessage[] = [];
-      handleFleetMessage({ type, requestId: 'r', machine: 'danh', session: 's' }, (m) => sent.push(m), {
-        cloud,
-        ledger: null,
-        privileged: false,
-      });
+      handleFleetMessage(
+        { type, requestId: 'r', machine: 'danh', session: 's' },
+        (m) => sent.push(m),
+        {
+          cloud,
+          ledger: null,
+          privileged: false,
+        },
+      );
       expect(sent).toEqual([expect.objectContaining({ code: 'forbidden' })]);
     }
     expect(calls).toEqual([]);
@@ -295,21 +380,45 @@ describe('cloud control', () => {
     const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
     const sent: ServerMessage[] = [];
     handleFleetMessage(
-      { type: 'fleetTaskCreate', requestId: 'r', machine: 'danh', repo: 'backend', slug: 'a;reboot', prompt: 'x' },
+      {
+        type: 'fleetTaskCreate',
+        requestId: 'r',
+        machine: 'danh',
+        repo: 'backend',
+        slug: 'a;reboot',
+        prompt: 'x',
+      },
       (m) => sent.push(m),
       { cloud, ledger: null, privileged: true },
     );
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ type: 'fleetCommandResult', code: 'failed', reason: FLEET_REASON_BAD_INPUT });
+    expect(sent[0]).toMatchObject({
+      type: 'fleetCommandResult',
+      code: 'failed',
+      reason: FLEET_REASON_BAD_INPUT,
+    });
     expect(calls).toEqual([]);
   });
 
   it('runs cloud-giao under the account that owns the machine, with the prompt on stdin', async () => {
     const { cloud, calls } = fakeCloud({ '/a': ['danh'], '/b': ['danh3'] });
-    await expect(cloud.createTask('danh3', 'web', 'xep-san', 'Lam trang xep san')).resolves.toBe('xep-san');
+    await expect(cloud.createTask('danh3', 'web', 'xep-san', 'Lam trang xep san')).resolves.toBe(
+      'xep-san',
+    );
     const exec = calls.find((call) => call.args[0] === 'exec');
     expect(exec).toEqual({
-      args: ['exec', 'danh3', '--timeout', '300', '--stdin', '--', 'cloud-giao', 'web', 'xep-san', 'danh3'],
+      args: [
+        'exec',
+        'danh3',
+        '--timeout',
+        '300',
+        '--stdin',
+        '--',
+        'cloud-giao',
+        'web',
+        'xep-san',
+        'danh3',
+      ],
       home: '/b',
       input: 'Lam trang xep san',
     });
@@ -319,34 +428,79 @@ describe('cloud control', () => {
     const { cloud, calls } = fakeCloud({ '/b': ['danh3'] });
     await cloud.createTask('danh3', 'all', 'xep-san', 'Lam trang xep san', 'omp');
     expect(calls.find((call) => call.args[0] === 'exec')?.args).toEqual([
-      'exec', 'danh3', '--timeout', '300', '--stdin', '--', 'cloud-giao', '--engine', 'omp', 'all', 'xep-san', 'danh3',
+      'exec',
+      'danh3',
+      '--timeout',
+      '300',
+      '--stdin',
+      '--',
+      'cloud-giao',
+      '--engine',
+      'omp',
+      'all',
+      'xep-san',
+      'danh3',
     ]);
     await cloud.createTask('danh3', 'all', 'viec-hai', 'Lam tiep', 'claude');
     expect(calls.filter((call) => call.args[0] === 'exec').at(-1)?.args).toEqual([
-      'exec', 'danh3', '--timeout', '300', '--stdin', '--', 'cloud-giao', 'all', 'viec-hai', 'danh3',
+      'exec',
+      'danh3',
+      '--timeout',
+      '300',
+      '--stdin',
+      '--',
+      'cloud-giao',
+      'all',
+      'viec-hai',
+      'danh3',
     ]);
   });
 
   it('passes the name of any repository folder to cloud-giao, not only the built-in kinds', async () => {
     const { cloud, calls } = fakeCloud({ '/b': ['danh5'] });
-    await expect(cloud.createTask('danh5', 'HethongQuanLiITService', 'viec-moi', 'Lam khung')).resolves.toBe('viec-moi');
+    await expect(
+      cloud.createTask('danh5', 'HethongQuanLiITService', 'viec-moi', 'Lam khung'),
+    ).resolves.toBe('viec-moi');
     expect(calls.find((call) => call.args[0] === 'exec')?.args).toEqual([
-      'exec', 'danh5', '--timeout', '300', '--stdin', '--', 'cloud-giao', 'HethongQuanLiITService', 'viec-moi', 'danh5',
+      'exec',
+      'danh5',
+      '--timeout',
+      '300',
+      '--stdin',
+      '--',
+      'cloud-giao',
+      'HethongQuanLiITService',
+      'viec-moi',
+      'danh5',
     ]);
   });
 
-  it.each(['', '.', '..', '../etc', 'a/b', 'a\\b', '-rf', '.hidden', 'a b', 'x;reboot', 'x$(id)', 'a'.repeat(101)])(
-    'refuses the unsafe repository name %j before running anything',
-    async (repo) => {
-      const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
-      await expect(cloud.createTask('danh', repo, 'xep-san', 'x')).rejects.toMatchObject({ code: 'bad_input' });
-      expect(calls).toEqual([]);
-    },
-  );
+  it.each([
+    '',
+    '.',
+    '..',
+    '../etc',
+    'a/b',
+    'a\\b',
+    '-rf',
+    '.hidden',
+    'a b',
+    'x;reboot',
+    'x$(id)',
+    'a'.repeat(101),
+  ])('refuses the unsafe repository name %j before running anything', async (repo) => {
+    const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
+    await expect(cloud.createTask('danh', repo, 'xep-san', 'x')).rejects.toMatchObject({
+      code: 'bad_input',
+    });
+    expect(calls).toEqual([]);
+  });
 
   it('rejects an unknown engine before running anything', async () => {
     const { cloud, calls } = fakeCloud({ '/a': ['danh'] });
-    await expect(cloud.createTask('danh', 'web', 'xep-san', 'x', 'codex' as never)).rejects.toMatchObject({ code: 'bad_input' });
+    await expect(
+      cloud.createTask('danh', 'web', 'xep-san', 'x', 'codex' as never),
+    ).rejects.toMatchObject({ code: 'bad_input' });
     expect(calls).toEqual([]);
   });
 
@@ -361,7 +515,9 @@ describe('cloud control', () => {
           : { code: 2, stdout: 'Repo phai la backend, web, app hoac all', stderr: '' },
       forward: async () => ({ localPort: 1, alive: () => true, stop: () => undefined }),
     };
-    await expect(new CloudControl(deps).createTask('danh', 'web', 'xep-san', 'x', 'omp')).rejects.toThrow(/chưa hỗ trợ omp/);
+    await expect(
+      new CloudControl(deps).createTask('danh', 'web', 'xep-san', 'x', 'omp'),
+    ).rejects.toThrow(/chưa hỗ trợ omp/);
   });
 
   it('reuses the live terminal for the same machine and session', async () => {
@@ -378,10 +534,16 @@ describe('cloud control', () => {
 
   it('opens Lavish through one forward per machine to the loopback port, and rejects non-hex keys', async () => {
     const { cloud, forwards } = fakeCloud({ '/a': ['danh'] });
-    expect(await cloud.openLavish('danh', 'b702b4f8df032645')).toBe('http://127.0.0.1:40001/session/b702b4f8df032645');
-    expect(await cloud.openLavish('danh', 'aaaaaaaa11')).toBe('http://127.0.0.1:40001/session/aaaaaaaa11');
+    expect(await cloud.openLavish('danh', 'b702b4f8df032645')).toBe(
+      'http://127.0.0.1:40001/session/b702b4f8df032645',
+    );
+    expect(await cloud.openLavish('danh', 'aaaaaaaa11')).toBe(
+      'http://127.0.0.1:40001/session/aaaaaaaa11',
+    );
     expect(forwards).toEqual([{ machine: 'danh', remotePort: 4800, home: '/a', stopped: false }]);
-    await expect(cloud.openLavish('danh', '../../etc')).rejects.toMatchObject({ code: 'bad_input' });
+    await expect(cloud.openLavish('danh', '../../etc')).rejects.toMatchObject({
+      code: 'bad_input',
+    });
     cloud.dispose();
     expect(forwards[0].stopped).toBe(true);
   });
@@ -396,16 +558,23 @@ describe('cloud control', () => {
     };
     const ask = async (path: string) => {
       const sent: ServerMessage[] = [];
-      handleFleetMessage({ type: 'fleetDiffRequest', requestId: 'r', machine: 'danh', path }, (m) => sent.push(m), {
-        cloud,
-        fleet,
-        ledger: null,
-        privileged: true,
-      });
+      handleFleetMessage(
+        { type: 'fleetDiffRequest', requestId: 'r', machine: 'danh', path },
+        (m) => sent.push(m),
+        {
+          cloud,
+          fleet,
+          ledger: null,
+          privileged: true,
+        },
+      );
       await vi.waitFor(() => expect(sent).toHaveLength(1));
       return sent[0];
     };
-    expect(await ask('/data/home/.ssh')).toMatchObject({ type: 'fleetCommandResult', code: 'failed' });
+    expect(await ask('/data/home/.ssh')).toMatchObject({
+      type: 'fleetCommandResult',
+      code: 'failed',
+    });
     expect(calls.filter((call) => call.args[0] === 'exec')).toEqual([]);
     expect(await ask('/data/home/wt/backend-x')).toMatchObject({
       type: 'fleetDiff',
@@ -427,7 +596,10 @@ describe('skill sync version in the snapshot', () => {
     ).machines[0];
 
   it('marks a machine stale when its version differs from the last synced one', () => {
-    expect(build('aaaaaaaaaaaa', 'bbbbbbbbbbbb')).toMatchObject({ skillVersion: 'aaaaaaaaaaaa', skillStale: true });
+    expect(build('aaaaaaaaaaaa', 'bbbbbbbbbbbb')).toMatchObject({
+      skillVersion: 'aaaaaaaaaaaa',
+      skillStale: true,
+    });
   });
 
   it('claims nothing about a machine that reports no version: its agent may simply be too old to say', () => {
@@ -436,7 +608,10 @@ describe('skill sync version in the snapshot', () => {
   });
 
   it('marks a machine current when versions match', () => {
-    expect(build('bbbbbbbbbbbb', 'bbbbbbbbbbbb')).toMatchObject({ skillVersion: 'bbbbbbbbbbbb', skillStale: false });
+    expect(build('bbbbbbbbbbbb', 'bbbbbbbbbbbb')).toMatchObject({
+      skillVersion: 'bbbbbbbbbbbb',
+      skillStale: false,
+    });
   });
 
   it('says nothing about staleness when the last synced version is unknown', () => {
@@ -446,7 +621,11 @@ describe('skill sync version in the snapshot', () => {
 
 describe('task slugs in the snapshot', () => {
   const build = (viec: FleetHubMachine['viec']) =>
-    buildFleetSnapshot('r', { now: 1_000, machines: [{ ...machine('danh', '/data/home/Backend', []), viec }] }, null).machines[0];
+    buildFleetSnapshot(
+      'r',
+      { now: 1_000, machines: [{ ...machine('danh', '/data/home/Backend', []), viec }] },
+      null,
+    ).machines[0];
 
   it('lists every task the machine remembers, finished ones too, so the board can tell a deleted session from a finished one', () => {
     const tasks = [
@@ -464,8 +643,16 @@ describe('task slugs in the snapshot', () => {
 
 describe('task slugs, hub list limit', () => {
   it('leaves taskSlugs out when the list is as long as the hub keeps, since it may have been cut', () => {
-    const tasks = Array.from({ length: 30 }, (_, i) => ({ slug: `t${i}`, status: 'xong' as const, branch: `cloud/danh-t${i}` }));
-    const snapshot = buildFleetSnapshot('r', { now: 1_000, machines: [{ ...machine('danh', '/data/home/Backend', []), viec: tasks }] }, null);
+    const tasks = Array.from({ length: 30 }, (_, i) => ({
+      slug: `t${i}`,
+      status: 'xong' as const,
+      branch: `cloud/danh-t${i}`,
+    }));
+    const snapshot = buildFleetSnapshot(
+      'r',
+      { now: 1_000, machines: [{ ...machine('danh', '/data/home/Backend', []), viec: tasks }] },
+      null,
+    );
     expect(snapshot.machines[0].taskSlugs).toBeUndefined();
   });
 });

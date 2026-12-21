@@ -16,7 +16,11 @@ interface Entry {
 
 /** An idle Claude (or unknown) session of an online machine: the only kind that can be sitting on a menu. */
 function peekable(machine: Machine, session: Session): boolean {
-  return machine.state === 'online' && session.idleSeconds >= FLEET_ASK_MIN_IDLE_S && (session.engine === undefined || session.engine === 'claude');
+  return (
+    machine.state === 'online' &&
+    session.idleSeconds >= FLEET_ASK_MIN_IDLE_S &&
+    (session.engine === undefined || session.engine === 'claude')
+  );
 }
 
 /**
@@ -27,7 +31,11 @@ export function createAskWatch(peek: PeekAsking, now: () => number = Date.now) {
   const cache = new Map<string, Entry>();
 
   function refresh(machine: string, sessions: string[]): void {
-    const entry = cache.get(machine) ?? { at: Number.NEGATIVE_INFINITY, asking: new Map<string, string>(), running: false };
+    const entry = cache.get(machine) ?? {
+      at: Number.NEGATIVE_INFINITY,
+      asking: new Map<string, string>(),
+      running: false,
+    };
     cache.set(machine, entry);
     if (entry.running || now() - entry.at <= FLEET_ASK_CACHE_MS) return;
     entry.running = true;
@@ -45,9 +53,14 @@ export function createAskWatch(peek: PeekAsking, now: () => number = Date.now) {
       return {
         ...snapshot,
         machines: snapshot.machines.map((machine) => {
-          const candidates = (machine.tmuxSessions ?? []).filter((session) => peekable(machine, session));
+          const candidates = (machine.tmuxSessions ?? []).filter((session) =>
+            peekable(machine, session),
+          );
           if (candidates.length === 0) return machine;
-          refresh(machine.agentId, candidates.map((session) => session.name));
+          refresh(
+            machine.agentId,
+            candidates.map((session) => session.name),
+          );
           const asking = cache.get(machine.agentId)?.asking ?? new Map<string, string>();
           const names = new Set(candidates.map((session) => session.name));
           return {

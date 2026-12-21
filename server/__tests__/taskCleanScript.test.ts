@@ -36,7 +36,11 @@ function runClean(slug: string, sessions: string[]) {
   const result = spawnSync('bash', ['-s', '--', slug], {
     input: TASK_CLEAN_SCRIPT,
     encoding: 'utf8',
-    env: { ...process.env, HOME: home.split('\\').join('/'), PATH: `${home.split('\\').join('/')}:${process.env.PATH ?? ''}` },
+    env: {
+      ...process.env,
+      HOME: home.split('\\').join('/'),
+      PATH: `${home.split('\\').join('/')}:${process.env.PATH ?? ''}`,
+    },
   });
   let calls = '';
   try {

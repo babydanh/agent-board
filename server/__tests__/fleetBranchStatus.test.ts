@@ -24,37 +24,53 @@ describe('fleet branch PR enrichment', () => {
     const gitCalls: string[][] = [];
     const queryCalls: { repo: string; branch: string }[][] = [];
     const local = {
-      repos: [{
-        repo: 'C:/work/repo',
-        name: 'repo',
-        worktrees: [{
-          path: 'C:/work/repo/.worktrees/local',
-          name: 'local',
-          branch: 'feature/local',
-          head: 'a'.repeat(40),
-          isMain: false,
-          ahead: 3,
-          behind: 1,
-          dirtyCount: 0,
-          dirtyFiles: [],
-          merged: false,
-          hasUpstream: true,
-          unpushed: 3,
-          lastCommitSubject: 'work',
-          lastCommitAt: null,
-          sessionIds: ['session-open', 'session-ended'],
-        }],
-      }],
+      repos: [
+        {
+          repo: 'C:/work/repo',
+          name: 'repo',
+          worktrees: [
+            {
+              path: 'C:/work/repo/.worktrees/local',
+              name: 'local',
+              branch: 'feature/local',
+              head: 'a'.repeat(40),
+              isMain: false,
+              ahead: 3,
+              behind: 1,
+              dirtyCount: 0,
+              dirtyFiles: [],
+              merged: false,
+              hasUpstream: true,
+              unpushed: 3,
+              lastCommitSubject: 'work',
+              lastCommitAt: null,
+              sessionIds: ['session-open', 'session-ended'],
+            },
+          ],
+        },
+      ],
       sessions: [
         { sessionId: 'session-open', open: true },
         { sessionId: 'session-ended', open: false },
       ],
     } as unknown as LedgerView;
     const fleet = {
-      machines: [{
-        agent_id: 'cloud-a',
-        repos: [{ path: '/data/home/wt/repo-task', repo: 'repo', github_repo: 'org/repo', branch: 'cloud/task', ahead: 5, behind: 2, dirty_files: [] }],
-      }],
+      machines: [
+        {
+          agent_id: 'cloud-a',
+          repos: [
+            {
+              path: '/data/home/wt/repo-task',
+              repo: 'repo',
+              github_repo: 'org/repo',
+              branch: 'cloud/task',
+              ahead: 5,
+              behind: 2,
+              dirty_files: [],
+            },
+          ],
+        },
+      ],
     } as unknown as FleetHubResponse;
 
     const result = await collectFleetBranchPullRequests(local, fleet, {
@@ -73,24 +89,30 @@ describe('fleet branch PR enrichment', () => {
     });
 
     expect(gitCalls).toEqual([['remote', 'get-url', 'origin']]);
-    expect(queryCalls).toEqual([[
-      { repo: 'org/repo', branch: 'feature/local' },
-      { repo: 'org/repo', branch: 'cloud/task' },
-    ]]);
-    expect(result.localBranches).toEqual([{
-      repo: 'repo',
-      checkout: 'C:/work/repo/.worktrees/local',
-      branch: 'feature/local',
-      ahead: 3,
-      behind: 1,
-      sessionIds: ['session-open'],
-      pullRequest,
-    }]);
-    expect(result.cloudBranches).toEqual([{
-      machine: 'cloud-a',
-      path: '/data/home/wt/repo-task',
-      branch: 'cloud/task',
-      pullRequest,
-    }]);
+    expect(queryCalls).toEqual([
+      [
+        { repo: 'org/repo', branch: 'feature/local' },
+        { repo: 'org/repo', branch: 'cloud/task' },
+      ],
+    ]);
+    expect(result.localBranches).toEqual([
+      {
+        repo: 'repo',
+        checkout: 'C:/work/repo/.worktrees/local',
+        branch: 'feature/local',
+        ahead: 3,
+        behind: 1,
+        sessionIds: ['session-open'],
+        pullRequest,
+      },
+    ]);
+    expect(result.cloudBranches).toEqual([
+      {
+        machine: 'cloud-a',
+        path: '/data/home/wt/repo-task',
+        branch: 'cloud/task',
+        pullRequest,
+      },
+    ]);
   });
 });

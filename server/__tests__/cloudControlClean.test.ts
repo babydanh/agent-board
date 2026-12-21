@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { CloudControl, type CloudControlDeps, type InstaboxResult } from '../src/fleet/cloudControl.js';
+import {
+  CloudControl,
+  type CloudControlDeps,
+  type InstaboxResult,
+} from '../src/fleet/cloudControl.js';
 import { TASK_CLEAN_SCRIPT } from '../src/fleet/taskClean.js';
 
 function fakeCloud(answer: InstaboxResult) {
@@ -25,7 +29,18 @@ describe('CloudControl.cleanTask', () => {
     await expect(cloud.cleanTask('danh1', 'fix-aqp')).resolves.toBeUndefined();
 
     const exec = calls.find((call) => call.args[0] === 'exec');
-    expect(exec?.args).toEqual(['exec', 'danh1', '--timeout', '120', '--stdin', '--', 'bash', '-s', '--', 'fix-aqp']);
+    expect(exec?.args).toEqual([
+      'exec',
+      'danh1',
+      '--timeout',
+      '120',
+      '--stdin',
+      '--',
+      'bash',
+      '-s',
+      '--',
+      'fix-aqp',
+    ]);
     expect(exec?.input).toBe(TASK_CLEAN_SCRIPT);
   });
 
@@ -39,7 +54,11 @@ describe('CloudControl.cleanTask', () => {
   });
 
   it('reports the reason the machine gave when it refuses', async () => {
-    const { cloud } = fakeCloud({ code: 7, stdout: 'Con file chua commit trong /data/home/wt/web-x\n', stderr: '' });
+    const { cloud } = fakeCloud({
+      code: 7,
+      stdout: 'Con file chua commit trong /data/home/wt/web-x\n',
+      stderr: '',
+    });
 
     await expect(cloud.cleanTask('danh1', 'x')).rejects.toMatchObject({
       code: 'failed',

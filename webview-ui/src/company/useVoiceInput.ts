@@ -33,7 +33,10 @@ export interface VoiceMic {
   readonly label: string;
 }
 
-export function useVoiceInput(onText: (text: string) => void, onError: (message: string) => void): {
+export function useVoiceInput(
+  onText: (text: string) => void,
+  onError: (message: string) => void,
+): {
   readonly state: VoiceState;
   readonly seconds: number;
   /** The microphone's loudness right now while recording, 0–1 scaled for display. */
@@ -57,10 +60,20 @@ export function useVoiceInput(onText: (text: string) => void, onError: (message:
   handlers.current = { onText, onError };
 
   const listMics = async () => {
-    const devices = await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? [];
-    setMics(devices
-      .filter((device) => device.kind === 'audioinput' && device.deviceId !== 'default' && device.deviceId !== 'communications')
-      .map((device, index) => ({ id: device.deviceId, label: device.label || `Mic ${index + 1}` })));
+    const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => [])) ?? [];
+    setMics(
+      devices
+        .filter(
+          (device) =>
+            device.kind === 'audioinput' &&
+            device.deviceId !== 'default' &&
+            device.deviceId !== 'communications',
+        )
+        .map((device, index) => ({
+          id: device.deviceId,
+          label: device.label || `Mic ${index + 1}`,
+        })),
+    );
   };
   useEffect(() => {
     void listMics();
@@ -71,7 +84,10 @@ export function useVoiceInput(onText: (text: string) => void, onError: (message:
   useEffect(() => {
     if (state !== 'recording') return undefined;
     const started = Date.now();
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 250);
+    const timer = window.setInterval(
+      () => setSeconds(Math.floor((Date.now() - started) / 1000)),
+      250,
+    );
     return () => window.clearInterval(timer);
   }, [state]);
   // Leaving the page mid-recording releases the microphone.
@@ -83,7 +99,9 @@ export function useVoiceInput(onText: (text: string) => void, onError: (message:
     let stream: MediaStream | null = null;
     try {
       // A chosen mic that was unplugged falls back to the browser's default.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: micId === '' ? true : { deviceId: { ideal: micId } } });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: micId === '' ? true : { deviceId: { ideal: micId } },
+      });
       void listMics();
       const opened = stream;
       const chunks: Blob[] = [];
@@ -130,9 +148,14 @@ export function useVoiceInput(onText: (text: string) => void, onError: (message:
       const body = (await response.json()) as { text?: unknown };
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (text !== '') handlers.current.onText(text);
-      else handlers.current.onError('Không nghe ra chữ nào: bấm ▾ cạnh 🎤 xem đúng mic chưa, nói gần mic rồi thử lại.');
+      else
+        handlers.current.onError(
+          'Không nghe ra chữ nào: bấm ▾ cạnh 🎤 xem đúng mic chưa, nói gần mic rồi thử lại.',
+        );
     } catch (error) {
-      handlers.current.onError(error instanceof Error ? error.message : 'Không chép được giọng nói.');
+      handlers.current.onError(
+        error instanceof Error ? error.message : 'Không chép được giọng nói.',
+      );
     } finally {
       setState('idle');
     }
@@ -173,7 +196,10 @@ const SPEECH_LEVEL = 0.02;
  * Follows the microphone's loudness while recording; `stop` returns the loudest RMS heard, or
  * Infinity when the audio graph never ran (a suspended context measures nothing, which is not silence).
  */
-function listenLevel(stream: MediaStream, onLevel: (level: number) => void): { stop: () => number } {
+function listenLevel(
+  stream: MediaStream,
+  onLevel: (level: number) => void,
+): { stop: () => number } {
   const context = new AudioContext();
   void context.resume();
   const analyser = context.createAnalyser();

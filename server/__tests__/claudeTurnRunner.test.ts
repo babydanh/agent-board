@@ -255,11 +255,21 @@ describe('createEngineRunner', () => {
       },
     });
     const signal = new AbortController().signal;
-    const runner = createEngineRunner({ engine: () => 'claude', omp: answering('omp'), claude: failing('claude'), agy: answering('agy') });
+    const runner = createEngineRunner({
+      engine: () => 'claude',
+      omp: answering('omp'),
+      claude: failing('claude'),
+      agy: answering('agy'),
+    });
     expect(await runner.run('một', signal)).toBe('omp: một');
     expect(calls).toEqual(['claude', 'omp']);
 
-    const allDown = createEngineRunner({ engine: () => 'omp', omp: failing('omp'), claude: failing('claude'), agy: failing('agy') });
+    const allDown = createEngineRunner({
+      engine: () => 'omp',
+      omp: failing('omp'),
+      claude: failing('claude'),
+      agy: failing('agy'),
+    });
     await expect(allDown.run('hai', signal)).rejects.toThrow('agy hết hạn mức');
 
     calls.length = 0;
@@ -271,7 +281,12 @@ describe('createEngineRunner', () => {
         return Promise.reject(new SquadLeaderError('đã huỷ'));
       },
     };
-    const cancelled = createEngineRunner({ engine: () => 'omp', omp: aborting, claude: answering('claude'), agy: answering('agy') });
+    const cancelled = createEngineRunner({
+      engine: () => 'omp',
+      omp: aborting,
+      claude: answering('claude'),
+      agy: answering('agy'),
+    });
     await expect(cancelled.run('ba', controller.signal)).rejects.toThrow('đã huỷ');
     expect(calls).toEqual(['omp']);
   });

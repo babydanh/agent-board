@@ -33,15 +33,23 @@ export function assistantText(line: string): string {
     return '';
   }
   const message = isRecord(entry) ? entry['message'] : undefined;
-  if (!isRecord(message) || message['role'] !== 'assistant' || !Array.isArray(message['content'])) return '';
+  if (!isRecord(message) || message['role'] !== 'assistant' || !Array.isArray(message['content']))
+    return '';
   return message['content']
-    .flatMap((part: unknown) => (isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string' ? [part['text']] : []))
+    .flatMap((part: unknown) =>
+      isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string'
+        ? [part['text']]
+        : [],
+    )
     .join('\n')
     .trim();
 }
 
 /** The last assistant text in a transcript's tail, or undefined. */
-export async function lastAssistantText(file: string, tailBytes = TAIL_BYTES): Promise<string | undefined> {
+export async function lastAssistantText(
+  file: string,
+  tailBytes = TAIL_BYTES,
+): Promise<string | undefined> {
   const handle = await fs.open(file, 'r');
   try {
     const { size } = await handle.stat();
@@ -62,13 +70,22 @@ export async function lastAssistantText(file: string, tailBytes = TAIL_BYTES): P
 }
 
 /** Claude Code keeps a session under the project folder named after its cwd: look in each. */
-async function claudeTranscript(sessionId: string, projectsDir: string): Promise<string | undefined> {
+async function claudeTranscript(
+  sessionId: string,
+  projectsDir: string,
+): Promise<string | undefined> {
   if (!UUID.test(sessionId)) return undefined;
   const dirs = await fs.readdir(projectsDir, { withFileTypes: true }).catch(() => []);
   for (const dir of dirs) {
     if (!dir.isDirectory()) continue;
     const file = path.join(projectsDir, dir.name, `${sessionId}.jsonl`);
-    if (await fs.stat(file).then(() => true, () => false)) return file;
+    if (
+      await fs.stat(file).then(
+        () => true,
+        () => false,
+      )
+    )
+      return file;
   }
   return undefined;
 }
@@ -99,7 +116,9 @@ export async function lastAgentReply(
   try {
     const file =
       agent.sessionFile ??
-      (agent.kind === 'claude' && agent.sessionId !== undefined ? await claudeTranscript(agent.sessionId, claudeProjectsDir) : undefined);
+      (agent.kind === 'claude' && agent.sessionId !== undefined
+        ? await claudeTranscript(agent.sessionId, claudeProjectsDir)
+        : undefined);
     return file === undefined ? undefined : await lastAssistantText(file);
   } catch {
     return undefined;

@@ -31,7 +31,8 @@ const MAX_REQUEST = 300;
  * Claude Code's own blocks written as user turns: slash commands, their output, hooks, reminders,
  * and the note it leaves when the user stops a turn.
  */
-const CLAUDE_WRAPPER = /^(<(command-|local-command-|system-reminder|user-prompt-submit-hook|bash-)|\[Request interrupted by user)/;
+const CLAUDE_WRAPPER =
+  /^(<(command-|local-command-|system-reminder|user-prompt-submit-hook|bash-)|\[Request interrupted by user)/;
 /** The tags Claude Code wraps pasted text in: the text inside is what the user typed. */
 const PASTED_TAG = /<\/?pasted_content[^>]*>/g;
 /** The first request is looked for this far into a transcript read from its tail. */
@@ -84,7 +85,10 @@ export function todoFromTranscriptLine(line: string): CompanySessionTodo | undef
   if (!Array.isArray(content)) return undefined;
   const call = [...content]
     .reverse()
-    .find((part): part is Record<string, unknown> => isRecord(part) && part['type'] === 'tool_use' && part['name'] === 'TodoWrite');
+    .find(
+      (part): part is Record<string, unknown> =>
+        isRecord(part) && part['type'] === 'tool_use' && part['name'] === 'TodoWrite',
+    );
   const input = call?.['input'];
   if (!isRecord(input)) return undefined;
   return readTodo({ phases: [{ name: 'Todo', tasks: input['todos'] }] });
@@ -104,16 +108,30 @@ export function requestFromTranscriptLine(line: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (!isRecord(entry) || entry['isSidechain'] === true || entry['isMeta'] === true || entry['isCompactSummary'] === true || entry['promptSource'] === 'system') return undefined;
+  if (
+    !isRecord(entry) ||
+    entry['isSidechain'] === true ||
+    entry['isMeta'] === true ||
+    entry['isCompactSummary'] === true ||
+    entry['promptSource'] === 'system'
+  )
+    return undefined;
   const message = entry['message'];
   if (!isRecord(message) || message['role'] !== 'user') return undefined;
   // omp tags what the user typed; its injected notices carry another attribution.
   if (entry['type'] === 'message' && message['attribution'] !== 'user') return undefined;
   if (entry['type'] !== 'message' && entry['type'] !== 'user') return undefined;
   const content = message['content'];
-  const parts = typeof content === 'string' ? [content] : Array.isArray(content)
-    ? content.flatMap((part) => (isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string' ? [part['text']] : []))
-    : [];
+  const parts =
+    typeof content === 'string'
+      ? [content]
+      : Array.isArray(content)
+        ? content.flatMap((part) =>
+            isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string'
+              ? [part['text']]
+              : [],
+          )
+        : [];
   const text = parts.join(' ').replace(PASTED_TAG, ' ').replace(/\s+/g, ' ').trim();
   if (text === '' || CLAUDE_WRAPPER.test(text)) return undefined;
   return clip(text, MAX_REQUEST);
@@ -128,7 +146,8 @@ export function requestFromTranscriptLine(line: string): string | undefined {
 export function turnErrorFromTranscriptLine(line: string): string | null | undefined {
   if (!line.includes('"role":"assistant"') || line.includes('"isSidechain":true')) return undefined;
   // Only a line that names an error is parsed: any other agent message simply ended.
-  if (!line.includes('"isApiErrorMessage":true') && !line.includes('"stopReason":"error"')) return null;
+  if (!line.includes('"isApiErrorMessage":true') && !line.includes('"stopReason":"error"'))
+    return null;
   let entry: unknown;
   try {
     entry = JSON.parse(line);
@@ -140,20 +159,34 @@ export function turnErrorFromTranscriptLine(line: string): string | null | undef
   const errorMessage = message['errorMessage'];
   const content = message['content'];
   let text: string;
-  if (message['stopReason'] === 'error') text = typeof errorMessage === 'string' ? errorMessage : '';
+  if (message['stopReason'] === 'error')
+    text = typeof errorMessage === 'string' ? errorMessage : '';
   else if (entry['isApiErrorMessage'] === true) {
-    text = typeof content === 'string' ? content : Array.isArray(content)
-      ? content.flatMap((part) => (isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string' ? [part['text']] : [])).join(' ')
-      : '';
+    text =
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+              .flatMap((part) =>
+                isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string'
+                  ? [part['text']]
+                  : [],
+              )
+              .join(' ')
+          : '';
   } else return null;
   return clip(text.replace(/\s+/g, ' ').trim() || 'lỗi không rõ', MAX_INTERRUPTED);
 }
 
 /** Done of total (abandoned tasks left out), the task in hand, and the first blocked task. */
 export function progressOfTodo(todo: CompanySessionTodo): SessionProgress | undefined {
-  const tasks = todo.phases.flatMap((phase) => phase.tasks).filter((task) => task.status !== 'abandoned');
+  const tasks = todo.phases
+    .flatMap((phase) => phase.tasks)
+    .filter((task) => task.status !== 'abandoned');
   if (tasks.length === 0) return undefined;
-  const current = tasks.find((task) => task.status === 'in_progress') ?? tasks.find((task) => task.status === 'pending');
+  const current =
+    tasks.find((task) => task.status === 'in_progress') ??
+    tasks.find((task) => task.status === 'pending');
   const blocked = tasks.find((task) => task.status === 'blocked');
   return {
     done: tasks.filter((task) => task.status === 'completed').length,
@@ -161,7 +194,12 @@ export function progressOfTodo(todo: CompanySessionTodo): SessionProgress | unde
     ...(current === undefined ? {} : { current: clip(current.content, MAX_CURRENT) }),
     ...(blocked === undefined
       ? {}
-      : { blocked: clip(blocked.blocker ? `${blocked.content}: ${blocked.blocker}` : blocked.content, MAX_BLOCKED) }),
+      : {
+          blocked: clip(
+            blocked.blocker ? `${blocked.content}: ${blocked.blocker}` : blocked.content,
+            MAX_BLOCKED,
+          ),
+        }),
   };
 }
 
@@ -282,7 +320,17 @@ export function createTranscriptProgress(
     // A new file is read from its tail; a shorter file was rewritten and is read again.
     if (state === undefined || size < state.offset) {
       const offset = Math.max(0, size - limits.tailBytes);
-      state = { offset, carry: EMPTY, skipping: offset > 0, todo: undefined, request: undefined, lastRequest: undefined, recent: [], interrupted: undefined, lastReply: undefined };
+      state = {
+        offset,
+        carry: EMPTY,
+        skipping: offset > 0,
+        todo: undefined,
+        request: undefined,
+        lastRequest: undefined,
+        recent: [],
+        interrupted: undefined,
+        lastReply: undefined,
+      };
       if (files.size >= MAX_FILES) files.delete(files.keys().next().value ?? '');
       files.set(file, state);
       if (offset > 0) state.request = await readFirstRequest(file, size).catch(() => undefined);
@@ -292,7 +340,9 @@ export function createTranscriptProgress(
     return {
       ...(progress === undefined ? {} : { progress }),
       ...(state.request === undefined ? {} : { request: state.request }),
-      ...(state.lastRequest === undefined || state.lastRequest === state.request ? {} : { lastRequest: state.lastRequest }),
+      ...(state.lastRequest === undefined || state.lastRequest === state.request
+        ? {}
+        : { lastRequest: state.lastRequest }),
       ...(state.interrupted === undefined ? {} : { interrupted: state.interrupted }),
       ...(state.recent.length === 0 ? {} : { recentRequests: [...state.recent].reverse() }),
       ...(state.lastReply === undefined ? {} : { lastReply: clip(state.lastReply, MAX_REPLY) }),

@@ -15,7 +15,11 @@ function systemError(code: string): Error & { code: string } {
 }
 
 /** An in-memory file system: anything not listed is missing; paths resolve to themselves. */
-function fakeFs(platform: NodeJS.Platform, dirs: readonly string[], files: readonly string[] = []): FolderFs {
+function fakeFs(
+  platform: NodeJS.Platform,
+  dirs: readonly string[],
+  files: readonly string[] = [],
+): FolderFs {
   const kindOf = (target: string): { isDirectory(): boolean } => {
     if (dirs.includes(target)) return { isDirectory: () => true };
     if (files.includes(target)) return { isDirectory: () => false };
@@ -32,16 +36,27 @@ function fakeFs(platform: NodeJS.Platform, dirs: readonly string[], files: reado
 }
 
 /** A runner that answers each program from `answers` and records what it was asked to run. */
-function fakeRun(answers: Record<string, PickerRunResult>): PickerRun & { calls: { program: string; env: Readonly<Record<string, string>> }[] } {
+function fakeRun(
+  answers: Record<string, PickerRunResult>,
+): PickerRun & { calls: { program: string; env: Readonly<Record<string, string>> }[] } {
   const calls: { program: string; env: Readonly<Record<string, string>> }[] = [];
-  const run = async (program: string, _args: readonly string[], env: Readonly<Record<string, string>>) => {
+  const run = async (
+    program: string,
+    _args: readonly string[],
+    env: Readonly<Record<string, string>>,
+  ) => {
     calls.push({ program, env });
     return answers[program] ?? { kind: 'missing' as const };
   };
   return Object.assign(run, { calls });
 }
 
-const ran = (stdout: string, ok = true, stderr = ''): PickerRunResult => ({ kind: 'ran', ok, stdout, stderr });
+const ran = (stdout: string, ok = true, stderr = ''): PickerRunResult => ({
+  kind: 'ran',
+  ok,
+  stdout,
+  stderr,
+});
 
 describe('resolveFolderPath', () => {
   const posix = fakeFs('linux', ['/', '/w', '/home/me'], ['/w/notes.txt']);
@@ -89,7 +104,9 @@ describe('pickFolder', () => {
   it('opens the dialog in PowerShell 7 with its Vietnamese title and answers with the canonical folder chosen', async () => {
     const run = fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi\r\n') });
     await expect(pickFolder(run, win)).resolves.toBe('V:\\Duancanhan\\Moi');
-    expect(run.calls).toEqual([{ program: 'pwsh', env: { PIXEL_AGENTS_PICK_TITLE: 'Chọn thư mục cho Agent Board' } }]);
+    expect(run.calls).toEqual([
+      { program: 'pwsh', env: { PIXEL_AGENTS_PICK_TITLE: 'Chọn thư mục cho Agent Board' } },
+    ]);
   });
 
   it('reads a cancelled dialog, which prints nothing, as no folder', async () => {
@@ -104,14 +121,22 @@ describe('pickFolder', () => {
 
   it('refuses off Windows without running anything', async () => {
     const run = fakeRun({ pwsh: ran('/w') });
-    await expect(pickFolder(run, fakeFs('linux', ['/w']))).rejects.toMatchObject({ code: 'folder_pick_unsupported' });
+    await expect(pickFolder(run, fakeFs('linux', ['/w']))).rejects.toMatchObject({
+      code: 'folder_pick_unsupported',
+    });
     expect(run.calls).toEqual([]);
   });
 
   it('refuses when PowerShell fails or none is installed, and opens again afterwards', async () => {
-    await expect(pickFolder(fakeRun({ pwsh: ran('', false, 'Add-Type failed') }), win)).rejects.toMatchObject({ code: 'folder_pick_failed' });
-    await expect(pickFolder(fakeRun({}), win)).rejects.toMatchObject({ code: 'folder_pick_failed' });
-    await expect(pickFolder(fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi') }), win)).resolves.toBe('V:\\Duancanhan\\Moi');
+    await expect(
+      pickFolder(fakeRun({ pwsh: ran('', false, 'Add-Type failed') }), win),
+    ).rejects.toMatchObject({ code: 'folder_pick_failed' });
+    await expect(pickFolder(fakeRun({}), win)).rejects.toMatchObject({
+      code: 'folder_pick_failed',
+    });
+    await expect(pickFolder(fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi') }), win)).resolves.toBe(
+      'V:\\Duancanhan\\Moi',
+    );
   });
 
   it('refuses a second dialog while one is open, and allows one once it closes', async () => {
@@ -121,9 +146,13 @@ describe('pickFolder', () => {
         close = resolve;
       });
     const first = pickFolder(open, win);
-    await expect(pickFolder(fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi') }), win)).rejects.toMatchObject({ code: 'folder_pick_busy' });
+    await expect(
+      pickFolder(fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi') }), win),
+    ).rejects.toMatchObject({ code: 'folder_pick_busy' });
     close(ran(''));
     await expect(first).resolves.toBeNull();
-    await expect(pickFolder(fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi') }), win)).resolves.toBe('V:\\Duancanhan\\Moi');
+    await expect(pickFolder(fakeRun({ pwsh: ran('V:\\Duancanhan\\Moi') }), win)).resolves.toBe(
+      'V:\\Duancanhan\\Moi',
+    );
   });
 });

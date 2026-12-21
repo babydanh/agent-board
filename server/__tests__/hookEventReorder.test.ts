@@ -17,7 +17,8 @@ describe('HookEventReorderer', () => {
     vi.useFakeTimers();
     seen = [];
     reorder = new HookEventReorderer(
-      (_provider, event) => seen.push(`${String(event.session_id)}:${String(event.hook_event_name)}`),
+      (_provider, event) =>
+        seen.push(`${String(event.session_id)}:${String(event.hook_event_name)}`),
       WINDOW_MS,
     );
   });

@@ -81,14 +81,27 @@ export function LedgerView({
   const [infoOpen, setInfoOpen] = useState(false);
   const [scope, setScope] = useState<FolderScope>(readScope);
   // A remembered folder that left the Project falls back to every Project folder.
-  const activeScope = scope === 'project' || scope === 'all' || folders.some((folder) => folder.path === scope) ? scope : 'project';
+  const activeScope =
+    scope === 'project' || scope === 'all' || folders.some((folder) => folder.path === scope)
+      ? scope
+      : 'project';
   const roots = useMemo(
-    () => (activeScope === 'all' || folders.length === 0 ? null : activeScope === 'project' ? folders.map((folder) => folder.path) : [activeScope]),
+    () =>
+      activeScope === 'all' || folders.length === 0
+        ? null
+        : activeScope === 'project'
+          ? folders.map((folder) => folder.path)
+          : [activeScope],
     [activeScope, folders],
   );
   // "Cả máy" means every repo: the board's folder mode does not narrow it either.
   const view = useMemo(
-    () => (ledger.view === null ? null : activeScope === 'all' ? ledger.view : scopeLedgerToFolders(scopeLedgerView(ledger.view, focus), roots)),
+    () =>
+      ledger.view === null
+        ? null
+        : activeScope === 'all'
+          ? ledger.view
+          : scopeLedgerToFolders(scopeLedgerView(ledger.view, focus), roots),
     [ledger.view, focus, roots, activeScope],
   );
   function chooseScope(next: FolderScope): void {
@@ -183,11 +196,27 @@ export function LedgerView({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {folders.length > 0 && (
               <div role="group" aria-label="Thư mục" className="flex flex-wrap gap-1 px-3 pb-2">
-                <ScopeChip label="Trong Project" title="Mọi thư mục trong cây Project" active={activeScope === 'project'} onClick={() => chooseScope('project')} />
+                <ScopeChip
+                  label="Trong Project"
+                  title="Mọi thư mục trong cây Project"
+                  active={activeScope === 'project'}
+                  onClick={() => chooseScope('project')}
+                />
                 {folders.map((folder) => (
-                  <ScopeChip key={folder.path} label={folder.name} title={folder.path} active={activeScope === folder.path} onClick={() => chooseScope(folder.path)} />
+                  <ScopeChip
+                    key={folder.path}
+                    label={folder.name}
+                    title={folder.path}
+                    active={activeScope === folder.path}
+                    onClick={() => chooseScope(folder.path)}
+                  />
                 ))}
-                <ScopeChip label="Cả máy" title="Mọi repo trên máy, kể cả repo ngoài Project" active={activeScope === 'all'} onClick={() => chooseScope('all')} />
+                <ScopeChip
+                  label="Cả máy"
+                  title="Mọi repo trên máy, kể cả repo ngoài Project"
+                  active={activeScope === 'all'}
+                  onClick={() => chooseScope('all')}
+                />
               </div>
             )}
             <div
@@ -210,7 +239,13 @@ export function LedgerView({
             </div>
             <div role="tabpanel" className="min-h-0 flex-1 overflow-auto px-3 pb-3">
               {tab === 'overview' ? (
-                <LedgerOverviewTab view={view} ledger={ledger} boardSessions={boardSessions} onSelect={choose} onCompare={onCompare} />
+                <LedgerOverviewTab
+                  view={view}
+                  ledger={ledger}
+                  boardSessions={boardSessions}
+                  onSelect={choose}
+                  onCompare={onCompare}
+                />
               ) : tab === 'graph' ? (
                 <LedgerTreeTab
                   view={view}
@@ -312,7 +347,17 @@ function LedgerSheet({
   );
 }
 
-function ScopeChip({ label, title, active, onClick }: { label: string; title: string; active: boolean; onClick: () => void }) {
+function ScopeChip({
+  label,
+  title,
+  active,
+  onClick,
+}: {
+  label: string;
+  title: string;
+  active: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"

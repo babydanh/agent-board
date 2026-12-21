@@ -284,7 +284,11 @@ class FakeLeader implements LeaderRunner {
   /** Progress the next turns report through onLive before they answer. */
   live: LeaderLive[] = [];
 
-  async run(prompt: string, _signal?: AbortSignal, onLive?: (live: LeaderLive) => void): Promise<string> {
+  async run(
+    prompt: string,
+    _signal?: AbortSignal,
+    onLive?: (live: LeaderLive) => void,
+  ): Promise<string> {
     this.prompts.push(prompt);
     for (const live of this.live) onLive?.(live);
     const deferred = this.deferred;
@@ -433,13 +437,23 @@ describe('SquadService requests', () => {
 
   it('sends the leader turn progress while it runs, then a message that ends it', async () => {
     const h = new Harness();
-    h.leader.live = [{ phase: 'thinking', chars: 120 }, { phase: 'writing', chars: 18, text: '{"assignments":[' }];
+    h.leader.live = [
+      { phase: 'thinking', chars: 120 },
+      { phase: 'writing', chars: 18, text: '{"assignments":[' },
+    ];
     h.leader.reply(proposal('Viết form đăng nhập'));
     const runId = await h.service.request({ requestId: randomUUID(), text: 'Làm trang đăng nhập' });
     await waitFor(() => h.runOf(runId)?.status === 'proposed');
 
-    expect(h.lives.map((message) => message.live?.phase ?? 'ended')).toEqual(['thinking', 'thinking', 'writing', 'ended']);
-    expect(h.lives.every((message) => message.runId === runId && message.workspacePath === WORKSPACE)).toBe(true);
+    expect(h.lives.map((message) => message.live?.phase ?? 'ended')).toEqual([
+      'thinking',
+      'thinking',
+      'writing',
+      'ended',
+    ]);
+    expect(
+      h.lives.every((message) => message.runId === runId && message.workspacePath === WORKSPACE),
+    ).toBe(true);
     expect(h.lives[2]?.live).toMatchObject({ chars: 18, text: '{"assignments":[' });
     expect(h.lives[2]?.live?.startedAt).toBe(h.lives[0]?.live?.startedAt);
   });
@@ -706,9 +720,7 @@ describe('SquadService cancellation and removal', () => {
     expect(h.workItems.get(item.id)).toEqual(item);
     expect(h.runOf(runId)?.status).toBe('stopped');
   });
-
 });
-
 
 describe('SquadService restart', () => {
   it('marks a turn that was in flight as failed, and retry asks again', async () => {
@@ -1231,7 +1243,10 @@ describe('SquadService completeness, settles and automatic approval', () => {
     const h = new Harness();
     h.workItems.settings.autoApproveNext = true;
     h.leader.reply(CLEAN_REPLY);
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Làm trang giới thiệu' });
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Làm trang giới thiệu',
+    });
     await waitFor(() => h.workItems.creates.length === 1);
     await waitFor(() => h.runOf(runId)?.status === 'working');
     expect(h.workItems.creates[0]?.drafts).toHaveLength(2);
@@ -1245,7 +1260,10 @@ describe('SquadService completeness, settles and automatic approval', () => {
     const h = new Harness();
     h.workItems.settings.autoApproveNext = true;
     h.leader.reply(proposal('Viết trang giới thiệu'));
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Làm trang giới thiệu' });
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Làm trang giới thiệu',
+    });
     await waitFor(() => h.runOf(runId)?.status === 'proposed');
     await letTurnsPass();
     expect(h.runOf(runId)?.proposal?.status).toBe('pending');
@@ -1329,12 +1347,25 @@ describe('SquadService compact runs', () => {
   it('uses repo-based compact prompts and auto-approves warned proposals', async () => {
     const h = new Harness();
     h.workItems.settings.compactSquad = true;
-    h.leader.reply(JSON.stringify({
-      assignments: [{ assignee: 'new-session', agent: 'scout', repo: REPO_APP, text: 'Làm việc', reason: 'Cần làm' }],
-      note: 'Đang chia việc',
-      done: false,
-    }));
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Hoàn thiện tính năng' });
+    h.leader.reply(
+      JSON.stringify({
+        assignments: [
+          {
+            assignee: 'new-session',
+            agent: 'scout',
+            repo: REPO_APP,
+            text: 'Làm việc',
+            reason: 'Cần làm',
+          },
+        ],
+        note: 'Đang chia việc',
+        done: false,
+      }),
+    );
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Hoàn thiện tính năng',
+    });
     await waitFor(() => h.runOf(runId)?.status === 'done');
     expect(h.runOf(runId)?.compact).toBe(true);
     expect(h.runOf(runId)?.proposal?.warnings.length).toBeGreaterThan(0);
@@ -1349,7 +1380,10 @@ describe('SquadService compact runs', () => {
     h.workItems.createError = new Error('phụ thuộc #4 đã đóng');
     h.leader.reply(proposal('Việc lần một', 'new-session'));
     h.leader.reply(proposal('Việc lần hai', 'new-session'));
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Hoàn thiện tính năng' });
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Hoàn thiện tính năng',
+    });
 
     await waitFor(() => h.runOf(runId)?.status === 'failed');
 
@@ -1358,14 +1392,16 @@ describe('SquadService compact runs', () => {
     expect(h.leader.prompts[1]).toContain('Không tự duyệt được đề xuất: phụ thuộc #4 đã đóng.');
   });
 
-
   it.each(['review', 'done', 'failed'] as const)(
     'plans once: the run ends at approval, and a child settled as %s asks the leader nothing',
     async (status) => {
       const h = new Harness();
       h.workItems.settings.compactSquad = true;
       h.leader.reply(proposal('Làm việc', 'new-session'));
-      const runId = await h.service.request({ requestId: randomUUID(), text: 'Hoàn thiện tính năng' });
+      const runId = await h.service.request({
+        requestId: randomUUID(),
+        text: 'Hoàn thiện tính năng',
+      });
       await waitFor(() => h.workItems.creates.length === 1 && h.runOf(runId)?.status === 'done');
       const item = h.workItems.items[0];
       if (item === undefined) throw new Error('no compact child');
@@ -1381,7 +1417,10 @@ describe('SquadService compact runs', () => {
     const h = new Harness();
     h.workItems.settings.compactSquad = true;
     h.leader.reply(DONE_REPLY);
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Hoàn thiện tính năng' });
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Hoàn thiện tính năng',
+    });
     await waitFor(() => h.runOf(runId)?.status === 'done');
     h.leader.reply(DONE_REPLY);
     const requestId = randomUUID();
@@ -1389,14 +1428,19 @@ describe('SquadService compact runs', () => {
     await h.service.reply({ requestId, runId, text: 'Giữ nguyên API hiện tại.' });
     await waitFor(() => h.runOf(runId)?.turns === 2);
     expect(h.leader.prompts[1]).toContain('Trả lời của bạn: Giữ nguyên API hiện tại.');
-    expect(h.runOf(runId)?.history.some((event) => event.message?.includes('Giữ nguyên API hiện tại.'))).toBe(true);
+    expect(
+      h.runOf(runId)?.history.some((event) => event.message?.includes('Giữ nguyên API hiện tại.')),
+    ).toBe(true);
   });
 
   it('closes a completed run and lets a closed run be removed', async () => {
     const h = new Harness();
     h.workItems.settings.compactSquad = true;
     h.leader.reply(DONE_REPLY);
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Hoàn thiện tính năng' });
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Hoàn thiện tính năng',
+    });
     await waitFor(() => h.runOf(runId)?.status === 'done');
     await h.service.close({ requestId: randomUUID(), runId });
     expect(h.runOf(runId)?.closed).toBe(true);
@@ -1408,7 +1452,10 @@ describe('SquadService compact runs', () => {
     const h = new Harness();
     h.workItems.settings.compactSquad = true;
     h.leader.reply(DONE_REPLY);
-    const runId = await h.service.request({ requestId: randomUUID(), text: 'Hoàn thiện tính năng' });
+    const runId = await h.service.request({
+      requestId: randomUUID(),
+      text: 'Hoàn thiện tính năng',
+    });
     await waitFor(() => h.runOf(runId)?.status === 'done');
     await h.service.remove({ requestId: randomUUID(), runId });
     expect(h.runOf(runId)).toBeUndefined();

@@ -24,16 +24,27 @@ const worktree = (over: Partial<GitGuardWorktree> = {}): GitGuardWorktree => ({
   ...over,
 });
 
-const machine = (id: string, worktrees: GitGuardWorktree[], extra: Partial<FleetHubMachine> = {}, repoPath = '/data/home/repo'): FleetHubMachine => ({
+const machine = (
+  id: string,
+  worktrees: GitGuardWorktree[],
+  extra: Partial<FleetHubMachine> = {},
+  repoPath = '/data/home/repo',
+): FleetHubMachine => ({
   agent_id: id,
   received_at: 1,
   sessions: [],
   repos: [],
-  guard: { machine: id, scannedAt: '2026-11-02T00:00:00.000Z', repos: [{ repo: repoPath, worktrees }], risks: [] },
+  guard: {
+    machine: id,
+    scannedAt: '2026-11-02T00:00:00.000Z',
+    repos: [{ repo: repoPath, worktrees }],
+    risks: [],
+  },
   ...extra,
 });
 
-const plan = (worktrees: GitGuardWorktree[], extra: Partial<FleetHubMachine> = {}) => planCleanup([machine('danh', worktrees, extra)]);
+const plan = (worktrees: GitGuardWorktree[], extra: Partial<FleetHubMachine> = {}) =>
+  planCleanup([machine('danh', worktrees, extra)]);
 
 describe('planCleanup', () => {
   it('TC-CLEAN-CLASS-01: merged, empty or prunable checkouts are junk; dirty or unpushed ones are real work for staging', () => {
@@ -45,7 +56,11 @@ describe('planCleanup', () => {
     ]);
     expect(result.junk.map((item) => item.path).sort()).toEqual(['/w/gone', '/w/merged']);
     expect(result.staging.map((item) => item.path).sort()).toEqual(['/w/dirty', '/w/unpushed']);
-    expect(result.staging.find((item) => item.path === '/w/dirty')).toMatchObject({ machine: 'danh', branch: 'feat/dirty', dirty: 3 });
+    expect(result.staging.find((item) => item.path === '/w/dirty')).toMatchObject({
+      machine: 'danh',
+      branch: 'feat/dirty',
+      dirty: 3,
+    });
   });
 
   it('TC-CLEAN-CLASS-02: an unknown state is never junk and never offered for staging', () => {
@@ -56,7 +71,11 @@ describe('planCleanup', () => {
     ]);
     expect(result.junk).toEqual([]);
     expect(result.staging).toEqual([]);
-    expect(result.kept.map((item) => item.path).sort()).toEqual(['/w/busy', '/w/detached', '/w/unknown']);
+    expect(result.kept.map((item) => item.path).sort()).toEqual([
+      '/w/busy',
+      '/w/detached',
+      '/w/unknown',
+    ]);
     for (const item of result.kept) expect(item.reason).not.toBe('');
   });
 
@@ -68,21 +87,45 @@ describe('planCleanup', () => {
         worktree({ path: '/w/tmux', mergedToMain: true }),
         worktree({ path: '/w/old', mergedToMain: true }),
       ],
-      { sessions: [{ engine: 'claude', pid: 1, cwd: '/w/session', branch: 'x' }], tmux: [{ name: 'agent', cwd: '/w/tmux', attached: false, idle_seconds: 5 }] },
+      {
+        sessions: [{ engine: 'claude', pid: 1, cwd: '/w/session', branch: 'x' }],
+        tmux: [{ name: 'agent', cwd: '/w/tmux', attached: false, idle_seconds: 5 }],
+      },
     );
     expect(result.junk.map((item) => item.path)).toEqual(['/w/old']);
-    expect(result.kept.map((item) => item.path).sort()).toEqual(['/w/recent', '/w/session', '/w/tmux']);
+    expect(result.kept.map((item) => item.path).sort()).toEqual([
+      '/w/recent',
+      '/w/session',
+      '/w/tmux',
+    ]);
   });
 
-  it('TC-CLEAN-CLASS-04: every item names the machine that owns the checkout, and a machine is never planned from another one\'s rows', () => {
+  it("TC-CLEAN-CLASS-04: every item names the machine that owns the checkout, and a machine is never planned from another one's rows", () => {
     const result = planCleanup([
-      machine('danh', [worktree({ path: '/w/one', mergedToMain: true }), worktree({ path: '/w/two', branch: 'feat/two', dirty: 1 })]),
+      machine('danh', [
+        worktree({ path: '/w/one', mergedToMain: true }),
+        worktree({ path: '/w/two', branch: 'feat/two', dirty: 1 }),
+      ]),
       machine('danh1', [worktree({ path: '/w/one', mergedToMain: true })]),
     ]);
-    expect(result.junk.map((item) => `${item.machine}:${item.path}`).sort()).toEqual(['danh1:/w/one', 'danh:/w/one']);
+    expect(result.junk.map((item) => `${item.machine}:${item.path}`).sort()).toEqual([
+      'danh1:/w/one',
+      'danh:/w/one',
+    ]);
     expect(result.staging.map((item) => item.machine)).toEqual(['danh']);
     // A report whose guard names a different machine than the row that carried it is not trusted.
-    const forged = planCleanup([machine('danh', [worktree({ mergedToMain: true })], {}, '/r'), { ...machine('danh1', [worktree({ mergedToMain: true })]), guard: { machine: 'danh', scannedAt: 'x', repos: [{ repo: '/r', worktrees: [worktree({ mergedToMain: true })] }], risks: [] } }]);
+    const forged = planCleanup([
+      machine('danh', [worktree({ mergedToMain: true })], {}, '/r'),
+      {
+        ...machine('danh1', [worktree({ mergedToMain: true })]),
+        guard: {
+          machine: 'danh',
+          scannedAt: 'x',
+          repos: [{ repo: '/r', worktrees: [worktree({ mergedToMain: true })] }],
+          risks: [],
+        },
+      },
+    ]);
     expect(forged.junk.map((item) => item.machine)).toEqual(['danh']);
   });
 
@@ -101,6 +144,10 @@ describe('planCleanup', () => {
   });
 
   it('a machine without a guard report contributes nothing', () => {
-    expect(planCleanup([{ agent_id: 'danh', received_at: 1, sessions: [], repos: [] }])).toEqual({ staging: [], junk: [], kept: [] });
+    expect(planCleanup([{ agent_id: 'danh', received_at: 1, sessions: [], repos: [] }])).toEqual({
+      staging: [],
+      junk: [],
+      kept: [],
+    });
   });
 });

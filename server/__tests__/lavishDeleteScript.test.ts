@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,7 +33,12 @@ function runDelete(key: string, file: string | null, relative = file) {
   const homePosix = posix(home);
   const absolute = file === null ? null : `${homePosix}/${file}`;
   mkdirSync(join(home, '.lavish-axi'), { recursive: true });
-  writeFileSync(join(home, '.lavish-axi', 'state.json'), JSON.stringify({ sessions: absolute === null ? {} : { [KEY]: { file: absolute, status: 'open' } } }));
+  writeFileSync(
+    join(home, '.lavish-axi', 'state.json'),
+    JSON.stringify({
+      sessions: absolute === null ? {} : { [KEY]: { file: absolute, status: 'open' } },
+    }),
+  );
   if (absolute !== null && relative !== null && !file?.includes('..')) {
     mkdirSync(join(home, ...relative.split('/').slice(0, -1)), { recursive: true });
     writeFileSync(join(home, ...relative.split('/')), '<html></html>');
@@ -50,7 +63,10 @@ function runDelete(key: string, file: string | null, relative = file) {
 
 describe('LAVISH_DELETE_SCRIPT', () => {
   it('ends the session and removes the page of a known key', () => {
-    const { code, out, calls, fileStillThere, absolute } = runDelete(KEY, 'wt/job/.lavish/plan.html');
+    const { code, out, calls, fileStillThere, absolute } = runDelete(
+      KEY,
+      'wt/job/.lavish/plan.html',
+    );
 
     expect(code).toBe(0);
     expect(out).toMatch(new RegExp(`^OK ${KEY}`));

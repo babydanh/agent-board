@@ -7,12 +7,22 @@ import { useEffect, useRef, useState } from 'react';
 
 import { TERMINAL_WS_PREFIX } from '../../../../core/src/constants.js';
 import { encodeTerminalFrame, parseServerFrame } from '../../../../core/src/terminalFrames.js';
-import { TERMINAL_FONT_SIZE_PX, TERMINAL_SCROLLBACK_LINES, TERMINAL_THEME } from '../../constants.js';
+import {
+  TERMINAL_FONT_SIZE_PX,
+  TERMINAL_SCROLLBACK_LINES,
+  TERMINAL_THEME,
+} from '../../constants.js';
 import { serverToken } from '../../transport/serverToken.js';
 import { shouldOpenHistory } from './cloudHistoryTrigger.js';
 import { registerCloudInput } from './cloudInput.js';
 import { exitScreen } from './cloudTerminalExit.js';
-import { CLOUD_TERMINAL_RETRY_DELAYS_MS, type CloudTerminalEnd, isRecoverableEnd, planReconnect, resetReconnects } from './cloudTerminalReopen.js';
+import {
+  CLOUD_TERMINAL_RETRY_DELAYS_MS,
+  type CloudTerminalEnd,
+  isRecoverableEnd,
+  planReconnect,
+  resetReconnects,
+} from './cloudTerminalReopen.js';
 import { keepWheelOutOfSession } from './cloudWheel.js';
 
 /** xterm's own default stack starts with Courier New, which is thin and uneven on Windows; these ship with the OS. */
@@ -66,7 +76,11 @@ export function CloudTerminal({
   onReopen?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>(() => ({ phase: 'connecting', note: 'Đang nối tới máy…', since: Date.now() }));
+  const [view, setView] = useState<View>(() => ({
+    phase: 'connecting',
+    note: 'Đang nối tới máy…',
+    since: Date.now(),
+  }));
   // The socket handlers run once per socket and must call the current prop; how many tries are left is kept per
   // terminal in cloudTerminalReopen, since every reconnect mounts a new view.
   const reopen = useRef(onReopen);
@@ -103,10 +117,16 @@ export function CloudTerminal({
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const query = serverToken ? `?token=${encodeURIComponent(serverToken)}` : '';
-    const socket = new WebSocket(`${protocol}//${window.location.host}${TERMINAL_WS_PREFIX}/${terminalId}${query}`);
+    const socket = new WebSocket(
+      `${protocol}//${window.location.host}${TERMINAL_WS_PREFIX}/${terminalId}${query}`,
+    );
     let sent = { cols: 0, rows: 0 };
     const sendSize = (): void => {
-      if (socket.readyState !== WebSocket.OPEN || (sent.cols === term.cols && sent.rows === term.rows)) return;
+      if (
+        socket.readyState !== WebSocket.OPEN ||
+        (sent.cols === term.cols && sent.rows === term.rows)
+      )
+        return;
       sent = { cols: term.cols, rows: term.rows };
       socket.send(encodeTerminalFrame({ type: 'resize', cols: term.cols, rows: term.rows }));
     };
@@ -123,9 +143,13 @@ export function CloudTerminal({
       if (finished) return;
       finished = true;
       const now = Date.now();
-      const wait = reopen.current ? planReconnect(terminalId, end, liveSince === null ? 0 : now - liveSince) : null;
+      const wait = reopen.current
+        ? planReconnect(terminalId, end, liveSince === null ? 0 : now - liveSince)
+        : null;
       if (wait === null) {
-        const gaveUp = isRecoverableEnd(end) ? ` Đã tự nối lại ${CLOUD_TERMINAL_RETRY_DELAYS_MS.length} lần không được.` : '';
+        const gaveUp = isRecoverableEnd(end)
+          ? ` Đã tự nối lại ${CLOUD_TERMINAL_RETRY_DELAYS_MS.length} lần không được.`
+          : '';
         setView({ phase: 'ended', note: `${reason}${gaveUp}`, since: now });
         return;
       }
@@ -134,7 +158,9 @@ export function CloudTerminal({
     };
 
     socket.onopen = () => {
-      setView((current) => (current.phase === 'connecting' ? { ...current, note: 'Đang vào phiên tmux…' } : current));
+      setView((current) =>
+        current.phase === 'connecting' ? { ...current, note: 'Đang vào phiên tmux…' } : current,
+      );
       sendSize();
     };
     socket.onmessage = (event: MessageEvent) => {
@@ -162,7 +188,10 @@ export function CloudTerminal({
         // read in the callback of a write queued behind them (an attribute reset that draws nothing), or they are lost.
         term.write('\x1b[0m', () => {
           const buffer = term.buffer.active;
-          const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? '');
+          const lines = Array.from(
+            { length: buffer.length },
+            (_, row) => buffer.getLine(row)?.translateToString(true) ?? '',
+          );
           term.reset();
           term.write(exitScreen(lines, `${reason} Agent trên máy vẫn chạy trong tmux.`));
         });
@@ -171,10 +200,14 @@ export function CloudTerminal({
     };
     socket.onclose = (event: CloseEvent) => {
       if (event.code === 1000) return;
-      finish({ kind: 'closed', code: event.code }, `Mất kết nối terminal (${event.code}${event.reason ? `: ${event.reason}` : ''}).`);
+      finish(
+        { kind: 'closed', code: event.code },
+        `Mất kết nối terminal (${event.code}${event.reason ? `: ${event.reason}` : ''}).`,
+      );
     };
     const input = term.onData((data) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(encodeTerminalFrame({ type: 'input', data }));
+      if (socket.readyState === WebSocket.OPEN)
+        socket.send(encodeTerminalFrame({ type: 'input', data }));
     });
     // The composer types into this session through the same socket.
     const unregister = registerCloudInput(terminalId, (data) => {
@@ -200,7 +233,17 @@ export function CloudTerminal({
     const onWheel = (event: WheelEvent): void => {
       const ask = historyAsk.current;
       const now = Date.now();
-      if (!ask.onHistory || !shouldOpenHistory({ deltaY: event.deltaY, viewportY: term.buffer.active.viewportY, busy: ask.busy, lastOpenedAt: ask.lastOpenedAt, now })) return;
+      if (
+        !ask.onHistory ||
+        !shouldOpenHistory({
+          deltaY: event.deltaY,
+          viewportY: term.buffer.active.viewportY,
+          busy: ask.busy,
+          lastOpenedAt: ask.lastOpenedAt,
+          now,
+        })
+      )
+        return;
       ask.lastOpenedAt = now;
       ask.onHistory();
     };
@@ -229,20 +272,36 @@ export function CloudTerminal({
 
   return (
     // `fill`: in the detail drawer the terminal takes all the height it is given, not a fixed 420px.
-    <section className={`flex flex-col rounded border border-hairline bg-well ${fill ? 'min-h-0 flex-1' : 'min-h-[420px]'}`}>
+    <section
+      className={`flex flex-col rounded border border-hairline bg-well ${fill ? 'min-h-0 flex-1' : 'min-h-[420px]'}`}
+    >
       <header className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
-        <span className="min-w-0 shrink truncate font-mono text-sm text-text-primary" title={label}>{label}</span>
+        <span className="min-w-0 shrink truncate font-mono text-sm text-text-primary" title={label}>
+          {label}
+        </span>
         <span className="min-w-0 flex-1 truncate text-xs text-text-muted">
-          {view.phase === 'live' ? 'Thoát khung không tắt agent. Thoát tmux: Ctrl+B rồi D.' : PHASE_TITLE[view.phase]}
+          {view.phase === 'live'
+            ? 'Thoát khung không tắt agent. Thoát tmux: Ctrl+B rồi D.'
+            : PHASE_TITLE[view.phase]}
         </span>
         {onHistory && (
-          <button type="button" disabled={historyBusy} className="company-btn company-btn-sm company-btn-ghost shrink-0 whitespace-nowrap" onClick={onHistory} title="Tải lịch sử một lần rồi cuộn trên máy bạn, không trễ">
+          <button
+            type="button"
+            disabled={historyBusy}
+            className="company-btn company-btn-sm company-btn-ghost shrink-0 whitespace-nowrap"
+            onClick={onHistory}
+            title="Tải lịch sử một lần rồi cuộn trên máy bạn, không trễ"
+          >
             {historyBusy ? 'Đang tải…' : 'Lịch sử'}
           </button>
         )}
         <MoreMenu onReconnect={reconnectNow} onRestart={onRestart} restartBusy={restartBusy} />
         {onClose && (
-          <button type="button" className="company-btn company-btn-sm company-btn-ghost shrink-0 whitespace-nowrap" onClick={onClose}>
+          <button
+            type="button"
+            className="company-btn company-btn-sm company-btn-ghost shrink-0 whitespace-nowrap"
+            onClick={onClose}
+          >
             Đóng
           </button>
         )}
@@ -284,14 +343,21 @@ function TerminalOverlay({ view, onReconnect }: { view: View; onReconnect?: () =
   const seconds = useElapsedSeconds(view.since, waiting);
   const place = view.phase === 'connecting' ? 'items-center bg-well/80' : 'items-end';
   return (
-    <div className={`pointer-events-none absolute inset-0 flex justify-center p-4 ${place}`} role="status" aria-live="polite">
+    <div
+      className={`pointer-events-none absolute inset-0 flex justify-center p-4 ${place}`}
+      role="status"
+      aria-live="polite"
+    >
       <div className="pointer-events-auto flex max-w-md flex-col items-center gap-2 rounded border border-hairline bg-well px-4 py-3 text-center text-sm text-text-primary shadow-lg">
         {waiting ? (
           <>
             <span>
-              {view.phase === 'retrying' ? `${view.note} Đang tự nối lại…` : view.note} <span className="text-text-muted">{seconds} giây</span>
+              {view.phase === 'retrying' ? `${view.note} Đang tự nối lại…` : view.note}{' '}
+              <span className="text-text-muted">{seconds} giây</span>
             </span>
-            <span className="text-xs text-text-muted">Máy đang ngủ thì mất 1–2 phút. Agent trên máy vẫn chạy trong tmux.</span>
+            <span className="text-xs text-text-muted">
+              Máy đang ngủ thì mất 1–2 phút. Agent trên máy vẫn chạy trong tmux.
+            </span>
           </>
         ) : (
           <>
@@ -310,7 +376,15 @@ function TerminalOverlay({ view, onReconnect }: { view: View; onReconnect?: () =
 }
 
 /** The rarer actions behind one "⋯": reconnecting by hand and restarting Claude, so the header keeps two buttons. */
-function MoreMenu({ onReconnect, onRestart, restartBusy }: { onReconnect?: () => void; onRestart?: () => void; restartBusy: boolean }) {
+function MoreMenu({
+  onReconnect,
+  onRestart,
+  restartBusy,
+}: {
+  onReconnect?: () => void;
+  onRestart?: () => void;
+  restartBusy: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -335,18 +409,42 @@ function MoreMenu({ onReconnect, onRestart, restartBusy }: { onReconnect?: () =>
   };
   return (
     <div ref={root} className="relative shrink-0">
-      <button type="button" className="company-btn company-btn-sm company-btn-ghost whitespace-nowrap" aria-haspopup="menu" aria-expanded={open} aria-label="Thêm thao tác" title="Thêm thao tác" onClick={() => setOpen((current) => !current)}>
+      <button
+        type="button"
+        className="company-btn company-btn-sm company-btn-ghost whitespace-nowrap"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Thêm thao tác"
+        title="Thêm thao tác"
+        onClick={() => setOpen((current) => !current)}
+      >
         ⋯
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-20 mt-1 flex flex-col whitespace-nowrap rounded border border-hairline bg-well py-1 text-sm shadow-lg">
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-20 mt-1 flex flex-col whitespace-nowrap rounded border border-hairline bg-well py-1 text-sm shadow-lg"
+        >
           {onReconnect && (
-            <button type="button" role="menuitem" className="px-3 py-1.5 text-left text-text-primary hover:bg-hairline" onClick={pick(onReconnect)} title="Mở lại kết nối tới phiên này (agent trên máy vẫn chạy trong tmux)">
+            <button
+              type="button"
+              role="menuitem"
+              className="px-3 py-1.5 text-left text-text-primary hover:bg-hairline"
+              onClick={pick(onReconnect)}
+              title="Mở lại kết nối tới phiên này (agent trên máy vẫn chạy trong tmux)"
+            >
               Nối lại ngay
             </button>
           )}
           {onRestart && (
-            <button type="button" role="menuitem" disabled={restartBusy} className="px-3 py-1.5 text-left text-text-primary hover:bg-hairline disabled:opacity-50" onClick={pick(onRestart)} title="Tắt Claude rồi mở lại đúng hội thoại cũ (dùng khi màn hình đen hoặc đứng)">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={restartBusy}
+              className="px-3 py-1.5 text-left text-text-primary hover:bg-hairline disabled:opacity-50"
+              onClick={pick(onRestart)}
+              title="Tắt Claude rồi mở lại đúng hội thoại cũ (dùng khi màn hình đen hoặc đứng)"
+            >
               {restartBusy ? 'Đang chạy lại Claude…' : 'Chạy lại Claude…'}
             </button>
           )}

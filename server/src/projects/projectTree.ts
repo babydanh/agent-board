@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { type AgentEngine,agentEngineForKind } from '../../../core/src/agentEngines.js';
+import { type AgentEngine, agentEngineForKind } from '../../../core/src/agentEngines.js';
 import type { LedgerOverlapScan, ProjectTreeNode } from '../../../core/src/messages.js';
 import { listFolderRepos } from '../company/workItems/folderRepos.js';
 import {
@@ -79,18 +79,28 @@ interface HerdrSnapshotPane {
 
 /** herdr's panes (working and sleeping) as Project tree sessions; a pane with no cwd is left out. */
 export function herdrProjectSessions(
-  snapshot: { readonly agents: readonly HerdrSnapshotPane[]; readonly sleeping: readonly HerdrSnapshotPane[] } | undefined,
+  snapshot:
+    | {
+        readonly agents: readonly HerdrSnapshotPane[];
+        readonly sleeping: readonly HerdrSnapshotPane[];
+      }
+    | undefined,
 ): HerdrProjectSession[] {
   if (snapshot === undefined) return [];
-  const toSession = (pane: HerdrSnapshotPane): HerdrProjectSession[] => pane.cwd === undefined ? [] : [{
-    id: pane.paneId,
-    cwd: pane.cwd,
-    status: pane.status ?? 'sleeping',
-    title: pane.title ?? pane.name ?? '',
-    ...(pane.sessionFile === undefined ? {} : { sessionFile: pane.sessionFile }),
-    ...(pane.sessionId === undefined ? {} : { sessionId: pane.sessionId }),
-    ...(pane.sleptAt === undefined ? {} : { sleptAt: pane.sleptAt }),
-  }];
+  const toSession = (pane: HerdrSnapshotPane): HerdrProjectSession[] =>
+    pane.cwd === undefined
+      ? []
+      : [
+          {
+            id: pane.paneId,
+            cwd: pane.cwd,
+            status: pane.status ?? 'sleeping',
+            title: pane.title ?? pane.name ?? '',
+            ...(pane.sessionFile === undefined ? {} : { sessionFile: pane.sessionFile }),
+            ...(pane.sessionId === undefined ? {} : { sessionId: pane.sessionId }),
+            ...(pane.sleptAt === undefined ? {} : { sleptAt: pane.sleptAt }),
+          },
+        ];
   return [...snapshot.agents.flatMap(toSession), ...snapshot.sleeping.flatMap(toSession)];
 }
 
@@ -123,7 +133,8 @@ const ENDED_SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** At most this many ended sessions stay, the newest ones. */
 const ENDED_SESSIONS_MAX = 20;
 /** The uuid a transcript file is named after: Claude `<uuid>.jsonl`, omp `<time>_<uuid>.jsonl`. */
-const TRANSCRIPT_ID = /(?:^|_)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+const TRANSCRIPT_ID =
+  /(?:^|_)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 function canonicalKey(folder: string): string {
   const resolved = path.resolve(folder);
   return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved;
@@ -131,10 +142,9 @@ function canonicalKey(folder: string): string {
 
 function pathContains(parent: string, candidate: string): boolean {
   const relative = path.relative(parent, candidate);
-  return relative === '' || (
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
   );
 }
 
@@ -171,9 +181,10 @@ export type TitledSessionRow = SessionRow & {
  * short session id.
  */
 function titleForLedger(row: TitledSessionRow): string {
-  const task = row.agentKind?.toLowerCase() === 'sub' && row.sessionFile
-    ? (row.sessionFile.split(/[\\/]/).pop() ?? '').replace(/\.jsonl?$/i, '')
-    : '';
+  const task =
+    row.agentKind?.toLowerCase() === 'sub' && row.sessionFile
+      ? (row.sessionFile.split(/[\\/]/).pop() ?? '').replace(/\.jsonl?$/i, '')
+      : '';
   if (task !== '') return task;
   const name = row.agentName?.trim() ?? '';
   if (name !== '' && name !== 'main') return name;
@@ -182,7 +193,10 @@ function titleForLedger(row: TitledSessionRow): string {
 
 /** A transcript path compared case- and separator-blind, without its extension. */
 function fileStem(file: string): string {
-  return file.replace(/\\/g, '/').toLowerCase().replace(/\.jsonl?$/, '');
+  return file
+    .replace(/\\/g, '/')
+    .toLowerCase()
+    .replace(/\.jsonl?$/, '');
 }
 
 /**
@@ -190,22 +204,37 @@ function fileStem(file: string): string {
  * already lists as sleeping. A Claude session's transcript is named after its id, so a pane's file
  * name stands for an id too.
  */
-export function endedMainRows<T extends SessionRow>(rows: readonly T[], panes: readonly HerdrProjectSession[]): { row: T; at: number }[] {
-  const paneFiles = new Set(panes.flatMap((pane) => (pane.sessionFile === undefined ? [] : [fileStem(pane.sessionFile)])));
-  const paneIds = new Set(panes.flatMap((pane) => [
-    ...(pane.sessionId === undefined ? [] : [pane.sessionId.toLowerCase()]),
-    ...(pane.sessionFile === undefined ? [] : [path.posix.basename(fileStem(pane.sessionFile))]),
-  ]));
+export function endedMainRows<T extends SessionRow>(
+  rows: readonly T[],
+  panes: readonly HerdrProjectSession[],
+): { row: T; at: number }[] {
+  const paneFiles = new Set(
+    panes.flatMap((pane) => (pane.sessionFile === undefined ? [] : [fileStem(pane.sessionFile)])),
+  );
+  const paneIds = new Set(
+    panes.flatMap((pane) => [
+      ...(pane.sessionId === undefined ? [] : [pane.sessionId.toLowerCase()]),
+      ...(pane.sessionFile === undefined ? [] : [path.posix.basename(fileStem(pane.sessionFile))]),
+    ]),
+  );
   return rows.flatMap((row) => {
     const at = parseLedgerTime(row.endedAt);
     if (at === null || agentKindForLedger(row) === 'sub') return [];
-    if (paneIds.has(row.sessionId.toLowerCase()) || (row.sessionFile && paneFiles.has(fileStem(row.sessionFile)))) return [];
+    if (
+      paneIds.has(row.sessionId.toLowerCase()) ||
+      (row.sessionFile && paneFiles.has(fileStem(row.sessionFile)))
+    )
+      return [];
     return [{ row, at }];
   });
 }
 
 /** Live rows, plus the newest {@link ENDED_SESSIONS_MAX} main sessions that ended within a day (see {@link endedMainRows}). */
-export function withRecentlyEnded(rows: readonly SessionRow[], panes: readonly HerdrProjectSession[], now: number): SessionRow[] {
+export function withRecentlyEnded(
+  rows: readonly SessionRow[],
+  panes: readonly HerdrProjectSession[],
+  now: number,
+): SessionRow[] {
   const ended = endedMainRows(rows, panes)
     .filter(({ at }) => now - at <= ENDED_SESSION_WINDOW_MS)
     .sort((a, b) => b.at - a.at)
@@ -229,18 +258,24 @@ function endedAtIso(row: SessionRow): { stoppedAt?: string } {
  */
 export function parentSessions(rows: readonly SessionRow[]): Map<string, string> {
   const live = rows.filter((row) => row.endedAt === null);
-  const stems = live.flatMap((row) => (row.sessionFile ? [{ id: row.sessionId, stem: `${fileStem(row.sessionFile)}/` }] : []));
+  const stems = live.flatMap((row) =>
+    row.sessionFile ? [{ id: row.sessionId, stem: `${fileStem(row.sessionFile)}/` }] : [],
+  );
   const parents = new Map<string, string>();
   for (const row of live) {
     const file = row.sessionFile ? fileStem(row.sessionFile) : null;
-    const byFile = file === null
-      ? undefined
-      : stems
-        .filter((candidate) => candidate.id !== row.sessionId && file.startsWith(candidate.stem))
-        .sort((a, b) => b.stem.length - a.stem.length)[0]?.id;
-    const mains = byFile !== undefined || row.agentKind?.toLowerCase() !== 'sub' || row.pid === null
-      ? []
-      : live.filter((other) => other.pid === row.pid && other.agentKind?.toLowerCase() !== 'sub');
+    const byFile =
+      file === null
+        ? undefined
+        : stems
+            .filter(
+              (candidate) => candidate.id !== row.sessionId && file.startsWith(candidate.stem),
+            )
+            .sort((a, b) => b.stem.length - a.stem.length)[0]?.id;
+    const mains =
+      byFile !== undefined || row.agentKind?.toLowerCase() !== 'sub' || row.pid === null
+        ? []
+        : live.filter((other) => other.pid === row.pid && other.agentKind?.toLowerCase() !== 'sub');
     const parent = byFile ?? (mains.length === 1 ? mains[0]?.sessionId : undefined);
     if (parent !== undefined) parents.set(row.sessionId, parent);
   }
@@ -307,7 +342,9 @@ export function linkHerdrPanes(
   const joined = new Set<string>();
   const linked = rows.map((row) => {
     if (row.endedAt !== null) return row;
-    const paneId = (row.sessionFile ? byFile.get(fileStem(row.sessionFile)) : undefined) ?? byId.get(row.sessionId);
+    const paneId =
+      (row.sessionFile ? byFile.get(fileStem(row.sessionFile)) : undefined) ??
+      byId.get(row.sessionId);
     if (paneId === undefined) return row;
     joined.add(paneId);
     return { ...row, herdrPaneId: paneId };
@@ -316,7 +353,9 @@ export function linkHerdrPanes(
 }
 
 /** What a Claude agent tracked by hooks shows: a permission prompt or a question waits on the user, else rest or work. */
-export function boardAgentStatus(agent: Pick<AgentState, 'isWaiting' | 'permissionSent' | 'activeToolNames'>): string {
+export function boardAgentStatus(
+  agent: Pick<AgentState, 'isWaiting' | 'permissionSent' | 'activeToolNames'>,
+): string {
   if (agent.permissionSent) return 'permission';
   if ([...agent.activeToolNames.values()].includes('AskUserQuestion')) return 'waiting_input';
   return agent.isWaiting ? 'waiting' : 'running';
@@ -390,7 +429,12 @@ export function ledgerSessionSnapshot(row: TitledSessionRow, cwd: string): Proje
 /** A herdr pane as a tree session. */
 export function herdrSessionSnapshot(session: HerdrProjectSession): ProjectSessionSnapshot {
   return {
-    engine: 'herdr', agentKind: 'herdr', id: session.id, cwd: session.cwd, status: session.status, title: session.title,
+    engine: 'herdr',
+    agentKind: 'herdr',
+    id: session.id,
+    cwd: session.cwd,
+    status: session.status,
+    title: session.title,
     ...factFields(session),
     ...(session.sleptAt === undefined ? {} : { stoppedAt: session.sleptAt }),
     ...transcriptIdOf(session),
@@ -439,7 +483,12 @@ export function forgetChangeCounts(): void {
 }
 
 /** `load` result for `key`, reused for `ttlMs`; a failed load is dropped so the next call retries. */
-function reuse<T>(cache: Map<string, Reused<T>>, key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+function reuse<T>(
+  cache: Map<string, Reused<T>>,
+  key: string,
+  ttlMs: number,
+  load: () => Promise<T>,
+): Promise<T> {
   const hit = cache.get(key);
   if (hit !== undefined && Date.now() - hit.at < ttlMs) return hit.value;
   const value = load();
@@ -464,7 +513,13 @@ interface CheckoutOverlap {
 }
 
 function emptyAggregate(): NodeAggregate {
-  return { additions: 0, deletions: 0, overlap: false, overlappingWorktrees: new Set(), pendingWork: false };
+  return {
+    additions: 0,
+    deletions: 0,
+    overlap: false,
+    overlappingWorktrees: new Set(),
+    pendingWork: false,
+  };
 }
 
 function validRelativeFile(filePath: string): boolean {
@@ -494,21 +549,25 @@ function parseNumstat(stdout: string): FileChangeCount[] {
 }
 
 async function changedFiles(git: GitRunner, checkout: string): Promise<FileChangeCount[]> {
-  const tracked = await git.run(checkout, ['diff', '--numstat', '-z', '--no-renames', 'HEAD', '--'], NUMSTAT_OPTIONS);
+  const tracked = await git.run(
+    checkout,
+    ['diff', '--numstat', '-z', '--no-renames', 'HEAD', '--'],
+    NUMSTAT_OPTIONS,
+  );
   if (!tracked.ok || tracked.truncated) return [];
   const files = new Map(parseNumstat(tracked.stdout).map((file) => [file.path, file]));
-  const untracked = await git.run(
-    checkout,
-    ['ls-files', '--others', '--exclude-standard', '-z'],
-    { ...UNTRACKED_STAT_OPTIONS, okCodes: [0] },
-  );
+  const untracked = await git.run(checkout, ['ls-files', '--others', '--exclude-standard', '-z'], {
+    ...UNTRACKED_STAT_OPTIONS,
+    okCodes: [0],
+  });
   if (!untracked.ok || untracked.truncated) return [...files.values()];
   const fresh = untracked.stdout
     .split('\0')
     .filter((filePath) => validRelativeFile(filePath) && !files.has(filePath));
   // Counted in-process: one git spawn per new file made large worktrees take minutes.
   for (const [index, filePath] of fresh.entries()) {
-    const additions = index < UNTRACKED_COUNT_LIMIT ? await countFileLines(path.join(checkout, filePath)) : 0;
+    const additions =
+      index < UNTRACKED_COUNT_LIMIT ? await countFileLines(path.join(checkout, filePath)) : 0;
     files.set(filePath, { path: filePath, additions, deletions: 0 });
   }
   return [...files.values()];
@@ -530,7 +589,11 @@ async function countFileLines(filePath: string): Promise<number> {
 }
 
 /** Runs `task` over `items` with at most `limit` in flight, keeping input order. */
-async function mapLimit<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
   let next = 0;
   const worker = async (): Promise<void> => {
@@ -555,7 +618,8 @@ async function mainRepoOf(candidate: string): Promise<string> {
     const dotGit = path.join(candidate, '.git');
     if (!(await fs.stat(dotGit)).isFile()) return candidate;
     const match = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(dotGit, 'utf8'));
-    const adminDir = match?.[1] === undefined ? undefined : path.resolve(candidate, match[1].trim());
+    const adminDir =
+      match?.[1] === undefined ? undefined : path.resolve(candidate, match[1].trim());
     const worktreesDir = adminDir === undefined ? undefined : path.dirname(adminDir);
     if (
       worktreesDir !== undefined &&
@@ -639,7 +703,8 @@ function applyAggregates(nodes: ProjectTreeNode[], aggregates: Map<string, NodeA
       parent.deletions += aggregate.deletions;
       parent.overlap ||= aggregate.overlap;
       parent.pendingWork ||= aggregate.pendingWork;
-      for (const worktree of aggregate.overlappingWorktrees) parent.overlappingWorktrees.add(worktree);
+      for (const worktree of aggregate.overlappingWorktrees)
+        parent.overlappingWorktrees.add(worktree);
       aggregates.set(node.parentId, parent);
     }
     aggregates.set(node.id, aggregate);
@@ -657,12 +722,22 @@ function applyAggregates(nodes: ProjectTreeNode[], aggregates: Map<string, NodeA
  * session working in it, so each session gets only the files its edits name (a file two sessions
  * edited counts for both). Runs after `applyAggregates` so these never roll up into the checkout.
  */
-function attachSessionChanges(nodes: ProjectTreeNode[], ledgerRows: readonly TitledSessionRow[]): void {
-  const filesOf = new Map(ledgerRows.flatMap((row) => (row.editFiles === undefined ? [] : [[row.sessionId, row.editFiles] as const])));
+function attachSessionChanges(
+  nodes: ProjectTreeNode[],
+  ledgerRows: readonly TitledSessionRow[],
+): void {
+  const filesOf = new Map(
+    ledgerRows.flatMap((row) =>
+      row.editFiles === undefined ? [] : [[row.sessionId, row.editFiles] as const],
+    ),
+  );
   if (filesOf.size === 0) return;
   const changed = nodes.filter((node) => node.kind === 'file-agg' && node.path !== undefined);
   for (const node of nodes) {
-    const files = node.kind === 'session' && node.sessionId !== undefined ? filesOf.get(node.sessionId) : undefined;
+    const files =
+      node.kind === 'session' && node.sessionId !== undefined
+        ? filesOf.get(node.sessionId)
+        : undefined;
     if (files === undefined) continue;
     let additions = 0;
     let deletions = 0;
@@ -694,41 +769,70 @@ async function appendNodes(
     if (node.type === 'group') {
       output.push({ id: node.id, parentId, kind: 'group', name: node.name });
       await appendNodes(
-        node.children, node.id, options, ledgerRows, agents, herdrSessions, placed,
-        overlapScans, pendingCheckouts, aggregates, output,
+        node.children,
+        node.id,
+        options,
+        ledgerRows,
+        agents,
+        herdrSessions,
+        placed,
+        overlapScans,
+        pendingCheckouts,
+        aggregates,
+        output,
       );
       continue;
     }
 
     output.push({ id: node.id, parentId, kind: 'folder', name: node.name, path: node.path });
     if (options.sessionsOnly === true) {
-      pushSessions(output, node.id, sessionsForCheckout(node.path, [], ledgerRows, agents, herdrSessions, placed));
+      pushSessions(
+        output,
+        node.id,
+        sessionsForCheckout(node.path, [], ledgerRows, agents, herdrSessions, placed),
+      );
       continue;
     }
-    const listed = options.listRepos === undefined
-      ? await reuse(repoLists, canonicalKey(node.path), REPO_LIST_REUSE_MS, () => listFolderRepos(node.path))
-      : await options.listRepos(node.path);
+    const listed =
+      options.listRepos === undefined
+        ? await reuse(repoLists, canonicalKey(node.path), REPO_LIST_REUSE_MS, () =>
+            listFolderRepos(node.path),
+          )
+        : await options.listRepos(node.path);
     const repos = await mainRepos(listed);
     const scanRepo = options.readRepo ?? ((repo: string) => readRepo(options.git, repo));
     const scans = await mapLimit(repos, CHANGED_FILES_CONCURRENCY, scanRepo);
     // Sessions in the folder but in no checkout (a plain folder, a non-repo subfolder) belong to the folder.
-    const checkoutPaths = scans.flatMap((scan) => (scan.kind === 'repo' ? scan.worktrees.map((worktree) => worktree.path) : []));
-    pushSessions(output, node.id, sessionsForCheckout(node.path, checkoutPaths, ledgerRows, agents, herdrSessions));
+    const checkoutPaths = scans.flatMap((scan) =>
+      scan.kind === 'repo' ? scan.worktrees.map((worktree) => worktree.path) : [],
+    );
+    pushSessions(
+      output,
+      node.id,
+      sessionsForCheckout(node.path, checkoutPaths, ledgerRows, agents, herdrSessions),
+    );
     for (const [repoIndex, repoPath] of repos.entries()) {
       const scan = scans[repoIndex] ?? { kind: 'not-repo' as const };
       if (scan.kind !== 'repo') continue;
       const mainCheckout = scan.worktrees.find((worktree) => worktree.isMain);
-      if (mainCheckout === undefined || canonicalKey(mainCheckout.path) !== canonicalKey(repoPath)) continue;
+      if (mainCheckout === undefined || canonicalKey(mainCheckout.path) !== canonicalKey(repoPath))
+        continue;
 
       const repoId = repoPath;
       output.push({
-        id: repoId, parentId: node.id, kind: 'repository', name: path.basename(repoPath), path: repoPath,
+        id: repoId,
+        parentId: node.id,
+        kind: 'repository',
+        name: path.basename(repoPath),
+        path: repoPath,
       });
       aggregates.set(repoId, emptyAggregate());
       // A clean checkout has nothing to count: skip its two git calls.
       const changes = await mapLimit(scan.worktrees, CHANGED_FILES_CONCURRENCY, (worktree) =>
         worktree.dirtyCount > 0
-          ? reuse(changeCounts, canonicalKey(worktree.path), CHANGED_FILES_REUSE_MS, () => changedFiles(options.git, worktree.path))
+          ? reuse(changeCounts, canonicalKey(worktree.path), CHANGED_FILES_REUSE_MS, () =>
+              changedFiles(options.git, worktree.path),
+            )
           : Promise.resolve([]),
       );
       for (const [worktreeIndex, worktree] of scan.worktrees.entries()) {
@@ -776,14 +880,26 @@ async function appendNodes(
 
         const nested = scan.worktrees
           .map((other) => other.path)
-          .filter((other) => canonicalKey(other) !== canonicalKey(worktree.path) && pathContains(worktree.path, other));
-        pushSessions(output, worktree.path, sessionsForCheckout(worktree.path, nested, ledgerRows, agents, herdrSessions));
+          .filter(
+            (other) =>
+              canonicalKey(other) !== canonicalKey(worktree.path) &&
+              pathContains(worktree.path, other),
+          );
+        pushSessions(
+          output,
+          worktree.path,
+          sessionsForCheckout(worktree.path, nested, ledgerRows, agents, herdrSessions),
+        );
       }
     }
   }
 }
 
-export function pushSessions(output: ProjectTreeNode[], parentId: string, sessions: readonly ProjectSessionSnapshot[]): void {
+export function pushSessions(
+  output: ProjectTreeNode[],
+  parentId: string,
+  sessions: readonly ProjectSessionSnapshot[],
+): void {
   for (const session of sessions) {
     output.push({
       id: `${session.agentKind}:${session.id}`,
@@ -797,7 +913,9 @@ export function pushSessions(output: ProjectTreeNode[], parentId: string, sessio
       title: session.title,
       path: session.cwd,
       ...(session.boardSessionId === undefined ? {} : { boardSessionId: session.boardSessionId }),
-      ...(session.parentSessionId === undefined ? {} : { parentSessionId: session.parentSessionId }),
+      ...(session.parentSessionId === undefined
+        ? {}
+        : { parentSessionId: session.parentSessionId }),
       ...(session.herdrPaneId === undefined ? {} : { herdrPaneId: session.herdrPaneId }),
       ...(session.editCheckouts === undefined ? {} : { editCheckouts: [...session.editCheckouts] }),
       ...factFields(session),
@@ -812,7 +930,10 @@ export function pushSessions(output: ProjectTreeNode[], parentId: string, sessio
  * its own end, so the ledger would list it as working. It ends when it was last seen instead, so
  * "Vừa ngủ / tắt" lists it and it can be woken; one with no time at all is dropped.
  */
-export function withDeadProcessesEnded(rows: readonly SessionRow[], isAlive: ((pid: number) => boolean) | undefined): readonly SessionRow[] {
+export function withDeadProcessesEnded(
+  rows: readonly SessionRow[],
+  isAlive: ((pid: number) => boolean) | undefined,
+): readonly SessionRow[] {
   if (isAlive === undefined) return rows;
   return rows.flatMap((row) => {
     if (row.endedAt !== null || row.pid === null || isAlive(row.pid)) return [row];
@@ -831,11 +952,13 @@ export async function withProgress(
   read: ProjectTreeOptions['sessionFacts'],
 ): Promise<readonly TitledSessionRow[]> {
   if (read === undefined) return rows;
-  return Promise.all(rows.map(async (row) => {
-    const source = row.sessionFile || (engineForLedger(row) === 'claude' ? row.sessionId : '');
-    if (source === '') return row;
-    return { ...row, ...factFields(await read(source).catch((): TranscriptFacts => ({}))) };
-  }));
+  return Promise.all(
+    rows.map(async (row) => {
+      const source = row.sessionFile || (engineForLedger(row) === 'claude' ? row.sessionId : '');
+      if (source === '') return row;
+      return { ...row, ...factFields(await read(source).catch((): TranscriptFacts => ({}))) };
+    }),
+  );
 }
 
 /** The facts that are set, so a row or pane carries no field for an unset one. */
@@ -852,7 +975,10 @@ function factFields(facts: TranscriptFacts): TranscriptFacts {
 
 /** A pane's session id: the one it reported, else the uuid its transcript file is named after. */
 function transcriptIdOf(pane: HerdrProjectSession): { transcriptId?: string } {
-  const fromFile = pane.sessionFile === undefined ? undefined : TRANSCRIPT_ID.exec(path.basename(pane.sessionFile))?.[1];
+  const fromFile =
+    pane.sessionFile === undefined
+      ? undefined
+      : TRANSCRIPT_ID.exec(path.basename(pane.sessionFile))?.[1];
   const id = pane.sessionId ?? fromFile;
   return id === undefined ? {} : { transcriptId: id };
 }
@@ -866,10 +992,15 @@ export async function withPaneFacts(
   read: ProjectTreeOptions['sessionFacts'],
 ): Promise<readonly HerdrProjectSession[]> {
   if (read === undefined) return panes;
-  return Promise.all(panes.map(async (pane) => {
-    if (pane.sessionFile === undefined) return pane;
-    return { ...pane, ...factFields(await read(pane.sessionFile).catch((): TranscriptFacts => ({}))) };
-  }));
+  return Promise.all(
+    panes.map(async (pane) => {
+      if (pane.sessionFile === undefined) return pane;
+      return {
+        ...pane,
+        ...factFields(await read(pane.sessionFile).catch((): TranscriptFacts => ({}))),
+      };
+    }),
+  );
 }
 
 export async function buildProjectTreeSnapshot(
@@ -878,36 +1009,62 @@ export async function buildProjectTreeSnapshot(
 ): Promise<ProjectTreeSnapshot> {
   const state = await store.load();
   const panes = options.herdrSessions?.() ?? [];
-  const rows = withRecentlyEnded(withDeadProcessesEnded(options.ledger.sessionRows(), options.isAlive), panes, Date.now());
-  const linked = linkHerdrPanes(annotateLedgerRows(rows, options.ledger, options.boardSessionFor), panes);
+  const rows = withRecentlyEnded(
+    withDeadProcessesEnded(options.ledger.sessionRows(), options.isAlive),
+    panes,
+    Date.now(),
+  );
+  const linked = linkHerdrPanes(
+    annotateLedgerRows(rows, options.ledger, options.boardSessionFor),
+    panes,
+  );
   const ledgerRows = await withProgress(linked.rows, options.sessionFacts);
-  const pendingCheckouts = new Set(options.ledger.pendingRows().map((row) => canonicalKey(row.checkout)));
-  const overlapScans = options.sessionsOnly === true ? [] : await (options.overlapScans?.() ?? Promise.resolve([]));
+  const pendingCheckouts = new Set(
+    options.ledger.pendingRows().map((row) => canonicalKey(row.checkout)),
+  );
+  const overlapScans =
+    options.sessionsOnly === true ? [] : await (options.overlapScans?.() ?? Promise.resolve([]));
   const agents = [...(options.agents ?? [])];
   const herdrSessions = await withPaneFacts(linked.panes, options.sessionFacts);
-  const placed = options.sessionsOnly === true
-    ? await placeWorktrees([
-      ...ledgerRows.flatMap((row) => (row.cwd === null ? [] : [row.cwd])),
-      ...agents.map((agent) => agent.projectDir),
-      ...herdrSessions.map((session) => session.cwd),
-    ])
-    : undefined;
+  const placed =
+    options.sessionsOnly === true
+      ? await placeWorktrees([
+          ...ledgerRows.flatMap((row) => (row.cwd === null ? [] : [row.cwd])),
+          ...agents.map((agent) => agent.projectDir),
+          ...herdrSessions.map((session) => session.cwd),
+        ])
+      : undefined;
   const nodes: ProjectTreeNode[] = [];
   const aggregates = new Map<string, NodeAggregate>();
   for (const project of state.projects) {
     nodes.push({
-      id: project.id, kind: 'project', name: project.name, color: project.color,
+      id: project.id,
+      kind: 'project',
+      name: project.name,
+      color: project.color,
     });
     await appendNodes(
-      project.children, project.id, options, ledgerRows, agents, herdrSessions, placed,
-      overlapScans, pendingCheckouts, aggregates, nodes,
+      project.children,
+      project.id,
+      options,
+      ledgerRows,
+      agents,
+      herdrSessions,
+      placed,
+      overlapScans,
+      pendingCheckouts,
+      aggregates,
+      nodes,
     );
   }
   applyAggregates(nodes, aggregates);
   attachSessionChanges(nodes, ledgerRows);
   return { nodes };
 }
-export function findProjectForPath(projects: readonly Project[], folderPath: string): Project | undefined {
+export function findProjectForPath(
+  projects: readonly Project[],
+  folderPath: string,
+): Project | undefined {
   const key = canonicalKey(folderPath);
   return projects.find((project) => {
     let found = false;

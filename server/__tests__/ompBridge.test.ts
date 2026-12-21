@@ -559,11 +559,24 @@ describe('omp bridge', () => {
       },
     });
 
-    await pi.emit('session_switch', { type: 'session_switch', reason: 'new', previousSessionFile: '/workspace/.company/sessions/native-session-1.jsonl' }, moved);
-    await waitFor(() => events.some((event) => event.k === 'session' && event.phase === 'switched'), 'the switched event');
+    await pi.emit(
+      'session_switch',
+      {
+        type: 'session_switch',
+        reason: 'new',
+        previousSessionFile: '/workspace/.company/sessions/native-session-1.jsonl',
+      },
+      moved,
+    );
+    await waitFor(
+      () => events.some((event) => event.k === 'session' && event.phase === 'switched'),
+      'the switched event',
+    );
 
     // Reopening the session later must resume this file, not the one it left.
-    expect(events.find((event) => event.k === 'session' && event.phase === 'switched')).toMatchObject({
+    expect(
+      events.find((event) => event.k === 'session' && event.phase === 'switched'),
+    ).toMatchObject({
       nativeSessionId: 'native-session-2',
       nativeSessionPath: '/workspace/.company/sessions/native-session-2.jsonl',
     });
@@ -1914,11 +1927,17 @@ describe('omp bridge', () => {
     const twoQuestions = {
       questions: [
         ...ASK_CALL.questions,
-        { id: 'q2', question: 'Where should it run?', options: [{ label: 'Docker' }, { label: 'Host' }] },
+        {
+          id: 'q2',
+          question: 'Where should it run?',
+          options: [{ label: 'Docker' }, { label: 'Host' }],
+        },
       ],
     };
 
-    const call = pi.tools.get('ask')!.execute('call-tabs', twoQuestions, undefined, undefined, context);
+    const call = pi.tools
+      .get('ask')!
+      .execute('call-tabs', twoQuestions, undefined, undefined, context);
     await waitFor(() => probe.signal !== undefined, 'the native dialog');
     await handle.answerQuestion({
       questionId: 'question-tabs',

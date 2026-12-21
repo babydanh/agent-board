@@ -121,7 +121,10 @@ export const WORK_ITEM_CLOUD_LABELS: Readonly<Record<WorkItemCloudState, string>
 const CLOUD_SILENT_AFTER_MS = 8 * 3_600_000;
 
 /** The state word of an Issue no board item holds: nothing pulls it, and a silent old one is not "running". */
-export function cloudIssueLabel(issue: { readonly state: 'running' | 'finished'; readonly createdAt: string }, now: number): string {
+export function cloudIssueLabel(
+  issue: { readonly state: 'running' | 'finished'; readonly createdAt: string },
+  now: number,
+): string {
   if (issue.state === 'finished') return 'Cloud xong · kéo tay';
   const created = Date.parse(issue.createdAt);
   return Number.isFinite(created) && now - created > CLOUD_SILENT_AFTER_MS
@@ -597,12 +600,17 @@ export type WorkItemCardTarget =
  * A pane herdr no longer lists, its tab closed, opens the item's panel: an empty "no longer in
  * herdr" screen shows nothing, the panel shows the result and history.
  */
-export function workItemCardTarget(state: CompanyViewState, item: WorkItem | undefined): WorkItemCardTarget {
+export function workItemCardTarget(
+  state: CompanyViewState,
+  item: WorkItem | undefined,
+): WorkItemCardTarget {
   const assignee = item?.assignee;
   if (assignee?.kind === 'herdr' && assignee.paneId) {
     const paneId = assignee.paneId;
-    if (state.herdrRoster.sleeping.some((entry) => entry.paneId === paneId)) return { kind: 'sleeping', paneId };
-    if (state.herdr.agents.some((agent) => agent.paneId === paneId)) return { kind: 'herdr', paneId };
+    if (state.herdrRoster.sleeping.some((entry) => entry.paneId === paneId))
+      return { kind: 'sleeping', paneId };
+    if (state.herdr.agents.some((agent) => agent.paneId === paneId))
+      return { kind: 'herdr', paneId };
     return { kind: 'panel' };
   }
   if (assignee?.kind === 'session' && assignee.sessionId) {
@@ -625,12 +633,16 @@ export interface DeliveryChip {
   stale: string | null;
 }
 
-export function deliveryChip(delivery: WorkItemDelivery | null | undefined, now: number): DeliveryChip | null {
+export function deliveryChip(
+  delivery: WorkItemDelivery | null | undefined,
+  now: number,
+): DeliveryChip | null {
   if (delivery === null || delivery === undefined) return null;
   const checked = Date.parse(delivery.checkedAt);
-  const stale = Number.isFinite(checked) && now - checked > DELIVERY_STALE_MS
-    ? `số liệu từ ${new Date(checked).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}, fetch origin đang lỗi`
-    : null;
+  const stale =
+    Number.isFinite(checked) && now - checked > DELIVERY_STALE_MS
+      ? `số liệu từ ${new Date(checked).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}, fetch origin đang lỗi`
+      : null;
   const base = { nextStep: delivery.nextStep, stale };
   switch (delivery.stage) {
     case 'uncommitted':
@@ -638,7 +650,11 @@ export function deliveryChip(delivery: WorkItemDelivery | null | undefined, now:
     case 'no_commits':
       return { ...base, text: 'Chưa có commit', tone: 'muted' };
     case 'branch':
-      return { ...base, text: delivery.inStaging === null ? 'Chưa vào main' : 'Chưa lên staging', tone: 'muted' };
+      return {
+        ...base,
+        text: delivery.inStaging === null ? 'Chưa vào main' : 'Chưa lên staging',
+        tone: 'muted',
+      };
     case 'staging':
       return { ...base, text: 'Đã lên staging · chưa main', tone: 'caution' };
     case 'main':

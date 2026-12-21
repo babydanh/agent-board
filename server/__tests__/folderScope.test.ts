@@ -77,12 +77,21 @@ describe('FolderScope', () => {
 
   it('tags an agent in the sibling "<folder>.worktrees" with that folder, and nothing for ".worktreesX"', async () => {
     const scope = windowsScope();
-    await scope.setFolders(['V:\\Duancanhan\\Auto3Dvideo', 'V:\\Duancanhan\\Project_QuanLyGiaiDau']);
+    await scope.setFolders([
+      'V:\\Duancanhan\\Auto3Dvideo',
+      'V:\\Duancanhan\\Project_QuanLyGiaiDau',
+    ]);
 
-    expect(await scope.folderOf('V:\\Duancanhan\\Auto3Dvideo.worktrees\\claude-1025-1438')).toBe('V:\\Duancanhan\\Auto3Dvideo');
-    expect(await scope.folderOf('v:/duancanhan/auto3dvideo.WORKTREES/x/')).toBe('V:\\Duancanhan\\Auto3Dvideo');
+    expect(await scope.folderOf('V:\\Duancanhan\\Auto3Dvideo.worktrees\\claude-1025-1438')).toBe(
+      'V:\\Duancanhan\\Auto3Dvideo',
+    );
+    expect(await scope.folderOf('v:/duancanhan/auto3dvideo.WORKTREES/x/')).toBe(
+      'V:\\Duancanhan\\Auto3Dvideo',
+    );
     expect(await scope.folderOf('V:\\Duancanhan\\Auto3Dvideo.worktreesX\\x')).toBeUndefined();
-    expect(await scope.folderOf('V:\\Duancanhan\\Project_QuanLyGiaiDau.worktrees\\a')).toBe('V:\\Duancanhan\\Project_QuanLyGiaiDau');
+    expect(await scope.folderOf('V:\\Duancanhan\\Project_QuanLyGiaiDau.worktrees\\a')).toBe(
+      'V:\\Duancanhan\\Project_QuanLyGiaiDau',
+    );
   });
 
   it('returns undefined before any folder is set', async () => {
@@ -185,14 +194,18 @@ describe('resolveFolderCwd and canonicalWithinFolder', () => {
     const worktree = path.join(scratch, 'Project.worktrees', 'squad-1');
     await fs.promises.mkdir(worktree, { recursive: true });
     // A plain folder gets no sibling: the path lies outside it.
-    await expect(resolveFolderCwd(worktree, root)).rejects.toMatchObject({ code: 'cwd_outside_folder' });
+    await expect(resolveFolderCwd(worktree, root)).rejects.toMatchObject({
+      code: 'cwd_outside_folder',
+    });
     expect(await canonicalWithinFolder(worktree, root)).toBeUndefined();
 
     await fs.promises.mkdir(path.join(root, '.git'));
     expect(await resolveFolderCwd(worktree, root)).toBe(await fs.promises.realpath(worktree));
     expect(await canonicalWithinFolder(worktree, root)).toBe(await fs.promises.realpath(worktree));
     await fs.promises.mkdir(path.join(scratch, 'Project.worktreesX'));
-    await expect(resolveFolderCwd(path.join(scratch, 'Project.worktreesX'), root)).rejects.toMatchObject({
+    await expect(
+      resolveFolderCwd(path.join(scratch, 'Project.worktreesX'), root),
+    ).rejects.toMatchObject({
       code: 'cwd_outside_folder',
     });
   });

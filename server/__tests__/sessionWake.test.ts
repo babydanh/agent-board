@@ -41,7 +41,9 @@ function deps(rows: SessionRow[], extra: Partial<SessionWakeDeps> = {}) {
 describe('wakeEndedSession', () => {
   it('reopens an ended omp session from its file and a Claude one from its id, in the folder it ran in', async () => {
     const omp = deps([row({})]);
-    await expect(wakeEndedSession(OMP_ID, 'làm tiếp', omp.deps)).resolves.toEqual({ paneId: 'p_new' });
+    await expect(wakeEndedSession(OMP_ID, 'làm tiếp', omp.deps)).resolves.toEqual({
+      paneId: 'p_new',
+    });
     expect(omp.startAgent).toHaveBeenCalledWith({
       cwd: 'V:/repo',
       kind: 'omp',
@@ -50,24 +52,42 @@ describe('wakeEndedSession', () => {
       prompt: 'làm tiếp',
     });
 
-    const claude = deps([row({ sessionId: CLAUDE_ID, agentKind: 'claude-code', sessionFile: null })]);
+    const claude = deps([
+      row({ sessionId: CLAUDE_ID, agentKind: 'claude-code', sessionFile: null }),
+    ]);
     await wakeEndedSession(CLAUDE_ID, '', claude.deps);
     expect(claude.startAgent).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'claude', name: 'claude-84d6ed51', args: ['--resume', CLAUDE_ID] }),
+      expect.objectContaining({
+        kind: 'claude',
+        name: 'claude-84d6ed51',
+        args: ['--resume', CLAUDE_ID],
+      }),
     );
   });
 
   it('opens the pane of a wake already under way instead of starting a second agent', async () => {
-    const twice = deps([row({})], { findAgent: (name) => (name === 'omp-2d87aec8' ? { paneId: 'p_first' } : undefined) });
+    const twice = deps([row({})], {
+      findAgent: (name) => (name === 'omp-2d87aec8' ? { paneId: 'p_first' } : undefined),
+    });
     await expect(wakeEndedSession(OMP_ID, '', twice.deps)).resolves.toEqual({ paneId: 'p_first' });
     expect(twice.startAgent).not.toHaveBeenCalled();
   });
 
   it('reopens an omp session a board chat ran as that chat, never as a second process on its file', async () => {
-    const reopenBoardChat = vi.fn<NonNullable<SessionWakeDeps['reopenBoardChat']>>(async () => ({ folder: 'V:/repo', sessionId: 'board-1' }));
+    const reopenBoardChat = vi.fn<NonNullable<SessionWakeDeps['reopenBoardChat']>>(async () => ({
+      folder: 'V:/repo',
+      sessionId: 'board-1',
+    }));
     const board = deps([row({})], { reopenBoardChat });
-    await expect(wakeEndedSession(OMP_ID, 'làm tiếp', board.deps)).resolves.toEqual({ boardSessionId: 'board-1', folder: 'V:/repo' });
-    expect(reopenBoardChat).toHaveBeenCalledWith({ nativeSessionId: OMP_ID, cwd: 'V:/repo', prompt: 'làm tiếp' });
+    await expect(wakeEndedSession(OMP_ID, 'làm tiếp', board.deps)).resolves.toEqual({
+      boardSessionId: 'board-1',
+      folder: 'V:/repo',
+    });
+    expect(reopenBoardChat).toHaveBeenCalledWith({
+      nativeSessionId: OMP_ID,
+      cwd: 'V:/repo',
+      prompt: 'làm tiếp',
+    });
     expect(board.startAgent).not.toHaveBeenCalled();
 
     // No board chat ran it: it resumes in herdr.
@@ -85,7 +105,9 @@ describe('wakeEndedSession', () => {
     expect(await refused([row({ endedAt: null })])).toBe('Phiên này vẫn đang chạy.');
     expect(await refused([row({ agentKind: 'sub' })])).toMatch(/phiên cha/);
     expect(await refused([row({ agentKind: 'agy' })])).toMatch(/omp và Claude/);
-    expect(await refused([row({})], { isDirectory: () => false })).toBe('Thư mục của phiên không còn nữa.');
+    expect(await refused([row({})], { isDirectory: () => false })).toBe(
+      'Thư mục của phiên không còn nữa.',
+    );
     expect(await refused([])).toBe('Sổ hoạt động không còn ghi phiên này.');
   });
 });

@@ -16,11 +16,16 @@ afterEach(() => {
 });
 
 function briefName(branch: string, at: Date): string {
-  const stamp = [
-    at.getFullYear().toString().padStart(4, '0'),
-    (at.getMonth() + 1).toString().padStart(2, '0'),
-    at.getDate().toString().padStart(2, '0'),
-  ].join('') + '-' + [at.getHours(), at.getMinutes(), at.getSeconds()].map((part) => part.toString().padStart(2, '0')).join('');
+  const stamp =
+    [
+      at.getFullYear().toString().padStart(4, '0'),
+      (at.getMonth() + 1).toString().padStart(2, '0'),
+      at.getDate().toString().padStart(2, '0'),
+    ].join('') +
+    '-' +
+    [at.getHours(), at.getMinutes(), at.getSeconds()]
+      .map((part) => part.toString().padStart(2, '0'))
+      .join('');
   const safeBranch = branch.replace(/[^A-Za-z0-9._-]/g, '_');
   return `conflict-${safeBranch}-${stamp}.md`;
 }
@@ -61,8 +66,13 @@ describe('MergeBlockCache', () => {
 
     const now = new Date(2026, 9, 21, 12, 0, 0);
     writeBrief(briefDir, 'feat/a', new Date(now.getTime() - 2 * 60 * 60 * 1000), ['old.ts']);
-    writeBrief(briefDir, 'feat/a', new Date(now.getTime() - 60 * 60 * 1000), ['src/new.ts', 'src/other.ts']);
-    writeBrief(briefDir, 'feat/b', new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000), ['expired.ts']);
+    writeBrief(briefDir, 'feat/a', new Date(now.getTime() - 60 * 60 * 1000), [
+      'src/new.ts',
+      'src/other.ts',
+    ]);
+    writeBrief(briefDir, 'feat/b', new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000), [
+      'expired.ts',
+    ]);
     writeBrief(briefDir, 'feat/c', new Date(now.getTime() - 30 * 60 * 1000), ['current.ts']);
 
     const cache = new MergeBlockCache();
@@ -74,8 +84,12 @@ describe('MergeBlockCache', () => {
       at: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
       files: ['src/new.ts', 'src/other.ts'],
     });
-    expect(blocks[0].briefPath).toBe(path.join(briefDir, briefName('feat/a', new Date(now.getTime() - 60 * 60 * 1000))));
+    expect(blocks[0].briefPath).toBe(
+      path.join(briefDir, briefName('feat/a', new Date(now.getTime() - 60 * 60 * 1000))),
+    );
 
-    expect(await cache.read(fakeGit(commonDir), repo, now.getTime() + 8 * 24 * 60 * 60 * 1000)).toEqual([]);
+    expect(
+      await cache.read(fakeGit(commonDir), repo, now.getTime() + 8 * 24 * 60 * 60 * 1000),
+    ).toEqual([]);
   });
 });

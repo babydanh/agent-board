@@ -65,9 +65,7 @@ export const nodeAgentFileSource: AgentFileSource = {
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       return entries
-        .filter(
-          (entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.md'),
-        )
+        .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.md'))
         .map((entry) => path.join(dir, entry.name));
     } catch {
       return [];
@@ -243,9 +241,10 @@ function agentLayers(options: AgentCatalogOptions): AgentLayer[] {
   const projectDirs = new Set(
     [options.folderRoot, ...options.repos].map((root) => path.join(root, '.omp', 'agents')),
   );
-  const layers: AgentLayer[] = [...projectDirs].map(
-    (dir): AgentLayer => ({ dir, source: 'project' }),
-  );
+  const layers: AgentLayer[] = [...projectDirs].map((dir): AgentLayer => ({
+    dir,
+    source: 'project',
+  }));
   layers.push({ dir: path.join(options.homeDir, '.omp', 'agent', 'agents'), source: 'user' });
   return layers;
 }

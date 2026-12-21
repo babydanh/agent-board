@@ -7,7 +7,10 @@ const EXIT_KEEP_LINES = 6;
  * last few non-empty lines are written back, with the reason in dim text.
  */
 export function exitScreen(lines: readonly string[], reason: string): string {
-  const kept = lines.map((line) => line.trimEnd()).filter((line) => line !== '').slice(-EXIT_KEEP_LINES);
+  const kept = lines
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '')
+    .slice(-EXIT_KEEP_LINES);
   const body = kept.length > 0 ? `${kept.join('\r\n')}\r\n\r\n` : '';
   return `\x1b[0m${body}\x1b[2m${reason}\x1b[0m`;
 }

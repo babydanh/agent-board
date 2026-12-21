@@ -413,7 +413,13 @@ export function workItemCancel(
   id: string,
   keepWorktree = false,
 ): ClientMessage {
-  return { type: 'companyWorkItemCancel', requestId, workspacePath, id, ...(keepWorktree ? { keepWorktree: true } : {}) };
+  return {
+    type: 'companyWorkItemCancel',
+    requestId,
+    workspacePath,
+    id,
+    ...(keepWorktree ? { keepWorktree: true } : {}),
+  };
 }
 
 /** Judge a review item again, after the judge did not finish. The verdict is a companyCommandResult. */
@@ -449,7 +455,11 @@ export function workItemCloudPull(
 }
 
 /** Close a handoff Issue no work item holds; its branch stays. The verdict is a companyCommandResult. */
-export function cloudIssueClose(requestId: string, workspacePath: string, issue: number): ClientMessage {
+export function cloudIssueClose(
+  requestId: string,
+  workspacePath: string,
+  issue: number,
+): ClientMessage {
   return { type: 'companyCloudIssueClose', requestId, workspacePath, issue };
 }
 
@@ -518,12 +528,20 @@ export function squadRetry(requestId: string, workspacePath: string, runId: stri
 }
 
 /** Cancel an unfinished squad run. Approved work items continue independently. */
-export function squadCancel(requestId: string, workspacePath: string, runId: string): ClientMessage {
+export function squadCancel(
+  requestId: string,
+  workspacePath: string,
+  runId: string,
+): ClientMessage {
   return { type: 'companySquadCancel', requestId, workspacePath, runId };
 }
 
 /** Remove a finished squad run from the board without changing its work items. */
-export function squadRemove(requestId: string, workspacePath: string, runId: string): ClientMessage {
+export function squadRemove(
+  requestId: string,
+  workspacePath: string,
+  runId: string,
+): ClientMessage {
   return { type: 'companySquadRemove', requestId, workspacePath, runId };
 }
 

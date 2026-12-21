@@ -112,7 +112,11 @@ export interface PromptComposerProps {
   /** The Project tree's folders: new work can go to any of them, opened or not yet. */
   projectFolders: readonly { path: string; name?: string }[];
   /** The cloud session the drawer shows: a plain send types into it. Returns false when its terminal is not connected. */
-  cloudTarget?: { readonly label: string; readonly machine: string; readonly send: (text: string) => boolean };
+  cloudTarget?: {
+    readonly label: string;
+    readonly machine: string;
+    readonly send: (text: string) => boolean;
+  };
 }
 
 /** One line's height, the padding and border around it, and the height the text needs. */
@@ -179,7 +183,11 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
   const selectedModel = selectedSession?.requestedModel ?? state.selectedModel;
   const herdrTarget = herdrAgentFor(state.selection.herdrPaneId, state.herdr.agents);
   // A sleeping session picked on the board: its pane is closed, so a send wakes it with the line.
-  const sleepingTarget = sleepingSendTarget(state.selection.herdrPaneId, herdrTarget, state.herdrRoster.sleeping);
+  const sleepingTarget = sleepingSendTarget(
+    state.selection.herdrPaneId,
+    herdrTarget,
+    state.herdrRoster.sleeping,
+  );
   // An image still saving has no path in the draft yet: sending now would leave it out.
   const busy = draft.pendingSubmit !== null || herdrRequest !== null || images.saving > 0;
   const blocker = promptBlockReason(draft);
@@ -461,23 +469,23 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
 
   // ── Voice and screen capture ──
   /** Counting down before the screen is taken, or the capture being marked up. */
-  const [capture, setCapture] = useState<{ readonly left: number } | { readonly file: File } | null>(null);
+  const [capture, setCapture] = useState<
+    { readonly left: number } | { readonly file: File } | null
+  >(null);
   /** Send once the dictated text (and a marked capture) is in the draft. */
   const [sendAfterVoice, setSendAfterVoice] = useState<'now' | 'after-capture' | null>(null);
   const startCapture = () => {
     if (capture === null) setCapture({ left: CAPTURE_DELAY_SECONDS });
   };
-  const voice = useVoiceInput(
-    (spoken) => {
-      const command = readVoiceCommands(spoken);
-      const current = draft.text.trimEnd();
-      if (command.text !== '') client.setDraftText(current === '' ? command.text : `${current} ${command.text}`);
-      if (command.capture) startCapture();
-      if (command.send) setSendAfterVoice(command.capture ? 'after-capture' : 'now');
-      inputRef.current?.focus();
-    },
-    setNotice,
-  );
+  const voice = useVoiceInput((spoken) => {
+    const command = readVoiceCommands(spoken);
+    const current = draft.text.trimEnd();
+    if (command.text !== '')
+      client.setDraftText(current === '' ? command.text : `${current} ${command.text}`);
+    if (command.capture) startCapture();
+    if (command.send) setSendAfterVoice(command.capture ? 'after-capture' : 'now');
+    inputRef.current?.focus();
+  }, setNotice);
   useEffect(() => {
     if (capture === null || !('left' in capture)) return undefined;
     if (capture.left > 0) {
@@ -486,14 +494,18 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
     }
     let cancelled = false;
     captureScreen()
-      .then((file) => { if (!cancelled) setCapture({ file }); })
+      .then((file) => {
+        if (!cancelled) setCapture({ file });
+      })
       .catch((reason: unknown) => {
         if (cancelled) return;
         setCapture(null);
         setSendAfterVoice(null);
         setNotice(reason instanceof Error ? reason.message : 'Không chụp được màn hình.');
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [capture]);
   // The newest send handler, so the effect below runs only when its own inputs change.
   const submitRef = useRef(onSubmitKey);
@@ -672,7 +684,11 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
         <span aria-hidden="true" className="h-0.5 w-8 rounded-full bg-border" />
       </div>
       {images.previews.length > 0 && (
-        <ul aria-label="Ảnh đính kèm" data-testid="prompt-image-previews" className="mb-1.5 flex flex-wrap gap-1.5">
+        <ul
+          aria-label="Ảnh đính kèm"
+          data-testid="prompt-image-previews"
+          className="mb-1.5 flex flex-wrap gap-1.5"
+        >
           {images.previews.map((preview) => (
             <li key={preview.path} className="relative">
               <img
@@ -708,7 +724,8 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             images.attach(pasted);
           }}
           onDragOver={(event: DragEvent<HTMLTextAreaElement>) => {
-            if ([...event.dataTransfer.items].some((item) => item.type.startsWith('image/'))) event.preventDefault();
+            if ([...event.dataTransfer.items].some((item) => item.type.startsWith('image/')))
+              event.preventDefault();
           }}
           onDrop={(event: DragEvent<HTMLTextAreaElement>) => {
             const dropped = imageFiles(event.dataTransfer.files);
@@ -723,86 +740,105 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
           className="block w-full resize-none rounded-[var(--company-radius-md)] border border-border bg-raised px-3 pt-2 pb-10 text-sm leading-5 text-text"
         />
         <div className="absolute right-1.5 bottom-1.5 flex items-center gap-0.5">
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/png,image/jpeg,image/gif,image/webp"
-          multiple
-          hidden
-          data-testid="prompt-image-input"
-          onChange={(event: ChangeEvent<HTMLInputElement>) => {
-            images.attach(imageFiles(event.target.files ?? []));
-            event.target.value = '';
-          }}
-        />
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          aria-label="Đính kèm ảnh"
-          title="Đính kèm ảnh (hoặc dán Ctrl+V, kéo thả vào ô)"
-          data-testid="prompt-attach-image"
-          className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
-        >
-          {images.saving > 0 ? '…' : '📎'}
-        </button>
-        <button
-          type="button"
-          onClick={voice.toggle}
-          disabled={voice.state === 'transcribing'}
-          aria-pressed={voice.state === 'recording'}
-          aria-label={voice.state === 'recording' ? 'Dừng nghe' : 'Nói (Ctrl+Shift+Space)'}
-          title={voice.state === 'recording' ? 'Bấm lại để dừng và chép thành chữ' : 'Nói thay gõ (Ctrl+Shift+Space) · "chụp màn" để chụp · "gửi đi" để gửi'}
-          data-testid="prompt-voice"
-          className={`shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm hover:bg-hover ${voice.state === 'recording' ? 'text-status-error' : 'text-text-muted hover:text-text'}`}
-        >
-          {voice.state === 'recording' ? (
-            <span className="flex items-center gap-1.5">
-              ● {voice.seconds}s
-              {/* Moves while the mic hears you: a flat bar means the wrong mic or a muted one. */}
-              <span aria-hidden="true" className="h-2 w-8 overflow-hidden rounded-full bg-well">
-                <span className="block h-full rounded-full bg-status-success transition-[width] duration-100" style={{ width: `${Math.round(voice.level * 100)}%` }} />
-              </span>
-            </span>
-          ) : voice.state === 'transcribing' ? '…' : '🎤'}
-        </button>
-        {voice.mics.length > 0 && (
-          <select
-            aria-label="Chọn mic"
-            title={`Mic đang dùng: ${voice.mics.find((mic) => mic.id === voice.micId)?.label ?? 'mic mặc định của trình duyệt'}. Bấm để đổi (tên mic hiện sau lần đầu cho trình duyệt dùng micro).`}
-            value={voice.mics.some((mic) => mic.id === voice.micId) ? voice.micId : ''}
-            onChange={(event) => voice.chooseMic(event.target.value)}
-            data-testid="prompt-mic"
-            className="w-5 shrink-0 cursor-pointer appearance-none rounded-[var(--company-radius-sm)] bg-transparent py-1 text-center text-xs text-text-muted hover:bg-hover hover:text-text"
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            multiple
+            hidden
+            data-testid="prompt-image-input"
+            onChange={(event: ChangeEvent<HTMLInputElement>) => {
+              images.attach(imageFiles(event.target.files ?? []));
+              event.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            aria-label="Đính kèm ảnh"
+            title="Đính kèm ảnh (hoặc dán Ctrl+V, kéo thả vào ô)"
+            data-testid="prompt-attach-image"
+            className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
           >
-            <option value="" className="bg-raised text-text">▾ Mic mặc định của trình duyệt</option>
-            {voice.mics.map((mic) => (
-              <option key={mic.id} value={mic.id} className="bg-raised text-text">{mic.label}</option>
-            ))}
-          </select>
-        )}
-        <button
-          type="button"
-          onClick={startCapture}
-          disabled={capture !== null}
-          aria-label="Chụp màn hình và đánh dấu"
-          title={`Chụp cả màn hình sau ${CAPTURE_DELAY_SECONDS} giây (chuyển sang cửa sổ cần chụp), rồi khoanh, đánh số, che kín chỗ riêng tư trước khi gắn vào prompt`}
-          data-testid="prompt-capture"
-          className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
-        >
-          {capture !== null && 'left' in capture ? capture.left : '📸'}
-        </button>
-        <ComposerSendMenu
-          sendLabel={images.saving > 0 ? 'Đang lưu ảnh...' : busy ? 'Đang gửi...' : 'Gửi'}
-          sendDisabled={blocker !== null || busy || resumeRequest !== null || newSessionWaits}
-          onSend={onSubmitKey}
-          entries={sendMenu}
-          onRun={runSendEntry}
-        />
+            {images.saving > 0 ? '…' : '📎'}
+          </button>
+          <button
+            type="button"
+            onClick={voice.toggle}
+            disabled={voice.state === 'transcribing'}
+            aria-pressed={voice.state === 'recording'}
+            aria-label={voice.state === 'recording' ? 'Dừng nghe' : 'Nói (Ctrl+Shift+Space)'}
+            title={
+              voice.state === 'recording'
+                ? 'Bấm lại để dừng và chép thành chữ'
+                : 'Nói thay gõ (Ctrl+Shift+Space) · "chụp màn" để chụp · "gửi đi" để gửi'
+            }
+            data-testid="prompt-voice"
+            className={`shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm hover:bg-hover ${voice.state === 'recording' ? 'text-status-error' : 'text-text-muted hover:text-text'}`}
+          >
+            {voice.state === 'recording' ? (
+              <span className="flex items-center gap-1.5">
+                ● {voice.seconds}s
+                {/* Moves while the mic hears you: a flat bar means the wrong mic or a muted one. */}
+                <span aria-hidden="true" className="h-2 w-8 overflow-hidden rounded-full bg-well">
+                  <span
+                    className="block h-full rounded-full bg-status-success transition-[width] duration-100"
+                    style={{ width: `${Math.round(voice.level * 100)}%` }}
+                  />
+                </span>
+              </span>
+            ) : voice.state === 'transcribing' ? (
+              '…'
+            ) : (
+              '🎤'
+            )}
+          </button>
+          {voice.mics.length > 0 && (
+            <select
+              aria-label="Chọn mic"
+              title={`Mic đang dùng: ${voice.mics.find((mic) => mic.id === voice.micId)?.label ?? 'mic mặc định của trình duyệt'}. Bấm để đổi (tên mic hiện sau lần đầu cho trình duyệt dùng micro).`}
+              value={voice.mics.some((mic) => mic.id === voice.micId) ? voice.micId : ''}
+              onChange={(event) => voice.chooseMic(event.target.value)}
+              data-testid="prompt-mic"
+              className="w-5 shrink-0 cursor-pointer appearance-none rounded-[var(--company-radius-sm)] bg-transparent py-1 text-center text-xs text-text-muted hover:bg-hover hover:text-text"
+            >
+              <option value="" className="bg-raised text-text">
+                ▾ Mic mặc định của trình duyệt
+              </option>
+              {voice.mics.map((mic) => (
+                <option key={mic.id} value={mic.id} className="bg-raised text-text">
+                  {mic.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={startCapture}
+            disabled={capture !== null}
+            aria-label="Chụp màn hình và đánh dấu"
+            title={`Chụp cả màn hình sau ${CAPTURE_DELAY_SECONDS} giây (chuyển sang cửa sổ cần chụp), rồi khoanh, đánh số, che kín chỗ riêng tư trước khi gắn vào prompt`}
+            data-testid="prompt-capture"
+            className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
+          >
+            {capture !== null && 'left' in capture ? capture.left : '📸'}
+          </button>
+          <ComposerSendMenu
+            sendLabel={images.saving > 0 ? 'Đang lưu ảnh...' : busy ? 'Đang gửi...' : 'Gửi'}
+            sendDisabled={blocker !== null || busy || resumeRequest !== null || newSessionWaits}
+            onSend={onSubmitKey}
+            entries={sendMenu}
+            onRun={runSendEntry}
+          />
         </div>
       </div>
       <p className="mt-0.5 flex min-w-0 items-center gap-2 text-2xs text-text-muted">
         <span className="min-w-0 truncate" data-testid="prompt-target">
-          {cloudTarget !== undefined ? `Gửi vào cloud: ${cloudTarget.label} · gõ ở đây (không trễ), Enter gửi cả đoạn` : sleepingTarget === null ? sendTargetLabel(selectedSession, herdrTarget) : sleepingTargetLabel(sleepingTarget)}
+          {cloudTarget !== undefined
+            ? `Gửi vào cloud: ${cloudTarget.label} · gõ ở đây (không trễ), Enter gửi cả đoạn`
+            : sleepingTarget === null
+              ? sendTargetLabel(selectedSession, herdrTarget)
+              : sleepingTargetLabel(sleepingTarget)}
         </span>
         {pickerFolders.length > 0 && focus !== null && (
           <select
@@ -872,7 +908,11 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
         />
       )}
       {capture !== null && 'left' in capture && (
-        <p role="status" className="mt-1 text-2xs text-text-muted" data-testid="prompt-capture-countdown">
+        <p
+          role="status"
+          className="mt-1 text-2xs text-text-muted"
+          data-testid="prompt-capture-countdown"
+        >
           Chụp sau {capture.left} giây: chuyển sang cửa sổ cần chụp.
         </p>
       )}

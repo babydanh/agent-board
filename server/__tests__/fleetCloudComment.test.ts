@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CloudControl } from '../src/fleet/cloudControl.js';
-import { type FleetCommandContext,handleFleetMessage } from '../src/fleet/handler.js';
+import { type FleetCommandContext, handleFleetMessage } from '../src/fleet/handler.js';
 import type { FleetHubResponse } from '../src/fleet/hubClient.js';
 
 const fleetResponse: FleetHubResponse = {
@@ -61,12 +61,14 @@ describe('fleetCloudCommentSend', () => {
     };
 
     expect(handleFleetMessage(message, (sent) => messages.push(sent), context)).toBe(true);
-    await vi.waitFor(() => expect(messages).toContainEqual({
-      type: 'fleetCommandResult',
-      requestId: 'request-1',
-      ok: true,
-      code: 'success',
-    }));
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual({
+        type: 'fleetCommandResult',
+        requestId: 'request-1',
+        ok: true,
+        code: 'success',
+      }),
+    );
     expect(sendDiffComment).toHaveBeenCalledWith('cloud-a', 'agent-one', {
       file: 'src/a.ts',
       line: 12,
@@ -80,11 +82,15 @@ describe('fleetCloudCommentSend', () => {
       (sent) => messages.push(sent),
       context,
     );
-    await vi.waitFor(() => expect(messages).toContainEqual(expect.objectContaining({
-      type: 'fleetCommandResult',
-      requestId: 'request-2',
-      ok: false,
-    })));
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          type: 'fleetCommandResult',
+          requestId: 'request-2',
+          ok: false,
+        }),
+      ),
+    );
     expect(sendDiffComment).toHaveBeenCalledTimes(1);
   });
 });

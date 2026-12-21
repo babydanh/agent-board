@@ -28,15 +28,19 @@ interface SkillSource {
 
 function isIgnoredSkill(patterns: readonly string[], source: SkillSource): boolean {
   if (source.tool !== 'omp' && source.tool !== 'agents') return false;
-  const names = source.tool === 'agents'
-    ? [source.name, `agents/${source.name}`]
-    : [source.name];
+  const names = source.tool === 'agents' ? [source.name, `agents/${source.name}`] : [source.name];
   return patterns.some((pattern) => {
-    const regex = new RegExp(`^${pattern.split('').map((character) => {
-      if (character === '*') return '.*';
-      if (character === '?') return '.';
-      return character.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
-    }).join('')}$`, 'i');
+    const regex = new RegExp(
+      `^${pattern
+        .split('')
+        .map((character) => {
+          if (character === '*') return '.*';
+          if (character === '?') return '.';
+          return character.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+        })
+        .join('')}$`,
+      'i',
+    );
     return names.some((name) => regex.test(name));
   });
 }
@@ -89,9 +93,10 @@ function parseFrontmatter(content: string): { name?: string; description: string
     }
   }
   if (descriptionStyle) {
-    description = descriptionStyle === 'fold'
-      ? descriptionLines.join(' ').trim()
-      : descriptionLines.join('\n').trim();
+    description =
+      descriptionStyle === 'fold'
+        ? descriptionLines.join(' ').trim()
+        : descriptionLines.join('\n').trim();
   }
   return { name: name?.trim() || undefined, description: description.trim() };
 }
@@ -125,12 +130,18 @@ async function listSkillFiles(
         location,
         sizeBytes: stat.size,
         contentHash: createHash('sha256').update(content).digest('hex'),
-        lineCount: content.length === 0 ? 0 : content.split(/\r?\n/).length - (/\r?\n$/.test(content) ? 1 : 0),
+        lineCount:
+          content.length === 0
+            ? 0
+            : content.split(/\r?\n/).length - (/\r?\n$/.test(content) ? 1 : 0),
         sourceId: '',
         plugin,
         kind,
       };
-      source.sourceId = createHash('sha256').update(`${tool}\0${skillPath}`).digest('hex').slice(0, 24);
+      source.sourceId = createHash('sha256')
+        .update(`${tool}\0${skillPath}`)
+        .digest('hex')
+        .slice(0, 24);
       found.push(source);
     } catch {
       // Ignore an unreadable skill and continue scanning other sources.
@@ -149,7 +160,15 @@ async function listSyncedClaudeSkillFiles(root: string): Promise<SkillSource[]> 
   const found: SkillSource[] = [];
   for (const account of accounts) {
     if (!account.isDirectory()) continue;
-    found.push(...await listSkillFiles(path.join(root, account.name), 'claude', 'Claude.ai sync', undefined, 'claude-ai-sync'));
+    found.push(
+      ...(await listSkillFiles(
+        path.join(root, account.name),
+        'claude',
+        'Claude.ai sync',
+        undefined,
+        'claude-ai-sync',
+      )),
+    );
   }
   return found;
 }
@@ -157,7 +176,7 @@ async function listSyncedClaudeSkillFiles(root: string): Promise<SkillSource[]> 
 async function readJson(filePath: string): Promise<Record<string, unknown>> {
   try {
     const value: unknown = JSON.parse(await fs.readFile(filePath, 'utf8'));
-    return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   } catch {
     return {};
   }
@@ -186,12 +205,20 @@ async function readIgnoredSkillPatterns(filePath: string): Promise<string[]> {
     }
     const inline = line.match(/^  ignoredSkills:\s*\[(.*)\]\s*(?:#.*)?$/);
     if (inSkills && inline) {
-      patterns.push(...(inline[1] ?? '').split(',').map((value) => value.trim().replace(/^(["'])(.*)\1$/, '$2')).filter(Boolean));
+      patterns.push(
+        ...(inline[1] ?? '')
+          .split(',')
+          .map((value) => value.trim().replace(/^(["'])(.*)\1$/, '$2'))
+          .filter(Boolean),
+      );
       inIgnoredSkills = false;
       continue;
     }
     if (inIgnoredSkills && /^\s{4,}-\s*/.test(line)) {
-      const value = line.replace(/^\s+-\s*/, '').replace(/\s+#.*$/, '').trim();
+      const value = line
+        .replace(/^\s+-\s*/, '')
+        .replace(/\s+#.*$/, '')
+        .trim();
       const unquoted = value.replace(/^(["'])(.*)\1$/, '$2');
       if (unquoted) patterns.push(unquoted);
       continue;
@@ -202,23 +229,33 @@ async function readIgnoredSkillPatterns(filePath: string): Promise<string[]> {
   return patterns;
 }
 
-function modeForSkill(overrides: Record<string, unknown>, name: string, plugin?: string): ClaudeMode {
+function modeForSkill(
+  overrides: Record<string, unknown>,
+  name: string,
+  plugin?: string,
+): ClaudeMode {
   for (const key of plugin ? [`${plugin}:${name}`, name] : [name]) {
     const value = overrides[key];
-    const mode = typeof value === 'string'
-      ? value
-      : value && typeof value === 'object'
-        ? (value as Record<string, unknown>).mode ?? (value as Record<string, unknown>).type
-        : undefined;
-    if (mode === 'name-only' || mode === 'user-invocable-only' || mode === 'off' || mode === 'on') return mode;
+    const mode =
+      typeof value === 'string'
+        ? value
+        : value && typeof value === 'object'
+          ? ((value as Record<string, unknown>).mode ?? (value as Record<string, unknown>).type)
+          : undefined;
+    if (mode === 'name-only' || mode === 'user-invocable-only' || mode === 'off' || mode === 'on')
+      return mode;
   }
   return 'on';
 }
 
-function installedPluginVersions(installed: Record<string, unknown>, pluginKey: string): string[] | undefined {
-  const plugins = installed.plugins && typeof installed.plugins === 'object'
-    ? installed.plugins as Record<string, unknown>
-    : installed;
+function installedPluginVersions(
+  installed: Record<string, unknown>,
+  pluginKey: string,
+): string[] | undefined {
+  const plugins =
+    installed.plugins && typeof installed.plugins === 'object'
+      ? (installed.plugins as Record<string, unknown>)
+      : installed;
   const entries = plugins[pluginKey];
   if (!Array.isArray(entries)) return undefined;
   return entries.flatMap((entry) => {
@@ -236,7 +273,9 @@ export function skillsSourceReason(): string | undefined {
   return latestSkillsSourceReason;
 }
 
-export async function scanSkills(homeDir: string): Promise<{ skills: LibrarySkill[]; paths: Map<string, string> }> {
+export async function scanSkills(
+  homeDir: string,
+): Promise<{ skills: LibrarySkill[]; paths: Map<string, string> }> {
   const claudeDir = path.join(homeDir, '.claude');
   const sourceRoots = [
     path.join(homeDir, '.omp', 'agent', 'skills'),
@@ -246,14 +285,16 @@ export async function scanSkills(homeDir: string): Promise<{ skills: LibrarySkil
     path.join(homeDir, '.gemini', 'antigravity-cli', 'skills'),
     path.join(homeDir, '.gemini', 'config', 'skills'),
   ];
-  const availableRoots = await Promise.all(sourceRoots.map(async (root) => {
-    try {
-      await fs.access(root);
-      return true;
-    } catch {
-      return false;
-    }
-  }));
+  const availableRoots = await Promise.all(
+    sourceRoots.map(async (root) => {
+      try {
+        await fs.access(root);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  );
   const sourceIssues: string[] = availableRoots.some(Boolean)
     ? []
     : ['Không tìm thấy thư mục skill của omp, Claude, agents hoặc agy.'];
@@ -264,22 +305,26 @@ export async function scanSkills(homeDir: string): Promise<{ skills: LibrarySkil
     if (error instanceof SyntaxError) sourceIssues.push('Tệp cấu hình Claude không đọc được.');
   }
   const settings = await readJson(path.join(claudeDir, 'settings.json'));
-  const enabled = settings.enabledPlugins && typeof settings.enabledPlugins === 'object'
-    ? settings.enabledPlugins as Record<string, unknown>
-    : {};
-  const overrides = settings.skillOverrides && typeof settings.skillOverrides === 'object'
-    ? settings.skillOverrides as Record<string, unknown>
-    : {};
+  const enabled =
+    settings.enabledPlugins && typeof settings.enabledPlugins === 'object'
+      ? (settings.enabledPlugins as Record<string, unknown>)
+      : {};
+  const overrides =
+    settings.skillOverrides && typeof settings.skillOverrides === 'object'
+      ? (settings.skillOverrides as Record<string, unknown>)
+      : {};
   const installed = await readJson(path.join(claudeDir, 'plugins', 'installed_plugins.json'));
-  const ignoredPatterns = await readIgnoredSkillPatterns(path.join(homeDir, '.omp', 'agent', 'config.yml'));
+  const ignoredPatterns = await readIgnoredSkillPatterns(
+    path.join(homeDir, '.omp', 'agent', 'config.yml'),
+  );
   const sources: SkillSource[] = [
-    ...await listSkillFiles(sourceRoots[0], 'omp', '.omp/agent/skills'),
-    ...await listSkillFiles(sourceRoots[1], 'claude', '.claude/skills'),
-    ...await listSkillFiles(sourceRoots[2], 'agents', '.agents/skills'),
-    ...await listSkillFiles(sourceRoots[3], 'agents', '.agent/skills'),
-    ...await listSkillFiles(sourceRoots[4], 'agy', '.gemini/antigravity-cli/skills'),
-    ...await listSkillFiles(sourceRoots[5], 'agy', '.gemini/config/skills'),
-    ...await listSyncedClaudeSkillFiles(path.join(claudeDir, 'skills', 'synced')),
+    ...(await listSkillFiles(sourceRoots[0], 'omp', '.omp/agent/skills')),
+    ...(await listSkillFiles(sourceRoots[1], 'claude', '.claude/skills')),
+    ...(await listSkillFiles(sourceRoots[2], 'agents', '.agents/skills')),
+    ...(await listSkillFiles(sourceRoots[3], 'agents', '.agent/skills')),
+    ...(await listSkillFiles(sourceRoots[4], 'agy', '.gemini/antigravity-cli/skills')),
+    ...(await listSkillFiles(sourceRoots[5], 'agy', '.gemini/config/skills')),
+    ...(await listSyncedClaudeSkillFiles(path.join(claudeDir, 'skills', 'synced'))),
   ];
 
   const cacheRoot = path.join(claudeDir, 'plugins', 'cache');
@@ -292,13 +337,21 @@ export async function scanSkills(homeDir: string): Promise<{ skills: LibrarySkil
     if (versions === undefined) {
       try {
         versions = (await fs.readdir(pluginRoot, { withFileTypes: true }))
-          .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name);
       } catch {
         versions = [];
       }
     }
     for (const version of versions) {
-      sources.push(...await listSkillFiles(path.join(pluginRoot, version, 'skills'), 'claude', `Claude plugin:${plugin}`, plugin));
+      sources.push(
+        ...(await listSkillFiles(
+          path.join(pluginRoot, version, 'skills'),
+          'claude',
+          `Claude plugin:${plugin}`,
+          plugin,
+        )),
+      );
     }
   }
   latestSkillsSourceReason = sourceIssues.length ? sourceIssues.join(' ') : undefined;
@@ -316,15 +369,21 @@ export async function scanSkills(homeDir: string): Promise<{ skills: LibrarySkil
   for (const group of grouped.values()) {
     const plugin = group.find((source) => source.plugin !== undefined)?.plugin;
     const id = stableId(plugin ? `plugin:${plugin}:${group[0].name}` : group[0].name);
-    const ordered = [...group].sort((left, right) => TOOL_ORDER.indexOf(left.tool) - TOOL_ORDER.indexOf(right.tool));
-    const activeSources = ordered.filter((source) => !isIgnoredSkill(ignoredPatterns, source));
-    const tools = [...new Set(activeSources.map((source) => source.tool === 'agents' ? 'omp' : source.tool))].sort(
-      (left, right) => TOOL_ORDER.indexOf(left) - TOOL_ORDER.indexOf(right),
+    const ordered = [...group].sort(
+      (left, right) => TOOL_ORDER.indexOf(left.tool) - TOOL_ORDER.indexOf(right.tool),
     );
-    const ignoredTools = [...new Set(ordered
-      .filter((source) => isIgnoredSkill(ignoredPatterns, source))
-      .map((source) => source.tool === 'agents' ? 'omp' : source.tool)
-      .filter((tool) => !tools.includes(tool)))];
+    const activeSources = ordered.filter((source) => !isIgnoredSkill(ignoredPatterns, source));
+    const tools = [
+      ...new Set(activeSources.map((source) => (source.tool === 'agents' ? 'omp' : source.tool))),
+    ].sort((left, right) => TOOL_ORDER.indexOf(left) - TOOL_ORDER.indexOf(right));
+    const ignoredTools = [
+      ...new Set(
+        ordered
+          .filter((source) => isIgnoredSkill(ignoredPatterns, source))
+          .map((source) => (source.tool === 'agents' ? 'omp' : source.tool))
+          .filter((tool) => !tools.includes(tool)),
+      ),
+    ];
     const claudeSource = activeSources.find((source) => source.tool === 'claude');
     const preferred = activeSources[0] ?? ordered[0];
     const differentContent = new Set(group.map((source) => source.contentHash)).size > 1;
@@ -354,7 +413,10 @@ export async function scanSkills(homeDir: string): Promise<{ skills: LibrarySkil
     paths.set(id, preferred.path);
     for (const source of ordered) paths.set(`${id}:${source.sourceId}`, source.path);
   }
-  skills.sort((left, right) => left.name.localeCompare(right.name) || (left.plugin ?? '').localeCompare(right.plugin ?? ''));
+  skills.sort(
+    (left, right) =>
+      left.name.localeCompare(right.name) || (left.plugin ?? '').localeCompare(right.plugin ?? ''),
+  );
   return { skills, paths };
 }
 
@@ -388,12 +450,18 @@ export async function setClaudeSkillMode(
       // Not a user skill of Claude (plugin skill, removed, or omp-only): nothing to override.
     }
   }
-  if (installed.length === 0) throw new LibraryUserError('Không có skill nào trong ~/.claude/skills khớp tên đã chọn.');
+  if (installed.length === 0)
+    throw new LibraryUserError('Không có skill nào trong ~/.claude/skills khớp tên đã chọn.');
   let changed: string[] = [];
   await mutateClaudeSettings((settings) => {
     const current = settings.skillOverrides;
-    if (current !== undefined && (!current || typeof current !== 'object' || Array.isArray(current))) {
-      throw new LibraryUserError('Không thể cập nhật vì skillOverrides trong settings.json không hợp lệ.');
+    if (
+      current !== undefined &&
+      (!current || typeof current !== 'object' || Array.isArray(current))
+    ) {
+      throw new LibraryUserError(
+        'Không thể cập nhật vì skillOverrides trong settings.json không hợp lệ.',
+      );
     }
     const overrides = (current ?? {}) as Record<string, unknown>;
     changed = installed.filter((name) => modeForSkill(overrides, name) === 'on');
@@ -418,6 +486,9 @@ export async function previewSkillFromIndex(
   return { content: content.subarray(0, PREVIEW_LIMIT_BYTES).toString('utf8'), truncated };
 }
 
-export async function previewSkill(id: string, sourceId?: string): Promise<{ content: string; truncated: boolean }> {
+export async function previewSkill(
+  id: string,
+  sourceId?: string,
+): Promise<{ content: string; truncated: boolean }> {
   return previewSkillFromIndex(id, skillPaths, sourceId);
 }

@@ -6,7 +6,10 @@
  * proven to be the same agent as a ledger session: both appear, and neither is hidden.
  */
 
-import { agentEngineForKind, type ProjectTreeAgentKind } from '../../../../core/src/agentEngines.js';
+import {
+  agentEngineForKind,
+  type ProjectTreeAgentKind,
+} from '../../../../core/src/agentEngines.js';
 import type {
   HerdrAgent,
   HerdrSleepingSession,
@@ -160,7 +163,9 @@ export function filterManagerChips(
   managers: readonly ManagerChip[],
   agentKind: ManagerAgentKind | 'all',
 ): ManagerChip[] {
-  return agentKind === 'all' ? [...managers] : managers.filter((manager) => manager.agentKind === agentKind);
+  return agentKind === 'all'
+    ? [...managers]
+    : managers.filter((manager) => manager.agentKind === agentKind);
 }
 /** The chips of every checkout in `input.checkouts`, most urgent first. */
 export function managersByCheckout(input: ManagerInput): Map<string, ManagerChip[]> {

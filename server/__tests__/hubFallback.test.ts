@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { CloudControl, type CloudControlDeps, type InstaboxResult } from '../src/fleet/cloudControl.js';
+import {
+  CloudControl,
+  type CloudControlDeps,
+  type InstaboxResult,
+} from '../src/fleet/cloudControl.js';
 import { listedMachines, parseTmuxPanes, TMUX_PANES_SCRIPT } from '../src/fleet/hubFallback.js';
 
 describe('listedMachines (TC-HUBFALLBACK-01)', () => {
@@ -27,7 +31,14 @@ describe('listedMachines (TC-HUBFALLBACK-01)', () => {
 
 describe('parseTmuxPanes (TC-HUBFALLBACK-02)', () => {
   it('takes one entry per session with idle seconds and cwd, skipping odd lines and names', () => {
-    const dump = ['heloo-74pr|1|990|/data/home/wt/x', 'heloo-74pr|0|100|/other', 'hi-dnma|0|1000|/a|b', "bad name|0|1|/x", 'junk', ''].join('\n');
+    const dump = [
+      'heloo-74pr|1|990|/data/home/wt/x',
+      'heloo-74pr|0|100|/other',
+      'hi-dnma|0|1000|/a|b',
+      'bad name|0|1|/x',
+      'junk',
+      '',
+    ].join('\n');
 
     expect(parseTmuxPanes(dump, 1000)).toEqual([
       { name: 'heloo-74pr', attached: true, idle_seconds: 10, cwd: '/data/home/wt/x' },
@@ -44,7 +55,13 @@ describe('CloudControl.readRunningTmux (TC-HUBFALLBACK-03)', () => {
       run: async (args, home) => {
         calls.push(args);
         if (args[0] === 'ls') {
-          const list = home === '/a' ? [{ name: 'danh', state: 'running' }, { name: 'danh3', state: 'suspended' }] : [{ name: 'danh1', state: 'running' }];
+          const list =
+            home === '/a'
+              ? [
+                  { name: 'danh', state: 'running' },
+                  { name: 'danh3', state: 'suspended' },
+                ]
+              : [{ name: 'danh1', state: 'running' }];
           return { code: 0, stdout: JSON.stringify(list), stderr: '' };
         }
         return execAnswer(args[1] ?? '');
@@ -58,7 +75,9 @@ describe('CloudControl.readRunningTmux (TC-HUBFALLBACK-03)', () => {
 
   it('execs only running machines, leaves a failing one out, and never starts or wakes anything', async () => {
     const { cloud, calls } = fakeCloud((machine) =>
-      machine === 'danh' ? { code: 0, stdout: 'hi-dnma|0|999|/x\n', stderr: '' } : { code: 255, stdout: '', stderr: 'ssh failed' },
+      machine === 'danh'
+        ? { code: 0, stdout: 'hi-dnma|0|999|/x\n', stderr: '' }
+        : { code: 255, stdout: '', stderr: 'ssh failed' },
     );
 
     const response = await cloud.readRunningTmux();
@@ -66,7 +85,9 @@ describe('CloudControl.readRunningTmux (TC-HUBFALLBACK-03)', () => {
     expect(response.machines.map((machine) => machine.agent_id)).toEqual(['danh', 'danh3']);
     // A sleeping machine is listed as never seen, so the board sorts it under the sleepers; nothing is run on it.
     expect(response.machines[1]).toMatchObject({ agent_id: 'danh3', received_at: 0, tmux: [] });
-    expect(response.machines[0]?.tmux).toEqual([{ name: 'hi-dnma', attached: false, idle_seconds: 1, cwd: '/x' }]);
+    expect(response.machines[0]?.tmux).toEqual([
+      { name: 'hi-dnma', attached: false, idle_seconds: 1, cwd: '/x' },
+    ]);
     const execs = calls.filter((args) => args[0] === 'exec');
     expect(execs.map((args) => args[1]).sort()).toEqual(['danh', 'danh1']);
     expect(execs.some((args) => args[1] === 'danh3')).toBe(false);
