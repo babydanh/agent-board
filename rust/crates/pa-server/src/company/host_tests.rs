@@ -100,7 +100,7 @@ fn a_control_lease_belongs_to_its_claim() {
     );
     events.subscribe("l", "c").expect("subscribe");
     let claim = events.claim_remote("l", "s:1").expect("claim");
-    events.bind_control_lease("s:1", claim, "lease-a");
+    events.bind_control_lease("s:1", claim, Some("l"), "lease-a");
     assert!(events.controls("s:1", "lease-a"));
     assert!(!events.controls("s:1", "lease-b"));
     events.release("s:1", "lease-b");
@@ -512,43 +512,50 @@ async fn a_remote_viewer_controls_a_live_terminal() {
     );
 }
 
-/// TC-HOST-06 (review P3): an attach binds its control lease, or gives the claim back when it
-/// fails, only while the session's claim is still the one it took: a local attach waiting for its
-/// screen and a follower's attach of the same session leave each other's claim alone.
+/// TC-HOST-06 (review P3, then P2): a session's claim follows the gateway's grants. An attach
+/// granted its lease holds the claim even when another attach claimed the session meanwhile, in
+/// whichever order the two were granted; a failed attach gives the claim back only while it is
+/// still the one it took, so it never erases another viewer's claim.
 #[test]
 fn an_attach_acts_only_on_its_own_claim() {
     let mut events = OwnerEvents::default();
     events.subscribe("l", "c").expect("subscribe");
-    // The owner's surface claims first; a follower's attach takes the session before the
-    // owner's grant lands.
+    // The owner's surface claims, a follower claims after it, and the follower is granted first.
     let local = events.claim_local("s:1");
     let remote = events.claim_remote("l", "s:1").expect("follower takes it");
-    events.bind_control_lease("s:1", local, "lease-local");
-    assert!(
-        !events.controls("s:1", "lease-local"),
-        "a superseded attach binds nothing"
-    );
-    events.bind_control_lease("s:1", remote, "lease-remote");
+    events.bind_control_lease("s:1", remote, Some("l"), "lease-remote");
     assert!(events.controls("s:1", "lease-remote"));
-    events.abandon("s:1", local);
-    assert!(
-        events.controls("s:1", "lease-remote"),
-        "a superseded attach that fails drops nothing"
+    assert!(!events.is_locally_viewed("s:1"));
+    // The owner's grant comes last: its lease controls the PTY, so the claim is the owner's.
+    events.bind_control_lease("s:1", local, None, "lease-local");
+    assert!(events.controls("s:1", "lease-local"));
+    assert!(events.is_locally_viewed("s:1"));
+    events.publish(&terminal(1));
+    assert_eq!(
+        drained(&mut events, "l")["messages"],
+        json!([]),
+        "the follower stops getting the frames"
     );
-    events.abandon("s:1", remote);
-    assert!(!events.controls("s:1", "lease-remote"));
-    // The other order: the owner's surface takes the session from a waiting follower.
+    events.release("s:1", "lease-remote");
+    assert!(
+        events.controls("s:1", "lease-local"),
+        "the superseded lease releases nothing"
+    );
+    events.release("s:1", "lease-local");
+    assert!(
+        !events.is_locally_viewed("s:1"),
+        "the controller's detach releases the claim"
+    );
+    // A failed attach drops only its own claim.
     let remote = events.claim_remote("l", "s:2").expect("claim");
     let local = events.claim_local("s:2");
-    events.bind_control_lease("s:2", remote, "lease-remote");
-    assert!(!events.controls("s:2", "lease-remote"));
     events.abandon("s:2", remote);
     assert!(
         events.is_locally_viewed("s:2"),
         "the owner's claim stays when the follower's attach fails"
     );
-    events.bind_control_lease("s:2", local, "lease-local");
-    assert!(events.controls("s:2", "lease-local"));
+    events.abandon("s:2", local);
+    assert!(!events.is_locally_viewed("s:2"));
 }
 
 /// TC-HOST-05 (security P1): a terminal frame goes to the session's one viewer: the owner's own

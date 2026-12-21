@@ -177,8 +177,8 @@ struct Subscriber {
 struct Claim {
     subscriber_lease: Option<String>,
     control_lease: Option<String>,
-    /// Which claim this is: an attach binds its lease, or gives the claim back on failure, only
-    /// while the session's claim is still the one it took.
+    /// Which claim this is: a failed attach gives the claim back only while it is still the one
+    /// that attach took.
     token: u64,
 }
 
@@ -307,9 +307,33 @@ impl OwnerEvents {
         }
     }
 
-    /// `bindControlLease` for the claim `token` names.
-    pub fn bind_control_lease(&mut self, key: &str, token: u64, control_lease: &str) {
-        if let Some(claim) = self.claims.get_mut(key).filter(|c| c.token == token) {
+    /// `bindControlLease`: the attach that took claim `token` for `viewer` (a follower's subscriber
+    /// lease, or the owner's surface: `None`) was granted `control_lease`. Grants arrive in the
+    /// gateway's order, so the grantee holds the session's claim from here even when another
+    /// attach claimed it meanwhile: the claim always names the viewer whose lease controls the PTY.
+    pub fn bind_control_lease(
+        &mut self,
+        key: &str,
+        token: u64,
+        viewer: Option<&str>,
+        control_lease: &str,
+    ) {
+        let own = self.claims.get(key).is_some_and(|c| c.token == token);
+        if !own {
+            self.detach_from_subscriber(key);
+            if let Some(lease) = viewer {
+                // A follower that left, or that took its retained sessions since, gets nothing.
+                let Some(subscriber) = self.subscribers.get_mut(lease) else {
+                    return;
+                };
+                if subscriber.sessions.len() >= MAX_RETAINED_SESSIONS {
+                    return;
+                }
+                subscriber.sessions.insert(key.to_owned());
+            }
+            self.claim(key, viewer);
+        }
+        if let Some(claim) = self.claims.get_mut(key) {
             claim.control_lease = Some(control_lease.to_owned());
         }
     }
@@ -584,7 +608,7 @@ impl Host {
         let granted = folder
             .terminal
             .attach(folder, session, epoch, size, |control| {
-                lock(&self.events).bind_control_lease(&key, token, control);
+                lock(&self.events).bind_control_lease(&key, token, Some(lease), control);
             })
             .await;
         match granted {
@@ -605,10 +629,11 @@ impl Host {
         lock(&self.events).claim_local(&session_key(session_id, run_epoch))
     }
 
-    /// `bindControlLease`: the lease the attach granted belongs to the claim `token` names,
-    /// while it is still the session's claim.
+    /// `bindControlLease`: the owner's surface was granted `lease` by the attach that took claim
+    /// `token`; the session's claim is the owner's from here.
     pub fn bind_control_lease(&self, session_id: &str, run_epoch: f64, token: u64, lease: &str) {
-        lock(&self.events).bind_control_lease(&session_key(session_id, run_epoch), token, lease);
+        let key = session_key(session_id, run_epoch);
+        lock(&self.events).bind_control_lease(&key, token, None, lease);
     }
 
     /// `dropClaim`: the attach that took the claim `token` failed; a claim taken since stays.

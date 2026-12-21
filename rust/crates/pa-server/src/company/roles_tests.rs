@@ -1146,8 +1146,6 @@ async fn a_reviewer_waits_for_a_free_runner_slot() {
         "{:?}",
         turns_of(&qa)
     );
-    assert!(
-        f.folder.runs.next_reviewer().is_none(),
-        "the queue is drained"
-    );
+    f.until("queue drained", |f| f.folder.runs.next_reviewer().is_none())
+        .await;
 }

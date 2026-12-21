@@ -197,8 +197,10 @@ impl Gateway {
             // leases of runs that are gone, so the map holds at most the live runs and this one.
             leases.retain(|held, _| self.is_live_key(folder, held));
             leases.insert(key, lease_id.clone());
+            // Heard under the lease map: grants reach the viewer claims in the order they were
+            // made, so the claim follows the lease that controls the PTY.
+            on_grant(&lease_id);
         }
-        on_grant(&lease_id);
         Ok(Handle {
             lease_id,
             cols,
