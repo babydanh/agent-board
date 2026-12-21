@@ -32,18 +32,25 @@ test(
 
       const company = page.getByTestId('company-workspace');
       await expect(company).toBeVisible();
-      // The catalog is only real once a native runtime has answered for it.
-      await expect(company.getByText(/mô hình: \d+\/\d+ dùng được/)).toBeVisible({
+      // The catalog is only real once a native runtime has answered for it. Its
+      // reading lives in the status pill's popover, so open it, read it, close it.
+      const statusPill = company.locator('button[aria-controls="company-status-pill"]');
+      await statusPill.click();
+      const status = page.getByRole('dialog', { name: 'Trạng thái công ty' });
+      await expect(status.getByText(/^\d+\/\d+ dùng được$/)).toBeVisible({
         timeout: 45_000,
       });
+      await page.keyboard.press('Escape');
+      await expect(status).toBeHidden();
 
       await page
         .getByTestId('prompt-input')
         .fill(
           'Create result.txt with the verification fixture content and run the declared verify.',
         );
-      // Enter starts new work; Ctrl+Enter is the follow-up path and needs a target session.
-      await page.getByTestId('prompt-input').press('Enter');
+      // Plain Enter types into the selected session's terminal; Ctrl+Shift+Enter hands
+      // the prompt to the Company workflow, which starts new work with no session selected.
+      await page.getByTestId('prompt-input').press('Control+Shift+Enter');
 
       // The Company asks before it plans; the question waits in the attention bar
       // and opens in the detail pane, where it takes a real answer.
@@ -62,7 +69,9 @@ test(
       // The plan names the file the approved task will write and the criterion it
       // will be held to; the command that proves it runs after approval.
       await expect(plan).toContainText('exists in the workspace');
-      await expect(company.getByTestId('company-board')).toContainText('Không có gì ở đây');
+      await expect(
+        company.getByTestId('company-board').getByTestId('company-lane-done'),
+      ).toContainText('Chưa có việc nào ở cột này.');
 
       const approve = plan.getByRole('button', { name: 'Duyệt và chạy' });
       await expect(approve).toBeEnabled({ timeout: 45_000 });
@@ -77,15 +86,19 @@ test(
       await done.getByRole('button', { name: /result\.txt/ }).click();
       const drawer = company.getByTestId('session-drawer');
       // A task opens the drawer on its activity. The attempt's check sits under
-      // Việc; the report sits under Chi tiết.
-      await drawer.getByRole('button', { name: 'Việc', exact: true }).click();
+      // Việc; the report sits under Chi tiết. The drawer itself is labelled Chi tiết,
+      // so the tabs are read from the session's own tab strip.
+      const tabs = drawer.getByRole('navigation', { name: 'Phần của phiên' });
+      await tabs.getByRole('button', { name: 'Việc', exact: true }).click();
       // The declared check ran against the real workspace and exited zero.
       await expect(drawer).toContainText('mã thoát 0');
 
-      await drawer.getByRole('button', { name: 'Chi tiết', exact: true }).click();
-      // The report names the file that changed and says the criterion passed.
-      await expect(drawer).toContainText('result.txt');
-      await expect(drawer).toContainText(/passed/i);
+      await tabs.getByRole('button', { name: 'Chi tiết', exact: true }).click();
+      // The report names the file that changed and says the requirement passed
+      // (a satisfied requirement reads "Đã đạt").
+      const report = drawer.getByTestId('report-panel');
+      await expect(report).toContainText('result.txt');
+      await expect(report).toContainText('Đã đạt');
 
       await page.screenshot({
         path: testInfo.outputPath('company-approved-result.png'),
