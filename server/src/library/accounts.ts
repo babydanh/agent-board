@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 
 import type {
   LibraryAccount,
@@ -15,6 +16,16 @@ const AGY_MODELS_TIMEOUT_MS = 20_000;
 const COMMAND_TIMEOUT_MS = 10_000;
 // Resolved per call: tests and hosts may stub the home directory after this module loads.
 const databaseFile = (): string => join(homedir(), '.omp', 'agent', 'agent.db');
+
+/**
+ * node:sqlite is loaded on first use, as the ledger does: Node 20 (still in engines) has none,
+ * and a top-level import kept the whole CLI from starting there.
+ */
+function openOmpDatabase(): DatabaseSync {
+  const file = databaseFile();
+  const sqlite = createRequire(file)('node:sqlite') as typeof import('node:sqlite');
+  return new sqlite.DatabaseSync(file, { readOnly: true });
+}
 
 // Keep this query limited to display-safe credential metadata; never read credential payloads.
 export const OMP_CREDENTIALS_SQL = `
@@ -168,7 +179,7 @@ async function readAgyAccount(): Promise<LibraryAccount> {
 async function readOmpAccount(): Promise<LibraryAccount> {
   let database: DatabaseSync | undefined;
   try {
-    database = new DatabaseSync(databaseFile(), { readOnly: true });
+    database = openOmpDatabase();
     const rows = database.prepare(OMP_CREDENTIALS_SQL).all() as Array<{
       provider: string;
       credential_type: string;
@@ -214,7 +225,7 @@ async function readOmpAccount(): Promise<LibraryAccount> {
 }
 
 async function readOmpProviders(): Promise<Set<string>> {
-  const database = new DatabaseSync(databaseFile(), { readOnly: true });
+  const database = openOmpDatabase();
   try {
     const rows = database.prepare('SELECT provider FROM auth_credentials').all() as Array<{
       provider: string;
