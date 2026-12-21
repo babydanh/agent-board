@@ -736,20 +736,33 @@ const ready = () => console.log('Pixel Agents server running at http://127.0.0.1
 
     #[tokio::test]
     async fn tc_host_05_a_close_past_its_bound_is_logged_and_the_host_goes_on() {
-        let board = Board::new("stuck", "ready(); setTimeout(() => process.exit(0), 50);");
+        // The board notes when it exits: a slow node start on a loaded runner is not the host's
+        // wait, only the time from that exit to the return is.
+        let board = Board::new(
+            "stuck",
+            "ready(); setTimeout(() => { record('exit ' + Date.now()); process.exit(0); }, 50);",
+        );
         let mut handles = SliceHandles::default();
         handles.on_generation_closed(Box::new(|_| Box::pin(std::future::pending())));
         let timing = Timing {
             generation_close: Duration::from_millis(200),
             ..fast()
         };
-        let started = Instant::now();
         let code = run(board.config(handles.into_hooks(), timing)).await;
+        let returned = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let exited = board
+            .events()
+            .iter()
+            .find_map(|line| line.strip_prefix("exit ")?.parse::<u64>().ok())
+            .map(Duration::from_millis)
+            .expect("the board noted its exit");
         let log = board.log();
         assert_eq!(
             (
                 code,
-                started.elapsed() < Duration::from_secs(10),
+                returned.saturating_sub(exited) < Duration::from_secs(10),
                 log.contains("generation 1 still closing")
             ),
             (0, true, true),
