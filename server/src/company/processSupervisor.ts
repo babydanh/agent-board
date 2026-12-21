@@ -233,23 +233,25 @@ async function probeLinux(pid: number): Promise<ProcessProbeResult | null> {
 }
 
 /**
- * Fallback for macOS and any platform without `/proc`: `ps` reports the image
- * and an elapsed time, so the start time is derived at one-second resolution.
- * Coarse, but still enough to tell a live process from a recycled PID.
+ * Fallback for macOS and any platform without `/proc`: `ps` reports the image,
+ * the process group and an elapsed time, so the start time is derived at
+ * one-second resolution. Coarse, but still enough to tell a live process from
+ * a recycled PID. `comm` goes last: BSD `ps` cuts every other column to its
+ * width, and macOS `comm` is the whole image path.
  */
 async function probeElapsed(pid: number, exec: CommandRunner): Promise<ProcessProbeResult> {
   const result = await exec(
     'ps',
-    ['-o', 'comm=,etime=', '-p', String(pid)],
+    ['-o', 'pgid=,etime=,comm=', '-p', String(pid)],
     PROCESS_SUPERVISOR_COMMAND_TIMEOUT_MS,
   );
   if (!result.ok) return { kind: 'unknown', reason: 'ps probe failed' };
   const text = result.stdout.trim();
   if (text === '') return { kind: 'absent' };
-  const match = /^(.+?)\s+((?:(\d+)-)?(?:(\d+):)?(\d+):(\d+))$/.exec(text);
+  const match = /^(\d+)\s+((?:(\d+)-)?(?:(\d+):)?(\d+):(\d+))\s+(.+)$/.exec(text);
   if (match === null) return { kind: 'unknown', reason: 'unparsable ps output' };
-  // Group 1 is the image, group 2 the whole elapsed field, 3..6 its parts.
-  const [, image, , days, hours, minutes, seconds] = match;
+  // Group 1 is the process group, 2 the whole elapsed field, 3..6 its parts, 7 the image.
+  const [, group, , days, hours, minutes, seconds, image] = match;
   const elapsed =
     Number(days ?? 0) * 86_400 +
     Number(hours ?? 0) * 3_600 +
@@ -261,7 +263,7 @@ async function probeElapsed(pid: number, exec: CommandRunner): Promise<ProcessPr
       pid,
       imageName: image.trim(),
       startTime: Date.now() - elapsed * 1000,
-      processGroupId: null,
+      processGroupId: Number(group),
     },
   };
 }
