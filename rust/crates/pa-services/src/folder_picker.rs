@@ -600,7 +600,13 @@ mod tests {
 
     #[tokio::test]
     async fn run_dialog_should_capture_stdout_of_a_successful_run() {
-        let run = run_dialog(shell("echo C:\\w"), Duration::from_secs(5)).await;
+        // sh drops an unquoted backslash, so print the path quoted there.
+        let line = if cfg!(windows) {
+            "echo C:\\w"
+        } else {
+            "printf '%s\\n' 'C:\\w'"
+        };
+        let run = run_dialog(shell(line), Duration::from_secs(5)).await;
         assert!(
             matches!(run, DialogRun::Ran { ok: true, ref stdout } if stdout.trim() == "C:\\w"),
             "{run:?}"

@@ -26,7 +26,11 @@ impl TempDir {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        // The real path, as git and the store report it: the temp dir can be an 8.3 alias
+        // (Windows runners) or sit behind a symlink (/var -> /private/var on macOS).
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let text = real.to_string_lossy();
+        Self(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text)))
     }
 
     pub(crate) fn path(&self) -> &Path {

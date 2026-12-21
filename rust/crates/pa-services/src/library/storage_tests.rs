@@ -235,10 +235,12 @@ fn list_proof_files_should_scan_report_folders_of_repos_and_worktrees_by_extensi
         "x",
     );
     let found = list_proof_files(&project.text());
-    let names: Vec<_> = found
+    let mut names: Vec<_> = found
         .iter()
         .map(|p| p.rsplit(['/', '\\']).next().unwrap_or_default().to_owned())
         .collect();
+    // Entries come in read_dir order, which the file system decides (NTFS sorts, APFS does not).
+    names.sort();
     assert_eq!(names, ["a.png", "b.HTML", "c.json", "ok.png"]);
 }
 
