@@ -1077,7 +1077,7 @@ describe.skipIf(!hasRust)('fleet files: Node and Rust', () => {
       // Node creates the next key: Rust signs with it.
       fs.rmSync(keyFile);
       world.hub.setKey('board-command', null);
-      const refusal = await node.queue(queue).catch((error: unknown) => error as Error);
+      const refusal = (await node.queue(queue).catch((error: unknown) => error)) as Error;
       const nodeKey = PUBLIC_KEY.exec(refusal.message)?.[0];
       expect(nodeKey).toBeDefined();
       world.hub.setKey('board-command', nodeKey!);

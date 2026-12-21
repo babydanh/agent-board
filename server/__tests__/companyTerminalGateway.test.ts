@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { RunnerTerminalGateway } from '../src/company/companyTerminalGateway.js';
+import type { PtyHostEvent } from '../src/company/ptyHost.js';
 
 const SESSION = 'session-1';
 const EPOCH = 2;
@@ -61,7 +62,7 @@ describe('RunnerTerminalGateway', () => {
   });
 
   describe('peek (read-only view for a share link)', () => {
-    type Listener = (event: { type: string; sessionId: string; data?: string; exitCode?: number }) => void;
+    type Listener = (event: PtyHostEvent) => void;
 
     function peekable(screen: string, live: number | null = EPOCH) {
       const listeners = new Set<Listener>();
@@ -103,7 +104,11 @@ describe('RunnerTerminalGateway', () => {
       const off = terminal.peek(SESSION)?.onData((chunk) => seen.push(chunk));
       const key = `${SESSION}:${EPOCH}`;
       emit({ type: 'data', sessionId: key, data: Buffer.from('héllo', 'utf8').toString('base64') });
-      emit({ type: 'data', sessionId: 'other:1', data: Buffer.from('nope', 'utf8').toString('base64') });
+      emit({
+        type: 'data',
+        sessionId: 'other:1',
+        data: Buffer.from('nope', 'utf8').toString('base64'),
+      });
       expect(seen).toEqual(['héllo']);
       off?.();
       expect(listeners.size).toBe(0);
