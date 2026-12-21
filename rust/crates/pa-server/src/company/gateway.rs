@@ -193,7 +193,7 @@ impl Gateway {
             .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
         {
             let mut leases = self.leases();
-            // No hook tells this gateway a run ended (Node's `forgetRun`): an attach drops the
+            // Runs forget their leases when they end (`forget_run`); an attach also drops the
             // leases of runs that are gone, so the map holds at most the live runs and this one.
             leases.retain(|held, _| self.is_live_key(folder, held));
             leases.insert(key, lease_id.clone());
@@ -274,6 +274,11 @@ impl Gateway {
     #[must_use]
     pub fn has_viewer(&self, session_id: &str, run_epoch: f64) -> bool {
         self.leases().contains_key(&key(session_id, run_epoch))
+    }
+
+    /// `forgetRun`: the run ended, so its viewer lease goes. Never signals the process.
+    pub fn forget_run(&self, session_id: &str, run_epoch: f64) {
+        self.leases().remove(&key(session_id, run_epoch));
     }
 }
 

@@ -93,8 +93,7 @@ async fn park_run(folder: &Folder, session: &CompanySession, run: &Arc<Run>) {
             .filter(|q| q.status == QuestionStatus::Pending)
             .cloned()
             .collect();
-        // No viewer attaches to a company run's terminal under this engine yet.
-        pool.plan_park(&session.id, &pending, &[], now_ms())
+        pool.plan_park(&session.id, &pending, &folder.runs.viewed(folder), now_ms())
     };
     if !matches!(decision, ParkDecision::Park) {
         return;

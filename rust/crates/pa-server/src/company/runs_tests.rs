@@ -927,6 +927,116 @@ async fn the_park_sweep_runs_on_a_timer() {
         .await;
 }
 
+/// Gives the folder's terminal gateway a fake PTY whose runs are live exactly while the folder
+/// holds them, then attaches a viewer to the session's run at epoch 1; the lease it was granted.
+async fn view(f: &Fixture, id: &str) -> String {
+    let weak = Arc::downgrade(&f.folder);
+    f.folder.terminal.configure(
+        Arc::new(crate::company::gateway::tests::FakeControl::default()),
+        Arc::new(move |s: &str, e: f64| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "test epochs are small integers"
+            )]
+            let epoch = e as i64;
+            weak.upgrade()
+                .is_some_and(|f| f.runs.live(s, epoch).is_some())
+        }),
+    );
+    f.folder
+        .terminal
+        .attach(&f.folder, id, 1.0, (None, None), |_| {})
+        .await
+        .expect("attach")
+        .lease_id
+}
+
+// TC-RUNS-PARK-03 (companyRuntime.ts:3556-3564): the sweep leaves a run alone while a viewer holds
+// its terminal (parking kills the process the user is typing into); once detached it parks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sweep_does_not_park_a_run_someone_is_viewing() {
+    let f = Fixture::open("park-viewed");
+    let id = live_chat(&f).await;
+    age(&f, &id);
+    let lease = view(&f, &id).await;
+    crate::company::sweep::park_idle_sessions(&f.folder).await;
+    assert_eq!(f.session(&id)["status"], "idle");
+    assert!(
+        f.folder.runs.of(&id).is_some(),
+        "the viewed run keeps its process"
+    );
+    f.folder.terminal.detach(&id, 1.0, &lease).expect("detach");
+    crate::company::sweep::park_idle_sessions(&f.folder).await;
+    assert_eq!(f.session(&id)["status"], "parked");
+}
+
+// TC-RUNS-PARK-04 (companyRuntime.ts:2050): parking one idle session to free a PTY slot skips a
+// session whose terminal has a viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parking_for_a_slot_skips_a_viewed_session() {
+    let f = Fixture::open("park-one-viewed");
+    let id = live_chat(&f).await;
+    let _lease = view(&f, &id).await;
+    assert!(!f.folder.runs.park_one_idle(&f.folder).await);
+    assert_eq!(f.session(&id)["status"], "idle");
+    assert!(f.folder.runs.of(&id).is_some());
+}
+
+// TC-RUNS-FORGET-01 (companyRuntime.ts:1527,1638 `forgetRun`): a run that exits takes its viewer
+// lease with it, and the host's viewer claim goes once `terminalClosed` was sent; a run stopped on
+// purpose drops its lease before the kill.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_run_forgets_its_viewers() {
+    let f = Fixture::open("forget-viewers");
+    let id = live_chat(&f).await;
+    let _ = view(&f, &id).await;
+    let ask = |command: &'static str, body: Value| {
+        let mut params =
+            json!({ "privileged": true, "executionAllowed": true, "clientId": "follower-1" });
+        for (key, value) in body.as_object().cloned().unwrap_or_default() {
+            params[key] = value;
+        }
+        let (folder, home) = (Arc::clone(&f.folder), f.home.clone());
+        async move {
+            let env = Env {
+                dist_dir: std::path::Path::new(""),
+                home: &home,
+            };
+            folder.host.answer(&folder, env, command, &params).await
+        }
+    };
+    ask("company.events.subscribe", json!({ "leaseId": "sub-1" }))
+        .await
+        .expect("subscribe");
+    let attached = ask(
+        "terminal.attach",
+        json!({ "sessionId": id, "runEpoch": 1, "leaseId": "sub-1" }),
+    )
+    .await
+    .expect("attach");
+    let lease = attached["leaseId"].as_str().expect("lease").to_owned();
+    f.exit(&crate::company::gateway::key(&id, 1.0), 3).await;
+    f.until("crashed", |f| f.session(&id)["status"] == "crashed")
+        .await;
+    assert!(
+        !f.folder.terminal.has_viewer(&id, 1.0),
+        "the lease went with the run"
+    );
+    let write = json!({ "sessionId": id, "runEpoch": 1, "data": "ls", "leaseId": lease });
+    assert_eq!(
+        ask("terminal.write", write)
+            .await
+            .expect_err("claim dropped"),
+        "company_terminal_lease_denied"
+    );
+
+    let other = live_chat(&f).await;
+    let _ = view(&f, &other).await;
+    let run = f.folder.runs.of(&other).expect("live");
+    f.folder.runs.stop(&f.folder, &run).await;
+    assert!(!f.folder.terminal.has_viewer(&other, 1.0));
+}
+
 // TC-SEED-01 (companyRuntime.ts:3479-3500): a folder with no verification profile gets the ones
 // its workspace offers; one that has profiles keeps them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

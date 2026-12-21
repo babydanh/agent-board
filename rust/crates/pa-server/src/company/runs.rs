@@ -127,6 +127,12 @@ impl Run {
         self.seq.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    /// The run epoch as the terminal plane keys it.
+    #[allow(clippy::cast_precision_loss, reason = "run epochs are small integers")]
+    pub(crate) fn epoch(&self) -> f64 {
+        self.run_epoch as f64
+    }
+
     /// Marks a call as waiting on its approval; false when it already was.
     pub(crate) fn hold_approval(&self, digest: &str) -> bool {
         self.state().approvals.insert(digest.to_owned())
@@ -622,6 +628,29 @@ impl Runs {
         lock(&self.active).get(session_id).cloned()
     }
 
+    /// The sessions whose live run has a viewer on its terminal (Node's `attachedTerminalSessionIds`).
+    #[must_use]
+    pub fn viewed(&self, folder: &Folder) -> Vec<String> {
+        lock(&self.active)
+            .values()
+            .filter(|run| folder.terminal.has_viewer(&run.session_id, run.epoch()))
+            .map(|run| run.session_id.clone())
+            .collect()
+    }
+
+    /// `gateway.forgetRun` once `run` is no longer live; `claim` also drops the host's viewer
+    /// claim (only after `terminalClosed` went out, so its viewer still gets that frame). A newer
+    /// run under the same key keeps both.
+    fn forget_viewers(&self, folder: &Folder, run: &Run, claim: bool) {
+        if self.live(&run.session_id, run.run_epoch).is_some() {
+            return;
+        }
+        folder.terminal.forget_run(&run.session_id, run.epoch());
+        if claim {
+            folder.host.drop_claim(&run.session_id, run.epoch());
+        }
+    }
+
     /// `liveCatalogRun`: the newest Director, else the newest run.
     #[must_use]
     pub fn catalog_run(&self) -> Option<Arc<Run>> {
@@ -900,6 +929,7 @@ impl Runs {
         }
         // Forgotten first: events still buffered for the run are dropped (Node unsubscribes).
         let ours = self.forget(run);
+        self.forget_viewers(folder, run, false);
         run.bridge.dispose();
         if ours {
             self.port().kill(&run.key).await;
@@ -1011,7 +1041,7 @@ impl Runs {
             let Some(run) = self.of(&session.id) else {
                 continue;
             };
-            if run.busy() {
+            if run.busy() || folder.terminal.has_viewer(&session.id, run.epoch()) {
                 continue;
             }
             self.stop(folder, &run).await;
@@ -1613,7 +1643,9 @@ fn on_exit(folder: &Folder, run: &Arc<Run>, code: u32) {
     }));
     advance(run, Phase::Exited);
     let runs = &folder.runs;
-    if !runs.forget(run) {
+    let forgotten = runs.forget(run);
+    runs.forget_viewers(folder, run, true);
+    if !forgotten {
         return;
     }
     runs.log(folder).flush(&run.session_id);
