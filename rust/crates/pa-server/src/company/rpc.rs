@@ -31,7 +31,6 @@ use crate::company::live::native_answers;
 use crate::company::os_fs::OsFs;
 use crate::company::runs::Run;
 use crate::company::scheduler::MAX_MODEL_CALLS;
-use crate::ingress::{PENDING_CODE, PENDING_REASON};
 
 /// Pending questions one run may hold (Node has no cap): an extension that floods asks is
 /// refused instead of growing the journal.
@@ -607,7 +606,11 @@ async fn company_tool(
         "company_judge_result" => {
             crate::company::results::submit_reviewer_result(folder, run, "judge", payload).await
         }
-        "company_verify" | "company_report" => Err(Failure::new(PENDING_CODE, PENDING_REASON)),
+        "company_verify" => {
+            crate::company::verify::company_verify(folder, &run.session_id, run.run_epoch, payload)
+                .await
+        }
+        "company_report" => crate::company::report::publish_report(folder, payload).await,
         _ => Err(Failure::new(
             "company_tool_unknown",
             format!("{tool} is not a Company tool."),

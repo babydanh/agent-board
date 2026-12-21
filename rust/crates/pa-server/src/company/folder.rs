@@ -55,6 +55,8 @@ pub struct Folder {
     pub terminal: crate::company::gateway::Gateway,
     /// What followers may ask of this folder, and the events they drain.
     pub host: crate::company::host::Host,
+    /// The verification commands running for this folder's QA sessions.
+    pub verifications: crate::company::verify::Verifications,
 }
 
 /// Why a folder another live board owns is not opened here as a second writer.
@@ -125,6 +127,7 @@ impl Prepared {
             resuming: crate::company::chat::Resuming::default(),
             terminal: crate::company::gateway::Gateway::default(),
             host: crate::company::host::Host::default(),
+            verifications: crate::company::verify::Verifications::default(),
         }))
     }
 }

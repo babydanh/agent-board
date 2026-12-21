@@ -106,7 +106,7 @@ pub async fn submit_task_result(
 }
 
 /// `assertRoleSession` (`companyCoordinatorRuntime.ts:1043-1059`).
-fn role_session(
+pub(crate) fn role_session(
     folder: &Folder,
     session_id: &str,
     run_epoch: i64,

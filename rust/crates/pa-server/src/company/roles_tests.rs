@@ -947,3 +947,6 @@ async fn the_last_failed_repair_fails_the_task() {
     assert_eq!(t1["routeReason"], "đã hết 3 lần thử sửa chữa");
     assert!(turns_of(w).is_empty(), "no repair for an exhausted task");
 }
+
+#[path = "verify_tests.rs"]
+mod verify;
