@@ -24,7 +24,9 @@ impl TempHome {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(dir.join("workspace")).unwrap();
-        Self(dir)
+        // Hosts hand the core canonical roots (Node realpaths the workspace); a runner's TEMP may
+        // be an 8.3 short path (C:\Users\RUNNER~1\...), so the scratch root is canonical too.
+        Self(StdFs.canonicalize(&dir).unwrap())
     }
     pub(crate) fn workspace(&self) -> String {
         self.0.join("workspace").to_string_lossy().into_owned()
