@@ -63,6 +63,12 @@ const nodeImplementation: Implementation = { name: 'node', create: createOmpBrid
 /** What the last losePipeAfter let through and lost, for a failure message. */
 const pipeTrace: string[] = [];
 
+/** The bridge id an ompBridge.* notification frame carries, quoted as it sits in the frame. */
+function bridgeIdOf(line: string): string {
+  const id = (JSON.parse(line) as { params?: { id?: unknown } }).params?.id;
+  return typeof id === 'string' ? JSON.stringify(id) : '';
+}
+
 function rustImplementation(): Implementation {
   let rust: RustServe | undefined;
   let factory: ((options: OmpBridgeOptions) => OmpBridgeHandle) | undefined;
@@ -103,8 +109,10 @@ function rustImplementation(): Implementation {
       const socket = (client as unknown as { socket: net.Socket | null } | undefined)?.socket;
       if (client === undefined || !socket) throw new Error('the Rust serve example is not running');
       // With `from`, whole frames (lines) still reach the client until one carries `from`;
-      // that one and everything after it are lost. Lines, not chunks: a frame split across two
-      // reads must not slip through. `pipeTrace` notes what passed and what was lost.
+      // that one and everything after it are lost, and only `marker` from that frame's bridge
+      // breaks the pipe: frames of an earlier test's bridge may still be in flight and carry
+      // the same method names. Lines, not chunks: a frame split across two reads must not slip
+      // through. `pipeTrace` notes what passed and what was lost.
       const reader = socket.listeners('data') as ((chunk: string) => void)[];
       let losing = from === undefined;
       pipeTrace.length = 0;
@@ -120,6 +128,7 @@ function rustImplementation(): Implementation {
       socket.removeAllListeners('data');
       let partial = '';
       let unread = '';
+      let owner = '';
       socket.on('data', (chunk: string) => {
         if (!losing) {
           const lines = (partial + chunk).split('\n');
@@ -131,12 +140,14 @@ function rustImplementation(): Implementation {
             for (const read of reader) read(passed.map((l) => l + '\n').join(''));
           if (at === -1) return;
           losing = true;
+          owner = bridgeIdOf(lines[at] ?? '');
           chunk = [...lines.slice(at), partial].join('\n');
           partial = '';
         }
         pipeTrace.push(`lost ${chunk.slice(0, 120)}`);
         unread += chunk;
-        if (unread.includes(marker)) socket.destroy();
+        if (unread.split('\n').some((line) => line.includes(marker) && line.includes(owner)))
+          socket.destroy();
       });
       return resynced;
     },
@@ -855,7 +866,7 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
       // The timeout's error event and the closed frame are lost, then the pipe breaks. The loss
       // starts at the error event, set before the 500 ms timer can fire: a runner slow to read
       // the open answer must not see the event (or the closed frame) arrive first.
-      const lost = impl.losePipeAfter?.('"ompBridge.closed"', '"ompBridge.event"');
+      const lost = impl.losePipeAfter?.('"ompBridge.closed"', 'omp_bridge_handshake_timeout');
       await handle.bound;
       await lost;
       await waitFor(() => settled !== 'pending', 'ready to settle after the resync');

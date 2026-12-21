@@ -1037,20 +1037,16 @@ function projectsConformance(implementation: Implementation): void {
       });
       world.coordinator.calls.length = 0;
       // A wake answers its result, then the tree; wait for the tree so it never lands in the
-      // next request's replies (Rust's tree comes well after the result on a slow runner).
+      // next request's replies (Rust's tree comes well after the result on a slow runner). The
+      // tree itself is not compared: the stopped session reads running or ended depending on
+      // when each side last read its process (PROJ-01 and PROJ-11 compare trees).
+      const woken = await sock.ask(
+        { type: 'projectSessionWake', requestId: rid(82), sessionId: S_ENDED, prompt: 'tiếp' },
+        isFullTree,
+      );
       same(
         'wake',
-        settled(
-          await sock.ask(
-            {
-              type: 'projectSessionWake',
-              requestId: rid(82),
-              sessionId: S_ENDED,
-              prompt: 'tiếp',
-            },
-            isFullTree,
-          ),
-        ),
+        woken.filter((reply) => reply.type !== 'projectTreeSnapshot'),
       );
       same('wake.coordinator', world.coordinator.calls);
       same(
