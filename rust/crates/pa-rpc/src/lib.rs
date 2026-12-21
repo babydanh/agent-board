@@ -30,6 +30,8 @@ pub use peer::RESYNC;
 pub use replica::{REPLICA_METHOD, Replica};
 #[cfg(windows)]
 pub use transport::security;
+#[cfg(unix)]
+pub use transport::user_socket_dir;
 pub use transport::{AsyncStream, Endpoint, RpcStream};
 
 /// Keys a request of a service registered with [`Registry::with_ordered`]:

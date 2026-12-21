@@ -48,6 +48,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -136,6 +137,7 @@ const ERROR_TEXT: Record<string, string> = {
   no_result: 'The company broker received no result for that request.',
   server_closed: 'The company broker closed before the request was answered.',
   socket_dir_missing: 'A POSIX company broker needs an existing socket directory.',
+  socket_path_too_long: 'The company broker socket path is longer than a Unix socket allows.',
   timeout: 'The company broker request timed out.',
   too_many_connections: 'The company broker has no free peer slot.',
   too_many_requests: 'The company broker has too many requests in flight.',
@@ -263,6 +265,9 @@ export function assertLocalBrokerEndpoint(endpoint: string): void {
   if (/:\d+$/.test(endpoint)) throw brokerError('endpoint_not_local');
 }
 
+/** Longest socket path every POSIX system accepts: `sun_path` is 104 bytes on macOS, NUL included. */
+const MAX_SOCKET_PATH_BYTES = 103;
+
 /**
  * Build the platform-correct endpoint for an owner broker inside a company
  * namespace. The name is derived from a hash of the nonce, so the descriptor a
@@ -275,7 +280,34 @@ export function resolveCompanyBrokerEndpoint(socketDir: string, instanceNonce: s
   if (!isBoundedString(socketDir, 512) || !fs.existsSync(socketDir)) {
     throw brokerError('socket_dir_missing');
   }
-  return path.join(socketDir, `owner-${digest}.sock`);
+  const endpoint = path.join(socketDir, `owner-${digest}.sock`);
+  // listen() would cut a longer name short and bind a different file.
+  if (Buffer.byteLength(endpoint, 'utf8') > MAX_SOCKET_PATH_BYTES) {
+    throw brokerError('socket_path_too_long');
+  }
+  return endpoint;
+}
+
+/**
+ * Where an owner's socket lives. POSIX: `/tmp/pa-<uid>`, created 0700 and refused when it is a
+ * link or another user's directory (anyone may create names in /tmp). A folder's namespace
+ * under the home is longer than `sun_path` allows; this directory is short and every board of
+ * the user derives the same one, so a follower still finds the owner from its nonce alone.
+ * Windows pipes need no directory.
+ */
+export function companyBrokerSocketDir(): string {
+  if (process.platform === 'win32') return os.tmpdir();
+  const uid = process.getuid?.() ?? -1;
+  const dir = `/tmp/pa-${uid}`;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stat = fs.lstatSync(dir);
+    if (!stat.isDirectory() || stat.uid !== uid) throw new Error('not a directory of this user');
+    fs.chmodSync(dir, 0o700);
+  } catch (err) {
+    throw brokerError('endpoint_not_private', err);
+  }
+  return dir;
 }
 
 /** POSIX only: the socket stays reachable by its owner and by nobody else. */

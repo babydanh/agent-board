@@ -1,6 +1,7 @@
 import type { RoleProfile } from '../../../core/src/company.js';
 import { rustOmpBridge } from '../rust/ompBridge.js';
 import { rustSlice } from '../rust/slices.js';
+import { companyBrokerSocketDir } from './companyBroker.js';
 import { CompanyError } from './companyError.js';
 import {
   COMPANY_DEFAULT_TERMINAL_COLS,
@@ -144,6 +145,8 @@ export class OmpRunner {
         runEpoch: input.runEpoch,
         role: input.roleProfile.role,
         rpcHandler: input.rpcHandler,
+        // POSIX only: the namespace is too deep for a socket path (sun_path is 104/108 bytes).
+        ...(process.platform === 'win32' ? {} : { socketDir: companyBrokerSocketDir() }),
       });
       this.unsubscribeBridge = this.bridge.onEvent((event) => this.emit({ kind: 'native', event }));
       this.unsubscribePty = this.options.ptyClient.onEvent((event) => this.handlePtyEvent(event));

@@ -38,7 +38,7 @@ vi.mock('os', async () => {
 });
 
 const { COMPANY_OWNER_DESCRIPTOR_FILE } = await import('../src/company/constants.js');
-const { resolveCompanyBrokerEndpoint, sendCompanyBrokerRequest } =
+const { companyBrokerSocketDir, resolveCompanyBrokerEndpoint, sendCompanyBrokerRequest } =
   await import('../src/company/companyBroker.js');
 const { CompanyOwnership } = await import('../src/company/companyOwnership.js');
 const { companyNamespaceDir, resolveWorkspaceKey } = await import('../src/company/companyStore.js');
@@ -304,7 +304,7 @@ async function ownerChannel(workspacePath: string): Promise<{
   return {
     endpoint:
       descriptor.brokerEndpoint ??
-      resolveCompanyBrokerEndpoint(namespaceDir, descriptor.instanceNonce),
+      resolveCompanyBrokerEndpoint(companyBrokerSocketDir(), descriptor.instanceNonce),
     nonce: descriptor.instanceNonce,
     path: path.join(namespaceDir, COMPANY_OWNER_DESCRIPTOR_FILE),
   };

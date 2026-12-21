@@ -254,16 +254,22 @@ fn random_hex(bytes: usize) -> Result<String, Failure> {
     }))
 }
 
-/// `resolveOmpBridgeEndpoint`.
-fn endpoint(namespace: &Path, nonce: &str) -> String {
+/// `resolveOmpBridgeEndpoint` with the runner's `socketDir`: on unix the private per-user
+/// directory, since the company namespace is too deep for a socket path (`sun_path`).
+fn endpoint(nonce: &str) -> Result<String, Failure> {
     if cfg!(windows) {
-        format!(r"\\.\pipe\pixel-agents-company-{}", &nonce[..32])
-    } else {
-        namespace
-            .join(format!("omp-bridge-{}.sock", &nonce[..16]))
-            .to_string_lossy()
-            .into_owned()
+        return Ok(format!(r"\\.\pipe\pixel-agents-company-{}", &nonce[..32]));
     }
+    let dir = crate::company::broker::socket_dir().map_err(|_| {
+        Failure::new(
+            "omp_bridge_socket_dir_missing",
+            "a POSIX company bridge needs a private socket directory",
+        )
+    })?;
+    Ok(dir
+        .join(format!("omp-bridge-{}.sock", &nonce[..16]))
+        .to_string_lossy()
+        .into_owned())
 }
 
 /// `buildOmpRunnerArgs` (no run of this engine is unattended).
@@ -319,14 +325,13 @@ fn bind_bridge(
     folder: Weak<Folder>,
     session: &CompanySession,
     role: &str,
-    namespace: &Path,
 ) -> Result<(OmpBridge, mpsc::Receiver<Delivery>, BridgeEnv), Failure> {
     let nonce = random_hex(32)?;
     let config = BridgeConfig {
         session_id: session.id.clone(),
         run_epoch: u64::try_from(session.run_epoch).unwrap_or_default(),
         role: role.to_owned(),
-        endpoint: endpoint(namespace, &nonce),
+        endpoint: endpoint(&nonce)?,
         nonce: nonce.clone(),
         rpc_timeout: DEFAULT_RPC_TIMEOUT,
         handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
@@ -904,7 +909,7 @@ impl Runs {
             .await?;
         let launch = self.launch(request.dist_dir)?;
         let namespace = PathBuf::from(folder.namespace_dir());
-        let (bridge, rx, bridge_env) = bind_bridge(self.weak(), session, &role, &namespace)?;
+        let (bridge, rx, bridge_env) = bind_bridge(self.weak(), session, &role)?;
         let key = format!("{}:{}", session.id, session.run_epoch);
         let (phase, mut watcher) = watch::channel(Phase::Starting);
         let run = Arc::new(Run {

@@ -766,7 +766,8 @@ mod tests {
         )
         .expect("json");
         let nonce = descriptor["instanceNonce"].as_str().expect("nonce");
-        let endpoint = crate::company::broker::endpoint_for(&namespace, nonce).expect("endpoint");
+        let socket_dir = crate::company::broker::socket_dir().expect("dir");
+        let endpoint = crate::company::broker::endpoint_for(&socket_dir, nonce).expect("endpoint");
         let wait = crate::company::broker::REQUEST_TIMEOUT;
         let proof = json!({ "privileged": true, "clientId": "follower-1" });
         let value = crate::company::broker::request(

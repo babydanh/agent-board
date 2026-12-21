@@ -140,10 +140,36 @@ pub fn endpoint_for(socket_dir: &Path, nonce: &str) -> Result<String, BrokerErro
     if !socket_dir.exists() {
         return Err(BrokerError::new("socket_dir_missing"));
     }
-    Ok(socket_dir
+    let endpoint = socket_dir
         .join(format!("owner-{short}.sock"))
         .to_string_lossy()
-        .into_owned())
+        .into_owned();
+    // A longer name would be cut short by bind and land on another file.
+    if endpoint.len() > MAX_SOCKET_PATH {
+        return Err(BrokerError::new("socket_path_too_long"));
+    }
+    Ok(endpoint)
+}
+
+/// Longest socket path every unix accepts: `sun_path` is 104 bytes on macOS, NUL included.
+const MAX_SOCKET_PATH: usize = 103;
+
+/// `companyBrokerSocketDir`: where an owner's socket lives. Unix: `/tmp/pa-<uid>` (0700, a link
+/// or another user's directory refused), since a folder's namespace under the home is longer
+/// than `sun_path` allows and every board of the user must derive the same directory. Windows
+/// pipes need none.
+///
+/// # Errors
+/// `company_broker_endpoint_not_private` (unix) when the directory cannot be made private.
+pub fn socket_dir() -> Result<std::path::PathBuf, BrokerError> {
+    #[cfg(unix)]
+    {
+        pa_rpc::user_socket_dir().map_err(|_| BrokerError::new("endpoint_not_private"))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(std::env::temp_dir())
+    }
 }
 
 /// `FrameReader`: newline-delimited frames; an oversized frame is dropped whole and the
@@ -801,5 +827,24 @@ mod tests {
             assert_local("127.0.0.1:80").expect_err("tcp").code,
             "company_broker_endpoint_not_local"
         );
+    }
+
+    /// TC-BROKER-SOCK-01 (companyBrokerSocketDir): a folder's namespace under the home is longer
+    /// than `sun_path`; bind cut the name short and the owner-only chmod then failed.
+    #[cfg(unix)]
+    #[test]
+    fn owner_sockets_live_in_a_private_per_user_dir_that_fits_sun_path() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = socket_dir().expect("dir");
+        let meta = std::fs::metadata(&dir).expect("meta");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+        assert!(dir.starts_with("/tmp"), "{dir:?}");
+        let nonce = fresh_nonce();
+        assert!(endpoint_for(&dir, &nonce).expect("endpoint").len() <= MAX_SOCKET_PATH);
+        let deep = std::env::temp_dir().join("d".repeat(100));
+        std::fs::create_dir_all(&deep).expect("deep");
+        let refused = endpoint_for(&deep, &nonce).expect_err("too long");
+        let _ = std::fs::remove_dir(&deep);
+        assert_eq!(refused.code, "company_broker_socket_path_too_long");
     }
 }

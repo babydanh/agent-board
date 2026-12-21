@@ -55,6 +55,7 @@ import {
   type CompanyBrokerEvent,
   type CompanyBrokerHandle,
   type CompanyBrokerRequest,
+  companyBrokerSocketDir,
   createCompanyBrokerServer,
   resolveCompanyBrokerEndpoint,
 } from './companyBroker.js';
@@ -286,9 +287,10 @@ export async function readCompanyOwnerDescriptor(
  * it does not, the same derivation the owner used is repeated from its nonce,
  * so both halves always agree on one address.
  */
-function ownerEndpoint(descriptor: CompanyOwnerDescriptor, socketDir: string): string {
+function ownerEndpoint(descriptor: CompanyOwnerDescriptor): string {
   return (
-    descriptor.brokerEndpoint ?? resolveCompanyBrokerEndpoint(socketDir, descriptor.instanceNonce)
+    descriptor.brokerEndpoint ??
+    resolveCompanyBrokerEndpoint(companyBrokerSocketDir(), descriptor.instanceNonce)
   );
 }
 
@@ -1088,7 +1090,7 @@ async function openOwnerCompanyHost(
     await ownership.release().catch(() => undefined);
     throw companyHostError('owner_descriptor_unreadable');
   }
-  const endpoint = ownerEndpoint(descriptor, store.namespaceDir);
+  const endpoint = ownerEndpoint(descriptor);
 
   const events = new OwnerEventRegistry();
   let runtime: CompanyRuntime | null = null;
@@ -1326,7 +1328,7 @@ async function openFollowerCompanyHost(
     await ownership.release().catch(() => undefined);
     throw companyHostError('owner_unavailable');
   }
-  const endpoint = ownerEndpoint(descriptor, store.namespaceDir);
+  const endpoint = ownerEndpoint(descriptor);
   const proxy = new CompanyFollowerProxy({
     endpoint,
     nonce: descriptor.instanceNonce,

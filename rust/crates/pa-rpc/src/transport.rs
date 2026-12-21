@@ -57,6 +57,8 @@ impl Endpoint {
 pub(crate) use platform::Listener;
 #[cfg(windows)]
 pub use platform::security;
+#[cfg(unix)]
+pub use platform::user_socket_dir;
 
 /// Unix socket placement, kept platform-free so its bounds are tested everywhere.
 #[cfg(any(unix, test))]
@@ -318,6 +320,17 @@ mod platform {
         unsafe {
             libc::getuid()
         }
+    }
+
+    /// `/tmp/pa-<uid>`, created 0700 and checked as [`private_dir`] does: a per-user directory
+    /// short enough for `sun_path` that every process of the user derives the same way.
+    ///
+    /// # Errors
+    /// The directory cannot be created, is a link, or belongs to another user.
+    pub fn user_socket_dir() -> io::Result<PathBuf> {
+        let dir = PathBuf::from(format!("/tmp/pa-{}", current_uid()));
+        private_dir(&dir)?;
+        Ok(dir)
     }
 
     /// Creates `dir` 0700, refusing one that is a symlink or belongs to someone

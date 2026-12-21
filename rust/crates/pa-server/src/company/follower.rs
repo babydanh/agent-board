@@ -115,7 +115,7 @@ pub fn owner_channel(namespace: &Path) -> Option<(String, String)> {
         .filter(|n| !n.is_empty())?;
     let endpoint = match descriptor["brokerEndpoint"].as_str() {
         Some(endpoint) => endpoint.to_owned(),
-        None => broker::endpoint_for(namespace, nonce).ok()?,
+        None => broker::endpoint_for(&broker::socket_dir().ok()?, nonce).ok()?,
     };
     Some((endpoint, nonce.to_owned()))
 }

@@ -172,9 +172,9 @@ impl Folder {
         };
         let refused =
             |e: crate::company::broker::BrokerError| Failure::new(&e.code, BROKER_UNAVAILABLE);
-        let namespace = PathBuf::from(self.namespace_dir());
+        let socket_dir = crate::company::broker::socket_dir().map_err(refused)?;
         let endpoint =
-            crate::company::broker::endpoint_for(&namespace, owner.nonce()).map_err(refused)?;
+            crate::company::broker::endpoint_for(&socket_dir, owner.nonce()).map_err(refused)?;
         let weak = Arc::downgrade(self);
         let (dist_dir, home) = (dist_dir.to_path_buf(), home.to_path_buf());
         let handler: crate::company::broker::Handler = Arc::new(move |command, params| {

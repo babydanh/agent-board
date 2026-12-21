@@ -367,7 +367,8 @@ fn slow_attach_owner(name: &str) -> (PathBuf, BrokerServer) {
         descriptor.to_string(),
     )
     .expect("descriptor");
-    let endpoint = broker::endpoint_for(&namespace, nonce).expect("endpoint");
+    let endpoint =
+        broker::endpoint_for(&broker::socket_dir().expect("dir"), nonce).expect("endpoint");
     let attached = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let handler: Handler = Arc::new(move |command: String, _params: Value| {
         let attached = Arc::clone(&attached);
