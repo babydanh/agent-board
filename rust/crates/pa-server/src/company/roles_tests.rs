@@ -847,3 +847,103 @@ async fn a_worker_result_is_recorded_and_goes_to_qa() {
         r#"rpc:"task_not_active_for_session""#
     );
 }
+
+/// `attempt_world` once the Worker reported: task `t1` verifying (attempts `attempts`, the
+/// last one live), and a QA session `q` reviewing it. `worker` is the task's Worker.
+fn review_task_world(f: &Fixture, w: &str, q: &str, attempts: &[&str]) {
+    attempt_world(f, w);
+    let mut t1 = task("t1", "c1", "verifying");
+    t1["attemptIds"] = json!(attempts);
+    t1["sessionId"] = json!(w);
+    let mut changes = Vec::new();
+    for id in attempts {
+        let attempt = json!({ "id": id, "taskId": "t1", "sessionId": w, "runEpoch": 1,
+                              "startedAt": "2026-01-01T00:00:00.000Z", "status": "running",
+                              "changes": [ { "path": "src/a.ts", "kind": "create", "summary": "x" } ],
+                              "evidenceIds": [] });
+        changes.push(put("attempt", id, &attempt));
+    }
+    let mut qa = worker(q, Some("t1"));
+    qa["role"] = json!("qa");
+    qa["code"] = json!("S8");
+    changes.extend([put("task", "t1", &t1), put("session", q, &qa)]);
+    seed(f, changes);
+}
+
+fn verdict_call(verdict: &str, attempt: &str) -> Value {
+    json!({ "toolCallId": "t", "toolName": "company_qa_result", "role": "qa", "payload": {
+        "taskId": "t1", "attemptId": attempt, "verdict": verdict, "notes": ["thiếu test"] } })
+}
+
+// TC-REVIEW-RESULT-01 (companyRuntime.ts:3166-3240, 3297-3388; companyCoordinatorRuntime.ts:
+// 963-1041): a QA pass needs the server's own evidence; a fail closes the attempt, frees QA and
+// sends the same live Worker a repair on a new attempt; QA can no longer judge the task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_review_goes_back_to_the_worker() {
+    let f = Fixture::open("qa-repair");
+    let (w, q) = ("w-repair", "q-repair");
+    review_task_world(&f, w, q, &["a1"]);
+    // The Worker's run is live (the repair goes to the same session).
+    call(
+        &f,
+        w,
+        "company_tool",
+        &json!({ "toolCallId": "t", "toolName": "company_report",
+                                          "role": "worker", "payload": {} }),
+    )
+    .await;
+    assert_eq!(
+        call(&f, q, "company_tool", &verdict_call("maybe", "a1")).await,
+        r#"rpc:"company_payload_invalid""#
+    );
+    assert_eq!(
+        call(&f, q, "company_tool", &verdict_call("pass", "a1")).await,
+        r#"rpc:"qa_evidence_incomplete""#
+    );
+    let answer = call(&f, q, "company_tool", &verdict_call("fail", "a1")).await;
+    assert!(
+        answer.starts_with(r#"rpc:{"accepted":true,"revision":"#),
+        "{answer}"
+    );
+    let state = co::to_json(f.folder.store().state());
+    assert_eq!(state["attempts"]["a1"]["status"], "failed");
+    assert_eq!(
+        state["attempts"]["a1"]["qaVerdict"]["notes"],
+        json!(["thiếu test"])
+    );
+    assert!(state["sessions"][q].get("activeTaskId").is_none());
+    let t1 = &state["tasks"]["t1"];
+    assert_eq!(t1["status"], "changes_requested");
+    assert_eq!(t1["routeReason"], "được QA yêu cầu sửa chữa");
+    let a2 = t1["attemptIds"][1]
+        .as_str()
+        .expect("repair attempt")
+        .to_owned();
+    assert_eq!(state["attempts"][&a2]["sessionId"], w);
+    assert_eq!(state["attempts"][&a2]["status"], "running");
+    f.until("repair turn", |_| turns_of(w).len() >= 2).await;
+    assert_eq!(
+        turns_of(w)[1],
+        format!(
+            "The reviewers asked for changes on PA-T0001 (task id t1, attempt id {a2}). Repair the work inside the same write scopes and report again with company_task_result."
+        )
+    );
+    assert_eq!(
+        call(&f, q, "company_tool", &verdict_call("fail", &a2)).await,
+        r#"rpc:"task_not_active_for_session""#
+    );
+}
+
+// TC-REVIEW-RESULT-02 (companyRuntime.ts:3304-3327): the third failed attempt fails the task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_last_failed_repair_fails_the_task() {
+    let f = Fixture::open("qa-exhausted");
+    let (w, q) = ("w-exhausted", "q-exhausted");
+    review_task_world(&f, w, q, &["a1", "a2", "a3"]);
+    let answer = call(&f, q, "company_tool", &verdict_call("fail", "a3")).await;
+    assert!(answer.starts_with(r#"rpc:{"accepted":true,"#), "{answer}");
+    let t1 = co::to_json(&f.folder.store().state().tasks["t1"]);
+    assert_eq!(t1["status"], "failed");
+    assert_eq!(t1["routeReason"], "đã hết 3 lần thử sửa chữa");
+    assert!(turns_of(w).is_empty(), "no repair for an exhausted task");
+}

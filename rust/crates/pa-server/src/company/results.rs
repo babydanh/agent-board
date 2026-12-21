@@ -12,12 +12,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pa_domain::company::engine::{
-    EngineEvent, IdSource as _, WorkerTaskResult, approved_verification_command, record_task_result,
+    EngineEvent, IdSource as _, ReviewVerdictKind, ReviewerVerdict, WorkerTaskResult,
+    approved_verification_command, record_judge_verdict, record_qa_verdict, record_task_result,
 };
 use pa_domain::company::policy::resolve_workspace_target;
+use pa_domain::company::session_log::SessionLogInput;
 use pa_protocol::messages::{
-    CompanySession, CompanySessionStatus, Task, WorkspaceChange, WorkspaceChangeKind, WriteScope,
-    WriteScopeKind,
+    CompanySession, CompanySessionLogEntryKind, CompanySessionStatus, Task, TaskStatus,
+    WorkspaceChange, WorkspaceChangeKind, WriteScope, WriteScopeKind,
 };
 use serde_json::{Map, Value, json};
 
@@ -104,25 +106,25 @@ pub async fn submit_task_result(
 }
 
 /// `assertRoleSession` (`companyCoordinatorRuntime.ts:1043-1059`).
-fn role_session(folder: &Folder, run: &Run, role: &str) -> Result<CompanySession, Failure> {
-    let session = folder
-        .store()
-        .state()
-        .sessions
-        .get(&run.session_id)
-        .cloned();
+fn role_session(
+    folder: &Folder,
+    session_id: &str,
+    run_epoch: i64,
+    role: &str,
+) -> Result<CompanySession, Failure> {
+    let session = folder.store().state().sessions.get(session_id).cloned();
     let Some(session) = session.filter(|s| co::wire(&s.role) == role) else {
         return Err(Failure::new(
             "company_role_forbidden",
             format!("Only a {role} session may do this."),
         ));
     };
-    if session.run_epoch != run.run_epoch {
+    if session.run_epoch != run_epoch {
         return Err(Failure::new(
             "stale_run_epoch",
             format!(
                 "Session {} is at epoch {}, not {}.",
-                session.code, session.run_epoch, run.run_epoch
+                session.code, session.run_epoch, run_epoch
             ),
         ));
     }
@@ -145,7 +147,7 @@ async fn record_result(
     declared: Vec<(String, WorkspaceChangeKind, String, Option<String>)>,
 ) -> Result<i64, Failure> {
     let _turn = folder.coordinator.turn().await;
-    let session = role_session(folder, run, "worker")?;
+    let session = role_session(folder, &run.session_id, run.run_epoch, "worker")?;
     let state = folder.store().state().clone();
     let Some(task) = state.tasks.get(task_id) else {
         return Err(Failure::new(
@@ -525,4 +527,327 @@ async fn dispatch_judge(folder: &Folder, task_id: &str, attempt_id: &str) -> Res
     );
     deliver(folder, &session, &body).await?;
     Ok(true)
+}
+
+/// Task id, attempt id, verdict, and the criterion ids, evidence ids and notes.
+type ReviewerInput = (String, String, ReviewVerdictKind, [Vec<String>; 3]);
+
+/// `readReviewerInput` (`companyRuntime.ts:3188-3219`).
+fn reviewer_input(payload: &Map<String, Value>) -> Result<ReviewerInput, Failure> {
+    known_keys(
+        payload,
+        &[
+            "taskId",
+            "attemptId",
+            "verdict",
+            "criterionIds",
+            "evidenceIds",
+            "notes",
+        ],
+    )?;
+    let (Some(task_id), Some(attempt_id), Some(verdict)) = (
+        read_string(payload, "taskId"),
+        read_string(payload, "attemptId"),
+        read_string(payload, "verdict"),
+    ) else {
+        return Err(Failure::new(
+            "company_payload_invalid",
+            "taskId, attemptId and verdict are required for a reviewer result.",
+        ));
+    };
+    let verdict = match verdict {
+        "pass" => ReviewVerdictKind::Pass,
+        "fail" => ReviewVerdictKind::Fail,
+        other => {
+            return Err(Failure::new(
+                "company_payload_invalid",
+                format!("Unknown verdict: {other}."),
+            ));
+        }
+    };
+    let strings = |key| read_strings(payload, key).unwrap_or_default();
+    Ok((
+        task_id.to_owned(),
+        attempt_id.to_owned(),
+        verdict,
+        [
+            strings("criterionIds"),
+            strings("evidenceIds"),
+            strings("notes"),
+        ],
+    ))
+}
+
+/// `readStringArray`: every element a string, or nothing.
+fn read_strings(source: &Map<String, Value>, key: &str) -> Option<Vec<String>> {
+    source
+        .get(key)?
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `submitQaResult` / `submitJudgeResult` (`companyRuntime.ts:3166-3186`): the verdict is
+/// recorded and logged; a closing pass lets the DAG go on, a QA pass goes to the Judge, a fail
+/// goes back to the Worker.
+///
+/// # Errors
+/// `company_payload_unknown_field`, `company_payload_invalid`; [`record_verdict`]'s refusals.
+pub async fn submit_reviewer_result(
+    folder: &Arc<Folder>,
+    run: &Run,
+    role: &'static str,
+    payload: &Map<String, Value>,
+) -> Result<Value, Failure> {
+    let (task_id, attempt_id, verdict, [criterion_ids, evidence_ids, notes]) =
+        reviewer_input(payload)?;
+    let input = ReviewerVerdict {
+        task_id,
+        attempt_id,
+        session_id: run.session_id.clone(),
+        run_epoch: run.run_epoch,
+        verdict,
+        evidence_ids,
+        criterion_ids,
+        notes,
+        now: co::now(),
+        new_event: EngineEvent {
+            id: CsprngIds.next_id(),
+        },
+    };
+    let (revision, task_status) = record_verdict(folder, role, &input).await?;
+    log_verdict(folder, run, role, &input);
+    after_review(folder, run, &input, &task_status).await?;
+    Ok(json!({ "accepted": true, "revision": revision, "taskStatus": task_status }))
+}
+
+/// `reviewerResult` (`companyCoordinatorRuntime.ts:971-1041`): the reviewer's assignment is
+/// released in the event that records its verdict.
+///
+/// # Errors
+/// `company_role_forbidden`, `stale_run_epoch`, `task_not_found`,
+/// `task_not_active_for_session`, `attempt_not_found`; `record_qa_verdict`'s or
+/// `record_judge_verdict`'s.
+async fn record_verdict(
+    folder: &Folder,
+    role: &str,
+    input: &ReviewerVerdict,
+) -> Result<(i64, String), Failure> {
+    let _turn = folder.coordinator.turn().await;
+    let session = role_session(folder, &input.session_id, input.run_epoch, role)?;
+    let state = folder.store().state().clone();
+    let Some(task) = state.tasks.get(&input.task_id) else {
+        return Err(Failure::new(
+            "task_not_found",
+            format!("Unknown task: {}", input.task_id),
+        ));
+    };
+    if session.active_task_id.as_deref() != Some(task.id.as_str()) {
+        let who = if role == "qa" { "QA" } else { "Judge" };
+        return Err(Failure::new(
+            "task_not_active_for_session",
+            format!(
+                "{who} session {} is not reviewing task {}.",
+                session.code, task.code
+            ),
+        ));
+    }
+    if !state.attempts.contains_key(&input.attempt_id) {
+        return Err(Failure::new(
+            "attempt_not_found",
+            format!("Unknown attempt: {}", input.attempt_id),
+        ));
+    }
+    let result = if role == "qa" {
+        record_qa_verdict(&state, input)?
+    } else {
+        record_judge_verdict(&state, input)?
+    };
+    let Some(mut event) = result.events.into_iter().next() else {
+        return Err(Failure::new(
+            "review_failed",
+            "Chuyển trạng thái người đánh giá không tạo ra sự kiện nào.",
+        ));
+    };
+    let mut released = session;
+    released.active_task_id = None;
+    event.changes.push(co::put(
+        "session",
+        &input.session_id,
+        co::to_json(&released),
+    )?);
+    co::commit_event(folder, &event)?;
+    let status = folder
+        .store()
+        .state()
+        .tasks
+        .get(&input.task_id)
+        .map_or_else(|| co::wire(&task.status), |t| co::wire(&t.status));
+    Ok((event.sequence, status))
+}
+
+/// `logVerdict` (`companyRuntime.ts:707-719`).
+fn log_verdict(folder: &Folder, run: &Run, role: &str, input: &ReviewerVerdict) {
+    let passed = input.verdict == ReviewVerdictKind::Pass;
+    let label = crate::company::chat::role_label(role);
+    let headline = if passed {
+        format!("{label} chấp thuận.")
+    } else {
+        format!("{label} yêu cầu sửa.")
+    };
+    let text = std::iter::once(headline)
+        .chain(input.notes.iter().cloned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut entry = SessionLogInput::new(CompanySessionLogEntryKind::Verdict, run.run_epoch, &text);
+    entry.ok = Some(passed);
+    entry.task_id = Some(input.task_id.clone());
+    folder.runs.log(folder).record(&run.session_id, entry);
+}
+
+/// `afterReview` (`companyRuntime.ts:3226-3263`).
+async fn after_review(
+    folder: &Arc<Folder>,
+    run: &Run,
+    input: &ReviewerVerdict,
+    task_status: &str,
+) -> Result<(), Failure> {
+    let passed = input.verdict == ReviewVerdictKind::Pass;
+    if passed && task_status == "done" {
+        folder.runs.release_task(&input.task_id);
+        let contract_id = folder
+            .store()
+            .state()
+            .tasks
+            .get(&input.task_id)
+            .map(|t| t.contract_id.clone());
+        if let Some(contract_id) = contract_id {
+            // Publishing can start another Judge turn, so it runs after this call answers.
+            let folder = Arc::clone(folder);
+            tokio::spawn(async move {
+                if let Err(error) = maybe_publish_report(&folder, &contract_id).await {
+                    eprintln!("[Pixel Agents] report publish failed: {}", error.code);
+                }
+            });
+        }
+        folder.runs.request_dispatch(None);
+        return Ok(());
+    }
+    if passed && run.role == "qa" {
+        // A QA pass is evidence, not an outcome: only the Judge closes a task.
+        let (folder, task_id, attempt_id) = (
+            Arc::clone(folder),
+            input.task_id.clone(),
+            input.attempt_id.clone(),
+        );
+        tokio::spawn(async move {
+            if let Err(error) = dispatch_or_queue(&folder, "judge", &task_id, &attempt_id).await {
+                eprintln!("[Pixel Agents] Judge dispatch failed: {}", error.code);
+            }
+        });
+        return Ok(());
+    }
+    if passed {
+        return Ok(());
+    }
+    request_repair(folder, run, &input.task_id).await
+}
+
+/// `MAX_REPAIR_ATTEMPTS`.
+const MAX_REPAIR_ATTEMPTS: usize = 3;
+
+/// One task row put, under the queue.
+async fn put_task(folder: &Folder, task: &Task) -> Result<(), Failure> {
+    let _turn = folder.coordinator.turn().await;
+    co::commit(folder, vec![co::put("task", &task.id, co::to_json(task))?])
+}
+
+/// `requestRepair` (`companyRuntime.ts:3297-3388`): one bounded repair by the same live
+/// Worker on a new attempt; without that Worker the task goes back to the queue; past the last
+/// attempt it fails.
+async fn request_repair(folder: &Folder, run: &Run, task_id: &str) -> Result<(), Failure> {
+    let Some(mut task) = folder.store().state().tasks.get(task_id).cloned() else {
+        return Ok(());
+    };
+    if task.attempt_ids.len() >= MAX_REPAIR_ATTEMPTS {
+        task.status = TaskStatus::Failed;
+        task.route_reason = format!("đã hết {MAX_REPAIR_ATTEMPTS} lần thử sửa chữa");
+        put_task(folder, &task).await?;
+        folder.runs.release_task(task_id);
+        return Ok(());
+    }
+    let worker = task.session_id.as_deref().and_then(|id| folder.runs.of(id));
+    let Some(worker) = worker else {
+        task.status = TaskStatus::Ready;
+        "đã yêu cầu sửa chữa; nhân viên gốc không còn tồn tại".clone_into(&mut task.route_reason);
+        put_task(folder, &task).await?;
+        folder.runs.release_task(task_id);
+        folder.runs.request_dispatch(None);
+        return Ok(());
+    };
+    let attempt_id = CsprngIds.next_id();
+    let attempt = json!({
+        "id": attempt_id, "taskId": task.id, "sessionId": worker.session_id,
+        "runEpoch": worker.run_epoch, "startedAt": co::now(), "status": "running",
+        "changes": [], "evidenceIds": [],
+    });
+    task.status = TaskStatus::ChangesRequested;
+    task.attempt_ids.push(attempt_id.clone());
+    task.route_reason = format!(
+        "được {} yêu cầu sửa chữa",
+        crate::company::chat::role_label(&run.role)
+    );
+    {
+        let _turn = folder.coordinator.turn().await;
+        co::commit(
+            folder,
+            vec![
+                co::put("task", &task.id, co::to_json(&task))?,
+                co::put("attempt", &attempt_id, attempt)?,
+            ],
+        )?;
+    }
+    // The repair names the task and attempt ids: `company_task_result` takes both.
+    let text = format!(
+        "The reviewers asked for changes on {} (task id {}, attempt id {attempt_id}). Repair the work inside the same write scopes and report again with company_task_result.",
+        task.code, task.id
+    );
+    let dist_dir = folder.runs.dist_dir().unwrap_or_default();
+    folder
+        .runs
+        .dispatch(
+            folder,
+            &worker.session_id,
+            &text,
+            "follow_up",
+            &[],
+            &dist_dir,
+        )
+        .await
+}
+
+/// `maybePublishReport` (`companyRuntime.ts:3390-3398`): once every task of the Contract is
+/// done, a Judge publishes the final report.
+async fn maybe_publish_report(folder: &Folder, contract_id: &str) -> Result<(), Failure> {
+    let Some(contract) = folder
+        .store()
+        .state()
+        .contracts
+        .get(contract_id)
+        .map(co::to_json)
+    else {
+        return Ok(());
+    };
+    let open = contract["tasks"]
+        .as_array()
+        .is_some_and(|tasks| tasks.iter().any(|t| t["status"] != "done"));
+    if open {
+        return Ok(());
+    }
+    let instruction = format!(
+        "Every task in {} is done. Publish the final report with company_report.",
+        contract["code"].as_str().unwrap_or_default()
+    );
+    crate::company::review::dispatch_reviewer(folder, "judge", &contract, &instruction).await
 }

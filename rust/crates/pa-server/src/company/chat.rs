@@ -53,7 +53,7 @@ fn failed(error: impl std::fmt::Display) -> Failure {
 pub const SESSION_ROLES: [&str; 6] = ["director", "advisor", "worker", "qa", "judge", "chat"];
 
 /// `ROLE_LABELS`.
-fn role_label(role: &str) -> &str {
+pub(crate) fn role_label(role: &str) -> &str {
     match role {
         "director" => "Giám đốc",
         "advisor" => "Cố vấn",
