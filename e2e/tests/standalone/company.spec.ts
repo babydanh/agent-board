@@ -96,8 +96,10 @@ test(
       await tabs.getByRole('button', { name: 'Chi tiết', exact: true }).click();
       // The report names the file that changed and says the requirement passed
       // (a satisfied requirement reads "Đã đạt").
+      // The Judge writes the report after the task lands in Xong, so the panel can still read
+      // "Chưa có báo cáo" for a moment; wait for it as long as for the task itself.
       const report = drawer.getByTestId('report-panel');
-      await expect(report).toContainText('result.txt');
+      await expect(report).toContainText('result.txt', { timeout: 90_000 });
       await expect(report).toContainText('Đã đạt');
 
       await page.screenshot({
