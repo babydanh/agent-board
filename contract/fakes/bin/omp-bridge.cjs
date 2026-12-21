@@ -8,7 +8,8 @@
  * scenario "company-chain": each role calls its company tools from the ids in its instruction
  * (Director submits a one-task Contract, Advisor approves it, Worker reports one change, QA runs
  * the approved commands and passes, Judge passes and publishes the report when asked); every
- * call and its answer is appended to omp-bridge-steps.jsonl in the fakes' state directory.
+ * call (when it is made) and its answer (under the call's id) are appended to omp-bridge-steps.jsonl
+ * in the fakes' state directory.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -45,17 +46,20 @@ function runSession(extension, config) {
   };
   const schema = () => new Proxy(function () {}, { get: () => schema, apply: () => schema() });
   // One company tool call through the extension's own tool; the answer, parsed when it is JSON.
+  // Each call is logged when it is made and its answer when it comes back, under one id. A role
+  // runs only once an earlier call dispatched it, so the order calls are made in is the chain's
+  // own; answers from different role processes land in whatever order the OS delivers them (the
+  // Node board answers the Director only after the Advisor it dispatched is already running).
   const call = async (name, payload) => {
+    const id = `${process.pid}-${++calls}`;
+    const steps = path.join(process.env.CONTRACT_FAKES_STATE, 'omp-bridge-steps.jsonl');
+    fs.appendFileSync(steps, JSON.stringify({ id, role, tool: name }) + '\n');
     const tool = tools.get(name);
     const result = tool
-      ? await tool.execute(`fake-call-${++calls}`, payload, { agent: { kind: 'main' } })
+      ? await tool.execute(`fake-call-${calls}`, payload, { agent: { kind: 'main' } })
       : { content: [{ type: 'text', text: `${name} is not registered` }], isError: true };
     const text = result.content?.[0]?.text ?? '';
-    const step = { role, tool: name, isError: result.isError === true, text };
-    fs.appendFileSync(
-      path.join(process.env.CONTRACT_FAKES_STATE, 'omp-bridge-steps.jsonl'),
-      JSON.stringify(step) + '\n',
-    );
+    fs.appendFileSync(steps, JSON.stringify({ id, isError: result.isError === true, text }) + '\n');
     try {
       return JSON.parse(text);
     } catch {

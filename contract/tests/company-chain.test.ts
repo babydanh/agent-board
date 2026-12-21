@@ -68,14 +68,20 @@ afterAll(async () => {
   await board?.stop();
 });
 
+/**
+ * The answered calls in the order they were made. The fake logs a call when it is made and its
+ * answer later under the call's id: role processes get their answers back in no fixed order.
+ */
 function steps(): Step[] {
   const file = path.join(board.fakes?.state ?? '', 'omp-bridge-steps.jsonl');
   if (!fs.existsSync(file)) return [];
-  return fs
-    .readFileSync(file, 'utf-8')
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as Step);
+  const made = new Map<string, Partial<Step>>();
+  for (const line of fs.readFileSync(file, 'utf-8').split('\n')) {
+    if (line.trim() === '') continue;
+    const { id, ...entry } = JSON.parse(line) as Partial<Step> & { id: string };
+    made.set(id, { ...made.get(id), ...entry });
+  }
+  return [...made.values()].filter((step): step is Step => step.text !== undefined);
 }
 
 /** One correlated request; its first reply. */
