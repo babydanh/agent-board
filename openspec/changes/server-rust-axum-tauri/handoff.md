@@ -73,3 +73,17 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
 
 - Non-Windows desktop: no socket-owner query yet, so the app never trusts even its own server on macOS/Linux. Needed before any macOS/Linux build is used.
 - Push feat/rust-server to a remote so CI (rust, contract on 3 OS, domain-edges) runs? Needs the user's choice of remote (mine or private).
+
+## Vòng CI 2 trên PR #11 (2026-12-21, cc-04a211ee, f883c735..6c90715d)
+
+- Xanh ở run 50835169591: Rust ubuntu, Rust windows, Contract ubuntu. Đỏ: Rust macOS, Contract windows, Contract macOS, CI (SERVER_TEST, E2E company.spec).
+- Còn mở:
+  - E2E [in-process]: sau Ctrl+Shift+Enter trang hiện "Đang kết nối lại…", câu hỏi không tới. Log host không có trong artifact; cần bật log host vào artifact rồi đọc.
+  - Contract windows: TC-CONF-RUN-01 (claude run) hỏng ở cả Node lẫn Rust, chưa đọc lỗi.
+  - Contract macOS: herdr stub+Rust vẫn herdr_unavailable dù socket fake đã ngắn (b1eea626); còn có thể là đường dẫn socket khác (HERDR_SOCKET_PATH các ca khác, hoặc /private realpath). projects stub+Rust chưa đọc.
+  - Webview: scope '' giữ needsSnapshot mãi trên host không registry (snapshot gắn workspaceRoot, frame live không gắn); có từ trước, review ghi lại.
+- Nguyên nhân đã loại (company::runs::tests::roles, "timed out waiting for …" ở runs_tests.rs:383, the_report_request_waits_for_a_judge đỏ trên CI Linux rồi macOS):
+  - Không phải race trạng thái kiểu a_failed_review (đã sửa ở 782bf5b4): chèn trễ đồng bộ vào call() để ép thứ tự xấu thì ca judge vẫn xanh.
+  - Không tái hiện trên Windows; 6 vòng trong container Linux (--init) ra 3 ca đỏ khác nhau (a_reviewer_waits_for_a_free_runner_slot, a_chat_prompt_runs_omp_and_a_dead_child_crashes_its_session), cùng một dạng hết 5 s của helper until() khi máy tải nặng.
+  - Không tăng timeout theo yêu cầu. Bước tiếp: log thứ tự frame của ca judge trên CI macOS.
+- Ràng buộc: không đổi (đã so).
