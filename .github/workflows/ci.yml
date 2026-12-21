@@ -29,7 +29,7 @@ jobs:
   ci:
     name: CI
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -137,6 +137,16 @@ jobs:
         continue-on-error: true
 
       # --- Server Tests (require build for hook script) ---
+
+      # The conformance suites build the Rust serve example from parallel workers: install the
+      # pinned toolchain and build it once, or each worker runs its own rustup and they collide.
+      - name: Rust toolchain for the conformance suites
+        id: rust_serve
+        if: always() && steps.build.outcome == 'success' && steps.install_dependencies.outcome == 'success'
+        working-directory: rust
+        run: |
+          rustup show
+          cargo build -p pa-services --example serve --locked
 
       - name: Server Tests
         id: server_test
