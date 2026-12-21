@@ -135,12 +135,11 @@ pub fn build_company_report(
             for change in &attempt.changes {
                 let key = format!("{}:{}", co::wire(&change.kind), change.path);
                 let value = co::to_json(change);
-                match at.get(&key) {
-                    Some(&index) => changes[index] = value,
-                    None => {
-                        at.insert(key, changes.len());
-                        changes.push(value);
-                    }
+                if let Some(&index) = at.get(&key) {
+                    changes[index] = value;
+                } else {
+                    at.insert(key, changes.len());
+                    changes.push(value);
                 }
             }
             for id in &attempt.evidence_ids {

@@ -460,11 +460,11 @@ pub async fn company_verify(
         (task_id, attempt_id, command_id),
     )
     .await?;
-    let owned = Owned {
-        session_id: session_id.to_owned(),
-        task_id: task_id.to_owned(),
-        attempt_id: attempt_id.to_owned(),
-        command_id: command_id.to_owned(),
+    let owned = RunIds {
+        session: session_id.to_owned(),
+        task: task_id.to_owned(),
+        attempt: attempt_id.to_owned(),
+        command: command_id.to_owned(),
     };
     tokio::spawn(finish(Arc::clone(folder), plan, running, owned, run_epoch))
         .await
@@ -472,11 +472,11 @@ pub async fn company_verify(
 }
 
 /// The ids of one run, owned by its task.
-struct Owned {
-    session_id: String,
-    task_id: String,
-    attempt_id: String,
-    command_id: String,
+struct RunIds {
+    session: String,
+    task: String,
+    attempt: String,
+    command: String,
 }
 
 /// The run, its commit and its log line; the second half of `verifyTask`.
@@ -484,14 +484,14 @@ async fn finish(
     folder: Arc<Folder>,
     plan: Plan,
     mut running: Running,
-    owned: Owned,
+    owned: RunIds,
     run_epoch: i64,
 ) -> Result<Value, Failure> {
-    let Owned {
-        session_id,
-        task_id,
-        attempt_id,
-        command_id,
+    let RunIds {
+        session: session_id,
+        task: task_id,
+        attempt: attempt_id,
+        command: command_id,
     } = &owned;
     let outcome = execute(&folder, &plan.approved, &running.cancel).await;
     running.ended = true;
