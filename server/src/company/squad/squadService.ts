@@ -470,6 +470,11 @@ export class SquadService {
     );
   }
 
+  /** Resolves once the writes already queued are on disk (a failed one is recorded, not thrown). */
+  written(): Promise<void> {
+    return this.writeChain;
+  }
+
   /** Stops the leader processes and the listeners. Turns that were in flight are not saved. */
   dispose(): void {
     this.disposed = true;

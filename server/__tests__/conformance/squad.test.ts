@@ -788,6 +788,24 @@ for (const implementation of implementations) {
       );
     });
 
+    // A folder closed right after a background commit (here the leader's proposal, which no command
+    // awaits) must not leave that save running: a reopen would read the state before it.
+    it('TC-CONF-SQ-CLOSE-02 dispose returns once the last commit of a big squad is on disk', async () => {
+      await openBig();
+      await regular();
+      const runId = await o().squad.service.request({ requestId: rid(), text: 'Việc mới' });
+      await until('a leader turn', () => world.leader.turns.length === 1);
+      world.leader.turns[0]?.answer.resolve(proposal());
+      await until('the proposal on the board', () =>
+        squadMessages(world)
+          .at(-1)
+          ?.runs.some((run) => run.id === runId && run.status === 'proposed'),
+      );
+      await o().squad.dispose();
+      const saved = JSON.parse(world.file() ?? '{}') as { runs: { id: string; status: string }[] };
+      expect(saved.runs.find((run) => run.id === runId)?.status).toBe('proposed');
+    });
+
     it.runIf(implementation.rust)(
       'TC-CONF-SQ-CLOSE-01 the squad close outlasts the work items close: the lock stays and acquire is a follower',
       async () => {

@@ -105,8 +105,11 @@ export async function startSquad(options: SquadWiringOptions): Promise<SquadWiri
   await service.load();
   return {
     service,
-    dispose(): void {
+    // The close returns once the commits made before it are on disk, as Rust's squad.dispose
+    // flushes: a reopen of the folder must not read the state before them.
+    async dispose(): Promise<void> {
       service.dispose();
+      await service.written();
     },
   };
 }
