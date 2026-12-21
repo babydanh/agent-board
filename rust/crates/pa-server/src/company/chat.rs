@@ -1,6 +1,7 @@
-//! The chat commands that need a live OMP run (`companyRuntime.ts` + `companyCoordinatorRuntime.ts`):
-//! a chat prompt, a new chat, resuming an OMP file, and what a session describes about itself.
-//! Company-mode prompts (Director planning, role briefs) are not served by this engine yet.
+//! The commands that need a live OMP run (`companyRuntime.ts` + `companyCoordinatorRuntime.ts`):
+//! a prompt (a chat prompt as typed; a company prompt at the Director's planning turn or wrapped
+//! in its session's role brief), a new chat, resuming an OMP file, and what a session describes
+//! about itself.
 //!
 //! Locking: phase 1 of a prompt holds the coordinator queue; the run effects after it take the
 //! queue only around each commit, as Node's `commitRuntimeChanges` does, so a run start never
@@ -25,13 +26,13 @@ use pa_domain::company::work_items::scheduler::squad_workstream_role;
 use pa_protocol::messages::{CompanyRole, CompanySession, CompanySessionStatus, SubmitPromptInput};
 use serde_json::{Map, Value, json};
 
+use crate::company::briefs;
 use crate::company::coordinator as co;
 use crate::company::error::Failure;
 use crate::company::folder::{CsprngIds, Folder};
 use crate::company::os_fs::OsFs;
-use crate::company::route::{Route, route_chat};
+use crate::company::route::{Route, route_chat, route_company};
 use crate::company::runs::StartRequest;
-use crate::ingress::{PENDING_CODE, PENDING_REASON};
 
 /// `COMPANY_MAX_PROMPT_BYTES`.
 const MAX_PROMPT_BYTES: usize = 2 * 1024 * 1024;
@@ -41,10 +42,6 @@ const PROMPT_MEDIA_TYPE: &str = "text/plain; charset=utf-8";
 const TOOL_USAGE_LIMIT: usize = 50;
 const SESSION_INFO_TRANSCRIPT_NOTE: &str = "Không hỏi trực tiếp được phiên, nên số liệu lấy từ transcript omp đã lưu. Danh sách kỹ năng chỉ gồm các kỹ năng đã được đọc trong transcript.";
 const SESSION_INFO_RECORD_NOTE: &str = "Không hỏi trực tiếp được phiên và không đọc được transcript omp, nên chỉ có số liệu từ bản ghi công ty.";
-
-fn pending() -> Failure {
-    Failure::new(PENDING_CODE, PENDING_REASON)
-}
 
 fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new("company_command_failed", error.to_string())
@@ -110,6 +107,7 @@ async fn reopen(
     mut session: CompanySession,
     run_epoch: i64,
 ) -> Result<CompanySession, Failure> {
+    folder.runs.forget_handoff(&session.id);
     session.run_epoch = run_epoch;
     session.status = CompanySessionStatus::Starting;
     session.last_used_at = co::now();
@@ -264,7 +262,8 @@ async fn acquire_new(
     }
 }
 
-/// `acquireSession` for a chat route.
+/// `acquireSession`: the routed session (a parked one reopened at the next epoch), else a new
+/// one for the route's role in its workstream.
 async fn acquire(
     folder: &Folder,
     route: &Route,
@@ -282,7 +281,12 @@ async fn acquire(
         return Ok(existing);
     }
     let short: String = prompt_id.chars().take(8).collect();
-    acquire_new(folder, "chat", &format!("chat-{short}"), None).await
+    let prefix = if route.role == "chat" { "chat" } else { "ws" };
+    let workstream = route
+        .workstream_id
+        .clone()
+        .unwrap_or_else(|| format!("{prefix}-{short}"));
+    acquire_new(folder, &route.role, &workstream, None).await
 }
 
 /// Phase 1 of `submitPrompt`: the prompt and its raw text are durable before anything runs.
@@ -398,21 +402,19 @@ fn routing_state(folder: &Folder) -> Value {
     json!({ "sessions": sessions, "contracts": contracts })
 }
 
-/// `submitPrompt` + `onPromptSubmitted` for a chat prompt; the session that took it.
+/// `submitPrompt` + `onPromptSubmitted`; the session that took the prompt.
 ///
 /// # Errors
 /// Node's validation refusals, `prompt_undeliverable`, the pool's and the run's failures;
-/// `attachments_unsupported` or an attachment refusal; `engine_rust_pending` before anything is
-/// written for a company prompt.
+/// `attachments_unsupported` or an attachment refusal; a company turn's `role_profile_missing`
+/// or `role_tools_policy_conflict`.
 pub async fn submit(
     folder: &Folder,
     dist_dir: &Path,
     prompt: &Map<String, Value>,
     request_id: &str,
 ) -> Result<Option<String>, Failure> {
-    if prompt.get("mode").and_then(Value::as_str) != Some("chat") {
-        return Err(pending());
-    }
+    let chat = prompt.get("mode").and_then(Value::as_str) == Some("chat");
     let mut raw = prompt.clone();
     if !raw.get("requestId").is_some_and(Value::is_string) {
         raw.insert("requestId".to_owned(), json!(request_id));
@@ -422,20 +424,23 @@ pub async fn submit(
     if input.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
         assert_attachments_supported(folder, dist_dir).await?;
     }
-    let (text, delivery, target) = (
+    let (text, delivery, target, contract) = (
         input.text.clone(),
         co::wire(&input.delivery),
         input.target_session_id.clone(),
+        input.target_contract_id.clone(),
     );
     let prompt_id = record_prompt(folder, input).await?;
-    let route = route_chat(
-        &routing_state(folder),
-        &delivery,
-        target.as_deref().filter(|t| !t.is_empty()),
-    )
-    .map_err(|reason| Failure::new("prompt_undeliverable", reason))?;
+    let target = target.as_deref().filter(|t| !t.is_empty());
+    let routed = if chat {
+        route_chat(&routing_state(folder), &delivery, target)
+    } else {
+        let contract = contract.as_deref().filter(|c| !c.is_empty());
+        route_company(&routing_state(folder), &delivery, target, contract)
+    };
+    let route = routed.map_err(|reason| Failure::new("prompt_undeliverable", reason))?;
     let session = acquire(folder, &route, &prompt_id).await?;
-    let attachments = {
+    let (attachments, stored) = {
         let _turn = folder.coordinator.turn().await;
         let stored = folder.store().state().prompts.get(&prompt_id).cloned();
         let stored = stored.ok_or_else(|| {
@@ -451,14 +456,23 @@ pub async fn submit(
         }
         value["routingReason"] = json!(route.reason);
         co::commit(folder, vec![co::put("prompt", &prompt_id, value)?])?;
-        stored.attachments.unwrap_or_default()
+        (stored.attachments.clone().unwrap_or_default(), stored)
+    };
+    // A chat prompt reaches its session as typed; a company prompt is wrapped in the role brief
+    // (and the planning rules for the Director).
+    let turn = if chat {
+        text
+    } else if co::wire(&session.role) == "director" {
+        briefs::planning(folder, &session, &stored, &text)?
+    } else {
+        briefs::compose(folder, &session, &text)?
     };
     folder
         .runs
         .dispatch(
             folder,
             &session.id,
-            &text,
+            &turn,
             &delivery,
             &attachments,
             dist_dir,

@@ -2,6 +2,7 @@
 //! services in process and the client command dispatcher.
 
 pub mod boot;
+pub mod briefs;
 pub mod broker;
 pub mod chat;
 pub mod claude_log;

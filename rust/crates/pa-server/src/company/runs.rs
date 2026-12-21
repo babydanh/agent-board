@@ -195,6 +195,9 @@ pub struct Runs {
     /// `UsageLedger`'s dedupe keys (`<nativeSessionId> <nativeEntryId>`), read from the
     /// journaled usage on first use.
     usage_seen: Mutex<Option<HashSet<String>>>,
+    /// `handoffs`: the handoff each session last went idle with, carried into its next company
+    /// turn until the session is reopened.
+    handoffs: Mutex<HashMap<String, String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -475,6 +478,17 @@ impl Runs {
                 .collect()
         });
         seen.insert(key.to_owned())
+    }
+
+    /// The handoff the session last went idle with.
+    #[must_use]
+    pub fn handoff(&self, session_id: &str) -> Option<String> {
+        lock(&self.handoffs).get(session_id).cloned()
+    }
+
+    /// Drops a session's handoff (`reopenSession`).
+    pub fn forget_handoff(&self, session_id: &str) {
+        lock(&self.handoffs).remove(session_id);
     }
 
     /// Whether the folder closed its runs (no run starts any more).
@@ -1122,6 +1136,7 @@ fn record_idle(folder: &Folder, run: &Run) -> Result<(), Failure> {
         CompanySessionLogEntryKind::State,
         "Phiên đang rảnh, chờ chỉ thị tiếp theo.",
     );
+    lock(&folder.runs.handoffs).insert(run.session_id.clone(), text);
     Ok(())
 }
 

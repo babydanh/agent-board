@@ -21,6 +21,27 @@ type Spawned = Arc<Mutex<Vec<(String, SpawnSpec)>>>;
 
 type Keys = Arc<Mutex<std::collections::HashSet<String>>>;
 
+/// Every turn a fake extension received, as (board session, text); session ids are unique, so
+/// tests running at once never read each other's turns.
+static TURNS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn record_turn(session: &str, text: &str) {
+    TURNS
+        .lock()
+        .expect("turns")
+        .push((session.to_owned(), text.to_owned()));
+}
+
+fn turns_of(session: &str) -> Vec<String> {
+    TURNS
+        .lock()
+        .expect("turns")
+        .iter()
+        .filter(|(s, _)| s == session)
+        .map(|(_, text)| text.clone())
+        .collect()
+}
+
 /// A PTY host that starts no process: each spawn runs a fake extension instead. Like the real
 /// host it refuses a second live process under one key.
 struct FakePort {
@@ -156,6 +177,7 @@ async fn fake_extension(env: std::collections::BTreeMap<String, String>) {
         }
         seq += 1;
         let text = frame["text"].as_str().unwrap_or_default();
+        record_turn(&session, text);
         if let Some(rpc) = scripted_rpc(text, &question, seq) {
             let mut rpc = rpc;
             rpc["params"]["sessionId"] = json!(session);
@@ -1141,4 +1163,137 @@ fn a_negative_token_count_is_no_count() {
     let event = json!({ "input": -5, "output": 7.9 });
     assert_eq!(super::count_field(&event, "input"), None);
     assert_eq!(super::count_field(&event, "output"), Some(7));
+}
+
+fn company_prompt(text: &str, delivery: &str, target: Option<&str>) -> Value {
+    let mut prompt =
+        json!({ "text": text, "delivery": delivery, "mode": "company", "requestId": "p1" });
+    if let Some(target) = target {
+        prompt["targetSessionId"] = json!(target);
+    }
+    json!({ "prompt": prompt })
+}
+
+// TC-COMPANY-PROMPT-01: a company prompt opens a workstream at the Director, whose first turn is
+// the role brief, the fragment table and the verbatim prompt; a follow-up to that Director is a
+// planning turn too (Node plans every company prompt a Director takes), after its idle handoff.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_company_prompt_reaches_the_director_with_its_role_brief() {
+    let f = Fixture::open("company-prompt");
+    let replies = f
+        .run(
+            "companyPromptSubmit",
+            company_prompt("Làm trang chủ", "prompt", None),
+        )
+        .await
+        .expect("submit");
+    let id = replies[0]["sessionId"].as_str().expect("routed").to_owned();
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    let session = f.session(&id);
+    assert_eq!(session["role"], "director");
+    let prompt = f
+        .folder
+        .store()
+        .state()
+        .prompts
+        .values()
+        .next()
+        .cloned()
+        .expect("prompt");
+    let short: String = prompt.id.chars().take(8).collect();
+    assert_eq!(session["workstreamId"], format!("ws-{short}"));
+    assert_eq!(
+        prompt.routing_reason.as_deref(),
+        Some(
+            "Không có hợp đồng hay workstream đã duyệt nào khớp với prompt này, nên Director mở một workstream mới."
+        )
+    );
+    let first = turns_of(&id).first().cloned().expect("first turn");
+    let fragment = &prompt.fragments[0];
+    assert!(
+        first.starts_with(&format!(
+            "{}\n\n# Role: director\n",
+            crate::company::briefs::COMMON
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains("\n## Current work\n\nPlan the Contract for prompt "),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("\n\n- fragment {} (chars 0-13): Làm trang chủ\n\nVerification profiles: none were discovered", fragment.id)),
+        "{first}"
+    );
+    assert!(
+        first.ends_with(&format!(
+            "\n\n--- user prompt {} (verbatim) ---\nLàm trang chủ\n",
+            prompt.id
+        )),
+        "{first}"
+    );
+
+    a_director_follow_up_is_a_planning_turn_after_its_handoff(&f, &id, &session, &prompt.id).await;
+}
+
+/// The second half of TC-COMPANY-PROMPT-01.
+async fn a_director_follow_up_is_a_planning_turn_after_its_handoff(
+    f: &Fixture,
+    id: &str,
+    session: &Value,
+    first_prompt: &str,
+) {
+    f.run(
+        "companyPromptSubmit",
+        company_prompt("tiếp", "follow_up", Some(id)),
+    )
+    .await
+    .expect("follow-up");
+    f.until("second turn", |_| turns_of(id).len() == 2).await;
+    let artifact = session["handoffArtifactId"]
+        .as_str()
+        .expect("handoff")
+        .to_owned();
+    let page = f
+        .folder
+        .store()
+        .read_artifact(&artifact, 0.0, 65536.0)
+        .expect("artifact");
+    let handoff = String::from_utf8(
+        base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            &page.data_base64,
+        )
+        .expect("base64"),
+    )
+    .expect("utf8");
+    let second = turns_of(id)[1].clone();
+    let follow = f
+        .folder
+        .store()
+        .state()
+        .prompts
+        .values()
+        .find(|p| p.id != first_prompt)
+        .cloned()
+        .expect("second prompt");
+    assert!(
+        second.starts_with(crate::company::briefs::COMMON),
+        "{second}"
+    );
+    assert!(
+        second.contains(&format!(
+            "\n## Current work\n\n{handoff}\n\nPlan the Contract for prompt {}.",
+            follow.id
+        )),
+        "{second}"
+    );
+    assert!(
+        second.ends_with(&format!(
+            "--- user prompt {} (verbatim) ---\ntiếp\n",
+            follow.id
+        )),
+        "{second}"
+    );
 }
