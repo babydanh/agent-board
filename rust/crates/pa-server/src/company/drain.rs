@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use pa_protocol::messages::{Contract, ContractStatus};
+use pa_protocol::messages::{CompanySession, Contract, ContractStatus};
 use serde_json::json;
 
 use crate::company::briefs;
@@ -21,6 +21,11 @@ use crate::company::folder::Folder;
 /// # Errors
 /// The first task that could not start (its lock and leases already given back).
 pub(crate) async fn drain(folder: &Arc<Folder>) -> Result<(), Failure> {
+    // A pass needs the board's `dist/` a command named; until one does (after a restart), it
+    // starts nothing and the next command that names it asks again.
+    if folder.runs.dist_dir().is_none() {
+        return Ok(());
+    }
     let (contracts, sessions) = {
         let _turn = folder.coordinator.turn().await;
         let store = folder.store();
@@ -50,10 +55,13 @@ pub(crate) async fn drain(folder: &Arc<Folder>) -> Result<(), Failure> {
         let plan = folder
             .runs
             .with_scheduler(folder, |scheduler| scheduler.plan(&contract, &sessions));
-        for task_id in plan.dispatch {
-            // Node leaves a task that failed to start holding its lock; here it goes back.
-            if let Err(error) = start_task_attempt(folder, &task_id).await {
-                folder.runs.release_task(&task_id);
+        for (index, task_id) in plan.dispatch.iter().enumerate() {
+            if let Err(error) = start_task_attempt(folder, task_id).await {
+                // The pass stops (Node's throw); the tasks it never reached give back the lock
+                // and leases the plan granted them, so they stay runnable.
+                for rest in &plan.dispatch[index + 1..] {
+                    folder.runs.release_task(rest);
+                }
                 return Err(error);
             }
         }
@@ -61,13 +69,37 @@ pub(crate) async fn drain(folder: &Arc<Folder>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `startTaskAttempt`.
+/// `startTaskAttempt`. A task that fails before its attempt is recorded gives its lock and
+/// leases back; once recorded running on a session it keeps them, as Node does.
 async fn start_task_attempt(folder: &Arc<Folder>, task_id: &str) -> Result<(), Failure> {
-    let Some(task) = folder.store().state().tasks.get(task_id).cloned() else {
+    let started = record_attempt(folder, task_id).await;
+    if !matches!(started, Ok(Some(_))) {
+        folder.runs.release_task(task_id);
+    }
+    let Some((assigned, instruction)) = started? else {
         return Ok(());
     };
-    let Some(session) = chat::acquire_worker(folder, &task).await? else {
+    let text = briefs::compose(folder, &assigned, &instruction)?;
+    let Some(dist_dir) = folder.runs.dist_dir() else {
         return Ok(());
+    };
+    folder
+        .runs
+        .dispatch(folder, &assigned.id, &text, "prompt", &[], &dist_dir)
+        .await
+}
+
+/// The attempt, the task's run and the session's assignment in one commit; the assigned session
+/// and its instruction, or None when there is nothing to start.
+async fn record_attempt(
+    folder: &Arc<Folder>,
+    task_id: &str,
+) -> Result<Option<(CompanySession, String)>, Failure> {
+    let Some(task) = folder.store().state().tasks.get(task_id).cloned() else {
+        return Ok(None);
+    };
+    let Some(session) = chat::acquire_worker(folder, &task).await? else {
+        return Ok(None);
     };
     let attempt_id = crate::discovery::random_uuid()
         .map_err(|e| Failure::new("company_command_failed", e.to_string()))?;
@@ -99,18 +131,10 @@ async fn start_task_attempt(folder: &Arc<Folder>, task_id: &str) -> Result<(), F
         )?;
         folder.store().state().sessions.get(&session.id).cloned()
     };
-    let Some(assigned) = assigned else {
-        return Ok(());
-    };
     // The tool call needs both ids, so the instruction names both.
     let instruction = format!(
         "Implement task {} (task id {}, attempt id {attempt_id}): {}. Report the outcome with company_task_result.",
         task.code, task.id, task.title
     );
-    let text = briefs::compose(folder, &assigned, &instruction)?;
-    let dist_dir = folder.runs.dist_dir();
-    folder
-        .runs
-        .dispatch(folder, &assigned.id, &text, "prompt", &[], &dist_dir)
-        .await
+    Ok(assigned.map(|assigned| (assigned, instruction)))
 }

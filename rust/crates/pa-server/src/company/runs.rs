@@ -132,6 +132,11 @@ impl Run {
         self.state().approvals.insert(digest.to_owned())
     }
 
+    /// Approvals raised and not answered yet (their questions may still be on the way).
+    pub(crate) fn held_approvals(&self) -> usize {
+        self.state().approvals.len()
+    }
+
     /// An answered approval releases exactly its call; false when the run never held it.
     pub(crate) fn release_approval(&self, digest: &str) -> bool {
         self.state().approvals.remove(digest)
@@ -550,9 +555,9 @@ impl Runs {
         }
     }
 
-    /// The board's `dist/` a dispatched run starts with.
-    pub(crate) fn dist_dir(&self) -> PathBuf {
-        lock(&self.dist_dir).clone().unwrap_or_default()
+    /// The board's `dist/` a dispatched run starts with, once a command named it.
+    pub(crate) fn dist_dir(&self) -> Option<PathBuf> {
+        lock(&self.dist_dir).clone()
     }
 
     /// `requestDispatch`: one pass of `drainDispatch` at a time; a request while one runs
@@ -917,6 +922,7 @@ impl Runs {
         attachments: &[PromptAttachment],
         dist_dir: &Path,
     ) -> Result<(), Failure> {
+        *lock(&self.dist_dir) = Some(dist_dir.to_path_buf());
         // Refused before the session is marked busy: nothing is sent and nothing claims it was.
         let images = attachment_images(folder, attachments)?;
         let request_id = crate::discovery::random_uuid()

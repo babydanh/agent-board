@@ -454,7 +454,8 @@ fn raise_approval(
         args,
     });
     // One run may not flood the board with approvals (Node has no cap); a refusal stays a no.
-    let pending = pending_questions(folder, &run.session_id, run.run_epoch);
+    // Approvals still being written count too, so parallel calls cannot pass the cap together.
+    let pending = pending_questions(folder, &run.session_id, run.run_epoch) + run.held_approvals();
     if pending >= MAX_PENDING_QUESTIONS {
         return format!("This run already waits on {pending} questions.");
     }

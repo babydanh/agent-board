@@ -342,3 +342,80 @@ async fn an_approved_contract_starts_its_task_on_a_worker_run() {
     assert_eq!(attempts, 1, "a running task is not started twice");
     assert_eq!(turns_of(&id).len(), 1);
 }
+
+// TC-COMPANY-APPROVE-02 (companyRuntime.ts:2101-2126): a task that cannot start stops the pass;
+// the task that failed and the tasks after it give back the locks and leases the plan granted, so
+// they are planned again instead of waiting as already dispatched forever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_that_cannot_start_leaks_no_lock() {
+    let f = Fixture::open("approve-leak");
+    let (mut t1, mut t2) = (task("t1", "c1", "planned"), task("t2", "c1", "planned"));
+    t1["writeScopes"][0]["path"] = json!("src");
+    t2["code"] = json!("PA-T0002");
+    t2["writeScopes"][0]["path"] = json!("docs");
+    let mut settings = co::to_json(&f.folder.store().state().settings);
+    settings["roleProfiles"]
+        .as_object_mut()
+        .expect("profiles")
+        .remove("worker");
+    seed(
+        &f,
+        vec![
+            put(
+                "contract",
+                "c1",
+                &contract("c1", "awaiting_approval", &[t1.clone(), t2.clone()]),
+            ),
+            put("task", "t1", &t1),
+            put("task", "t2", &t2),
+            put("settings", "settings", &settings),
+        ],
+    );
+    let decision = json!({ "contractId": "c1", "revision": 1, "decision": "approve" });
+    f.run("companyContractDecision", decision)
+        .await
+        .expect("approve");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        sessions_of(&f, "worker").len(),
+        0,
+        "no worker profile, no worker"
+    );
+    let mut live = f.folder.store().state().contracts["c1"].clone();
+    live.tasks = vec![
+        serde_json::from_value(t1).expect("t1"),
+        serde_json::from_value(t2).expect("t2"),
+    ];
+    let plan = f
+        .folder
+        .runs
+        .with_scheduler(&f.folder, |s| s.plan(&live, &[]));
+    assert_eq!(plan.dispatch, ["t1", "t2"], "{:?}", plan.waiting);
+}
+
+// TC-COMPANY-APPROVE-03: after a restart no command has named the board's dist/ yet, so an idle
+// run's dispatch pass starts nothing (it would resolve the extension against the process cwd).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_dispatch_before_a_command_names_the_dist_dir() {
+    let f = Fixture::open("approve-dist");
+    let t1 = task("t1", "c1", "planned");
+    seed(
+        &f,
+        vec![
+            put(
+                "contract",
+                "c1",
+                &contract("c1", "approved", std::slice::from_ref(&t1)),
+            ),
+            put("task", "t1", &t1),
+        ],
+    );
+    f.folder.runs.request_dispatch(None);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(sessions_of(&f, "worker").len(), 0);
+    f.folder
+        .runs
+        .request_dispatch(Some(std::path::Path::new("dist")));
+    f.until("worker session", |f| sessions_of(f, "worker").len() == 1)
+        .await;
+}
