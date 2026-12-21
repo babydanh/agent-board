@@ -59,7 +59,31 @@ async function start(): Promise<void> {
       })),
   });
   await herdr.until(() => herdr.requestsTo('agent.list').length > 0);
+  await folderSettingsApplied();
   conn = await connect(board);
+}
+
+/**
+ * Opening the folder applies its inherited settings in the background (cli.ts
+ * onFoldersChanged -> projects.refreshSettings), which commits the work items once
+ * (revision 1). The golden is recorded after that commit, so wait for it on a probe
+ * connection; a request sent before it would read the transient revision 0.
+ */
+async function folderSettingsApplied(): Promise<void> {
+  const probe = await connect(board);
+  try {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const from = probe.messages.length;
+      probe.send({ type: 'companySnapshotRequest', requestId: rid(99) });
+      const items = await probe.waitFor('companyWorkItems', from);
+      if (typeof items.revision === 'number' && items.revision >= 1) return;
+      if (Date.now() > deadline) throw new Error('the folder settings were never applied');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } finally {
+    probe.close();
+  }
 }
 
 async function stop(): Promise<void> {
