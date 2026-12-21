@@ -91,7 +91,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -105,6 +105,23 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Build the CLI bundle
         run: node esbuild.js
+      # node-pty 1.1.0 ships prebuilds/darwin-*/spawn-helper without its exec bit, so the PTY
+      # helper's first spawn fails with "posix_spawnp failed" (the terminal uses @lydell/node-pty).
+      - name: node-pty spawn-helper is executable (macOS)
+        if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper
+      # The conformance suites build the pa-services serve example from parallel workers: with the
+      # pinned toolchain missing, each one ran its own rustup install and they collided.
+      - name: Rust toolchain from rust-toolchain.toml
+        working-directory: rust
+        run: rustup show
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the serve example once (the conformance suites share it)
+        working-directory: rust
+        run: cargo build -p pa-services --example serve --locked
       - name: Contract suite
         run: npm run test:contract
       - name: Service conformance (Node and Rust implementations)
