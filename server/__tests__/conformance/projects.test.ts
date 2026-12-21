@@ -470,8 +470,10 @@ function norm<T>(value: T, world: World): T {
       if (!ids.has(id)) ids.set(id, `<id${ids.size}>`);
       return ids.get(id) ?? id;
     });
+  // A pid only as a whole number: its digits may also sit inside a commit sha.
   for (const child of world.sleepers)
-    if (child.pid !== undefined) text = text.split(String(child.pid)).join('<pid>');
+    if (child.pid !== undefined)
+      text = text.replace(new RegExp(`(?<![0-9A-Za-z])${child.pid}(?![0-9A-Za-z])`, 'g'), '<pid>');
   return JSON.parse(text) as T;
 }
 
@@ -1426,4 +1428,15 @@ describe('TC-PROJECTS-FILES-01 projects.json: each side reads what the other wro
     },
     600_000,
   );
+});
+
+describe('TC-CONF-PROJ-NORM-01 normalization', () => {
+  it('a pid is replaced only as a whole number, never inside a sha that holds its digits', () => {
+    const world = { root: path.join(os.tmpdir(), 'pa-norm-root'), sleepers: [{ pid: 8172 }] };
+    const sha = 'caeb0d481cd8172c68239d3a72f29d7f7bce773f';
+    expect(norm({ sha, text: 'pid 8172 ended' }, world as unknown as World)).toEqual({
+      sha,
+      text: 'pid <pid> ended',
+    });
+  });
 });
