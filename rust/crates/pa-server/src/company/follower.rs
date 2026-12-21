@@ -13,7 +13,7 @@
 //! subscriber lease and terminal leases per follower; nothing per socket or Node generation.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -23,6 +23,7 @@ use tokio::sync::watch;
 use crate::company::broker::{self, BrokerError};
 use crate::company::error::{Failure, ok};
 use crate::company::fields::{number, object, text};
+use crate::company::folder::Store;
 use crate::ingress::FALLBACK_REQUEST_ID;
 
 /// `COMPANY_HOST_LOCAL_CLIENT`: the client this board's proxied calls are made for.
@@ -142,6 +143,11 @@ pub struct Follower {
     lease: String,
     timeout: Duration,
     snapshot: Mutex<Option<Value>>,
+    /// The folder's store, never loaded: artifacts and logs only (opened on first use).
+    store: Mutex<Option<Arc<Mutex<Store>>>>,
+    /// The home of the Claude transcripts a session log falls back to.
+    home: Option<PathBuf>,
+    namespace: PathBuf,
     /// Session key to the control lease the owner granted this board.
     terminals: Mutex<HashMap<String, String>>,
     stop: watch::Sender<bool>,
@@ -161,7 +167,7 @@ impl Follower {
     /// # Errors
     /// `company_owner_unavailable` without a descriptor or an answering owner.
     pub async fn start(path: &str, namespace: &Path, sink: Sink) -> Result<Arc<Self>, Failure> {
-        Self::start_with(path, namespace, sink, broker::REQUEST_TIMEOUT).await
+        Self::start_with(path, namespace, sink, broker::REQUEST_TIMEOUT, None).await
     }
 
     async fn start_with(
@@ -169,6 +175,7 @@ impl Follower {
         namespace: &Path,
         sink: Sink,
         timeout: Duration,
+        home: Option<PathBuf>,
     ) -> Result<Arc<Self>, Failure> {
         let (endpoint, nonce) = owner_channel(namespace).ok_or_else(owner_unavailable)?;
         let lease = crate::discovery::random_uuid().map_err(|_| owner_unavailable())?;
@@ -179,6 +186,9 @@ impl Follower {
             lease,
             timeout,
             snapshot: Mutex::default(),
+            store: Mutex::default(),
+            home,
+            namespace: namespace.to_path_buf(),
             terminals: Mutex::default(),
             stop: watch::channel(false).0,
         });
@@ -266,6 +276,21 @@ impl Follower {
         };
         poll(Arc::downgrade(self), POLL_INTERVAL, None);
         poll(Arc::downgrade(self), EVENT_POLL_INTERVAL, Some(sink));
+    }
+
+    /// The folder's store at its namespace (Node's follower `services.store`), opened once.
+    fn store(&self) -> Result<Arc<Mutex<Store>>, Failure> {
+        let mut slot = lock(&self.store);
+        if let Some(store) = slot.as_ref() {
+            return Ok(Arc::clone(store));
+        }
+        let fs = crate::company::os_fs::OsFs;
+        let workspace = pa_domain::company::store::canonicalize_workspace(&fs, &self.path)?;
+        let ids = crate::company::folder::CsprngIds;
+        let store = Store::open_dir(fs, ids, self.namespace.clone(), workspace, None)?;
+        let store = Arc::new(Mutex::new(store));
+        *slot = Some(Arc::clone(&store));
+        Ok(store)
     }
 
     /// The owner's last polled projection.
@@ -381,6 +406,20 @@ impl Follower {
                 ])
             }
             "companySessionInfoRequest" => self.session_info(msg, request_id).await,
+            // Node's follower serves these from the folder's own disk (its store and root).
+            "companyFileListRequest"
+            | "companyFileReadRequest"
+            | "companyArtifactRequest"
+            | "companyAttachmentUpload"
+            | "companySessionLogRequest" => {
+                let store = self.store()?;
+                let disk = crate::company::local::Disk {
+                    root: &self.path,
+                    store: &store,
+                    home: self.home.as_deref(),
+                };
+                crate::company::local::run(kind, msg, request_id, &disk)
+            }
             "terminalAttach" => self.attach(msg, request_id).await,
             "terminalInput" | "terminalResize" | "terminalDetach" => {
                 self.terminal(kind, msg, request_id).await
@@ -535,8 +574,19 @@ impl Follower {
                 .await?;
                 Ok(ok(request_id))
             }
-            // Files, artifacts, attachments and the session log read the folder's own disk in
-            // Node's follower; work items and squads have no follower half.
+            // Work items and squads have no follower half (`clientCommands.ts` 1283-1287, 1421-1425).
+            _ if kind.starts_with("companyWorkItem") || kind.starts_with("companyCloud") => {
+                Err(Failure::new(
+                    "company_unavailable",
+                    "Thư mục này chưa sẵn sàng để giao việc.",
+                ))
+            }
+            _ if kind.starts_with("companySquad") || kind == "companyAgentRoleSet" => {
+                Err(Failure::new(
+                    "company_unavailable",
+                    "Thư mục này chưa sẵn sàng để giao cho đội.",
+                ))
+            }
             _ => Err(Failure::new(crate::ingress::PENDING_CODE, PENDING)),
         }
     }
@@ -705,6 +755,7 @@ impl Follower {
 pub struct Followers {
     open: Mutex<HashMap<String, Arc<Follower>>>,
     starting: tokio::sync::Mutex<()>,
+    home: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Followers {
@@ -714,6 +765,15 @@ impl std::fmt::Debug for Followers {
 }
 
 impl Followers {
+    /// The followers of a board whose home is `home` (the Claude transcripts' home).
+    #[must_use]
+    pub fn with_home(home: PathBuf) -> Self {
+        Self {
+            home: Some(home),
+            ..Self::default()
+        }
+    }
+
     /// The follower of the folder at canonical `path`.
     #[must_use]
     pub fn get(&self, path: &str) -> Option<Arc<Follower>> {
@@ -748,7 +808,9 @@ impl Followers {
         if let Some(follower) = self.get(path) {
             return Ok(follower);
         }
-        let follower = Follower::start(path, namespace, sink).await?;
+        let home = self.home.clone();
+        let follower =
+            Follower::start_with(path, namespace, sink, broker::REQUEST_TIMEOUT, home).await?;
         lock(&self.open).insert(crate::egress::path_key(path), Arc::clone(&follower));
         Ok(follower)
     }

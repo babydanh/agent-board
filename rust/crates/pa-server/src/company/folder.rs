@@ -51,36 +51,16 @@ pub struct Folder {
     pub runs: crate::company::runs::Runs,
     /// OMP files being opened right now.
     pub resuming: crate::company::chat::Resuming,
+    /// The viewer leases of the runs' terminals.
+    pub terminal: crate::company::gateway::Gateway,
+    /// What followers may ask of this folder, and the events they drain.
+    pub host: crate::company::host::Host,
 }
 
-/// Why a folder another live process owns is not opened (no follower mode under rust yet).
-const FOLLOWER_PENDING: &str = "Thư mục này đang do một board khác điều khiển; engine rust chưa theo dõi được thư mục của board khác. Hãy đóng board kia hoặc chạy board với --engine node.";
+/// Why a folder another live board owns is not opened here as a second writer.
+const OWNED_ELSEWHERE: &str = "Thư mục này đang do một board khác điều khiển.";
 /// Why the owner broker could not start.
 const BROKER_UNAVAILABLE: &str = "Không mở được kênh lệnh cho board khác.";
-/// `COMPANY_HOST_COMMANDS` (`companyFollowerProxy.ts`): every name the channel knows.
-const FOLLOWER_COMMANDS: [&str; 21] = [
-    "company.snapshot",
-    "company.modelCatalog",
-    "company.prompt.submit",
-    "company.contract.decide",
-    "company.question.answer",
-    "company.session.control",
-    "company.session.parkSquad",
-    "company.session.rename",
-    "company.prompt.cancel",
-    "company.omp.sessions",
-    "company.session.resume",
-    "company.chat.new",
-    "company.session.info",
-    "company.settings.update",
-    "terminal.attach",
-    "terminal.write",
-    "terminal.resize",
-    "terminal.detach",
-    "company.events.subscribe",
-    "company.events.drain",
-    "company.events.unsubscribe",
-];
 
 /// A folder whose store is open but not loaded: its canonical path is known, nothing written.
 pub struct Prepared {
@@ -103,14 +83,24 @@ impl Prepared {
     /// Claims the owner role, then loads the store (a load can repair, so only an owner loads).
     ///
     /// # Errors
-    /// `company_follower_pending` when another live process owns the folder; the store's load failure.
+    /// `company_owned_elsewhere` when another live board owns the folder; the store's load failure.
     pub fn finish(self) -> Result<Folder, Failure> {
+        self.claim()?
+            .map_err(|_| Failure::new("company_owned_elsewhere", OWNED_ELSEWHERE))
+    }
+
+    /// Claims the owner role: the loaded folder, or, when another live board owns it, the store
+    /// still unloaded (a follower reads artifacts and logs through it, never the state).
+    ///
+    /// # Errors
+    /// The ownership claim's or the store's load failure.
+    pub fn claim(self) -> Result<Result<Folder, Store>, Failure> {
         let mut store = self.store;
         let alive = |pid: u32| crate::engine::pid_alive(pid);
         let role = crate::company::ownership::acquire(store.namespace_dir(), &alive)
             .map_err(|e| Failure::new("company_store_io", e.to_string()))?;
         let Role::Owner(ownership) = role else {
-            return Err(Failure::new("company_follower_pending", FOLLOWER_PENDING));
+            return Ok(Err(store));
         };
         let owner = Some(ownership);
         store.load()?;
@@ -123,7 +113,7 @@ impl Prepared {
                 skip.reason
             );
         }
-        Ok(Folder {
+        Ok(Ok(Folder {
             key: crate::egress::path_key(store.workspace_path()),
             path: store.workspace_path().to_owned(),
             catalog: crate::company::omp::CatalogCache::default(),
@@ -133,7 +123,9 @@ impl Prepared {
             coordinator: crate::company::coordinator::Coordinator::default(),
             runs: crate::company::runs::Runs::default(),
             resuming: crate::company::chat::Resuming::default(),
-        })
+            terminal: crate::company::gateway::Gateway::default(),
+            host: crate::company::host::Host::default(),
+        }))
     }
 }
 
@@ -165,11 +157,13 @@ impl Folder {
         })
     }
 
-    /// Serves the owner broker for followers (Node's `createCompanyBrokerServer` per owned folder).
+    /// Serves the owner broker for followers (Node's `createCompanyBrokerServer` per owned folder):
+    /// each request goes to the folder's [`crate::company::host::Host`], which runs it on the
+    /// paths the `/ws` dispatcher uses (`dist_dir` and `home` as the board's).
     ///
     /// # Errors
     /// `company_broker_unavailable` when the endpoint cannot be bound.
-    pub fn serve_broker(self: &Arc<Self>) -> Result<(), Failure> {
+    pub fn serve_broker(self: &Arc<Self>, dist_dir: &Path, home: &Path) -> Result<(), Failure> {
         let Some(owner) = &self.owner else {
             return Ok(());
         };
@@ -179,39 +173,23 @@ impl Folder {
         let endpoint =
             crate::company::broker::endpoint_for(&namespace, owner.nonce()).map_err(refused)?;
         let weak = Arc::downgrade(self);
+        let (dist_dir, home) = (dist_dir.to_path_buf(), home.to_path_buf());
         let handler: crate::company::broker::Handler = Arc::new(move |command, params| {
-            let answer = weak.upgrade().map_or_else(
-                || Err("company_owner_unavailable".to_owned()),
-                |f| f.answer_follower(&command, &params),
-            );
-            Box::pin(async move { answer })
+            let (folder, dist_dir, home) = (weak.upgrade(), dist_dir.clone(), home.clone());
+            Box::pin(async move {
+                let Some(folder) = folder else {
+                    return Err("company_owner_unavailable".to_owned());
+                };
+                let env = crate::company::core::Env {
+                    dist_dir: &dist_dir,
+                    home: &home,
+                };
+                folder.host.answer(&folder, env, &command, &params).await
+            })
         });
         let server = BrokerServer::serve(&endpoint, owner.nonce(), handler).map_err(refused)?;
         let _ = self.broker.set(server);
         Ok(())
-    }
-
-    /// The owner's dispatcher (`createCompanyHostDispatcher`) for what the Rust board runs: the
-    /// snapshot read. The coordinator's commands answer `company_engine_rust_pending` until it is
-    /// ported. `params` is untrusted: the privilege proof is checked before anything else.
-    fn answer_follower(&self, command: &str, params: &Value) -> Result<Value, String> {
-        if !FOLLOWER_COMMANDS.contains(&command) {
-            return Err("company_command_unknown".to_owned());
-        }
-        let client = params.get("clientId").and_then(Value::as_str);
-        if params.get("privileged") != Some(&Value::Bool(true))
-            || client.is_none_or(|c| c.is_empty() || c.len() > 128)
-        {
-            return Err("company_privileged_required".to_owned());
-        }
-        if command != "company.snapshot" {
-            return Err("company_engine_rust_pending".to_owned());
-        }
-        match params.get("includeDiagnostics") {
-            None | Some(Value::Bool(false)) => Ok(json!({ "snapshot": self.snapshot() })),
-            Some(Value::Bool(true)) => Err("company_engine_rust_pending".to_owned()),
-            Some(_) => Err("company_command_invalid".to_owned()),
-        }
     }
 
     /// The store, locked.

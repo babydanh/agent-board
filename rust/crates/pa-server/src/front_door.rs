@@ -751,6 +751,10 @@ impl Outbound for SocketOut {
     fn company_view(&self) -> CompanyViewMode {
         lock(&self.gate).company_view_mode()
     }
+
+    fn terminal_detached(&self, session_id: &str, lease_id: &str) {
+        lock(&self.gate).release(session_id, Some(lease_id));
+    }
 }
 
 fn dispatch(state: &Shared, socket: &SocketInfo, out: &Arc<dyn Outbound>, raw: &str) {

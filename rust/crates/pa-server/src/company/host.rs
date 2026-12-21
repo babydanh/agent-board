@@ -463,7 +463,7 @@ impl Host {
                 self.events(command, body, client)
             }
             "terminal.attach" | "terminal.write" | "terminal.resize" | "terminal.detach" => {
-                self.terminal(folder, command, body)
+                self.terminal(folder, command, body).await
             }
             "company.snapshot" => snapshot(folder, body),
             "company.prompt.submit" => submit(folder, env, body).await,
@@ -511,8 +511,9 @@ impl Host {
     }
 
     /// The terminal plane: a remote attach claims the session for the subscriber first; a
-    /// write, resize or detach must present the control lease that attach was granted.
-    fn terminal(
+    /// write, resize or detach must present the control lease that attach was granted
+    /// (`workspaceCompanyHost.ts` 826-880, the folder's [`crate::company::gateway::Gateway`]).
+    async fn terminal(
         &self,
         folder: &Folder,
         command: &str,
@@ -522,27 +523,7 @@ impl Host {
         let epoch = integer(body, "runEpoch")?;
         let key = session_key(session, epoch);
         if command == "terminal.attach" {
-            dimension(body, "cols")?;
-            dimension(body, "rows")?;
-            let lease = bounded(body, "leaseId", MAX_ID)?;
-            let mut events = lock(&self.events);
-            if !events.has(lease) {
-                return Err(code("drain_lease_unknown"));
-            }
-            events.claim_remote(lease, &key)?;
-            // This engine hands no PTY to a viewer yet: a session without a live run is refused
-            // as Node's gateway refuses it, a live one waits for the runtime's terminal plane.
-            events.drop_claim(&key);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a non-negative integer epoch"
-            )]
-            let live = folder.runs.live(session, epoch as i64).is_some();
-            return Err(code(if live {
-                "engine_rust_pending"
-            } else {
-                "terminal_session_not_live"
-            }));
+            return self.attach(folder, body, session, epoch).await;
         }
         if command == "terminal.write" {
             bounded(body, "data", TERMINAL_INPUT_MAX)?;
@@ -551,11 +532,77 @@ impl Host {
         if !lock(&self.events).controls(&key, lease) {
             return Err(code("terminal_lease_denied"));
         }
-        if command == "terminal.resize" {
-            required_dimension(body, "cols")?;
-            required_dimension(body, "rows")?;
+        let gateway = &folder.terminal;
+        match command {
+            "terminal.write" => {
+                let data = bounded(body, "data", TERMINAL_INPUT_MAX)?;
+                gateway.write(folder, session, epoch, data, lease).await
+            }
+            "terminal.resize" => {
+                let size = (
+                    required_dimension(body, "cols")?,
+                    required_dimension(body, "rows")?,
+                );
+                gateway.resize(folder, session, epoch, size, lease).await
+            }
+            _ => {
+                // The viewer leaves; the run keeps going (Node's `releaseSession` after detach).
+                gateway.detach(session, epoch, lease).map(|()| {
+                    lock(&self.events).release(&key, lease);
+                })
+            }
         }
-        Err(code("engine_rust_pending"))
+        .map_err(company_code)?;
+        Ok(Value::Null)
+    }
+
+    async fn attach(
+        &self,
+        folder: &Folder,
+        body: &Map<String, Value>,
+        session: &str,
+        epoch: f64,
+    ) -> Result<Value, Code> {
+        let size = (dimension(body, "cols")?, dimension(body, "rows")?);
+        let lease = bounded(body, "leaseId", MAX_ID)?;
+        let key = session_key(session, epoch);
+        // Claim first: the attach reply and every frame after it belong to this viewer.
+        lock(&self.events).claim_remote(lease, &key)?;
+        let granted = folder
+            .terminal
+            .attach(folder, session, epoch, size, |control| {
+                lock(&self.events).bind_control_lease(&key, control);
+            })
+            .await;
+        match granted {
+            Ok(handle) => Ok(json!({
+                "leaseId": handle.lease_id, "cols": handle.cols, "rows": handle.rows,
+                "replay": { "seq": handle.seq, "data": handle.data },
+            })),
+            Err(failure) => {
+                lock(&self.events).drop_claim(&key);
+                Err(company_code(failure))
+            }
+        }
+    }
+
+    /// `claimLocalSession` + `bindControlLease`: the owner's own surface attached.
+    pub fn claim_local(&self, session_id: &str, run_epoch: f64, control_lease: &str) {
+        let key = session_key(session_id, run_epoch);
+        let mut events = lock(&self.events);
+        events.claim_local(&key);
+        events.bind_control_lease(&key, control_lease);
+    }
+
+    /// `isLocallyViewed`: the owner's own surface holds the session.
+    #[must_use]
+    pub fn is_locally_viewed(&self, session_id: &str, run_epoch: f64) -> bool {
+        lock(&self.events).is_locally_viewed(&session_key(session_id, run_epoch))
+    }
+
+    /// `releaseSession`: the owner's own surface detached with `control_lease`.
+    pub fn release(&self, session_id: &str, run_epoch: f64, control_lease: &str) {
+        lock(&self.events).release(&session_key(session_id, run_epoch), control_lease);
     }
 }
 
@@ -621,8 +668,15 @@ fn dimension(body: &Map<String, Value>, key: &str) -> Result<Option<f64>, Code> 
         .ok_or_else(|| code("command_invalid"))
 }
 
-fn required_dimension(body: &Map<String, Value>, key: &str) -> Result<f64, Code> {
-    dimension(body, key)?.ok_or_else(|| code("command_invalid"))
+/// `readRequiredDimension`: an integer from 1 to 1000.
+fn required_dimension(body: &Map<String, Value>, key: &str) -> Result<u16, Code> {
+    let value = dimension(body, key)?.ok_or_else(|| code("command_invalid"))?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "an integer from 1 to 1000"
+    )]
+    Ok(value as u16)
 }
 
 /// One command on the `/ws` path of this engine, its first reply.
