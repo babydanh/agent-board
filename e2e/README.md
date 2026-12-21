@@ -12,12 +12,12 @@ Each test carries an `@area:<tag>` in its title, and the inventory below groups 
 
 Scenarios that exist as product behavior but are not in the automated suite. PRs that close a gap should remove the corresponding row.
 
-| Scenario                                                                                 | Why not automated                                                                                                                            | Tracked                      |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| External asset directory add/remove via Settings                                         | Needs bundled test asset packs                                                                                                               | none                         |
-| Bypass-permissions startup flag                                                          | Security-sensitive; manual review path                                                                                                       | none                         |
-| Workspace folder add/remove mid-session                                                  | Edge case; infra-heavy                                                                                                                       | none                         |
-| Producer/viewer relay scenarios (multi-viewer replay, producer reconnect reconciliation) | Producer endpoint not yet built                                                                                                              | `feat/producer-viewer-split` |
+| Scenario                                                                                 | Why not automated                      | Tracked                      |
+| ---------------------------------------------------------------------------------------- | -------------------------------------- | ---------------------------- |
+| External asset directory add/remove via Settings                                         | Needs bundled test asset packs         | none                         |
+| Bypass-permissions startup flag                                                          | Security-sensitive; manual review path | none                         |
+| Workspace folder add/remove mid-session                                                  | Edge case; infra-heavy                 | none                         |
+| Producer/viewer relay scenarios (multi-viewer replay, producer reconnect reconciliation) | Producer endpoint not yet built        | `feat/producer-viewer-split` |
 
 ## Pre-release manual smoke
 
@@ -39,9 +39,13 @@ CI green on this suite is the safety net for behavioral regressions. The checks 
 
 ## Running
 
+Each spec runs once per launcher (Playwright project, `e2e/playwright.config.ts`): `in-process` (the default, `e2e/fixtures/company-host.ts`) and `binary`, which boots the real board command from `PIXEL_AGENTS_BOARD_CMD` (default `node dist/cli.js`) through `e2e/helpers/companyBinary.ts`, with a temp HOME and `OMP_CLI_ENTRY` on `mock-omp-company.cjs`.
+
 ```bash
 cd pixel-agents
 npm run compile && npm run e2e               # full suite
+npm run e2e -- --project in-process          # in-process launcher only
+PIXEL_AGENTS_BOARD_CMD="<release>/pixel-agents --engine rust" npm run e2e -- --project binary
 
 npm run e2e -- --grep "@area:company"        # filter by area tag
 npm run e2e -- --headed                      # watch chromium for standalone test

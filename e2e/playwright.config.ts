@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import path from 'path';
 
+import { BINARY_PROJECT } from './helpers/companyBinary';
 import { namespaceE2EPath } from './run-config';
 
 process.env['ALLURE_LABEL_epic'] ??= 'e2e';
@@ -31,6 +32,10 @@ export default defineConfig({
     ],
   ],
   outputDir: artifactsDir,
+  // One project per launcher (task 0.7): the in-process company-host.ts stays the default and
+  // runs first; `binary` boots the real board command from PIXEL_AGENTS_BOARD_CMD (default
+  // `node dist/cli.js`, e.g. `pixel-agents --engine rust`) through e2e/helpers/companyBinary.ts.
+  projects: [{ name: 'in-process' }, { name: BINARY_PROJECT }],
   // NOTE: `video` applies to the standalone suite, which uses Playwright's standard
   // browser `page` fixture.
   use: {
