@@ -11,7 +11,7 @@
 //! [`Runs::close`] stops every run and waits for the stops; dropping the folder drops the port,
 //! which kills whatever is left.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -38,6 +38,7 @@ use crate::company::omp::OsLaunchHost;
 use crate::company::proc::{
     BoxFuture, EVENT_BUFFER, PortEvent, PortFactory, ProcessPort, SpawnSpec, pty_factory,
 };
+use crate::company::results::PendingReviewer;
 use crate::company::rpc::RunRpc;
 use crate::company::scheduler::Scheduler;
 
@@ -231,6 +232,8 @@ pub struct Runs {
     dispatching: Mutex<(bool, bool)>,
     /// `dist/` of the board, as the last command that may start a run named it.
     dist_dir: Mutex<Option<PathBuf>>,
+    /// `pendingReviewerDispatches`, oldest first, and whether a drain of them is running.
+    reviewers: Mutex<(VecDeque<PendingReviewer>, bool)>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -599,6 +602,43 @@ impl Runs {
                 }
                 flags.1 = false;
             }
+        });
+    }
+
+    /// Keeps a reviewer dispatch for the next idle run.
+    pub(crate) fn queue_reviewer(&self, pending: PendingReviewer) {
+        lock(&self.reviewers).0.push_back(pending);
+    }
+
+    /// The oldest waiting reviewer dispatch, left queued until [`Runs::reviewer_sent`].
+    pub(crate) fn next_reviewer(&self) -> Option<PendingReviewer> {
+        lock(&self.reviewers).0.front().cloned()
+    }
+
+    /// A waiting reviewer dispatch went out.
+    pub(crate) fn reviewer_sent(&self, pending: &PendingReviewer) {
+        let mut reviewers = lock(&self.reviewers);
+        if reviewers.0.front() == Some(pending) {
+            reviewers.0.pop_front();
+        }
+    }
+
+    /// `drainPendingReviewerDispatches` after a run went idle: one drain at a time.
+    fn drain_reviewers(&self) {
+        {
+            let mut reviewers = lock(&self.reviewers);
+            if reviewers.1 || reviewers.0.is_empty() || self.closed.load(Ordering::SeqCst) {
+                return;
+            }
+            reviewers.1 = true;
+        }
+        let Some(folder) = self.weak().upgrade() else {
+            lock(&self.reviewers).1 = false;
+            return;
+        };
+        tokio::spawn(async move {
+            crate::company::results::drain_pending(&folder).await;
+            lock(&folder.runs.reviewers).1 = false;
         });
     }
 
@@ -1286,6 +1326,7 @@ fn record_idle(folder: &Folder, run: &Run) -> Result<(), Failure> {
         folder.runs.release_task(task);
     }
     folder.runs.request_dispatch(None);
+    folder.runs.drain_reviewers();
     Ok(())
 }
 

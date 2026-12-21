@@ -781,3 +781,69 @@ async fn a_minor_review_sends_the_draft_to_the_user() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(turns_of(d).is_empty(), "no follow-up for an approved draft");
 }
+
+/// Worker `w` on task `t1` with its running attempt `a1`.
+fn attempt_world(f: &Fixture, w: &str) {
+    worker_world(f, w);
+    let mut t1 = task("t1", "c1", "running");
+    t1["attemptIds"] = json!(["a1"]);
+    let attempt = json!({ "id": "a1", "taskId": "t1", "sessionId": w, "runEpoch": 1,
+                          "startedAt": "2026-01-01T00:00:00.000Z", "status": "running",
+                          "changes": [], "evidenceIds": [] });
+    seed(
+        f,
+        vec![put("task", "t1", &t1), put("attempt", "a1", &attempt)],
+    );
+}
+
+fn result_call(path: &str) -> Value {
+    json!({ "toolCallId": "t", "toolName": "company_task_result", "role": "worker", "payload": {
+        "taskId": "t1", "attemptId": "a1", "summary": "xong",
+        "changes": [ { "path": path, "kind": "create", "summary": "thêm trang" } ] } })
+}
+
+// TC-TASK-RESULT-01 (companyRuntime.ts:3011-3108, companyCoordinatorRuntime.ts:753-841,
+// 1094-1147): a change outside the task's scope or the workspace is refused; a result moves the
+// task to verifying, frees the Worker's assignment and sends the attempt to a QA session bound to
+// the task; the Worker can no longer report on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_result_is_recorded_and_goes_to_qa() {
+    let f = Fixture::open("task-result");
+    let w = "w-result";
+    attempt_world(&f, w);
+    assert_eq!(
+        call(&f, w, "company_tool", &result_call("README.md")).await,
+        r#"rpc:"change_outside_write_scope""#
+    );
+    assert_eq!(
+        call(&f, w, "company_tool", &result_call("../x.ts")).await,
+        r#"rpc:"change_path_outside_workspace""#
+    );
+    let answer = call(&f, w, "company_tool", &result_call("src/a.ts")).await;
+    assert!(
+        answer.starts_with(r#"rpc:{"accepted":true,"revision":"#)
+            && answer.ends_with(r#","taskStatus":"verifying"}"#),
+        "{answer}"
+    );
+    let state = co::to_json(f.folder.store().state());
+    assert_eq!(state["tasks"]["t1"]["status"], "verifying");
+    assert_eq!(state["attempts"]["a1"]["changes"][0]["path"], "src/a.ts");
+    assert!(state["sessions"][w].get("activeTaskId").is_none());
+    f.until("qa turn", |f| {
+        sessions_of(f, "qa")
+            .iter()
+            .any(|s| !turns_of(s["id"].as_str().unwrap_or_default()).is_empty())
+    })
+    .await;
+    let qa = sessions_of(&f, "qa")[0].clone();
+    assert_eq!(qa["activeTaskId"], "t1");
+    let turn = &turns_of(qa["id"].as_str().unwrap_or_default())[0];
+    assert!(
+        turn.contains("Contract PA-C0001, id c1, revision 1. Verify task PA-T0001 (task id t1, attempt id a1). No command proves these criteria: read the files the task changed and judge them against the criteria yourself. Criteria: ac1. Submit the verdict with company_qa_result."),
+        "{turn}"
+    );
+    assert_eq!(
+        call(&f, w, "company_tool", &result_call("src/a.ts")).await,
+        r#"rpc:"task_not_active_for_session""#
+    );
+}

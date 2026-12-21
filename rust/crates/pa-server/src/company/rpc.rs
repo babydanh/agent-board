@@ -598,11 +598,12 @@ async fn company_tool(
         "company_architecture_review" => {
             crate::company::review::submit_architecture_review(folder, run, payload).await
         }
-        "company_task_result"
-        | "company_qa_result"
-        | "company_judge_result"
-        | "company_verify"
-        | "company_report" => Err(Failure::new(PENDING_CODE, PENDING_REASON)),
+        "company_task_result" => {
+            crate::company::results::submit_task_result(folder, run, payload).await
+        }
+        "company_qa_result" | "company_judge_result" | "company_verify" | "company_report" => {
+            Err(Failure::new(PENDING_CODE, PENDING_REASON))
+        }
         _ => Err(Failure::new(
             "company_tool_unknown",
             format!("{tool} is not a Company tool."),

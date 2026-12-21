@@ -32,6 +32,7 @@ pub mod p2;
 pub mod per_socket;
 pub mod proc;
 pub mod registry;
+pub mod results;
 pub mod review;
 pub mod route;
 pub mod runs;
