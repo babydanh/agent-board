@@ -90,6 +90,20 @@ const args = parseArgs(process.argv.slice(2));
 // REPLACE the fallback rather than merely enabling the branch: answering with
 // `high` would launch every run at a different effort than production uses.
 const argvRest = process.argv.slice(2);
+// The board reads its model catalog with `omp models --json` before any run exists
+// (server/src/company/ompModelsCatalog.ts). Answer it from the same catalog the
+// runs report, so the board's first catalog read is the real read path.
+if (argvRest[0] === 'models' && argvRest[1] === '--json') {
+  const models = CATALOG_MODELS.map((model) => ({
+    provider: model.provider,
+    id: model.id,
+    selector: `${model.provider}/${model.id}`,
+    input: model.input,
+    thinking: model.thinking?.efforts ?? null,
+  }));
+  process.stdout.write(`${JSON.stringify({ models })}\n`);
+  process.exit(0);
+}
 if (argvRest[0] === 'config' && argvRest[1] === 'get' && argvRest[2] === 'modelRoles') {
   const roleFor = (id, effort) => {
     const model = CATALOG_MODELS.find((candidate) => candidate.id === id);
