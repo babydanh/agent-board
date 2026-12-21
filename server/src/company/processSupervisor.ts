@@ -272,6 +272,9 @@ export function createDefaultProbe(exec: CommandRunner = defaultCommandRunner): 
     if (process.platform === 'win32') return probeWindows(pid, exec);
     const linux = await probeLinux(pid);
     if (linux !== null) return linux;
+    // procfs has an entry for every live pid, so none is a pid that is gone; ps would only exit 1
+    // for it, which reads as a failed probe.
+    if (process.platform === 'linux') return { kind: 'absent' };
     return probeElapsed(pid, exec);
   };
 }
@@ -477,7 +480,13 @@ export class ProcessSupervisor {
     this.signalProcess =
       options.signal ??
       ((target, signal) => {
-        process.kill(target, signal);
+        try {
+          process.kill(target, signal);
+        } catch (error) {
+          // ESRCH: the tree is already gone (it exited, or only an unreaped zombie still answers
+          // the probe), which is what the signal was for.
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
       });
     this.role = options.role ?? 'owner';
     this.shutdownGraceMs = options.shutdownGraceMs ?? PROCESS_SUPERVISOR_SHUTDOWN_GRACE_MS;

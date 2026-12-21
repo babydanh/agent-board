@@ -571,7 +571,8 @@ describe('pause, restart and shutdown ordering', () => {
     const record = await supervisor.restart('run-restart', 3);
 
     expect(calls).toEqual(['abort', 'isQuiescent', 'persist', 'closePty']);
-    expect(terminations).toEqual([1400]);
+    // Windows: one taskkill /T /F. POSIX: SIGTERM, then SIGKILL since the probe still reads it alive.
+    expect(terminations).toEqual(process.platform === 'win32' ? [1400] : [1400, 1400]);
     expect(record.runEpoch).toBe(4);
     expect(record.state).toBe('stopped');
     expect(record.interrupted).toBe(true);

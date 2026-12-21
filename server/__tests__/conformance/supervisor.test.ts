@@ -95,6 +95,9 @@ interface Tree {
 function spawnTree(): Promise<Tree> {
   const child: ChildProcess = spawn(process.execPath, ['-e', TREE_SCRIPT], {
     stdio: ['ignore', 'pipe', 'ignore'],
+    // A run is a PTY session, which leads its own process group on POSIX; the supervisor signals
+    // that group, never a group it was not proven to lead (processSupervisor.ts signalTree).
+    detached: process.platform !== 'win32',
   });
   return new Promise((resolve, reject) => {
     child.stdout?.once('data', (chunk: Buffer) => {
