@@ -692,22 +692,34 @@ function overlapForCheckout(
   return result;
 }
 
+/**
+ * Key of a node's counts. A repository and its main checkout share an id (the repo path, whenever
+ * the folder's spelling is git's: always on POSIX), so the repository's counts live under their
+ * own key; a checkout's parent is always its repository.
+ */
+function aggregateKey(kind: ProjectTreeNode['kind'], id: string): string {
+  return kind === 'repository' ? `repository:${id}` : id;
+}
+
 function applyAggregates(nodes: ProjectTreeNode[], aggregates: Map<string, NodeAggregate>): void {
   for (let index = nodes.length - 1; index >= 0; index -= 1) {
     const node = nodes[index];
     if (node === undefined) continue;
-    const aggregate = aggregates.get(node.id) ?? emptyAggregate();
+    const key = aggregateKey(node.kind, node.id);
+    const aggregate = aggregates.get(key) ?? emptyAggregate();
     if (node.parentId !== undefined) {
-      const parent = aggregates.get(node.parentId) ?? emptyAggregate();
+      const parentKey =
+        node.kind === 'checkout' ? aggregateKey('repository', node.parentId) : node.parentId;
+      const parent = aggregates.get(parentKey) ?? emptyAggregate();
       parent.additions += aggregate.additions;
       parent.deletions += aggregate.deletions;
       parent.overlap ||= aggregate.overlap;
       parent.pendingWork ||= aggregate.pendingWork;
       for (const worktree of aggregate.overlappingWorktrees)
         parent.overlappingWorktrees.add(worktree);
-      aggregates.set(node.parentId, parent);
+      aggregates.set(parentKey, parent);
     }
-    aggregates.set(node.id, aggregate);
+    aggregates.set(key, aggregate);
     node.additions = aggregate.additions;
     node.deletions = aggregate.deletions;
     node.overlap = aggregate.overlap;
@@ -826,7 +838,7 @@ async function appendNodes(
         name: path.basename(repoPath),
         path: repoPath,
       });
-      aggregates.set(repoId, emptyAggregate());
+      aggregates.set(aggregateKey('repository', repoId), emptyAggregate());
       // A clean checkout has nothing to count: skip its two git calls.
       const changes = await mapLimit(scan.worktrees, CHANGED_FILES_CONCURRENCY, (worktree) =>
         worktree.dirtyCount > 0

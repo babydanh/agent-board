@@ -201,7 +201,7 @@ impl Build<'_> {
                 .with_text("path", repo),
         );
         self.aggregates
-            .insert(repo.to_owned(), Aggregate::default());
+            .insert(aggregate_key("repository", repo), Aggregate::default());
         let (source, caches) = (self.source, self.caches);
         // A clean checkout has nothing to count: skip its two git calls.
         let changes = map_limit(
@@ -329,12 +329,29 @@ impl Build<'_> {
 }
 
 /// `applyAggregates`: from the last node up, each node's counts and flags, added into its parent's.
+/// `aggregateKey`: a repository and its main checkout share an id (the repo path, whenever the
+/// folder's spelling is git's: always on unix), so the repository's counts live under their own
+/// key; a checkout's parent is always its repository.
+fn aggregate_key(kind: &str, id: &str) -> String {
+    if kind == "repository" {
+        format!("repository:{id}")
+    } else {
+        id.to_owned()
+    }
+}
+
 fn apply_aggregates(nodes: &mut [TreeNode], aggregates: &mut HashMap<String, Aggregate>) {
     for node in nodes.iter_mut().rev() {
-        let id = node.text("id").unwrap_or_default().to_owned();
+        let kind = node.text("kind").unwrap_or_default().to_owned();
+        let id = aggregate_key(&kind, node.text("id").unwrap_or_default());
         let aggregate = aggregates.get(&id).cloned().unwrap_or_default();
         if let Some(parent_id) = node.text("parentId") {
-            let parent = aggregates.entry(parent_id.to_owned()).or_default();
+            let parent_key = if kind == "checkout" {
+                aggregate_key("repository", parent_id)
+            } else {
+                parent_id.to_owned()
+            };
+            let parent = aggregates.entry(parent_key).or_default();
             parent.additions += aggregate.additions;
             parent.deletions += aggregate.deletions;
             parent.overlap |= aggregate.overlap;
