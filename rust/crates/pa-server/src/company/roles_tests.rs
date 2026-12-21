@@ -419,3 +419,271 @@ async fn no_dispatch_before_a_command_names_the_dist_dir() {
     f.until("worker session", |f| sessions_of(f, "worker").len() == 1)
         .await;
 }
+
+/// A proposal answering `prompt` (one requirement per fragment): one task in one phase, a required
+/// command criterion bound to the discovered profile `frontend-unit`, an optional review one.
+fn proposal(prompt: &Value) -> Value {
+    let uuid = || crate::discovery::random_uuid().expect("uuid");
+    let requirements: Vec<Value> = prompt["fragments"]
+        .as_array()
+        .expect("fragments")
+        .iter()
+        .map(|fragment| {
+            json!({ "id": uuid(), "promptId": prompt["id"], "fragmentIds": [fragment["id"]],
+                                "text": "Render the standings.", "kind": "goal", "status": "planned" })
+        })
+        .collect();
+    let all: Vec<Value> = requirements.iter().map(|r| r["id"].clone()).collect();
+    let (command, review, task, phase) = (uuid(), uuid(), uuid(), uuid());
+    json!({
+        "title": "Team standings",
+        "requirements": requirements,
+        "phases": [ { "id": phase, "title": "Standings", "ordinal": 0, "taskIds": [], "acceptanceIds": [] } ],
+        "tasks": [ { "id": task, "phaseId": phase, "title": "Implement standings", "requirementIds": all,
+                     "dependsOn": [], "workstreamId": "frontend",
+                     "readScopes": [ { "path": "src", "kind": "directory", "operations": ["read", "list", "search"] } ],
+                     "writeScopes": [ { "path": "src/standings.tsx", "kind": "file", "operations": ["create", "modify"] } ],
+                     "sharedResources": [], "acceptance": [command, review], "executionMode": "session",
+                     "routeReason": "One independent UI slice." } ],
+        "assumptions": [], "decisions": [],
+        "acceptance": [
+            { "id": command, "requirementIds": [all[0]], "description": "The focused unit tests pass.", "kind": "command", "required": true },
+            { "id": review, "requirementIds": [all[all.len() - 1]], "description": "Reviewed.", "kind": "review", "required": false },
+        ],
+        "verificationProfiles": { command: "frontend-unit" },
+    })
+}
+
+/// The workspace's discovered profile `frontend-unit`.
+fn discover_profile(f: &Fixture) {
+    let mut settings = co::to_json(&f.folder.store().state().settings);
+    settings["verificationProfiles"] = json!({ "frontend-unit": {
+        "id": "frontend-unit", "criterionIds": [],
+        "commands": [ { "id": "unit", "executable": "npm", "argv": ["test"], "cwd": "server", "timeoutSeconds": 600 } ],
+        "prerequisites": [], "outputScopes": [] } });
+    seed(f, vec![put("settings", "settings", &settings)]);
+}
+
+// TC-CONTRACT-SUBMIT-01 (companyRuntime.ts:2903-2928, companyCoordinatorRuntime.ts:333-353,541-588,
+// contractDraft.ts:281-397): the Director's draft is committed with server-owned codes, derived
+// phase membership and the discovered profile bound to its criterion; the Advisor gets the draft;
+// a second submit for the same prompt is the next revision of the same Contract.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_director_draft_is_committed_and_reviewed_by_the_advisor() {
+    let f = Fixture::open("contract-submit");
+    discover_profile(&f);
+    let replies = f
+        .run(
+            "companyPromptSubmit",
+            super::company_prompt("Render team standings.\n\nRank by points.", "prompt", None),
+        )
+        .await
+        .expect("submit");
+    let director = replies[0]["sessionId"].as_str().expect("routed").to_owned();
+    f.until("idle", |f| f.session(&director)["status"] == "idle")
+        .await;
+    let prompt = co::to_json(
+        f.folder
+            .store()
+            .state()
+            .prompts
+            .values()
+            .next()
+            .expect("prompt"),
+    );
+    let tool = |payload: Value| json!({ "toolCallId": "t", "toolName": "company_submit_contract", "role": "director", "payload": payload });
+    assert_eq!(
+        call(
+            &f,
+            &director,
+            "company_tool",
+            &tool(json!({ "contract": {}, "x": 1 }))
+        )
+        .await,
+        r#"rpc:"company_payload_unknown_field""#
+    );
+    assert_eq!(
+        call(
+            &f,
+            &director,
+            "company_tool",
+            &tool(json!({ "contract": { "tasks": [] } }))
+        )
+        .await,
+        r#"rpc:"company_payload_invalid""#
+    );
+    let first = proposal(&prompt);
+    let answer = call(
+        &f,
+        &director,
+        "company_tool",
+        &tool(json!({ "contract": first })),
+    )
+    .await;
+    assert_eq!(answer, r#"rpc:{"accepted":true}"#);
+    let state = co::to_json(f.folder.store().state());
+    let contracts: Vec<&Value> = state["contracts"]
+        .as_object()
+        .expect("contracts")
+        .values()
+        .collect();
+    assert_eq!(contracts.len(), 1);
+    let contract = contracts[0].clone();
+    let command = first["acceptance"][0]["id"].clone();
+    assert_eq!(
+        (
+            &contract["code"],
+            &contract["revision"],
+            &contract["status"],
+            &contract["promptIds"]
+        ),
+        (
+            &json!("PA-C0001"),
+            &json!(1),
+            &json!("architecture_review"),
+            &json!([prompt["id"]])
+        )
+    );
+    assert_eq!(contract["tasks"][0]["code"], "PA-T0001");
+    assert_eq!(contract["tasks"][0]["status"], "planned");
+    assert_eq!(
+        contract["phases"][0]["taskIds"],
+        json!([first["tasks"][0]["id"]])
+    );
+    assert_eq!(
+        contract["phases"][0]["acceptanceIds"],
+        first["tasks"][0]["acceptance"]
+    );
+    let bound = &state["settings"]["verificationProfiles"][command.as_str().expect("id")];
+    assert_eq!(
+        (&bound["id"], &bound["criterionIds"]),
+        (&command, &json!([command]))
+    );
+    assert_eq!(
+        bound["commands"][0]["argv"],
+        json!(["test"]),
+        "the command comes from discovery"
+    );
+    assert_eq!(
+        (&state["counters"]["contract"], &state["counters"]["task"]),
+        (&json!(1), &json!(1))
+    );
+
+    the_advisor_reads_the_draft(&f, &contract).await;
+    a_resubmit_is_the_next_revision(&f, &director, &prompt, &contract).await;
+}
+/// TC-CONTRACT-SUBMIT-01: the Advisor's first turn carries the draft under review.
+async fn the_advisor_reads_the_draft(f: &Fixture, contract: &Value) {
+    f.until("advisor session", |f| sessions_of(f, "advisor").len() == 1)
+        .await;
+    let advisor = sessions_of(f, "advisor").remove(0);
+    let advisor_id = advisor["id"].as_str().expect("id").to_owned();
+    f.until("advisor turn", |_| !turns_of(&advisor_id).is_empty())
+        .await;
+    let turn = turns_of(&advisor_id).remove(0);
+    let head = format!(
+        "Contract PA-C0001, id {}, revision 1. Review this Contract and record the verdict with company_architecture_review.\n\nThe draft under review:\n{{\"title\":\"Team standings\"",
+        contract["id"].as_str().expect("id")
+    );
+    assert!(turn.contains(&head), "{turn}");
+    assert!(
+        !turn.contains("\"attemptIds\""),
+        "a task travels without its attempts: {turn}"
+    );
+    f.until("advisor idle", |f| {
+        f.session(&advisor_id)["status"] == "idle"
+    })
+    .await;
+}
+
+/// The second half of TC-CONTRACT-SUBMIT-01: a resubmit for the same prompt revises the Contract.
+async fn a_resubmit_is_the_next_revision(
+    f: &Fixture,
+    director: &str,
+    prompt: &Value,
+    contract: &Value,
+) {
+    let tool = |payload: Value| json!({ "toolCallId": "t", "toolName": "company_submit_contract", "role": "director", "payload": payload });
+    let again = call(
+        f,
+        director,
+        "company_tool",
+        &tool(json!({ "contract": proposal(prompt) })),
+    )
+    .await;
+    assert_eq!(again, r#"rpc:{"accepted":true}"#);
+    let state = co::to_json(f.folder.store().state());
+    let revised = &state["contracts"][contract["id"].as_str().expect("id")];
+    assert_eq!(
+        (&revised["code"], &revised["revision"]),
+        (&json!("PA-C0001"), &json!(2))
+    );
+    assert_eq!(revised["tasks"][0]["code"], "PA-T0002", "fresh task codes");
+    assert_eq!(
+        state["tasks"].as_object().expect("tasks").len(),
+        1,
+        "the old task is removed"
+    );
+    assert_eq!(
+        (&state["counters"]["contract"], &state["counters"]["task"]),
+        (&json!(1), &json!(2))
+    );
+}
+
+// TC-CONTRACT-SUBMIT-02 (contractDraft.ts:100-123, companyCoordinatorRuntime.ts:548-555): ids that
+// are not UUIDs, and a session that is not a Director, are refused with nothing written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_draft_with_bad_ids_or_from_another_role_is_refused() {
+    let f = Fixture::open("contract-refused");
+    let replies = f
+        .run(
+            "companyPromptSubmit",
+            super::company_prompt("Một việc.", "prompt", None),
+        )
+        .await
+        .expect("submit");
+    let director = replies[0]["sessionId"].as_str().expect("routed").to_owned();
+    f.until("idle", |f| f.session(&director)["status"] == "idle")
+        .await;
+    let prompt = co::to_json(
+        f.folder
+            .store()
+            .state()
+            .prompts
+            .values()
+            .next()
+            .expect("prompt"),
+    );
+    let mut bad = proposal(&prompt);
+    bad["requirements"][0]["id"] = json!("r1");
+    let tool = |payload: Value| json!({ "toolCallId": "t", "toolName": "company_submit_contract", "role": "director", "payload": payload });
+    assert_eq!(
+        call(
+            &f,
+            &director,
+            "company_tool",
+            &tool(json!({ "contract": bad }))
+        )
+        .await,
+        r#"rpc:"contract_draft_id_invalid""#
+    );
+    let w = "w-contract";
+    worker_world(&f, w);
+    // The bridge refuses a Director tool from a worker run before the coordinator would.
+    assert_eq!(
+        call(
+            &f,
+            w,
+            "company_tool",
+            &tool(json!({ "contract": proposal(&prompt) }))
+        )
+        .await,
+        r#"rpc:"omp_bridge_role_mismatch""#
+    );
+    assert!(f.folder.store().state().contracts.contains_key("c1"));
+    assert_eq!(
+        f.folder.store().state().contracts.len(),
+        1,
+        "no draft was written"
+    );
+}

@@ -1448,7 +1448,7 @@ fn a_negative_token_count_is_no_count() {
     assert_eq!(super::count_field(&event, "output"), Some(7));
 }
 
-fn company_prompt(text: &str, delivery: &str, target: Option<&str>) -> Value {
+pub(super) fn company_prompt(text: &str, delivery: &str, target: Option<&str>) -> Value {
     let mut prompt =
         json!({ "text": text, "delivery": delivery, "mode": "company", "requestId": "p1" });
     if let Some(target) = target {

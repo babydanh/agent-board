@@ -223,19 +223,35 @@ pub(crate) async fn acquire_worker(
     if let Some(pinned) = pinned.filter(|s| s.status != CompanySessionStatus::Archived) {
         return Ok(Some(pinned));
     }
+    let worker = acquire_role(folder, "worker", &task.workstream_id).await?;
+    if worker.is_none() {
+        folder.runs.release_task(&task.id);
+    }
+    Ok(worker)
+}
+
+/// `acquireReviewerSession` (`companyRuntime.ts:2272-2290`), also the pool half of
+/// `acquireWorkerSession`: the pool's reuse (reopened at its next epoch) or a new session for
+/// `role` in `workstream_id`; none when the pool is full.
+///
+/// # Errors
+/// `role_profile_missing`; the commit's failure.
+pub(crate) async fn acquire_role(
+    folder: &Folder,
+    role: &str,
+    workstream_id: &str,
+) -> Result<Option<CompanySession>, Failure> {
+    let company_role: CompanyRole = serde_json::from_value(json!(role)).map_err(failed)?;
     let request = SessionRequest {
-        role: CompanyRole::Worker,
-        workstream_id: task.workstream_id.clone(),
-        requested_model: requested_model(folder, "worker")?,
+        role: company_role,
+        workstream_id: workstream_id.to_owned(),
+        requested_model: requested_model(folder, role)?,
         prefer_session_id: None,
         pinned_session_ids: Vec::new(),
         require_live_runner: Some(true),
     };
     match plan(folder, &request) {
-        AllocationDecision::Queue { .. } => {
-            folder.runs.release_task(&task.id);
-            Ok(None)
-        }
+        AllocationDecision::Queue { .. } => Ok(None),
         AllocationDecision::Reuse {
             session, run_epoch, ..
         } => reopen(folder, *session, run_epoch).await.map(Some),
@@ -248,15 +264,15 @@ pub(crate) async fn acquire_worker(
             for candidate in archive_candidates {
                 archive(folder, candidate).await?;
             }
-            let worker = mint(
+            let minted = mint(
                 folder,
-                "worker",
-                &task.workstream_id,
+                role,
+                workstream_id,
                 &wanted.requested_model,
                 run_epoch,
                 None,
             );
-            worker.await.map(Some)
+            minted.await.map(Some)
         }
     }
 }

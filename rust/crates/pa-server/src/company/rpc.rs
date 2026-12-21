@@ -538,7 +538,7 @@ fn authorize_subagent(folder: &Folder, run: &Run, request: &Value) -> Value {
 }
 
 /// `assertKnownKeys`.
-fn known_keys(payload: &Map<String, Value>, known: &[&str]) -> Result<(), Failure> {
+pub(crate) fn known_keys(payload: &Map<String, Value>, known: &[&str]) -> Result<(), Failure> {
     let unexpected: Vec<&str> = payload
         .keys()
         .map(String::as_str)
@@ -592,8 +592,10 @@ async fn company_tool(
     let tool = request["toolName"].as_str().unwrap_or_default();
     match tool {
         "company_ask_user" => ask_user(folder, run, payload).await,
-        "company_submit_contract"
-        | "company_architecture_review"
+        "company_submit_contract" => {
+            crate::company::review::submit_contract(folder, run, payload).await
+        }
+        "company_architecture_review"
         | "company_task_result"
         | "company_qa_result"
         | "company_judge_result"
