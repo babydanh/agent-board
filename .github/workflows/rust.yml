@@ -121,7 +121,13 @@ jobs:
           workspaces: rust
       - name: Build the serve example once (the conformance suites share it)
         working-directory: rust
-        run: cargo build -p pa-services --example serve --locked
+        shell: bash
+        run: |
+          cargo build -p pa-services --example serve --locked
+          exe="$PWD/target/debug/examples/serve"
+          if [ "$RUNNER_OS" = Windows ]; then exe="$(cygpath -w "$exe").exe"; fi
+          # rustServe.ts takes the prebuilt binary instead of a cargo build per worker.
+          echo "PA_SERVICES_SERVE_BIN=$exe" >> "$GITHUB_ENV"
       - name: Contract suite
         run: npm run test:contract
       - name: Service conformance (Node and Rust implementations)

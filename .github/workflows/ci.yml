@@ -147,6 +147,8 @@ jobs:
         run: |
           rustup show
           cargo build -p pa-services --example serve --locked
+          # rustServe.ts takes the prebuilt binary instead of a cargo build per worker.
+          echo "PA_SERVICES_SERVE_BIN=$PWD/target/debug/examples/serve" >> "$GITHUB_ENV"
 
       - name: Server Tests
         id: server_test
