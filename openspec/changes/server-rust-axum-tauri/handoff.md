@@ -87,3 +87,4 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
   - Không tái hiện trên Windows; 6 vòng trong container Linux (--init) ra 3 ca đỏ khác nhau (a_reviewer_waits_for_a_free_runner_slot, a_chat_prompt_runs_omp_and_a_dead_child_crashes_its_session), cùng một dạng hết 5 s của helper until() khi máy tải nặng.
   - Không tăng timeout theo yêu cầu. Bước tiếp: log thứ tự frame của ca judge trên CI macOS.
 - Ràng buộc: không đổi (đã so).
+- Kết quả E2E vòng 3 (CI run 50838117081, 429b3af2): job CI (SERVER_TEST) xanh; company.spec vẫn đỏ. [binary] linux/windows đi hết tới ngăn kéo nhưng report-panel không có "result.txt" sau 90 s (báo cáo của Judge không được phát dưới `node dist/cli.js` trong luồng này — cần đọc vì sao Judge không viết báo cáo); [binary] macOS và [in-process] cả 3 OS dừng sớm hơn (in-process: "Đang kết nối lại…" sau Ctrl+Shift+Enter). Đã dùng hết 3 vòng E2E.
