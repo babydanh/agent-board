@@ -125,7 +125,10 @@ jobs:
         run: |
           cargo build -p pa-services --example serve --locked
           exe="$PWD/target/debug/examples/serve"
-          if [ "$RUNNER_OS" = Windows ]; then exe="$(cygpath -w "$exe").exe"; fi
+          # cygpath -w already names serve.exe when only that file exists (appending .exe gave
+          # serve.exe.exe, so every suite waited for a spawn that failed with ENOENT).
+          if [ "$RUNNER_OS" = Windows ]; then exe="$(cygpath -w "$exe.exe")"; fi
+          test -f "$exe"
           # rustServe.ts takes the prebuilt binary instead of a cargo build per worker.
           echo "PA_SERVICES_SERVE_BIN=$exe" >> "$GITHUB_ENV"
       - name: Contract suite
