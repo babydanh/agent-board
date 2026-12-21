@@ -61,6 +61,14 @@ export function boardCommand(): string {
   return process.env.PIXEL_AGENTS_BOARD_CMD?.trim() || DEFAULT_BOARD_CMD;
 }
 
+/** The engine the board command runs: `rust` only with `--engine rust` or `--engine=rust`. */
+export function boardEngine(command = boardCommand()): 'rust' | 'node' {
+  const parts = command.split(/\s+/);
+  const at = parts.indexOf('--engine');
+  const value = at >= 0 ? parts[at + 1] : parts.find((p) => p.startsWith('--engine='))?.slice(9);
+  return value === 'rust' ? 'rust' : 'node';
+}
+
 /** The default command runs the CLI bundle; without it every board test would fail obscurely. */
 export function assertBoardBuilt(command: string, root = REPO_ROOT): void {
   if (command !== DEFAULT_BOARD_CMD) return;
@@ -68,13 +76,22 @@ export function assertBoardBuilt(command: string, root = REPO_ROOT): void {
   if (!fs.existsSync(cli)) throw new Error(`${cli} is missing: run node esbuild.js first`);
 }
 
-/** Splits a command line on spaces, honouring double quotes; repo-relative paths become absolute. */
-function resolveCommand(command: string): { file: string; args: string[] } {
+/** A part of the command line that names a file (a bare word such as `rust` is an argument). */
+const looksLikePath = (part: string) => /[\\/]/.test(part) || /\.(js|exe|cmd)$/i.test(part);
+
+/**
+ * Splits a command line on spaces, honouring double quotes; repo-relative paths become absolute.
+ * Only parts that look like paths are resolved, so `--engine rust` keeps `rust` even though the
+ * repo has a `rust/` folder.
+ */
+export function resolveCommand(command: string): { file: string; args: string[] } {
   assertBoardBuilt(command);
   const parts = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
   const absolute = (part: string) => {
     const candidate = path.resolve(REPO_ROOT, part);
-    return !path.isAbsolute(part) && fs.existsSync(candidate) ? candidate : part;
+    return looksLikePath(part) && !path.isAbsolute(part) && fs.existsSync(candidate)
+      ? candidate
+      : part;
   };
   const [file, ...args] = parts.map(absolute);
   if (file === undefined) throw new Error('PIXEL_AGENTS_BOARD_CMD is empty');

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { closeOf, connect, expectReplies, httpRequest } from '../src/client.js';
-import { type Board, eventually, launch } from '../src/launch.js';
+import { type Board, boardEngine, eventually, launch } from '../src/launch.js';
 import { type Exchange, readGolden, record, writeGolden } from '../src/record.js';
 
 const GOLDEN = fileURLToPath(new URL('../golden/auth/read-only-refusals.jsonl', import.meta.url));
@@ -37,6 +37,31 @@ const READ_ONLY_EXCHANGES: Exchange[] = [
   },
   { send: { type: 'saveAreaMappings', mappings: {} }, await: ['areaMappingsLoaded'] },
 ];
+
+/**
+ * Legacy pixel-office settings messages: Node still answers them, the Rust engine drops them by
+ * decision D2 (no legacy office or hooks port) and D1 (no VS Code extension). Only the VS Code
+ * adapter and Node's clientMessageHandler use these replies; webview-ui never does. Their golden
+ * entries apply to the Node engine only; under Rust the test below holds the security property.
+ */
+const LEGACY_SETTINGS_TYPES = new Set([
+  'setSoundEnabled',
+  'setHooksEnabled',
+  'addExternalAssetDirectory',
+  'saveAreaMappings',
+]);
+const LEGACY_REPLY_TYPES = [
+  'settingsLoaded',
+  'hooksStatus',
+  'externalAssetDirectoriesUpdated',
+  'areaMappingsLoaded',
+];
+const isLegacySettings = (send: { type?: unknown }) => LEGACY_SETTINGS_TYPES.has(String(send.type));
+
+/** The golden lines the engine under test answers (D1/D2: Rust drops the legacy settings). */
+function forEngine<T extends { send: { type?: unknown } }>(lines: T[]): T[] {
+  return boardEngine() === 'rust' ? lines.filter((line) => !isLegacySettings(line.send)) : lines;
+}
 
 let board: Board;
 beforeAll(async () => {
@@ -85,12 +110,45 @@ describe('TC-CONTRACT-AUTH-01 a wrong token stays connected read-only', () => {
       }
       const golden = readGolden(GOLDEN);
       expect(golden.map((line) => line.send)).toEqual(READ_ONLY_EXCHANGES.map((e) => e.send));
-      expect(await expectReplies(conn, golden, board)).toEqual([]);
+      expect(await expectReplies(conn, forEngine(golden), board)).toEqual([]);
       expect(conn.isOpen()).toBe(true);
     } finally {
       conn.close();
     }
   });
+
+  it.runIf(boardEngine() === 'rust')(
+    'under Rust a read-only socket sending the legacy settings changes nothing and stays usable',
+    async () => {
+      const conn = await connect(board, { token: WRONG_TOKEN });
+      try {
+        for (const exchange of READ_ONLY_EXCHANGES.filter((e) => isLegacySettings(e.send))) {
+          conn.send(exchange.send);
+        }
+        conn.send({ type: 'webviewReady' });
+        expect(await conn.waitFor('officeAccess')).toEqual({
+          type: 'officeAccess',
+          readOnly: true,
+        });
+        // A second socket with the valid token sees no setting applied by the read-only one.
+        const privileged = await connect(board, {});
+        try {
+          privileged.send({ type: 'webviewReady' });
+          await privileged.waitFor('officeAccess');
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          const legacy = [...conn.messages, ...privileged.messages].filter((m) =>
+            LEGACY_REPLY_TYPES.includes(String(m.type)),
+          );
+          expect(legacy).toEqual([]);
+        } finally {
+          privileged.close();
+        }
+        expect(conn.isOpen()).toBe(true);
+      } finally {
+        conn.close();
+      }
+    },
+  );
 
   it('the golden holds the refusals the Node code sends', () => {
     const replies = readGolden(GOLDEN).map((line) => line.replies);

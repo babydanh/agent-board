@@ -1,0 +1,7 @@
+{"send":{"role":"director","tool":"company_submit_contract"},"replies":[{"isError":false,"answer":{"accepted":true}}]}
+{"send":{"role":"advisor","tool":"company_architecture_review"},"replies":[{"isError":false,"answer":{"accepted":true}}]}
+{"send":{"role":"worker","tool":"company_task_result"},"replies":[{"isError":false,"answer":{"accepted":true,"revision":"<revision>","taskStatus":"verifying"}}]}
+{"send":{"role":"qa","tool":"company_verify"},"replies":[{"isError":false,"answer":{"status":"passed","evidenceId":"<uuid>","criterionIds":["<uuid>"],"reason":"Command exited 0.","exitCode":0}}]}
+{"send":{"role":"qa","tool":"company_qa_result"},"replies":[{"isError":false,"answer":{"accepted":true,"revision":"<revision>","taskStatus":"verifying"}}]}
+{"send":{"role":"judge","tool":"company_judge_result"},"replies":[{"isError":false,"answer":{"accepted":true,"revision":"<revision>","taskStatus":"done"}}]}
+{"send":{"state":"after the Judge pass"},"replies":[{"contracts":[{"code":"PA-C0001","revision":1,"status":"approved"}],"tasks":[{"code":"PA-T0001","status":"done","attempts":1}],"attempts":[{"status":"passed","changes":[{"path":"src/standings.txt","kind":"create","summary":"The standings."}],"qa":"pass","judge":"pass","evidence":1}],"evidence":[{"command":"test:test","argv":["t.mjs"],"exitCode":0}],"roles":["advisor","chat","director","judge","qa","worker"]}]}

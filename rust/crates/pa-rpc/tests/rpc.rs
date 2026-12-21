@@ -570,3 +570,31 @@ async fn tc_rpc_09_dropped_connection_drops_the_calls_in_flight() {
     let dropped = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await;
     assert_eq!(dropped, Ok(Some("dropped")));
 }
+
+/// The notification stream can move to its own task while the client is shared
+/// for calls (the `--engine rust` front door reads it in-process, task 3.10 b).
+#[tokio::test]
+async fn taken_notifications_arrive_while_the_client_is_shared_for_calls() {
+    let (_server, endpoint, secret) = start(ServeOptions::default());
+    let mut client = connect(&endpoint, &secret).await;
+    let mut notes = client.take_notifications();
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let reply = tokio::spawn(async move {
+        caller
+            .call("probe.start", json!({ "pane": "w1:p1" }), CALL_TIMEOUT)
+            .await
+    });
+    let note = tokio::time::timeout(CALL_TIMEOUT, notes.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(note.method, "probe.roster");
+    assert_eq!(reply.await.unwrap().unwrap(), json!({ "pane": "w1:p1" }));
+    assert!(
+        Arc::try_unwrap(client)
+            .unwrap()
+            .try_next_notification()
+            .is_none()
+    );
+}

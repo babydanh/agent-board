@@ -12,8 +12,89 @@ use windows_sys::Win32::System::JobObjects::{
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_QUOTA, PROCESS_TERMINATE,
 };
+
+/// Why [`spawn_in_job`] did not start a contained process.
+#[derive(Debug)]
+pub enum SpawnInJobError {
+    /// The OS refused the spawn itself (nothing started).
+    Spawn(io::Error),
+    /// The process started but could not be put in its job; it was killed before it ran.
+    Contain(io::Error),
+}
+
+/// Starts `command` with no console window and suspended, puts it in a fresh
+/// [`KillOnCloseJob`] before its first instruction, then resumes it, so nothing it starts can
+/// leave the job. Dropping (or terminating) the job kills the whole tree.
+///
+/// # Errors
+/// [`SpawnInJobError::Spawn`] when the spawn fails; [`SpawnInJobError::Contain`] when the job
+/// cannot be created or assigned, or the process cannot be resumed (it is killed first).
+pub fn spawn_in_job(
+    command: &mut std::process::Command,
+) -> Result<(std::process::Child, KillOnCloseJob), SpawnInJobError> {
+    use std::os::windows::process::CommandExt as _;
+
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    let mut child = command.spawn().map_err(SpawnInJobError::Spawn)?;
+    let contained = KillOnCloseJob::new()
+        .and_then(|job| job.assign_pid(child.id()).map(|()| job))
+        .and_then(|job| resume_main_thread(child.id()).map(|()| job));
+    match contained {
+        Ok(job) => Ok((child, job)),
+        Err(error) => {
+            // Never left suspended or running outside a job.
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(SpawnInJobError::Contain(error))
+        }
+    }
+}
+
+/// Resumes the one thread of a process created suspended.
+#[expect(unsafe_code, reason = "Win32 thread snapshot and ResumeThread")]
+fn resume_main_thread(pid: u32) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    // SAFETY: no pointer arguments; INVALID_HANDLE_VALUE means failure.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is a fresh, valid handle that nothing else owns.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+    // SAFETY: an all-zero THREADENTRY32 is a valid value; dwSize is set below.
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = u32::try_from(size_of::<THREADENTRY32>()).map_err(io::Error::other)?;
+    let mut resumed = false;
+    // SAFETY: the snapshot handle is valid and `entry` is a live, sized struct.
+    let mut more = unsafe { Thread32First(snapshot.as_raw_handle(), &raw mut entry) };
+    while more != 0 {
+        if entry.th32OwnerProcessID == pid {
+            // SAFETY: no pointer arguments; null means failure.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if !thread.is_null() {
+                // SAFETY: `thread` is a fresh, valid handle that nothing else owns; dropping closes it.
+                let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+                // SAFETY: the handle is valid and was opened with THREAD_SUSPEND_RESUME.
+                resumed |= unsafe { ResumeThread(thread.as_raw_handle()) } != u32::MAX;
+            }
+        }
+        // SAFETY: as above.
+        more = unsafe { Thread32Next(snapshot.as_raw_handle(), &raw mut entry) };
+    }
+    if resumed {
+        Ok(())
+    } else {
+        Err(io::Error::other("could not resume the new process"))
+    }
+}
 
 /// An anonymous job whose processes are killed when it is dropped (or when
 /// this process dies and the kernel closes the handle).
