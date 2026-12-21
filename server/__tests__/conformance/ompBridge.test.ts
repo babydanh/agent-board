@@ -1804,7 +1804,8 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
     await handle.ready;
     await handle.dispose();
 
-    // Settles only once the client has actually observed the closed socket.
+    // Refused as soon as the client sees the socket destroyed, which can be a loop turn before
+    // the socket's 'close' runs the drop that reports it; the report is awaited below.
     await expect(
       pi.emit('tool_call', { toolName: 'write', toolCallId: 'c1', input: {} }),
     ).resolves.toMatchObject({ block: true });
@@ -1816,7 +1817,10 @@ describe.each(IMPLEMENTATIONS)('omp bridge served by $name', (impl) => {
         assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'still talking' },
       }),
     ).resolves.toBeUndefined();
-    expect(pi.logs.some((entry) => entry.level === 'error')).toBe(true);
+    await waitFor(
+      () => pi.logs.some((entry) => entry.level === 'error'),
+      'the dropped bridge to be reported',
+    );
   });
 
   // ── Tool gating ─────────────────────────────────────────────
