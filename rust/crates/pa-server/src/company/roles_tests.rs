@@ -687,3 +687,97 @@ async fn a_draft_with_bad_ids_or_from_another_role_is_refused() {
         "no draft was written"
     );
 }
+
+/// A Contract `c1` (requirement `R`) in architecture review for prompt `p1` of Director `d`, and
+/// an Advisor session `a`. Ids are unique per test (the fake extensions share one turn list).
+fn review_world(f: &Fixture, d: &str, a: &str) {
+    let mut c1 = contract("c1", "architecture_review", &[]);
+    c1["promptIds"] = json!(["p1"]);
+    c1["requirements"] = json!([ { "id": REQ, "promptId": "p1", "fragmentIds": [], "text": "Trang chủ",
+                                   "kind": "goal", "status": "planned" } ]);
+    let prompt = json!({ "id": "p1", "rawTextArtifactId": "x", "preview": "Trang chủ",
+                         "createdAt": "2026-01-01T00:00:00.000Z", "fragments": [], "targetSessionId": d });
+    let session = |id: &str, role: &str, code: &str| {
+        let mut s = worker(id, None);
+        s["role"] = json!(role);
+        s["code"] = json!(code);
+        s
+    };
+    seed(
+        f,
+        vec![
+            put("contract", "c1", &c1),
+            put("prompt", "p1", &prompt),
+            put("session", d, &session(d, "director", "S1")),
+            put("session", a, &session(a, "advisor", "S2")),
+        ],
+    );
+}
+
+const REQ: &str = "0b9c7a52-5b35-4b52-9d1c-2f6a4c3a8e11";
+
+fn review(verdict: &str, severity: &str) -> Value {
+    json!({ "toolCallId": "t", "toolName": "company_architecture_review", "role": "advisor", "payload": {
+        "contractId": "c1", "revision": 1, "verdict": verdict, "advisorNotes": ["ổn"],
+        "issues": [ { "severity": severity, "message": "Thêm kiểm thử", "requirementIds": [REQ], "evidence": ["thiếu test"] } ] } })
+}
+
+// TC-ARCH-REVIEW-01 (companyRuntime.ts:2947-3006, companyCoordinatorRuntime.ts:651-697,
+// contractWorkflow.ts:28-121): a blocking review is recorded, keeps the draft in review and sends
+// the findings back to its Director as a follow-up; a second review of the revision is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocking_review_goes_back_to_the_director() {
+    let f = Fixture::open("arch-review");
+    let (d, a) = ("d-review", "a-review");
+    review_world(&f, d, a);
+    let mut bad = review("maybe", "P1");
+    bad["payload"]["verdict"] = json!("maybe");
+    assert_eq!(
+        call(&f, a, "company_tool", &bad).await,
+        r#"rpc:"company_payload_invalid""#
+    );
+    let answer = call(&f, a, "company_tool", &review("changes_requested", "P1")).await;
+    assert_eq!(answer, r#"rpc:{"accepted":true}"#);
+    let c1 = co::to_json(&f.folder.store().state().contracts["c1"]);
+    assert_eq!(c1["status"], "architecture_review");
+    assert_eq!(
+        c1["architectureReviews"][0]["issues"][0],
+        json!({ "severity": "P1", "requirementIds": [REQ], "evidence": ["thiếu test"], "fix": "Thêm kiểm thử" })
+    );
+    f.until("director turn", |_| !turns_of(d).is_empty()).await;
+    assert_eq!(
+        turns_of(d)[0],
+        format!(
+            "The Advisor asked for changes to Contract PA-C0001 revision 1:\n- P1 [{REQ}] Thêm kiểm thử\nFix these and submit the whole Contract again with company_submit_contract; it becomes the next revision of the same Contract."
+        )
+    );
+    f.until("director idle", |f| f.session(d)["status"] == "idle")
+        .await;
+    assert_eq!(
+        call(&f, a, "company_tool", &review("changes_requested", "P1")).await,
+        r#"rpc:"contract_review_duplicate""#
+    );
+}
+
+// TC-ARCH-REVIEW-02 (contractWorkflow.ts:56-65,114-120): an approval may not carry a P0/P1 finding;
+// a review with only minor findings sends the draft to the user, and its Director hears nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_minor_review_sends_the_draft_to_the_user() {
+    let f = Fixture::open("arch-approve");
+    let (d, a) = ("d-approve", "a-approve");
+    review_world(&f, d, a);
+    assert_eq!(
+        call(&f, a, "company_tool", &review("approve", "P0")).await,
+        r#"rpc:"contract_review_invalid""#
+    );
+    assert_eq!(
+        call(&f, a, "company_tool", &review("approve", "P2")).await,
+        r#"rpc:{"accepted":true}"#
+    );
+    assert_eq!(
+        co::wire(&f.folder.store().state().contracts["c1"].status),
+        "awaiting_approval"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(turns_of(d).is_empty(), "no follow-up for an approved draft");
+}

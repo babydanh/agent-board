@@ -595,8 +595,10 @@ async fn company_tool(
         "company_submit_contract" => {
             crate::company::review::submit_contract(folder, run, payload).await
         }
-        "company_architecture_review"
-        | "company_task_result"
+        "company_architecture_review" => {
+            crate::company::review::submit_architecture_review(folder, run, payload).await
+        }
+        "company_task_result"
         | "company_qa_result"
         | "company_judge_result"
         | "company_verify"
