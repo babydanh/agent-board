@@ -888,10 +888,13 @@ describe('chat sessions', () => {
   // TC-REPORT-QUEUE-01: the Judge that passes the last task is still in its turn, and every live
   // runner is taken, so the report request has to wait for a slot instead of being dropped.
   // TC-REPORT-QUEUE-02: a second session goes idle while that request is still being sent.
+  // TC-REPORT-QUEUE-03: that send then fails; the second session's turn to drain sends it again.
   it.each([
-    ['01', 'a slot frees', false],
-    ['02', 'another slot frees during the send', true],
-  ])('TC-REPORT-QUEUE-%s asks once for the final report when %s', async (_id, _when, overlap) => {
+    ['01', 'asks once for the final report when a slot frees', 'alone'],
+    ['02', 'asks once for the final report when another slot frees during the send', 'overlap'],
+    ['03', 'asks again when the send fails after another slot freed', 'overlap-fails'],
+  ])('TC-REPORT-QUEUE-%s %s', async (_id, _title, mode) => {
+    const overlap = mode !== 'alone';
     const h = await harness();
     const judgeId = await h.coordinator.openNewChat({ role: 'judge' });
     const passFrom = h.rpcHandler();
@@ -1029,8 +1032,12 @@ describe('chat sessions', () => {
     const goIdle = (runner: FakeRunner) =>
       runner.listener?.({ kind: 'bridge', event: { k: 'quiescent', idle: true } } as never);
     let sent = () => {};
+    let failed = (_error: Error) => {};
     if (overlap) {
-      promptDelivery = new Promise((resolve) => (sent = resolve));
+      promptDelivery = new Promise((resolve, reject) => {
+        sent = resolve;
+        failed = reject;
+      });
     }
     goIdle(judge);
 
@@ -1044,6 +1051,12 @@ describe('chat sessions', () => {
       );
       // Long enough for a second drain to send its own copy.
       await new Promise((resolve) => setTimeout(resolve, 300));
+      if (mode === 'overlap-fails') {
+        promptDelivery = undefined;
+        failed(new Error('the prompt was not acknowledged'));
+        await until(() => reportAsks().length > 1, 'the report request to be sent again');
+        return;
+      }
       sent();
     }
     expect(reportAsks()).toHaveLength(1);

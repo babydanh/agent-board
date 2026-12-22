@@ -2029,7 +2029,13 @@ class NativeCompanyRuntime implements CompanyRuntime {
     try {
       while (this.drainReviewersAgain) {
         this.drainReviewersAgain = false;
-        await this.sendPendingReviewerDispatches();
+        try {
+          await this.sendPendingReviewerDispatches();
+        } catch (error) {
+          // A session that went idle meanwhile left its pass to this drain: the queue is tried again.
+          if (!this.drainReviewersAgain) throw error;
+          console.error('[Company] a queued reviewer dispatch failed; trying again.', error);
+        }
       }
     } finally {
       this.drainingReviewers = false;
