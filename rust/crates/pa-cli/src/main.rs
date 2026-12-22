@@ -2,14 +2,15 @@
 //! [`pa_cli::host::run`] (`--engine node`, the default) or
 //! [`pa_server::engine::run_with`] (`--engine rust`, task 3.10 a: the Rust
 //! front door, no Node child). `pixel-agents board …` is the agent's CLI
-//! ([`pa_cli::board`]), which only talks to a running board.
+//! ([`pa_cli::board`]), which only talks to a running board. `pixel-agents orchestra` serves the
+//! Orchestra page ([`pa_server::orchestra`]) without the board.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use pa_cli::HostArgs;
 use pa_cli::host::{self, Config};
+use pa_cli::{HostArgs, OrchestraArgs};
 
 /// Node executable override (default: `node` from PATH).
 const NODE_ENV: &str = "PIXEL_AGENTS_NODE";
@@ -106,6 +107,30 @@ fn run_board(argv: &[String]) -> ExitCode {
     }
 }
 
+/// `pixel-agents orchestra [--port N] [--home DIR]`: prints the page's address, serves until stopped.
+fn run_orchestra(argv: &[OsString]) -> Result<(), String> {
+    let options = OrchestraArgs::parse(argv)?;
+    let home = options.home.or_else(pa_server::engine::home_dir);
+    let home = home.ok_or("Không có thư mục home (USERPROFILE hoặc HOME)")?;
+    let static_dir = script_path().with_file_name("orchestra");
+    let mut config = pa_server::orchestra::Config::new(home, static_dir);
+    config.port = options.port;
+    let stop = pa_server::engine::stop_signal();
+    let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
+    runtime.block_on(async {
+        let server = pa_server::orchestra::serve(config).await;
+        let server = server.map_err(|error| error.to_string())?;
+        println!("{}", server.token_url);
+        stop.await;
+        server.shutdown().await;
+        Ok(())
+    })
+}
+
+fn script_path() -> PathBuf {
+    std::env::var_os(CLI_JS_ENV).map_or_else(|| PathBuf::from(REPO_CLI_JS), PathBuf::from)
+}
+
 fn main() -> ExitCode {
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     if raw.first().is_some_and(|a| a == "board") {
@@ -115,6 +140,15 @@ fn main() -> ExitCode {
             .collect();
         return run_board(&argv);
     }
+    if raw.first().is_some_and(|a| a == "orchestra") {
+        return match run_orchestra(&raw[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("[Orchestra] {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let (engine, argv) = match split_engine(raw) {
         Ok(split) => split,
         Err(message) => {
@@ -122,8 +156,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let script =
-        std::env::var_os(CLI_JS_ENV).map_or_else(|| PathBuf::from(REPO_CLI_JS), PathBuf::from);
+    let script = script_path();
     if engine == Engine::Rust {
         return run_rust(&script, argv);
     }

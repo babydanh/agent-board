@@ -5,6 +5,7 @@
 //! `--rotate-token` flag.
 
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 
 const ROTATE_TOKEN: &str = "--rotate-token";
 /// Flags that take the next argument as their value.
@@ -67,9 +68,70 @@ fn takes_value(flag: &OsStr, next: Option<&OsString>) -> bool {
         .any(|value_flag| flag == OsStr::new(value_flag))
 }
 
+/// The command line of `pixel-agents orchestra`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrchestraArgs {
+    /// `--port`; 0 takes a free one.
+    pub port: u16,
+    /// `--home`: the home whose `.pixel-agents` is used instead of the user's.
+    pub home: Option<PathBuf>,
+}
+
+impl OrchestraArgs {
+    /// Reads argv after `orchestra`.
+    ///
+    /// # Errors
+    /// An unknown argument, or a value that is missing or no port.
+    pub fn parse(argv: &[OsString]) -> Result<Self, String> {
+        let mut read = Self::default();
+        let mut argv = argv.iter();
+        while let Some(flag) = argv.next() {
+            let value = argv.next().filter(|value| !value.is_empty());
+            let value = value.ok_or_else(|| format!("{}: thiếu giá trị", flag.display()))?;
+            match flag.to_str() {
+                Some("--port") => {
+                    let port = value.to_str().and_then(|value| value.parse().ok());
+                    read.port = port.ok_or("--port: cần số từ 0 đến 65535")?;
+                }
+                Some("--home") => read.home = Some(PathBuf::from(value)),
+                _ => return Err(format!("{}: không có tham số này", flag.display())),
+            }
+        }
+        Ok(read)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn orchestra(list: &[&str]) -> Result<OrchestraArgs, String> {
+        OrchestraArgs::parse(&list.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn orchestra_takes_a_port_and_a_home() {
+        assert_eq!(orchestra(&[]), Ok(OrchestraArgs::default()));
+        let home = Some(PathBuf::from("C:/t"));
+        assert_eq!(
+            orchestra(&["--port", "4100", "--home", "C:/t"]),
+            Ok(OrchestraArgs { port: 4100, home })
+        );
+    }
+
+    #[test]
+    fn orchestra_refuses_what_it_does_not_know() {
+        for bad in [
+            &["--port"][..],
+            &["--port", "x"],
+            &["--port", "70000"],
+            &["--home"],
+            &["--home", ""],
+            &["--host", "0.0.0.0"],
+        ] {
+            assert!(orchestra(bad).is_err(), "{bad:?}");
+        }
+    }
 
     fn args(list: &[&str]) -> HostArgs {
         HostArgs::parse(list.iter().map(OsString::from).collect())

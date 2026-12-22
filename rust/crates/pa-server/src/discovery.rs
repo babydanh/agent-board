@@ -9,7 +9,7 @@
 //! process's pid and `rust` (Node uses fixed `.tmp` names), so a Node and a
 //! Rust board starting together never write each other's temp file.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -84,29 +84,7 @@ const MAX_PORT: f64 = 65_535.0;
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// A fresh UUID v4 from the OS CSPRNG (`crypto.randomUUID`).
-///
-/// # Errors
-///
-/// The OS random source failed.
-pub fn random_uuid() -> io::Result<String> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = bytes.iter().fold(String::with_capacity(32), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    });
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    ))
-}
+pub use pa_os::system::random_uuid;
 
 fn usable_token(token: &str) -> bool {
     (USABLE_TOKEN_MIN..=USABLE_TOKEN_MAX).contains(&token.len())

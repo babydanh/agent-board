@@ -14,6 +14,7 @@ base64.workspace = true
 # UUID v4 tokens and socket ids from the OS CSPRNG (as Node's crypto.randomUUID).
 getrandom.workspace = true
 pa-domain = { path = "../pa-domain" }
+pa-orchestra = { path = "../pa-orchestra" }
 pa-os = { path = "../pa-os" }
 pa-protocol = { path = "../pa-protocol" }
 pa-rpc = { path = "../pa-rpc" }
@@ -28,6 +29,13 @@ tokio = { workspace = true, features = ["fs", "macros", "net", "process", "rt-mu
 tower-http = { version = "0.6.11", default-features = false, features = ["fs"] }
 # WHATWG URL parsing, the same rules as Node's URL for Origin, Host and ?token=.
 url = "2.5.9"
+
+# The stand-in for the claude command line, for tests/orchestra.rs. Never installed.
+[[bin]]
+name = "pa-server-fake-claude"
+path = "../pa-orchestra/tests/support/fake_claude.rs"
+test = false
+doc = false
 
 [dev-dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }

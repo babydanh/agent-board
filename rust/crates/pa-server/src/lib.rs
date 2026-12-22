@@ -12,6 +12,7 @@ pub mod egress;
 pub mod engine;
 mod front_door;
 pub mod ingress;
+pub mod orchestra;
 pub mod share;
 pub mod surface;
 pub mod terminals;

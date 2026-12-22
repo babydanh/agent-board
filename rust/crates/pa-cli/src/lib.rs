@@ -8,4 +8,4 @@ pub mod board;
 mod child;
 pub mod host;
 
-pub use args::HostArgs;
+pub use args::{HostArgs, OrchestraArgs};
