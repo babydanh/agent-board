@@ -141,5 +141,17 @@ Phiên làm vòng này bị ngắt trước khi ghi handoff. Mục này dựng l
 
 - Chuỗi đầy đủ không trình duyệt (script tạm, reducer thật của webview + mock omp), trước hai bản sửa sau review: in-process và binary đều đi hết hỏi → duyệt → xong → báo cáo "satisfied".
 - CHƯA PUSH, chưa có CI cho vòng 5: `safe-push-check.py` exit 2 vì nhánh `worktree-agent-a67f8e651b06952eb` (V:/pixel-agents/.claude/worktrees/agent-a67f8e651b06952eb, commit upstream v1.6.0 ngày 2026-11-09) cũng có commit ở adapters/vscode/PixelAgentsViewProvider.ts và server/src/httpServer.ts. Không báo va chạm nào khác, gitleaks không báo gì. Cần người dùng quyết rồi mới `git push mine feat/rust-server` và `git push private feat/rust-server`.
-- Còn mở (P2, có ở cả Node và Rust, không sửa ở đây): sổ hoạt động chỉ có pid, không có giờ bắt đầu tiến trình. Pid bị cấp lại thì phiên đã chết hiện "đang chạy", và nút Dừng có thể dừng nhầm tiến trình khác.
+- Đã sửa ở mục "Pid bị cấp lại" bên dưới: sổ hoạt động chỉ có pid, phiên đã chết hiện "đang chạy" và nút Dừng có thể dừng nhầm tiến trình khác.
+- Ràng buộc: không đổi (đã so).
+
+## Pid bị cấp lại (2026-12-22, sau 8865f474; đã commit, CHƯA push)
+
+Cách nhận biết: tiến trình khởi động sau lần cuối phiên ghi vào sổ (muộn nhất trong last_seen, heartbeat, started_at) thì không phải của phiên. Độ dư: 1 giây (sổ bỏ mili giây) cộng sai số cách đọc giờ khởi động (Windows 1 ms, Linux 1 giây, macOS 2 giây). Không đổi schema, không sửa công cụ ghi sổ.
+
+- Hiển thị (cây, "Vừa ngủ / tắt", Đánh thức, `board status`): pid bị cấp lại thì phiên là "ended"; thiếu dữ liệu thì giữ như cũ. Node dùng lại số đọc trong 60 giây vì trên Windows mỗi lần đọc là một PowerShell; cây nhanh không chờ lần đọc này.
+- Dừng: đọc lại danh tính ngay trước khi kill. Pid của chương trình khác, hoặc không xác minh được, thì từ chối kèm lý do. Riêng phiên agy còn phải đúng chương trình agy, vì hook agy giữ pid cũ chừng nào pid đó còn sống rồi ghi kèm giờ mới.
+- Test: TC-CONF-PROJ-17/18 (chạy cho cả Node và Rust), TC-STOP-PID-01, readStartTimes, và test Rust tương ứng trong session_tests.rs. Dữ liệu giả của conformance và contract đổi last_seen thành sau lúc tiến trình khởi động, vì giờ cũ chính là hình dạng của pid bị cấp lại.
+- Soát (reviewer): 2d0f07c8 không có phát hiện. Bản sửa pid không có P0/P1, 4 P2: đã sửa agy và cây nhanh.
+- Còn mở (P2, chưa sửa): (1) đồng hồ bị chỉnh lùi, đổi múi giờ, hoặc giờ lặp khi hết DST làm phiên đang sống tạm hiện "ended"; Đánh thức lúc đó có thể mở agent thứ hai. (2) Linux: Rust nhớ giờ boot một lần (`supervisor/unix.rs` boot_time_seconds), nên đồng hồ chỉnh sau khi server chạy làm lệch phép so; Node đọc lại mỗi lần. (3) Giữa lần đọc cuối và lệnh kill vẫn còn khoảng hở rất ngắn, vì taskkill/kill nhận pid.
+- Máy quá tải làm PowerShell vượt hạn 10 giây thì Node không đọc được giờ: Dừng từ chối, cây giữ "đang chạy", và PROJ-17/18 đỏ (gặp một lần, chạy lại xanh).
 - Ràng buộc: không đổi (đã so).
