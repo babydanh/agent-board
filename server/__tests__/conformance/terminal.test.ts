@@ -124,10 +124,11 @@ const ECHO =
 const LONG = "process.stdout.write('tc-long\\r\\n'); setInterval(() => {}, 60000);";
 /**
  * Prints 1..count, one per line every few ms, then 'tc-count-done'. Paced by the clock: a Windows
- * timer fires every ~15 ms at best, so each tick prints every line due by then.
+ * timer fires every ~15 ms at best, so each tick prints the lines due by then,
+ * a few at most: a stalled process must not jump to the end in one burst.
  */
 function counter(count: number, everyMs: number): string {
-  return `let n = 0; const start = Date.now(); const t = setInterval(() => { const due = Math.min(${count}, Math.floor((Date.now() - start) / ${everyMs})); while (n < due) { n++; process.stdout.write(n + '\\r\\n'); } if (n === ${count}) { clearInterval(t); process.stdout.write('tc-count-done\\r\\n'); setInterval(() => {}, 60000); } }, ${everyMs});`;
+  return `let n = 0; const start = Date.now(); const t = setInterval(() => { const due = Math.min(${count}, n + 8, Math.floor((Date.now() - start) / ${everyMs})); while (n < due) { n++; process.stdout.write(n + '\\r\\n'); } if (n === ${count}) { clearInterval(t); process.stdout.write('tc-count-done\\r\\n'); setInterval(() => {}, 60000); } }, ${everyMs});`;
 }
 
 /** Numbers in the screen text, in order (an escape sequence, a cursor move say, separates two). */
