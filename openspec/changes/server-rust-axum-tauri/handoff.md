@@ -2,7 +2,7 @@
 
 <!-- Read before continuing the branch. Update before reporting done or ending a session. -->
 
-Cập nhật: 2026-12-19 22:50 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
+Cập nhật: 2026-12-22 09:00 · bởi: claude (cc-04a211ee) · nhánh: feat/rust-server (worktree V:/pixel-agents.worktrees/rust-server, base = local main, never origin/main) · OpenSpec: server-rust-axum-tauri
 
 ## Mục tiêu
 
@@ -110,4 +110,35 @@ Port `server/` (Node/Fastify) to Rust step by step with the inverted strangler o
 
 - Kiểm tra trước push: cargo fmt --check 0; cargo clippy -p pa-server --all-targets --locked -D warnings 0; npm run check-types 0; eslint + prettier 6 file 0; safe-push-check exit 0; push mine + private (không force).
 - Còn mở (ngoài phạm vi vòng này): runners_service auth probe trên ubuntu (thỉnh thoảng "unknown"); projects stub + Rust PROJ-08/09 trên macOS (lệch câu trả lời theo request); ompBridge RESYNC-02 macOS; company-snapshot `$[0][4].revision` (giờ thấy trên windows); E2E company.spec.
+- Ràng buộc: không đổi (đã so).
+
+## Vòng CI 4 trên PR #11 (2026-12-21, 0fad8d53..72242061): ghi bổ sung ở vòng 5
+
+Phiên làm vòng này bị ngắt trước khi ghi handoff. Mục này dựng lại từ git log và log CI. Không có bằng chứng đỏ→xanh chạy ở máy cho từng commit; cột "Nguyên nhân" là lời commit, chưa kiểm lại.
+
+| Commit   | Ca đỏ trên CI trước đó                                                  | Nguyên nhân và cách sửa (theo commit)                                         | Sau đó                                                               |
+| -------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| 0fad8d53 | Contract windows company-snapshot `$[0][4].revision` (theo vòng 3)      | cấu hình kế thừa áp xong ở nền sau khi test đã hỏi; test chờ áp xong          | không đỏ lại                                                         |
+| 855a8485 | Contract macOS PROJ-08 (50849443724), RESYNC-02 (vòng 3)                | wake chờ cây của chính nó; cửa sổ mất frame của RESYNC-02                     | PROJ-08 macOS không đỏ lại; RESYNC-02 còn đỏ (50858115390)           |
+| 6842caa2 | Contract macOS TC-CONF-RUN-11 (50849443724); auth probe ubuntu (vòng 3) | các auth check dùng chung probe; CLI giả tạo bằng hard link                   | không đỏ lại                                                         |
+| 144666d3 | Rust windows tc_host_05 (50849443724)                                   | mốc đo thời gian của test                                                     | không đỏ lại                                                         |
+| 13947a0d | Contract macOS PROJ-04 (50855817719)                                    | chuẩn hoá thay chữ số pid nằm trong chuỗi khác; chỉ thay khi là số nguyên vẹn | không đỏ lại                                                         |
+| 5e1ad0b2 | Contract macOS RESYNC-02 (50858115390)                                  | losePipeAfter cắt theo nguyên frame                                           | vẫn đỏ (50860348066)                                                 |
+| 72242061 | RESYNC-02 macOS và PROJ-08 windows (50860348066)                        | RESYNC-02 dùng bridge riêng; wake chỉ so kết quả                              | Rust 50862446707 (PR) xanh cả; 50862437823 (push) đỏ PROJ-11 windows |
+
+- Không có bằng chứng về nguyên nhân: Rust ubuntu `pty::tests::spawn_should_report_the_real_child_pid_and_the_image_name` đỏ một lần (50855817719), không commit nào nói tới, chưa gặp lại.
+- E2E company.spec không được sửa ở vòng này: CI 50862446574 đỏ shard 1 và 2, cả 3 OS.
+
+## Vòng CI 5 trên PR #11 (2026-12-22, 4e119a47..)
+
+| Mục                                                              | Nguyên nhân gốc                                                                                                                                                                                    | Đỏ → xanh                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E2E [in-process]: không có nút "Câu hỏi"                         | Lỗi sản phẩm: snapshot có workspacePath, frame live của host không registry thì không. Board giữ frame live ở scope '' và chờ một snapshot không bao giờ tới scope đó, nên bỏ mọi thay đổi         | TC-HOST-TAG-01 đỏ vì thiếu workspacePath → xanh khi openWorkspaceCompany gắn nhãn (4e119a47)                                                                                                                                    |
+| (review P1) cổng egress chặn frame có nhãn ở host không registry | Cổng không biết thư mục đang mở. VS Code vốn đã mất cả companySnapshot vì vậy; 4e119a47 làm mất thêm frame live                                                                                    | TC-EGRESS-HOST-01 đỏ ([] thay vì ['/work/alpha']) → xanh (3bcb879c). Chỗ nối trong PixelAgentsViewProvider chỉ kiểm bằng tsc và cổng cùng cấu hình trong TC-HOST-TAG-01, chưa chạy VS Code thật                                 |
+| E2E [binary]: report-panel "Chưa có báo cáo…"                    | Lỗi sản phẩm ở Node: đường báo cáo đọc bản sao task trong Contract (đứng ở trạng thái lúc duyệt), nên không hỏi Judge và từ chối cả company_report. Client không lọc nhầm. Rust đã sửa từ 2a99f413 | TC-CONTRACT-CHAIN-02 bật cho Node: đỏ sau 90 s → xanh; TC-REPORT-LIVE-01 và TC-REPORT-QUEUE-01 đỏ → xanh (bbb59945)                                                                                                             |
+| (review P2) hai lượt xả hàng đợi chồng nhau                      | Hai phiên rảnh sát nhau cùng gửi mục đầu; lượt sau có thể bỏ mục kế chưa gửi                                                                                                                       | TC-REPORT-QUEUE-02 đỏ (2 yêu cầu) → xanh (fc8bb893), một lượt xả mỗi lúc như Rust                                                                                                                                               |
+| Contract windows PROJ-11                                         | Suy luận, không có vết trực tiếp trên CI: PROJ-08 đã thấy tiến trình chết, sau đó Node đọc "running" với cùng dòng sổ, tức Windows đã cấp lại pid cho tiến trình khác                              | Thử ở máy: 1/5 lần pid sống lại sau 2,6 s. Trỏ pid của phiên vào tiến trình sống ở phía Node: đỏ đúng diff của CI. Test đổi sang pid không tồn tại sau khi xác nhận tiến trình chết, thêm kiểm "ended" (2eff7cb4): 31/31, 2 lần |
+
+- Chuỗi đầy đủ không trình duyệt (script tạm, reducer thật của webview + mock omp), trước hai bản sửa sau review: in-process và binary đều đi hết hỏi → duyệt → xong → báo cáo "satisfied".
+- Còn mở (P2, có ở cả Node và Rust, không sửa ở đây): sổ hoạt động chỉ có pid, không có giờ bắt đầu tiến trình. Pid bị cấp lại thì phiên đã chết hiện "đang chạy", và nút Dừng có thể dừng nhầm tiến trình khác.
 - Ràng buộc: không đổi (đã so).
