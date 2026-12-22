@@ -630,10 +630,8 @@ async fn a_burst_of_identical_run_writes_waits_once() {
         .as_str()
         .expect("session")
         .to_owned();
-    f.until("live", |f| {
-        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
-    })
-    .await;
+    // Its queued identity write would count as a second waiting job below.
+    identity_settled(&f, &id).await;
     let run = f.folder.runs.of(&id).expect("run");
     let turn = f.folder.coordinator.turn().await;
     for _ in 0..100 {
@@ -651,6 +649,37 @@ async fn a_burst_of_identical_run_writes_waits_once() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("the queued write never ran");
+}
+// TC-RUNS-IDENTITY-01: a turn can end while an identity write still waits for the queue; that write
+// leaves the turn to the idle write behind it, which records the handoff and frees the session's work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_identity_write_does_not_swallow_the_end_of_a_turn() {
+    let f = Fixture::open("late-identity");
+    let id = live_chat(&f).await;
+    let run = f.folder.runs.of(&id).expect("run");
+    let turn = f.folder.coordinator.turn().await;
+    let mut busy = f.session(&id);
+    busy["status"] = json!("busy");
+    let change = json!({ "entity": "session", "op": "put", "id": id, "value": busy });
+    crate::company::coordinator::commit(
+        &f.folder,
+        vec![serde_json::from_value(change).expect("change")],
+    )
+    .expect("busy");
+    // The turn has ended; the identity write is ahead of the idle one.
+    run.set_busy(false);
+    for (kind, write) in [
+        ("identity", super::record_identity as fn(&_, &_) -> _),
+        ("idle", super::record_idle),
+    ] {
+        f.folder.runs.enqueue(super::job(&run, kind, write));
+    }
+    drop(turn);
+    f.until("handoff recorded", |f| {
+        f.session(&id)["handoffArtifactId"].is_string()
+    })
+    .await;
+    assert_eq!(f.session(&id)["status"], "idle");
 }
 // TC-RUNS-USAGE-01 (companyRuntime.ts:1784-1853): usage the run reports is journaled once per
 // native entry, in order, on the session's usage record; a repeat changes nothing.
@@ -770,16 +799,31 @@ fn deltas(f: &Fixture) -> Vec<String> {
         .collect()
 }
 
+/// Waits until a newly opened session's run wrote its identity twice: once by the start, once by
+/// the job its native `session` event queued. The start's own write may already carry the native
+/// path, so seeing the path does not mean the job ran; it would then put a fresh `lastUsedAt`
+/// over one a test has backdated ([`age`]).
+async fn identity_settled(f: &Fixture, id: &str) {
+    f.until("both identity writes", |f| {
+        f.frames("companyStateChanged")
+            .iter()
+            .filter_map(|frame| frame["changes"].as_array())
+            .flatten()
+            .filter(|change| change["id"] == id && change["value"]["effectiveModel"].is_string())
+            .count()
+            >= 2
+    })
+    .await;
+    assert_eq!(f.session(id)["nativeSessionPath"], NATIVE_FILE);
+}
+
 async fn live_chat(f: &Fixture) -> String {
     let replies = f.run("companyChatNew", json!({})).await.expect("new chat");
     let id = replies[0]["sessionId"]
         .as_str()
         .expect("session")
         .to_owned();
-    f.until("live", |f| {
-        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
-    })
-    .await;
+    identity_settled(f, &id).await;
     f.until("idle", |f| f.session(&id)["status"] == "idle")
         .await;
     id
@@ -1115,10 +1159,7 @@ async fn a_squad_session_opens_for_its_role_parks_and_reopens_by_key() {
     let id = opened["sessionId"].as_str().expect("session").to_owned();
     assert_eq!(f.session(&id)["role"], "worker");
     assert_eq!(f.session(&id)["workstreamId"], "squad:repo:worker");
-    f.until("live", |f| {
-        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
-    })
-    .await;
+    identity_settled(&f, &id).await;
     f.until("idle", |f| f.session(&id)["status"] == "idle")
         .await;
     assert!(
@@ -1218,10 +1259,7 @@ async fn the_squad_slice_reverse_calls_drive_the_runtime() {
     .expect("openChat worker");
     let id = opened.as_str().expect("session id").to_owned();
     // The run's identity is recorded before the session counts as idle long enough.
-    f.until("worker live", |f| {
-        f.session(&id)["nativeSessionPath"] == NATIVE_FILE
-    })
-    .await;
+    identity_settled(&f, &id).await;
     f.until("worker idle", |f| f.session(&id)["status"] == "idle")
         .await;
     age(&f, &id);

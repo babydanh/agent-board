@@ -1289,7 +1289,11 @@ fn record_identity(folder: &Folder, run: &Run) -> Result<(), Failure> {
         if let Some(path) = &state.native_session_path {
             value["nativeSessionPath"] = json!(path);
         }
-        value["status"] = json!(if state.busy { "busy" } else { "idle" });
+        // A busy row whose turn has ended belongs to the idle write queued by that end: idling it
+        // here would make that write skip the handoff, the task's lock and the waiting reviewers.
+        if state.busy || session.status != CompanySessionStatus::Busy {
+            value["status"] = json!(if state.busy { "busy" } else { "idle" });
+        }
     }
     value["effectiveModel"] = json!(run.effective_model);
     value["lastUsedAt"] = json!(co::now());
