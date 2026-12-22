@@ -477,8 +477,10 @@ async function sendTreeSnapshot(
     new Promise<null>((resolve) => setTimeout(() => resolve(null), QUICK_TREE_WAIT_MS)),
   ]);
   if (early === null) {
+    // Nor on reading process start times: the full tree corrects a session whose pid was taken over.
+    const { startTimes: _slow, ...quickOptions } = treeOptions(shared);
     const quick = await buildProjectTreeSnapshot(store, {
-      ...treeOptions(shared),
+      ...quickOptions,
       sessionsOnly: true,
     });
     send({ type: 'projectTreeSnapshot', requestId, nodes: quick.nodes, partial: true });

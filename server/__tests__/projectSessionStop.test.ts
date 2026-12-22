@@ -5,9 +5,13 @@ import { stopLedgerSession } from '../src/projects/sessionStop.js';
 import { minutesAgo, sessionRow } from './ledgerFixtures.js';
 
 const at = (minutes: number) => new Date(minutesAgo(minutes).replace(' ', 'T')).getTime();
-const running = (pid: number, startTime: number | null): ProcessProbeResult => ({
+const running = (
+  pid: number,
+  startTime: number | null,
+  imageName = 'node.exe',
+): ProcessProbeResult => ({
   kind: 'running',
-  identity: { pid, imageName: 'node.exe', startTime, processGroupId: null },
+  identity: { pid, imageName, startTime, processGroupId: null },
 });
 
 describe('stopLedgerSession', () => {
@@ -27,6 +31,9 @@ describe('stopLedgerSession', () => {
     sessionRow('unreadable', { pid: 45, ...seen }),
     // Written in the second the process started in: the ledger's text drops the milliseconds.
     sessionRow('just-started', { pid: 46, lastSeen: minutesAgo(1) }),
+    // agy's hook keeps the pid it knew while any process holds it, and writes it with a new time.
+    sessionRow('agy-taken', { pid: 40, agentKind: 'agy', ...seen }),
+    sessionRow('agy-own', { pid: 47, agentKind: 'agy', ...seen }),
   ];
   const probes: Record<number, ProcessProbeResult> = {
     7: running(7, at(60)),
@@ -35,6 +42,7 @@ describe('stopLedgerSession', () => {
     44: running(44, null),
     45: { kind: 'unknown', reason: 'access denied' },
     46: running(46, at(1) + 999),
+    47: running(47, at(31), 'agy.exe'),
   };
   const run = async (sessionId: string) => {
     const killed: number[] = [];
@@ -52,6 +60,7 @@ describe('stopLedgerSession', () => {
     expect(await run('omp-1')).toEqual([40]);
     expect(await run('beating')).toEqual([43]);
     expect(await run('just-started')).toEqual([46]);
+    expect(await run('agy-own')).toEqual([47]);
   });
 
   it('refuses what it must not or cannot stop, killing nothing', async () => {
@@ -62,7 +71,8 @@ describe('stopLedgerSession', () => {
   });
 
   it('TC-STOP-PID-01 refuses a pid another process holds now, and one it cannot verify', async () => {
-    await expect(run('recycled')).rejects.toThrow('nay thuộc chương trình khác');
+    for (const id of ['recycled', 'agy-taken'])
+      await expect(run(id), id).rejects.toThrow('nay thuộc chương trình khác');
     for (const id of ['no-times', 'no-start', 'unreadable']) {
       await expect(run(id), id).rejects.toThrow('Không xác minh được');
     }

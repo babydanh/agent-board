@@ -351,6 +351,17 @@ fn a_stop_should_refuse_a_pid_another_process_holds_now_and_one_it_cannot_verify
         ..seen.clone()
     };
     assert_eq!(stop(&beating, &later), Ok(42));
+    // agy's hook keeps the pid it knew while any process holds it, and writes it with a new time.
+    let agy = SessionRow {
+        agent_kind: Some("agy".to_owned()),
+        ..seen.clone()
+    };
+    assert_eq!(stop(&agy, &same_second), recycled);
+    let mut own = same_second.clone();
+    if let ProbeResult::Running(identity) = &mut own {
+        identity.image_name = "agy.exe".to_owned();
+    }
+    assert_eq!(stop(&agy, &own), Ok(42));
     let untimed = row("s", Some(42));
     let unknown = ProbeResult::Unknown("access denied".to_owned());
     for (row, found) in [

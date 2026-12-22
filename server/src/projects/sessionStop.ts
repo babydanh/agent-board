@@ -11,7 +11,11 @@
  * started after that is not the session's.
  */
 
-import { type ProcessProbe, readStartTimes } from '../company/processSupervisor.js';
+import {
+  type ProcessIdentity,
+  type ProcessProbe,
+  readStartTimes,
+} from '../company/processSupervisor.js';
 import type { SessionRow } from '../ledger/ledgerDb.js';
 import { parseLedgerTime } from '../ledger/ledgerTime.js';
 import { LibraryUserError } from '../library/libraryError.js';
@@ -49,6 +53,16 @@ export function startedWithinSession(startMs: number, row: SessionRow): boolean 
   return startMs <= Math.max(...times) + START_SLACK_MS;
 }
 
+/**
+ * Whether the process is the session's, for a stop. agy's hook keeps the pid it knew for as long as
+ * any process holds it, and writes it with a new time: there the image has to be agy's as well.
+ */
+function ownsSession(process: ProcessIdentity, row: SessionRow): boolean | undefined {
+  const image = process.imageName.split(/[\\/]/).pop() ?? '';
+  if (row.agentKind?.toLowerCase() === 'agy' && !/^agy(\.exe)?$/i.test(image)) return false;
+  return process.startTime === null ? undefined : startedWithinSession(process.startTime, row);
+}
+
 export async function stopLedgerSession(sessionId: string, deps: SessionStopDeps): Promise<void> {
   const row = deps.sessionRows().find((candidate) => candidate.sessionId === sessionId);
   if (row === undefined || row.endedAt !== null)
@@ -66,8 +80,7 @@ export async function stopLedgerSession(sessionId: string, deps: SessionStopDeps
   // Read last, right before the kill: the pid may have changed hands since the tree was drawn.
   const found = await deps.probe(pid);
   if (found.kind === 'absent') throw new LibraryUserError('Tiến trình của phiên đã dừng.');
-  const startMs = found.kind === 'running' ? found.identity.startTime : null;
-  const own = startMs === null ? undefined : startedWithinSession(startMs, row);
+  const own = found.kind === 'running' ? ownsSession(found.identity, row) : undefined;
   if (own === undefined)
     throw new LibraryUserError(
       'Không xác minh được tiến trình này có phải của phiên hay không nên không dừng.',

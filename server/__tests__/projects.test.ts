@@ -707,6 +707,12 @@ describe('project tree request', () => {
         tree: {
           ledger,
           git,
+          // A slow read of the OS (a PowerShell on Windows) must not hold the quick tree back.
+          startTimes: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            sent.push({ type: 'startTimesRead' });
+            return new Map();
+          },
           listRepos: async () => {
             await new Promise((resolve) => setTimeout(resolve, 800));
             return [repo];
@@ -714,8 +720,9 @@ describe('project tree request', () => {
         },
       },
     );
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await new Promise((resolve) => setTimeout(resolve, 2000));
 
+    expect(sent[0]).toMatchObject({ type: 'projectTreeSnapshot', partial: true });
     const snapshots = sent.filter((message) => message.type === 'projectTreeSnapshot');
     expect(snapshots).toHaveLength(2);
     expect(snapshots.map((message) => message.partial === true)).toEqual([true, false]);

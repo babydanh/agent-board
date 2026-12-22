@@ -49,6 +49,21 @@ fn started_within_session(identity: &ProcessIdentity, row: &SessionRow) -> Optio
     Some(start <= recorded.saturating_add_unsigned(slack))
 }
 
+/// `ownsSession`: whether the process is the session's, for a stop. agy's hook keeps the pid it knew
+/// for as long as any process holds it, and writes it with a new time: there the image has to be
+/// agy's as well.
+fn owns_session(identity: &ProcessIdentity, row: &SessionRow) -> Option<bool> {
+    let image = identity.image_name.rsplit(['/', '\\']).next()?;
+    let is_agy = |name: &str| name.eq_ignore_ascii_case("agy");
+    if row.agent_kind.as_deref().is_some_and(is_agy)
+        && !is_agy(image)
+        && !image.eq_ignore_ascii_case("agy.exe")
+    {
+        return Some(false);
+    }
+    started_within_session(identity, row)
+}
+
 /// Whether the session's process still runs, for display: one the OS will not describe, or without
 /// a time to compare, counts as running (Node's `EPERM` and `currentSessionRows`).
 pub(crate) fn session_alive(found: &ProbeResult, row: &SessionRow) -> bool {
@@ -124,7 +139,7 @@ pub(crate) fn pid_to_stop(
     let own = match (deps.probe)(pid) {
         ProbeResult::Absent => return Err(ProjectError::user(DEAD)),
         ProbeResult::Unknown(_) => None,
-        ProbeResult::Running(identity) => started_within_session(&identity, row),
+        ProbeResult::Running(identity) => owns_session(&identity, row),
     };
     match own {
         Some(true) => Ok(pid),
