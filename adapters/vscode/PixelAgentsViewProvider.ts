@@ -33,7 +33,7 @@ import {
   COMPANY_OMP_BRIDGE_FILENAME,
   COMPANY_PTY_HOST_FILENAME,
 } from '../../server/src/company/constants.js';
-import { CompanyClientGate } from '../../server/src/company/egress.js';
+import { CompanyClientGate, singleCompanyView } from '../../server/src/company/egress.js';
 import {
   openWorkspaceCompany,
   type WorkspaceCompanyHost,
@@ -155,7 +155,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   private readonly serverReady: Promise<void>;
   // An embedded webview is our own iframe reached through no socket, so it is
   // privileged by construction; the gate still tracks terminal leases.
-  private readonly companyGate = new CompanyClientGate(true);
+  private readonly companyGate = new CompanyClientGate(
+    true,
+    new Map(),
+    singleCompanyView(() => this.companyServices),
+  );
   constructor(
     private readonly context: vscode.ExtensionContext,
     adapter: StateAdapter,

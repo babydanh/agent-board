@@ -26,6 +26,7 @@ import type {
 import type { CompanyBrokerEvent } from '../src/company/companyBroker.js';
 import type { WorkspaceCompanyCoordinatorEffects } from '../src/company/companyCoordinatorRuntime.js';
 import type { CompanyRuntime } from '../src/company/companyRuntime.js';
+import { CompanyClientGate, singleCompanyView } from '../src/company/egress.js';
 import type {
   WorkspaceCompanyHost,
   WorkspaceCompanyHostOptions,
@@ -493,8 +494,15 @@ describe('workspace company host', () => {
       const changes = () =>
         harness.messages.get(host)!.filter((message) => message.type === 'companyStateChanged');
       await until(() => changes().length > 0);
+      // The gate the VS Code host puts in front of its webview lets them through.
+      const gate = new CompanyClientGate(
+        true,
+        new Map(),
+        singleCompanyView(() => host.services),
+      );
       for (const change of changes()) {
         expect(change).toMatchObject({ workspacePath: host.services.workspaceRoot });
+        expect(gate.allowsDelivery({ ...change })).toBe(true);
       }
     }
   });

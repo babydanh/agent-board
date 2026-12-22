@@ -27,7 +27,7 @@ import {
 } from './clientMessageHandler.js';
 import type { BrowserReaperControl } from './company/browserReaper.js';
 import type { CompanyCommandServices, CompanyWorkspaceControl } from './company/clientCommands.js';
-import { CompanyClientGate } from './company/egress.js';
+import { CompanyClientGate, singleCompanyView } from './company/egress.js';
 import type { UsageControl } from './company/usagePage.js';
 import {
   HOOK_API_PREFIX,
@@ -461,9 +461,12 @@ function registerWebSocketRoute(
     // other half, so an observer socket cannot read company state out of the
     // store broadcast path.
     // Folder-tagged state follows the registry's active folder unless this socket chose `all`.
-    const gate = new CompanyClientGate(privileged, currentTerminalLeases, {
-      activePath: () => options.workspaces?.activePath() ?? null,
-    });
+    const gate = new CompanyClientGate(
+      privileged,
+      currentTerminalLeases,
+      options.workspaces ??
+        singleCompanyView(() => options.getCompany?.() ?? options.company ?? null),
+    );
 
     const onBroadcast = (message: Record<string, unknown>) => {
       if (!gate.allowsDelivery(message)) return;

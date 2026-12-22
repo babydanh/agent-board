@@ -22,12 +22,19 @@ import { toPathKey } from '../pathKey.js';
 /** Which folders a socket's company views cover: the active one, or every open one. */
 export type CompanyViewMode = 'all' | 'folder';
 
-/** Where the gate learns the active folder; a process without a folder registry has none. */
+/** Where the gate learns the active folder. */
 export interface CompanyViewSource {
   activePath(): string | null;
 }
 
 const NO_COMPANY_VIEW: CompanyViewSource = { activePath: () => null };
+
+/** The view of a host with no folder registry: its one company's folder is the active one. */
+export function singleCompanyView(
+  company: () => { readonly workspaceRoot: string } | null,
+): CompanyViewSource {
+  return { activePath: () => company()?.workspaceRoot ?? null };
+}
 
 /** Server messages that carry company-private state. */
 const COMPANY_PRIVATE_TYPES: ReadonlySet<string> = new Set([

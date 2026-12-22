@@ -86,6 +86,41 @@ describe('Company HTTP execution trust and terminal privacy', () => {
     },
   );
 
+  // TC-EGRESS-HOST-01: with no folder registry the one company's folder is the active one, so its
+  // tagged frames reach a socket in the folder view; another folder's and an observer's do not.
+  it('delivers the folder-tagged frames of a host that serves one company', async () => {
+    const workspaceRoot = '/work/alpha';
+    store = new AgentStateStore();
+    app = (
+      await createHttpServer({
+        host: '127.0.0.1',
+        port: 0,
+        token: TOKEN,
+        embedded: false,
+        store,
+        getCompany: () => ({ workspaceRoot }) as unknown as CompanyCommandServices,
+      })
+    ).app;
+    const owner = await connect(true);
+    const observer = await connect(false);
+    const frame = (workspacePath: string) => ({
+      type: 'companyTextDelta',
+      sessionId: randomUUID(),
+      workspacePath,
+    });
+
+    store.broadcast(frame('/work/beta'));
+    store.broadcast(frame(workspaceRoot));
+    store.broadcast({ type: 'agentClosed', id: 1 });
+
+    await receive(owner.messages, 'agentClosed');
+    await receive(observer.messages, 'agentClosed');
+    const folders = (messages: Record<string, unknown>[]) =>
+      messages.filter((m) => m.type === 'companyTextDelta').map((m) => m.workspacePath);
+    expect(folders(owner.messages)).toEqual([workspaceRoot]);
+    expect(folders(observer.messages)).toEqual([]);
+  });
+
   it('keeps terminal output on the replacement lease and private output off the public office socket', async () => {
     const sessionId = randomUUID();
     const firstLease = randomUUID();
