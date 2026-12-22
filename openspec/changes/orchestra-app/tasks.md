@@ -29,8 +29,10 @@
 
 ## 4. App (after 2 and 3)
 
-- [ ] 4.1 Tauri serves the page in-process; Node resources removed; close-to-tray and single instance kept. Tiêu chí: `cargo tauri build --bundles nsis` exit 0.
+- [x] 4.1 Tauri serves the page in-process; Node resources removed; close-to-tray and single instance kept. Tiêu chí: `cargo tauri build --bundles nsis` exit 0.
+  - Done 2026-12-23: `cargo test -p pa-desktop` 10 passed; `cargo clippy -p pa-desktop --all-targets -- -D warnings` exit 0; `cargo tauri build --bundles nsis` exit 0, installer 4.05 MiB. Closing the window drops the web view; the app stays in the tray.
   - Files: sửa `rust/apps/desktop/**`.
-- [ ] 4.2 End to end with the real CLI and the mock API; RAM measured.
+- [x] 4.2 End to end with the real CLI and the mock API; RAM measured.
+  - Done 2026-12-23: `node tools/e2e-app.mjs <Orchestra.exe> tools/mock_api.py <out>` exit 0 (real Claude Code, mock API, page driven in headless Edge, then the app on the same home). Private memory with 4 idle conductors: app 6 MB + WebView2 219 MB with the window open, app 5 MB with it closed; one conductor running with two subagents: claude 166 MB.
 - [ ] 4.3 reviewer + security-reviewer: no open P0-P2.
 - [ ] 4.4 The user runs one real job on their signed-in account.

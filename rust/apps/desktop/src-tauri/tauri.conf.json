@@ -1,19 +1,20 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Agent Board",
+  "productName": "Orchestra",
   "version": "0.1.0",
-  "identifier": "com.pixel-agents.board",
-  "build": {
-    "frontendDist": "../ui"
-  },
+  "identifier": "com.pixel-agents.orchestra",
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "Agent Board",
+        "create": false,
+        "title": "Orchestra",
         "width": 1280,
         "height": 800,
-        "maximized": true,
+        "minWidth": 420,
+        "minHeight": 480,
+        "theme": "Dark",
+        "backgroundColor": "#141719",
         "onNewWindow": {
           "action": "deny"
         }
@@ -39,8 +40,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "gen/stage/node/": "node/",
-      "gen/stage/board/": "board/"
+      "../../../../dist/orchestra/": "page/"
     }
-  }
+  },
+  "mainBinaryName": "Orchestra"
 }

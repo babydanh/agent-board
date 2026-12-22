@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local loading page needs no IPC. The board itself is a remote http://127.0.0.1 origin, which no capability lists, so it gets no IPC at all.",
+  "description": "The page is served from http://127.0.0.1, which no capability lists, so it gets no IPC at all.",
   "windows": [
     "main"
   ],

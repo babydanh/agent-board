@@ -1,67 +1,57 @@
-//! Where the window may go: the local wait page and the board it opened.
-//! Anything else (a link, a redirect, a script) is refused.
+//! Where the window may go: the page this app serves. Anything else (a link, a redirect, a script)
+//! is refused.
 
 use tauri::Url;
 
-/// Whether the main window may navigate to `url`; `board_port` is the board
-/// the window was pointed at (0 before any).
-pub fn allowed(url: &Url, board_port: u16) -> bool {
-    match (url.scheme(), url.host_str()) {
-        // The `frontendDist` page: `tauri://localhost`, or `http://tauri.localhost` on Windows.
-        ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) => true,
-        ("http", Some("127.0.0.1")) => board_port != 0 && url.port() == Some(board_port),
-        _ => false,
-    }
+/// Whether the window may navigate to `url`; `port` is the app's own server (0 before it runs).
+pub fn allowed(url: &Url, port: u16) -> bool {
+    url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && port != 0
+        && url.port() == Some(port)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const BOARD: u16 = 3197;
+    const PAGE: u16 = 3198;
 
-    fn allows(url: &str, board_port: u16) -> bool {
-        allowed(&Url::parse(url).unwrap(), board_port)
+    fn allows(url: &str, port: u16) -> bool {
+        allowed(&Url::parse(url).unwrap(), port)
     }
 
     #[test]
-    fn the_local_wait_page_is_allowed() {
-        assert!(
-            allows("tauri://localhost/", BOARD) && allows("http://tauri.localhost/index.html", 0)
-        );
-    }
-
-    #[test]
-    fn the_board_on_its_port_is_allowed() {
-        assert!(allows("http://127.0.0.1:3197/?token=abc", BOARD));
+    fn the_page_on_its_port_is_allowed() {
+        assert!(allows("http://127.0.0.1:3198/?token=abc", PAGE));
     }
 
     #[test]
     fn another_loopback_port_is_refused() {
-        assert!(!allows("http://127.0.0.1:4000/", BOARD));
+        assert!(!allows("http://127.0.0.1:4000/", PAGE));
     }
 
     #[test]
-    fn no_board_is_allowed_before_one_was_opened() {
-        assert!(!allows("http://127.0.0.1:3197/", 0));
+    fn nothing_is_allowed_before_the_server_runs() {
+        assert!(!allows("http://127.0.0.1:3198/", 0));
     }
 
     #[test]
     fn localhost_by_name_is_refused() {
-        assert!(!allows("http://localhost:3197/", BOARD));
+        assert!(!allows("http://localhost:3198/", PAGE));
     }
 
     #[test]
-    fn the_default_http_port_is_not_the_board() {
-        assert!(!allows("http://127.0.0.1/", BOARD));
+    fn the_default_http_port_is_not_the_page() {
+        assert!(!allows("http://127.0.0.1/", PAGE));
     }
 
     #[test]
     fn external_sites_and_files_are_refused() {
         assert!(
-            !allows("https://example.com/", BOARD)
-                && !allows("file:///C:/Windows/win.ini", BOARD)
-                && !allows("https://tauri.localhost/", BOARD)
+            !allows("https://example.com/", PAGE)
+                && !allows("file:///C:/Windows/win.ini", PAGE)
+                && !allows("http://tauri.localhost/", PAGE)
         );
     }
 
