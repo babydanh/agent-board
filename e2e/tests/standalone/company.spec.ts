@@ -27,6 +27,12 @@ test(
         ? await startCompanyBinaryHost()
         : await startCompanySmokeHost();
     try {
+      // A run meant for Rust (rust.yml) must not pass on a board that Node serves.
+      const expectedEngine = process.env.PIXEL_AGENTS_EXPECT_ENGINE;
+      if ('engine' in host && expectedEngine !== undefined) {
+        expect(host.engine).toBe(expectedEngine);
+        console.log(`[e2e] board served by the ${host.engine} engine`);
+      }
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.goto(host.url);
 

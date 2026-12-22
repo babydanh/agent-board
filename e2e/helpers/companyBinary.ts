@@ -48,6 +48,26 @@ export function splitBoardCommand(command: string, root = ROOT): { file: string;
   return { file: file === 'node' ? process.execPath : file, args };
 }
 
+/** The engine that really serves the board, as contract/src/launch.ts servingEngine tells it. */
+export function servedBy(
+  file: string,
+  spawnedPid: number | undefined,
+  servingPid: number | undefined,
+): 'rust' | 'node' {
+  const itself = spawnedPid !== undefined && spawnedPid === servingPid;
+  return itself && file !== process.execPath ? 'rust' : 'node';
+}
+
+/** The pid in the board's discovery file; undefined when there is none. */
+function discoveryPid(home: string): number | undefined {
+  try {
+    const file = path.join(home, '.pixel-agents', 'server.json');
+    return (JSON.parse(fs.readFileSync(file, 'utf8')) as { pid?: number }).pid;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A herdr endpoint nothing listens on, so the board never reaches the operator's herdr. */
 function unreachableHerdr(home: string): string {
   return process.platform === 'win32'
@@ -199,7 +219,7 @@ async function waitReady(
 /** Boots PIXEL_AGENTS_BOARD_CMD (or options.command) on the seeded Company workspace. */
 export async function startCompanyBinaryHost(
   options: { command?: string; startTimeoutMs?: number } = {},
-): Promise<CompanySmokeHost> {
+): Promise<CompanySmokeHost & { engine: 'rust' | 'node' }> {
   const command =
     options.command ?? (process.env.PIXEL_AGENTS_BOARD_CMD?.trim() || DEFAULT_BOARD_CMD);
   const { file, args } = splitBoardCommand(command);
@@ -249,7 +269,9 @@ export async function startCompanyBinaryHost(
   };
   try {
     const url = await waitReady(child, () => raw, options.startTimeoutMs ?? START_TIMEOUT_MS);
-    return { url, workspacePath, child, logs, close };
+    const engine = servedBy(file, child.pid, discoveryPid(home));
+    raw += `\n[launcher] board served by the ${engine} engine\n`;
+    return { url, workspacePath, child, logs, close, engine };
   } catch (error) {
     await close();
     const reason = error instanceof Error ? error.message : String(error);

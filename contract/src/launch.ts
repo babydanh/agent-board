@@ -11,7 +11,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { type Fakes, fakeEnv, installFakes } from './fakes.js';
+import { fakeEnv, type Fakes, installFakes } from './fakes.js';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_BOARD_CMD = 'node dist/cli.js';
@@ -28,6 +28,8 @@ export interface Board {
   /** Never log this. */
   token: string;
   pid: number;
+  /** The engine that answers, read from who wrote server.json (not from the command). */
+  engine: 'rust' | 'node';
   home: string;
   workspace: string;
   /** The fake programs on the board's PATH, when the launch asked for any. */
@@ -67,6 +69,19 @@ export function boardEngine(command = boardCommand()): 'rust' | 'node' {
   const at = parts.indexOf('--engine');
   const value = at >= 0 ? parts[at + 1] : parts.find((p) => p.startsWith('--engine='))?.slice(9);
   return value === 'rust' ? 'rust' : 'node';
+}
+
+/**
+ * The engine that really serves a board, whatever its command says: with `--engine rust` the
+ * spawned binary writes its own pid to server.json; under `--engine node` its Node child does.
+ */
+export function servingEngine(
+  file: string,
+  spawnedPid: number | undefined,
+  servingPid: number | undefined,
+): 'rust' | 'node' {
+  const itself = spawnedPid !== undefined && spawnedPid === servingPid;
+  return itself && file !== process.execPath ? 'rust' : 'node';
 }
 
 /** The default command runs the CLI bundle; without it every board test would fail obscurely. */
@@ -154,6 +169,16 @@ export async function eventually(
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   throw new Error(`condition not met within ${timeoutMs} ms`);
+}
+
+/** Keeps a stopped board's output (token redacted) for a CI artifact, when a folder is named. */
+function keepLog(name: string, output: string): void {
+  const dir = process.env.PIXEL_AGENTS_CONTRACT_LOG_DIR;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  // An older token (--rotate-token) can still be in there: every token query value goes.
+  const safe = output.replace(/token=[^\s&<]+/g, 'token=<token>');
+  fs.writeFileSync(path.join(dir, `${name}.log`), safe);
 }
 
 function removeDir(dir: string): void {
@@ -250,6 +275,7 @@ export async function launch(options: LaunchOptions = {}): Promise<Board> {
       await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, STOP_GRACE_MS))]);
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     }
+    keepLog(path.basename(home), output());
     removeDir(home);
     removeDir(workspace);
   };
@@ -268,10 +294,16 @@ export async function launch(options: LaunchOptions = {}): Promise<Board> {
     );
   }
   const { port, pid, token } = discovery as unknown as Discovery;
+  const engine = servingEngine(file, child.pid, pid);
+  if (boardEngine() === 'rust' && engine !== 'rust') {
+    await stop();
+    throw new Error('the board command names --engine rust but another process serves the board');
+  }
   return {
     url: `http://127.0.0.1:${port}`,
     port,
     pid,
+    engine,
     token,
     home,
     workspace,

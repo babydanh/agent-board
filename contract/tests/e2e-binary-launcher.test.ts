@@ -14,10 +14,11 @@ import {
   BINARY_PROJECT,
   companyBoardEnv,
   runsOnlyBinaryProject,
+  servedBy,
   splitBoardCommand,
   startCompanyBinaryHost,
 } from '../../e2e/helpers/companyBinary.js';
-import { boardEnv, eventually, REPO_ROOT, resolveCommand } from '../src/launch.js';
+import { boardEnv, eventually, REPO_ROOT, resolveCommand, servingEngine } from '../src/launch.js';
 
 const MOCK_OMP = path.join(REPO_ROOT, 'e2e', 'fixtures', 'mock-omp-company.cjs');
 const TOKEN = 'SECRET-e2e-bin-token';
@@ -116,6 +117,17 @@ describe('TC-E2E-BIN-02 the board sees only the temp home and the mock omp', () 
     const { OMP_CLI_ENTRY: _c, BUN: _d, ...contractRest } = contract;
     expect(rest).toEqual(contractRest);
     expect(fs.readdirSync(env.PIXEL_AGENTS_GIT_GUARD_ROOTS ?? '')).toEqual([]);
+  });
+});
+
+describe('TC-E2E-BIN-08 the engine that serves the board', () => {
+  it.each([
+    ['/t/pixel-agents', 10, 10],
+    ['/t/pixel-agents', 10, 11],
+    ['/t/pixel-agents', 10, undefined],
+    [process.execPath, 10, 10],
+  ])('%s spawned as %s, served by %s: as the contract launcher tells it', (file, spawned, pid) => {
+    expect(servedBy(file, spawned, pid)).toBe(servingEngine(file, spawned, pid));
   });
 });
 

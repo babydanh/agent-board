@@ -14,6 +14,7 @@ import {
   DEFAULT_BOARD_CMD,
   REPO_ROOT,
   resolveCommand,
+  servingEngine,
 } from '../src/launch.js';
 
 const roots: string[] = [];
@@ -106,6 +107,18 @@ describe('the board command line (PIXEL_AGENTS_BOARD_CMD takes arguments)', () =
       file: exe,
       args: ['--engine', 'node'],
     });
+  });
+});
+
+describe('TC-ENGINE-02 the engine that serves a board, from who wrote server.json', () => {
+  it('is rust only when the spawned program is not Node and serves the board itself', () => {
+    expect([
+      servingEngine('/t/pixel-agents', 10, 10),
+      // The host's Node child serves: `--engine node`, or a fallback to it.
+      servingEngine('/t/pixel-agents', 10, 11),
+      servingEngine(process.execPath, 10, 10),
+      servingEngine('/t/pixel-agents', undefined, undefined),
+    ]).toEqual(['rust', 'node', 'node', 'node']);
   });
 });
 
