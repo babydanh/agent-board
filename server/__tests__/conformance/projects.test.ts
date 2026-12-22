@@ -312,6 +312,21 @@ function writeActivityDb(world: World, livePid: number): void {
   db.close();
 }
 
+/** A pid no OS hands out: above every pid limit, so it never names a process. */
+const NO_PROCESS_PID = 2_147_483_647;
+
+/**
+ * The stopped session's ledger row names a pid that stays dead. Its own pid is free again once the
+ * process is gone, and Windows gives a free pid to a new process within seconds: the row then reads
+ * as running in whichever world lost its pid.
+ */
+function retirePid(world: World): void {
+  const db = new DatabaseSync(world.db);
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.prepare('UPDATE sessions SET pid = ? WHERE session_id = ?').run(NO_PROCESS_PID, S_STOP);
+  db.close();
+}
+
 /** The fake herdr's one agent pane, working in the feature worktree. */
 function herdrAgent(
   world: World,
@@ -1029,6 +1044,7 @@ function projectsConformance(implementation: Implementation): void {
       });
       same('stop', stopped);
       await vi.waitFor(() => expect(processAlive(world.stopPid)).toBe(false), { timeout: 15_000 });
+      retirePid(world);
       world.coordinator.sessions.push({
         id: 'board-ended',
         status: 'parked',
@@ -1134,6 +1150,8 @@ function projectsConformance(implementation: Implementation): void {
           expect(
             nodes.some((node) => node.herdrPaneId === 'w1:p2' || node.sessionId === 'w1:p2'),
           ).toBe(true);
+          // Killed in PROJ-08 and never closed in the ledger: its dead process is what ends it.
+          expect(nodes.find((node) => node.sessionId === S_STOP)?.state).toBe('ended');
         },
         { timeout: 60_000, interval: 100 },
       );
