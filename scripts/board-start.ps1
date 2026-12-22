@@ -10,6 +10,7 @@
     ... -RotateToken   # thay token mới trước khi bật: mọi link cũ (mọi máy) hết quyền
     ... -Open          # mở board trong trình duyệt, token đọc thẳng từ file, không in ra màn hình/log
     ... -Engine host   # chạy qua host Rust (pixel-agents.exe) thay vì node trực tiếp; mặc định -Engine node
+    ... -Engine rust   # board chạy hẳn bằng Rust (pixel-agents.exe --engine rust), không có tiến trình Node của board
     ... -HostExe <đường dẫn>  # exe của host; mặc định env PIXEL_AGENTS_HOST_EXE, rồi V:\cargo-target\pixel-agents\release\pixel-agents.exe
     ... -DryRun        # chỉ in dòng lệnh sẽ chạy rồi thoát: không bật, không tắt gì
   Log: %LOCALAPPDATA%\omp-control-room\board.log (token được giấu, không có trong log).
@@ -22,7 +23,7 @@ param(
   [switch]$Stop,
   [switch]$RotateToken,
   [switch]$Open,
-  [ValidateSet('node', 'host')][string]$Engine = 'node',
+  [ValidateSet('node', 'host', 'rust')][string]$Engine = 'node',
   [string]$HostExe,
   [switch]$DryRun
 )
@@ -85,9 +86,14 @@ function StopBoard {
 # environment on, so the host engine goes through cmd.exe to set the host's inputs.
 function Get-BoardCommand([string]$node) {
   $rotate = if ($RotateToken) { ' --rotate-token' } else { '' }
+  $hostEnv = "set `"PIXEL_AGENTS_NODE=$node`" && set `"PIXEL_AGENTS_CLI_JS=$cli`""
+  if ($Engine -eq 'rust') {
+    # The Rust engine writes no board.log of its own; --hide-token keeps the token out of it.
+    return "cmd.exe /d /c `"$hostEnv && `"$hostExe`" --engine rust --port $Port --hide-token$rotate >> `"$log`" 2>&1`""
+  }
   if ($Engine -eq 'host') {
     # The host writes board.log itself (token redacted): no redirect here, or every line is logged twice.
-    return "cmd.exe /d /c `"set `"PIXEL_AGENTS_NODE=$node`" && set `"PIXEL_AGENTS_CLI_JS=$cli`" && `"$hostExe`" --port $Port --hide-token$rotate`""
+    return "cmd.exe /d /c `"$hostEnv && `"$hostExe`" --port $Port --hide-token$rotate`""
   }
   return "cmd.exe /d /c `"`"$node`" `"$cli`" --port $Port --hide-token$rotate >> `"$log`" 2>&1`""
 }
@@ -118,12 +124,12 @@ if ($Restart -or $RotateToken) { StopBoard }
 elseif (ListenerPid) { Write-Host "Board đã chạy ở cổng $Port (pid $(ListenerPid))."; OpenBoard; exit 0 }
 
 if (-not (Test-Path $cli)) { throw "Chưa có $cli. Chạy npm run build trước." }
-if ($Engine -eq 'host' -and -not (Test-Path $hostExe)) {
+if ($Engine -ne 'node' -and -not (Test-Path $hostExe)) {
   throw "Chưa có $hostExe. Build host: cargo build --release -p pa-cli (CARGO_TARGET_DIR=V:/cargo-target/pixel-agents), hoặc đặt -HostExe / env PIXEL_AGENTS_HOST_EXE."
 }
 $node = (Get-Command node -ErrorAction Stop).Source
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-$engineNote = if ($Engine -eq 'host') { ' (host)' } else { '' }
+$engineNote = if ($Engine -ne 'node') { " ($Engine)" } else { '' }
 Add-Content -Path $log -Value "`n==== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') bật board cổng $Port$engineNote ===="
 
 $command = Get-BoardCommand $node

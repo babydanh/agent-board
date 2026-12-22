@@ -80,6 +80,16 @@ $r = DryRun @('-Engine', 'host', '-HostExe', 'E:\y\param-host.exe') @{ PIXEL_AGE
 Check 'host: -HostExe beats the env' ($r.Map['CommandLine'] -like '*"E:\y\param-host.exe" --port*') $r.Map['CommandLine']
 Check 'host: match name is the exe name' ($r.Map['MatchName'] -eq 'param-host.exe') $r.Out
 
+# --- rust engine: the host exe serves the board itself; it writes no board.log, so the script redirects ---
+$r = DryRun @('-Engine', 'rust', '-HostExe', 'E:\y\param-host.exe', '-Port', '4004', '-RotateToken')
+$cmd = $r.Map['CommandLine']
+Check 'rust: exit 0' ($r.Code -eq 0) $r.Out
+Check 'rust: engine flag, port, --rotate-token and log redirect' ($cmd -like "*$($q)E:\y\param-host.exe$q --engine rust --port 4004 --hide-token --rotate-token >> $q$log$q 2>&1$q") $cmd
+Check 'rust: node path handed over by env' ($cmd -like "*set $($q)PIXEL_AGENTS_NODE=$node$q*") $cmd
+Check 'rust: cli.js path handed over by env' ($cmd -like "*set $($q)PIXEL_AGENTS_CLI_JS=$cli$q*") $cmd
+$r = DryRun @('-Engine', 'host')
+Check 'host: no --engine flag' ($r.Map['CommandLine'] -notlike '*--engine*') $r.Map['CommandLine']
+
 $r = DryRun @('-Engine', 'bogus')
 Check 'bogus engine is rejected' ($r.Code -ne 0) $r.Out
 
