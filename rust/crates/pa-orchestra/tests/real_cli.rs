@@ -1,0 +1,170 @@
+//! The service with the real Claude Code command line against the mock API of
+//! `openspec/changes/orchestra-app/tools/mock_api.py`. Ignored: it needs that mock running and
+//! `ANTHROPIC_BASE_URL` (this machine), a dummy `ANTHROPIC_API_KEY`, and `CLAUDE_CONFIG_DIR` set to an
+//! empty folder; it refuses to run otherwise, so it never reaches the real API or a login.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::time::Duration;
+
+use pa_orchestra::service::{Config, Service, View};
+use pa_orchestra::wire::{
+    ChatBody, Command, JobState, LogLine, Orchestra, OrchestraState, ServerMessage,
+};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+/// The mock's instruction: the steps the model takes.
+fn script(steps: &Value) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = "SCRIPT:".to_owned();
+    for chunk in steps.to_string().as_bytes().chunks(3) {
+        let bits = (0..3).fold(0, |bits, at| {
+            bits << 8 | usize::from(*chunk.get(at).unwrap_or(&0))
+        });
+        for at in 0..4 {
+            let letter = char::from(LETTERS[bits >> (18 - 6 * at) & 63]);
+            text.push(if at <= chunk.len() { letter } else { '=' });
+        }
+    }
+    text
+}
+
+async fn until(
+    service: &Service,
+    view: &mut View,
+    log: &mut Vec<LogLine>,
+    done: impl Fn(&Orchestra) -> bool,
+) -> Orchestra {
+    let mut changes = service.changes();
+    let end = Instant::now() + Duration::from_mins(1);
+    let mut last = None;
+    loop {
+        for message in view.poll() {
+            match message {
+                ServerMessage::Update { orchestra } => last = Some(orchestra),
+                ServerMessage::Log { lines, .. } => log.extend(lines),
+                _ => {}
+            }
+        }
+        if let Some(found) = last.as_ref().filter(|o| done(o)) {
+            return found.clone();
+        }
+        let next = tokio::time::timeout_at(end, changes.changed()).await;
+        assert!(next.is_ok(), "{last:#?}");
+    }
+}
+
+fn send(text: String) -> Command {
+    Command::Send {
+        id: "o1".to_owned(),
+        text,
+        job_id: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the claude command line and the mock API"]
+async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
+    let local = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
+    assert!(
+        local.starts_with("http://127.0.0.1:"),
+        "only against the mock"
+    );
+    assert!(
+        std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
+        "only with a config of its own"
+    );
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-real-{id}"));
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    let sources = ["--setting-sources", "project"].map(str::to_owned);
+    let service = Service::start(Config {
+        file: root.join("orchestra.json"),
+        claude: "claude".into(),
+        extra_args: sources.to_vec(),
+        idle: Duration::from_secs(2),
+    });
+    let service = service.await.unwrap();
+    let (mut view, mut log) = (service.view(), Vec::new());
+    let folder = root.join("project").to_string_lossy().into_owned();
+    service
+        .run(Command::Create {
+            name: "Cáo".to_owned(),
+            folder,
+        })
+        .await
+        .unwrap();
+
+    let bash = |command: &str| json!([["Bash", { "command": command, "description": "d" }]]);
+    let inner = json!([
+        bash("echo x > made.txt"),
+        bash("git add . && git push"),
+        bash("git -C . push"),
+        ["ok"]
+    ]);
+    let agent = json!({ "description": "Đưa lên", "prompt": script(&inner), "subagent_type": "general-purpose" });
+    service
+        .run(send(script(&json!([[["Agent", agent]], ["Xong."]]))))
+        .await
+        .unwrap();
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let known = asked.len();
+        let seen = asked
+            .iter()
+            .map(|(id, _): &(String, String)| id.clone())
+            .collect::<Vec<_>>();
+        let asking = until(&service, &mut view, &mut log, |o| {
+            o.jobs
+                .iter()
+                .filter_map(|job| job.ask.as_ref())
+                .any(|ask| !seen.contains(&ask.id))
+        })
+        .await;
+        let ask = asking.jobs[0].ask.clone().unwrap();
+        assert_eq!(asking.jobs[0].state, JobState::Ask);
+        if known == 0 {
+            view.open("o1", &asking.jobs[0].id).unwrap();
+        }
+        asked.push((ask.id.clone(), ask.detail.clone().unwrap_or_default()));
+        let deny = Command::Answer {
+            id: "o1".to_owned(),
+            ask_id: ask.id,
+            values: vec!["deny".to_owned()],
+        };
+        service.run(deny).await.unwrap();
+    }
+    assert!(asked[0].1.contains("git add . && git push"), "{asked:?}");
+    assert!(asked[1].1.contains("git -C . push"), "{asked:?}");
+    assert!(
+        root.join("project").join("made.txt").is_file(),
+        "a plain command does not ask"
+    );
+    let done = until(&service, &mut view, &mut log, |o| {
+        o.state == OrchestraState::Idle
+    })
+    .await;
+    assert_eq!(
+        (done.jobs[0].state, done.jobs[0].title.as_str()),
+        (JobState::Done, "Đưa lên")
+    );
+    assert!(
+        log.iter().any(|line| line.text.contains("made.txt")),
+        "{log:?}"
+    );
+
+    // Past the idle time the process is gone; the next message continues the conversation.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    service
+        .run(send(script(&json!([["Vẫn nhớ."]]))))
+        .await
+        .unwrap();
+    let said = |o: &Orchestra| {
+        let last = o.chat.last().map(|item| &item.body);
+        o.state == OrchestraState::Idle
+            && matches!(last, Some(ChatBody::Text { text }) if text == "Vẫn nhớ.")
+    };
+    until(&service, &mut view, &mut log, said).await;
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

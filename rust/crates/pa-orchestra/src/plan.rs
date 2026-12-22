@@ -1,0 +1,119 @@
+//! The `plan` block a conductor prints before it splits work.
+
+use serde_json::Value;
+
+const OPEN: &str = "```plan";
+const CLOSE: &str = "```";
+/// Entries of one plan that are kept.
+const MAX_ENTRIES: usize = 20;
+
+/// One planned part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The id the block uses.
+    pub id: String,
+    /// The part's short name.
+    pub title: String,
+    /// Ids of the earlier entries it follows.
+    pub after: Vec<String>,
+}
+
+/// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
+/// nothing; it is hidden all the same.
+pub fn take(text: &str) -> (String, Vec<Entry>) {
+    let Some((before, rest)) = text.split_once(OPEN) else {
+        return (text.to_owned(), Vec::new());
+    };
+    // No end: the words were cut off inside the block.
+    let (block, after) = rest.split_once(CLOSE).unwrap_or((rest, ""));
+    let (before, after) = (before.trim(), after.trim());
+    let gap = if before.is_empty() || after.is_empty() {
+        ""
+    } else {
+        "\n\n"
+    };
+    (format!("{before}{gap}{after}"), entries(block))
+}
+
+fn entries(block: &str) -> Vec<Entry> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(block) else {
+        return Vec::new();
+    };
+    let mut plan: Vec<Entry> = Vec::new();
+    for item in items.iter().take(MAX_ENTRIES) {
+        let title = item["title"].as_str().unwrap_or("").trim();
+        let id = name(&item["id"]);
+        if title.is_empty() || plan.iter().any(|entry| entry.id == id) {
+            continue;
+        }
+        // Only earlier entries: an edge can then never close a circle.
+        let after = item["after"].as_array().into_iter().flatten().map(name);
+        let after = after
+            .filter(|id| plan.iter().any(|entry| entry.id == *id))
+            .collect();
+        plan.push(Entry {
+            id,
+            title: title.to_owned(),
+            after,
+        });
+    }
+    plan
+}
+
+fn name(id: &Value) -> String {
+    id.as_str().map_or_else(|| id.to_string(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|e| e.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_block_is_hidden_and_read() {
+        let (shown, plan) = take(
+            "Mình chia 2 phần.\n\n```plan\n[{\"id\":\"1\",\"title\":\"Sửa\",\"after\":[]},{\"id\":\"2\",\"title\":\"Soát\",\"after\":[\"1\"]}]\n```\nBắt đầu.",
+        );
+        assert_eq!(shown, "Mình chia 2 phần.\n\nBắt đầu.");
+        assert_eq!(titles(&plan), ["Sửa", "Soát"]);
+        assert_eq!(plan[1].after, ["1"]);
+    }
+
+    #[test]
+    fn bad_json_is_hidden_and_ignored() {
+        let (shown, plan) = take("A\n```plan\n[{oops\n```\n");
+        assert_eq!((shown.as_str(), plan.len()), ("A", 0));
+    }
+
+    #[test]
+    fn a_block_cut_off_is_hidden_to_the_end() {
+        assert_eq!(take("A\n```plan\n[{\"id\"").0, "A");
+    }
+
+    #[test]
+    fn edges_that_make_a_cycle_or_name_nothing_are_dropped() {
+        let (_, plan) = take(
+            "```plan\n[{\"id\":\"1\",\"title\":\"A\",\"after\":[\"2\",\"1\",\"9\"]},{\"id\":\"2\",\"title\":\"B\",\"after\":[\"1\"]}]\n```",
+        );
+        assert_eq!(plan[0].after, Vec::<String>::new());
+        assert_eq!(plan[1].after, ["1"]);
+    }
+
+    #[test]
+    fn numbers_as_ids_and_entries_without_a_title_are_tolerated() {
+        let (_, plan) = take(
+            "```plan\n[{\"id\":1,\"title\":\"A\"},{\"id\":2},{\"id\":3,\"title\":\"C\",\"after\":[1]}]\n```",
+        );
+        assert_eq!(titles(&plan), ["A", "C"]);
+        assert_eq!(plan[1].after, ["1"]);
+    }
+
+    #[test]
+    fn other_fences_stay() {
+        let text = "```js\nplan()\n```";
+        assert_eq!(take(text), (text.to_owned(), vec![]));
+    }
+}

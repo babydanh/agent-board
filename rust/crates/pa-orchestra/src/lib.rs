@@ -1,0 +1,17 @@
+//! Orchestra: named conductors, each a Claude Code conversation bound to one project folder, whose
+//! subagents show as jobs. Design: `openspec/changes/orchestra-app/design.md`.
+//!
+//! [`conductor`] is the pure state machine; [`service`] runs its effects, keeps the state on disk
+//! and tells the clients.
+
+pub mod conductor;
+mod job;
+mod lines;
+pub mod permission;
+mod plan;
+mod process;
+mod prompt;
+mod question;
+pub mod service;
+pub mod store;
+pub mod wire;

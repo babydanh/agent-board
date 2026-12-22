@@ -1,0 +1,108 @@
+//! A stand-in for the claude command line: every user message on stdin is an instruction. It notes
+//! its arguments in `argv.log` and every control response in `answers.log`, both in the working folder.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+// Its children are left on purpose: ending them is what the tests check.
+#![allow(clippy::zombie_processes)]
+
+use std::io::{BufRead, Write};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--sleep"] {
+        std::thread::sleep(Duration::from_secs(120));
+        return;
+    }
+    note("argv.log", &json!(args).to_string());
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .map(|at| args[at + 1].clone())
+    };
+    let session = after("--session-id").or_else(|| after("--resume")).unwrap();
+    let mut input = std::io::stdin().lock().lines();
+    while let Some(Ok(line)) = input.next() {
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["type"] == "control_response" {
+            note("answers.log", &line);
+            continue;
+        }
+        emit(&json!({ "type": "system", "subtype": "init", "session_id": session }));
+        let text = message["message"]["content"].as_str().unwrap().to_owned();
+        let (word, rest) = text.split_once(' ').unwrap_or((&text, ""));
+        match word {
+            "ECHO" => say(rest),
+            "REPLAY" => {
+                for line in std::fs::read_to_string(rest).unwrap().lines() {
+                    println!("{line}");
+                    if line.contains("\"control_request\"") {
+                        note("answers.log", &input.next().unwrap().unwrap());
+                    }
+                }
+                continue;
+            }
+            "ASK" => {
+                emit(
+                    &json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool",
+                    "tool_name": "Bash", "input": { "command": rest }, "tool_use_id": "u1" } }),
+                );
+                note("answers.log", &input.next().unwrap().unwrap());
+            }
+            "CHILD" => {
+                let me = std::env::current_exe().unwrap();
+                let child = std::process::Command::new(me)
+                    .arg("--sleep")
+                    .spawn()
+                    .unwrap();
+                say(&child.id().to_string());
+                std::thread::sleep(Duration::from_secs(120));
+            }
+            "LEAVE" => {
+                // Ends well while its child still runs.
+                let me = std::env::current_exe().unwrap();
+                let child = std::process::Command::new(me)
+                    .arg("--sleep")
+                    .spawn()
+                    .unwrap();
+                say(&child.id().to_string());
+            }
+            "LONG" => {
+                let mut out = std::io::stdout().lock();
+                let part = vec![b'x'; 1024 * 1024];
+                for _ in 0..40 {
+                    out.write_all(&part).unwrap();
+                }
+                out.write_all(b"\n").unwrap();
+                drop(out);
+                say("after");
+            }
+            "CRASH" => {
+                eprintln!("boom");
+                std::process::exit(3);
+            }
+            _ => panic!("unknown instruction {word}"),
+        }
+        emit(&json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" }));
+    }
+}
+
+fn emit(value: &Value) {
+    println!("{value}");
+}
+
+fn say(text: &str) {
+    emit(
+        &json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "text", "text": text }] } }),
+    );
+}
+
+fn note(file: &str, line: &str) {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .unwrap();
+    writeln!(file, "{line}").unwrap();
+}

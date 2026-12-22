@@ -1,0 +1,120 @@
+//! `orchestra.json`: the conductors, their conversations and jobs. Written whole to a temporary file
+//! that then takes the place of the old one, so a reader never sees half a file.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::conductor::Saved;
+
+/// Windows refuses to replace a file another program holds open for a moment (a virus scanner).
+const RENAME_TRIES: u32 = 50;
+const RENAME_PAUSE: Duration = Duration::from_millis(20);
+
+/// The file's content.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Content {
+    /// Numbers the next conductor.
+    pub next: u64,
+    /// The conductors.
+    pub orchestras: Vec<Saved>,
+}
+
+/// The file.
+#[derive(Debug)]
+pub struct Store {
+    path: PathBuf,
+    writing: Mutex<()>,
+}
+
+impl Store {
+    /// The store at `path`; nothing is touched yet.
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            writing: Mutex::new(()),
+        }
+    }
+
+    /// What was saved; nothing when there is no file. A file that is not ours to read as JSON is
+    /// moved aside first, so the next save cannot overwrite what the user may still want.
+    ///
+    /// # Errors
+    /// The file exists but cannot be read, or the corrupt one cannot be moved.
+    pub fn load(&self) -> io::Result<Content> {
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Content::default()),
+            Err(error) => return Err(error),
+        };
+        if let Ok(content) = serde_json::from_slice(&bytes) {
+            return Ok(content);
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let stamp = now.map_or(0, |since| since.as_millis());
+        fs::rename(&self.path, beside(&self.path, &format!("corrupt-{stamp}")))?;
+        Ok(Content::default())
+    }
+
+    /// Replaces the file.
+    ///
+    /// # Errors
+    /// The write failed; the old file is still whole.
+    pub fn save(&self, content: &Content) -> io::Result<()> {
+        let _one = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let temporary = beside(
+            &self.path,
+            &format!("{}.tmp", pa_os::system::random_uuid()?),
+        );
+        let result = write_whole(&temporary, content).and_then(|()| self.replace_with(&temporary));
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
+    }
+
+    fn replace_with(&self, temporary: &Path) -> io::Result<()> {
+        let mut tries = 1;
+        loop {
+            match fs::rename(temporary, &self.path) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::PermissionDenied && tries < RENAME_TRIES =>
+                {
+                    tries += 1;
+                    std::thread::sleep(RENAME_PAUSE);
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
+fn beside(path: &Path, ending: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{ending}"));
+    path.with_file_name(name)
+}
+
+fn write_whole(path: &Path, content: &Content) -> io::Result<()> {
+    let bytes = serde_json::to_vec(content)?;
+    let mut file = create_private(path)?;
+    file.write_all(&bytes)?;
+    file.sync_all()
+}
+
+/// A new file only its owner may read (on Windows the profile folder sees to that).
+fn create_private(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}

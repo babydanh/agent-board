@@ -1,0 +1,541 @@
+//! Runs the conductors: carries out the effects of their state machines with real processes, keeps
+//! them on disk, and lets each client follow at its own pace.
+//!
+//! Clients pull: a [`View`] compares versions when its client is ready for more, so a slow client
+//! gets fewer updates and never a queue that grows.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
+
+use crate::conductor::{Conductor, Effect};
+use crate::process::{Event, Handle, Launch};
+use crate::store::{Content, Store};
+use crate::wire::{Command, ServerMessage};
+
+const MAX_CONDUCTORS: u32 = 50;
+const MAX_NAME_CHARS: usize = 40;
+/// Logs one client follows at once.
+const MAX_OPEN_LOGS: usize = 16;
+/// Changes are gathered this long before they are written.
+const SAVE_PAUSE: Duration = Duration::from_secs(1);
+const TICK: Duration = Duration::from_secs(1);
+/// How long a shutdown waits for the processes.
+const SHUTDOWN: Duration = Duration::from_secs(10);
+
+const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
+const NO_JOB: &str = "Không thấy việc này";
+const NO_FOLDER: &str = "Không thấy thư mục";
+const RELATIVE_FOLDER: &str = "Cần đường dẫn đầy đủ của thư mục";
+const BAD_NAME: &str = "Tên cần từ 1 đến 40 ký tự";
+const TOO_MANY: &str = "Đã đủ 50 nhạc trưởng";
+const TOO_MANY_LOGS: &str = "Đang mở quá nhiều nhật ký";
+const CLOSING: &str = "Ứng dụng đang tắt";
+
+/// What the service starts from.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// `orchestra.json`.
+    pub file: PathBuf,
+    /// The Claude Code program.
+    pub claude: OsString,
+    /// Arguments added to every start; only the probes against a mock API use them.
+    pub extra_args: Vec<String>,
+    /// How long a process may sit idle.
+    pub idle: Duration,
+}
+
+/// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
+#[derive(Debug)]
+pub struct Service {
+    config: Config,
+    store: Arc<Store>,
+    state: Mutex<State>,
+    /// Rings after every change.
+    changes: watch::Sender<u64>,
+    /// Something is worth saving.
+    unsaved: Notify,
+    /// A process started.
+    started: Notify,
+    /// The timer and the saver.
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    next: u64,
+    conductors: Vec<Conductor>,
+    processes: HashMap<String, Handle>,
+    /// Processes of removed conductors, still ending.
+    ending: Vec<JoinHandle<()>>,
+    closed: bool,
+}
+
+impl State {
+    fn find(&mut self, id: &str) -> Option<&mut Conductor> {
+        self.conductors.iter_mut().find(|c| c.id() == id)
+    }
+
+    fn live(&mut self, id: &str, generation: u64) -> Option<&mut Handle> {
+        let process = self.processes.get_mut(id);
+        process.filter(|process| process.generation == generation)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn now_ms() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    })
+}
+
+impl Service {
+    /// Reads the saved conductors and starts the timer and the saver. No process starts.
+    ///
+    /// # Errors
+    /// The saved file cannot be read; see [`Store::load`].
+    pub async fn start(config: Config) -> io::Result<Arc<Self>> {
+        let store = Arc::new(Store::new(config.file.clone()));
+        let reader = Arc::clone(&store);
+        let content = tokio::task::spawn_blocking(move || reader.load()).await??;
+        let service = Arc::new(Self {
+            config,
+            store,
+            state: Mutex::new(State {
+                next: content.next.max(1),
+                conductors: content
+                    .orchestras
+                    .into_iter()
+                    .map(Conductor::restore)
+                    .collect(),
+                ..State::default()
+            }),
+            changes: watch::Sender::new(0),
+            unsaved: Notify::new(),
+            started: Notify::new(),
+            tasks: Mutex::default(),
+        });
+        let tasks = vec![
+            tokio::spawn(keep_time(Arc::clone(&service))),
+            tokio::spawn(keep_saved(Arc::clone(&service))),
+        ];
+        *lock(&service.tasks) = tasks;
+        Ok(service)
+    }
+
+    /// Rings after every change.
+    #[must_use]
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// A client that has seen nothing yet.
+    #[must_use]
+    pub fn view(self: &Arc<Self>) -> View {
+        View {
+            service: Arc::clone(self),
+            seen: None,
+            logs: HashMap::new(),
+        }
+    }
+
+    /// Carries out a command. The log commands belong to a client's [`View`] and are refused here.
+    ///
+    /// # Errors
+    /// Why it was refused, for the user.
+    pub async fn run(self: &Arc<Self>, command: Command) -> Result<(), String> {
+        match command {
+            Command::Create { name, folder } => self.create(&name, folder).await,
+            Command::Rename { id, name } => {
+                let name = valid_name(&name)?;
+                self.with(&id, |conductor, _| {
+                    conductor.rename(&name);
+                    Ok(Vec::new())
+                })
+            }
+            Command::Remove { id } => self.remove(&id),
+            Command::Send { id, text, job_id } => self.with(&id, |conductor, now| {
+                conductor.send(&text, job_id.as_deref(), now)
+            }),
+            Command::Answer { id, ask_id, values } => {
+                self.with(&id, |conductor, _| conductor.answer(&ask_id, &values))
+            }
+            Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
+            Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
+        }
+    }
+
+    async fn create(self: &Arc<Self>, name: &str, folder: String) -> Result<(), String> {
+        let name = valid_name(name)?;
+        let folder = tokio::task::spawn_blocking(move || real_folder(&folder)).await;
+        let folder = folder.map_err(|error| error.to_string())??;
+        let mut state = lock(&self.state);
+        if state.closed {
+            return Err(CLOSING.to_owned());
+        }
+        if state.conductors.len() >= MAX_CONDUCTORS as usize {
+            return Err(TOO_MANY.to_owned());
+        }
+        if let Some(other) = state.conductors.iter().find(|c| c.folder() == folder) {
+            return Err(format!("Dự án này đã có {}", other.name()));
+        }
+        let used = |look: &u32| state.conductors.iter().any(|c| c.look() == *look);
+        // One more look than conductors: one is always free.
+        let look = (0..=MAX_CONDUCTORS).find(|look| !used(look)).unwrap_or(0);
+        let id = format!("o{}", state.next);
+        state.next += 1;
+        state
+            .conductors
+            .push(Conductor::new(&id, &name, &folder, look));
+        drop(state);
+        self.unsaved.notify_one();
+        self.ring();
+        Ok(())
+    }
+
+    fn remove(&self, id: &str) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        let at = state.conductors.iter().position(|c| c.id() == id);
+        let at = at.filter(|_| !state.closed).ok_or(NO_CONDUCTOR)?;
+        state.conductors.remove(at);
+        state.ending.retain(|task| !task.is_finished());
+        if let Some(process) = state.processes.remove(id) {
+            state.ending.push(process.into_task());
+        }
+        drop(state);
+        self.unsaved.notify_one();
+        self.ring();
+        Ok(())
+    }
+
+    /// Runs `step` on a conductor and carries out what it asks for.
+    fn with(
+        self: &Arc<Self>,
+        id: &str,
+        step: impl FnOnce(&mut Conductor, i64) -> Result<Vec<Effect>, &'static str>,
+    ) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        if state.closed {
+            return Err(CLOSING.to_owned());
+        }
+        let conductor = state.find(id).ok_or(NO_CONDUCTOR)?;
+        let (version, saved) = (conductor.version(), conductor.saved_version());
+        let effects = step(conductor, now_ms())?;
+        let changed = conductor.version() != version;
+        if conductor.saved_version() != saved {
+            self.unsaved.notify_one();
+        }
+        for effect in effects {
+            self.carry_out(&mut state, id, effect);
+        }
+        drop(state);
+        if changed {
+            self.ring();
+        }
+        Ok(())
+    }
+
+    fn ring(&self) {
+        self.changes.send_modify(|count| *count += 1);
+    }
+
+    fn carry_out(self: &Arc<Self>, state: &mut State, id: &str, effect: Effect) {
+        match effect {
+            Effect::Spawn { generation, resume } => {
+                let process = self.launch(state, id, generation, resume);
+                if let Some(process) = process {
+                    state.processes.insert(id.to_owned(), process);
+                    self.started.notify_one();
+                }
+            }
+            Effect::Write { generation, line } => {
+                if let Some(process) = state.live(id, generation)
+                    && !process.write(line)
+                {
+                    self.stuck(id.to_owned(), generation);
+                }
+            }
+            Effect::CloseStdin { generation } => {
+                if let Some(process) = state.live(id, generation) {
+                    process.close_stdin();
+                }
+            }
+            Effect::Kill { generation } => {
+                if let Some(process) = state.live(id, generation) {
+                    process.kill();
+                }
+            }
+        }
+    }
+
+    fn launch(
+        self: &Arc<Self>,
+        state: &mut State,
+        id: &str,
+        generation: u64,
+        resume: Option<String>,
+    ) -> Option<Handle> {
+        let folder = PathBuf::from(state.find(id)?.folder());
+        let launch = Launch {
+            program: self.config.claude.clone(),
+            folder,
+            resume,
+            extra_args: self.config.extra_args.clone(),
+        };
+        // One process per conversation: the new one waits for the end of the old one.
+        let previous = state.processes.remove(id).map(Handle::into_task);
+        let service = Arc::clone(self);
+        let id = id.to_owned();
+        Some(Handle::start(generation, launch, previous, move |event| {
+            service.on_event(&id, generation, &event);
+        }))
+    }
+
+    fn on_event(self: &Arc<Self>, id: &str, generation: u64, event: &Event<'_>) {
+        // Refused only when the conductor is gone or the app closes: nothing is left to tell.
+        let _ = self.with(id, |conductor, now| {
+            Ok(match event {
+                Event::Line(line) => conductor.line(generation, line, now),
+                Event::Exited(words) => conductor.exited(generation, words, now),
+            })
+        });
+    }
+
+    /// A process that does not read its stdin: killed, and told as a crash.
+    fn stuck(self: &Arc<Self>, id: String, generation: u64) {
+        let service = Arc::clone(self);
+        // Later, outside the lock this is called under.
+        tokio::spawn(async move {
+            if let Some(process) = lock(&service.state).live(&id, generation) {
+                process.kill();
+            }
+            service.on_event(&id, generation, &Event::Exited("không nhận tin"));
+        });
+    }
+
+    fn tick(self: &Arc<Self>) {
+        let idle = i64::try_from(self.config.idle.as_millis()).unwrap_or(i64::MAX);
+        let live: Vec<String> = {
+            let state = lock(&self.state);
+            let live = state.conductors.iter().filter(|c| c.has_process());
+            live.map(|c| c.id().to_owned()).collect()
+        };
+        for id in live {
+            let _ = self.with(&id, |conductor, now| Ok(conductor.tick(now, idle)));
+        }
+    }
+
+    async fn save(&self) {
+        let content = {
+            let state = lock(&self.state);
+            Content {
+                next: state.next,
+                orchestras: state.conductors.iter().map(Conductor::saved).collect(),
+            }
+        };
+        let store = Arc::clone(&self.store);
+        let saved = tokio::task::spawn_blocking(move || store.save(&content)).await;
+        if let Err(error) = saved.map_err(io::Error::other).flatten() {
+            eprintln!("[Orchestra] could not save: {error}");
+        }
+    }
+
+    /// Stops every process, waits for their end, and saves. Commands are refused from now on.
+    pub async fn shutdown(&self) {
+        let ending = {
+            let mut state = lock(&self.state);
+            state.closed = true;
+            let now = now_ms();
+            for conductor in &mut state.conductors {
+                conductor.stop(now);
+            }
+            let mut ending = std::mem::take(&mut state.ending);
+            ending.extend(
+                state
+                    .processes
+                    .drain()
+                    .map(|(_, process)| process.into_task()),
+            );
+            ending
+        };
+        let all = async {
+            for task in ending {
+                let _ = task.await;
+            }
+        };
+        let _ = tokio::time::timeout(SHUTDOWN, all).await;
+        let tasks = std::mem::take(&mut *lock(&self.tasks));
+        for task in tasks {
+            task.abort();
+            let _ = task.await;
+        }
+        self.save().await;
+        self.ring();
+    }
+}
+
+/// Lets time pass for the conductors while any has a process; sleeps for good otherwise.
+async fn keep_time(service: Arc<Service>) {
+    loop {
+        let any = lock(&service.state)
+            .conductors
+            .iter()
+            .any(Conductor::has_process);
+        if !any {
+            service.started.notified().await;
+        }
+        tokio::time::sleep(TICK.min(service.config.idle)).await;
+        service.tick();
+    }
+}
+
+async fn keep_saved(service: Arc<Service>) {
+    loop {
+        service.unsaved.notified().await;
+        tokio::time::sleep(SAVE_PAUSE).await;
+        service.save().await;
+    }
+}
+
+fn valid_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    let length = name.chars().count();
+    let good = (1..=MAX_NAME_CHARS).contains(&length) && !name.chars().any(char::is_control);
+    good.then(|| name.to_owned())
+        .ok_or_else(|| BAD_NAME.to_owned())
+}
+
+/// The folder's one true path with forward slashes, so one project is found again however it is typed.
+fn real_folder(folder: &str) -> Result<String, String> {
+    let path = Path::new(folder.trim());
+    if !path.is_absolute() {
+        return Err(RELATIVE_FOLDER.to_owned());
+    }
+    let real = std::fs::canonicalize(path)
+        .ok()
+        .filter(|path| path.is_dir());
+    let real = real.ok_or(NO_FOLDER)?;
+    let real = real.to_str().ok_or(NO_FOLDER)?;
+    Ok(if cfg!(windows) {
+        plain(real)
+    } else {
+        real.to_owned()
+    })
+}
+
+/// A Windows path without the `\\?\` that `canonicalize` puts in front.
+fn plain(path: &str) -> String {
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    path.replace('\\', "/")
+}
+
+/// What one client has seen, and the logs it follows.
+#[derive(Debug)]
+pub struct View {
+    service: Arc<Service>,
+    /// The version of each conductor sent last; `None` before the snapshot.
+    seen: Option<HashMap<String, u64>>,
+    /// The last line sent of each open log; `None` before the first.
+    logs: HashMap<(String, String), Option<u64>>,
+}
+
+impl View {
+    /// What changed since the last call: the snapshot first, then updates and log lines.
+    pub fn poll(&mut self) -> Vec<ServerMessage> {
+        let service = Arc::clone(&self.service);
+        let state = lock(&service.state);
+        let now = state
+            .conductors
+            .iter()
+            .map(|c| (c.id().to_owned(), c.version()));
+        let now: HashMap<String, u64> = now.collect();
+        let mut messages = Vec::new();
+        if let Some(seen) = &self.seen {
+            let gone = seen.keys().filter(|id| !now.contains_key(*id));
+            messages.extend(gone.map(|id| ServerMessage::Removed { id: id.clone() }));
+            let changed = state.conductors.iter();
+            let changed = changed.filter(|c| seen.get(c.id()) != Some(&c.version()));
+            messages.extend(changed.map(|c| ServerMessage::Update {
+                orchestra: c.view(),
+            }));
+        } else {
+            messages.push(ServerMessage::Snapshot {
+                orchestras: state.conductors.iter().map(Conductor::view).collect(),
+            });
+        }
+        self.seen = Some(now);
+        self.poll_logs(&state, &mut messages);
+        messages
+    }
+
+    fn poll_logs(&mut self, state: &State, messages: &mut Vec<ServerMessage>) {
+        self.logs.retain(|(id, job_id), sent| {
+            let conductor = state.conductors.iter().find(|c| c.id() == id);
+            let log = conductor.and_then(|c| c.log_since(job_id, sent.unwrap_or(0)));
+            // The job is gone: nothing will ever come.
+            let Some((reset, lines)) = log else {
+                return false;
+            };
+            // Nothing shown yet: whatever comes is simply the start.
+            let reset = sent.is_none() || (reset && *sent != Some(0));
+            if sent.is_none() || !lines.is_empty() {
+                *sent = Some(lines.last().map_or(sent.unwrap_or(0), |line| line.seq));
+                messages.push(ServerMessage::Log {
+                    id: id.clone(),
+                    job_id: job_id.clone(),
+                    reset,
+                    lines,
+                });
+            }
+            true
+        });
+    }
+
+    /// Follows a job's log from its first kept line, also when it was open already.
+    ///
+    /// # Errors
+    /// There is no such job, or too many logs are open.
+    pub fn open(&mut self, id: &str, job: &str) -> Result<(), String> {
+        let known = lock(&self.service.state)
+            .find(id)
+            .is_some_and(|c| c.has_job(job));
+        if !known {
+            return Err(NO_JOB.to_owned());
+        }
+        let key = (id.to_owned(), job.to_owned());
+        if self.logs.len() >= MAX_OPEN_LOGS && !self.logs.contains_key(&key) {
+            return Err(TOO_MANY_LOGS.to_owned());
+        }
+        self.logs.insert(key, None);
+        Ok(())
+    }
+
+    /// Stops following a log.
+    pub fn close(&mut self, id: &str, job: &str) {
+        self.logs.remove(&(id.to_owned(), job.to_owned()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_path_loses_its_prefix() {
+        assert_eq!(plain(r"\\?\C:\work\x"), "C:/work/x");
+        assert_eq!(plain(r"\\?\UNC\host\share\x"), "//host/share/x");
+    }
+}

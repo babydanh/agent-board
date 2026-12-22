@@ -2614,11 +2614,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pa-orchestra"
+version = "0.1.0"
+dependencies = [
+ "pa-os",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pa-os"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
+ "getrandom 0.3.4",
  "pa-protocol",
  "pa-rpc",
  "portable-pty",
@@ -2663,6 +2674,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "pa-domain",
+ "pa-orchestra",
  "pa-os",
  "pa-protocol",
  "pa-rpc",

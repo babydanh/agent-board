@@ -1,0 +1,723 @@
+//! The state machine against the recorded streams and the races a user can cause.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use pa_orchestra::conductor::{Conductor, Effect, Saved};
+use pa_orchestra::wire::{ChatBody, JobState, LogKind, Orchestra, OrchestraState};
+use serde_json::{Value, json};
+
+const STREAM: &str = include_str!("../../../../contract/orchestra/claude-stream.jsonl");
+const SUBAGENT_ASKS: &str =
+    include_str!("../../../../contract/orchestra/subagent-permission.jsonl");
+const IDLE: i64 = 60_000;
+
+fn conductor() -> Conductor {
+    Conductor::new("o1", "Cáo", "C:/work/sporto", 0)
+}
+
+fn feed(c: &mut Conductor, generation: u64, event: &Value, now: i64) -> Vec<Effect> {
+    c.line(generation, event.to_string().as_bytes(), now)
+}
+
+/// A conductor whose first turn runs, with the generation of its process.
+fn running() -> (Conductor, u64) {
+    let mut c = conductor();
+    let effects = c.send("Chào", None, 1).unwrap();
+    let Effect::Spawn {
+        generation,
+        resume: None,
+    } = effects[0]
+    else {
+        panic!("{effects:?}")
+    };
+    feed(&mut c, generation, &init("s1"), 2);
+    (c, generation)
+}
+
+fn init(session: &str) -> Value {
+    json!({ "type": "system", "subtype": "init", "session_id": session })
+}
+
+fn result() -> Value {
+    json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" })
+}
+
+fn say(text: &str) -> Value {
+    json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "text", "text": text }] } })
+}
+
+fn started(n: &str, title: &str) -> Value {
+    json!({ "type": "system", "subtype": "task_started", "task_id": format!("task{n}"), "tool_use_id": format!("tool{n}"),
+        "description": title, "subagent_type": "general-purpose", "is_backgrounded": true })
+}
+
+fn ended(n: &str, status: &str) -> Value {
+    json!({ "type": "system", "subtype": "task_notification", "task_id": format!("task{n}"), "tool_use_id": format!("tool{n}"), "status": status })
+}
+
+fn permission(request: &str, command: &str, agent: Option<&str>) -> Value {
+    let mut r = json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": command }, "tool_use_id": format!("use-{request}") });
+    if let Some(agent) = agent {
+        r["agent_id"] = json!(agent);
+    }
+    json!({ "type": "control_request", "request_id": request, "request": r })
+}
+
+fn question(request: &str, questions: &Value) -> Value {
+    json!({ "type": "control_request", "request_id": request, "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+        "input": { "questions": questions }, "tool_use_id": "use-q", "requires_user_interaction": true } })
+}
+
+fn written(effects: &[Effect]) -> Vec<Value> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Write { line, .. } => Some(serde_json::from_str(line).unwrap()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn response(effects: &[Effect]) -> Value {
+    let lines = written(effects);
+    assert_eq!(lines.len(), 1, "one answer: {effects:?}");
+    assert_eq!(lines[0]["type"], "control_response");
+    lines[0]["response"].clone()
+}
+
+fn texts(view: &Orchestra) -> Vec<&str> {
+    view.chat
+        .iter()
+        .filter_map(|item| match &item.body {
+            ChatBody::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn values(list: &[&str]) -> Vec<String> {
+    list.iter().map(|v| (*v).to_owned()).collect()
+}
+
+#[test]
+fn the_recorded_stream_makes_two_parallel_jobs_and_one_question() {
+    let mut c = conductor();
+    let effects = c.send("MAINGO", None, 1).unwrap();
+    assert_eq!(
+        effects[0],
+        Effect::Spawn {
+            generation: 1,
+            resume: None
+        }
+    );
+    let mut asked = 0;
+    let mut answers = Vec::new();
+    for (n, line) in STREAM.lines().enumerate() {
+        let now = 10 + i64::try_from(n).unwrap();
+        answers.extend(written(&c.line(1, line.as_bytes(), now)));
+        if let Some(ask) = c.view().ask {
+            asked += 1;
+            assert_eq!((ask.text.as_str(), ask.options.len()), ("Which wins?", 2));
+            assert_eq!(c.view().state, OrchestraState::Asking);
+            answers.extend(written(&c.answer(&ask.id, &values(&["A"])).unwrap()));
+        }
+    }
+    assert_eq!(asked, 1, "writing a file is not asked");
+    assert_eq!(
+        answers[0]["response"]["response"]["updatedInput"]["answers"],
+        json!({ "Which wins?": "A" })
+    );
+    assert_eq!(answers[1]["response"]["response"]["behavior"], "allow");
+    let view = c.view();
+    assert_eq!(view.state, OrchestraState::Idle);
+    let jobs: Vec<_> = view
+        .jobs
+        .iter()
+        .map(|j| (j.title.as_str(), j.state, j.after.len()))
+        .collect();
+    assert_eq!(
+        jobs,
+        [("Read a", JobState::Done, 0), ("Read b", JobState::Done, 0)]
+    );
+    assert_eq!(view.jobs[0].tail.last().unwrap(), "sub answer ok");
+    assert_eq!(texts(&view), ["Planning.", "Finished."]);
+    let (reset, lines) = c.log_since(&view.jobs[0].id, 0).unwrap();
+    assert!(reset);
+    let kinds: Vec<_> = lines.iter().map(|l| l.kind).collect();
+    assert_eq!(kinds, [LogKind::Tool, LogKind::Result, LogKind::Text]);
+    assert_eq!(lines[0].text, "Read a.txt");
+}
+
+#[test]
+fn a_subagents_permission_request_shows_on_its_job() {
+    let mut c = conductor();
+    c.send("go", None, 1).unwrap();
+    let mut asked = Vec::new();
+    for line in SUBAGENT_ASKS.lines() {
+        c.line(1, line.as_bytes(), 5);
+        let view = c.view();
+        assert!(view.ask.is_none(), "never on the conductor");
+        if let Some(ask) = view.jobs.first().and_then(|j| j.ask.clone()) {
+            assert_eq!(view.jobs[0].state, JobState::Ask);
+            asked.push(ask.detail.unwrap());
+            c.answer(&ask.id, &values(&["deny"])).unwrap();
+            assert_eq!(c.view().jobs[0].state, JobState::Run);
+        }
+    }
+    assert_eq!(
+        asked,
+        [
+            "git push",
+            "git -C . push",
+            "git add . && git push",
+            "git tag v1",
+            "cat .env",
+            "npm run deploy",
+            "C:/work/sample/.env"
+        ],
+        "git tag by the project's own rule; git commit is not asked"
+    );
+    assert_eq!(c.view().jobs[0].state, JobState::Done);
+}
+
+#[test]
+fn a_subagents_question_without_an_agent_id_is_found_through_its_tool_use() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "Đẩy"), 3);
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "assistant", "parent_tool_use_id": "tool1", "message": { "content": [
+        { "type": "tool_use", "id": "use-r1", "name": "Bash", "input": { "command": "git push" } }] } }),
+        4,
+    );
+    feed(&mut c, g, &permission("r1", "git push", None), 5);
+    assert_eq!(
+        c.view().jobs[0].ask.as_ref().unwrap().detail.as_deref(),
+        Some("git push")
+    );
+}
+
+#[test]
+fn an_answer_is_sent_once() {
+    let (mut c, g) = running();
+    assert_eq!(
+        written(&feed(&mut c, g, &permission("r1", "git push", None), 3)),
+        Vec::<Value>::new()
+    );
+    let id = c.view().ask.unwrap().id;
+    let reply = response(&c.answer(&id, &values(&["allow"])).unwrap());
+    assert_eq!(
+        (
+            reply["request_id"].as_str(),
+            reply["response"]["behavior"].as_str()
+        ),
+        (Some("r1"), Some("allow"))
+    );
+    assert_eq!(reply["response"]["updatedInput"]["command"], "git push");
+    assert!(c.answer(&id, &values(&["allow"])).is_err());
+    assert_eq!(c.view().state, OrchestraState::Running);
+}
+
+#[test]
+fn a_bad_answer_is_refused_and_the_question_stays() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &permission("r1", "git push", None), 3);
+    let id = c.view().ask.unwrap().id;
+    for bad in [&[][..], &["yes"], &["allow", "deny"]] {
+        assert!(c.answer(&id, &values(bad)).is_err(), "{bad:?}");
+    }
+    assert!(c.view().ask.is_some());
+}
+
+#[test]
+fn several_questions_come_one_after_the_other_and_are_answered_together() {
+    let (mut c, g) = running();
+    let options = json!([{ "label": "A", "description": "a" }, { "label": "B" }]);
+    feed(
+        &mut c,
+        g,
+        &question(
+            "q",
+            &json!([
+        { "question": "Một?", "options": options, "multiSelect": false },
+        { "question": "Nhiều?", "options": options, "multiSelect": true }]),
+        ),
+        3,
+    );
+    let first = c.view().ask.unwrap();
+    assert_eq!(
+        (first.text.as_str(), first.options[0].hint.as_deref()),
+        ("Một?", Some("a"))
+    );
+    assert_eq!(c.answer(&first.id, &values(&["A"])).unwrap(), Vec::new());
+    assert!(
+        c.answer(&first.id, &values(&["B"])).is_err(),
+        "a double click does not answer the next one"
+    );
+    let second = c.view().ask.unwrap();
+    assert!(second.multi);
+    let reply = response(&c.answer(&second.id, &values(&["A", "B"])).unwrap());
+    assert_eq!(
+        reply["response"]["updatedInput"]["answers"],
+        json!({ "Một?": "A", "Nhiều?": "A, B" })
+    );
+}
+
+#[test]
+fn a_question_that_cannot_be_shown_is_denied_not_left_hanging() {
+    let (mut c, g) = running();
+    let reply = response(&feed(&mut c, g, &question("q", &json!([])), 3));
+    assert_eq!(reply["response"]["behavior"], "deny");
+}
+
+#[test]
+fn a_withdrawn_request_takes_its_question_away() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &permission("r1", "git push", None), 3);
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "control_cancel_request", "request_id": "r1" }),
+        4,
+    );
+    assert_eq!(c.view().state, OrchestraState::Running);
+}
+
+#[test]
+fn an_unknown_control_request_gets_an_error_so_claude_does_not_wait() {
+    let (mut c, g) = running();
+    let reply = response(&feed(
+        &mut c,
+        g,
+        &json!({ "type": "control_request", "request_id": "x", "request": { "subtype": "new_thing" } }),
+        3,
+    ));
+    assert_eq!(reply["subtype"], "error");
+}
+
+#[test]
+fn a_stop_during_a_question_ends_everything_and_late_events_are_ignored() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "Đẩy"), 3);
+    feed(&mut c, g, &permission("r1", "git push", Some("task1")), 4);
+    let id = c.view().jobs[0].ask.clone().unwrap().id;
+    assert_eq!(c.stop(5), [Effect::Kill { generation: g }]);
+    assert!(c.answer(&id, &values(&["allow"])).is_err());
+    let view = c.view();
+    assert_eq!(
+        (view.state, view.jobs[0].state, view.jobs[0].ended_at),
+        (OrchestraState::Idle, JobState::Stopped, Some(5))
+    );
+    feed(&mut c, g, &say("muộn"), 6);
+    feed(&mut c, g, &started("2", "Muộn"), 6);
+    assert_eq!(c.exited(g, "", 7), Vec::new());
+    assert_eq!(c.view(), view);
+    assert!(c.stop(8).is_empty(), "nothing left to stop");
+    // The next message continues the conversation in a new process.
+    let effects = c.send("tiếp", None, 9).unwrap();
+    assert_eq!(
+        effects[0],
+        Effect::Spawn {
+            generation: g + 1,
+            resume: Some("s1".to_owned())
+        }
+    );
+}
+
+#[test]
+fn messages_during_a_turn_go_to_the_same_process() {
+    let mut c = conductor();
+    let first = c.send("một", None, 1).unwrap();
+    // The session id is not known yet.
+    let second = c.send("hai", None, 1).unwrap();
+    assert_eq!((first.len(), second.len()), (2, 1));
+    assert_eq!(written(&second)[0]["message"]["content"], "hai");
+}
+
+#[test]
+fn an_idle_process_is_closed_and_the_next_message_resumes() {
+    let (mut c, g) = running();
+    assert!(
+        c.tick(1_000_000, IDLE).is_empty(),
+        "a long turn is not idle"
+    );
+    feed(&mut c, g, &result(), 1000);
+    assert_eq!(c.tick(1000 + IDLE - 1, IDLE), Vec::new());
+    assert_eq!(
+        c.tick(1000 + IDLE, IDLE),
+        [Effect::CloseStdin { generation: g }]
+    );
+    assert!(c.tick(1000 + IDLE + 1, IDLE).is_empty(), "closed once");
+    assert_eq!(c.exited(g, "", 70_000), Vec::new());
+    assert_eq!(
+        (c.view().state, c.view().error),
+        (OrchestraState::Idle, None)
+    );
+    let effects = c.send("tiếp", None, 80_000).unwrap();
+    assert_eq!(
+        effects[0],
+        Effect::Spawn {
+            generation: g + 1,
+            resume: Some("s1".to_owned())
+        }
+    );
+}
+
+#[test]
+fn a_message_right_after_stdin_closed_is_not_lost() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &result(), 1000);
+    c.tick(1000 + IDLE, IDLE);
+    assert_eq!(c.send("kịp không", None, 61_001).unwrap(), Vec::new());
+    assert_eq!(c.view().state, OrchestraState::Running);
+    let effects = c.exited(g, "", 61_100);
+    assert_eq!(
+        effects[0],
+        Effect::Spawn {
+            generation: g + 1,
+            resume: Some("s1".to_owned())
+        }
+    );
+    assert_eq!(written(&effects)[0]["message"]["content"], "kịp không");
+}
+
+#[test]
+fn a_process_that_does_not_leave_after_stdin_closed_is_killed() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &result(), 1000);
+    c.tick(1000 + IDLE, IDLE);
+    c.send("kịp không", None, 61_001).unwrap();
+    let effects = c.tick(1000 + IDLE + 15_000, IDLE);
+    assert_eq!(effects[0], Effect::Kill { generation: g });
+    assert!(matches!(effects[1], Effect::Spawn { .. }));
+}
+
+#[test]
+fn a_running_subagent_or_an_open_question_keeps_the_process() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "Lâu"), 3);
+    feed(&mut c, g, &result(), 1000);
+    assert_eq!(c.view().state, OrchestraState::Running);
+    assert_eq!(c.tick(500_000, IDLE), Vec::new());
+    // The subagent finishing makes Claude start another turn by itself.
+    feed(&mut c, g, &ended("1", "completed"), 600_000);
+    assert!(
+        c.tick(600_001, IDLE).is_empty(),
+        "a minute counts from the end of the work"
+    );
+    feed(&mut c, g, &init("s1"), 600_002);
+    assert_eq!(c.view().state, OrchestraState::Running);
+    feed(&mut c, g, &permission("r1", "git push", None), 600_003);
+    feed(&mut c, g, &result(), 600_004);
+    assert_eq!(c.tick(900_000, IDLE), Vec::new());
+}
+
+#[test]
+fn a_crash_mid_turn_is_told_and_fails_the_jobs() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "Dở"), 3);
+    assert_eq!(c.exited(g, "boom", 9), Vec::new());
+    let view = c.view();
+    assert_eq!(
+        (view.state, view.jobs[0].state),
+        (OrchestraState::Error, JobState::Failed)
+    );
+    assert!(view.error.unwrap().contains("boom"));
+    assert!(matches!(
+        view.chat.last().unwrap().body,
+        ChatBody::Error { .. }
+    ));
+    c.send("lại", None, 10).unwrap();
+    assert_eq!(
+        (c.view().state, c.view().error),
+        (OrchestraState::Running, None)
+    );
+}
+
+#[test]
+fn not_signed_in_has_a_state_of_its_own() {
+    let (mut c, g) = running();
+    let mut words = say("Not logged in · Please run /login");
+    words["error"] = json!("authentication_failed");
+    feed(&mut c, g, &words, 3);
+    let effects = feed(
+        &mut c,
+        g,
+        &json!({ "type": "result", "subtype": "success", "is_error": true, "api_error": "no_credential",
+        "result": "Not logged in · Please run /login" }),
+        4,
+    );
+    assert_eq!(
+        effects,
+        [Effect::CloseStdin { generation: g }],
+        "a new login needs a new process"
+    );
+    c.exited(g, "", 5);
+    let view = c.view();
+    assert_eq!(
+        (view.state, view.error.as_deref()),
+        (
+            OrchestraState::SignedOut,
+            Some("Claude Code chưa đăng nhập")
+        )
+    );
+    assert!(
+        texts(&view).is_empty(),
+        "no English login advice in the chat"
+    );
+}
+
+#[test]
+fn a_failed_turn_says_why_once() {
+    let (mut c, g) = running();
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["limit reached"] }),
+        4,
+    );
+    let view = c.view();
+    assert_eq!(
+        (view.state, view.error.as_deref()),
+        (OrchestraState::Error, Some("limit reached"))
+    );
+    c.exited(g, "", 5);
+    assert_eq!(
+        c.view()
+            .chat
+            .iter()
+            .filter(|i| matches!(i.body, ChatBody::Error { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_conversation_claude_no_longer_knows_starts_anew_with_the_same_message() {
+    let (mut c, g) = running();
+    c.stop(3);
+    c.send("tiếp", None, 4).unwrap();
+    feed(
+        &mut c,
+        g + 1,
+        &json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "errors": ["No conversation found"], "startup_failure_reason": "resume_target_not_found" }),
+        5,
+    );
+    let effects = c.exited(g + 1, "", 6);
+    assert_eq!(
+        effects[0],
+        Effect::Spawn {
+            generation: g + 2,
+            resume: None
+        }
+    );
+    assert_eq!(written(&effects)[0]["message"]["content"], "tiếp");
+    assert_eq!(c.view().state, OrchestraState::Running);
+}
+
+#[test]
+fn a_plan_makes_waiting_jobs_that_their_subagents_take() {
+    let (mut c, g) = running();
+    feed(
+        &mut c,
+        g,
+        &say(
+            "Chia 2.\n```plan\n[{\"id\":\"1\",\"title\":\"Sửa\"},{\"id\":\"2\",\"title\":\"Soát\",\"after\":[\"1\"]}]\n```",
+        ),
+        3,
+    );
+    let view = c.view();
+    assert_eq!(texts(&view), ["Chia 2."]);
+    assert_eq!(
+        view.jobs.iter().map(|j| j.state).collect::<Vec<_>>(),
+        [JobState::Wait, JobState::Wait]
+    );
+    assert_eq!(view.jobs[1].after, [view.jobs[0].id.clone()]);
+    feed(&mut c, g, &started("1", "Sửa"), 4);
+    let now = c.view();
+    assert_eq!(
+        (now.jobs.len(), now.jobs[0].state, &now.jobs[0].id),
+        (2, JobState::Run, &view.jobs[0].id)
+    );
+    assert!(
+        matches!(&now.chat.last().unwrap().body, ChatBody::Job { job_id } if *job_id == view.jobs[0].id)
+    );
+}
+
+#[test]
+fn unplanned_jobs_follow_the_ones_that_finished_before_them() {
+    let (mut c, g) = running();
+    for event in [
+        started("1", "a"),
+        started("2", "b"),
+        ended("1", "completed"),
+        ended("2", "failed"),
+        started("3", "c"),
+        started("4", "d"),
+    ] {
+        feed(&mut c, g, &event, 5);
+    }
+    let jobs = c.view().jobs;
+    let first = vec![jobs[0].id.clone(), jobs[1].id.clone()];
+    assert_eq!(
+        (jobs[2].after.clone(), jobs[3].after.clone()),
+        (first.clone(), first)
+    );
+    assert_eq!(
+        (jobs[0].state, jobs[1].state),
+        (JobState::Done, JobState::Failed)
+    );
+}
+
+#[test]
+fn a_new_turn_drops_the_finished_jobs_but_not_the_running_ones() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "a"), 3);
+    feed(&mut c, g, &started("2", "b"), 3);
+    feed(&mut c, g, &ended("1", "completed"), 4);
+    c.send("giữa chừng", None, 5).unwrap();
+    assert_eq!(c.view().jobs.len(), 2);
+    feed(&mut c, g, &ended("2", "killed"), 6);
+    assert_eq!(c.view().jobs[1].state, JobState::Stopped);
+    feed(&mut c, g, &result(), 7);
+    c.send("việc khác", None, 8).unwrap();
+    assert_eq!(c.view().jobs, Vec::new());
+}
+
+#[test]
+fn a_foreground_subagent_ends_with_its_tool_result() {
+    let (mut c, g) = running();
+    let mut start = started("1", "a");
+    start["is_backgrounded"] = json!(false);
+    feed(&mut c, g, &start, 3);
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_result", "tool_use_id": "tool1", "content": "ok" }] } }),
+        4,
+    );
+    assert_eq!(c.view().jobs[0].state, JobState::Done);
+}
+
+#[test]
+fn a_background_command_is_not_a_job() {
+    let (mut c, g) = running();
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "u", "description": "npm run dev", "task_type": "local_bash" }),
+        3,
+    );
+    assert_eq!(c.view().jobs, Vec::new());
+}
+
+#[test]
+fn a_message_about_a_job_names_it_to_claude_and_shows_in_its_log() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "Sửa lưu"), 3);
+    let job = c.view().jobs[0].id.clone();
+    let sent = written(&c.send("thêm nút", Some(&job), 4).unwrap());
+    let content = sent[0]["message"]["content"].as_str().unwrap();
+    assert!(
+        content.contains("Sửa lưu") && content.contains("thêm nút"),
+        "{content}"
+    );
+    assert_eq!(c.log_since(&job, 0).unwrap().1[0].kind, LogKind::User);
+    assert!(c.send("x", Some("j99"), 5).is_err());
+    assert!(c.send("  ", None, 5).is_err());
+}
+
+#[test]
+fn everything_kept_is_bounded() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("0", "giữ"), 3);
+    for n in 1..100 {
+        feed(&mut c, g, &started(&n.to_string(), "x"), 3);
+        feed(&mut c, g, &ended(&n.to_string(), "completed"), 3);
+    }
+    let long = "ă".repeat(3000);
+    for n in 0..600 {
+        feed(
+            &mut c,
+            g,
+            &json!({ "type": "assistant", "parent_tool_use_id": "tool0", "message": { "content": [{ "type": "text", "text": format!("{n} {long}") }] } }),
+            4,
+        );
+        feed(&mut c, g, &say(&long.repeat(4)), 4);
+    }
+    let view = c.view();
+    assert_eq!(
+        (view.jobs.len(), view.chat.len(), view.jobs[0].tail.len()),
+        (40, 200, 3)
+    );
+    assert_eq!(view.jobs[0].title, "giữ", "a running job is never dropped");
+    let (reset, lines) = c.log_since(&view.jobs[0].id, 0).unwrap();
+    assert!(reset);
+    assert_eq!((lines.len(), lines[0].seq), (500, 101));
+    assert!(lines.iter().all(|l| l.text.len() <= 2048));
+    assert!(
+        view.chat
+            .iter()
+            .all(|i| serde_json::to_string(i).unwrap().len() < 20_000)
+    );
+}
+
+#[test]
+fn a_log_is_followed_by_its_sequence_numbers() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "a"), 3);
+    let line = |t: &str| json!({ "type": "assistant", "parent_tool_use_id": "tool1", "message": { "content": [{ "type": "text", "text": t }] } });
+    feed(&mut c, g, &line("một"), 4);
+    let job = c.view().jobs[0].id.clone();
+    feed(&mut c, g, &line("hai"), 5);
+    let (reset, more) = c.log_since(&job, 1).unwrap();
+    assert_eq!(
+        (reset, more.len(), more[0].text.as_str()),
+        (false, 1, "hai")
+    );
+    assert!(c.log_since("j99", 0).is_none());
+}
+
+#[test]
+fn garbage_on_stdout_is_ignored() {
+    let (mut c, g) = running();
+    let before = c.view();
+    for line in [
+        &b"not json"[..],
+        b"[]",
+        b"{\"type\":7}",
+        b"\xff\xfe",
+        b"{\"type\":\"assistant\"}",
+        b"{\"type\":\"control_request\"}",
+    ] {
+        c.line(g, line, 3);
+    }
+    assert_eq!(c.view(), before);
+}
+
+#[test]
+fn what_is_saved_comes_back_with_the_unfinished_jobs_stopped() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "a"), 3);
+    feed(&mut c, g, &permission("r1", "git push", Some("task1")), 4);
+    let text = serde_json::to_string(&c.saved()).unwrap();
+    let mut back = Conductor::restore(serde_json::from_str::<Saved>(&text).unwrap());
+    let view = back.view();
+    assert_eq!(
+        (view.name.as_str(), view.folder.as_str(), view.state),
+        ("Cáo", "C:/work/sporto", OrchestraState::Idle)
+    );
+    assert_eq!(
+        (view.jobs[0].state, view.jobs[0].ask.is_none()),
+        (JobState::Stopped, true)
+    );
+    assert_eq!(view.chat, c.view().chat);
+    let effects = back.send("tiếp", None, 9).unwrap();
+    assert!(matches!(&effects[0], Effect::Spawn { resume: Some(s), .. } if s == "s1"));
+    assert_ne!(
+        back.view().chat.last().unwrap().id,
+        view.chat.last().unwrap().id,
+        "ids go on"
+    );
+}

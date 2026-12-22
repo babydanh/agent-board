@@ -1,12 +1,23 @@
 
-import json,sys,threading
+import base64,json,re,sys,threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 seen=open(sys.argv[2],'w',encoding='utf8');n=[0]
 def T(t):return {'type':'text','text':t}
 def U(name,inp):
     n[0]+=1;return {'type':'tool_use','id':'toolu_%04d'%n[0],'name':name,'input':inp}
+def text_of(m):
+    c=m['content'];return c if isinstance(c,str) else '\n'.join(x.get('text','') for x in c if x.get('type')=='text')
+def scripted(ms):
+    # The newest user text holding SCRIPT:<base64 of [[["Tool",{input}] or "text", ...], ...]>: one inner list per model call.
+    for i in range(len(ms)-1,-1,-1):
+        hit=re.search(r'SCRIPT:([A-Za-z0-9+/=]+)',text_of(ms[i])) if ms[i]['role']=='user' else None
+        if not hit:continue
+        steps=json.loads(base64.b64decode(hit[1]));step=sum(1 for m in ms[i:] if m['role']=='assistant')
+        return [T(x) if isinstance(x,str) else U(x[0],x[1]) for x in steps[step]] if step<len(steps) else [T('Done.')]
 def plan(b):
-    ms=b['messages'];first=json.dumps([m for m in ms if m['role']=='user'][0]['content']);
+    ms=b['messages']
+    if b.get('tools') and (s:=scripted(ms)):return s
+    first=json.dumps([m for m in ms if m['role']=='user'][0]['content']);
     step=sum(1 for m in ms if m['role']=='assistant')
     if not b.get('tools'):return [T('title')]
     names=[t.get('name') for t in b['tools']]

@@ -1,0 +1,865 @@
+//! One conductor as a pure state machine: commands, stream lines and time go in; the state and the
+//! [`Effect`]s for the runner come out. No IO, no clock.
+//!
+//! Every process has a generation. An event of another generation than the live one is ignored, so
+//! a process that was stopped can say what it wants.
+
+use std::collections::{HashMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::job::{self, Entry, clip};
+use crate::question::{self, Answered, Pending};
+use crate::wire::{ChatBody, ChatItem, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState};
+use crate::{permission, plan};
+
+const MAX_JOBS: usize = 40;
+const MAX_CHAT: usize = 200;
+const MAX_CHAT_BYTES: usize = 16 * 1024;
+const MAX_ERROR_BYTES: usize = 500;
+/// Messages that wait for the next process.
+const MAX_QUEUED: usize = 20;
+/// Questions open at once, and tool calls whose subagent is remembered.
+const MAX_PENDING: usize = 100;
+const MAX_OWNERS: usize = 1000;
+/// How long a process may take to leave once its stdin is closed.
+const CLOSE_GRACE_MS: i64 = 15_000;
+
+const SIGNED_OUT: &str = "Claude Code chưa đăng nhập";
+const ENDED_EARLY: &str = "Claude Code dừng giữa chừng";
+const TURN_FAILED: &str = "Lượt này gặp lỗi";
+const EMPTY_MESSAGE: &str = "Chưa có nội dung";
+const NO_JOB: &str = "Không thấy việc này";
+const TOO_MANY: &str = "Đang chờ quá nhiều tin, thử lại sau";
+const ANSWERED: &str = "Câu hỏi này đã xong";
+const BAD_ANSWER: &str = "Câu trả lời không hợp lệ";
+
+/// What the machine asks its runner to do, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Start a process.
+    Spawn {
+        /// The process's number.
+        generation: u64,
+        /// The conversation to continue; `None` starts a new one.
+        resume: Option<String>,
+    },
+    /// Write one line to stdin.
+    Write {
+        /// The process.
+        generation: u64,
+        /// The line, without its newline.
+        line: String,
+    },
+    /// Close stdin: Claude finishes and leaves.
+    CloseStdin {
+        /// The process.
+        generation: u64,
+    },
+    /// Stop the process tree.
+    Kill {
+        /// The process.
+        generation: u64,
+    },
+}
+
+/// What `orchestra.json` keeps of a conductor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Saved {
+    id: String,
+    name: String,
+    folder: String,
+    look: u32,
+    session: Option<String>,
+    next: u64,
+    jobs: Vec<Job>,
+    chat: Vec<ChatItem>,
+}
+
+#[derive(Debug)]
+struct Process {
+    generation: u64,
+    /// A turn runs, or a message was just written.
+    busy: bool,
+    /// Since when nothing runs, or since when stdin is closed.
+    since: i64,
+    closing: bool,
+    /// What was written before Claude showed the conversation is open.
+    unconfirmed: Vec<String>,
+}
+
+/// One conductor.
+#[derive(Debug)]
+pub struct Conductor {
+    id: String,
+    name: String,
+    folder: String,
+    look: u32,
+    /// Claude's id of the conversation, once Claude named it.
+    session: Option<String>,
+    /// Numbers the next chat item, job or question.
+    next: u64,
+    jobs: Vec<Entry>,
+    chat: VecDeque<ChatItem>,
+    asks: VecDeque<Pending>,
+    /// The subagent (its tool use) a tool use belongs to.
+    owners: HashMap<String, String>,
+    /// Jobs that ended since the last start, and what the last start followed.
+    ended: Vec<String>,
+    follows: Vec<String>,
+    error: Option<String>,
+    signed_out: bool,
+    process: Option<Process>,
+    generation: u64,
+    /// Messages for the next process.
+    queued: Vec<String>,
+    version: u64,
+    saved_version: u64,
+}
+
+impl Conductor {
+    /// A conductor that has said nothing yet.
+    #[must_use]
+    pub fn new(id: &str, name: &str, folder: &str, look: u32) -> Self {
+        Self::restore(Saved {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            folder: folder.to_owned(),
+            look,
+            session: None,
+            next: 1,
+            jobs: Vec::new(),
+            chat: Vec::new(),
+        })
+    }
+
+    /// A conductor as it was saved; what ran then reads as stopped.
+    #[must_use]
+    pub fn restore(saved: Saved) -> Self {
+        let jobs = saved.jobs.into_iter().map(|mut job| {
+            if matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask) {
+                job.state = JobState::Stopped;
+            }
+            job.ask = None;
+            Entry::new(job)
+        });
+        Self {
+            id: saved.id,
+            name: saved.name,
+            folder: saved.folder,
+            look: saved.look,
+            session: saved.session,
+            next: saved.next,
+            jobs: jobs.collect(),
+            chat: saved.chat.into(),
+            asks: VecDeque::new(),
+            owners: HashMap::new(),
+            ended: Vec::new(),
+            follows: Vec::new(),
+            error: None,
+            signed_out: false,
+            process: None,
+            generation: 0,
+            queued: Vec::new(),
+            version: 1,
+            saved_version: 1,
+        }
+    }
+
+    /// What to save.
+    #[must_use]
+    pub fn saved(&self) -> Saved {
+        Saved {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            folder: self.folder.clone(),
+            look: self.look,
+            session: self.session.clone(),
+            next: self.next,
+            jobs: self.jobs.iter().map(|job| job.wire.clone()).collect(),
+            chat: self.chat.iter().cloned().collect(),
+        }
+    }
+
+    /// The conductor's id.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its project folder.
+    #[must_use]
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Its index into the page's palette.
+    #[must_use]
+    pub fn look(&self) -> u32 {
+        self.look
+    }
+
+    /// Grows with every change a client sees.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Grows with every change worth saving.
+    #[must_use]
+    pub fn saved_version(&self) -> u64 {
+        self.saved_version
+    }
+
+    /// Whether a process lives, so time matters.
+    #[must_use]
+    pub fn has_process(&self) -> bool {
+        self.process.is_some()
+    }
+
+    /// Whether the job exists.
+    #[must_use]
+    pub fn has_job(&self, id: &str) -> bool {
+        self.jobs.iter().any(|job| job.wire.id == id)
+    }
+
+    /// Gives it another name.
+    pub fn rename(&mut self, name: &str) {
+        name.clone_into(&mut self.name);
+        self.changed();
+    }
+
+    /// What clients see.
+    #[must_use]
+    pub fn view(&self) -> Orchestra {
+        Orchestra {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            folder: self.folder.clone(),
+            look: self.look,
+            state: self.state(),
+            error: self.error.clone(),
+            ask: self.ask_of(None),
+            jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
+            chat: self.chat.iter().cloned().collect(),
+        }
+    }
+
+    fn job_view(&self, job: &Entry) -> Job {
+        let ask = self.ask_of(Some(&job.wire.id));
+        Job {
+            ask,
+            ..job.wire.clone()
+        }
+    }
+
+    /// The first open question of a job, or of the conductor itself.
+    fn ask_of(&self, job: Option<&str>) -> Option<crate::wire::Ask> {
+        let first = self.asks.iter().find(|ask| ask.job.as_deref() == job)?;
+        Some(first.ask.clone())
+    }
+
+    fn state(&self) -> OrchestraState {
+        if !self.asks.is_empty() {
+            OrchestraState::Asking
+        } else if self.is_active() {
+            OrchestraState::Running
+        } else if self.signed_out {
+            OrchestraState::SignedOut
+        } else if self.error.is_some() {
+            OrchestraState::Error
+        } else {
+            OrchestraState::Idle
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.process.as_ref().is_some_and(|p| p.busy)
+            || !self.queued.is_empty()
+            || !self.asks.is_empty()
+            || self.jobs.iter().any(|job| job.wire.state.is_active())
+    }
+
+    /// The lines of a job's log after `after` (0: from the start), and whether they replace what the
+    /// reader has. `None` when there is no such job.
+    #[must_use]
+    pub fn log_since(&self, job: &str, after: u64) -> Option<(bool, Vec<LogLine>)> {
+        let job = self.jobs.iter().find(|entry| entry.wire.id == job)?;
+        Some(job.log_since(after))
+    }
+
+    fn touch(&mut self) {
+        self.version += 1;
+    }
+
+    fn changed(&mut self) {
+        self.touch();
+        self.saved_version += 1;
+    }
+
+    fn new_id(&mut self, kind: char) -> String {
+        let id = format!("{kind}{}", self.next);
+        self.next += 1;
+        id
+    }
+
+    fn say(&mut self, body: ChatBody, now: i64) {
+        let id = self.new_id('c');
+        self.chat.push_back(ChatItem { id, at: now, body });
+        if self.chat.len() > MAX_CHAT {
+            self.chat.pop_front();
+        }
+        self.changed();
+    }
+
+    // ---- commands ----
+
+    /// The user says `text`, maybe about a job.
+    ///
+    /// # Errors
+    /// Why the message was not taken, for the user.
+    pub fn send(
+        &mut self,
+        text: &str,
+        job: Option<&str>,
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(EMPTY_MESSAGE);
+        }
+        if self.queued.len() >= MAX_QUEUED {
+            return Err(TOO_MANY);
+        }
+        let mut words = text.to_owned();
+        if let Some(id) = job {
+            let entry = self.jobs.iter_mut().find(|entry| entry.wire.id == id);
+            let entry = entry.ok_or(NO_JOB)?;
+            entry.log(LogKind::User, text, now);
+            words = format!("(Về việc \"{}\") {text}", entry.wire.title);
+        }
+        if !self.is_active() {
+            self.start_turn();
+        }
+        self.error = None;
+        self.signed_out = false;
+        let text = clip(text, MAX_CHAT_BYTES);
+        self.say(ChatBody::User { text }, now);
+        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
+        Ok(self.deliver(line.to_string()))
+    }
+
+    /// Finished jobs belong to the turn before; planned ones may still come.
+    fn start_turn(&mut self) {
+        self.jobs.retain(|job| job.wire.state == JobState::Wait);
+        let left: Vec<String> = self.jobs.iter().map(|job| job.wire.id.clone()).collect();
+        for job in &mut self.jobs {
+            job.wire.after.retain(|id| left.contains(id));
+        }
+        self.ended.clear();
+        self.follows.clear();
+    }
+
+    fn deliver(&mut self, line: String) -> Vec<Effect> {
+        match &mut self.process {
+            Some(process) if !process.closing => {
+                process.busy = true;
+                process.unconfirmed.push(line.clone());
+                vec![Effect::Write {
+                    generation: process.generation,
+                    line,
+                }]
+            }
+            // Stdin is closed already: the next process gets it.
+            Some(_) => {
+                self.queued.push(line);
+                Vec::new()
+            }
+            None => {
+                self.queued.push(line);
+                self.spawn()
+            }
+        }
+    }
+
+    /// Starts a process for the queued messages.
+    fn spawn(&mut self) -> Vec<Effect> {
+        self.generation += 1;
+        let generation = self.generation;
+        let lines = std::mem::take(&mut self.queued);
+        let mut effects = vec![Effect::Spawn {
+            generation,
+            resume: self.session.clone(),
+        }];
+        effects.extend(lines.iter().map(|line| Effect::Write {
+            generation,
+            line: line.clone(),
+        }));
+        self.process = Some(Process {
+            generation,
+            busy: true,
+            since: 0,
+            closing: false,
+            unconfirmed: lines,
+        });
+        self.touch();
+        effects
+    }
+
+    /// The user answers a question.
+    ///
+    /// # Errors
+    /// The question is gone (answered, or withdrawn) or the values are not among its choices.
+    pub fn answer(&mut self, ask: &str, values: &[String]) -> Result<Vec<Effect>, &'static str> {
+        let at = self.asks.iter().position(|pending| pending.ask.id == ask);
+        let at = at.ok_or(ANSWERED)?;
+        if !self.asks[at].accepts(values) {
+            return Err(BAD_ANSWER);
+        }
+        let next_id = self.new_id('a');
+        let Some(pending) = self.asks.remove(at) else {
+            return Err(ANSWERED);
+        };
+        let job = pending.job.clone();
+        let effects = match pending.answer(values, next_id) {
+            Answered::Reply(line) => self.write(line),
+            Answered::Next(pending) => {
+                let pending = *pending;
+                self.asks.insert(at, pending);
+                Vec::new()
+            }
+        };
+        self.settle_ask(job.as_deref());
+        Ok(effects)
+    }
+
+    /// The job's state after one of its questions came or went.
+    fn settle_ask(&mut self, job: Option<&str>) {
+        let asking = job.is_some() && self.asks.iter().any(|ask| ask.job.as_deref() == job);
+        for entry in &mut self.jobs {
+            if Some(entry.wire.id.as_str()) == job && entry.wire.state.is_active() {
+                entry.wire.state = if asking { JobState::Ask } else { JobState::Run };
+            }
+        }
+        self.touch();
+    }
+
+    fn write(&self, line: String) -> Vec<Effect> {
+        let open = self.process.as_ref().filter(|process| !process.closing);
+        open.map(|process| Effect::Write {
+            generation: process.generation,
+            line,
+        })
+        .into_iter()
+        .collect()
+    }
+
+    /// The user stops everything.
+    pub fn stop(&mut self, now: i64) -> Vec<Effect> {
+        self.queued.clear();
+        self.end_all(JobState::Stopped, now);
+        let Some(process) = self.process.take() else {
+            return Vec::new();
+        };
+        self.changed();
+        vec![Effect::Kill {
+            generation: process.generation,
+        }]
+    }
+
+    /// Nothing runs any more: active jobs end as `state`, planned ones stop, questions close.
+    fn end_all(&mut self, state: JobState, now: i64) {
+        self.asks.clear();
+        self.owners.clear();
+        for job in &mut self.jobs {
+            match job.wire.state {
+                JobState::Run | JobState::Ask => job.end(state, now),
+                JobState::Wait => job.end(JobState::Stopped, now),
+                _ => {}
+            }
+        }
+    }
+
+    // ---- time and process ----
+
+    /// Time passes: closes a process idle for `idle_ms`, and stops one that does not leave.
+    pub fn tick(&mut self, now: i64, idle_ms: i64) -> Vec<Effect> {
+        let active = self.is_active();
+        let Some(process) = &mut self.process else {
+            return Vec::new();
+        };
+        let generation = process.generation;
+        if process.closing {
+            if now - process.since < CLOSE_GRACE_MS {
+                return Vec::new();
+            }
+            let mut effects = vec![Effect::Kill { generation }];
+            effects.extend(self.exited(generation, "", now));
+            return effects;
+        }
+        if active || now - process.since < idle_ms {
+            return Vec::new();
+        }
+        self.close(now)
+    }
+
+    fn close(&mut self, now: i64) -> Vec<Effect> {
+        let Some(process) = self.process.as_mut().filter(|process| !process.closing) else {
+            return Vec::new();
+        };
+        process.closing = true;
+        process.since = now;
+        vec![Effect::CloseStdin {
+            generation: process.generation,
+        }]
+    }
+
+    /// The process is gone (or never started); `detail` is its last word on stderr.
+    pub fn exited(&mut self, generation: u64, detail: &str, now: i64) -> Vec<Effect> {
+        let Some(process) = self.process.take_if(|p| p.generation == generation) else {
+            return Vec::new();
+        };
+        let jobs_ran = self.jobs.iter().any(|job| job.wire.state.is_active());
+        let interrupted = (process.busy && !process.closing) || jobs_ran || !self.asks.is_empty();
+        self.end_all(JobState::Failed, now);
+        self.changed();
+        if interrupted {
+            let detail = detail.trim();
+            let gap = if detail.is_empty() { "" } else { ": " };
+            self.fail(&format!("{ENDED_EARLY}{gap}{detail}"), now);
+        }
+        if self.queued.is_empty() {
+            return Vec::new();
+        }
+        self.spawn()
+    }
+
+    fn fail(&mut self, reason: &str, now: i64) {
+        let text = clip(reason, MAX_ERROR_BYTES);
+        self.error = Some(text.clone());
+        self.say(ChatBody::Error { text }, now);
+    }
+
+    // ---- the stream ----
+
+    /// One line of the process's stdout.
+    pub fn line(&mut self, generation: u64, raw: &[u8], now: i64) -> Vec<Effect> {
+        if self.process.as_ref().map(|p| p.generation) != Some(generation) {
+            return Vec::new();
+        }
+        let Ok(event) = serde_json::from_slice::<Value>(raw) else {
+            return Vec::new();
+        };
+        match event["type"].as_str() {
+            Some("system") => self.on_system(&event, now),
+            Some("assistant") => self.on_assistant(&event, now),
+            Some("user") => self.on_user(&event, now),
+            Some("control_request") => return self.on_request(&event),
+            Some("control_cancel_request") => {
+                if let Some(id) = event["request_id"].as_str() {
+                    self.withdraw(|ask| ask.request_id == id);
+                }
+            }
+            Some("result") => return self.on_result(&event, now),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn on_system(&mut self, event: &Value, now: i64) {
+        match event["subtype"].as_str() {
+            Some("init") => self.on_init(event),
+            // Background commands are tasks too; only subagents are jobs.
+            Some("task_started") if event["subagent_type"].is_string() => {
+                self.on_started(event, now);
+            }
+            Some("task_notification") => {
+                let Some(at) =
+                    self.job_named(event["task_id"].as_str(), event["tool_use_id"].as_str())
+                else {
+                    return;
+                };
+                let state = match event["status"].as_str() {
+                    Some("completed") => JobState::Done,
+                    Some("killed" | "stopped") => JobState::Stopped,
+                    _ => JobState::Failed,
+                };
+                self.end_job(at, state, now);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_init(&mut self, event: &Value) {
+        if let Some(process) = &mut self.process {
+            process.busy = true;
+            process.unconfirmed.clear();
+        }
+        let session = event["session_id"].as_str();
+        if session.is_some() && session != self.session.as_deref() {
+            self.session = session.map(str::to_owned);
+            self.changed();
+        }
+        self.touch();
+    }
+
+    fn job_named(&self, task: Option<&str>, tool_use: Option<&str>) -> Option<usize> {
+        self.jobs.iter().position(|job| {
+            (task.is_some() && job.task.as_deref() == task)
+                || (tool_use.is_some() && job.tool_use.as_deref() == tool_use)
+        })
+    }
+
+    fn on_started(&mut self, event: &Value, now: i64) {
+        let title = event["description"].as_str().unwrap_or("").trim();
+        let title = if title.is_empty() {
+            "Việc phụ"
+        } else {
+            title
+        };
+        let task = event["task_id"].as_str();
+        let planned =
+            |job: &Entry| job.wire.state == JobState::Wait && job.wire.title == clip(title, 200);
+        if !self.ended.is_empty() {
+            self.follows = std::mem::take(&mut self.ended);
+        }
+        // The same subagent again (Claude sent it more work), a planned job, or a new one.
+        let at = self
+            .job_named(task, None)
+            .or_else(|| self.jobs.iter().position(planned));
+        let at = at.unwrap_or_else(|| {
+            let id = self.new_id('j');
+            let follows = self.follows.clone();
+            self.jobs.push(Entry::waiting(id, title, follows));
+            self.jobs.len() - 1
+        });
+        let job = &mut self.jobs[at];
+        job.task = task.map(str::to_owned);
+        job.tool_use = event["tool_use_id"].as_str().map(str::to_owned);
+        job.background = event["is_backgrounded"] != false;
+        job.start(now);
+        let job_id = job.wire.id.clone();
+        self.drop_old_jobs();
+        self.say(ChatBody::Job { job_id }, now);
+    }
+
+    /// Keeps at most `MAX_JOBS`: the oldest ended ones go first, then planned ones; never one that runs.
+    fn drop_old_jobs(&mut self) {
+        while self.jobs.len() > MAX_JOBS {
+            let ended =
+                |job: &Entry| !job.wire.state.is_active() && job.wire.state != JobState::Wait;
+            let at = self.jobs.iter().position(ended);
+            let at = at.or_else(|| self.jobs.iter().position(|job| !job.wire.state.is_active()));
+            let Some(at) = at else { return };
+            let gone = self.jobs.remove(at).wire.id;
+            for job in &mut self.jobs {
+                job.wire.after.retain(|id| *id != gone);
+            }
+        }
+    }
+
+    fn end_job(&mut self, at: usize, state: JobState, now: i64) {
+        let job = &mut self.jobs[at];
+        if !job.wire.state.is_active() {
+            return;
+        }
+        job.end(state, now);
+        let id = job.wire.id.clone();
+        self.asks.retain(|ask| ask.job.as_ref() != Some(&id));
+        self.ended.push(id);
+        // The idle minute counts from the end of the work.
+        if let Some(process) = &mut self.process {
+            process.since = now;
+        }
+        self.changed();
+    }
+
+    /// The content blocks of a message.
+    fn blocks(event: &Value) -> &[Value] {
+        event["message"]["content"]
+            .as_array()
+            .map_or(&[], Vec::as_slice)
+    }
+
+    fn on_assistant(&mut self, event: &Value, now: i64) {
+        let parent = event["parent_tool_use_id"].as_str();
+        if let Some(parent) = parent {
+            return self.on_subagent_words(parent, event, now);
+        }
+        // Claude Code's own error text; the `result` says it again.
+        if event["error"].is_string() {
+            return;
+        }
+        for block in Self::blocks(event) {
+            if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
+                self.on_words(text, now);
+            }
+        }
+    }
+
+    fn on_words(&mut self, text: &str, now: i64) {
+        let (shown, planned) = plan::take(text);
+        if !planned.is_empty() {
+            self.on_plan(planned);
+        }
+        let shown = shown.trim();
+        if !shown.is_empty() {
+            let text = clip(shown, MAX_CHAT_BYTES);
+            self.say(ChatBody::Text { text }, now);
+        }
+    }
+
+    /// A new plan replaces what is left of the one before.
+    fn on_plan(&mut self, planned: Vec<plan::Entry>) {
+        self.jobs.retain(|job| job.wire.state != JobState::Wait);
+        let mut ids: HashMap<String, String> = HashMap::new();
+        for entry in planned {
+            let id = self.new_id('j');
+            let after = entry
+                .after
+                .iter()
+                .filter_map(|a| ids.get(a).cloned())
+                .collect();
+            self.jobs
+                .push(Entry::waiting(id.clone(), &entry.title, after));
+            ids.insert(entry.id, id);
+        }
+        self.drop_old_jobs();
+        self.changed();
+    }
+
+    fn on_subagent_words(&mut self, parent: &str, event: &Value, now: i64) {
+        let at = self.job_named(None, Some(parent));
+        for block in Self::blocks(event) {
+            if let Some(id) = block["id"].as_str()
+                && self.owners.len() < MAX_OWNERS
+            {
+                self.owners.insert(id.to_owned(), parent.to_owned());
+            }
+            let Some(at) = at else { continue };
+            match block["type"].as_str() {
+                Some("text") => {
+                    self.jobs[at].log(LogKind::Text, block["text"].as_str().unwrap_or(""), now);
+                }
+                Some("tool_use") => {
+                    let name = block["name"].as_str().unwrap_or("?");
+                    let line = job::tool_line(name, &block["input"]);
+                    self.jobs[at].log(LogKind::Tool, &line, now);
+                }
+                _ => {}
+            }
+        }
+        self.touch();
+    }
+
+    fn on_user(&mut self, event: &Value, now: i64) {
+        let owner = self.job_named(None, event["parent_tool_use_id"].as_str());
+        for block in Self::blocks(event) {
+            let Some(id) = block["tool_use_id"].as_str() else {
+                continue;
+            };
+            self.owners.remove(id);
+            // The tool ran or was refused: nobody waits for an answer.
+            self.withdraw(|ask| ask.tool_use == id);
+            if let Some(at) = owner {
+                let text = job::result_text(&block["content"]);
+                self.jobs[at].log(LogKind::Result, &text, now);
+                self.touch();
+            }
+            if let Some(at) = self.job_named(None, Some(id))
+                && !self.jobs[at].background
+            {
+                let failed = block["is_error"] == true;
+                let state = if failed {
+                    JobState::Failed
+                } else {
+                    JobState::Done
+                };
+                self.end_job(at, state, now);
+            }
+        }
+    }
+
+    fn withdraw(&mut self, gone: impl Fn(&Pending) -> bool) {
+        let Some(at) = self.asks.iter().position(gone) else {
+            return;
+        };
+        if let Some(ask) = self.asks.remove(at) {
+            self.settle_ask(ask.job.as_deref());
+        }
+    }
+
+    fn on_request(&mut self, event: &Value) -> Vec<Effect> {
+        let Some(request_id) = event["request_id"].as_str() else {
+            return Vec::new();
+        };
+        let request = &event["request"];
+        if request["subtype"] != "can_use_tool" {
+            return self.write(question::unsupported(request_id));
+        }
+        if !permission::needs_user(request) {
+            return self.write(question::allow(request_id, &request["input"]));
+        }
+        let job = self.asking_job(request);
+        let id = self.new_id('a');
+        let pending = Pending::new(request_id, request, job.clone(), id);
+        let Some(pending) = pending.filter(|_| self.asks.len() < MAX_PENDING) else {
+            return self.write(question::deny(
+                request_id,
+                "This cannot be shown to the user.",
+            ));
+        };
+        self.asks.push_back(pending);
+        self.settle_ask(job.as_deref());
+        Vec::new()
+    }
+
+    /// The job of the subagent that asks: by its agent id, else by the tool use seen before.
+    fn asking_job(&self, request: &Value) -> Option<String> {
+        let parent = request["tool_use_id"]
+            .as_str()
+            .and_then(|id| self.owners.get(id));
+        let at = self.job_named(request["agent_id"].as_str(), parent.map(String::as_str))?;
+        Some(self.jobs[at].wire.id.clone())
+    }
+
+    fn on_result(&mut self, event: &Value, now: i64) -> Vec<Effect> {
+        let Some(process) = &mut self.process else {
+            return Vec::new();
+        };
+        process.busy = false;
+        process.since = now;
+        if event["startup_failure_reason"] == "resume_target_not_found" {
+            // Claude forgot the conversation: the same messages open a new one.
+            let mut again = std::mem::take(&mut process.unconfirmed);
+            again.append(&mut self.queued);
+            self.queued = again;
+            self.session = None;
+            self.changed();
+            return self.close(now);
+        }
+        self.touch();
+        if event["is_error"] != true {
+            return Vec::new();
+        }
+        let reason = event["result"].as_str().filter(|text| !text.is_empty());
+        let reason = reason
+            .or_else(|| event["errors"][0].as_str())
+            .unwrap_or(TURN_FAILED);
+        if event["api_error"] == "no_credential" || reason.starts_with("Not logged in") {
+            self.signed_out = true;
+            self.error = Some(SIGNED_OUT.to_owned());
+            // Signing in reaches only a process started after it.
+            return self.close(now);
+        }
+        self.fail(reason, now);
+        Vec::new()
+    }
+}

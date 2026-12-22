@@ -1,0 +1,415 @@
+//! The service with real processes: the fake claude of `tests/support/fake_claude.rs`.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use pa_orchestra::service::{Config, Service, View};
+use pa_orchestra::wire::{ChatBody, Command, JobState, Orchestra, OrchestraState, ServerMessage};
+use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
+use serde_json::Value;
+
+const STREAM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../contract/orchestra/claude-stream.jsonl"
+);
+const LONG: Duration = Duration::from_mins(1);
+
+struct Lab {
+    root: PathBuf,
+    service: Arc<Service>,
+    view: View,
+    last: Vec<Orchestra>,
+}
+
+fn config(root: &std::path::Path, idle: Duration) -> Config {
+    Config {
+        file: root.join("home").join("orchestra.json"),
+        claude: env!("CARGO_BIN_EXE_pa-fake-claude").into(),
+        extra_args: vec!["--extra".to_owned()],
+        idle,
+    }
+}
+
+impl Lab {
+    async fn new(idle: Duration) -> Self {
+        let id = pa_os::system::random_uuid().unwrap();
+        let root = std::env::temp_dir().join(format!("pa-orchestra-service-{id}"));
+        std::fs::create_dir_all(root.join("dự án")).unwrap();
+        let service = Service::start(config(&root, idle)).await.unwrap();
+        let view = service.view();
+        let lab = Self {
+            root,
+            service,
+            view,
+            last: Vec::new(),
+        };
+        lab.run(Command::Create {
+            name: "Cáo".to_owned(),
+            folder: lab.project(),
+        })
+        .await
+        .unwrap();
+        lab
+    }
+
+    fn project(&self) -> String {
+        self.root.join("dự án").to_string_lossy().into_owned()
+    }
+
+    async fn run(&self, command: Command) -> Result<(), String> {
+        self.service.run(command).await
+    }
+
+    async fn send(&self, text: &str) {
+        self.run(Command::Send {
+            id: "o1".to_owned(),
+            text: text.to_owned(),
+            job_id: None,
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Follows the updates until the first conductor satisfies `done`.
+    async fn until(&mut self, what: &str, done: impl Fn(&Orchestra) -> bool) -> Orchestra {
+        let mut changes = self.service.changes();
+        let end = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            for message in self.view.poll() {
+                match message {
+                    ServerMessage::Snapshot { orchestras } => self.last = orchestras,
+                    ServerMessage::Update { orchestra } => {
+                        self.last.retain(|o| o.id != orchestra.id);
+                        self.last.push(orchestra);
+                    }
+                    ServerMessage::Removed { id } => self.last.retain(|o| o.id != id),
+                    _ => {}
+                }
+            }
+            if let Some(found) = self.last.first().filter(|o| done(o)) {
+                return found.clone();
+            }
+            let next = tokio::time::timeout_at(end, changes.changed()).await;
+            assert!(next.is_ok(), "{what}: {:?}", self.last);
+        }
+    }
+
+    fn noted(&self, file: &str) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.root.join("dự án").join(file)).unwrap_or_default();
+        text.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    async fn end(self) {
+        self.service.shutdown().await;
+        std::fs::remove_dir_all(self.root).unwrap();
+    }
+}
+
+fn words(orchestra: &Orchestra) -> Vec<&str> {
+    let texts = orchestra.chat.iter().filter_map(|item| match &item.body {
+        ChatBody::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+fn says(text: &'static str) -> impl Fn(&Orchestra) -> bool {
+    move |o| words(o).contains(&text) && o.state == OrchestraState::Idle
+}
+
+fn pid(orchestra: &Orchestra) -> u32 {
+    words(orchestra)[0].parse().unwrap()
+}
+
+fn alive(pid: u32) -> bool {
+    !matches!(NativeOs.probe(pid), ProbeResult::Absent)
+}
+
+async fn gone(pid: u32) -> bool {
+    for _ in 0..200 {
+        if !alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+fn value_after(args: &Value, flag: &str) -> Option<String> {
+    let args = args.as_array().unwrap();
+    let at = args.iter().position(|a| a == flag)?;
+    Some(args[at + 1].as_str().unwrap().to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_process_leaves_and_the_next_message_resumes_the_conversation() {
+    let mut lab = Lab::new(Duration::from_millis(200)).await;
+    lab.send("ECHO một").await;
+    lab.until("the first turn", says("một")).await;
+    // The process has left when a new one appears for the next message.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    lab.send("ECHO hai").await;
+    lab.until("the second turn", says("hai")).await;
+    let starts = lab.noted("argv.log");
+    assert_eq!(starts.len(), 2, "one process per conversation burst");
+    let first = value_after(&starts[0], "--session-id").unwrap();
+    assert_eq!(value_after(&starts[1], "--resume"), Some(first));
+    assert_eq!(
+        value_after(&starts[0], "--permission-mode").as_deref(),
+        Some("default")
+    );
+    assert_eq!(
+        value_after(&starts[0], "--permission-prompt-tool").as_deref(),
+        Some("stdio")
+    );
+    let settings: Value =
+        serde_json::from_str(&value_after(&starts[0], "--settings").unwrap()).unwrap();
+    assert!(settings["permissions"]["ask"].as_array().unwrap().len() > 10);
+    assert!(starts[0].as_array().unwrap().contains(&"--extra".into()));
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_recorded_stream_plays_through_a_process() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send(&format!("REPLAY {STREAM}")).await;
+    let asking = lab.until("the question", |o| o.ask.is_some()).await;
+    let ask = asking.ask.unwrap().id;
+    lab.run(Command::Answer {
+        id: "o1".to_owned(),
+        ask_id: ask,
+        values: vec!["B".to_owned()],
+    })
+    .await
+    .unwrap();
+    let done = lab.until("the end", says("Finished.")).await;
+    assert_eq!(
+        done.jobs.iter().map(|j| j.state).collect::<Vec<_>>(),
+        [JobState::Done, JobState::Done]
+    );
+    let answers = lab.noted("answers.log");
+    assert_eq!(
+        answers[0]["response"]["response"]["updatedInput"]["answers"]["Which wins?"],
+        "B"
+    );
+    assert_eq!(answers.len(), 2);
+    // The log of a job goes to the client that opened it.
+    lab.view.open("o1", &done.jobs[0].id).unwrap();
+    let log = lab.view.poll();
+    assert!(
+        matches!(&log[..], [ServerMessage::Log { reset: true, lines, .. }] if lines.len() == 3),
+        "{log:?}"
+    );
+    assert_eq!(lab.view.poll(), Vec::new());
+    assert!(lab.view.open("o1", "j999").is_err());
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_given_twice_at_once_is_sent_once() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("ASK git push").await;
+    let ask = lab
+        .until("the question", |o| o.ask.is_some())
+        .await
+        .ask
+        .unwrap()
+        .id;
+    let answer = || Command::Answer {
+        id: "o1".to_owned(),
+        ask_id: ask.clone(),
+        values: vec!["allow".to_owned()],
+    };
+    let (one, two) = tokio::join!(lab.run(answer()), lab.run(answer()));
+    assert!(one.is_ok() != two.is_ok(), "{one:?} {two:?}");
+    lab.until("the end", |o| o.state == OrchestraState::Idle)
+        .await;
+    lab.send("ECHO xong").await;
+    lab.until("the next turn", says("xong")).await;
+    assert_eq!(lab.noted("answers.log").len(), 1);
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_kills_the_whole_tree_and_the_conversation_goes_on() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("CHILD").await;
+    let child = pid(&lab.until("the child", |o| !words(o).is_empty()).await);
+    assert!(alive(child));
+    lab.run(Command::Stop {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    lab.until("stopped", |o| o.state == OrchestraState::Idle)
+        .await;
+    assert!(gone(child).await, "an orphan is left");
+    lab.send("ECHO lại").await;
+    lab.until("the next turn", says("lại")).await;
+    assert!(value_after(&lab.noted("argv.log")[1], "--resume").is_some());
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_finished_process_left_running_is_stopped() {
+    let mut lab = Lab::new(Duration::from_millis(200)).await;
+    lab.send("LEAVE").await;
+    let child = pid(&lab.until("the turn", |o| !words(o).is_empty()).await);
+    assert!(gone(child).await, "an orphan is left");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_running_conductor_kills_it() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("CHILD").await;
+    let child = pid(&lab.until("the child", |o| !words(o).is_empty()).await);
+    lab.run(Command::Remove {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    assert!(lab.view.poll().contains(&ServerMessage::Removed {
+        id: "o1".to_owned()
+    }));
+    assert!(gone(child).await);
+    assert!(
+        lab.run(Command::Stop {
+            id: "o1".to_owned()
+        })
+        .await
+        .is_err()
+    );
+    // Its id is never given again: a late command cannot hit another conductor.
+    lab.run(Command::Create {
+        name: "Cú".to_owned(),
+        folder: lab.project(),
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(&lab.view.poll()[..], [ServerMessage::Update { orchestra }] if orchestra.id == "o2")
+    );
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_kills_and_keeps_the_conversation() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("CHILD").await;
+    let child = pid(&lab.until("the child", |o| !words(o).is_empty()).await);
+    lab.service.shutdown().await;
+    assert!(!alive(child), "the shutdown waits for the end");
+    assert!(
+        lab.run(Command::Stop {
+            id: "o1".to_owned()
+        })
+        .await
+        .is_err(),
+        "nothing starts after it"
+    );
+    let again = Service::start(config(&lab.root, LONG)).await.unwrap();
+    let snapshot = again.view().poll();
+    let ServerMessage::Snapshot { orchestras } = &snapshot[0] else {
+        panic!("{snapshot:?}")
+    };
+    assert_eq!(
+        (orchestras[0].name.as_str(), orchestras[0].chat.len()),
+        ("Cáo", 2)
+    );
+    again.shutdown().await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_is_told_with_the_last_words() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("CRASH").await;
+    let failed = lab
+        .until("the error", |o| o.state == OrchestraState::Error)
+        .await;
+    assert!(failed.error.unwrap().contains("boom"));
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_program_is_told() {
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-missing-{id}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let config = Config {
+        claude: "pa-no-such-claude".into(),
+        ..config(&root, LONG)
+    };
+    let service = Service::start(config).await.unwrap();
+    let mut lab = Lab {
+        view: service.view(),
+        service,
+        root: root.clone(),
+        last: Vec::new(),
+    };
+    let folder = root.to_string_lossy().into_owned();
+    lab.run(Command::Create {
+        name: "Cáo".to_owned(),
+        folder,
+    })
+    .await
+    .unwrap();
+    lab.send("ECHO x").await;
+    let failed = lab
+        .until("the error", |o| o.state == OrchestraState::Error)
+        .await;
+    assert!(failed.error.unwrap().contains("Không tìm thấy Claude Code"));
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_huge_line_does_not_stop_the_stream() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("LONG").await;
+    lab.until("the words after it", says("after")).await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_must_exist_be_absolute_and_have_one_conductor() {
+    let mut lab = Lab::new(LONG).await;
+    let create = |name: &str, folder: &str| Command::Create {
+        name: name.to_owned(),
+        folder: folder.to_owned(),
+    };
+    let file = lab.root.join("tệp");
+    std::fs::write(&file, "").unwrap();
+    let missing = lab.root.join("không có");
+    for (name, folder) in [
+        ("A", "relative"),
+        ("A", ""),
+        ("A", missing.to_str().unwrap()),
+        ("A", file.to_str().unwrap()),
+        ("A", &lab.project()),
+        ("A", &format!("{}/../dự án", lab.project())),
+        ("  ", lab.root.to_str().unwrap()),
+        (&"x".repeat(200), lab.root.to_str().unwrap()),
+    ] {
+        assert!(
+            lab.run(create(name, folder)).await.is_err(),
+            "{name} {folder}"
+        );
+    }
+    lab.run(create(" Cú ", lab.root.to_str().unwrap()))
+        .await
+        .unwrap();
+    let first = lab.until("created", |_| true).await;
+    assert!(
+        !first.folder.contains('?') && !first.folder.contains('\\'),
+        "{}",
+        first.folder
+    );
+    assert!(std::path::Path::new(&first.folder).is_dir());
+    assert_eq!((lab.last[1].name.as_str(), lab.last[1].look), ("Cú", 1));
+    lab.end().await;
+}
