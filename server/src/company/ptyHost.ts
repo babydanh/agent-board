@@ -18,6 +18,7 @@
  * is missing output the client has already seen on the live stream.
  */
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 
@@ -99,6 +100,26 @@ export function parseHostRequest(line: string): PtyHostRequest | null {
 
 export function writeFrame(value: PtyHostResponse | PtyHostEvent): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
+}
+
+/**
+ * node-pty 1.1.0 ships its macOS `spawn-helper` without the exec bit and restores it in a
+ * postinstall that npm may gate, so every spawn dies with "posix_spawnp failed". Best effort:
+ * where the file cannot be changed, the spawn reports its own error.
+ */
+export function ensureSpawnHelperExecutable(
+  root: string,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): void {
+  if (platform !== 'darwin') return;
+  const helper = path.join(root, 'prebuilds', `darwin-${arch}`, 'spawn-helper');
+  try {
+    const { mode } = fs.statSync(helper);
+    if ((mode & 0o111) !== 0o111) fs.chmodSync(helper, mode | 0o111);
+  } catch {
+    // Absent (built from source) or not ours to change.
+  }
 }
 
 /**
@@ -251,6 +272,7 @@ export async function handleFrame(
 
 /** Wire stdin frames to the host. Called only inside the helper process. */
 export function main(): void {
+  ensureSpawnHelperExecutable(path.dirname(require.resolve('node-pty/package.json')));
   const host = new PtyHost();
   // Frames are handled in order: a snapshot must not overtake the writes that
   // produced the screen it is capturing.
