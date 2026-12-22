@@ -1,0 +1,12 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+# pa-domain is pure logic (design §4): IO goes through traits implemented in pa-os.
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "pa-domain is IO-free; use the ProcessRunner trait" },
+  { path = "std::fs::read", reason = "pa-domain is IO-free; use the FileStore trait" },
+  { path = "std::fs::read_to_string", reason = "pa-domain is IO-free; use the FileStore trait" },
+  { path = "std::fs::write", reason = "pa-domain is IO-free; use the FileStore trait" },
+  { path = "std::fs::create_dir_all", reason = "pa-domain is IO-free; use the FileStore trait" },
+  { path = "std::fs::remove_file", reason = "pa-domain is IO-free; use the FileStore trait" },
+  { path = "std::net::TcpStream::connect", reason = "pa-domain is IO-free" },
+]

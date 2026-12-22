@@ -214,19 +214,20 @@ By default, successful tests discard their videos after teardown. Pass `--attach
 
 Tests never invoke the real `claude` CLI. A wrapper script (`e2e/fixtures/mock-claude` on POSIX, `mock-claude.cmd` on Windows) is copied into an isolated `bin/` directory and prepended to `PATH` before VS Code starts. The wrapper delegates to `e2e/fixtures/mock-claude-runner.cjs`, which honors a scenario blob set by the test via the `MOCK_CLAUDE_SCENARIO` env var.
 
-Tests build scenarios with the fluent `claudeScenario(...)` helper in `e2e/helpers/mock-claude.ts`:
+The fluent `claudeScenario(...)` helper was removed with the pixel office, so scenarios are plain JSON that the runner reads (see `server/__tests__/mockClaudeRunner.test.ts` for working examples):
 
-```typescript
-claudeScenario('my-scenario')
-  .at(2_000)
-  .appendJsonl(buildAssistantToolUseRecord('toolu-1', 'Read', { file_path: '/x' }))
-  .at(3_000)
-  .emitHook(preToolUseRead('sessionId', '/x'))
-  .holdOpenFor(10_000)
-  .build();
+```json
+{
+  "name": "my-scenario",
+  "actions": [
+    { "atMs": 2000, "kind": "appendJsonl", "record": { "...": "..." } },
+    { "atMs": 3000, "kind": "emitHook", "payload": { "...": "..." } }
+  ],
+  "holdOpenMs": 10000
+}
 ```
 
-`appendJsonl` writes a record to `$HOME/.claude/projects/<project-hash>/<session-id>.jsonl` at the given offset. `emitHook` POSTs a hook event to the running server's `/api/hooks/:providerId`. `holdOpenFor` keeps the wrapper process alive (and the terminal "busy") for that many ms after the last action, then exits.
+`appendJsonl` writes a record to `$HOME/.claude/projects/<project-hash>/<session-id>.jsonl` at `atMs`. `emitHook` POSTs a hook event to the running server's `/api/hooks/:providerId`. `writeJson` writes a JSON file. `holdOpenMs` keeps the wrapper process alive (and the terminal "busy") for that many ms after the last action, then exits (default 30 s).
 
 Each test runs with an isolated `HOME`, workspace directory, VS Code `--user-data-dir`, and mock log file — no state leaks between runs or into your real VS Code profile.
 

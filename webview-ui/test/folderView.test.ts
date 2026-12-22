@@ -5,8 +5,10 @@ import {
   FOLDER_LIST_LOADING_MESSAGE,
   type FolderFocusInput,
   folderListLoading,
+  foldersInView,
   inFolderView,
   samePath,
+  UNTAGGED_FOLDER,
 } from '../src/company/folderView.js';
 
 describe('the folder list while it loads', () => {
@@ -86,5 +88,50 @@ describe('inFolderView', () => {
     const noList: FolderFocusInput = { ...folderMode, workspaces: null };
     expect(inFolderView(noList, undefined)).toBe(true);
     expect(inFolderView(noList, OTHER)).toBe(true);
+  });
+});
+
+describe('foldersInView', () => {
+  const ACTIVE = 'D:\\Duancanhan\\Project_QuanLyGiaiDau';
+  const OTHER = 'V:\\Duancanhan\\AICheckVAR';
+  const CLOSED = 'E:\\Duancanhan\\Closed';
+  // A registry-less host lists its one workspace, active, yet publishes live frames untagged.
+  const singleHost: FolderFocusInput = {
+    viewMode: 'all',
+    focusPath: null,
+    workspaces: [{ path: ACTIVE, active: true, open: true, working: 0, waiting: 0 }],
+  };
+  const registry: FolderFocusInput = {
+    viewMode: 'all',
+    focusPath: null,
+    workspaces: [
+      { path: OTHER, active: false, open: true, working: 0, waiting: 0 },
+      { path: ACTIVE, active: true, open: true, working: 0, waiting: 0 },
+      { path: CLOSED, active: false, open: false, working: 0, waiting: 0 },
+    ],
+  };
+
+  it('keeps the untagged folder next to the listed one in both modes', () => {
+    const keys = [UNTAGGED_FOLDER, ACTIVE];
+    expect(foldersInView(singleHost, keys)).toEqual([ACTIVE, UNTAGGED_FOLDER]);
+    expect(foldersInView({ ...singleHost, viewMode: 'folder' }, keys)).toEqual([
+      ACTIVE,
+      UNTAGGED_FOLDER,
+    ]);
+  });
+
+  it('keeps the untagged folder when it is the only one held', () => {
+    expect(foldersInView(singleHost, [UNTAGGED_FOLDER])).toEqual([UNTAGGED_FOLDER]);
+    expect(foldersInView({ ...singleHost, viewMode: 'folder' }, [UNTAGGED_FOLDER])).toEqual([
+      UNTAGGED_FOLDER,
+    ]);
+  });
+
+  it('filters tagged folders by the list as before', () => {
+    const keys = [CLOSED, ACTIVE, OTHER, 'X:\\Unlisted'];
+    expect(foldersInView(registry, keys)).toEqual([OTHER, ACTIVE]);
+    expect(foldersInView({ ...registry, viewMode: 'folder' }, keys)).toEqual([ACTIVE]);
+    expect(foldersInView({ ...registry, viewMode: 'folder' }, [OTHER])).toEqual([]);
+    expect(foldersInView({ ...registry, workspaces: null }, keys)).toEqual(keys);
   });
 });

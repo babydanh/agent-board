@@ -1,0 +1,3 @@
+{"request":{"authorization":"none","proofId":"00000000-0000-4000-8000-00000000dead"},"response":{"status":401,"contentType":"application/json","body":{"error":"Không có quyền truy cập."}}}
+{"request":{"authorization":"wrong","proofId":"00000000-0000-4000-8000-00000000dead"},"response":{"status":401,"contentType":"application/json","body":{"error":"Không có quyền truy cập."}}}
+{"request":{"authorization":"valid","proofId":"00000000-0000-4000-8000-00000000dead"},"response":{"status":404,"contentType":"application/json","body":{"error":"Không tìm thấy tệp minh chứng."}}}

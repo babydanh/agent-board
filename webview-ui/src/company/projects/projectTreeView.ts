@@ -13,7 +13,11 @@ export interface ProjectTreeBranch {
   folderPath?: string;
 }
 
-const STRUCTURE_KINDS: ReadonlySet<ProjectTreeNode['kind']> = new Set(['project', 'group', 'folder']);
+const STRUCTURE_KINDS: ReadonlySet<ProjectTreeNode['kind']> = new Set([
+  'project',
+  'group',
+  'folder',
+]);
 
 const SESSION_LABEL_MAX = 40;
 const UUID_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,10 +26,13 @@ const SHORT_ID_NAME = /^…[0-9a-f-]{8}$/i;
 
 /** A session row's name: its own name, or the first request when the name is just the session id. */
 export function sessionDisplayName(node: ProjectTreeNode): string {
-  const unnamed = node.name === node.sessionId || UUID_NAME.test(node.name) || SHORT_ID_NAME.test(node.name);
+  const unnamed =
+    node.name === node.sessionId || UUID_NAME.test(node.name) || SHORT_ID_NAME.test(node.name);
   const request = node.request?.trim().replace(/\s+/g, ' ');
   if (!unnamed || request === undefined || request === '') return node.name;
-  return request.length > SESSION_LABEL_MAX ? `${request.slice(0, SESSION_LABEL_MAX - 1)}…` : request;
+  return request.length > SESSION_LABEL_MAX
+    ? `${request.slice(0, SESSION_LABEL_MAX - 1)}…`
+    : request;
 }
 
 /** The one-line "what it is doing" under a session's name: the newest user message, else the first request. */
@@ -72,11 +79,17 @@ export function buildAgentTree(nodes: readonly ProjectTreeNode[]): ProjectTreeBr
     }
     const folder = cursor === undefined ? undefined : branches.get(cursor.id);
     if (folder === undefined) continue;
-    const home = repo === undefined || samePath(repo.path, folder.node.path) ? folder : repoHeading(folder, repo);
+    const home =
+      repo === undefined || samePath(repo.path, folder.node.path)
+        ? folder
+        : repoHeading(folder, repo);
     // The quick snapshot has no checkouts: the session's own folder name stands in for its branch,
     // unless that is just the folder the row sits under.
     const ownFolder = lastPathSegment(node.path);
-    const where = checkout?.branch ?? checkout?.name ?? (ownFolder === lastPathSegment(folder.node.path) ? undefined : ownFolder);
+    const where =
+      checkout?.branch ??
+      checkout?.name ??
+      (ownFolder === lastPathSegment(folder.node.path) ? undefined : ownFolder);
     // A session at the folder's root has no checkout of its own: its changes are where it edits.
     const checkoutPath = checkout?.path ?? node.editCheckouts?.[0];
     const row: ProjectTreeBranch = {
@@ -122,7 +135,10 @@ function samePath(a: string | undefined, b: string | undefined): boolean {
 }
 
 function lastPathSegment(value: string | undefined): string | undefined {
-  return value?.split(/[\\/]/).filter((part) => part !== '').pop();
+  return value
+    ?.split(/[\\/]/)
+    .filter((part) => part !== '')
+    .pop();
 }
 
 export interface ProjectTreeFilters {
@@ -146,8 +162,11 @@ export function filterProjectTree(
   filters: ProjectTreeFilters,
 ): ProjectTreeBranch[] {
   const filterBranch = (branch: ProjectTreeBranch): ProjectTreeBranch | null => {
-    const children = branch.children.map(filterBranch).filter((child): child is ProjectTreeBranch => child !== null);
-    if (branch.node.kind === 'repository') return children.length > 0 ? { ...branch, children } : null;
+    const children = branch.children
+      .map(filterBranch)
+      .filter((child): child is ProjectTreeBranch => child !== null);
+    if (branch.node.kind === 'repository')
+      return children.length > 0 ? { ...branch, children } : null;
     if (branch.node.kind !== 'session') return { ...branch, children };
     const matched =
       (filters.keep !== undefined && isSelectedSession(branch.node, filters.keep)) ||
@@ -161,18 +180,22 @@ export function filterProjectTree(
 
 /** Sessions in a branch, at any depth and subagents included: the count a folder row shows. */
 export function countSessions(branch: ProjectTreeBranch): { total: number; running: number } {
-  const own = branch.node.kind === 'session' ? { total: 1, running: isRunningNode(branch.node) ? 1 : 0 } : { total: 0, running: 0 };
-  return branch.children.reduce(
-    (sum, child) => {
-      const counts = countSessions(child);
-      return { total: sum.total + counts.total, running: sum.running + counts.running };
-    },
-    own,
-  );
+  const own =
+    branch.node.kind === 'session'
+      ? { total: 1, running: isRunningNode(branch.node) ? 1 : 0 }
+      : { total: 0, running: 0 };
+  return branch.children.reduce((sum, child) => {
+    const counts = countSessions(child);
+    return { total: sum.total + counts.total, running: sum.running + counts.running };
+  }, own);
 }
 
 const RUNNING_STATES: ReadonlySet<string> = new Set(['running', 'busy', 'active', 'working']);
-const WAITING_ON_YOU_STATES: ReadonlySet<string> = new Set(['waiting_input', 'blocked', 'permission']);
+const WAITING_ON_YOU_STATES: ReadonlySet<string> = new Set([
+  'waiting_input',
+  'blocked',
+  'permission',
+]);
 
 /** A session row's todo progress as the sidebar shows it: "3/7 · 43%", the task in hand, and why it is stuck. */
 export interface SessionProgressView {
@@ -182,7 +205,9 @@ export interface SessionProgressView {
   readonly blocked?: string;
 }
 
-export function sessionProgressView(progress: ProjectTreeNode['progress']): SessionProgressView | null {
+export function sessionProgressView(
+  progress: ProjectTreeNode['progress'],
+): SessionProgressView | null {
   if (progress === undefined || progress.total <= 0) return null;
   const percent = Math.round((Math.min(progress.done, progress.total) / progress.total) * 100);
   return {
@@ -235,7 +260,8 @@ export function finishedTurn(previous: SessionFaceMood, next: SessionFaceMood): 
  */
 export function sessionFaceHue(id: string): number {
   let hash = 0;
-  for (let index = 0; index < id.length; index += 1) hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
+  for (let index = 0; index < id.length; index += 1)
+    hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
   return 30 + (hash % 300);
 }
 
@@ -250,16 +276,23 @@ export function isSelectedSession(node: ProjectTreeNode, selection: TreeSelectio
   if (node.kind !== 'session') return false;
   const pane = node.herdrPaneId ?? (node.agentKind === 'herdr' ? node.sessionId : undefined);
   if (selection.paneId !== null && pane === selection.paneId) return true;
-  return selection.sessionId !== null && (node.boardSessionId === selection.sessionId || node.sessionId === selection.sessionId);
+  return (
+    selection.sessionId !== null &&
+    (node.boardSessionId === selection.sessionId || node.sessionId === selection.sessionId)
+  );
 }
 
 /** The rows above the session the drawer shows, which must be expanded for its row to appear. */
-export function selectedAncestorIds(nodes: readonly ProjectTreeNode[], selection: TreeSelection): string[] {
+export function selectedAncestorIds(
+  nodes: readonly ProjectTreeNode[],
+  selection: TreeSelection,
+): string[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const ids: string[] = [];
   for (const node of nodes) {
     if (!isSelectedSession(node, selection)) continue;
-    for (let parent = node.parentId; parent !== undefined; parent = byId.get(parent)?.parentId) ids.push(parent);
+    for (let parent = node.parentId; parent !== undefined; parent = byId.get(parent)?.parentId)
+      ids.push(parent);
   }
   return ids;
 }
@@ -270,7 +303,10 @@ export function selectedAncestorIds(nodes: readonly ProjectTreeNode[], selection
  */
 function waitsOnYou(node: ProjectTreeNode): boolean {
   if (node.kind !== 'session' || isRunningNode(node)) return false;
-  return WAITING_ON_YOU_STATES.has((node.state ?? '').toLowerCase()) || node.progress?.blocked !== undefined;
+  return (
+    WAITING_ON_YOU_STATES.has((node.state ?? '').toLowerCase()) ||
+    node.progress?.blocked !== undefined
+  );
 }
 
 /** A session the "Đang hoạt động" filter keeps: working now, or stopped waiting for you. */
@@ -284,7 +320,10 @@ export function isLiveNode(node: ProjectTreeNode): boolean {
  */
 export function isUnfinishedNode(node: ProjectTreeNode): boolean {
   if (node.kind !== 'session' || isRunningNode(node)) return false;
-  return node.interrupted !== undefined || (node.progress !== undefined && node.progress.done < node.progress.total);
+  return (
+    node.interrupted !== undefined ||
+    (node.progress !== undefined && node.progress.done < node.progress.total)
+  );
 }
 
 /** A session that exited (the server keeps those of the last day): listed under "Vừa ngủ / tắt", not in the tree. */
@@ -293,7 +332,10 @@ export function isEndedNode(node: ProjectTreeNode): boolean {
 }
 
 /** The sessions that stopped last (put to sleep or exited), newest first, each once even when two Projects hold its folder. */
-export function recentlyStoppedSessions(nodes: readonly ProjectTreeNode[], limit: number): ProjectTreeNode[] {
+export function recentlyStoppedSessions(
+  nodes: readonly ProjectTreeNode[],
+  limit: number,
+): ProjectTreeNode[] {
   const seen = new Set<string>();
   const stopped: { node: ProjectTreeNode; at: number }[] = [];
   for (const node of nodes) {
@@ -304,7 +346,10 @@ export function recentlyStoppedSessions(nodes: readonly ProjectTreeNode[], limit
     seen.add(key);
     stopped.push({ node, at });
   }
-  return stopped.sort((a, b) => b.at - a.at).slice(0, limit).map((entry) => entry.node);
+  return stopped
+    .sort((a, b) => b.at - a.at)
+    .slice(0, limit)
+    .map((entry) => entry.node);
 }
 
 /** "ngủ 5 phút trước", "tắt 2 giờ trước", "tắt vừa xong"; null when the session has no readable stop time. */
@@ -345,7 +390,9 @@ const IDLE_STATES: ReadonlySet<string> = new Set(['idle', 'waiting']);
  * Only sessions in a chip count toward the total: hibernated, finished and unknown
  * ones are not agents at work.
  */
-export function sessionActivityCounts(nodes: readonly ProjectTreeNode[]): ActivityCounts & { total: number } {
+export function sessionActivityCounts(
+  nodes: readonly ProjectTreeNode[],
+): ActivityCounts & { total: number } {
   const counts = { total: 0, working: 0, needs: 0, idle: 0, error: 0 };
   const seen = new Set<string>();
   for (const node of nodes) {
@@ -364,7 +411,11 @@ export function sessionActivityCounts(nodes: readonly ProjectTreeNode[]): Activi
   return counts;
 }
 
-export function canMoveProjectNode(nodes: readonly ProjectTreeNode[], nodeId: string, targetId: string): boolean {
+export function canMoveProjectNode(
+  nodes: readonly ProjectTreeNode[],
+  nodeId: string,
+  targetId: string,
+): boolean {
   if (nodeId === targetId) return false;
   const children = new Map<string, string[]>();
   for (const node of nodes) {

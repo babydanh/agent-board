@@ -20,14 +20,18 @@ export interface BlockingPair<T extends BlockItem> {
 }
 
 /** Folder, path or host/owner/repo all end in the repository's name; compare that, case-insensitively. */
-const repoName = (repo: string): string => repo.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop()?.toLowerCase() ?? '';
+const repoName = (repo: string): string =>
+  repo.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop()?.toLowerCase() ?? '';
 
 /**
  * Pairs of ticked items on different machines whose repository has an overlap with a git verdict of `conflict` or
  * `incomplete` between those machines. Pairs git merges itself (`auto`) or that were never checked pass; a pair is named once,
  * with the worse verdict.
  */
-export function blockingPairs<T extends BlockItem>(items: readonly T[], overlaps: readonly BlockOverlap[]): BlockingPair<T>[] {
+export function blockingPairs<T extends BlockItem>(
+  items: readonly T[],
+  overlaps: readonly BlockOverlap[],
+): BlockingPair<T>[] {
   const pairs: BlockingPair<T>[] = [];
   for (let i = 0; i < items.length; i += 1) {
     for (let j = i + 1; j < items.length; j += 1) {
@@ -35,7 +39,12 @@ export function blockingPairs<T extends BlockItem>(items: readonly T[], overlaps
       const b = items[j]!;
       if (a.machine === b.machine || repoName(a.repo) !== repoName(b.repo)) continue;
       const verdicts = overlaps
-        .filter((o) => repoName(o.repo) === repoName(a.repo) && o.machines.includes(a.machine) && o.machines.includes(b.machine))
+        .filter(
+          (o) =>
+            repoName(o.repo) === repoName(a.repo) &&
+            o.machines.includes(a.machine) &&
+            o.machines.includes(b.machine),
+        )
         .map((o) => o.verdict);
       if (verdicts.includes('conflict')) pairs.push({ a, b, verdict: 'conflict' });
       else if (verdicts.includes('incomplete')) pairs.push({ a, b, verdict: 'incomplete' });

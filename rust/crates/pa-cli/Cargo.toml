@@ -1,0 +1,34 @@
+[package]
+name = "pa-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pa_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pixel-agents"
+path = "src/main.rs"
+
+# The PTY helper (task 2.2), the same NDJSON protocol as dist/company-pty-host.js.
+[[bin]]
+name = "company-pty-host"
+path = "src/bin/company_pty_host.rs"
+
+[dependencies]
+pa-os = { path = "../pa-os" }
+pa-rpc = { path = "../pa-rpc" }
+pa-server = { path = "../pa-server" }
+pa-services = { path = "../pa-services" }
+serde_json = "1.0.154"
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

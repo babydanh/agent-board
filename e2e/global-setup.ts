@@ -2,6 +2,7 @@ import { downloadAndUnzipVSCode } from '@vscode/test-electron';
 import fs from 'fs';
 import path from 'path';
 
+import { runsOnlyBinaryProject } from './helpers/companyBinary';
 import { namespaceE2EPath } from './run-config';
 
 export const VSCODE_CACHE_DIR = path.join(__dirname, '../.vscode-test');
@@ -134,6 +135,13 @@ function patchProductJsonForWindows(vscodePath: string): void {
 
 export default async function globalSetup(): Promise<void> {
   fs.rmSync(ALLURE_RESULTS_DIR, { recursive: true, force: true });
+
+  // The binary launcher runs the board command and a browser only: a run of that project alone
+  // (`--project binary`) needs no VS Code.
+  if (runsOnlyBinaryProject()) {
+    console.log('[e2e] Binary launcher only: VS Code download skipped');
+    return;
+  }
 
   let vscodePath = readCachedVSCodePath();
 

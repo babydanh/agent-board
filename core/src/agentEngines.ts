@@ -31,7 +31,12 @@ export function agentEngineForKind(kind: string | null | undefined): AgentEngine
 
 export function agentEngineForCommand(command: string | undefined): AgentEngine | null {
   if (command === undefined) return null;
-  const name = command.trim().split(/[\\/]/).pop()?.toLowerCase().replace(/\.(?:cmd|exe)$/i, '');
+  const name = command
+    .trim()
+    .split(/[\\/]/)
+    .pop()
+    ?.toLowerCase()
+    .replace(/\.(?:cmd|exe)$/i, '');
   return AGENT_ENGINES.find((engine) => engine.id === name)?.id ?? null;
 }
 

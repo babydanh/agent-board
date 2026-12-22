@@ -14,7 +14,17 @@ const TERMINAL_FONT_FAMILY = '"Cascadia Mono", Consolas, "DejaVu Sans Mono", Men
  * step (the machine is far away); this view is read-only text already on this computer, so scrolling is instant.
  * It is a snapshot taken when the button was pressed: pressing it again fetches the newer text.
  */
-export function CloudHistory({ text, truncated, label, onClose }: { text: string; truncated: boolean; label: string; onClose: () => void }) {
+export function CloudHistory({
+  text,
+  truncated,
+  label,
+  onClose,
+}: {
+  text: string;
+  truncated: boolean;
+  label: string;
+  onClose: () => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,9 +74,14 @@ export function CloudHistory({ text, truncated, label, onClose }: { text: string
       <header className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
         <span className="font-mono text-sm text-text-primary">Lịch sử · {label}</span>
         <span className="flex-1 truncate text-xs text-text-muted">
-          {truncated ? 'Đã cắt phần cũ nhất. ' : ''}Ảnh chụp lúc bấm; cuộn không trễ. Esc để về terminal.
+          {truncated ? 'Đã cắt phần cũ nhất. ' : ''}Ảnh chụp lúc bấm; cuộn không trễ. Esc để về
+          terminal.
         </span>
-        <button type="button" className="company-btn company-btn-sm company-btn-ghost" onClick={onClose}>
+        <button
+          type="button"
+          className="company-btn company-btn-sm company-btn-ghost"
+          onClick={onClose}
+        >
           Về terminal
         </button>
       </header>

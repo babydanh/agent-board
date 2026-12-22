@@ -85,7 +85,11 @@ export function createLiveReader(
     }
     if (!changed || now() - last < LIVE_INTERVAL_MS) return;
     last = now();
-    onLive(text === '' ? { phase: 'thinking', chars: thinking } : { phase: 'writing', chars: text.length, text: text.slice(-LIVE_TEXT_CHARS) });
+    onLive(
+      text === ''
+        ? { phase: 'thinking', chars: thinking }
+        : { phase: 'writing', chars: text.length, text: text.slice(-LIVE_TEXT_CHARS) },
+    );
   };
 }
 
@@ -217,7 +221,9 @@ export async function execLeaderProcess(request: LeaderProcessRequest): Promise<
   });
   child.child.stdin?.end();
   if (request.onStdout !== undefined) {
-    child.child.stdout?.on('data', (chunk: Buffer | string) => request.onStdout?.(chunk.toString()));
+    child.child.stdout?.on('data', (chunk: Buffer | string) =>
+      request.onStdout?.(chunk.toString()),
+    );
   }
   try {
     const { stdout } = await child;

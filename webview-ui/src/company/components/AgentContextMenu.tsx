@@ -13,7 +13,13 @@ import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AgentInfo, CompanySessionSummary, HerdrAgent } from '../../../../core/src/company.js';
-import type { HerdrSleepingSession, ProjectTreeNode, SquadRun, WorkItem, WorkItemAssignee } from '../../../../core/src/messages.js';
+import type {
+  HerdrSleepingSession,
+  ProjectTreeNode,
+  SquadRun,
+  WorkItem,
+  WorkItemAssignee,
+} from '../../../../core/src/messages.js';
 import { isBrowserRuntime } from '../../runtime.js';
 import { serverToken } from '../../transport/serverToken.js';
 import { workingFolder } from '../agentInfoView.js';
@@ -108,7 +114,15 @@ type ConfirmKind =
   | 'close-herdr'
   | 'cloud-clean';
 
-type MenuMode = 'menu' | 'rename' | 'folder-rename' | 'project-rename' | 'project-move' | 'project-create-group' | 'project-add-folder' | ConfirmKind;
+type MenuMode =
+  | 'menu'
+  | 'rename'
+  | 'folder-rename'
+  | 'project-rename'
+  | 'project-move'
+  | 'project-create-group'
+  | 'project-add-folder'
+  | ConfirmKind;
 
 interface Notice {
   text: string;
@@ -185,7 +199,10 @@ function workAgentOf(
     case 'session':
     case 'task':
       if (session === undefined) return null;
-      return { assignee: { kind: 'session', sessionId: session.id }, label: sessionLabelOf(session) };
+      return {
+        assignee: { kind: 'session', sessionId: session.id },
+        label: sessionLabelOf(session),
+      };
     case 'workItem':
     case 'planning':
     case 'sleeping':
@@ -268,8 +285,7 @@ function headerLines(
         subtitle: taskStatusLabel(facts.task.status),
       };
     case 'workItem':
-      if (facts.workItem === undefined)
-        return { title: 'Việc không còn trên bảng', subtitle: '' };
+      if (facts.workItem === undefined) return { title: 'Việc không còn trên bảng', subtitle: '' };
       return {
         title: `#${facts.workItem.sequence} · ${facts.workItem.text}`,
         subtitle: statusWordVi(facts.workItem.status),
@@ -297,9 +313,10 @@ function headerLines(
     case 'projectNode':
       return {
         title: subject.node.name,
-        subtitle: subject.node.kind === 'session'
-          ? [subject.node.agentKind, subject.node.state].filter(Boolean).join(' · ')
-          : subject.node.path ?? subject.node.branch ?? '',
+        subtitle:
+          subject.node.kind === 'session'
+            ? [subject.node.agentKind, subject.node.state].filter(Boolean).join(' · ')
+            : (subject.node.path ?? subject.node.branch ?? ''),
       };
   }
 }
@@ -422,13 +439,15 @@ export function AgentContextMenu({
   const [draft, setDraft] = useState('');
   const [projectPathDraft, setProjectPathDraft] = useState('');
   // Recent board folders not yet in any Project: one click instead of typing a path.
-  const folderSuggestions = (state.workspaces ?? []).filter((entry) => {
-    if (entry.missing === true) return false;
-    const key = entry.path.replaceAll('\\', '/').toLowerCase();
-    return !(projectStore?.getSnapshot().nodes ?? []).some(
-      (node) => node.kind === 'folder' && node.path?.replaceAll('\\', '/').toLowerCase() === key,
-    );
-  }).slice(0, 6);
+  const folderSuggestions = (state.workspaces ?? [])
+    .filter((entry) => {
+      if (entry.missing === true) return false;
+      const key = entry.path.replaceAll('\\', '/').toLowerCase();
+      return !(projectStore?.getSnapshot().nodes ?? []).some(
+        (node) => node.kind === 'folder' && node.path?.replaceAll('\\', '/').toLowerCase() === key,
+      );
+    })
+    .slice(0, 6);
   const [pendingSquadRemoval, setPendingSquadRemoval] = useState<{
     runId: string;
     workspacePath: string;
@@ -609,11 +628,15 @@ export function AgentContextMenu({
     if (subject.kind !== 'projectNode') return;
     const node = subject.node;
     if (action === 'copyPath' || action === 'copyBranch' || action === 'copySessionId') {
-      const text = action === 'copyPath' ? node.path : action === 'copyBranch' ? node.branch : node.sessionId;
-      if (text !== undefined) void copyText(text).then((copied) => setNotice({
-        text: copied ? `Đã sao chép: ${text}` : COPY_FAILED_NOTICE,
-        failed: !copied,
-      }));
+      const text =
+        action === 'copyPath' ? node.path : action === 'copyBranch' ? node.branch : node.sessionId;
+      if (text !== undefined)
+        void copyText(text).then((copied) =>
+          setNotice({
+            text: copied ? `Đã sao chép: ${text}` : COPY_FAILED_NOTICE,
+            failed: !copied,
+          }),
+        );
       return;
     }
     if (action === 'rename') {
@@ -744,9 +767,10 @@ export function AgentContextMenu({
         };
       case 'project-delete':
         return {
-          message: subject.kind === 'projectNode' && subject.node.kind === 'group'
-            ? `Xoá nhóm ${subject.node.name}? Các mục con sẽ chuyển lên cấp trên.`
-            : `Xoá ${subject.kind === 'projectNode' ? subject.node.name : 'project'} khỏi danh sách? Tệp trên đĩa vẫn được giữ.`,
+          message:
+            subject.kind === 'projectNode' && subject.node.kind === 'group'
+              ? `Xoá nhóm ${subject.node.name}? Các mục con sẽ chuyển lên cấp trên.`
+              : `Xoá ${subject.kind === 'projectNode' ? subject.node.name : 'project'} khỏi danh sách? Tệp trên đĩa vẫn được giữ.`,
           label: 'Xoá khỏi danh sách',
           run: () => {
             if (subject.kind === 'projectNode') projectStore?.deleteNode(subject.node.id);
@@ -783,7 +807,8 @@ export function AgentContextMenu({
           },
         };
       case 'close-herdr': {
-        const sleepingPane = subject.kind === 'sleeping' ||
+        const sleepingPane =
+          subject.kind === 'sleeping' ||
           (subject.kind === 'projectNode' && subject.node.state === 'sleeping');
         const message = sleepingPane
           ? 'Xoá phiên này? Pane herdr sẽ bị đóng. Lịch sử omp vẫn còn trong file phiên.'
@@ -915,10 +940,7 @@ export function AgentContextMenu({
         return;
       case 'workItemAction':
         if (subject.kind === 'workItem') {
-          onWorkItemAction(
-            { id: subject.id, workspacePath: subject.workspacePath },
-            action.action,
-          );
+          onWorkItemAction({ id: subject.id, workspacePath: subject.workspacePath }, action.action);
         }
         onClose();
         return;
@@ -931,13 +953,7 @@ export function AgentContextMenu({
         }
         if (action.action === 'dismiss') {
           if (squadRun.proposal !== undefined) {
-            track(
-              client.dismissSquad(
-                subject.workspacePath,
-                squadRun.id,
-                squadRun.proposal.id,
-              ),
-            );
+            track(client.dismissSquad(subject.workspacePath, squadRun.id, squadRun.proposal.id));
           }
           return;
         }
@@ -959,10 +975,15 @@ export function AgentContextMenu({
   const ruleHint = isHerdr ? HERDR_NAME_RULE : `Tối đa ${SESSION_NAME_MAX_LENGTH} ký tự.`;
 
   // Renaming a project-tree session row: a board session takes a free name, a bare herdr pane the a-z rule.
-  const sessionRowNode = subject.kind === 'projectNode' && subject.node.kind === 'session' ? subject.node : null;
+  const sessionRowNode =
+    subject.kind === 'projectNode' && subject.node.kind === 'session' ? subject.node : null;
   const sessionRowIsBoard = sessionRowNode?.boardSessionId !== undefined;
   const projectRenameProblem =
-    sessionRowNode === null ? null : sessionRowIsBoard ? sessionNameProblem(draft) : herdrNameProblem(draft);
+    sessionRowNode === null
+      ? null
+      : sessionRowIsBoard
+        ? sessionNameProblem(draft)
+        : herdrNameProblem(draft);
   const showProjectRenameProblem = draft.trim() !== '' && projectRenameProblem !== null;
 
   function submitRename(event: FormEvent<HTMLFormElement>): void {
@@ -1000,9 +1021,18 @@ export function AgentContextMenu({
     }
     const folderPath = projectPathDraft.trim();
     if (mode !== 'project-add-folder' || folderPath === '') return;
-    const name = draft.trim() || folderPath.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || folderPath;
+    const name =
+      draft.trim() ||
+      folderPath
+        .replace(/[\\/]+$/, '')
+        .split(/[\\/]/)
+        .at(-1) ||
+      folderPath;
     setNotice(null);
-    const outcome = await waitForProjectCreate(projectStore, projectStore.createNode({ kind: 'folder', parentId, name, path: folderPath }));
+    const outcome = await waitForProjectCreate(
+      projectStore,
+      projectStore.createNode({ kind: 'folder', parentId, name, path: folderPath }),
+    );
     // A refused folder keeps the form open with the reason, so the path can be fixed.
     if ('refusal' in outcome) {
       setNotice({ text: `Không thêm được thư mục: ${outcome.refusal}`, failed: true });
@@ -1039,7 +1069,13 @@ export function AgentContextMenu({
     );
   }
   const confirm =
-    mode === 'menu' || mode === 'rename' || mode === 'folder-rename' || mode === 'project-rename' || mode === 'project-move' || mode === 'project-create-group' || mode === 'project-add-folder'
+    mode === 'menu' ||
+    mode === 'rename' ||
+    mode === 'folder-rename' ||
+    mode === 'project-rename' ||
+    mode === 'project-move' ||
+    mode === 'project-create-group' ||
+    mode === 'project-add-folder'
       ? null
       : confirmSpec(mode);
 
@@ -1068,18 +1104,38 @@ export function AgentContextMenu({
           ))}
         </div>
       ) : mode === 'project-create-group' ? (
-        <form onSubmit={(event) => void submitProjectNodeCreate(event)} className="flex flex-col gap-2 px-3 py-2">
+        <form
+          onSubmit={(event) => void submitProjectNodeCreate(event)}
+          className="flex flex-col gap-2 px-3 py-2"
+        >
           <label className="flex flex-col gap-1 text-text-muted">
             Tên nhóm
-            <input ref={inputRef} autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text" />
+            <input
+              ref={inputRef}
+              autoFocus
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+            />
           </label>
           <div className="flex gap-1">
-            <CompanyButton type="submit" size="sm" disabled={draft.trim() === '' || projectStore === undefined}>Tạo nhóm</CompanyButton>
-            <CompanyButton size="sm" onClick={() => setMode('menu')}>Quay lại</CompanyButton>
+            <CompanyButton
+              type="submit"
+              size="sm"
+              disabled={draft.trim() === '' || projectStore === undefined}
+            >
+              Tạo nhóm
+            </CompanyButton>
+            <CompanyButton size="sm" onClick={() => setMode('menu')}>
+              Quay lại
+            </CompanyButton>
           </div>
         </form>
       ) : mode === 'project-add-folder' ? (
-        <form onSubmit={(event) => void submitProjectNodeCreate(event)} className="flex flex-col gap-2 px-3 py-2">
+        <form
+          onSubmit={(event) => void submitProjectNodeCreate(event)}
+          className="flex flex-col gap-2 px-3 py-2"
+        >
           {folderSuggestions.length > 0 && (
             <div className="flex flex-col gap-1">
               <p className="text-text-muted">Thư mục gần đây</p>
@@ -1099,42 +1155,97 @@ export function AgentContextMenu({
           <label className="flex flex-col gap-1 text-text-muted">
             Đường dẫn thư mục
             <span className="flex gap-1">
-              <input ref={inputRef} autoFocus value={projectPathDraft} placeholder="D:\du-an\thu-muc" onChange={(event) => setProjectPathDraft(event.target.value)} className="min-w-0 flex-1 rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text" />
-              <CompanyButton size="sm" onClick={browseIntoProject}>Duyệt…</CompanyButton>
+              <input
+                ref={inputRef}
+                autoFocus
+                value={projectPathDraft}
+                placeholder="D:\du-an\thu-muc"
+                onChange={(event) => setProjectPathDraft(event.target.value)}
+                className="min-w-0 flex-1 rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+              />
+              <CompanyButton size="sm" onClick={browseIntoProject}>
+                Duyệt…
+              </CompanyButton>
             </span>
           </label>
           <label className="flex flex-col gap-1 text-text-muted">
             Tên hiển thị (tuỳ chọn)
-            <input value={draft} onChange={(event) => setDraft(event.target.value)} className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text" />
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+            />
           </label>
           <div className="flex gap-1">
-            <CompanyButton type="submit" size="sm" disabled={projectPathDraft.trim() === '' || projectStore === undefined}>Thêm thư mục</CompanyButton>
-            <CompanyButton size="sm" onClick={() => setMode('menu')}>Quay lại</CompanyButton>
+            <CompanyButton
+              type="submit"
+              size="sm"
+              disabled={projectPathDraft.trim() === '' || projectStore === undefined}
+            >
+              Thêm thư mục
+            </CompanyButton>
+            <CompanyButton size="sm" onClick={() => setMode('menu')}>
+              Quay lại
+            </CompanyButton>
           </div>
         </form>
       ) : mode === 'project-rename' ? (
         <form onSubmit={submitProjectRename} className="flex flex-col gap-2 px-3 py-2">
           <label className="flex flex-col gap-1 text-text-muted">
             Tên hiển thị
-            <input ref={inputRef} autoFocus aria-invalid={showProjectRenameProblem} value={draft} onChange={(event) => setDraft(event.target.value)} className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text" />
+            <input
+              ref={inputRef}
+              autoFocus
+              aria-invalid={showProjectRenameProblem}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+            />
           </label>
           {sessionRowNode !== null && (
             <p className={showProjectRenameProblem ? 'text-danger' : 'text-2xs text-text-muted'}>
-              {showProjectRenameProblem ? projectRenameProblem : sessionRowIsBoard ? `Tối đa ${SESSION_NAME_MAX_LENGTH} ký tự.` : HERDR_NAME_RULE}
+              {showProjectRenameProblem
+                ? projectRenameProblem
+                : sessionRowIsBoard
+                  ? `Tối đa ${SESSION_NAME_MAX_LENGTH} ký tự.`
+                  : HERDR_NAME_RULE}
             </p>
           )}
           <div className="flex gap-1">
-            <CompanyButton type="submit" size="sm" disabled={draft.trim() === '' || projectRenameProblem !== null || pending !== null}>Lưu</CompanyButton>
-            <CompanyButton size="sm" onClick={() => setMode('menu')}>Quay lại</CompanyButton>
+            <CompanyButton
+              type="submit"
+              size="sm"
+              disabled={draft.trim() === '' || projectRenameProblem !== null || pending !== null}
+            >
+              Lưu
+            </CompanyButton>
+            <CompanyButton size="sm" onClick={() => setMode('menu')}>
+              Quay lại
+            </CompanyButton>
           </div>
         </form>
       ) : mode === 'project-move' ? (
         <div className="flex flex-col gap-2 px-3 py-2">
           <p className="text-text-muted">Chuyển tới project hoặc nhóm</p>
           {(projectStore?.getSnapshot().nodes ?? [])
-            .filter((node) => (node.kind === 'project' || node.kind === 'group') && subject.kind === 'projectNode' && canMoveProjectNode(projectStore?.getSnapshot().nodes ?? [], subject.node.id, node.id))
-            .map((node) => <CompanyButton key={node.id} size="sm" onClick={() => moveProjectNode(node.id)}>{node.name}</CompanyButton>)}
-          <CompanyButton size="sm" onClick={() => setMode('menu')}>Quay lại</CompanyButton>
+            .filter(
+              (node) =>
+                (node.kind === 'project' || node.kind === 'group') &&
+                subject.kind === 'projectNode' &&
+                canMoveProjectNode(
+                  projectStore?.getSnapshot().nodes ?? [],
+                  subject.node.id,
+                  node.id,
+                ),
+            )
+            .map((node) => (
+              <CompanyButton key={node.id} size="sm" onClick={() => moveProjectNode(node.id)}>
+                {node.name}
+              </CompanyButton>
+            ))}
+          <CompanyButton size="sm" onClick={() => setMode('menu')}>
+            Quay lại
+          </CompanyButton>
         </div>
       ) : mode === 'rename' ? (
         <form onSubmit={submitRename} className="flex flex-col gap-2 px-3 py-2">

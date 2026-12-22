@@ -18,7 +18,12 @@ const LIFETIMES = [
 const DEFAULT_LIFETIME_MINUTES = 24 * 60;
 
 function expiryLabel(expiresAt: number): string {
-  return new Date(expiresAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  return new Date(expiresAt).toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+  });
 }
 
 /**
@@ -34,7 +39,11 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
   const [opening, setOpening] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const label = cloud === null ? request.name : `${cloud.machine} · ${request.name}`;
-  const alreadyOpen = fleet.terminal !== null && cloud !== null && fleet.terminal.machine === cloud.machine && fleet.terminal.session === cloud.session;
+  const alreadyOpen =
+    fleet.terminal !== null &&
+    cloud !== null &&
+    fleet.terminal.machine === cloud.machine &&
+    fleet.terminal.session === cloud.session;
   // True while the terminal in the drawer was opened by this dialog, so it is the dialog's to close again.
   const openedHere = useRef(false);
 
@@ -47,11 +56,19 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
   useEffect(() => {
     if (!opening || cloud === null) return;
     const terminal = fleet.terminal;
-    if (terminal !== null && terminal.machine === cloud.machine && terminal.session === cloud.session) {
+    if (
+      terminal !== null &&
+      terminal.machine === cloud.machine &&
+      terminal.session === cloud.session
+    ) {
       setOpening(false);
       if (openedHere.current) fleetStore.closeTerminal();
       openedHere.current = false;
-      shareStore.create({ target: { kind: 'cloud', terminalId: terminal.terminalId }, label, ttlMinutes: minutes });
+      shareStore.create({
+        target: { kind: 'cloud', terminalId: terminal.terminalId },
+        label,
+        ttlMinutes: minutes,
+      });
     } else if (fleet.action === null && fleet.actionError !== null) {
       setOpening(false);
       openedHere.current = false;
@@ -61,17 +78,29 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
   function create(): void {
     shareStore.reset();
     if (request.kind === 'company') {
-      shareStore.create({ target: { kind: 'company', sessionId: request.sessionId }, label, ttlMinutes: minutes });
+      shareStore.create({
+        target: { kind: 'company', sessionId: request.sessionId },
+        label,
+        ttlMinutes: minutes,
+      });
       return;
     }
     if (request.kind === 'herdr') {
-      shareStore.create({ target: { kind: 'herdr', paneId: request.paneId }, label, ttlMinutes: minutes });
+      shareStore.create({
+        target: { kind: 'herdr', paneId: request.paneId },
+        label,
+        ttlMinutes: minutes,
+      });
       return;
     }
     if (cloud === null) return;
     if (alreadyOpen && fleet.terminal !== null) {
       // Already open in the drawer: use it and leave the drawer as the reader had it.
-      shareStore.create({ target: { kind: 'cloud', terminalId: fleet.terminal.terminalId }, label, ttlMinutes: minutes });
+      shareStore.create({
+        target: { kind: 'cloud', terminalId: fleet.terminal.terminalId },
+        label,
+        ttlMinutes: minutes,
+      });
       return;
     }
     openedHere.current = true;
@@ -80,7 +109,9 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
   }
 
   function copy(token: string): void {
-    void copyText(shareUrl(window.location.origin, token)).then((ok) => setCopied(ok ? token : null));
+    void copyText(shareUrl(window.location.origin, token)).then((ok) =>
+      setCopied(ok ? token : null),
+    );
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
@@ -97,7 +128,12 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
   return createPortal(
     <div className="company-ui">
       <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button type="button" aria-label="Đóng hộp share" onClick={onClose} className="absolute inset-0 cursor-default bg-black/40" />
+        <button
+          type="button"
+          aria-label="Đóng hộp share"
+          onClick={onClose}
+          className="absolute inset-0 cursor-default bg-black/40"
+        />
         <div
           role="dialog"
           aria-modal="true"
@@ -107,18 +143,28 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
           className="relative flex max-h-[85vh] w-[min(520px,94vw)] flex-col gap-3 overflow-y-auto rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:w-full max-md:rounded-none"
         >
           <header className="flex items-center justify-between gap-2">
-            <h2 id="share-title" className="min-w-0 truncate text-sm text-text">Share session · {request.name}</h2>
-            <CompanyButton autoFocus type="button" size="sm" onClick={onClose}>Đóng</CompanyButton>
+            <h2 id="share-title" className="min-w-0 truncate text-sm text-text">
+              Share session · {request.name}
+            </h2>
+            <CompanyButton autoFocus type="button" size="sm" onClick={onClose}>
+              Đóng
+            </CompanyButton>
           </header>
 
           <p className="text-text-muted">
-            Người nhận mở link để xem màn hình phiên trực tiếp, chỉ đọc: không gõ, không điều khiển được. Chỉ người vào được địa chỉ
-            board này (trong mạng Tailscale của bạn) mới mở được.
+            Người nhận mở link để xem màn hình phiên trực tiếp, chỉ đọc: không gõ, không điều khiển
+            được. Chỉ người vào được địa chỉ board này (trong mạng Tailscale của bạn) mới mở được.
           </p>
           {isLoopbackHostname(window.location.hostname) && (
-            <p role="note" data-testid="share-loopback-warning" className="rounded bg-warning/12 px-2 py-1.5 text-warning">
-              Bạn đang mở board bằng địa chỉ chỉ máy này truy cập được ({window.location.host}), nên link tạo ra không mở được trên máy khác.
-              Mở board qua địa chỉ Tailscale (khởi động board với <code>--allowed-host &lt;máy&gt;.&lt;tailnet&gt;.ts.net</code>) rồi tạo lại link.
+            <p
+              role="note"
+              data-testid="share-loopback-warning"
+              className="rounded bg-warning/12 px-2 py-1.5 text-warning"
+            >
+              Bạn đang mở board bằng địa chỉ chỉ máy này truy cập được ({window.location.host}), nên
+              link tạo ra không mở được trên máy khác. Mở board qua địa chỉ Tailscale (khởi động
+              board với <code>--allowed-host &lt;máy&gt;.&lt;tailnet&gt;.ts.net</code>) rồi tạo lại
+              link.
             </p>
           )}
           <p role="note" className="text-text-muted">
@@ -135,19 +181,34 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
                 className="rounded bg-well px-1.5 py-1 text-text"
               >
                 {LIFETIMES.map((option) => (
-                  <option key={option.minutes} value={option.minutes}>{option.label}</option>
+                  <option key={option.minutes} value={option.minutes}>
+                    {option.label}
+                  </option>
                 ))}
               </select>
             </label>
-            <CompanyButton type="button" variant="accent" disabled={busy} onClick={create} data-testid="share-create">
+            <CompanyButton
+              type="button"
+              variant="accent"
+              disabled={busy}
+              onClick={create}
+              data-testid="share-create"
+            >
               {opening || shares.busy ? 'Đang tạo…' : 'Tạo link'}
             </CompanyButton>
           </div>
 
-          {error !== null && <p role="alert" className="text-danger">{error}</p>}
+          {error !== null && (
+            <p role="alert" className="text-danger">
+              {error}
+            </p>
+          )}
 
           {created !== null && (
-            <div data-testid="share-created" className="flex items-center gap-2 rounded bg-well px-2 py-1.5">
+            <div
+              data-testid="share-created"
+              className="flex items-center gap-2 rounded bg-well px-2 py-1.5"
+            >
               <input
                 readOnly
                 aria-label="Link xem trực tiếp"
@@ -166,15 +227,26 @@ export function ShareDialog({ request, onClose }: { request: ShareRequest; onClo
             {shares.shares.length === 0 && <p className="text-text-muted">Chưa có link nào.</p>}
             <ul className="flex flex-col gap-1">
               {shares.shares.map((share) => (
-                <li key={share.token} data-testid="share-row" className="flex items-center gap-2 rounded bg-well px-2 py-1.5">
+                <li
+                  key={share.token}
+                  data-testid="share-row"
+                  className="flex items-center gap-2 rounded bg-well px-2 py-1.5"
+                >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-text">{share.label}</span>
-                    <span className="block text-2xs text-text-muted">Hết hạn {expiryLabel(share.expiresAt)}</span>
+                    <span className="block text-2xs text-text-muted">
+                      Hết hạn {expiryLabel(share.expiresAt)}
+                    </span>
                   </span>
                   <CompanyButton type="button" size="sm" onClick={() => copy(share.token)}>
                     {copied === share.token ? 'Đã chép' : 'Chép link'}
                   </CompanyButton>
-                  <CompanyButton type="button" size="sm" disabled={shares.busy} onClick={() => shareStore.revoke(share.token)}>
+                  <CompanyButton
+                    type="button"
+                    size="sm"
+                    disabled={shares.busy}
+                    onClick={() => shareStore.revoke(share.token)}
+                  >
                     Dừng
                   </CompanyButton>
                 </li>

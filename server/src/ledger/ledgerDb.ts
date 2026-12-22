@@ -129,7 +129,7 @@ export function openLedgerSource(
   return new SqliteLedgerSource(dbPath, openDatabase);
 }
 
-function openReadOnlySqlite(dbPath: string): SqliteDatabase {
+export function openReadOnlySqlite(dbPath: string): SqliteDatabase {
   // Resolved from the database's own directory; the Node build provides node:sqlite.
   const requireBuiltin = createRequire(path.resolve(dbPath));
   const sqlite = requireBuiltin('node:sqlite') as SqliteModule;
@@ -187,9 +187,7 @@ class SqliteLedgerSource implements LedgerSource {
   }
 
   sessionRows(): SessionRow[] {
-    return this.read([], (db) =>
-      rowsOf(db.prepare(SESSIONS_SQL).all()).map(sessionRowOf),
-    );
+    return this.read([], (db) => rowsOf(db.prepare(SESSIONS_SQL).all()).map(sessionRowOf));
   }
 
   eventRows(sinceTs: string): EventRow[] {

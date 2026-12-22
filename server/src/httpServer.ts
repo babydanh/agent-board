@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { extname } from 'node:path';
 
@@ -6,7 +7,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 
-import type { GitGuardReport } from '../../core/src/messages.js';
+import type { GitGuardReport, ProjectTreeNode } from '../../core/src/messages.js';
 import {
   type AgentFolder,
   type AgentSessionRow,
@@ -18,12 +19,15 @@ import type { AgentStateStore } from './agentStateStore.js';
 import {
   type AssetCache,
   handleClientMessage,
+  librarySlice,
+  projectFamily,
   type ReloadAssetsSideEffect,
   type SetHooksEnabledSideEffect,
+  socketClosed,
 } from './clientMessageHandler.js';
 import type { BrowserReaperControl } from './company/browserReaper.js';
 import type { CompanyCommandServices, CompanyWorkspaceControl } from './company/clientCommands.js';
-import { CompanyClientGate } from './company/egress.js';
+import { CompanyClientGate, singleCompanyView } from './company/egress.js';
 import type { UsageControl } from './company/usagePage.js';
 import {
   HOOK_API_PREFIX,
@@ -40,19 +44,20 @@ import {
 import { getFleetBranchCollisionStatus, getFleetGuardRiskCounts } from './fleet/handler.js';
 import { transcriptFile } from './herdr/agentReply.js';
 import type { HerdrLink } from './herdr/herdrLink.js';
-import type { LedgerService } from './ledger/ledgerService.js';
-import { resolveProofPath } from './library/storage.js';
-import { handleProjectMessage, type ProjectCommandContext } from './projects/handler.js';
+import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
+import type { ProjectCommandContext } from './projects/handler.js';
 import { buildProjectTreeSnapshot, herdrProjectSessions } from './projects/projectTree.js';
 import { createTranscriptProgress, type TranscriptFacts } from './projects/sessionProgress.js';
-import { processAlive } from './projects/sessionStop.js';
+import { processLiveness } from './projects/sessionStop.js';
+import { type FleetSeam, rustFleet } from './rust/fleet.js';
+import { rustSlice } from './rust/slices.js';
+import type { PtySessionManagerPort } from './rust/terminal.js';
 import { registerShareRoutes } from './share/shareRoutes.js';
 import { ShareStore } from './share/shareStore.js';
 import { createShareTargets, type ShareTargets } from './share/targets.js';
-import type { PtySessionManager } from './terminal/ptySessionManager.js';
 import { registerTerminalRoutes } from './terminal/terminalRoutes.js';
 import type { AgentState } from './types.js';
-import { registerVoiceRoutes } from './voice/voiceRoutes.js';
+import { createNodeVoice, registerVoiceRoutes, type VoiceService } from './voice/voiceRoutes.js';
 import {
   bearerTokenValid,
   isAllowedWebSocketOrigin,
@@ -97,20 +102,27 @@ export interface HttpServerOptions {
   browserReaper?: BrowserReaperControl | null;
   /** Usage page reader; absent when this process runs none. */
   usage?: UsageControl | null;
+  /** What the voice routes run; absent = Node's own (`createNodeVoice`). */
+  voice?: VoiceService;
   /** Company folder list and switching; absent when the process holds one fixed workspace. */
   workspaces?: CompanyWorkspaceControl | null;
   /** Ledger board service. Live snapshots reach privileged sockets only; absent or null = no ledger. */
   ledger?: LedgerService | null;
+  /** The project tree's own read-only activity.db reader and git runner (design §5.8.10); the tree needs it and `ledger`. */
+  ledgerTree?: LedgerTreeReader | null;
   getLocalGuard?: () => GitGuardReport | null;
   /** PTY terminals for standalone-launched agents. Absent = terminal feature off
    *  (VS Code embedded mode, where the editor owns terminals). */
-  ptyManager?: PtySessionManager;
+  ptyManager?: PtySessionManagerPort;
   /** View-only share links. Standalone with a terminal manager gets a fresh store when absent. */
   shares?: ShareStore;
   /** What a share link may point at; derived from this server's terminals, herdr link and company folders when absent. */
   shareTargets?: ShareTargets;
   /** Project persistence and checkout discovery, supplied by the host composition root. */
-  projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'>;
+  projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'> & {
+    /** The tree's session nodes from whoever owns the tree (Rust when `projects` is listed, task 3.6). */
+    readonly sessionNodes?: () => Promise<readonly ProjectTreeNode[]>;
+  };
   /** Extra Host names (beyond loopback and a specific bind address) a
    *  privileged standalone handshake may arrive under -- e.g. a reverse proxy's
    *  public name. See wsAuth.privilegedHostnames. */
@@ -165,14 +177,20 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
   // Resolved first so every route and every socket sees the same store.
   if (!options.embedded) {
     const shares = options.shares ?? new ShareStore();
-    const shareTargets = options.shareTargets ?? createShareTargets({
-      ...(options.ptyManager === undefined ? {} : { ptyManager: options.ptyManager }),
-      herdr: options.herdr ?? null,
-      companyPeek: (sessionId) => {
-        const services = options.workspaces?.servicesHolding(sessionId) ?? options.getCompany?.() ?? options.company ?? null;
-        return services?.terminal?.peek?.(sessionId);
-      },
-    });
+    const shareTargets =
+      options.shareTargets ??
+      createShareTargets({
+        ...(options.ptyManager === undefined ? {} : { ptyManager: options.ptyManager }),
+        herdr: options.herdr ?? null,
+        companyPeek: (sessionId) => {
+          const services =
+            options.workspaces?.servicesHolding(sessionId) ??
+            options.getCompany?.() ??
+            options.company ??
+            null;
+          return services?.terminal?.peek?.(sessionId);
+        },
+      });
     registerShareRoutes(app, { shares, feedFor: (target) => shareTargets.feedFor(target) });
     options = { ...options, shares, shareTargets };
   }
@@ -190,10 +208,10 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
     token: options.token,
     sessions: () => agentSessions(options),
     folders: () => agentFolders(options),
-    guardRiskCounts: () => getFleetGuardRiskCounts(options.getLocalGuard),
-    branchCollisions: () => getFleetBranchCollisionStatus(options.ledger ?? null),
+    guardRiskCounts: () => fleetCounts(options).guardRiskCounts(),
+    branchCollisions: () => fleetCounts(options).branchCollisions(),
   });
-  registerVoiceRoutes(app, { token: options.token });
+  registerVoiceRoutes(app, { token: options.token, voice: options.voice ?? createNodeVoice() });
 
   // ── Listen ──────────────────────────────────────────────────
 
@@ -221,15 +239,31 @@ function registerLibraryProofRoute(app: FastifyInstance, token: string): void {
     }
 
     try {
-      const proofPath = await resolveProofPath(request.params.proofId);
-      return reply.type(
-        LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION[extname(proofPath).toLowerCase()] ??
-        LIBRARY_PROOF_DEFAULT_MEDIA_TYPE,
-      ).send(createReadStream(proofPath));
+      const proofPath = await librarySlice().resolveProofPath(request.params.proofId);
+      return reply
+        .type(
+          LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION[extname(proofPath).toLowerCase()] ??
+            LIBRARY_PROOF_DEFAULT_MEDIA_TYPE,
+        )
+        .send(createReadStream(proofPath));
     } catch {
       return reply.code(404).send({ error: LIBRARY_PROOF_NOT_FOUND_REASON });
     }
   });
+}
+
+/** The agent routes' fleet counts: Rust's when `fleet` is listed, else read in Node. */
+function fleetCounts(
+  options: HttpServerOptions,
+): Pick<FleetSeam, 'guardRiskCounts' | 'branchCollisions'> {
+  return rustSlice<Pick<FleetSeam, 'guardRiskCounts' | 'branchCollisions'>>(
+    'fleet',
+    rustFleet,
+    () => ({
+      guardRiskCounts: () => getFleetGuardRiskCounts(options.getLocalGuard),
+      branchCollisions: () => getFleetBranchCollisionStatus(options.ledger ?? null),
+    }),
+  );
 }
 
 /** One transcript reader for the process: it remembers how far each transcript was read. */
@@ -243,13 +277,13 @@ async function sessionFacts(fileOrId: string): Promise<TranscriptFacts> {
 
 /** Project tree inputs from the ledger's caches, unless the caller supplied its own. */
 function projectTreeFromLedger(options: HttpServerOptions): Pick<ProjectCommandContext, 'tree'> {
-  const ledger = options.ledger;
-  if (options.projects?.tree !== undefined || ledger === undefined || ledger === null) return {};
+  const { ledger, ledgerTree } = options;
+  if (options.projects?.tree !== undefined || !ledger || !ledgerTree) return {};
   return {
     tree: {
-      ledger: ledger.projectTreeSource,
-      git: ledger.projectTreeGit,
-      isAlive: processAlive,
+      ledger: ledgerTree.projectTreeSource,
+      git: ledgerTree.projectTreeGit,
+      ...processLiveness,
       readRepo: (repo) => ledger.repoScan(repo),
       overlapScans: () => ledger.currentOverlapScans(),
       sessionFacts,
@@ -261,6 +295,10 @@ function projectTreeFromLedger(options: HttpServerOptions): Pick<ProjectCommandC
 
 /** Live sessions for `board status`: the Project tree without its git scan, and without the ended sessions the sidebar keeps for a day. */
 async function agentSessions(options: HttpServerOptions): Promise<AgentSessionRow[]> {
+  const sessionNodes = options.projects?.sessionNodes;
+  if (sessionNodes !== undefined) {
+    return sessionRows(await sessionNodes()).filter((row) => row.state !== 'ended');
+  }
   const store = options.projects?.store;
   const tree = options.projects?.tree ?? projectTreeFromLedger(options).tree;
   if (store === undefined || tree === undefined) return [];
@@ -367,6 +405,8 @@ function registerWebSocketRoute(
     }
 
     const { store } = options;
+    // Slices that keep state per socket (F kind) key on this id; its close reaches them below.
+    const socketId = randomUUID();
     let projectTreeRequested = false;
     let projectTreeTimer: NodeJS.Timeout | undefined;
     // Sessions change state (working → idle) without any event the server hears: poll while the tree is shown.
@@ -382,13 +422,13 @@ function registerWebSocketRoute(
       if (!projectTreeRequested || !privileged || projectTreeTimer !== undefined) return;
       projectTreeTimer = setTimeout(() => {
         projectTreeTimer = undefined;
-        handleProjectMessage(
+        projectFamily().handle(
           { type: 'projectTreeRequest', requestId: 'project-tree-refresh' },
           (message) => {
             gate.observeOutbound(message as unknown as Record<string, unknown>);
             safeSend(socket, message as unknown as Record<string, unknown>);
           },
-          projectContext(),
+          { ...projectContext(), socketId },
         );
       }, 250);
       projectTreeTimer.unref?.();
@@ -421,9 +461,12 @@ function registerWebSocketRoute(
     // other half, so an observer socket cannot read company state out of the
     // store broadcast path.
     // Folder-tagged state follows the registry's active folder unless this socket chose `all`.
-    const gate = new CompanyClientGate(privileged, currentTerminalLeases, {
-      activePath: () => options.workspaces?.activePath() ?? null,
-    });
+    const gate = new CompanyClientGate(
+      privileged,
+      currentTerminalLeases,
+      options.workspaces ??
+        singleCompanyView(() => options.getCompany?.() ?? options.company ?? null),
+    );
 
     const onBroadcast = (message: Record<string, unknown>) => {
       if (!gate.allowsDelivery(message)) return;
@@ -464,6 +507,7 @@ function registerWebSocketRoute(
             safeSend(socket, m);
           },
           {
+            socketId,
             store,
             runtime: options.runtime,
             cache: options.assetCache ?? null,
@@ -505,6 +549,7 @@ function registerWebSocketRoute(
       unsubscribeLedger?.();
       unsubscribeHerdr?.();
       gate.dispose();
+      socketClosed(socketId);
     });
   });
 }

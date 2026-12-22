@@ -40,7 +40,9 @@ export function deliveryStage(facts: DeliveryFacts): WorkItemDeliveryStage {
 
 /** One line naming what is missing and the command that fixes it, with the real path and branch. */
 export function deliveryNextStep(facts: DeliveryFacts, stage: WorkItemDeliveryStage): string {
-  const where = facts.worktreePath ?? `nhánh ${facts.branch} (worktree đã dọn: mở lại bằng git worktree add <đường dẫn> ${facts.branch})`;
+  const where =
+    facts.worktreePath ??
+    `nhánh ${facts.branch} (worktree đã dọn: mở lại bằng git worktree add <đường dẫn> ${facts.branch})`;
   const checkout = facts.worktreePath ?? '<worktree mở lại từ nhánh>';
   switch (stage) {
     case 'uncommitted': {
@@ -82,16 +84,24 @@ export function toDelivery(facts: DeliveryFacts, checkedAt: string): WorkItemDel
   };
 }
 
-const STAGES: readonly WorkItemDeliveryStage[] = ['uncommitted', 'no_commits', 'branch', 'staging', 'main'];
+const STAGES: readonly WorkItemDeliveryStage[] = [
+  'uncommitted',
+  'no_commits',
+  'branch',
+  'staging',
+  'main',
+];
 
 /** A stored delivery read back from the file; anything malformed is dropped and checked again. */
 export function parseDelivery(value: unknown): WorkItemDelivery | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const v = value as Record<string, unknown>;
   const count = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
-  if (typeof v.checkedAt !== 'string' || typeof v.branch !== 'string' || v.branch === '') return undefined;
+  if (typeof v.checkedAt !== 'string' || typeof v.branch !== 'string' || v.branch === '')
+    return undefined;
   if (!STAGES.includes(v.stage as WorkItemDeliveryStage)) return undefined;
-  if (!count(v.dirtyFiles) || !count(v.commitsAhead) || typeof v.inMain !== 'boolean') return undefined;
+  if (!count(v.dirtyFiles) || !count(v.commitsAhead) || typeof v.inMain !== 'boolean')
+    return undefined;
   if (v.inStaging !== null && typeof v.inStaging !== 'boolean') return undefined;
   if (typeof v.nextStep !== 'string') return undefined;
   return {
@@ -107,7 +117,10 @@ export function parseDelivery(value: unknown): WorkItemDelivery | undefined {
 }
 
 /** Whether two deliveries say the same thing, origin fetch time included. */
-export function sameDelivery(left: WorkItemDelivery | undefined, right: WorkItemDelivery | undefined): boolean {
+export function sameDelivery(
+  left: WorkItemDelivery | undefined,
+  right: WorkItemDelivery | undefined,
+): boolean {
   if (left === undefined || right === undefined) return left === right;
   return (
     left.checkedAt === right.checkedAt &&
@@ -123,20 +136,36 @@ export function sameDelivery(left: WorkItemDelivery | undefined, right: WorkItem
 
 /** Brings origin's refs up to date. False when git failed (network, auth): the refs stay as last fetched. */
 export async function fetchOrigin(repo: string, run: CommandRunner): Promise<boolean> {
-  const result = await run('git', ['fetch', 'origin', '--quiet', '--prune'], repo, FETCH_TIMEOUT_MS);
+  const result = await run(
+    'git',
+    ['fetch', 'origin', '--quiet', '--prune'],
+    repo,
+    FETCH_TIMEOUT_MS,
+  );
   return result.code === 0;
 }
 
-async function git(repo: string, run: CommandRunner, ...args: string[]): Promise<string | undefined> {
+async function git(
+  repo: string,
+  run: CommandRunner,
+  ...args: string[]
+): Promise<string | undefined> {
   const result = await run('git', args, repo, GIT_TIMEOUT_MS);
   return result.code === 0 ? result.stdout.trim() : undefined;
 }
 
 /** Whether merging `branch` into `target` leaves `target`'s tree unchanged: its content is already there. */
-async function contentIn(repo: string, run: CommandRunner, target: string, branch: string): Promise<boolean> {
+async function contentIn(
+  repo: string,
+  run: CommandRunner,
+  target: string,
+  branch: string,
+): Promise<boolean> {
   const targetTree = await git(repo, run, 'rev-parse', `${target}^{tree}`);
   const merged = await git(repo, run, 'merge-tree', '--write-tree', target, branch);
-  return targetTree !== undefined && merged !== undefined && merged.split(/\r?\n/)[0] === targetTree;
+  return (
+    targetTree !== undefined && merged !== undefined && merged.split(/\r?\n/)[0] === targetTree
+  );
 }
 
 /**
@@ -150,18 +179,33 @@ export async function probeDelivery(
   worktreePresent: boolean,
   run: CommandRunner,
 ): Promise<DeliveryFacts | undefined | null> {
-  if ((await git(repo, run, 'rev-parse', '--verify', '--quiet', `refs/heads/${worktree.branch}`)) === undefined) return undefined;
-  if ((await git(repo, run, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main')) === undefined) return undefined;
-  const ahead = Number(await git(repo, run, 'rev-list', '--count', `origin/main..${worktree.branch}`));
-  const hasStaging = (await git(repo, run, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/staging')) !== undefined;
+  if (
+    (await git(repo, run, 'rev-parse', '--verify', '--quiet', `refs/heads/${worktree.branch}`)) ===
+    undefined
+  )
+    return undefined;
+  if (
+    (await git(repo, run, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main')) ===
+    undefined
+  )
+    return undefined;
+  const ahead = Number(
+    await git(repo, run, 'rev-list', '--count', `origin/main..${worktree.branch}`),
+  );
+  const hasStaging =
+    (await git(repo, run, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/staging')) !==
+    undefined;
   // Read raw: porcelain lines start with a status column that may be a space, which a trim would eat.
-  const status = worktreePresent ? await run('git', ['status', '--porcelain'], worktree.path, GIT_TIMEOUT_MS) : undefined;
+  const status = worktreePresent
+    ? await run('git', ['status', '--porcelain'], worktree.path, GIT_TIMEOUT_MS)
+    : undefined;
   // A check that could not run says nothing: "0 uncommitted files" would be a false all-clear.
   if (!Number.isFinite(ahead) || (status !== undefined && status.code !== 0)) return null;
   const dirtyFiles = (status?.stdout ?? '')
     .split(/\r?\n/)
-    .filter((line) => line.trim() !== '' && !IGNORED_DIRTY.test(line.slice(3).trim().replace(/\\/g, '/')))
-    .length;
+    .filter(
+      (line) => line.trim() !== '' && !IGNORED_DIRTY.test(line.slice(3).trim().replace(/\\/g, '/')),
+    ).length;
   return {
     branch: worktree.branch,
     worktreePath: worktreePresent ? worktree.path : undefined,

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { CloudControl, type CloudControlDeps, type InstaboxResult } from '../src/fleet/cloudControl.js';
+import {
+  CloudControl,
+  type CloudControlDeps,
+  type InstaboxResult,
+} from '../src/fleet/cloudControl.js';
 
 function fakeCloud() {
   const calls: { args: readonly string[]; home: string; input?: string }[] = [];
@@ -47,8 +51,12 @@ describe('CloudControl diff comments', () => {
     const { cloud, calls } = fakeCloud();
     const comment = { file: 'src/a.ts', line: 1, snippet: '', content: 'x' };
 
-    await expect(cloud.sendDiffComment('cloud-a', 'bad;id', comment)).rejects.toMatchObject({ code: 'bad_input' });
-    await expect(cloud.sendDiffComment('cloud-a', 'task-1', { ...comment, content: 'x'.repeat(4_001) })).rejects.toMatchObject({ code: 'bad_input' });
+    await expect(cloud.sendDiffComment('cloud-a', 'bad;id', comment)).rejects.toMatchObject({
+      code: 'bad_input',
+    });
+    await expect(
+      cloud.sendDiffComment('cloud-a', 'task-1', { ...comment, content: 'x'.repeat(4_001) }),
+    ).rejects.toMatchObject({ code: 'bad_input' });
     expect(calls.some((call) => call.args[0] === 'exec')).toBe(false);
   });
 });

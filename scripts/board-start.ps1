@@ -9,14 +9,22 @@
     powershell -ExecutionPolicy Bypass -File scripts\board-start.ps1 -Stop      # tắt
     ... -RotateToken   # thay token mới trước khi bật: mọi link cũ (mọi máy) hết quyền
     ... -Open          # mở board trong trình duyệt, token đọc thẳng từ file, không in ra màn hình/log
+    ... -Engine host   # chạy qua host Rust (pixel-agents.exe) thay vì node trực tiếp; mặc định -Engine node
+    ... -HostExe <đường dẫn>  # exe của host; mặc định env PIXEL_AGENTS_HOST_EXE, rồi V:\cargo-target\pixel-agents\release\pixel-agents.exe
+    ... -DryRun        # chỉ in dòng lệnh sẽ chạy rồi thoát: không bật, không tắt gì
   Log: %LOCALAPPDATA%\omp-control-room\board.log (token được giấu, không có trong log).
+  Với -Engine host chính host ghi board.log (đã giấu token), script không chuyển hướng thêm.
+  Tắt/khởi động lại nhận ra board theo tên exe nên đổi engine bằng -Restart -Engine <mới> chạy được.
 #>
 param(
   [int]$Port = 3197,
   [switch]$Restart,
   [switch]$Stop,
   [switch]$RotateToken,
-  [switch]$Open
+  [switch]$Open,
+  [ValidateSet('node', 'host')][string]$Engine = 'node',
+  [string]$HostExe,
+  [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 
@@ -24,6 +32,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 $logDir = Join-Path $env:LOCALAPPDATA 'omp-control-room'
 $cli = Join-Path $repo 'dist\cli.js'
 $log = Join-Path $logDir 'board.log'
+if (-not $HostExe) { $HostExe = $env:PIXEL_AGENTS_HOST_EXE }
+if (-not $HostExe) { $HostExe = 'V:\cargo-target\pixel-agents\release\pixel-agents.exe' }
+$hostName = [IO.Path]::GetFileName($HostExe)
 
 function ListenerPid {
   $conn = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -31,20 +42,54 @@ function ListenerPid {
   return $null
 }
 
+# Decides which process to stop for the one that owns the port, matching by exe name and
+# never touching an unrelated app: the node.exe running THIS repo's CLI (node engine), the
+# host exe itself (host engine once it serves the port), or the host exe that is the parent
+# of the node child it supervises (the child dies with it through its Job Object).
+# Returns the pid to stop, or $null when the owner is not our board.
+function Get-StopTarget($owner, $parent) {
+  if ($owner.Name -ieq $hostName) { return [int]$owner.ProcessId }
+  if ($owner.Name -ne 'node.exe' -or -not $owner.CommandLine) { return $null }
+  if ($owner.CommandLine.IndexOf("`"$cli`"", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    if ($parent -and $parent.Name -ieq $hostName) { return [int]$parent.ProcessId }
+    return [int]$owner.ProcessId
+  }
+  # The host starts node without quoting a path that has no spaces.
+  if ($parent -and $parent.Name -ieq $hostName -and
+    $owner.CommandLine.IndexOf($cli, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    return [int]$parent.ProcessId
+  }
+  return $null
+}
+
 function StopBoard {
   $owner = ListenerPid
   if (-not $owner) { Write-Host "Không có board nào ở cổng $Port."; return }
-  # Only stop the node process running THIS repo's CLI (started below with its absolute
-  # path): the port may belong to another app, even another Node CLI.
+  # Only stop our own board: the port may belong to another app, even another Node CLI.
   $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $owner"
-  $ownCli = $proc.Name -eq 'node.exe' -and $proc.CommandLine -and
-    $proc.CommandLine.IndexOf("`"$cli`"", [StringComparison]::OrdinalIgnoreCase) -ge 0
-  if (-not $ownCli) {
+  $parent = if ($proc.ParentProcessId) {
+    Get-CimInstance Win32_Process -Filter "ProcessId = $($proc.ParentProcessId)" -ErrorAction SilentlyContinue
+  }
+  $target = Get-StopTarget $proc $parent
+  if (-not $target) {
     throw "Cổng $Port đang thuộc tiến trình khác ($($proc.Name), pid $owner), không phải board của $repo; không tắt."
   }
-  Stop-Process -Id $owner -Force
+  Stop-Process -Id $target -Force
   for ($i = 0; $i -lt 20 -and (ListenerPid); $i++) { Start-Sleep -Milliseconds 250 }
-  Write-Host "Đã tắt board (pid $owner)."
+  # Safety net: a node child that outlived its host would keep the port.
+  if ((ListenerPid) -eq $owner -and $target -ne $owner) { Stop-Process -Id $owner -Force }
+  Write-Host "Đã tắt board (pid $target)."
+}
+
+# The command line handed to Win32_Process.Create. WMI does not pass this script's
+# environment on, so the host engine goes through cmd.exe to set the host's inputs.
+function Get-BoardCommand([string]$node) {
+  $rotate = if ($RotateToken) { ' --rotate-token' } else { '' }
+  if ($Engine -eq 'host') {
+    # The host writes board.log itself (token redacted): no redirect here, or every line is logged twice.
+    return "cmd.exe /d /c `"set `"PIXEL_AGENTS_NODE=$node`" && set `"PIXEL_AGENTS_CLI_JS=$cli`" && `"$hostExe`" --port $Port --hide-token$rotate`""
+  }
+  return "cmd.exe /d /c `"`"$node`" `"$cli`" --port $Port --hide-token$rotate >> `"$log`" 2>&1`""
 }
 
 function OpenBoard {
@@ -58,18 +103,30 @@ function OpenBoard {
   Write-Host 'Đã mở board trong trình duyệt.'
 }
 
+if ($DryRun) {
+  $dryNode = (Get-Command node -ErrorAction SilentlyContinue).Source
+  if (-not $dryNode) { $dryNode = 'node' }
+  Write-Output "Engine: $Engine"
+  Write-Output "MatchName: $hostName"
+  Write-Output "CommandLine: $(Get-BoardCommand $dryNode)"
+  Write-Output "CurrentDirectory: $repo"
+  exit 0
+}
 if ($Stop) { StopBoard; exit 0 }
 # A running board keeps the token it started with, so a rotation needs a restart.
 if ($Restart -or $RotateToken) { StopBoard }
 elseif (ListenerPid) { Write-Host "Board đã chạy ở cổng $Port (pid $(ListenerPid))."; OpenBoard; exit 0 }
 
 if (-not (Test-Path $cli)) { throw "Chưa có $cli. Chạy npm run build trước." }
+if ($Engine -eq 'host' -and -not (Test-Path $hostExe)) {
+  throw "Chưa có $hostExe. Build host: cargo build --release -p pa-cli (CARGO_TARGET_DIR=V:/cargo-target/pixel-agents), hoặc đặt -HostExe / env PIXEL_AGENTS_HOST_EXE."
+}
 $node = (Get-Command node -ErrorAction Stop).Source
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-Add-Content -Path $log -Value "`n==== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') bật board cổng $Port ===="
+$engineNote = if ($Engine -eq 'host') { ' (host)' } else { '' }
+Add-Content -Path $log -Value "`n==== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') bật board cổng $Port$engineNote ===="
 
-$rotate = if ($RotateToken) { ' --rotate-token' } else { '' }
-$command = "cmd.exe /d /c `"`"$node`" `"$cli`" --port $Port --hide-token$rotate >> `"$log`" 2>&1`""
+$command = Get-BoardCommand $node
 $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
 $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
   CommandLine = $command

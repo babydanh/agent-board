@@ -20,6 +20,7 @@ import type {
   AcceptanceCriterion,
   CompanyReport,
   CompanyState,
+  Contract,
   Requirement,
   SessionLifecycleSummary,
   Task,
@@ -57,6 +58,17 @@ function evidenceForAttempts(
   return { attempts, evidence, evidenceIds };
 }
 
+/**
+ * The Contract's tasks as their live rows. The Contract embeds copies that keep the status and the
+ * attempts they were approved with; a copy only stands in for a row that is missing.
+ */
+export function liveContractTasks(state: CompanyState, contract: Contract): Task[] {
+  return contract.tasks.map((task) => {
+    const row = state.tasks[task.id];
+    return row?.contractId === contract.id ? row : task;
+  });
+}
+
 export function buildCompanyReport(
   state: CompanyState,
   contractId: string,
@@ -67,15 +79,21 @@ export function buildCompanyReport(
     throw new CompanyError('contract_not_found', `Unknown contract: ${contractId}`);
   }
 
+  const tasks = liveContractTasks(state, contract);
   const requirements = contract.requirements.map((requirement) =>
-    summariseRequirement(state, contract, requirement, criterionCommands),
+    summariseRequirement(
+      state,
+      { tasks, acceptance: contract.acceptance },
+      requirement,
+      criterionCommands,
+    ),
   );
 
   const relatedChanges = new Map<string, CompanyReport['relatedChanges'][number]>();
   const evidenceIds = new Set<string>();
   const sessionIds = new Set<string>();
 
-  for (const task of contract.tasks) {
+  for (const task of tasks) {
     if (task.sessionId) sessionIds.add(task.sessionId);
     for (const attemptId of task.attemptIds) {
       const attempt = state.attempts[attemptId];

@@ -7,12 +7,15 @@
  */
 
 import type {
+  UsageClaudeMessage,
   UsageHistoryMessage,
   UsageLimitsMessage,
   UsageStatsMessage,
 } from '../../../../core/src/messages.js';
 
 export type UsageHistoryDays = 1 | 7 | 30;
+export type UsageStatsRange = UsageStatsMessage['range'];
+export type UsageClaudeDays = UsageClaudeMessage['days'];
 
 export interface UsageSlot<T> {
   data: T | null;
@@ -25,11 +28,21 @@ export interface UsageSlot<T> {
 export interface UsageState {
   limits: UsageSlot<UsageLimitsMessage>;
   history: Record<UsageHistoryDays, UsageSlot<UsageHistoryMessage>>;
-  stats: UsageSlot<UsageStatsMessage>;
+  stats: Record<UsageStatsRange, UsageSlot<UsageStatsMessage>>;
+  claude: Record<UsageClaudeDays, UsageSlot<UsageClaudeMessage>>;
 }
 
 /** The history windows the page offers, in the order it shows them. */
 export const USAGE_HISTORY_DAYS: readonly UsageHistoryDays[] = [1, 7, 30];
+/** The omp stats windows the overview offers, in the order it shows them. */
+export const USAGE_STATS_RANGES: readonly UsageStatsRange[] = ['7d', '30d', 'all'];
+/** The Claude Code windows the server answers for. */
+export const USAGE_CLAUDE_DAYS: readonly UsageClaudeDays[] = [7, 30];
+
+/** The Claude Code window shown beside an omp range. Claude Code keeps about 30 days, so `all` reads 30. */
+export function claudeDaysFor(range: UsageStatsRange): UsageClaudeDays {
+  return range === '7d' ? 7 : 30;
+}
 
 /** Shown when a refused request carries neither a message nor an error code. */
 export const USAGE_FAILED_NOTICE = 'Không tải được dữ liệu sử dụng.';
@@ -50,7 +63,8 @@ export function emptyUsageState(): UsageState {
   return {
     limits: emptyUsageSlot(),
     history: { 1: emptyUsageSlot(), 7: emptyUsageSlot(), 30: emptyUsageSlot() },
-    stats: emptyUsageSlot(),
+    stats: { '7d': emptyUsageSlot(), '30d': emptyUsageSlot(), all: emptyUsageSlot() },
+    claude: { 7: emptyUsageSlot(), 30: emptyUsageSlot() },
   };
 }
 
@@ -101,37 +115,65 @@ function settleSlot<T extends { requestId: string; generatedAt: string }>(
   return { ...slot, data: reply, errorMessage: null };
 }
 
-function isUsageHistoryDays(value: number): value is UsageHistoryDays {
-  return value === 1 || value === 7 || value === 30;
+/**
+ * Settles the keyed slot a reply belongs to: the one waiting on its requestId, else the key the reply
+ * names. A reply naming a key the page does not offer leaves the slots as they were.
+ */
+function settleKeyed<
+  K extends string | number,
+  T extends { requestId: string; generatedAt: string },
+>(
+  slots: Record<K, UsageSlot<T>>,
+  keys: readonly K[],
+  reply: T,
+  named: unknown,
+): Record<K, UsageSlot<T>> {
+  const open = keys.find((key) => slots[key].requestId === reply.requestId);
+  const key = open ?? keys.find((candidate) => candidate === named);
+  if (key === undefined) return slots;
+  return { ...slots, [key]: settleSlot(slots[key], reply) };
 }
 
-/** The history slot a reply settles: the one waiting on its requestId, else the window it names. */
-function historyDaysFor(
-  history: UsageState['history'],
-  reply: UsageHistoryMessage,
-): UsageHistoryDays | null {
-  const open = USAGE_HISTORY_DAYS.find((days) => history[days].requestId === reply.requestId);
-  if (open !== undefined) return open;
-  return isUsageHistoryDays(reply.days) ? reply.days : null;
+/** Fails the keyed slot waiting on `requestId`. Untouched slots, and an untouched record, keep their references. */
+function failKeyed<K extends string | number, T>(
+  slots: Record<K, UsageSlot<T>>,
+  keys: readonly K[],
+  requestId: string,
+  message: string,
+): Record<K, UsageSlot<T>> {
+  return keys.reduce<Record<K, UsageSlot<T>>>((acc, key) => {
+    const slot = usageSlotFailed(acc[key], requestId, message);
+    return slot === acc[key] ? acc : { ...acc, [key]: slot };
+  }, slots);
 }
 
-/** Settles the slot a usage reply belongs to. A history reply for a window the page does not offer is dropped. */
+function holdsRequest<K extends string | number, T>(
+  slots: Record<K, UsageSlot<T>>,
+  keys: readonly K[],
+  requestId: string,
+): boolean {
+  return keys.some((key) => slots[key].requestId === requestId);
+}
+
+/** Settles the slot a usage reply belongs to. A reply for a window the page does not offer is dropped. */
 export function reduceUsageMessage(
   state: UsageState,
-  message: UsageLimitsMessage | UsageHistoryMessage | UsageStatsMessage,
+  message: UsageLimitsMessage | UsageHistoryMessage | UsageStatsMessage | UsageClaudeMessage,
 ): UsageState {
   switch (message.type) {
     case 'usageLimits':
       return { ...state, limits: settleSlot(state.limits, message) };
-    case 'usageStats':
-      return { ...state, stats: settleSlot(state.stats, message) };
+    case 'usageStats': {
+      const stats = settleKeyed(state.stats, USAGE_STATS_RANGES, message, message.range);
+      return stats === state.stats ? state : { ...state, stats };
+    }
+    case 'usageClaude': {
+      const claude = settleKeyed(state.claude, USAGE_CLAUDE_DAYS, message, message.days);
+      return claude === state.claude ? state : { ...state, claude };
+    }
     case 'usageHistory': {
-      const days = historyDaysFor(state.history, message);
-      if (days === null) return state;
-      return {
-        ...state,
-        history: { ...state.history, [days]: settleSlot(state.history[days], message) },
-      };
+      const history = settleKeyed(state.history, USAGE_HISTORY_DAYS, message, message.days);
+      return history === state.history ? state : { ...state, history };
     }
   }
 }
@@ -142,20 +184,18 @@ export function reduceUsageMessage(
  */
 export function usageCommandFailed(state: UsageState, outcome: UsageOutcome): UsageState {
   if (outcome.ok) return state;
+  const id = outcome.requestId;
   const open =
-    state.limits.requestId === outcome.requestId ||
-    state.stats.requestId === outcome.requestId ||
-    USAGE_HISTORY_DAYS.some((days) => state.history[days].requestId === outcome.requestId);
+    state.limits.requestId === id ||
+    holdsRequest(state.history, USAGE_HISTORY_DAYS, id) ||
+    holdsRequest(state.stats, USAGE_STATS_RANGES, id) ||
+    holdsRequest(state.claude, USAGE_CLAUDE_DAYS, id);
   if (!open) return state;
   const message = outcome.message ?? outcome.errorCode ?? USAGE_FAILED_NOTICE;
-  // Slots that did not match keep their references, so the untouched parts of the state stay identical.
-  const history = USAGE_HISTORY_DAYS.reduce<UsageState['history']>((acc, days) => {
-    const slot = usageSlotFailed(acc[days], outcome.requestId, message);
-    return slot === acc[days] ? acc : { ...acc, [days]: slot };
-  }, state.history);
   return {
-    limits: usageSlotFailed(state.limits, outcome.requestId, message),
-    history,
-    stats: usageSlotFailed(state.stats, outcome.requestId, message),
+    limits: usageSlotFailed(state.limits, id, message),
+    history: failKeyed(state.history, USAGE_HISTORY_DAYS, id, message),
+    stats: failKeyed(state.stats, USAGE_STATS_RANGES, id, message),
+    claude: failKeyed(state.claude, USAGE_CLAUDE_DAYS, id, message),
   };
 }

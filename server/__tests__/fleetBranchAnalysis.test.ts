@@ -18,10 +18,14 @@ const git = createGitRunner(runProcess);
 let mergeTreeCalls = 0;
 
 function sh(cwd: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=Tester', '-c', 'user.email=test@example.com', ...args], {
-    cwd,
-    encoding: 'utf8',
-  }).trim();
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=Tester', '-c', 'user.email=test@example.com', ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+    },
+  ).trim();
 }
 
 const cloudDeps: CloudControlDeps = {
@@ -101,19 +105,21 @@ describe('fleet branch analysis', () => {
     expect(snapshot.pending).toBe(false);
     expect(snapshot.pairs).toBe(1);
     expect(snapshot.conflicts).toBe(1);
-    expect(snapshot.analyses).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        branch: 'branch-a',
-        changedFileCount: 1,
-        modules: [{ name: 'src', count: 1 }],
-        overlaps: [{ branch: 'branch-b', files: ['src/value.ts'], mergeClean: false }],
-        suggestion: 'Xử lý xung đột với nhánh branch-b',
-      }),
-      expect.objectContaining({
-        branch: 'branch-b',
-        overlaps: [{ branch: 'branch-a', files: ['src/value.ts'], mergeClean: false }],
-      }),
-    ]));
+    expect(snapshot.analyses).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          branch: 'branch-a',
+          changedFileCount: 1,
+          modules: [{ name: 'src', count: 1 }],
+          overlaps: [{ branch: 'branch-b', files: ['src/value.ts'], mergeClean: false }],
+          suggestion: 'Xử lý xung đột với nhánh branch-b',
+        }),
+        expect.objectContaining({
+          branch: 'branch-b',
+          overlaps: [{ branch: 'branch-a', files: ['src/value.ts'], mergeClean: false }],
+        }),
+      ]),
+    );
 
     const calls = mergeTreeCalls;
     service.schedule(view, response, deps);

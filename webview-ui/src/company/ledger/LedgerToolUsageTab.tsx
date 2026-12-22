@@ -143,7 +143,10 @@ export function LedgerToolUsageTab({ ledger }: { ledger: LedgerState }) {
           })}
         </div>
       </section>
-      <LedgerNameOnlySection candidates={usage?.nameOnlyCandidates ?? []} days={usage?.days ?? null} />
+      <LedgerNameOnlySection
+        candidates={usage?.nameOnlyCandidates ?? []}
+        days={usage?.days ?? null}
+      />
     </div>
   );
 }

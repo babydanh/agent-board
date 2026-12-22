@@ -162,9 +162,17 @@ describe('Claude Code in herdr', () => {
     const id = await createClaudeItem(f);
     await settle();
     expect(herdr.starts).toEqual([
-      { cwd: worktreeOf(id), kind: 'claude', name: `claude-${id.slice(0, 8)}`, args: ['--permission-mode', 'auto'] },
+      {
+        cwd: worktreeOf(id),
+        kind: 'claude',
+        name: `claude-${id.slice(0, 8)}`,
+        args: ['--permission-mode', 'auto'],
+      },
     ]);
-    expect(itemOf(f, id)).toMatchObject({ status: 'running', assignee: { kind: 'herdr', paneId: 'wA:p1' } });
+    expect(itemOf(f, id)).toMatchObject({
+      status: 'running',
+      assignee: { kind: 'herdr', paneId: 'wA:p1' },
+    });
     expect(f.claude.starts).toHaveLength(0);
     expect(herdr.prompts.map((prompt) => prompt.paneId)).toEqual(['wA:p1']);
     expect(herdr.prompts[0]?.text).toContain('Sửa form');
@@ -176,11 +184,14 @@ describe('Claude Code in herdr', () => {
     await f.service.load();
     const id = await createClaudeItem(f);
     await settle();
-    expect(itemOf(f, id)).toMatchObject({ status: 'failed', reason: WORK_ITEM_REASON.agentPaneFailed });
+    expect(itemOf(f, id)).toMatchObject({
+      status: 'failed',
+      reason: WORK_ITEM_REASON.agentPaneFailed,
+    });
     expect(f.claude.starts).toHaveLength(0);
   });
 
-  it('opens a new-session item as an omp tab in herdr in its worktree, like the user\'s own sessions', async () => {
+  it("opens a new-session item as an omp tab in herdr in its worktree, like the user's own sessions", async () => {
     const herdr = herdrRoster();
     const f = new Fixture(null, herdr.roster);
     await f.service.load();
@@ -191,8 +202,13 @@ describe('Claude Code in herdr', () => {
       repo: REPO,
     });
     await settle();
-    expect(herdr.starts).toEqual([{ cwd: worktreeOf(id), kind: 'omp', name: `omp-${id.slice(0, 8)}`, args: ['--no-lsp'] }]);
-    expect(itemOf(f, id)).toMatchObject({ status: 'running', assignee: { kind: 'herdr', paneId: 'wA:p1' } });
+    expect(herdr.starts).toEqual([
+      { cwd: worktreeOf(id), kind: 'omp', name: `omp-${id.slice(0, 8)}`, args: ['--no-lsp'] },
+    ]);
+    expect(itemOf(f, id)).toMatchObject({
+      status: 'running',
+      assignee: { kind: 'herdr', paneId: 'wA:p1' },
+    });
     expect(herdr.prompts[0]?.text).toContain('Sửa API');
   });
 });
@@ -464,14 +480,26 @@ describe('Claude Code runs: follow-ups, restarts and limits', () => {
       requestId: randomUUID(),
       settings: { ...SQUAD_SETTINGS_DEFAULT, engineWorker: 'agy', maxAgyRuns: 1 },
     });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Sửa lỗi đăng nhập', assignee: { kind: 'auto' }, repo: REPO });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Sửa lỗi đăng nhập',
+      assignee: { kind: 'auto' },
+      repo: REPO,
+    });
     f.agy.conversation('agy-run-1', 'conv-1');
     f.agy.finish('agy-run-1', 'Đã sửa');
     await f.elapse(BURST_MS);
     expect(itemOf(f, id)).toMatchObject({ status: 'review', agyRun: { conversationId: 'conv-1' } });
 
-    await f.service.followUp({ requestId: randomUUID(), id, text: 'Nêu file đã sửa và lệnh đã chạy' });
-    expect(f.agy.starts[1]?.input).toMatchObject({ conversationId: 'conv-1', prompt: expect.stringContaining('Nêu file đã sửa') });
+    await f.service.followUp({
+      requestId: randomUUID(),
+      id,
+      text: 'Nêu file đã sửa và lệnh đã chạy',
+    });
+    expect(f.agy.starts[1]?.input).toMatchObject({
+      conversationId: 'conv-1',
+      prompt: expect.stringContaining('Nêu file đã sửa'),
+    });
     // The first run had no conversation to continue.
     expect(f.agy.starts[0]?.input.conversationId).toBeUndefined();
   });
@@ -493,5 +521,59 @@ describe('Claude Code runs: follow-ups, restarts and limits', () => {
     f.service.dispose();
 
     expect(f.agy.killed).toEqual(['agy-run-1']);
+  });
+});
+
+describe('Claude Code and agy runs: the pid reaches the view after start (TC-RUNNERS-PID-01)', () => {
+  it('stores the Claude Code run pid from the first view that has one, and persists it', async () => {
+    const f = new Fixture();
+    f.claude.pidless = true;
+    await f.service.load();
+    const id = await createClaudeItem(f);
+    await settle();
+    const stored = () => f.saves.at(-1)?.items.find((entry) => entry.id === id);
+    expect(stored()?.claudeRunPid).toBeUndefined();
+
+    f.claude.setPid('claude-run-1', 4242);
+    await f.elapse(BURST_MS);
+    await settle();
+
+    expect(stored()?.claudeRunPid).toBe(4242);
+  });
+
+  it('keeps the first pid when later views carry another', async () => {
+    const f = new Fixture();
+    f.claude.pidless = true;
+    await f.service.load();
+    const id = await createClaudeItem(f);
+    f.claude.setPid('claude-run-1', 4242);
+    await f.elapse(BURST_MS);
+    f.claude.setPid('claude-run-1', 9999);
+    await f.elapse(BURST_MS);
+    await settle();
+
+    expect(f.saves.at(-1)?.items.find((entry) => entry.id === id)?.claudeRunPid).toBe(4242);
+  });
+
+  it('shows the agy run pid from the first view that has one', async () => {
+    const f = new Fixture();
+    f.agy.pidless = true;
+    await f.service.load();
+    await f.service.setSettings({
+      requestId: randomUUID(),
+      settings: { ...SQUAD_SETTINGS_DEFAULT, engineWorker: 'agy', maxAgyRuns: 1 },
+    });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Tự chọn',
+      assignee: { kind: 'auto' },
+      repo: REPO,
+    });
+    expect(itemOf(f, id).agyRun?.pid).toBeUndefined();
+
+    f.agy.setPid('agy-run-1', 5151);
+    await f.elapse(BURST_MS);
+
+    expect(itemOf(f, id)).toMatchObject({ agyRun: { pid: 5151 } });
   });
 });

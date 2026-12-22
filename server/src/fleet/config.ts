@@ -37,10 +37,11 @@ export async function readFleetConfig(
     if (hubUrl.protocol !== 'https:') return null;
     return {
       hub: hubUrl.toString().replace(/\/$/, ''),
-      keyPath: path.isAbsolute(keyPath) ? path.resolve(keyPath) : path.resolve(path.dirname(configPath), keyPath),
+      keyPath: path.isAbsolute(keyPath)
+        ? path.resolve(keyPath)
+        : path.resolve(path.dirname(configPath), keyPath),
     };
   } catch {
     return null;
   }
 }
-

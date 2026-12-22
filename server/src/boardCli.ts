@@ -42,27 +42,36 @@ const STATUS_LABEL: Record<WorkItem['status'], string> = {
 };
 
 /** A board without the agent API answers an unknown route with its web page: say to restart it. */
-const OLD_BOARD = 'Board đang chạy bản chưa có lệnh board, hoặc trả dữ liệu lạ: khởi động lại board.';
+const OLD_BOARD =
+  'Board đang chạy bản chưa có lệnh board, hoặc trả dữ liệu lạ: khởi động lại board.';
 
 export type BoardCommand =
   | { readonly kind: 'help' }
   | { readonly kind: 'status' | 'task'; readonly json: boolean }
-  | { readonly kind: 'report'; readonly json: boolean; readonly item: string; readonly text: string }
+  | {
+      readonly kind: 'report';
+      readonly json: boolean;
+      readonly item: string;
+      readonly text: string;
+    }
   | { readonly kind: 'handoff'; readonly item?: string }
   | { readonly kind: 'error'; readonly message: string };
 
 export function parseBoardArgs(argv: readonly string[]): BoardCommand {
   const json = argv.includes('--json');
   const [command, ...rest] = argv.filter((arg) => arg !== '--json');
-  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return { kind: 'help' };
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h')
+    return { kind: 'help' };
   if (command === 'status' || command === 'task') return { kind: command, json };
   if (command === 'report') {
     const [item, ...words] = rest;
     const text = words.join(' ').trim();
-    if (item === undefined || text === '') return { kind: 'error', message: 'Cách dùng: board report <#n> <nội dung>' };
+    if (item === undefined || text === '')
+      return { kind: 'error', message: 'Cách dùng: board report <#n> <nội dung>' };
     return { kind: 'report', json, item, text };
   }
-  if (command === 'handoff') return rest[0] === undefined ? { kind: 'handoff' } : { kind: 'handoff', item: rest[0] };
+  if (command === 'handoff')
+    return rest[0] === undefined ? { kind: 'handoff' } : { kind: 'handoff', item: rest[0] };
   return { kind: 'error', message: `Không có lệnh "${command}".\n\n${BOARD_HELP}` };
 }
 
@@ -104,7 +113,11 @@ export interface CliItem {
   readonly repo?: string;
   readonly worktree?: { readonly path: string; readonly branch: string };
   /** Where the branch stands and what is missing, as the board last read it from git. */
-  readonly delivery?: { readonly stage: string; readonly nextStep: string; readonly checkedAt: string };
+  readonly delivery?: {
+    readonly stage: string;
+    readonly nextStep: string;
+    readonly checkedAt: string;
+  };
   readonly history: readonly { readonly at: string; readonly message: string }[];
   readonly cloud?: {
     readonly issue: number;
@@ -125,7 +138,11 @@ export interface StatusAnswer {
   readonly undelivered: readonly CliItem[];
   readonly cloudIssues: readonly CliCloudIssue[];
   readonly guardRiskCounts?: { readonly red: number; readonly yellow: number };
-  readonly branchCollisions?: { readonly pairs: number; readonly conflicts: number; readonly pending: boolean };
+  readonly branchCollisions?: {
+    readonly pairs: number;
+    readonly conflicts: number;
+    readonly pending: boolean;
+  };
 }
 export interface CliCloudIssue {
   readonly issue: number;
@@ -154,7 +171,9 @@ function need(record: Record<string, unknown>, field: string): string {
 }
 
 function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
-  return value === undefined || value === '' ? {} : ({ [key]: value } as Partial<Record<K, string>>);
+  return value === undefined || value === ''
+    ? {}
+    : ({ [key]: value } as Partial<Record<K, string>>);
 }
 
 function readCaller(value: unknown): CliCaller {
@@ -167,7 +186,12 @@ function readProgress(value: unknown): CliProgress | undefined {
   const done = value['done'];
   const total = value['total'];
   if (typeof done !== 'number' || typeof total !== 'number' || total <= 0) return undefined;
-  return { done, total, ...optional('current', text(value, 'current')), ...optional('blocked', text(value, 'blocked')) };
+  return {
+    done,
+    total,
+    ...optional('current', text(value, 'current')),
+    ...optional('blocked', text(value, 'blocked')),
+  };
 }
 
 function readSession(value: unknown): CliSession {
@@ -213,7 +237,15 @@ function readCloud(value: unknown): Pick<CliItem, 'cloud'> {
   const issue = value['issue'];
   const url = text(value, 'url');
   const state = text(value, 'state');
-  if (typeof issue !== 'number' || !Number.isInteger(issue) || issue < 1 || url === undefined || state === undefined || !Object.hasOwn(CLOUD_STATE_LABEL, state)) return {};
+  if (
+    typeof issue !== 'number' ||
+    !Number.isInteger(issue) ||
+    issue < 1 ||
+    url === undefined ||
+    state === undefined ||
+    !Object.hasOwn(CLOUD_STATE_LABEL, state)
+  )
+    return {};
   return {
     cloud: {
       issue,
@@ -244,7 +276,9 @@ function readItem(value: unknown): CliItem {
     ...optional('reason', text(value, 'reason')),
     ...optional('acceptance', text(value, 'acceptance')),
     ...optional('repo', text(value, 'repo')),
-    ...(path === undefined || branch === undefined || value['worktreeRemoved'] === true ? {} : { worktree: { path, branch } }),
+    ...(path === undefined || branch === undefined || value['worktreeRemoved'] === true
+      ? {}
+      : { worktree: { path, branch } }),
     ...readDelivery(value['delivery']),
     ...readCloud(value['cloud']),
     history: history.flatMap((event) => {
@@ -261,14 +295,22 @@ function readDelivery(value: unknown): Pick<CliItem, 'delivery'> {
   const stage = text(value, 'stage');
   const nextStep = text(value, 'nextStep');
   const checkedAt = text(value, 'checkedAt');
-  return stage === undefined || nextStep === undefined || checkedAt === undefined ? {} : { delivery: { stage, nextStep, checkedAt } };
+  return stage === undefined || nextStep === undefined || checkedAt === undefined
+    ? {}
+    : { delivery: { stage, nextStep, checkedAt } };
 }
 
 function readCloudIssue(value: unknown): CliCloudIssue {
   if (!isRecord(value)) throw new Error(OLD_BOARD);
   const issue = value['issue'];
   const state = text(value, 'state');
-  if (typeof issue !== 'number' || !Number.isInteger(issue) || issue < 1 || (state !== 'running' && state !== 'finished')) throw new Error(OLD_BOARD);
+  if (
+    typeof issue !== 'number' ||
+    !Number.isInteger(issue) ||
+    issue < 1 ||
+    (state !== 'running' && state !== 'finished')
+  )
+    throw new Error(OLD_BOARD);
   return {
     issue,
     title: need(value, 'title'),
@@ -359,7 +401,11 @@ function clip(value: string, max: number): string {
 function progressText(progress: CliProgress | undefined): string {
   if (progress === undefined) return '';
   const percent = Math.round((Math.min(progress.done, progress.total) / progress.total) * 100);
-  const tail = progress.blocked ? ` · KẸT: ${clip(progress.blocked, 160)}` : progress.current ? ` · đang: ${clip(progress.current, 100)}` : '';
+  const tail = progress.blocked
+    ? ` · KẸT: ${clip(progress.blocked, 160)}`
+    : progress.current
+      ? ` · đang: ${clip(progress.current, 100)}`
+      : '';
   return ` · ${progress.done}/${progress.total} (${percent}%)${tail}`;
 }
 
@@ -374,17 +420,23 @@ function requestText(session: CliSession): string {
 
 function sessionLine(session: CliSession): string {
   const pane = session.paneId === undefined ? '' : ` [${session.paneId}]`;
-  const cut = session.interrupted === undefined ? '' : ` · BỊ NGẮT: ${clip(session.interrupted, 160)}`;
+  const cut =
+    session.interrupted === undefined ? '' : ` · BỊ NGẮT: ${clip(session.interrupted, 160)}`;
   return `  ${session.agent}${pane} · ${session.state} · ${clip(session.title, 80)} · ${session.cwd}${progressText(session.progress)}${cut}${requestText(session)}`;
 }
 
 function itemLine(item: CliItem): string {
-  const cloud = item.cloud === undefined ? '' : ` · cloud #${item.cloud.issue} [${CLOUD_STATE_LABEL[item.cloud.state]}]`;
+  const cloud =
+    item.cloud === undefined
+      ? ''
+      : ` · cloud #${item.cloud.issue} [${CLOUD_STATE_LABEL[item.cloud.state]}]`;
   return `  #${item.sequence} [${STATUS_LABEL[item.status]}] ${clip(item.text, 100)} → ${item.assignee}${cloud}${item.reason ? ` · ${clip(item.reason, 140)}` : ''}`;
 }
 
 function callerText(caller: CliCaller): string {
-  return [caller.paneId && `pane ${caller.paneId}`, caller.cwd].filter(Boolean).join(' · ') || 'không rõ';
+  return (
+    [caller.paneId && `pane ${caller.paneId}`, caller.cwd].filter(Boolean).join(' · ') || 'không rõ'
+  );
 }
 
 export function formatStatus(answer: StatusAnswer): string {
@@ -406,19 +458,30 @@ export function formatStatus(answer: StatusAnswer): string {
     );
   }
   const cut = answer.sessions.filter((session) => session.interrupted !== undefined).length;
-  lines.push(`Phiên đang chạy (${answer.sessions.length}${cut === 0 ? '' : `, ${cut} bị ngắt giữa chừng`}):`);
-  lines.push(...(answer.sessions.length === 0 ? ['  (không có)'] : answer.sessions.map(sessionLine)));
+  lines.push(
+    `Phiên đang chạy (${answer.sessions.length}${cut === 0 ? '' : `, ${cut} bị ngắt giữa chừng`}):`,
+  );
+  lines.push(
+    ...(answer.sessions.length === 0 ? ['  (không có)'] : answer.sessions.map(sessionLine)),
+  );
   lines.push('', `Việc chưa xong trên bảng (${answer.workItems.length}):`);
-  lines.push(...(answer.workItems.length === 0 ? ['  (không có)'] : answer.workItems.map(itemLine)));
+  lines.push(
+    ...(answer.workItems.length === 0 ? ['  (không có)'] : answer.workItems.map(itemLine)),
+  );
   if (answer.undelivered.length > 0) {
     lines.push('', `Việc xong nhưng chưa vào main (${answer.undelivered.length}):`);
-    lines.push(...answer.undelivered.map((item) => `${itemLine(item)}\n      ${deliveryText(item)}`));
+    lines.push(
+      ...answer.undelivered.map((item) => `${itemLine(item)}\n      ${deliveryText(item)}`),
+    );
   }
   if (answer.cloudIssues.length > 0) {
     lines.push('', `Issue [Handoff] ngoài board (${answer.cloudIssues.length}):`);
-    lines.push(...answer.cloudIssues.map((issue) =>
-      `  #${issue.issue} [${cloudIssueLabel(issue, Date.now())}] ${clip(issue.title, 100)} · ${issue.folder}${issue.repo ? ` · ${issue.repo}` : ''}\n      ${issue.url}`,
-    ));
+    lines.push(
+      ...answer.cloudIssues.map(
+        (issue) =>
+          `  #${issue.issue} [${cloudIssueLabel(issue, Date.now())}] ${clip(issue.title, 100)} · ${issue.folder}${issue.repo ? ` · ${issue.repo}` : ''}\n      ${issue.url}`,
+      ),
+    );
   }
   return lines.join('\n');
 }
@@ -426,47 +489,73 @@ export function formatStatus(answer: StatusAnswer): string {
 /** A cloud run reports within hours (cloud-watch gives up after 8): an older Issue with no summary is not "running". */
 const CLOUD_SILENT_AFTER_MS = 8 * 3_600_000;
 
-function cloudIssueLabel(issue: { readonly state: WorkItemCloudState; readonly createdAt: string }, now: number): string {
+function cloudIssueLabel(
+  issue: { readonly state: WorkItemCloudState; readonly createdAt: string },
+  now: number,
+): string {
   const created = Date.parse(issue.createdAt);
-  if (issue.state === 'running' && Number.isFinite(created) && now - created > CLOUD_SILENT_AFTER_MS) {
+  if (
+    issue.state === 'running' &&
+    Number.isFinite(created) &&
+    now - created > CLOUD_SILENT_AFTER_MS
+  ) {
     return 'chưa có tổng kết sau 8 giờ: xem Issue';
   }
   return CLOUD_STATE_LABEL[issue.state];
 }
 
 export function formatTask(answer: TaskAnswer): string {
-  if (answer.items.length === 0) return `Không có việc nào trên bảng giao cho phiên này (${callerText(answer.caller)}).`;
-  return answer.items.map((item) => {
-    const lines = [`#${item.sequence} · ${STATUS_LABEL[item.status]} · ${item.folder}`, `Việc: ${item.text.trim()}`];
-    if (item.acceptance) lines.push(`Xong khi: ${item.acceptance}`);
-    if (item.repo) lines.push(`Repo: ${item.repo}`);
-    if (item.worktree) lines.push(`Worktree: ${item.worktree.path} (nhánh ${item.worktree.branch})`);
-    if (item.delivery) lines.push(`Giao hàng: ${deliveryText(item)}`);
-    if (item.reason) lines.push(`Lý do/chặn: ${item.reason}`);
-    if (item.cloud !== undefined) {
-      lines.push(`Cloud: Issue #${item.cloud.issue} [${CLOUD_STATE_LABEL[item.cloud.state]}] ${item.cloud.url}`);
-      if (item.cloud.summary) lines.push(`Cloud kết quả: ${item.cloud.summary}`);
-      if (item.cloud.logUrl) lines.push(`Cloud log: ${item.cloud.logUrl}`);
-      if (item.cloud.reason) lines.push(`Cloud chặn: ${item.cloud.reason}`);
-    }
-    const recent = item.history.slice(-6);
-    if (recent.length > 0) lines.push('Lịch sử gần đây:', ...recent.map((event) => `  ${event.at.slice(0, 16).replace('T', ' ')} ${clip(event.message, 200)}`));
-    lines.push(`Báo tiến độ: board report #${item.sequence} "<nội dung>"`);
-    return lines.join('\n');
-  }).join('\n\n');
+  if (answer.items.length === 0)
+    return `Không có việc nào trên bảng giao cho phiên này (${callerText(answer.caller)}).`;
+  return answer.items
+    .map((item) => {
+      const lines = [
+        `#${item.sequence} · ${STATUS_LABEL[item.status]} · ${item.folder}`,
+        `Việc: ${item.text.trim()}`,
+      ];
+      if (item.acceptance) lines.push(`Xong khi: ${item.acceptance}`);
+      if (item.repo) lines.push(`Repo: ${item.repo}`);
+      if (item.worktree)
+        lines.push(`Worktree: ${item.worktree.path} (nhánh ${item.worktree.branch})`);
+      if (item.delivery) lines.push(`Giao hàng: ${deliveryText(item)}`);
+      if (item.reason) lines.push(`Lý do/chặn: ${item.reason}`);
+      if (item.cloud !== undefined) {
+        lines.push(
+          `Cloud: Issue #${item.cloud.issue} [${CLOUD_STATE_LABEL[item.cloud.state]}] ${item.cloud.url}`,
+        );
+        if (item.cloud.summary) lines.push(`Cloud kết quả: ${item.cloud.summary}`);
+        if (item.cloud.logUrl) lines.push(`Cloud log: ${item.cloud.logUrl}`);
+        if (item.cloud.reason) lines.push(`Cloud chặn: ${item.cloud.reason}`);
+      }
+      const recent = item.history.slice(-6);
+      if (recent.length > 0)
+        lines.push(
+          'Lịch sử gần đây:',
+          ...recent.map(
+            (event) => `  ${event.at.slice(0, 16).replace('T', ' ')} ${clip(event.message, 200)}`,
+          ),
+        );
+      lines.push(`Báo tiến độ: board report #${item.sequence} "<nội dung>"`);
+      return lines.join('\n');
+    })
+    .join('\n\n');
 }
 
 /** The handoff notes of one worktree, each file whole, or how to start one when there is none. */
 export function formatHandoff(worktree: string, files: readonly HandoffFile[]): string {
   if (files.length === 0) {
-    return `Không có file bàn giao trong ${worktree} (HANDOFF.md hoặc openspec/changes/<id>/handoff.md).\n` +
-      'Mẫu: ~/.omp/agent/skills/git-worktree-lanes/handoff-template.md';
+    return (
+      `Không có file bàn giao trong ${worktree} (HANDOFF.md hoặc openspec/changes/<id>/handoff.md).\n` +
+      'Mẫu: ~/.omp/agent/skills/git-worktree-lanes/handoff-template.md'
+    );
   }
-  return files.map((file) => {
-    const when = file.modifiedAt.toLocaleString('vi-VN', { hour12: false });
-    const cut = file.truncated ? `\n… (cắt ở ${HANDOFF_MAX_BYTES / 1024} KB đầu)` : '';
-    return `── ${join(worktree, file.path)} · sửa ${when} ──\n${file.text.trimEnd()}${cut}`;
-  }).join('\n\n');
+  return files
+    .map((file) => {
+      const when = file.modifiedAt.toLocaleString('vi-VN', { hour12: false });
+      const cut = file.truncated ? `\n… (cắt ở ${HANDOFF_MAX_BYTES / 1024} KB đầu)` : '';
+      return `── ${join(worktree, file.path)} · sửa ${when} ──\n${file.text.trimEnd()}${cut}`;
+    })
+    .join('\n\n');
 }
 
 /** The nearest folder from `cwd` up that holds `.git` (a worktree has a `.git` file); else `cwd`. */
@@ -494,7 +583,8 @@ function readServer(): BoardServer {
   }
   const port = isRecord(parsed) ? parsed['port'] : undefined;
   const token = isRecord(parsed) ? parsed['token'] : undefined;
-  if (typeof port !== 'number' || typeof token !== 'string') throw new Error(`${file} thiếu port hoặc token.`);
+  if (typeof port !== 'number' || typeof token !== 'string')
+    throw new Error(`${file} thiếu port hoặc token.`);
   return { port, token };
 }
 
@@ -516,7 +606,11 @@ async function call(server: BoardServer, path: string, init: RequestInit = {}): 
   return body;
 }
 
-export async function runBoard(argv: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Promise<string> {
+export async function runBoard(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Promise<string> {
   const command = parseBoardArgs(argv);
   if (command.kind === 'help') return BOARD_HELP;
   if (command.kind === 'error') throw new Error(command.message);
@@ -529,9 +623,12 @@ export async function runBoard(argv: readonly string[], env: NodeJS.ProcessEnv, 
   const caller = { cwd, ...(pane ? { pane } : {}) };
   if (command.kind === 'handoff') {
     const sequence = Number(command.item?.replace(/^#/, ''));
-    const status = readStatusAnswer(await call(server, `status?${new URLSearchParams(caller).toString()}`));
+    const status = readStatusAnswer(
+      await call(server, `status?${new URLSearchParams(caller).toString()}`),
+    );
     const item = status.workItems.find((entry) => entry.sequence === sequence);
-    if (item === undefined) throw new Error(`Không thấy việc ${command.item} trong các việc chưa xong trên bảng.`);
+    if (item === undefined)
+      throw new Error(`Không thấy việc ${command.item} trong các việc chưa xong trên bảng.`);
     if (item.worktree === undefined) throw new Error(`Việc #${item.sequence} chưa có worktree.`);
     return formatHandoff(item.worktree.path, await readHandoffFiles(item.worktree.path));
   }
@@ -543,7 +640,9 @@ export async function runBoard(argv: readonly string[], env: NodeJS.ProcessEnv, 
     const item = isRecord(answer) ? answer['item'] : undefined;
     const folder = isRecord(answer) ? answer['folder'] : undefined;
     if (typeof item !== 'number' || typeof folder !== 'string') throw new Error(OLD_BOARD);
-    return command.json ? JSON.stringify(answer, null, 2) : `Đã ghi vào lịch sử việc #${item} (${folder}).`;
+    return command.json
+      ? JSON.stringify(answer, null, 2)
+      : `Đã ghi vào lịch sử việc #${item} (${folder}).`;
   }
   const answer = await call(server, `${command.kind}?${new URLSearchParams(caller).toString()}`);
   if (command.kind === 'status') {

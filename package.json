@@ -10,7 +10,8 @@
   },
   "workspaces": [
     "server",
-    "webview-ui"
+    "webview-ui",
+    "contract"
   ],
   "icon": "icon.png",
   "license": "MIT",
@@ -108,6 +109,7 @@
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
     "package": "npm run asyncapi:generate && npm run check-types && npm run lint && node esbuild.js --production && npm run build:webview",
     "asyncapi:generate": "tsx scripts/generate-messages.ts",
+    "asyncapi:generate:rust": "tsx scripts/generate-rust-messages.ts",
     "asyncapi:validate": "node scripts/validate-asyncapi.mjs",
     "check-types": "tsc --noEmit && tsc --noEmit -p server/tsconfig.test.json",
     "prepare": "husky",
@@ -119,6 +121,7 @@
     "test:webview": "cd webview-ui && npm test",
     "test:server": "cd server && npm test",
     "test:package-contract": "node --test scripts/npm-package-contract.test.mjs",
+    "test:contract": "vitest run --root contract",
     "test": "npm run test:webview && npm run test:server && npm run test:package-contract",
     "verify:npm-package": "node scripts/verify-npm-package.mjs",
     "e2e": "node scripts/run-e2e.mjs",

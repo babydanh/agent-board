@@ -18,4 +18,3 @@ const CLAUDE_STATUS_WORD_VI: Readonly<Record<ClaudeCodeStatus['state'], string>>
 export function claudeStatusLabel(status: ClaudeCodeStatus | null): string {
   return status === null ? CLAUDE_STATUS_WORD_VI.unknown : CLAUDE_STATUS_WORD_VI[status.state];
 }
-

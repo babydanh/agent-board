@@ -1,0 +1,13 @@
+{
+  "name": "pixel-agents-contract",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1",
+    "vitest": "^4.1.10",
+    "ws": "^8.18.0"
+  }
+}

@@ -19,8 +19,16 @@ import {
   loadAllPets,
 } from './assetReload.js';
 import type { AssetCache, ReloadAssetsSideEffect } from './clientMessageHandler.js';
-import { browserReaperEnabled, createBrowserReaper } from './company/browserReaper.js';
-import { createBrowserReaperHostDeps } from './company/browserReaperProbes.js';
+import {
+  type BrowserReaper,
+  browserReaperEnabled,
+  createBrowserReaper,
+} from './company/browserReaper.js';
+import {
+  type BrowserReaperHostOptions,
+  createBrowserReaperHostDeps,
+} from './company/browserReaperProbes.js';
+import { useFolderPicker } from './company/clientCommands.js';
 import { resolveNativeLaunch } from './company/companyNativeLaunch.js';
 import {
   COMPANY_DEFAULT_WORKSPACE_PATH,
@@ -28,7 +36,8 @@ import {
   COMPANY_PTY_HOST_FILENAME,
 } from './company/constants.js';
 import { FolderScope } from './company/folderScope.js';
-import { createUsageReader } from './company/usagePage.js';
+import type { OmpRunnerCommand } from './company/ompRunner.js';
+import { createUsageReader, type UsageControl } from './company/usagePage.js';
 import { openWorkspaceCompany } from './company/workspaceCompanyHost.js';
 import { CompanyWorkspaceRegistry } from './company/workspaceRegistry.js';
 import {
@@ -51,11 +60,44 @@ import {
   WILDCARD_HOSTNAMES,
 } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
-import { createHerdrLink } from './herdr/herdrLink.js';
-import { createLedgerService } from './ledger/ledgerRuntime.js';
+import {
+  createLedgerService,
+  type LedgerRuntimeOptions,
+  openLedgerTreeReader,
+} from './ledger/ledgerRuntime.js';
+import type { LedgerService } from './ledger/ledgerService.js';
 import { runProcess } from './ledger/processRunner.js';
-import { createProjectRuntime } from './projects/projectRuntime.js';
+import { handleProjectMessage } from './projects/handler.js';
+import { createProjectRuntime, type ProjectRuntimeInput } from './projects/projectRuntime.js';
 import { claudeProvider, copyHookScript, hookProviderById } from './providers/index.js';
+import { type ProjectRuntimePort, type ProjectsSeam, rustProjects } from './rust/projects.js';
+import { RustRpcClient } from './rust/rpcClient.js';
+import {
+  FOLDER_PICKER_SERVICE,
+  HERDR_SERVICE,
+  herdrLinkFor,
+  isRustService,
+  LEDGER_SERVICE,
+  REAPER_SERVICE,
+  rustBrowserReaper,
+  rustFolderPicker,
+  rustLedger,
+  type RustRpcEnv,
+  rustUsage,
+  rustVoice,
+  takeRustRpcEnv,
+  USAGE_SERVICE,
+  VOICE_SERVICE,
+} from './rust/services.js';
+import {
+  checkRustSlices,
+  portedRustSlices,
+  RUST_CONFIG_EXIT_CODE,
+  rustSlice,
+  setRustSlices,
+} from './rust/slices.js';
+import { stubReady } from './rust/stub.js';
+import { type PtySessionManagerPort, rustTerminal } from './rust/terminal.js';
 import { PixelAgentsServer } from './server.js';
 import { PtySessionManager } from './terminal/ptySessionManager.js';
 import { isLoopbackHost, normalizeHostname, redactTokenQuery } from './wsAuth.js';
@@ -208,7 +250,7 @@ function copyHookScriptOrReport(packageRoot: string, context = ''): boolean {
  * warning (there is no shell surface to warn about).
  */
 function reportTerminalStatus(
-  ptyManager: PtySessionManager,
+  ptyManager: PtySessionManagerPort,
   host: string,
   enabledByFlag: boolean,
 ): void {
@@ -241,9 +283,83 @@ function reportTerminalStatus(
   }
 }
 
+/**
+ * The usage page's reader. Listed: Rust reads usage and asks Node for the OMP command
+ * (reverse rpc, design §5.8.7), so Node's reader is never built; otherwise Node's.
+ */
+export function cliUsageReader(
+  rust: RustRpcEnv | null,
+  rustRpc: RustRpcClient | null,
+  options: { command: () => OmpRunnerCommand; cwd: string },
+): UsageControl {
+  if (rustRpc && isRustService(rust, USAGE_SERVICE)) {
+    console.log('[Pixel Agents] Usage served by the Rust host');
+    return rustUsage(rustRpc, options);
+  }
+  return createUsageReader({
+    ...options,
+    logger: (message) => console.log(`[Pixel Agents] ${message}`),
+  });
+}
+
+/**
+ * The browser reaper. Listed: Rust checks, probes and stops browsers and asks Node for the OMP
+ * command (reverse rpc, design §5.8.7), so Node's reaper is never built; otherwise Node's.
+ */
+export function cliBrowserReaper(
+  rust: RustRpcEnv | null,
+  rustRpc: RustRpcClient | null,
+  options: BrowserReaperHostOptions & { enabled: boolean },
+): BrowserReaper {
+  if (rustRpc && isRustService(rust, REAPER_SERVICE)) {
+    console.log('[Pixel Agents] Browser reaper served by the Rust host');
+    return rustBrowserReaper(rustRpc, options);
+  }
+  return createBrowserReaper({
+    enabled: options.enabled,
+    deps: createBrowserReaperHostDeps(options),
+  });
+}
+
+/**
+ * The Cây git ledger. Listed: Rust polls activity.db, git and the overlap scans and asks Node for
+ * the extra repo folders and the open folder of a path (reverse rpc, design §5.8.7), so Node's
+ * ledger is never built; otherwise Node's. The project tree keeps its own reader either way.
+ */
+export function cliLedger(
+  rust: RustRpcEnv | null,
+  rustRpc: RustRpcClient | null,
+  options: LedgerRuntimeOptions,
+): LedgerService {
+  if (rustRpc && isRustService(rust, LEDGER_SERVICE)) {
+    console.log('[Pixel Agents] Ledger served by the Rust host');
+    return rustLedger(rustRpc, options);
+  }
+  return createLedgerService(options);
+}
+
+/** Node's projects slice: today's runtime and message handler, nothing kept per socket. */
+function nodeProjects(input: ProjectRuntimeInput): ProjectsSeam {
+  return {
+    runtime: () => createProjectRuntime(input),
+    handle: handleProjectMessage,
+    socketClosed: () => undefined,
+  };
+}
+
 // ── Main ──────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  // Removes PIXEL_AGENTS_RPC* (the host's RPC secret) before anything can spawn
+  // a child with process.env.
+  const rust = takeRustRpcEnv();
+  // A token list the slices cannot serve stops here, before anything is built (design §12b.3).
+  try {
+    checkRustSlices(rust, portedRustSlices());
+  } catch (err) {
+    console.error(`[Pixel Agents] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(RUST_CONFIG_EXIT_CODE);
+  }
   let args: CliArgs;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -251,6 +367,23 @@ async function main(): Promise<void> {
     console.error(`[Pixel Agents] ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
+  // Services listed in PIXEL_AGENTS_RUST_SERVICES run in Rust only; their Node
+  // implementations are never used (design §5.3).
+  const rustRpc =
+    rust && rust.services.size > 0
+      ? await RustRpcClient.connect({
+          endpoint: rust.endpoint,
+          secret: rust.secret,
+          generation: rust.generation,
+        })
+      : null;
+  setRustSlices(rust, rustRpc);
+  if (rustRpc && isRustService(rust, FOLDER_PICKER_SERVICE)) {
+    useFolderPicker(rustFolderPicker(rustRpc));
+    console.log('[Pixel Agents] Folder picker served by the Rust host');
+  }
+  const voice = rustRpc && isRustService(rust, VOICE_SERVICE) ? rustVoice(rustRpc) : undefined;
+  if (voice) console.log('[Pixel Agents] Voice served by the Rust host');
 
   // dist/ contains both the CLI bundle and the assets/ + webview/ directories
   const distRoot = __dirname;
@@ -285,37 +418,40 @@ async function main(): Promise<void> {
   const folderScope = new FolderScope();
   // herdr is an optional side channel: when its socket is absent the board
   // shows herdr as unavailable and the rest of the server runs unchanged.
-  const herdr = createHerdrLink({ workspaceFor: (cwd) => folderScope.folderOf(cwd) });
+  // Listed: Rust runs the link and asks Node which open folder holds a cwd (reverse rpc).
+  const herdrInRust = rustRpc !== null && isRustService(rust, HERDR_SERVICE);
+  const herdr = herdrLinkFor(rustRpc, herdrInRust, {
+    workspaceFor: (cwd) => folderScope.folderOf(cwd),
+  });
+  if (herdrInRust) {
+    await stubReady(herdr);
+    console.log('[Pixel Agents] herdr link served by the Rust host');
+  }
   herdr.onAgents((message) => store.broadcast(message as unknown as Record<string, unknown>));
   herdr.onScreen((message) => store.broadcast(message as unknown as Record<string, unknown>));
   // Stops omp's idle headless browsers. --no-browser-reaper or
   // PIXEL_AGENTS_BROWSER_REAPER=0 turns it off: then nothing is listed, probed or stopped.
-  const browserReaper = createBrowserReaper({
+  const browserReaper = cliBrowserReaper(rust, rustRpc, {
     enabled: browserReaperEnabled(args.browserReaper, process.env),
-    deps: createBrowserReaperHostDeps({
-      // The company host's own OMP resolver, given the same bundled paths as the company below.
-      resolveCommand: () =>
-        resolveNativeLaunch({
-          extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
-          helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
-        }).command,
-      cwd: args.workspace,
-      publish: (message) => store.broadcast(message as unknown as Record<string, unknown>),
-      log: (message) => console.log(`[Pixel Agents] ${message}`),
-      warn: (message) => console.warn(`[Pixel Agents] ${message}`),
-    }),
-  });
-
-  // Usage page reads run the company's bundled OMP on demand only: no timers, no polling.
-  const usage = createUsageReader({
-    command: () =>
+    // The company host's own OMP resolver, given the same bundled paths as the company below.
+    resolveCommand: () =>
       resolveNativeLaunch({
         extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
         helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
       }).command,
     cwd: args.workspace,
-    logger: (message) => console.log(`[Pixel Agents] ${message}`),
+    publish: (message) => store.broadcast(message as unknown as Record<string, unknown>),
+    log: (message) => console.log(`[Pixel Agents] ${message}`),
+    warn: (message) => console.warn(`[Pixel Agents] ${message}`),
   });
+
+  // Usage page reads run the company's bundled OMP on demand only: no timers, no polling.
+  const usageCommand = () =>
+    resolveNativeLaunch({
+      extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
+      helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
+    }).command;
+  const usage = cliUsageReader(rust, rustRpc, { command: usageCommand, cwd: args.workspace });
 
   // Company folders: the initial one opens below; the board can open more and
   // switch between them. Only the active folder's traffic reaches the board.
@@ -323,7 +459,9 @@ async function main(): Promise<void> {
     broadcast: (message) => store.broadcast(message as unknown as Record<string, unknown>),
     openHost: openWorkspaceCompany,
     hostDefaults: {
-      helperPath: path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
+      // PIXEL_AGENTS_PTY_HOST (e.g. the Rust company-pty-host) replaces the bundled helper.
+      helperPath:
+        process.env.PIXEL_AGENTS_PTY_HOST || path.join(distRoot, COMPANY_PTY_HOST_FILENAME),
       extensionPath: path.join(distRoot, COMPANY_OMP_BRIDGE_FILENAME),
       herdr,
       ledger: { overlapScans: () => ledger.overlapScans(), watched: () => ledger.watched() },
@@ -342,12 +480,14 @@ async function main(): Promise<void> {
       });
       // A newly opened folder's scheduler starts on its own file; give it the inherited values.
       projects.refreshSettings().catch((error: unknown) => {
-        console.warn(`[Pixel Agents] Project settings refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(
+          `[Pixel Agents] Project settings refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
       });
     },
   });
   // Cây git board: scans the repos seen in recent activity plus the open company folders.
-  const ledger = createLedgerService({
+  const ledger = cliLedger(rust, rustRpc, {
     extraRepoPaths: () =>
       company
         .entries()
@@ -355,20 +495,20 @@ async function main(): Promise<void> {
         .map((entry) => entry.path),
     workspaceFor: (target) => folderScope.folderOf(target),
   });
+  // The project tree reads activity.db and git on its own, whoever serves the ledger (design §5.8.10).
+  const ledgerTree = openLedgerTreeReader();
   // Project tree (sidebar): one store and the services its commands run on.
-  const projects = createProjectRuntime({
-    company,
-    ledger,
-    runProcess,
-    herdr,
-  });
+  const projects: ProjectRuntimePort = rustSlice('projects', rustProjects, () =>
+    nodeProjects({ company, ledger, ledgerTree, runProcess, herdr }),
+  ).runtime({ company, agents: () => store.values() });
   // Terminals for agents this server launches. Construction is cheap -- the
   // native module is resolved (and probed) lazily on first use, so a user who
   // never opens a terminal never pays for it. With --no-terminal, a disabled
   // manager reports "unavailable" through the same plumbing (availability
   // broadcast, session route, launcher), so nothing downstream special-cases it.
+  // --no-terminal wins over a listed `terminal` token: no shell surface either way.
   const ptyManager = args.terminal
-    ? new PtySessionManager()
+    ? rustSlice('terminal', rustTerminal, () => new PtySessionManager())
     : PtySessionManager.disabled(TERMINAL_DISABLED_BY_FLAG_REASON);
   let acceptingCompany = true;
   let disposal: Promise<void> | null = null;
@@ -384,11 +524,13 @@ async function main(): Promise<void> {
         await company.dispose();
       } finally {
         ledger.dispose();
+        ledgerTree.close();
         runtime.dispose();
         herdr.stop();
         browserReaper.stop();
         await server.stop();
         store.dispose();
+        rustRpc?.close();
       }
     })();
     return disposal;
@@ -501,10 +643,19 @@ async function main(): Promise<void> {
       isCompanyExecutionAllowed: () => acceptingCompany,
       workspaces: company,
       ledger,
-      projects: { store: projects.store, services: projects.services, boardSessionFor: (id) => projects.boardSessionFor(id) },
+      ledgerTree,
+      projects: {
+        ...(projects.store === undefined ? {} : { store: projects.store }),
+        ...(projects.sessionNodes === undefined
+          ? {}
+          : { sessionNodes: () => projects.sessionNodes?.() ?? Promise.resolve([]) }),
+        services: projects.services,
+        boardSessionFor: (id) => projects.boardSessionFor(id),
+      },
       herdr,
       browserReaper,
       usage,
+      voice,
       ptyManager,
       allowedHosts: args.allowedHosts,
       rotateToken: args.rotateToken,
@@ -514,7 +665,9 @@ async function main(): Promise<void> {
     browserReaper.start();
     // Background: the first board open then finds the git scans cached instead of waiting on them.
     projects.warm().catch((error: unknown) => {
-      console.warn(`[Pixel Agents] Project tree warm-up failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(
+        `[Pixel Agents] Project tree warm-up failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
     if (args.rotateToken) {
       console.log(

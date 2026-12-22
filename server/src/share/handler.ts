@@ -35,7 +35,12 @@ function parseTarget(msg: Record<string, unknown>): ShareTarget | null {
   const { kind, terminalId, sessionId, paneId } = msg;
   const text = (value: unknown): value is string =>
     typeof value === 'string' && value !== '' && value.length <= MAX_REF_LENGTH;
-  if (kind === 'cloud' && Number.isInteger(terminalId) && sessionId === undefined && paneId === undefined) {
+  if (
+    kind === 'cloud' &&
+    Number.isInteger(terminalId) &&
+    sessionId === undefined &&
+    paneId === undefined
+  ) {
     return { kind, terminalId: terminalId as number };
   }
   if (kind === 'company' && text(sessionId) && terminalId === undefined && paneId === undefined) {
@@ -53,7 +58,8 @@ export function handleShareMessage(
   send: (message: ServerMessage) => void,
   context: ShareCommandContext,
 ): boolean {
-  if (msg.type !== 'shareCreate' && msg.type !== 'shareRevoke' && msg.type !== 'shareListRequest') return false;
+  if (msg.type !== 'shareCreate' && msg.type !== 'shareRevoke' && msg.type !== 'shareListRequest')
+    return false;
   const requestId = typeof msg.requestId === 'string' ? msg.requestId : FALLBACK_REQUEST_ID;
   const reply = (ok: boolean, extra: { reason?: string; token?: string } = {}): void => {
     // A refused command still reports the links as they stand, except to a read-only connection.
@@ -84,7 +90,9 @@ function create(
 ): void {
   const { label, ttlMinutes } = msg;
   const labelText = typeof label === 'string' ? label.trim() : '';
-  const ttlValid = ttlMinutes === undefined || (typeof ttlMinutes === 'number' && Number.isFinite(ttlMinutes) && ttlMinutes > 0);
+  const ttlValid =
+    ttlMinutes === undefined ||
+    (typeof ttlMinutes === 'number' && Number.isFinite(ttlMinutes) && ttlMinutes > 0);
   const target = parseTarget(msg);
   if (target === null || labelText === '' || labelText.length > MAX_LABEL_LENGTH || !ttlValid) {
     reply(false, { reason: SHARE_REASON_BAD_INPUT });

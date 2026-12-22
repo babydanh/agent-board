@@ -2,7 +2,11 @@ import type { FleetMachineSnapshot } from '../../../../core/src/messages.js';
 import { type CloudPlaceNode, folderRepoNames } from './cloudFolders.js';
 
 /** The three project repositories a machine must have cloned to take an all-repo task. */
-export const PROJECT_REPOS = ['HethongBackendApi_QuanlyGiaiDau', 'HethongFrontEndWeb_QLgiaidau', 'HethongFrontEndApp_QLgiaidau'];
+export const PROJECT_REPOS = [
+  'HethongBackendApi_QuanlyGiaiDau',
+  'HethongFrontEndWeb_QLgiaidau',
+  'HethongFrontEndApp_QLgiaidau',
+];
 /** Agents per machine the board hands out (measured: 2 Claude + 1 omp used 3.4 of 8 GB). */
 export const MAX_SESSIONS_PER_MACHINE = 3;
 
@@ -33,10 +37,16 @@ export interface MachinePick {
  * Machines that have the repositories a task needs (all three by default), best first: fresh report before
  * stale, enough disk before short, then fewest working sessions, fewest sessions in all, most free disk, name.
  */
-export function projectMachines(machines: readonly FleetMachineSnapshot[], repo: TaskRepoKind = 'all'): MachinePick[] {
-  const lowDisk = (pick: MachinePick): boolean => pick.diskFreeGb !== undefined && pick.diskFreeGb < MIN_FREE_DISK_GB;
+export function projectMachines(
+  machines: readonly FleetMachineSnapshot[],
+  repo: TaskRepoKind = 'all',
+): MachinePick[] {
+  const lowDisk = (pick: MachinePick): boolean =>
+    pick.diskFreeGb !== undefined && pick.diskFreeGb < MIN_FREE_DISK_GB;
   return machines
-    .filter((machine) => REPOS_FOR_TASK[repo].every((name) => machine.repos.some((have) => have.name === name)))
+    .filter((machine) =>
+      REPOS_FOR_TASK[repo].every((name) => machine.repos.some((have) => have.name === name)),
+    )
     .map((machine) => {
       const sessions = machine.tmuxSessions ?? [];
       return {
@@ -59,15 +69,27 @@ export function projectMachines(machines: readonly FleetMachineSnapshot[], repo:
 }
 
 /** The machine a new task goes to: the best one below the session cap, or null when all are full. */
-export function pickMachine(machines: readonly FleetMachineSnapshot[], repo: TaskRepoKind = 'all'): string | null {
-  return projectMachines(machines, repo).find((pick) => pick.sessions < MAX_SESSIONS_PER_MACHINE)?.machine ?? null;
+export function pickMachine(
+  machines: readonly FleetMachineSnapshot[],
+  repo: TaskRepoKind = 'all',
+): string | null {
+  return (
+    projectMachines(machines, repo).find((pick) => pick.sessions < MAX_SESSIONS_PER_MACHINE)
+      ?.machine ?? null
+  );
 }
 
 /** Whether some machine has a repository this node's folders are named after; a node with no folder is not judged. */
-export function cloudHasRepo(nodeId: string, nodes: readonly CloudPlaceNode[], machines: readonly FleetMachineSnapshot[]): boolean {
+export function cloudHasRepo(
+  nodeId: string,
+  nodes: readonly CloudPlaceNode[],
+  machines: readonly FleetMachineSnapshot[],
+): boolean {
   const wanted = folderRepoNames(nodes, nodeId);
   if (wanted.size === 0) return true;
-  return machines.some((machine) => machine.repos.some((repo) => wanted.has(repo.name.toLowerCase())));
+  return machines.some((machine) =>
+    machine.repos.some((repo) => wanted.has(repo.name.toLowerCase())),
+  );
 }
 
 /**

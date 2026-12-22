@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# cloud-giao [--engine claude|omp] <backend|web|app|all> <ten-viec> <may>   (lời giao việc đọc từ stdin)
-# Một repo: worktree /data/home/wt/<repo>-<ten-viec>.
+# cloud-giao [--engine claude|omp] <backend|web|app|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
+# Một repo: worktree /data/home/wt/<repo>-<ten-viec>. backend/web/app là tên tắt; repo khác gọi bằng đúng tên thư mục
+# trong /data/home (phải có .git), ví dụ HethongQuanLiITService.
 # all: ba worktree /data/home/wt/<ten-viec>/{backend,web,app}, cùng nhánh, MỘT agent chạy ở thư mục cha để làm trọn
 #      tính năng trên cả ba repo (mỗi repo commit/push/PR riêng).
 # Nhánh: cloud/<may>-<ten-viec> từ origin/main. Agent chạy trong tmux phiên <ten-viec>.
@@ -17,9 +18,11 @@ case "$engine" in
 esac
 kind="${1:-}"; slug="${2:-}"; may="${3:-}"
 case "$kind" in
-  backend|web|app) parts=("$kind") ;;
   all) parts=(backend web app) ;;
-  *) echo "Repo phai la backend, web, app hoac all"; exit 2 ;;
+  # backend|web|app are aliases; any other repository is its folder name directly under /data/home (checked below for .git).
+  # The pattern allows no slash, no leading dot or dash, and no shell character, so the name is safe in every path and argv.
+  *) [[ $kind =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "Repo phai la backend, web, app, all hoac ten thu muc repo (chu, so, . _ -)"; exit 2; }
+     parts=("$kind") ;;
 esac
 [[ $slug =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { echo "Ten viec chi gom chu thuong, so, gach noi"; exit 2; }
 [[ $may =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { echo "Ten may khong hop le"; exit 2; }
@@ -27,7 +30,7 @@ for c in tmux git "$engine" node; do
   command -v "$c" >/dev/null || { echo "May thieu lenh $c (chay lai dong-bo-cloud.ps1 cho may nay)"; exit 6; }
 done
 for p in "${parts[@]}"; do
-  [ -d "/data/home/${REPOS[$p]}/.git" ] || { echo "May chua clone ${REPOS[$p]} (chay nap-github-token.ps1)"; exit 4; }
+  [ -d "/data/home/${REPOS[$p]:-$p}/.git" ] || { echo "May chua clone ${REPOS[$p]:-$p} (chay nap-github-token.ps1)"; exit 4; }
 done
 # Tối đa 3 việc mỗi máy (board cũng tự chọn máy chưa đủ; chốt ở đây cho cả lần giao không qua board).
 running=$( { tmux list-sessions 2>/dev/null || true; } | wc -l)   # chưa có phiên nào: tmux báo lỗi, đếm là 0
@@ -47,12 +50,12 @@ head -c 80001 > "$prompt"
 made=()
 undo() { for w in "${made[@]}"; do git -C "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/.." worktree remove "$w" 2>/dev/null; done; rm -f "$prompt"; }
 for p in "${parts[@]}"; do
-  root="/data/home/${REPOS[$p]}"
+  root="/data/home/${REPOS[$p]:-$p}"
   if [ "$kind" = all ]; then wt="$cwd/$p"; else wt="$cwd"; fi
-  git -C "$root" fetch -q origin main || { undo; echo "Khong fetch duoc origin/main cua ${REPOS[$p]}"; exit 5; }
+  git -C "$root" fetch -q origin main || { undo; echo "Khong fetch duoc origin/main cua ${REPOS[$p]:-$p}"; exit 5; }
   mkdir -p "$(dirname "$wt")"
   git -C "$root" worktree add -q -b "$branch" "$wt" origin/main 2>/dev/null \
-    || { undo; echo "Khong tao duoc worktree ${REPOS[$p]} (nhanh $branch da co?)"; exit 5; }
+    || { undo; echo "Khong tao duoc worktree ${REPOS[$p]:-$p} (nhanh $branch da co?)"; exit 5; }
   made+=("$wt")
   # Chép sẵn cache kiểm kiểu của bản main (nếu có): tsc chỉ kiểm lại file khác.
   [ -d "$root/.tsc-cache" ] && cp -r "$root/.tsc-cache" "$wt/.tsc-cache" 2>/dev/null || true

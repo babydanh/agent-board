@@ -1,0 +1,15 @@
+$ ls --color
+[1;34mdir0[0m  [32mscript0.sh[0m  file0.txt
+[1;34mdir1[0m  [32mscript1.sh[0m  file1.txt
+[1;34mdir2[0m  [32mscript2.sh[0m  file2.txt
+[1;34mdir3[0m  [32mscript3.sh[0m  file3.txt
+[1;34mdir4[0m  [32mscript4.sh[0m  file4.txt
+[1;34mdir5[0m  [32mscript5.sh[0m  file5.txt
+[1;34mdir6[0m  [32mscript6.sh[0m  file6.txt
+[1;34mdir7[0m  [32mscript7.sh[0m  file7.txt
+[1;34mdir8[0m  [32mscript8.sh[0m  file8.txt
+[1;34mdir9[0m  [32mscript9.sh[0m  file9.txt
+$ fake-tui[?1049h[?25l[H[2J[7m FAKE TUI v1                                                                    [0m[3;5H┌────────────────────────────────────────┐[4;5H│ item 0                                 [0m│[5;5H│ item 1                                 [0m│[6;5H│ item 2                                 [0m│[7;5H│[48;5;24;1m item 3                                 [0m│[8;5H│ item 4                                 [0m│[9;5H│ item 5                                 [0m│[10;5H│ item 6                                 [0m│[11;5H│ item 7                                 [0m│[12;5H│ item 8                                 [0m│[13;5H│ item 9                                 [0m│[14;5H└────────────────────────────────────────┘[24;1H[48;2;40;40;90m q quit  ↑↓ move  enter open                                                    [0m[7;12H[?1049l[?25h
+$ echo done
+done
+$ 

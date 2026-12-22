@@ -32,8 +32,15 @@ export function parseWorkItemCloud(value: unknown): WorkItemCloud | undefined {
   const record = value as Record<string, unknown>;
   const { issue, url, branch, repo, state, startedAt } = record;
   if (typeof issue !== 'number' || !Number.isInteger(issue) || issue < 1) return undefined;
-  if (typeof url !== 'string' || url === '' || typeof branch !== 'string' || branch === '') return undefined;
-  if (typeof repo !== 'string' || repo === '' || typeof startedAt !== 'string' || Number.isNaN(Date.parse(startedAt))) return undefined;
+  if (typeof url !== 'string' || url === '' || typeof branch !== 'string' || branch === '')
+    return undefined;
+  if (
+    typeof repo !== 'string' ||
+    repo === '' ||
+    typeof startedAt !== 'string' ||
+    Number.isNaN(Date.parse(startedAt))
+  )
+    return undefined;
   if (!CLOUD_STATES.includes(state as WorkItemCloudState)) return undefined;
   if (record.summary !== undefined && typeof record.summary !== 'string') return undefined;
   if (record.logUrl !== undefined && typeof record.logUrl !== 'string') return undefined;
@@ -51,7 +58,8 @@ export function parseWorkItemCloud(value: unknown): WorkItemCloud | undefined {
   };
 }
 
-const ISSUE_URL = /(?:LINK ISSUE:\s*|DA KICH HOAT QUA GH CLI:\s*)(https:\/\/github\.com\/babydanh\/agent-orchestrator\/issues\/(\d+))/i;
+const ISSUE_URL =
+  /(?:LINK ISSUE:\s*|DA KICH HOAT QUA GH CLI:\s*)(https:\/\/github\.com\/babydanh\/agent-orchestrator\/issues\/(\d+))/i;
 const ORCHESTRATOR_MARKER = '**OMP Orchestrator:**';
 
 /** Reads the Issue link printed by either successful fast-handoff path. */
@@ -59,7 +67,12 @@ export function parseFastHandoffResult(result: CommandResult): FastHandoffIssue 
   const output = `${result.stdout}\n${result.stderr}`;
   if (result.code !== 0) {
     const refusal = output.split(/\r?\n/).find((line) => /DUNG HANDOFF/i.test(line));
-    throw new Error(refusal?.trim() || result.stderr.trim() || result.stdout.trim() || `fast-handoff thoát với mã ${result.code}.`);
+    throw new Error(
+      refusal?.trim() ||
+        result.stderr.trim() ||
+        result.stdout.trim() ||
+        `fast-handoff thoát với mã ${result.code}.`,
+    );
   }
   const match = ISSUE_URL.exec(output);
   if (match?.[1] === undefined || match[2] === undefined) {
@@ -112,7 +125,10 @@ function handoffSections(item: WorkItem): string {
   const verdictReason = item.judge?.verdict === 'fail' ? item.judge.reason : undefined;
   const nextStep = item.delivery?.nextStep ?? 'chưa có bước tiếp theo';
   const history = item.history.slice(-5).map((event) => {
-    const outcome = (event.message ?? event.kind).replace(/\s+/g, ' ').trim().replaceAll('|', '\\|');
+    const outcome = (event.message ?? event.kind)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replaceAll('|', '\\|');
     return `| ${event.kind} | ${outcome} | ${event.at} |`;
   });
   return [
@@ -148,7 +164,11 @@ function handoffMetadata(item: WorkItem, at: string): string {
 }
 
 /** Writes a fresh template or appends a timestamped update without discarding prior notes. */
-export function updateCloudHandoff(existing: string | undefined, item: WorkItem, at: string): string {
+export function updateCloudHandoff(
+  existing: string | undefined,
+  item: WorkItem,
+  at: string,
+): string {
   const sections = handoffSections(item);
   const metadata = handoffMetadata(item, at);
   if (existing === undefined) {
@@ -166,7 +186,9 @@ export function cloudTodoPending(item: WorkItem): string {
     `Xong khi: ${(item.acceptance ?? '').trim() || 'việc được hoàn tất theo nội dung yêu cầu.'}`,
     verdictReason ? `Lý do giám khảo chưa đạt: ${verdictReason}` : '',
     item.delivery?.nextStep ? `Bước tiếp theo: ${item.delivery.nextStep}` : '',
-  ].filter((line) => line !== '').join('\n');
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
 }
 
 /** Counts porcelain status rows; pulling may safely ignore only the tool's baseline file. */
@@ -174,13 +196,19 @@ export function countUncommittedFiles(status: string, ignoreQualityBaseline = fa
   return status.split(/\r?\n/).filter((line) => {
     if (line.trim() === '') return false;
     if (!ignoreQualityBaseline) return true;
-    const path = (line.slice(3).replace(/^"|"$/g, '').split(' -> ').at(-1) ?? '').replaceAll('\\', '/');
+    const path = (line.slice(3).replace(/^"|"$/g, '').split(' -> ').at(-1) ?? '').replaceAll(
+      '\\',
+      '/',
+    );
     return path !== '.ripwire_quality_baseline';
   }).length;
 }
 
 /** Parses `gh issue list` output and omits issues already attached to a board work item. */
-export function parseOpenCloudIssues(output: string, linkedIssues: ReadonlySet<number>): WorkItemCloudIssue[] | undefined {
+export function parseOpenCloudIssues(
+  output: string,
+  linkedIssues: ReadonlySet<number>,
+): WorkItemCloudIssue[] | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(output);
@@ -191,20 +219,28 @@ export function parseOpenCloudIssues(output: string, linkedIssues: ReadonlySet<n
   return parsed.flatMap((value): WorkItemCloudIssue[] => {
     if (typeof value !== 'object' || value === null) return [];
     const issue = value as Record<string, unknown>;
-    if (typeof issue.number !== 'number' || !Number.isInteger(issue.number) || linkedIssues.has(issue.number)) return [];
+    if (
+      typeof issue.number !== 'number' ||
+      !Number.isInteger(issue.number) ||
+      linkedIssues.has(issue.number)
+    )
+      return [];
     if (typeof issue.title !== 'string' || !issue.title.startsWith('[Handoff]')) return [];
     if (typeof issue.url !== 'string' || typeof issue.createdAt !== 'string') return [];
-    const repoMatch = typeof issue.body === 'string'
-      ? /^\s*[-*]\s*\**Repo mục tiêu\**\s*:\s*(.+?)\s*$/im.exec(issue.body)
-      : undefined;
-    return [{
-      issue: issue.number,
-      title: issue.title,
-      url: issue.url,
-      createdAt: issue.createdAt,
-      state: 'running',
-      ...(repoMatch?.[1] === undefined ? {} : { repo: repoMatch[1] }),
-    }];
+    const repoMatch =
+      typeof issue.body === 'string'
+        ? /^\s*[-*]\s*\**Repo mục tiêu\**\s*:\s*(.+?)\s*$/im.exec(issue.body)
+        : undefined;
+    return [
+      {
+        issue: issue.number,
+        title: issue.title,
+        url: issue.url,
+        createdAt: issue.createdAt,
+        state: 'running',
+        ...(repoMatch?.[1] === undefined ? {} : { repo: repoMatch[1] }),
+      },
+    ];
   });
 }
 

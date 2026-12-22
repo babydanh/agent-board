@@ -1,8 +1,10 @@
 /**
  * usagePage: the reader behind the usage page. It runs OMP for the account
- * limits, the recorded limit history, per-client token burn, and the stats
- * roll-up. Each payload is parsed strictly, and each read is cached so the page
- * never starts a process it does not need.
+ * limits, the recorded limit history and per-client token burn; it reads the
+ * stats roll-up straight from ~/.omp/stats.db for the chosen window
+ * (`ompStatsDb`), and Claude Code usage per account from the transcripts
+ * (`claudeUsage`). Each payload is parsed strictly, and each read is cached so
+ * the page never starts a process it does not need.
  *
  * Nothing runs until a request arrives: no timers, no polling. Every read has
  * its own cache slot. A non-forced request is answered from cache while the
@@ -16,27 +18,44 @@
  * out. Failure messages and log lines are scrubbed by `redactQuotaText`.
  */
 
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import type {
+  UsageClaudeMessage,
+  UsageClaudeRequestMessage,
   UsageClientBurn,
   UsageHistoryEntry,
   UsageHistoryMessage,
   UsageHistoryRequestMessage,
   UsageLimitsMessage,
   UsageStatsMessage,
-  UsageStatsTotals,
 } from '../../../core/src/messages.js';
+import {
+  accountsFromHomeNames,
+  buildClaudeAccounts,
+  ClaudeUsageScanner,
+  parseSessionAccounts,
+} from './claudeUsage.js';
 import { CompanyError } from './companyError.js';
 import {
+  COMPANY_USAGE_CLAUDE_CHUNK_BYTES,
+  COMPANY_USAGE_CLAUDE_MAX_DEPTH,
+  COMPANY_USAGE_CLAUDE_MAX_WINDOW_DAYS,
+  COMPANY_USAGE_CLAUDE_MIN_INTERVAL_MS,
+  COMPANY_USAGE_CLAUDE_SCAN_BUDGET_BYTES,
+  COMPANY_USAGE_CLAUDE_TTL_MS,
   COMPANY_USAGE_HISTORY_MIN_INTERVAL_MS,
   COMPANY_USAGE_HISTORY_TIMEOUT_MS,
   COMPANY_USAGE_HISTORY_TTL_MS,
   COMPANY_USAGE_LIMITS_MIN_INTERVAL_MS,
   COMPANY_USAGE_LIMITS_TTL_MS,
   COMPANY_USAGE_STATS_MIN_INTERVAL_MS,
-  COMPANY_USAGE_STATS_TIMEOUT_MS,
   COMPANY_USAGE_STATS_TTL_MS,
 } from './constants.js';
 import type { OmpRunnerCommand } from './ompRunner.js';
+import { readOmpStatsDb, type UsageStatsRange } from './ompStatsDb.js';
 import type { QuotaRefreshResult, QuotaRunner, QuotaRunnerResult } from './quotaService.js';
 import {
   defaultQuotaRunner,
@@ -48,17 +67,21 @@ import {
   resolveOmpCommand,
 } from './quotaService.js';
 import { ompJsonField, ompNumberField, ompStringField } from './usageService.js';
+import { localDayKey, windowStartMs } from './usageWindow.js';
 
 /** Days a history or clients window may cover; the page offers exactly these. */
 export type UsageHistoryDays = UsageHistoryRequestMessage['days'];
+/** Days a Claude Code usage window may cover. */
+export type UsageClaudeDays = UsageClaudeRequestMessage['days'];
+export type { UsageStatsRange };
 
 /** Reply bodies: each contract message minus its envelope fields, which the dispatcher adds. */
 export type UsageLimitsReply = Omit<UsageLimitsMessage, 'type' | 'requestId'>;
 export type UsageHistoryReply = Omit<UsageHistoryMessage, 'type' | 'requestId'>;
 export type UsageStatsReply = Omit<UsageStatsMessage, 'type' | 'requestId'>;
+export type UsageClaudeReply = Omit<UsageClaudeMessage, 'type' | 'requestId'>;
 
 type UsageLimitsBody = Omit<UsageLimitsReply, 'cached'>;
-type UsageStatsBody = Omit<UsageStatsReply, 'generatedAt'>;
 
 /** Per-client metrics the page shows. Each is summed over that client's providers. */
 export const USAGE_CLIENT_METRIC_KEYS = [
@@ -76,7 +99,8 @@ export type UsageClientMetricKey = (typeof USAGE_CLIENT_METRIC_KEYS)[number];
 export interface UsageControl {
   limits(force: boolean): Promise<UsageLimitsReply>;
   history(days: UsageHistoryDays, force: boolean): Promise<UsageHistoryReply>;
-  stats(force: boolean): Promise<UsageStatsReply>;
+  stats(range: UsageStatsRange, force: boolean): Promise<UsageStatsReply>;
+  claude(days: UsageClaudeDays, force: boolean): Promise<UsageClaudeReply>;
 }
 
 export interface UsageReaderOptions {
@@ -90,6 +114,8 @@ export interface UsageReaderOptions {
   now?: () => number;
   /** Receives redacted diagnostics. */
   logger?: (message: string) => void;
+  /** Home folder holding ~/.omp/stats.db, ~/.claude/projects and the session map. Defaults to the user's. */
+  home?: string;
 }
 
 /** `omp usage --history --days N --json --redact`: recorded limit snapshots for the window. */
@@ -100,11 +126,6 @@ export function usageHistoryArgv(days: UsageHistoryDays): readonly string[] {
 /** `omp usage clients --days N --json --redact`: per-client token burn over the window. */
 export function usageClientsArgv(days: UsageHistoryDays): readonly string[] {
   return ['usage', 'clients', '--days', String(days), '--json', '--redact'];
-}
-
-/** `omp stats --json`: the whole session-file history. OMP has no range flag for it. */
-export function usageStatsArgv(): readonly string[] {
-  return ['stats', '--json'];
 }
 
 type UsageFailureCode = 'usage_unavailable' | 'usage_read_failed' | 'usage_payload_invalid';
@@ -159,14 +180,6 @@ function fieldArray(source: unknown, key: string, where: string): unknown[] {
   const value = ompJsonField(source, key);
   if (!Array.isArray(value))
     throw invalidPayload(`${where}.${key}`, 'thiếu hoặc không phải danh sách');
-  return value;
-}
-
-function fieldObject(source: unknown, key: string, where: string): unknown {
-  const value = ompJsonField(source, key);
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw invalidPayload(`${where}.${key}`, 'thiếu hoặc không phải đối tượng');
-  }
   return value;
 }
 
@@ -263,110 +276,6 @@ function clientBurn(client: unknown, where: string): UsageClientBurn {
 }
 
 /**
- * `omp stats --json`. OMP's `modelSeries` has no slot in the contract and is not
- * read; every section the contract names is required.
- */
-export function parseOmpStatsOutput(stdout: string): UsageStatsBody {
-  const payload = payloadOf(stdout, 'stats');
-  return {
-    overall: statsTotals(fieldObject(payload, 'overall', 'stats'), 'stats.overall'),
-    byModel: fieldArray(payload, 'byModel', 'stats').map((row, index) => {
-      const where = `stats.byModel[${index}]`;
-      return {
-        model: fieldString(row, 'model', where),
-        provider: fieldString(row, 'provider', where),
-        totals: statsTotals(row, where),
-      };
-    }),
-    byFolder: fieldArray(payload, 'byFolder', 'stats').map((row, index) => {
-      const where = `stats.byFolder[${index}]`;
-      return { folder: fieldString(row, 'folder', where), totals: statsTotals(row, where) };
-    }),
-    byAgentType: fieldArray(payload, 'byAgentType', 'stats').map((row, index) => {
-      const where = `stats.byAgentType[${index}]`;
-      return {
-        agentType: fieldString(row, 'agentType', where),
-        totalRequests: fieldNumber(row, 'totalRequests', where),
-        totalInputTokens: fieldNumber(row, 'totalInputTokens', where),
-        totalOutputTokens: fieldNumber(row, 'totalOutputTokens', where),
-        totalCacheReadTokens: fieldNumber(row, 'totalCacheReadTokens', where),
-        totalCacheWriteTokens: fieldNumber(row, 'totalCacheWriteTokens', where),
-        totalCost: fieldNumber(row, 'totalCost', where),
-      };
-    }),
-    timeSeries: fieldArray(payload, 'timeSeries', 'stats').map((point, index) => {
-      const where = `stats.timeSeries[${index}]`;
-      return {
-        timestamp: fieldTime(point, 'timestamp', where),
-        requests: fieldNumber(point, 'requests', where),
-        errors: fieldNumber(point, 'errors', where),
-        tokens: fieldNumber(point, 'tokens', where),
-        cost: fieldNumber(point, 'cost', where),
-      };
-    }),
-    modelPerformanceSeries: fieldArray(payload, 'modelPerformanceSeries', 'stats').map(
-      (point, index) => {
-        const where = `stats.modelPerformanceSeries[${index}]`;
-        const avgTtft = optionalFieldNumber(point, 'avgTtft', where);
-        const avgTokensPerSecond = optionalFieldNumber(point, 'avgTokensPerSecond', where);
-        return {
-          timestamp: fieldTime(point, 'timestamp', where),
-          model: fieldString(point, 'model', where),
-          provider: fieldString(point, 'provider', where),
-          requests: fieldNumber(point, 'requests', where),
-          ...(avgTtft === undefined ? {} : { avgTtft }),
-          ...(avgTokensPerSecond === undefined ? {} : { avgTokensPerSecond }),
-        };
-      },
-    ),
-    costSeries: fieldArray(payload, 'costSeries', 'stats').map((point, index) => {
-      const where = `stats.costSeries[${index}]`;
-      return {
-        timestamp: fieldTime(point, 'timestamp', where),
-        model: fieldString(point, 'model', where),
-        provider: fieldString(point, 'provider', where),
-        cost: fieldNumber(point, 'cost', where),
-        costInput: fieldNumber(point, 'costInput', where),
-        costOutput: fieldNumber(point, 'costOutput', where),
-        costCacheRead: fieldNumber(point, 'costCacheRead', where),
-        costCacheWrite: fieldNumber(point, 'costCacheWrite', where),
-        requests: fieldNumber(point, 'requests', where),
-        unpricedRequests: fieldNumber(point, 'unpricedRequests', where),
-      };
-    }),
-  };
-}
-
-/** Totals from one stats source (overall, a model row, or a folder row). */
-function statsTotals(source: unknown, where: string): UsageStatsTotals {
-  const firstAt = optionalTime(source, 'firstTimestamp');
-  const lastAt = optionalTime(source, 'lastTimestamp');
-  const avgDuration = optionalFieldNumber(source, 'avgDuration', where);
-  const avgTtft = optionalFieldNumber(source, 'avgTtft', where);
-  const avgTokensPerSecond = optionalFieldNumber(source, 'avgTokensPerSecond', where);
-  return {
-    totalRequests: fieldNumber(source, 'totalRequests', where),
-    successfulRequests: fieldNumber(source, 'successfulRequests', where),
-    failedRequests: fieldNumber(source, 'failedRequests', where),
-    errorRate: fieldNumber(source, 'errorRate', where),
-    totalInputTokens: fieldNumber(source, 'totalInputTokens', where),
-    totalOutputTokens: fieldNumber(source, 'totalOutputTokens', where),
-    totalCacheReadTokens: fieldNumber(source, 'totalCacheReadTokens', where),
-    totalCacheWriteTokens: fieldNumber(source, 'totalCacheWriteTokens', where),
-    cacheRate: fieldNumber(source, 'cacheRate', where),
-    cacheSavings: fieldNumber(source, 'cacheSavings', where),
-    totalCost: fieldNumber(source, 'totalCost', where),
-    unpricedRequests: fieldNumber(source, 'unpricedRequests', where),
-    totalPremiumRequests: fieldNumber(source, 'totalPremiumRequests', where),
-    ...(avgDuration === undefined ? {} : { avgDuration }),
-    ...(avgTtft === undefined ? {} : { avgTtft }),
-    ...(avgTokensPerSecond === undefined ? {} : { avgTokensPerSecond }),
-    ...(firstAt === undefined ? {} : { firstAt }),
-    ...(lastAt === undefined ? {} : { lastAt }),
-  };
-}
-
-/**
  * Map one limits refresh onto the reply. A read that produced nothing usable throws
  * and is never cached; a read that reports an account state returns it as is.
  */
@@ -450,8 +359,15 @@ class OmpUsageReader implements UsageControl {
   readonly #limitsCache: ReadCache<UsageLimitsBody>;
   readonly #historyCache: ReadCache<UsageHistoryReply>;
   readonly #statsCache: ReadCache<UsageStatsReply>;
+  readonly #home: string;
+  readonly #claudeScanner = new ClaudeUsageScanner();
+  /** Scans run one at a time; a request queued behind another reads only what is new by then. */
+  #claudeQueue: Promise<unknown> = Promise.resolve();
+  /** The last complete reply per window. An incomplete reply is never reused: the next request reads on. */
+  readonly #claudeDone = new Map<UsageClaudeDays, { value: UsageClaudeReply; readAt: number }>();
 
   constructor(options: UsageReaderOptions) {
+    this.#home = options.home ?? os.homedir();
     this.#command = options.command;
     this.#cwd = options.cwd;
     this.#runner = options.runner ?? defaultQuotaRunner;
@@ -498,9 +414,20 @@ class OmpUsageReader implements UsageControl {
     return read.value;
   }
 
-  async stats(force: boolean): Promise<UsageStatsReply> {
-    const read = await this.#statsCache.get('stats', force, () => this.#readStats());
+  async stats(range: UsageStatsRange, force: boolean): Promise<UsageStatsReply> {
+    const read = await this.#statsCache.get(range, force, () => this.#readStats(range));
     return read.value;
+  }
+
+  async claude(days: UsageClaudeDays, force: boolean): Promise<UsageClaudeReply> {
+    const done = this.#claudeDone.get(days);
+    const maxAgeMs = force ? COMPANY_USAGE_CLAUDE_MIN_INTERVAL_MS : COMPANY_USAGE_CLAUDE_TTL_MS;
+    if (done !== undefined && this.#now() - done.readAt < maxAgeMs) return done.value;
+    const run = this.#claudeQueue.then(() => this.#readClaude(days));
+    this.#claudeQueue = run.catch(() => undefined);
+    const value = await run;
+    if (value.complete) this.#claudeDone.set(days, { value, readAt: this.#now() });
+    return value;
   }
 
   #readLimits(): Promise<UsageLimitsBody> {
@@ -527,10 +454,51 @@ class OmpUsageReader implements UsageControl {
     });
   }
 
-  #readStats(): Promise<UsageStatsReply> {
-    return this.#logged('stats', async () => {
-      const stdout = await this.#runOmp(usageStatsArgv(), COMPANY_USAGE_STATS_TIMEOUT_MS, 'stats');
-      return { generatedAt: this.#iso(), ...parseOmpStatsOutput(stdout) };
+  #readStats(range: UsageStatsRange): Promise<UsageStatsReply> {
+    return this.#logged(`stats ${range}`, async () => {
+      const dbPath = path.join(this.#home, '.omp', 'stats.db');
+      return {
+        generatedAt: this.#iso(),
+        ...readOmpStatsDb({ dbPath, range, nowMs: this.#now() }),
+      };
+    });
+  }
+
+  /** One bounded scan pass, then the window's totals per account. Only names are read from the home folder. */
+  #readClaude(days: UsageClaudeDays): Promise<UsageClaudeReply> {
+    return this.#logged(`claude ${days}d`, async () => {
+      const nowMs = this.#now();
+      const sinceMs = windowStartMs(days, nowMs);
+      const progress = await this.#claudeScanner.scan(
+        {
+          projectsDir: path.join(this.#home, '.claude', 'projects'),
+          minMtimeMs: windowStartMs(COMPANY_USAGE_CLAUDE_MAX_WINDOW_DAYS, nowMs),
+          windowMinMtimeMs: sinceMs,
+          budgetBytes: COMPANY_USAGE_CLAUDE_SCAN_BUDGET_BYTES,
+          chunkBytes: COMPANY_USAGE_CLAUDE_CHUNK_BYTES,
+        },
+        COMPANY_USAGE_CLAUDE_MAX_DEPTH,
+      );
+      const [sessionMap, homeNames] = await Promise.all([
+        fs.promises
+          .readFile(path.join(this.#home, '.claude-session-acc.json'), 'utf8')
+          .catch(() => ''),
+        fs.promises.readdir(this.#home).catch((): string[] => []),
+      ]);
+      const lastMs = this.#claudeScanner.lastActivityMs();
+      return {
+        generatedAt: this.#iso(),
+        days,
+        sinceAt: new Date(sinceMs).toISOString(),
+        ...progress,
+        ...(lastMs === null ? {} : { lastActivityAt: new Date(lastMs).toISOString() }),
+        accounts: buildClaudeAccounts(
+          this.#claudeScanner.buckets(),
+          parseSessionAccounts(sessionMap),
+          accountsFromHomeNames(homeNames),
+          localDayKey(sinceMs),
+        ),
+      };
     });
   }
 

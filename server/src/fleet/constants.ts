@@ -3,7 +3,12 @@ export const FLEET_CONFIG_PATH_SEGMENTS = ['.pixel-agents', 'fleet.json'] as con
 export const FLEET_COMMAND_KEY_PATH_SEGMENTS = ['.pixel-agents', 'fleet-command-key.pem'] as const;
 export const FLEET_COMMAND_ISSUER = 'board-command';
 /** Same rules as fleet/commandSpec.mjs; the hub and the machine check them again. */
-export const FLEET_COMMAND_VERBS = ['snapshot-push', 'clean-worktree', 'run-tests', 'staging-sync'] as const;
+export const FLEET_COMMAND_VERBS = [
+  'snapshot-push',
+  'clean-worktree',
+  'run-tests',
+  'staging-sync',
+] as const;
 export const FLEET_COMMAND_BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
 export const FLEET_COMMAND_PATH_MAX = 500;
 export const FLEET_FETCH_TIMEOUT_MS = 10_000;
@@ -20,7 +25,8 @@ export const FLEET_REASON_HUB_FALLBACK =
 export const FLEET_MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const FLEET_SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const FLEET_TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
-export const FLEET_TASK_REPOS = ['backend', 'web', 'app', 'all'] as const;
+/** A task repo: backend/web/app/all, or the folder name of any repository under the machine's /data/home. No slash, no leading dot or dash, no shell character. */
+export const FLEET_TASK_REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /** The agent a cloud task starts; claude is the default and keeps the old cloud-giao argv. */
 export const FLEET_TASK_ENGINES = ['claude', 'omp'] as const;
 export const FLEET_PROMPT_MAX = 20_000;
@@ -31,8 +37,10 @@ export const FLEET_ACCOUNT_CACHE_MS = 10 * 60_000;
 export const FLEET_INSTABOX_TIMEOUT_MS = 120_000;
 
 export const FLEET_REASON_BAD_INPUT = 'Tên máy, tên phiên hoặc nội dung việc không hợp lệ.';
-export const FLEET_REASON_NO_TERMINAL = 'Board không có terminal (chạy với --no-terminal hoặc thiếu node-pty).';
-export const FLEET_REASON_NO_MACHINE = 'Không tìm thấy máy này trong các tài khoản InstaBox đã đăng nhập.';
+export const FLEET_REASON_NO_TERMINAL =
+  'Board không có terminal (chạy với --no-terminal hoặc thiếu node-pty).';
+export const FLEET_REASON_NO_MACHINE =
+  'Không tìm thấy máy này trong các tài khoản InstaBox đã đăng nhập.';
 
 /** lavish-axi on every cloud machine listens on this loopback port (LAVISH_AXI_PORT in the cloud bundle). */
 export const FLEET_LAVISH_REMOTE_PORT = 4800;
@@ -50,7 +58,8 @@ export const FLEET_DIFF_NEW_FILE_BYTES = 20_000;
 /** The board's own scrollback for one cloud tmux session: how many lines are read, and the most bytes sent (the newest are kept). */
 export const FLEET_HISTORY_LINES = 50_000;
 export const FLEET_HISTORY_MAX_BYTES = 1_500_000;
-export const FLEET_REASON_NOT_REPORTED = 'Máy này chưa báo repository đó cho hub (đợi 30 giây rồi thử lại).';
+export const FLEET_REASON_NOT_REPORTED =
+  'Máy này chưa báo repository đó cho hub (đợi 30 giây rồi thử lại).';
 /** A tmux pane peek: one marker line per session in the dump, and how many bottom lines of each pane are read. */
 export const FLEET_PEEK_MARKER = '@@BOARD-PEEK@@';
 export const FLEET_PEEK_TAIL_LINES = 25;
@@ -72,7 +81,13 @@ export const FLEET_PROMPT_PEEK_TIMEOUT_S = 25;
 export const FLEET_HUB_TASK_LIMIT = 30;
 
 /** Branches no remote command or cleanup step may name; the hub and the machine refuse them again (fleet/commandSpec.mjs). */
-export const FLEET_PROTECTED_BRANCHES: readonly string[] = ['main', 'master', 'prod', 'production', 'staging'];
+export const FLEET_PROTECTED_BRANCHES: readonly string[] = [
+  'main',
+  'master',
+  'prod',
+  'production',
+  'staging',
+];
 /** After staging, how often and how long the board looks for the branch on the hub (the machine fetches every cycle). */
 export const FLEET_CLEANUP_READBACK_TRIES = 12;
 export const FLEET_CLEANUP_READBACK_GAP_MS = 10_000;

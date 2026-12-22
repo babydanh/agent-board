@@ -6,13 +6,32 @@ import { type FleetCommandContext, handleFleetMessage } from '../src/fleet/handl
 import type { FleetHubClient } from '../src/fleet/hubClient.js';
 
 const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
-const brokenHub: FleetHubClient = { fetchFleet: async () => { throw new Error('Fleet hub responded with 502.'); } };
-const noTmux = { readRunningTmux: async () => { throw new Error('no instabox'); } } as unknown as CloudControl;
-const localGuard: GitGuardReport = { machine: 'local', scannedAt: '2026-11-02T00:00:00.000Z', repos: [], risks: [] };
+const brokenHub: FleetHubClient = {
+  fetchFleet: async () => {
+    throw new Error('Fleet hub responded with 502.');
+  },
+};
+const noTmux = {
+  readRunningTmux: async () => {
+    throw new Error('no instabox');
+  },
+} as unknown as CloudControl;
+const localGuard: GitGuardReport = {
+  machine: 'local',
+  scannedAt: '2026-11-02T00:00:00.000Z',
+  repos: [],
+  risks: [],
+};
 
 function ask(context: Partial<FleetCommandContext>) {
   const sent: ServerMessage[] = [];
-  handleFleetMessage({ type: 'fleetRequest', requestId: REQUEST_ID }, (m) => sent.push(m), { ledger: null, privileged: true, fleet: brokenHub, cloud: noTmux, ...context });
+  handleFleetMessage({ type: 'fleetRequest', requestId: REQUEST_ID }, (m) => sent.push(m), {
+    ledger: null,
+    privileged: true,
+    fleet: brokenHub,
+    cloud: noTmux,
+    ...context,
+  });
   return sent;
 }
 

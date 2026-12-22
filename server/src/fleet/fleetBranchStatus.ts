@@ -1,6 +1,14 @@
-import type { FleetLocalBranchSnapshot, FleetPullRequest, LedgerView } from '../../../core/src/messages.js';
+import type {
+  FleetLocalBranchSnapshot,
+  FleetPullRequest,
+  LedgerView,
+} from '../../../core/src/messages.js';
 import type { GitRunner } from '../ledger/git.js';
-import { type FleetPullRequestLookup, type FleetPullRequestQuery,githubRepositoryFromOrigin } from './branchPullRequests.js';
+import {
+  type FleetPullRequestLookup,
+  type FleetPullRequestQuery,
+  githubRepositoryFromOrigin,
+} from './branchPullRequests.js';
 import type { FleetHubResponse } from './hubClient.js';
 
 const ORIGIN_OPTIONS = { timeoutMs: 5_000, okCodes: [0], maxBytes: 4_096 } as const;
@@ -29,10 +37,19 @@ export async function collectFleetBranchPullRequests(
   deps: FleetBranchPullRequestDeps,
 ): Promise<FleetBranchPullRequestSnapshot> {
   const localRows: { snapshot: FleetLocalBranchSnapshot; query?: FleetPullRequestQuery }[] = [];
-  const cloudRows: { machine: string; path: string; branch: string; query?: FleetPullRequestQuery }[] = [];
+  const cloudRows: {
+    machine: string;
+    path: string;
+    branch: string;
+    query?: FleetPullRequestQuery;
+  }[] = [];
   const queries: FleetPullRequestQuery[] = [];
   const originByRepo = new Map<string, Promise<string | null>>();
-  const openSessions = new Set((localView?.sessions ?? []).filter((session) => session.open).map((session) => session.sessionId));
+  const openSessions = new Set(
+    (localView?.sessions ?? [])
+      .filter((session) => session.open)
+      .map((session) => session.sessionId),
+  );
 
   for (const repo of localView?.repos ?? []) {
     let origin = originByRepo.get(repo.repo);
@@ -90,7 +107,9 @@ export async function collectFleetBranchPullRequests(
 async function readOrigin(repo: string, git: GitRunner): Promise<string | null> {
   try {
     const result = await git.run(repo, ['remote', 'get-url', 'origin'], ORIGIN_OPTIONS);
-    return result.ok && !result.truncated && result.stdout.trim() !== '' ? result.stdout.trim() : null;
+    return result.ok && !result.truncated && result.stdout.trim() !== ''
+      ? result.stdout.trim()
+      : null;
   } catch {
     return null;
   }

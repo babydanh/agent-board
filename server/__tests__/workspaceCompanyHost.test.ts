@@ -26,6 +26,7 @@ import type {
 import type { CompanyBrokerEvent } from '../src/company/companyBroker.js';
 import type { WorkspaceCompanyCoordinatorEffects } from '../src/company/companyCoordinatorRuntime.js';
 import type { CompanyRuntime } from '../src/company/companyRuntime.js';
+import { CompanyClientGate, singleCompanyView } from '../src/company/egress.js';
 import type {
   WorkspaceCompanyHost,
   WorkspaceCompanyHostOptions,
@@ -38,7 +39,7 @@ vi.mock('os', async () => {
 });
 
 const { COMPANY_OWNER_DESCRIPTOR_FILE } = await import('../src/company/constants.js');
-const { resolveCompanyBrokerEndpoint, sendCompanyBrokerRequest } =
+const { companyBrokerSocketDir, resolveCompanyBrokerEndpoint, sendCompanyBrokerRequest } =
   await import('../src/company/companyBroker.js');
 const { CompanyOwnership } = await import('../src/company/companyOwnership.js');
 const { companyNamespaceDir, resolveWorkspaceKey } = await import('../src/company/companyStore.js');
@@ -201,6 +202,11 @@ class FakeRuntime implements CompanyRuntime {
     await this.effects.dispose();
   }
 
+  /** A board frame the owner's runtime emits when the company state moves on. */
+  stateChanged(revision: number): void {
+    this.emit({ type: 'companyStateChanged', revision, changes: [] });
+  }
+
   /** A frame the owner's runtime would emit for a live PTY. */
   terminalData(sessionId: string, runEpoch: number, seq: number): void {
     this.emit({
@@ -304,7 +310,7 @@ async function ownerChannel(workspacePath: string): Promise<{
   return {
     endpoint:
       descriptor.brokerEndpoint ??
-      resolveCompanyBrokerEndpoint(namespaceDir, descriptor.instanceNonce),
+      resolveCompanyBrokerEndpoint(companyBrokerSocketDir(), descriptor.instanceNonce),
     nonce: descriptor.instanceNonce,
     path: path.join(namespaceDir, COMPANY_OWNER_DESCRIPTOR_FILE),
   };
@@ -474,6 +480,31 @@ describe('workspace company host', () => {
     ).rejects.toMatchObject({ code: 'company_role_invalid' });
 
     expect(harness.runtime().openedChats).toEqual([]);
+  });
+
+  // TC-HOST-TAG-01: the board keys folder data by the frame's tag. A snapshot names the folder, so
+  // a live frame without it lands in another scope that no snapshot ever fills.
+  it('tags every live board frame with the folder its snapshot names, for owner and follower', async () => {
+    const owner = await harness.open();
+    const follower = await harness.open({ clientId: 'follower-surface' });
+
+    harness.runtime().stateChanged(1);
+
+    for (const host of [owner, follower]) {
+      const changes = () =>
+        harness.messages.get(host)!.filter((message) => message.type === 'companyStateChanged');
+      await until(() => changes().length > 0);
+      // The gate the VS Code host puts in front of its webview lets them through.
+      const gate = new CompanyClientGate(
+        true,
+        new Map(),
+        singleCompanyView(() => host.services),
+      );
+      for (const change of changes()) {
+        expect(change).toMatchObject({ workspacePath: host.services.workspaceRoot });
+        expect(gate.allowsDelivery({ ...change })).toBe(true);
+      }
+    }
   });
 
   it('gives a session to one viewer: the owner surface and a follower never both see it', async () => {

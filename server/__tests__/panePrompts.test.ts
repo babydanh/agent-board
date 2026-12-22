@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { PANE_PROMPTS_MARKER, PANE_PROMPTS_SCRIPT, parsePanePrompts } from '../src/fleet/panePrompts.js';
+import {
+  PANE_PROMPTS_MARKER,
+  PANE_PROMPTS_SCRIPT,
+  parsePanePrompts,
+} from '../src/fleet/panePrompts.js';
 
 describe('parsePanePrompts', () => {
   it('groups the prompt lines under the session marker that precedes them', () => {
@@ -22,7 +26,15 @@ describe('parsePanePrompts', () => {
   });
 
   it('skips lines that are not valid JSON strings, text before the first marker and empty prompts', () => {
-    const dump = ['warning: tmux', 'P "stray"', `${PANE_PROMPTS_MARKER} s`, 'P not-json', 'P 42', 'P ""', 'P "ok"'].join('\n');
+    const dump = [
+      'warning: tmux',
+      'P "stray"',
+      `${PANE_PROMPTS_MARKER} s`,
+      'P not-json',
+      'P 42',
+      'P ""',
+      'P "ok"',
+    ].join('\n');
 
     expect(parsePanePrompts(dump)).toEqual(new Map([['s', ['ok']]]));
   });

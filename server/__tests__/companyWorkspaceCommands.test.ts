@@ -330,7 +330,10 @@ describe('company folder commands', () => {
 
   it('refuses a folder pick in an untrusted workspace before any dialog opens', async () => {
     expect(
-      await reply({ type: 'companyFolderPick', requestId: REQUEST_ID }, { executionAllowed: false }),
+      await reply(
+        { type: 'companyFolderPick', requestId: REQUEST_ID },
+        { executionAllowed: false },
+      ),
     ).toMatchObject({ ok: false, errorCode: 'workspace_untrusted' });
   });
 });

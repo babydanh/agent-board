@@ -164,13 +164,16 @@ export function createAgyRuns(options: AgyRunsOptions): AgyRuns {
     const ended = entry.ended;
     if (code === 0 && ended?.status === 'SUCCESS') {
       const response = ended.response.trim();
-      if (response === '') end(entry, 'failed', undefined, agyDeniedMessage(ended.deniedActions ?? []));
+      if (response === '')
+        end(entry, 'failed', undefined, agyDeniedMessage(ended.deniedActions ?? []));
       else end(entry, 'finished', clip(response, resultMaxChars));
       return;
     }
-    const reason = ended?.error ?? (ended?.status && ended.status !== 'SUCCESS'
-      ? `${AGY_ERROR_RESULT_MESSAGE} ${ended.status}`
-      : AGY_NO_RESULT_MESSAGE);
+    const reason =
+      ended?.error ??
+      (ended?.status && ended.status !== 'SUCCESS'
+        ? `${AGY_ERROR_RESULT_MESSAGE} ${ended.status}`
+        : AGY_NO_RESULT_MESSAGE);
     end(entry, 'failed', undefined, clip(reason, ERROR_MAX_CHARS));
   }
 
@@ -191,7 +194,9 @@ export function createAgyRuns(options: AgyRunsOptions): AgyRuns {
     };
     runs.set(runId, entry);
     try {
-      const child = spawn(AGY_COMMAND, agyWorkerArgs(timeoutMs, input.conversationId), { cwd: input.cwd });
+      const child = spawn(AGY_COMMAND, agyWorkerArgs(timeoutMs, input.conversationId), {
+        cwd: input.cwd,
+      });
       entry.child = child;
       entry.pid = child.pid;
       const lines = createLineSplitter(LINE_MAX_CHARS, (line) => onLine(entry, line));

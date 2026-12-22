@@ -46,13 +46,16 @@ import type {
 } from '../../../core/src/company.js';
 import type { ServerMessage, SquadSettings } from '../../../core/src/messages.js';
 import { registerWorkItemService } from '../library/workItemRegistry.js';
-import { createAgyTurnRunner } from './agyCode/agyTurnRunner.js';
-import { createClaudeTurnRunner, createEngineRunner } from './claudeCode/claudeTurnRunner.js';
+import { rustSlice } from '../rust/slices.js';
+import { rustSquad } from '../rust/squad.js';
+import { rustWorkItems } from '../rust/workItems.js';
+import { createEngineRunner } from './claudeCode/claudeTurnRunner.js';
 import type { CompanyCommandServices, CompanyTerminalGateway } from './clientCommands.js';
 import {
   type CompanyBrokerEvent,
   type CompanyBrokerHandle,
   type CompanyBrokerRequest,
+  companyBrokerSocketDir,
   createCompanyBrokerServer,
   resolveCompanyBrokerEndpoint,
 } from './companyBroker.js';
@@ -107,7 +110,7 @@ import {
 } from './hostModelRoles.js';
 import type { OmpRunnerCommand } from './ompRunner.js';
 import { SQUAD_LEADER_REPLY_SCHEMA } from './squad/squadLeaderSchema.js';
-import { capSquadLeaderThinking, createOmpLeaderRunner } from './squad/squadRunner.js';
+import { capSquadLeaderThinking } from './squad/squadRunner.js';
 import { type SquadWiring, startSquad } from './squad/squadWiring.js';
 import { UsageLedger } from './usageService.js';
 import type { PrerequisiteCheck } from './verificationRunner.js';
@@ -115,6 +118,7 @@ import { JUDGE_REPLY_SCHEMA } from './workItems/judgeSchema.js';
 import { SQUAD_SETTINGS_DEFAULT } from './workItems/squadSettings.js';
 import {
   NO_LEDGER,
+  runnersSlice,
   startWorkItems,
   type WorkItemHerdr,
   type WorkItemLedger,
@@ -283,9 +287,10 @@ export async function readCompanyOwnerDescriptor(
  * it does not, the same derivation the owner used is repeated from its nonce,
  * so both halves always agree on one address.
  */
-function ownerEndpoint(descriptor: CompanyOwnerDescriptor, socketDir: string): string {
+function ownerEndpoint(descriptor: CompanyOwnerDescriptor): string {
   return (
-    descriptor.brokerEndpoint ?? resolveCompanyBrokerEndpoint(socketDir, descriptor.instanceNonce)
+    descriptor.brokerEndpoint ??
+    resolveCompanyBrokerEndpoint(companyBrokerSocketDir(), descriptor.instanceNonce)
   );
 }
 
@@ -941,13 +946,56 @@ function readOptionalRole(body: Record<string, unknown>): CompanyRole | undefine
   return value as CompanyRole;
 }
 
+/** What failed disposal steps left: the first failure, and the `settled` of every one still saving. */
+interface StepFailures {
+  failure?: unknown;
+  settled: Promise<unknown>[];
+}
+
 /** Run one disposal step, remembering the first failure instead of aborting. */
-async function runStep(state: { failure?: unknown }, step: () => Promise<void>): Promise<void> {
+async function runStep(state: StepFailures, step: () => Promise<void> | void): Promise<void> {
   try {
     await step();
   } catch (error) {
     state.failure ??= error;
+    const settled = settledOf(error);
+    if (settled !== undefined) state.settled.push(settled);
   }
+}
+
+/** The `settled` a Rust stub's rejection carries while its folder is still saving (design §12b.4.8). */
+function settledOf(error: unknown): Promise<unknown> | undefined {
+  const settled = (error as { settled?: unknown } | null)?.settled;
+  return settled instanceof Promise ? settled : undefined;
+}
+
+/**
+ * The open's own error, with the first cleanup failure (e.g. a Rust close still saving) as its
+ * `cause`, so the cleanup never hides why the open failed. An error that already has a cause keeps
+ * it; the lock release still waits for every `settled` either way.
+ */
+function withCleanupCause(error: unknown, cleanupFailure: unknown): unknown {
+  if (cleanupFailure === undefined) return error;
+  if (!(error instanceof Error)) return new Error(String(error), { cause: cleanupFailure });
+  if (error.cause === undefined) error.cause = cleanupFailure;
+  return error;
+}
+
+/**
+ * Hand the lock on now, or only once every failed step's `settled` has resolved: until then a
+ * Rust close may still write the folder, so no other board may own it.
+ */
+async function releaseAfterSettled(
+  state: StepFailures,
+  ownership: CompanyOwnership,
+): Promise<void> {
+  if (state.settled.length === 0) {
+    await runStep(state, () => ownership.release());
+    return;
+  }
+  void Promise.allSettled(state.settled)
+    .then(() => ownership.release())
+    .catch(() => undefined);
 }
 
 // ── Composition ────────────────────────────────────────────────
@@ -964,7 +1012,7 @@ async function runStep(state: { failure?: unknown }, step: () => Promise<void>):
  * apart.
  */
 export async function openWorkspaceCompany(
-  options: WorkspaceCompanyHostOptions,
+  hostOptions: WorkspaceCompanyHostOptions,
 ): Promise<WorkspaceCompanyHost> {
   // One read answers the whole board: the host OMP's own `modelRoles` decide
   // what every Company role runs on. It happens here — once per surface start,
@@ -974,16 +1022,34 @@ export async function openWorkspaceCompany(
   // OMP, an unreadable payload or a timeout keeps the documented fallback models
   // and says which in the line below.
   const modelRoles = await readCompanyModelRoles({
-    command: hostModelRolesCommand(options),
-    cwd: options.workspacePath,
+    command: hostModelRolesCommand(hostOptions),
+    cwd: hostOptions.workspacePath,
   });
   reportBoardModelRoles(modelRoles);
-  const store = await CompanyStore.open(options.workspacePath, modelRoles);
+  const store = await CompanyStore.open(hostOptions.workspacePath, modelRoles);
+  const options: WorkspaceCompanyHostOptions = {
+    ...hostOptions,
+    onMessage: (message) => hostOptions.onMessage(folderFrame(message, store.workspacePath)),
+  };
   const ownership = options.ownership ?? new CompanyOwnership();
   const role = await ownership.acquire(store.workspaceKey);
   return role === 'owner'
     ? openOwnerCompanyHost(options, store, ownership, modelRoles)
     : openFollowerCompanyHost(options, store, ownership);
+}
+
+/**
+ * A live frame as the board receives it: tagged with the folder that snapshots name, so both land
+ * in the same folder of the board. Terminal frames stay untagged, since the session's lease
+ * decides who gets them.
+ */
+export function folderFrame(
+  message: ServerMessage,
+  workspacePath: string,
+): ServerMessage & { workspacePath?: string } {
+  return COMPANY_HOST_TERMINAL_MESSAGE_TYPES[message.type] === true
+    ? message
+    : { ...message, workspacePath };
 }
 
 /**
@@ -1042,7 +1108,7 @@ async function openOwnerCompanyHost(
     await ownership.release().catch(() => undefined);
     throw companyHostError('owner_descriptor_unreadable');
   }
-  const endpoint = ownerEndpoint(descriptor, store.namespaceDir);
+  const endpoint = ownerEndpoint(descriptor);
 
   const events = new OwnerEventRegistry();
   let runtime: CompanyRuntime | null = null;
@@ -1068,7 +1134,7 @@ async function openOwnerCompanyHost(
     else events.publish(message);
   };
 
-  const cleanup: { failure?: unknown } = {};
+  const cleanup: StepFailures = { settled: [] };
   try {
     broker = await createCompanyBrokerServer({
       endpoint,
@@ -1124,7 +1190,11 @@ async function openOwnerCompanyHost(
     // Each leader or judge turn reads its engine and models from the folder's squad settings.
     const squadSettingsNow = (): SquadSettings =>
       workItemsWiring?.service.currentSettings() ?? SQUAD_SETTINGS_DEFAULT;
-    workItemsWiring = await startWorkItems({
+    workItemsWiring = await rustSlice(
+      'workItems',
+      rustWorkItems,
+      () => startWorkItems,
+    )({
       workspacePath: store.workspacePath,
       namespaceDir: store.namespaceDir,
       herdr: options.herdr,
@@ -1132,7 +1202,7 @@ async function openOwnerCompanyHost(
       publish,
       judge: createEngineRunner({
         engine: () => squadSettingsNow().engineJudge,
-        omp: createOmpLeaderRunner({
+        omp: runnersSlice().ompLeader({
           command: hostModelRolesCommand(options),
           cwd: store.workspacePath,
           model: modelRoles.assignments.judge.model,
@@ -1142,13 +1212,13 @@ async function openOwnerCompanyHost(
               : modelRoles.assignments.judge.thinking,
           label: 'Giám khảo',
         }),
-        claude: createClaudeTurnRunner({
+        claude: runnersSlice().claudeTurn({
           cwd: store.workspacePath,
           label: 'Giám khảo',
           model: () => squadSettingsNow().claudeModelJudge,
           schema: JUDGE_REPLY_SCHEMA,
         }),
-        agy: createAgyTurnRunner({
+        agy: runnersSlice().agyTurn({
           cwd: store.workspacePath,
           label: 'Giám khảo',
           schema: JUDGE_REPLY_SCHEMA,
@@ -1165,7 +1235,11 @@ async function openOwnerCompanyHost(
     // model (omp `default`), not the director's. Measured 24/10: glm-5.3 high took 78 s on a short
     // split and over 4 min on a real one; gpt-6-luna high took 21 s.
     const leaderModel = modelRoles.assignments.chat;
-    squadWiring = await startSquad({
+    squadWiring = await rustSlice(
+      'squad',
+      rustSquad,
+      () => startSquad,
+    )({
       workspacePath: store.workspacePath,
       namespaceDir: store.namespaceDir,
       herdr: options.herdr,
@@ -1173,19 +1247,19 @@ async function openOwnerCompanyHost(
       workItems: workItemsWiring.service,
       leader: createEngineRunner({
         engine: () => squadSettingsNow().engineLeader,
-        omp: createOmpLeaderRunner({
+        omp: runnersSlice().ompLeader({
           command: hostModelRolesCommand(options),
           cwd: store.workspacePath,
           model: leaderModel.model,
           thinking: capSquadLeaderThinking(leaderModel.thinking),
         }),
-        claude: createClaudeTurnRunner({
+        claude: runnersSlice().claudeTurn({
           cwd: store.workspacePath,
           label: 'Trưởng đội',
           model: () => squadSettingsNow().claudeModelLeader,
           schema: SQUAD_LEADER_REPLY_SCHEMA,
         }),
-        agy: createAgyTurnRunner({
+        agy: runnersSlice().agyTurn({
           cwd: store.workspacePath,
           label: 'Trưởng đội',
           schema: SQUAD_LEADER_REPLY_SCHEMA,
@@ -1195,17 +1269,24 @@ async function openOwnerCompanyHost(
     });
   } catch (error) {
     // Reverse order, and always: a half-composed owner would hold the lock and
-    // refuse every command sent to it.
+    // refuse every command sent to it. A Rust start that failed or timed out may
+    // still have built its instance: its rejection carries that dispose's `settled`.
+    const failedStart = settledOf(error);
+    if (failedStart !== undefined) cleanup.settled.push(failedStart);
+    const openSquad = squadWiring;
+    const openWorkItems = workItemsWiring;
+    await runStep(cleanup, () => openSquad?.dispose());
     unregisterWorkItems?.();
     unregisterWorkItems = null;
+    await runStep(cleanup, () => openWorkItems?.dispose());
     await runStep(cleanup, async () => {
       await runtime?.dispose();
     });
     await runStep(cleanup, async () => {
       await broker?.dispose();
     });
-    await runStep(cleanup, async () => ownership.release());
-    throw cleanup.failure ?? error;
+    await releaseAfterSettled(cleanup, ownership);
+    throw withCleanupCause(error, cleanup.failure);
   }
 
   const ownerCoordinator = coordinator;
@@ -1239,14 +1320,14 @@ async function openOwnerCompanyHost(
       // Stop accepting commands, quiesce owned runs, close the channel, and
       // only then hand the lock to whoever asks next.
       disposed = true;
-      const steps: { failure?: unknown } = {};
+      const steps: StepFailures = { settled: [] };
       await runStep(steps, async () => ownerSquad.dispose());
       unregisterWorkItems?.();
       unregisterWorkItems = null;
       await runStep(steps, async () => ownerWorkItems.dispose());
       await runStep(steps, async () => ownerCoordinator.dispose());
       await runStep(steps, async () => ownerBroker.dispose());
-      await runStep(steps, async () => ownership.release());
+      await releaseAfterSettled(steps, ownership);
       if (steps.failure !== undefined) throw steps.failure;
     },
   };
@@ -1265,7 +1346,7 @@ async function openFollowerCompanyHost(
     await ownership.release().catch(() => undefined);
     throw companyHostError('owner_unavailable');
   }
-  const endpoint = ownerEndpoint(descriptor, store.namespaceDir);
+  const endpoint = ownerEndpoint(descriptor);
   const proxy = new CompanyFollowerProxy({
     endpoint,
     nonce: descriptor.instanceNonce,

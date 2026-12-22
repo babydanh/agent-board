@@ -8,9 +8,30 @@ import { lastAgentReply, lastAssistantText, transcriptFile } from '../src/herdr/
 
 const SESSION = '1f2e3d4c-5b6a-4789-8abc-def012345678';
 
-const claudeText = (text: string) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
-const claudeTool = () => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] } });
-const ompText = (text: string) => JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text }] } });
+const claudeText = (text: string) =>
+  JSON.stringify({
+    type: 'assistant',
+    message: { role: 'assistant', content: [{ type: 'text', text }] },
+  });
+const claudeTool = () =>
+  JSON.stringify({
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }],
+    },
+  });
+const ompText = (text: string) =>
+  JSON.stringify({
+    type: 'message',
+    message: {
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'x' },
+        { type: 'text', text },
+      ],
+    },
+  });
 const user = () => JSON.stringify({ type: 'user', message: { role: 'user', content: 'hỏi' } });
 
 describe('lastAgentReply', () => {
@@ -22,8 +43,20 @@ describe('lastAgentReply', () => {
   it('finds a Claude session by id in any project folder and returns its last text reply, skipping tool calls', async () => {
     dir = mkdtempSync(join(tmpdir(), 'agent-reply-'));
     mkdirSync(join(dir, 'V--repo'));
-    writeFileSync(join(dir, 'V--repo', `${SESSION}.jsonl`), [user(), claudeText('Bản cũ'), user(), claudeText('## Báo cáo\n- route A'), claudeTool(), ''].join('\n'));
-    expect(await lastAgentReply({ kind: 'claude', sessionId: SESSION }, dir)).toBe('## Báo cáo\n- route A');
+    writeFileSync(
+      join(dir, 'V--repo', `${SESSION}.jsonl`),
+      [
+        user(),
+        claudeText('Bản cũ'),
+        user(),
+        claudeText('## Báo cáo\n- route A'),
+        claudeTool(),
+        '',
+      ].join('\n'),
+    );
+    expect(await lastAgentReply({ kind: 'claude', sessionId: SESSION }, dir)).toBe(
+      '## Báo cáo\n- route A',
+    );
   });
 
   it('reads an omp session file, and answers undefined for an unknown session or another agent kind', async () => {

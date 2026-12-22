@@ -99,7 +99,9 @@ export function LibraryCards({ cards }: { cards: readonly LibraryCard[] }) {
           {card.description !== undefined && (
             <p className="mt-2 text-sm leading-relaxed text-text-secondary">{card.description}</p>
           )}
-          {card.detail !== undefined && <p className="mt-3 text-xs text-text-muted">{card.detail}</p>}
+          {card.detail !== undefined && (
+            <p className="mt-3 text-xs text-text-muted">{card.detail}</p>
+          )}
           {card.tags !== undefined && card.tags.length > 0 && (
             <ul className="mt-3 flex flex-wrap gap-1.5">
               {card.tags.map((tag) => (
@@ -140,11 +142,20 @@ export function LibraryEmpty({ title, description }: { title: string; descriptio
   return (
     <section className="rounded-(--company-radius-md) border border-dashed border-border bg-panel px-5 py-8 text-center">
       <h2 className="font-medium text-text">{title}</h2>
-      <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-text-secondary">{description}</p>
+      <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-text-secondary">
+        {description}
+      </p>
     </section>
   );
 }
 
 export function LibraryError({ message }: { message: string }) {
-  return <p role="alert" className="rounded-(--company-radius-md) border border-danger/40 bg-panel px-4 py-3 text-sm text-danger">{message}</p>;
+  return (
+    <p
+      role="alert"
+      className="rounded-(--company-radius-md) border border-danger/40 bg-panel px-4 py-3 text-sm text-danger"
+    >
+      {message}
+    </p>
+  );
 }

@@ -31,6 +31,7 @@ import {
   COMPANY_BROKER_MAX_FRAME_BYTES,
   COMPANY_BROKER_MIN_NONCE_LENGTH,
   COMPANY_BROKER_PROTOCOL_VERSION,
+  companyBrokerSocketDir,
   createCompanyBrokerServer,
   isLocalBrokerEndpoint,
   resolveCompanyBrokerEndpoint,
@@ -730,4 +731,26 @@ describe('company broker', () => {
       expect(path.dirname(hostile)).toBe(socketDir);
     }
   });
+
+  // TC-BROKER-SOCK-01: a folder's namespace under the home is longer than sun_path; listen()
+  // cut the name short, bound another file, and the owner-only chmod then failed.
+  it.skipIf(process.platform === 'win32')(
+    'keeps owner sockets in a private per-user directory short enough for sun_path',
+    () => {
+      const dir = companyBrokerSocketDir();
+      expect(dir).toBe(`/tmp/pa-${process.getuid?.()}`);
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+      expect(Buffer.byteLength(resolveCompanyBrokerEndpoint(dir, nonce))).toBeLessThanOrEqual(103);
+
+      const deep = path.join(socketDir, 'd'.repeat(90));
+      fs.mkdirSync(deep);
+      let code: unknown;
+      try {
+        resolveCompanyBrokerEndpoint(deep, nonce);
+      } catch (err) {
+        code = (err as CompanyError).code;
+      }
+      expect(code).toBe('company_broker_socket_path_too_long');
+    },
+  );
 });

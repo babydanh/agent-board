@@ -120,18 +120,14 @@ describe('credential entries are never listed or copied', () => {
     expect(claudeMcpConfigJson(config, PROJECT, ['github'])).toBe(NO_SERVERS);
   });
 
-  it.each([
-    'api_key',
-    'CLIENT_SECRET',
-    'DB_PASSWORD',
-    'GH_PAT',
-    'AUTH_HEADER',
-    'MY_CREDENTIALS',
-  ])('refuses a server whose env names a credential: %s', (name) => {
-    const config = { mcpServers: { svc: { command: 'svc-mcp', env: { [name]: SECRET } } } };
-    expect(claudeMcpServerNames(config, [])).toEqual([]);
-    expect(claudeMcpConfigJson(config, PROJECT, ['svc'])).toBe(NO_SERVERS);
-  });
+  it.each(['api_key', 'CLIENT_SECRET', 'DB_PASSWORD', 'GH_PAT', 'AUTH_HEADER', 'MY_CREDENTIALS'])(
+    'refuses a server whose env names a credential: %s',
+    (name) => {
+      const config = { mcpServers: { svc: { command: 'svc-mcp', env: { [name]: SECRET } } } };
+      expect(claudeMcpServerNames(config, [])).toEqual([]);
+      expect(claudeMcpConfigJson(config, PROJECT, ['svc'])).toBe(NO_SERVERS);
+    },
+  );
 
   it('refuses a server whose headers are written inline', () => {
     const config = {
@@ -184,13 +180,22 @@ describe('credential entries are never listed or copied', () => {
   });
 
   it('refuses a url with user info or a query string, and args that carry a credential', () => {
-    expect(isShareableEntry({ type: 'http', url: 'https://user:pw@mcp.example.com/mcp' })).toBe(false);
-    expect(isShareableEntry({ type: 'http', url: 'https://mcp.example.com/mcp?key=abc' })).toBe(false);
+    expect(isShareableEntry({ type: 'http', url: 'https://user:pw@mcp.example.com/mcp' })).toBe(
+      false,
+    );
+    expect(isShareableEntry({ type: 'http', url: 'https://mcp.example.com/mcp?key=abc' })).toBe(
+      false,
+    );
     expect(isShareableEntry({ command: 'x', args: ['--api-key', 'abc'] })).toBe(false);
     expect(isShareableEntry({ command: 'x', args: ['--token=abc'] })).toBe(false);
     expect(isShareableEntry({ command: 'x', args: ['ghp_0123456789abcdefghij'] })).toBe(false);
     expect(isShareableEntry({ type: 'http', url: 'http://127.0.0.1:18420/mcp' })).toBe(true);
-    expect(isShareableEntry({ command: 'ripwire.exe', args: ['--mcp', '--top-k=150', '--exclude=.git'] })).toBe(true);
+    expect(
+      isShareableEntry({
+        command: 'ripwire.exe',
+        args: ['--mcp', '--top-k=150', '--exclude=.git'],
+      }),
+    ).toBe(true);
   });
 });
 

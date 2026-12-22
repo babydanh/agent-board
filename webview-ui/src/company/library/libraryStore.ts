@@ -67,9 +67,15 @@ export interface LibraryStore {
   getSnapshot: () => LibraryState;
   accept: (message: ServerMessage) => void;
   requestSnapshot: (section: LibrarySection, refresh?: boolean) => string;
-  searchStorage: (kind: LibraryStorageKind, options?: Omit<LibraryStorageSearchRequest, 'type' | 'requestId' | 'kind'>) => string;
+  searchStorage: (
+    kind: LibraryStorageKind,
+    options?: Omit<LibraryStorageSearchRequest, 'type' | 'requestId' | 'kind'>,
+  ) => string;
   previewSkill: (id: string, sourceId?: string) => string;
-  setClaudeRole: (name: string, updates: Omit<LibraryClaudeRoleSet, 'type' | 'requestId' | 'name'>) => string;
+  setClaudeRole: (
+    name: string,
+    updates: Omit<LibraryClaudeRoleSet, 'type' | 'requestId' | 'name'>,
+  ) => string;
   /** Turns Claude user skills to `name-only` in ~/.claude/settings.json (skills already narrowed are left alone). */
   setSkillMode: (names: readonly string[]) => string;
   restoreWorkItem: (workItemId: string) => string;
@@ -107,13 +113,20 @@ function requestSection(request: LibraryRequest): string {
   switch (request.type) {
     case 'librarySnapshotRequest':
       return request.section === 'storage' ? 'storage:workItems' : request.section;
-    case 'libraryStorageSearchRequest': return `storage:${request.kind}`;
-    case 'librarySkillPreviewRequest': return `skill:${request.id}`;
-    case 'libraryWorkItemRestore': return 'command:restoreWorkItem';
-    case 'libraryAccountLogin': return 'command:login';
-    case 'libraryMcpCheckRequest': return 'command:checkMcp';
-    case 'libraryClaudeRoleSet': return 'command:setClaudeRole';
-    case 'librarySkillModeSet': return 'command:setSkillMode';
+    case 'libraryStorageSearchRequest':
+      return `storage:${request.kind}`;
+    case 'librarySkillPreviewRequest':
+      return `skill:${request.id}`;
+    case 'libraryWorkItemRestore':
+      return 'command:restoreWorkItem';
+    case 'libraryAccountLogin':
+      return 'command:login';
+    case 'libraryMcpCheckRequest':
+      return 'command:checkMcp';
+    case 'libraryClaudeRoleSet':
+      return 'command:setClaudeRole';
+    case 'librarySkillModeSet':
+      return 'command:setSkillMode';
   }
 }
 
@@ -121,13 +134,20 @@ function requestKey(request: LibraryRequest): string {
   switch (request.type) {
     case 'librarySnapshotRequest':
       return request.section === 'storage' ? 'storage:workItems' : `snapshot:${request.section}`;
-    case 'libraryStorageSearchRequest': return `storage:${request.kind}`;
-    case 'librarySkillPreviewRequest': return `skill:${request.id}:${request.sourceId ?? ''}`;
-    case 'libraryWorkItemRestore': return `restore:${request.workItemId}`;
-    case 'libraryAccountLogin': return `login:${request.tool}`;
-    case 'libraryMcpCheckRequest': return `mcp:${request.name}`;
-    case 'libraryClaudeRoleSet': return `claudeRole:${request.name}`;
-    case 'librarySkillModeSet': return 'skillMode';
+    case 'libraryStorageSearchRequest':
+      return `storage:${request.kind}`;
+    case 'librarySkillPreviewRequest':
+      return `skill:${request.id}:${request.sourceId ?? ''}`;
+    case 'libraryWorkItemRestore':
+      return `restore:${request.workItemId}`;
+    case 'libraryAccountLogin':
+      return `login:${request.tool}`;
+    case 'libraryMcpCheckRequest':
+      return `mcp:${request.name}`;
+    case 'libraryClaudeRoleSet':
+      return `claudeRole:${request.name}`;
+    case 'librarySkillModeSet':
+      return 'skillMode';
   }
 }
 
@@ -144,12 +164,16 @@ function responseMatches(request: LibraryRequest, message: LibraryServerMessage)
     case 'libraryStorageSearchResult':
       return (
         (request.type === 'libraryStorageSearchRequest' && request.kind === message.kind) ||
-        (request.type === 'librarySnapshotRequest' && request.section === 'storage' && message.kind === 'workItems')
+        (request.type === 'librarySnapshotRequest' &&
+          request.section === 'storage' &&
+          message.kind === 'workItems')
       );
     case 'librarySkillPreview':
-      return request.type === 'librarySkillPreviewRequest' &&
+      return (
+        request.type === 'librarySkillPreviewRequest' &&
         request.id === message.id &&
-        request.sourceId === message.sourceId;
+        request.sourceId === message.sourceId
+      );
     case 'libraryCommandResult':
       return (
         (request.type === 'libraryWorkItemRestore' && message.command === 'restoreWorkItem') ||
@@ -216,12 +240,25 @@ export function createLibraryStore(options: LibraryStoreOptions): LibraryStore {
     else delete errors[section];
 
     switch (message.type) {
-      case 'libraryAccountsSnapshot': commit({ ...state, accounts: message, pending, errors }); return;
-      case 'libraryClaudeRolesSnapshot': commit({ ...state, claudeRoles: message, pending, errors }); return;
-      case 'librarySkillsSnapshot': commit({ ...state, skills: message, pending, errors }); return;
-      case 'libraryMcpSnapshot': commit({ ...state, mcp: message, pending, errors }); return;
+      case 'libraryAccountsSnapshot':
+        commit({ ...state, accounts: message, pending, errors });
+        return;
+      case 'libraryClaudeRolesSnapshot':
+        commit({ ...state, claudeRoles: message, pending, errors });
+        return;
+      case 'librarySkillsSnapshot':
+        commit({ ...state, skills: message, pending, errors });
+        return;
+      case 'libraryMcpSnapshot':
+        commit({ ...state, mcp: message, pending, errors });
+        return;
       case 'libraryStorageSearchResult':
-        commit({ ...state, storage: { ...state.storage, [message.kind]: message }, pending, errors });
+        commit({
+          ...state,
+          storage: { ...state.storage, [message.kind]: message },
+          pending,
+          errors,
+        });
         return;
       case 'librarySkillPreview':
         commit({
@@ -232,12 +269,26 @@ export function createLibraryStore(options: LibraryStoreOptions): LibraryStore {
         });
         return;
       case 'libraryCommandResult':
-        commit({ ...state, commandResults: { ...state.commandResults, [message.requestId]: message }, pending, errors });
+        commit({
+          ...state,
+          commandResults: { ...state.commandResults, [message.requestId]: message },
+          pending,
+          errors,
+        });
         if (message.command === 'setClaudeRole' && message.ok) {
-          transmit({ type: 'librarySnapshotRequest', requestId: newRequestId(), section: 'claudeRoles' });
+          transmit({
+            type: 'librarySnapshotRequest',
+            requestId: newRequestId(),
+            section: 'claudeRoles',
+          });
         }
         if (message.command === 'setSkillMode' && message.ok) {
-          transmit({ type: 'librarySnapshotRequest', requestId: newRequestId(), section: 'skills', refresh: true });
+          transmit({
+            type: 'librarySnapshotRequest',
+            requestId: newRequestId(),
+            section: 'skills',
+            refresh: true,
+          });
         }
         return;
     }
@@ -253,18 +304,29 @@ export function createLibraryStore(options: LibraryStoreOptions): LibraryStore {
     requestSnapshot: (section, refresh = false) =>
       transmit({ type: 'librarySnapshotRequest', requestId: newRequestId(), section, refresh }),
     searchStorage: (kind, requestOptions = {}) =>
-      transmit({ type: 'libraryStorageSearchRequest', requestId: newRequestId(), kind, ...requestOptions }),
+      transmit({
+        type: 'libraryStorageSearchRequest',
+        requestId: newRequestId(),
+        kind,
+        ...requestOptions,
+      }),
     previewSkill: (id, sourceId) =>
       transmit({ type: 'librarySkillPreviewRequest', requestId: newRequestId(), id, sourceId }),
     setClaudeRole: (name, updates) =>
       transmit({ type: 'libraryClaudeRoleSet', requestId: newRequestId(), name, ...updates }),
     setSkillMode: (names) =>
-      transmit({ type: 'librarySkillModeSet', requestId: newRequestId(), names: [...names], mode: 'name-only' }),
+      transmit({
+        type: 'librarySkillModeSet',
+        requestId: newRequestId(),
+        names: [...names],
+        mode: 'name-only',
+      }),
     restoreWorkItem: (workItemId) =>
       transmit({ type: 'libraryWorkItemRestore', requestId: newRequestId(), workItemId }),
     loginAccount: (tool, provider) =>
       transmit({ type: 'libraryAccountLogin', requestId: newRequestId(), tool, provider }),
-    checkMcp: (name) => transmit({ type: 'libraryMcpCheckRequest', requestId: newRequestId(), name }),
+    checkMcp: (name) =>
+      transmit({ type: 'libraryMcpCheckRequest', requestId: newRequestId(), name }),
   };
 }
 

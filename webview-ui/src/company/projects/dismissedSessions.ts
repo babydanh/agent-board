@@ -17,7 +17,11 @@ export function parseDismissed(raw: string | null): DismissedSessions {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number'));
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        (entry): entry is [string, number] => typeof entry[1] === 'number',
+      ),
+    );
   } catch {
     return {};
   }
@@ -40,7 +44,11 @@ export function writeDismissed(dismissed: DismissedSessions): void {
 }
 
 /** The map with every ended session in `nodes` added (each once) and entries past their keep time dropped. */
-export function dismissEnded(nodes: readonly ProjectTreeNode[], current: DismissedSessions, now: number): DismissedSessions {
+export function dismissEnded(
+  nodes: readonly ProjectTreeNode[],
+  current: DismissedSessions,
+  now: number,
+): DismissedSessions {
   const next: Record<string, number> = {};
   for (const [key, at] of Object.entries(current)) if (now - at < DISMISSED_KEEP_MS) next[key] = at;
   for (const node of nodes) if (isEndedNode(node)) next[keyOf(node)] ??= now;
@@ -48,7 +56,10 @@ export function dismissEnded(nodes: readonly ProjectTreeNode[], current: Dismiss
 }
 
 /** `nodes` without the dismissed ended sessions; a dismissed one that runs again is shown again. */
-export function withoutDismissed(nodes: readonly ProjectTreeNode[], dismissed: DismissedSessions): readonly ProjectTreeNode[] {
+export function withoutDismissed(
+  nodes: readonly ProjectTreeNode[],
+  dismissed: DismissedSessions,
+): readonly ProjectTreeNode[] {
   if (Object.keys(dismissed).length === 0) return nodes;
   return nodes.filter((node) => !(isEndedNode(node) && keyOf(node) in dismissed));
 }

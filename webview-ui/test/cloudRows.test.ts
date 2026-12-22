@@ -18,11 +18,19 @@ function machine(agentId: string, sessions: readonly string[]): FleetMachineSnap
   };
 }
 
-const taskAction: FleetAction = { requestId: 'r1', kind: 'task', machine: 'danh', session: 'sua-loi-ab12' };
+const taskAction: FleetAction = {
+  requestId: 'r1',
+  kind: 'task',
+  machine: 'danh',
+  session: 'sua-loi-ab12',
+  startedAt: 0,
+};
 
 describe('pendingCloudRow', () => {
   it('holds a row while the task is being created, before tmux exists', () => {
-    expect(pendingCloudRow({ action: taskAction, createdTask: null }, [machine('danh', [])])).toEqual({
+    expect(
+      pendingCloudRow({ action: taskAction, createdTask: null }, [machine('danh', [])]),
+    ).toEqual({
       machine: 'danh',
       session: 'sua-loi-ab12',
     });
@@ -30,18 +38,28 @@ describe('pendingCloudRow', () => {
 
   it('keeps the row after creation until the machine reports the tmux session', () => {
     const created = { machine: 'danh', session: 'sua-loi-ab12' };
-    expect(pendingCloudRow({ action: null, createdTask: created }, [machine('danh', ['other'])])).toEqual(created);
-    expect(pendingCloudRow({ action: null, createdTask: created }, [machine('danh', ['other', 'sua-loi-ab12'])])).toBeNull();
+    expect(
+      pendingCloudRow({ action: null, createdTask: created }, [machine('danh', ['other'])]),
+    ).toEqual(created);
+    expect(
+      pendingCloudRow({ action: null, createdTask: created }, [
+        machine('danh', ['other', 'sua-loi-ab12']),
+      ]),
+    ).toBeNull();
   });
 
   it('shows nothing for other actions or when nothing was created', () => {
-    expect(pendingCloudRow({ action: { ...taskAction, kind: 'terminal' }, createdTask: null }, [])).toBeNull();
+    expect(
+      pendingCloudRow({ action: { ...taskAction, kind: 'terminal' }, createdTask: null }, []),
+    ).toBeNull();
     expect(pendingCloudRow({ action: null, createdTask: null }, [])).toBeNull();
   });
 
   it('matches the reported session on its own machine only', () => {
     const created = { machine: 'danh', session: 'x-1' };
-    expect(pendingCloudRow({ action: null, createdTask: created }, [machine('danh3', ['x-1'])])).toEqual(created);
+    expect(
+      pendingCloudRow({ action: null, createdTask: created }, [machine('danh3', ['x-1'])]),
+    ).toEqual(created);
   });
 });
 

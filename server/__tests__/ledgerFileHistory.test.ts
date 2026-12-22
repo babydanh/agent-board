@@ -26,16 +26,18 @@ describe('ledger file history query', () => {
         return {
           all: (...values) => {
             params = values;
-            return [{
-              ts: '2026-10-21 11:00:00',
-              session_id: 'session-a',
-              agent_kind: 'codex',
-              agent_name: 'Worker',
-              branch: 'feat/a',
-              checkout: 'D:/repo-wt',
-              tool: 'apply_patch',
-              intent: 'Sửa màn hình',
-            }];
+            return [
+              {
+                ts: '2026-10-21 11:00:00',
+                session_id: 'session-a',
+                agent_kind: 'codex',
+                agent_name: 'Worker',
+                branch: 'feat/a',
+                checkout: 'D:/repo-wt',
+                tool: 'apply_patch',
+                intent: 'Sửa màn hình',
+              },
+            ];
           },
         };
       },
@@ -43,16 +45,18 @@ describe('ledger file history query', () => {
     };
     const source = openLedgerSource(dbPath, () => database);
 
-    expect(source.fileHistory('d:/repo/src/a.ts', '2026-10-14 11:00:00')).toEqual([{
-      ts: '2026-10-21 11:00:00',
-      sessionId: 'session-a',
-      agentKind: 'codex',
-      agentName: 'Worker',
-      branch: 'feat/a',
-      checkout: 'D:/repo-wt',
-      tool: 'apply_patch',
-      intent: 'Sửa màn hình',
-    }]);
+    expect(source.fileHistory('d:/repo/src/a.ts', '2026-10-14 11:00:00')).toEqual([
+      {
+        ts: '2026-10-21 11:00:00',
+        sessionId: 'session-a',
+        agentKind: 'codex',
+        agentName: 'Worker',
+        branch: 'feat/a',
+        checkout: 'D:/repo-wt',
+        tool: 'apply_patch',
+        intent: 'Sửa màn hình',
+      },
+    ]);
     expect(sql).toContain('e.path_key = ?');
     expect(sql).toContain('e.ts >= ?');
     expect(sql).toContain('ORDER BY e.ts DESC, e.id DESC LIMIT ?');

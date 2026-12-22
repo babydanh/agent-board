@@ -155,7 +155,8 @@ export function blockerReason(blocker: WorkItemBlocker): string {
   if (blocker.kind === 'capacity') {
     return `Đầy chỗ (${blocker.running ?? 0}/${blocker.limit ?? 0}), chờ chỗ trống.`;
   }
-  if (blocker.kind === 'area') return `Chờ việc #${blocker.sequence ?? 0} trả vùng ${blocker.area ?? ''}.`;
+  if (blocker.kind === 'area')
+    return `Chờ việc #${blocker.sequence ?? 0} trả vùng ${blocker.area ?? ''}.`;
   if (blocker.kind === 'no_member') return 'Chưa có agent rảnh trong repo này.';
   if (blocker.kind === 'busy_checkout') {
     return `Chờ agent khác rảnh, đang làm trong ${blocker.area ?? ''}.`;

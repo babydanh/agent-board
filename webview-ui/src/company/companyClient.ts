@@ -61,7 +61,13 @@ import {
   promptSubmitInput,
 } from './promptSubmission.js';
 import { selectionWith } from './selection.js';
-import { type UsageHistoryDays, usageSlotSent, type UsageState } from './usage/usageState.js';
+import {
+  type UsageClaudeDays,
+  type UsageHistoryDays,
+  usageSlotSent,
+  type UsageState,
+  type UsageStatsRange,
+} from './usage/usageState.js';
 
 export interface SendOutcome {
   ok: boolean;
@@ -524,11 +530,7 @@ export class CompanyClient {
   }
 
   /** Close a work item as done or failed. The verdict is a companyCommandResult. */
-  markWorkItem(
-    workspacePath: string,
-    id: string,
-    verdict: WorkItemVerdict,
-  ): CompanyCommandHandle {
+  markWorkItem(workspacePath: string, id: string, verdict: WorkItemVerdict): CompanyCommandHandle {
     return this.command((requestId) =>
       commands.workItemMark(requestId, workspacePath, id, verdict),
     );
@@ -536,7 +538,9 @@ export class CompanyClient {
 
   /** Remove a work item; `keepWorktree` drops only the card. The verdict is a companyCommandResult. */
   cancelWorkItem(workspacePath: string, id: string, keepWorktree = false): CompanyCommandHandle {
-    return this.command((requestId) => commands.workItemCancel(requestId, workspacePath, id, keepWorktree));
+    return this.command((requestId) =>
+      commands.workItemCancel(requestId, workspacePath, id, keepWorktree),
+    );
   }
 
   /** Judge a review item again. The verdict is a companyCommandResult. */
@@ -642,15 +646,11 @@ export class CompanyClient {
   }
 
   replySquad(workspacePath: string, runId: string, text: string): CompanyCommandHandle {
-    return this.command((requestId) =>
-      commands.squadReply(requestId, workspacePath, runId, text),
-    );
+    return this.command((requestId) => commands.squadReply(requestId, workspacePath, runId, text));
   }
 
   closeSquad(workspacePath: string, runId: string): CompanyCommandHandle {
-    return this.command((requestId) =>
-      commands.squadClose(requestId, workspacePath, runId),
-    );
+    return this.command((requestId) => commands.squadClose(requestId, workspacePath, runId));
   }
 
   /** Save one folder's squad settings. The verdict is a companyCommandResult. */
@@ -809,11 +809,25 @@ export class CompanyClient {
     return handle;
   }
 
-  /** Ask for the token, cost and performance totals. The answer is a usageStats. */
-  requestUsageStats(force = false): CompanyCommandHandle {
-    const handle = this.command((requestId) => commands.usageStatsRequest(requestId, force));
+  /** Ask for omp's token, cost and performance totals over `range`. The answer is a usageStats. */
+  requestUsageStats(range: UsageStatsRange, force = false): CompanyCommandHandle {
+    const handle = this.command((requestId) => commands.usageStatsRequest(requestId, range, force));
     const slots = this.state.usageSlots;
-    this.setUsageSlots({ ...slots, stats: usageSlotSent(slots.stats, handle) });
+    this.setUsageSlots({
+      ...slots,
+      stats: { ...slots.stats, [range]: usageSlotSent(slots.stats[range], handle) },
+    });
+    return handle;
+  }
+
+  /** Ask for Claude Code usage per account over `days` days. The answer is a usageClaude. */
+  requestUsageClaude(days: UsageClaudeDays, force = false): CompanyCommandHandle {
+    const handle = this.command((requestId) => commands.usageClaudeRequest(requestId, days, force));
+    const slots = this.state.usageSlots;
+    this.setUsageSlots({
+      ...slots,
+      claude: { ...slots.claude, [days]: usageSlotSent(slots.claude[days], handle) },
+    });
     return handle;
   }
 

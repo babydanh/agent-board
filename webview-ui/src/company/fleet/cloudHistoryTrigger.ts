@@ -13,5 +13,7 @@ export function shouldOpenHistory(input: {
   now: number;
 }): boolean {
   if (input.deltaY >= 0 || input.viewportY > 0 || input.busy) return false;
-  return input.lastOpenedAt === null || input.now - input.lastOpenedAt >= CLOUD_HISTORY_AUTO_COOLDOWN_MS;
+  return (
+    input.lastOpenedAt === null || input.now - input.lastOpenedAt >= CLOUD_HISTORY_AUTO_COOLDOWN_MS
+  );
 }

@@ -6,8 +6,19 @@ import type {
   GitGuardReport,
   LedgerView,
 } from '../../../core/src/messages.js';
-import { FLEET_HUB_TASK_LIMIT, FLEET_LAVISH_KEY, FLEET_SESSION_NAME, FLEET_STALE_AFTER_MS, FLEET_TASK_SLUG } from './constants.js';
-import type { FleetHubMachine, FleetHubRepo, FleetHubResponse, FleetHubVerdict } from './hubClient.js';
+import {
+  FLEET_HUB_TASK_LIMIT,
+  FLEET_LAVISH_KEY,
+  FLEET_SESSION_NAME,
+  FLEET_STALE_AFTER_MS,
+  FLEET_TASK_SLUG,
+} from './constants.js';
+import type {
+  FleetHubMachine,
+  FleetHubRepo,
+  FleetHubResponse,
+  FleetHubVerdict,
+} from './hubClient.js';
 
 export type FleetMachineState = FleetMachineSnapshot['state'];
 
@@ -23,8 +34,12 @@ export const LOCAL_REPORTER_PREFIX = 'local-';
  * Splits the hub's answer: local reporters count for file overlaps only. They must not become machine cards, get
  * branch analysis or exec, show in the sleepers popup, or be picked to host a cloud task.
  */
-export function splitLocalReporters(response: FleetHubResponse): { cloud: FleetHubResponse; reporters: FleetHubMachine[] } {
-  const isReporter = (machine: FleetHubMachine): boolean => machine.agent_id.startsWith(LOCAL_REPORTER_PREFIX);
+export function splitLocalReporters(response: FleetHubResponse): {
+  cloud: FleetHubResponse;
+  reporters: FleetHubMachine[];
+} {
+  const isReporter = (machine: FleetHubMachine): boolean =>
+    machine.agent_id.startsWith(LOCAL_REPORTER_PREFIX);
   return {
     cloud: { ...response, machines: response.machines.filter((machine) => !isReporter(machine)) },
     reporters: response.machines.filter(isReporter),
@@ -73,13 +88,27 @@ export function computeFleetOverlaps(
   nowMs: number = Date.now(),
 ): FleetOverlapWarning[] {
   const entries = new Map<string, OverlapEntry>();
-  const touch = (repo: FleetHubRepo, repoName: string, file: string, machine: string, ranges: Ranges | null) => {
+  const touch = (
+    repo: FleetHubRepo,
+    repoName: string,
+    file: string,
+    machine: string,
+    ranges: Ranges | null,
+  ) => {
     const path = normalizeRelativePath(file);
     if (path === '') return;
     const key = overlapKey(repoIdentity(repo), path);
     let entry = entries.get(key);
     if (entry === undefined) {
-      entry = { repo: repoName, identity: repoIdentity(repo), path, touches: new Map(), aliases: new Set(), bases: new Map(), local: false };
+      entry = {
+        repo: repoName,
+        identity: repoIdentity(repo),
+        path,
+        touches: new Map(),
+        aliases: new Set(),
+        bases: new Map(),
+        local: false,
+      };
       entries.set(key, entry);
     }
     entry.aliases.add(repoName.toLowerCase());
@@ -90,10 +119,14 @@ export function computeFleetOverlaps(
     }
     const previous = entry.touches.get(machine);
     // Line data wins over a bare file mention; two line lists for one machine are merged.
-    const merged = previous === undefined ? ranges
-      : previous.ranges === null ? ranges
-      : ranges === null ? previous.ranges
-      : [...previous.ranges, ...ranges];
+    const merged =
+      previous === undefined
+        ? ranges
+        : previous.ranges === null
+          ? ranges
+          : ranges === null
+            ? previous.ranges
+            : [...previous.ranges, ...ranges];
     entry.touches.set(machine, { machine, ranges: merged });
   };
 
@@ -101,7 +134,8 @@ export function computeFleetOverlaps(
     for (const repo of machine.repos) {
       const repoName = hubRepoName(repo);
       if (repoName === '') continue;
-      for (const change of repo.changes ?? []) touch(repo, repoName, change.path, machine.agent_id, change.ranges);
+      for (const change of repo.changes ?? [])
+        touch(repo, repoName, change.path, machine.agent_id, change.ranges);
       for (const file of repo.dirty_files) touch(repo, repoName, file, machine.agent_id, null);
     }
   }
@@ -113,13 +147,24 @@ export function computeFleetOverlaps(
     if (classifyFleetMachineState(machine.received_at, nowMs) !== 'online') continue;
     for (const verdict of machine.verdicts ?? []) {
       const identity = verdict.repo.toLowerCase();
-      if (verdict.file === '') { unchecked.push({ identity, machines: [laneMachine(verdict.a), laneMachine(verdict.b)] }); continue; }
+      if (verdict.file === '') {
+        unchecked.push({ identity, machines: [laneMachine(verdict.a), laneMachine(verdict.b)] });
+        continue;
+      }
       const path = normalizeRelativePath(verdict.file);
       if (path === '') continue;
       const key = overlapKey(identity, path);
       exact.set(key, [...(exact.get(key) ?? []), verdict]);
       if (verdict.status === 'conflict' && !entries.has(key)) {
-        entries.set(key, { repo: repositoryName(identity), identity, path, touches: new Map(), aliases: new Set(), bases: new Map(), local: false });
+        entries.set(key, {
+          repo: repositoryName(identity),
+          identity,
+          path,
+          touches: new Map(),
+          aliases: new Set(),
+          bases: new Map(),
+          local: false,
+        });
       }
     }
   }
@@ -143,8 +188,10 @@ export function computeFleetOverlaps(
     let lineLevel = true;
     for (let i = 0; i < touches.length; i++) {
       for (let j = i + 1; j < touches.length; j++) {
-        const a = touches[i], b = touches[j];
-        if (a.ranges !== null && b.ranges !== null && !rangesIntersect(a.ranges, b.ranges)) continue;
+        const a = touches[i],
+          b = touches[j];
+        if (a.ranges !== null && b.ranges !== null && !rangesIntersect(a.ranges, b.ranges))
+          continue;
         if (a.ranges === null || b.ranges === null) lineLevel = false;
         clashing.add(a.machine).add(b.machine);
       }
@@ -158,14 +205,32 @@ export function computeFleetOverlaps(
     // Line numbers only mean the same thing against the same base, so a base difference forces file level.
     const bases = new Set(involved.flatMap((t) => [...(entry.bases.get(t.machine) ?? [])]));
     const baseDiffers = bases.size > 1;
-    const machinesOf = [...new Set([...involved.map((t) => t.machine), ...conflicts.flatMap((pair) => [laneMachine(pair.a), laneMachine(pair.b)])])].sort();
-    const verdict: FleetOverlapWarning['verdict'] = conflicts.length > 0 ? 'conflict'
-      : pairs.length > 0 ? 'auto'
-      : unchecked.some((item) => item.identity === entry.identity && item.machines.every((name) => machinesOf.includes(name))) ? 'incomplete'
-      : undefined;
-    const gitDetail = conflicts.map((pair) => `git: ${laneMachine(pair.a)} ↔ ${laneMachine(pair.b)} xung đột${pair.ranges?.length ? ` dòng ${formatRanges(pair.ranges)}` : ''}`);
+    const machinesOf = [
+      ...new Set([
+        ...involved.map((t) => t.machine),
+        ...conflicts.flatMap((pair) => [laneMachine(pair.a), laneMachine(pair.b)]),
+      ]),
+    ].sort();
+    const verdict: FleetOverlapWarning['verdict'] =
+      conflicts.length > 0
+        ? 'conflict'
+        : pairs.length > 0
+          ? 'auto'
+          : unchecked.some(
+                (item) =>
+                  item.identity === entry.identity &&
+                  item.machines.every((name) => machinesOf.includes(name)),
+              )
+            ? 'incomplete'
+            : undefined;
+    const gitDetail = conflicts.map(
+      (pair) =>
+        `git: ${laneMachine(pair.a)} ↔ ${laneMachine(pair.b)} xung đột${pair.ranges?.length ? ` dòng ${formatRanges(pair.ranges)}` : ''}`,
+    );
     const detail = [
-      ...involved.filter((t) => t.ranges !== null).map((t) => `${t.machine}: dòng ${formatRanges(t.ranges as Ranges)}`),
+      ...involved
+        .filter((t) => t.ranges !== null)
+        .map((t) => `${t.machine}: dòng ${formatRanges(t.ranges as Ranges)}`),
       ...gitDetail,
       ...(verdict === 'auto' ? ['git: tự gộp được'] : []),
     ].join(' · ');
@@ -174,7 +239,11 @@ export function computeFleetOverlaps(
       path: entry.path,
       machines: machinesOf,
       local: entry.local,
-      level: (clashing.size > 0 && lineLevel && !baseDiffers) || conflicts.some((pair) => pair.ranges?.length) ? 'line' : 'file',
+      level:
+        (clashing.size > 0 && lineLevel && !baseDiffers) ||
+        conflicts.some((pair) => pair.ranges?.length)
+          ? 'line'
+          : 'file',
       ...(baseDiffers ? { baseDiffers: true } : {}),
       ...(verdict ? { verdict } : {}),
       detail,
@@ -247,10 +316,16 @@ export function buildFleetSnapshot(
         ...(machine.skill_version ? { skillVersion: machine.skill_version } : {}),
         // Stale = differs from the last bundle dong-bo-cloud.ps1 pushed. A machine that reports none is not judged:
         // its agent or the hub may be older than this field, which would flag every machine at once.
-        ...(expectedSkillVersion && machine.skill_version ? { skillStale: machine.skill_version !== expectedSkillVersion } : {}),
+        ...(expectedSkillVersion && machine.skill_version
+          ? { skillStale: machine.skill_version !== expectedSkillVersion }
+          : {}),
         // Every task the machine remembers, finished too. A list the hub cut short says nothing about the rest: left out.
         ...(machine.viec && machine.viec.length < FLEET_HUB_TASK_LIMIT
-          ? { taskSlugs: machine.viec.map((task) => task.slug).filter((slug) => FLEET_TASK_SLUG.test(slug)) }
+          ? {
+              taskSlugs: machine.viec
+                .map((task) => task.slug)
+                .filter((slug) => FLEET_TASK_SLUG.test(slug)),
+            }
           : {}),
         lavishSessions: (machine.lavish ?? [])
           .filter(
@@ -265,7 +340,8 @@ export function buildFleetSnapshot(
             (session) => typeof session.name === 'string' && FLEET_SESSION_NAME.test(session.name),
           )
           .map((session) => {
-            const engine = agentEngineForKind(session.engine) ?? agentEngineForCommand(session.command);
+            const engine =
+              agentEngineForKind(session.engine) ?? agentEngineForCommand(session.command);
             return {
               name: session.name,
               attached: session.attached === true,
@@ -279,9 +355,7 @@ export function buildFleetSnapshot(
               ...(typeof session.branch === 'string' && session.branch
                 ? { branch: session.branch }
                 : {}),
-              ...(typeof session.cwd === 'string' && session.cwd
-                ? { cwd: session.cwd }
-                : {}),
+              ...(typeof session.cwd === 'string' && session.cwd ? { cwd: session.cwd } : {}),
             };
           }),
         ...(machine.guard ? { guard: machine.guard } : {}),
@@ -303,7 +377,11 @@ function hubRepoName(repo: FleetHubRepo): string {
 
 /** GitHub identity (lower-cased HOST/OWNER/REPO) when the lane reports one, else its folder name. */
 function repoIdentity(repo: FleetHubRepo): string {
-  return (typeof repo.github_repo === 'string' && repo.github_repo !== '' ? repo.github_repo : hubRepoName(repo)).toLowerCase();
+  return (
+    typeof repo.github_repo === 'string' && repo.github_repo !== ''
+      ? repo.github_repo
+      : hubRepoName(repo)
+  ).toLowerCase();
 }
 
 function repositoryName(path: string): string {
@@ -316,7 +394,11 @@ function repositoryName(path: string): string {
 }
 
 function normalizeRelativePath(path: string): string {
-  return path.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^(?:\.\/)+/, '');
+  return path
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^(?:\.\/)+/, '');
 }
 
 function overlapKey(repo: string, file: string): string {

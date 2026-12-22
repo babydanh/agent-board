@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { WorkItemAssignee,WorkItemBlocker } from '../../core/src/messages.js';
+import type { WorkItemAssignee, WorkItemBlocker } from '../../core/src/messages.js';
 import { GIB } from '../src/company/workItems/squadSettings.js';
 import {
   areasOverlap,
@@ -256,14 +256,11 @@ describe('decideStart: named herdr pane or session', () => {
         holds,
         maxParallel: 12,
         maxPerRepo: 4,
-        members: [
-          member('session:other', { kind: 'session', sessionId: 'other' }, { cwd: OTHER }),
-        ],
+        members: [member('session:other', { kind: 'session', sessionId: 'other' }, { cwd: OTHER })],
       }),
     );
     expect(usedKey(otherRepo)).toBe('session:other');
   });
-
 });
 
 describe('decideStart: auto', () => {
@@ -326,7 +323,13 @@ describe('decideStart: auto', () => {
     const decision = decideStart(
       item({ role: 'qa' }),
       ctx({
-        members: [session('W', { cwd: '/work/folder/.worktrees/squad-1a2b3c4d', squadRepo: REPO, role: 'qa' })],
+        members: [
+          session('W', {
+            cwd: '/work/folder/.worktrees/squad-1a2b3c4d',
+            squadRepo: REPO,
+            role: 'qa',
+          }),
+        ],
       }),
     );
     expect(usedKey(decision)).toBe('session:W');
@@ -514,7 +517,10 @@ describe('decideStart: busy agents and isolation', () => {
     const decision = decideStart(
       item(),
       ctx({
-        members: [session('a', { cwd: REPO }), session('b', { cwd: REPO, free: false, busy: true })],
+        members: [
+          session('a', { cwd: REPO }),
+          session('b', { cwd: REPO, free: false, busy: true }),
+        ],
       }),
     );
     expect(blockerOf(decision)).toEqual({ kind: 'busy_checkout', area: 'app' });
@@ -525,7 +531,10 @@ describe('decideStart: busy agents and isolation', () => {
     const decision = decideStart(
       item({ readOnly: true }),
       ctx({
-        members: [session('a', { cwd: REPO }), session('b', { cwd: REPO, free: false, busy: true })],
+        members: [
+          session('a', { cwd: REPO }),
+          session('b', { cwd: REPO, free: false, busy: true }),
+        ],
       }),
     );
     expect(usedKey(decision)).toBe('session:a');
@@ -535,7 +544,10 @@ describe('decideStart: busy agents and isolation', () => {
     const decision = decideStart(
       item(),
       ctx({
-        members: [session('a', { cwd: REPO }), session('b', { cwd: REPO, free: false, busy: true })],
+        members: [
+          session('a', { cwd: REPO }),
+          session('b', { cwd: REPO, free: false, busy: true }),
+        ],
         holds: [hold('session:b', { readOnly: true, checkout: REPO })],
       }),
     );
@@ -564,7 +576,10 @@ describe('decideStart: busy agents and isolation', () => {
     const decision = decideStart(
       item(),
       ctx({
-        members: [session('a', { cwd: REPO }), session('b', { cwd: OTHER, free: false, busy: true })],
+        members: [
+          session('a', { cwd: REPO }),
+          session('b', { cwd: OTHER, free: false, busy: true }),
+        ],
       }),
     );
     expect(usedKey(decision)).toBe('session:a');
@@ -687,5 +702,4 @@ describe('decideStart: Claude Code runs', () => {
     expect(decision.kind).toBe('wait');
     expect(blockerOf(decision)).toEqual({ kind: 'area', sequence: 2, area: 'web/ui' });
   });
-
 });

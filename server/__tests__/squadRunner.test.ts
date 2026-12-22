@@ -35,7 +35,10 @@ describe('createLiveReader', () => {
   it('counts reasoning without showing it, then shows the answer, across a line split between chunks, once a second', () => {
     const seen: unknown[] = [];
     let clock = 0;
-    const read = createLiveReader((live) => seen.push(live), () => clock);
+    const read = createLiveReader(
+      (live) => seen.push(live),
+      () => clock,
+    );
     read(delta('thinking_delta', 'bí mật'));
     clock = 500;
     read(delta('thinking_delta', 'xyz'));
@@ -80,12 +83,7 @@ describe('leaderArgs', () => {
   });
 
   it('caps leader thinking at high and preserves lower director levels', () => {
-    const args = leaderArgs(
-      COMMAND,
-      'm',
-      capSquadLeaderThinking('max'),
-      '/tmp/p/prompt.md',
-    );
+    const args = leaderArgs(COMMAND, 'm', capSquadLeaderThinking('max'), '/tmp/p/prompt.md');
     const at = args.indexOf('--thinking');
     expect(args.slice(at, at + 2)).toEqual(['--thinking', 'high']);
     expect(capSquadLeaderThinking('xhigh')).toBe('high');

@@ -166,7 +166,8 @@ export function isSquadSettings(value: unknown): value is SquadSettings {
   return (
     isIntegerIn(value.maxParallel, maxParallel.min, maxParallel.max) &&
     isIntegerIn(value.maxSquadSessions, maxSquadSessions.min, maxSquadSessions.max) &&
-    (value.maxPerRepo === undefined || isIntegerIn(value.maxPerRepo, maxPerRepo.min, maxPerRepo.max)) &&
+    (value.maxPerRepo === undefined ||
+      isIntegerIn(value.maxPerRepo, maxPerRepo.min, maxPerRepo.max)) &&
     isNumberIn(value.minFreeRamGb, minFreeRamGb.min, minFreeRamGb.max) &&
     (value.minFreeDiskGb === undefined ||
       isNumberIn(value.minFreeDiskGb, minFreeDiskGb.min, minFreeDiskGb.max)) &&
@@ -230,8 +231,7 @@ export function parseSquadSettings(value: unknown): SquadSettings {
       ? value.minFreeDiskGb
       : base.minFreeDiskGb,
     autoJudge: typeof value.autoJudge === 'boolean' ? value.autoJudge : base.autoJudge,
-    compactSquad:
-      typeof value.compactSquad === 'boolean' ? value.compactSquad : base.compactSquad,
+    compactSquad: typeof value.compactSquad === 'boolean' ? value.compactSquad : base.compactSquad,
     autoApproveNext:
       typeof value.autoApproveNext === 'boolean' ? value.autoApproveNext : base.autoApproveNext,
     engineLeader: isSquadEngine(value.engineLeader)

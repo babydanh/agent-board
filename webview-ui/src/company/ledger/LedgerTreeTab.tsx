@@ -22,7 +22,13 @@ import { Icon } from '../components/Icon.js';
 import { formatRelativeTime } from './ledgerFormat.js';
 import type { NodeTone } from './ledgerHealth.js';
 import { LedgerLegend } from './LedgerLegend.js';
-import { filterManagerChips, type ManagerAction, type ManagerAgentKind, type ManagerChip, type PaneInput } from './ledgerManagers.js';
+import {
+  filterManagerChips,
+  type ManagerAction,
+  type ManagerAgentKind,
+  type ManagerChip,
+  type PaneInput,
+} from './ledgerManagers.js';
 import type { BoardSessionIndex } from './ledgerMapping.js';
 import {
   type ConflictRef,
@@ -40,13 +46,7 @@ import {
   TRUNK_GUTTER,
 } from './ledgerTreeLayout.js';
 import { buildRepoTree, type RepoTree, type TreeNode } from './ledgerTreeModel.js';
-import {
-  DOT_CLASS,
-  TONE_BAR,
-  TONE_FILL,
-  TONE_STROKE,
-  TONE_TEXT,
-} from './ledgerTreeStyle.js';
+import { DOT_CLASS, TONE_BAR, TONE_FILL, TONE_STROKE, TONE_TEXT } from './ledgerTreeStyle.js';
 
 const ALL_CLEAR = '✓';
 const AGENT_KIND_CLASS: Readonly<Record<ManagerAgentKind, string>> = {
@@ -155,9 +155,18 @@ export function LedgerTreeTab(props: LedgerTreeTabProps) {
       <LedgerLegend />
       <label className="flex items-center gap-2 text-2xs text-text-muted">
         Công cụ
-        <select aria-label="Lọc theo công cụ" value={agentKind} onChange={(event) => setAgentKind(event.target.value as ManagerAgentKind | 'all')} className="rounded bg-well px-2 py-1 text-text">
+        <select
+          aria-label="Lọc theo công cụ"
+          value={agentKind}
+          onChange={(event) => setAgentKind(event.target.value as ManagerAgentKind | 'all')}
+          className="rounded bg-well px-2 py-1 text-text"
+        >
           <option value="all">Tất cả</option>
-          {AGENT_ENGINES.map((engine) => <option key={engine.id} value={engine.id}>{engine.label}</option>)}
+          {AGENT_ENGINES.map((engine) => (
+            <option key={engine.id} value={engine.id}>
+              {engine.label}
+            </option>
+          ))}
           <option value="sub">sub</option>
           <option value="herdr">herdr</option>
           <option value="board">board</option>
@@ -340,7 +349,15 @@ interface TreeCardProps {
   onOpenManager: (action: ManagerAction) => void;
 }
 
-function TreeCard({ node, repo, generatedAt, selected, agentKind, onSelect, onOpenManager }: TreeCardProps) {
+function TreeCard({
+  node,
+  repo,
+  generatedAt,
+  selected,
+  agentKind,
+  onSelect,
+  onOpenManager,
+}: TreeCardProps) {
   const { worktree, health, managers } = node;
   const visibleManagers = filterManagerChips(managers, agentKind);
   const title = worktree === null ? 'origin/main' : (worktree.branch ?? `HEAD ${worktree.head}`);
@@ -385,7 +402,10 @@ function TreeCard({ node, repo, generatedAt, selected, agentKind, onSelect, onOp
           {worktree === null ? (
             <span className="text-sm text-text-muted">Không có việc để làm trên máy này.</span>
           ) : health.reasons.length === 0 ? (
-            <span className={`flex items-center gap-1 text-sm ${TONE_TEXT.ok}`} title="Không có việc cần làm">
+            <span
+              className={`flex items-center gap-1 text-sm ${TONE_TEXT.ok}`}
+              title="Không có việc cần làm"
+            >
               {ALL_CLEAR}
             </span>
           ) : (
@@ -402,7 +422,8 @@ function TreeCard({ node, repo, generatedAt, selected, agentKind, onSelect, onOp
                         : item.key === 'merged'
                           ? '✓'
                           : null;
-              if (label === null || (item.key === 'conflict' && index !== firstConflict)) return null;
+              if (label === null || (item.key === 'conflict' && index !== firstConflict))
+                return null;
               return (
                 <span
                   key={`${item.key}-${index}`}
@@ -452,12 +473,11 @@ function ManagerChipButton({
       onClick={() => onOpen(chip.action)}
       className="pointer-events-auto touch-target flex items-center gap-1 rounded-full bg-panel px-2 py-0.5 text-left text-xs text-text hover:bg-hover"
     >
-      <span
-        aria-hidden="true"
-        className={`size-2 shrink-0 rounded-full ${DOT_CLASS[chip.dot]}`}
-      />
+      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT_CLASS[chip.dot]}`} />
       <span className="max-w-36 truncate">{chip.label}</span>
-      <span className={`rounded px-1 text-2xs ${AGENT_KIND_CLASS[chip.agentKind]}`}>{chip.agentKind}</span>
+      <span className={`rounded px-1 text-2xs ${AGENT_KIND_CLASS[chip.agentKind]}`}>
+        {chip.agentKind}
+      </span>
       <span className="text-xs text-text-muted">{chip.age ?? chip.state}</span>
     </button>
   );

@@ -260,20 +260,32 @@ describe('WorkItemService: dispatch and status', () => {
   it('takes the agent reply from its transcript over the screen, which holds only the input box', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Khảo sát', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Khảo sát',
+      assignee: herdr(PANE_A),
+    });
     f.setPane(PANE_A, 'working');
     await f.service.reconcileNow();
     f.setPane(PANE_A, 'idle');
     f.screen = '❯\n auto mode on';
     f.reply = '## Báo cáo\n- route POST /api/v1/x';
     await f.service.reconcileNow();
-    expect(itemOf(f, id)).toMatchObject({ status: 'review', result: '## Báo cáo\n- route POST /api/v1/x' });
+    expect(itemOf(f, id)).toMatchObject({
+      status: 'review',
+      result: '## Báo cáo\n- route POST /api/v1/x',
+    });
   });
 
   it('asks a Claude pane to take the role, never the omp task tool it does not have', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle', kind: 'claude' });
-    await f.service.create({ requestId: randomUUID(), text: 'Khảo sát', assignee: herdr(PANE_A), agent: 'scout' });
+    await f.service.create({
+      requestId: randomUUID(),
+      text: 'Khảo sát',
+      assignee: herdr(PANE_A),
+      agent: 'scout',
+    });
     expect(f.prompts[0]?.text).toContain('subagent `Explore` của Claude Code (vai trò scout)');
     expect(f.prompts[0]?.text).not.toContain('subagent omp');
   });
@@ -281,7 +293,11 @@ describe('WorkItemService: dispatch and status', () => {
   it('judges again a review item on its saved result: its pane may already run other work', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Khảo sát', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Khảo sát',
+      assignee: herdr(PANE_A),
+    });
     f.setPane(PANE_A, 'working');
     await f.service.reconcileNow();
     f.setPane(PANE_A, 'idle');
@@ -290,7 +306,11 @@ describe('WorkItemService: dispatch and status', () => {
     expect(itemOf(f, id).result).toBe('❯');
     f.reply = '## Báo cáo đầy đủ';
     await f.service.judgeAgain({ requestId: randomUUID(), id });
-    expect(itemOf(f, id)).toMatchObject({ status: 'review', result: '❯', judge: { status: 'running' } });
+    expect(itemOf(f, id)).toMatchObject({
+      status: 'review',
+      result: '❯',
+      judge: { status: 'running' },
+    });
   });
 
   it('queues a second item behind a busy agent and sends it when the agent frees up', async () => {
@@ -371,7 +391,11 @@ describe('WorkItemService: dispatch and status', () => {
     const stopReviews = f.service.onItemSettled((item) => {
       if (item.status === 'review') reviewed.push(item.id);
     });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Nhanh', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Nhanh',
+      assignee: herdr(PANE_A),
+    });
     expect(changes).toBeGreaterThan(0);
 
     await f.service.reconcileNow();
@@ -563,7 +587,11 @@ describe('WorkItemService: commands', () => {
   it('removes a finished item from the board, which a running one refuses', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Hỏng', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Hỏng',
+      assignee: herdr(PANE_A),
+    });
     f.setPane(PANE_A, 'working');
     await f.service.reconcileNow();
     await expect(f.service.cancel({ requestId: randomUUID(), id })).rejects.toMatchObject({
@@ -578,12 +606,21 @@ describe('WorkItemService: commands', () => {
   it('keeps an agent note in the history without changing the status, and refuses an empty one', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Làm', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Làm',
+      assignee: herdr(PANE_A),
+    });
     const before = itemOf(f, id).status;
     await f.service.note({ requestId: randomUUID(), id, text: '  xong API, đang viết test  ' });
     expect(itemOf(f, id).status).toBe(before);
-    expect(itemOf(f, id).history.at(-1)).toMatchObject({ kind: 'note', message: 'Agent báo: xong API, đang viết test' });
-    await expect(f.service.note({ requestId: randomUUID(), id, text: ' ' })).rejects.toMatchObject({ code: 'work_item_note' });
+    expect(itemOf(f, id).history.at(-1)).toMatchObject({
+      kind: 'note',
+      message: 'Agent báo: xong API, đang viết test',
+    });
+    await expect(f.service.note({ requestId: randomUUID(), id, text: ' ' })).rejects.toMatchObject({
+      code: 'work_item_note',
+    });
   });
 
   it('records a verdict without sending anything to an agent', async () => {
@@ -626,7 +663,9 @@ describe('WorkItemService: commands', () => {
     await f.service.restore(id);
 
     expect(f.service.snapshot().items.map((item) => item.id)).toEqual([id]);
-    expect(f.saves.at(-1)?.items.find((item) => item.id === id)?.restoredAt).toBe(new Date(f.now).toISOString());
+    expect(f.saves.at(-1)?.items.find((item) => item.id === id)?.restoredAt).toBe(
+      new Date(f.now).toISOString(),
+    );
   });
 
   it('saves and clears role notes, and refuses a new-session role or an overlong one', async () => {
@@ -673,9 +712,7 @@ describe('WorkItemService: commands', () => {
       status: 'running',
       assignee: { kind: 'session', sessionId: 'chat-1' },
     });
-    expect(f.submits).toEqual([
-      { sessionId: 'chat-1', text: promptOf('Việc mới'), mode: 'chat' },
-    ]);
+    expect(f.submits).toEqual([{ sessionId: 'chat-1', text: promptOf('Việc mới'), mode: 'chat' }]);
     // The chat opened mid-pass is judged on the next pass, not failed or re-sent.
     await f.service.reconcileNow();
     expect(itemOf(f, id)).toMatchObject({
@@ -820,7 +857,12 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' });
     await expect(
-      f.service.create({ requestId: randomUUID(), text: 'Việc', assignee: herdr(PANE_A), priority: 4 }),
+      f.service.create({
+        requestId: randomUUID(),
+        text: 'Việc',
+        assignee: herdr(PANE_A),
+        priority: 4,
+      }),
     ).rejects.toMatchObject({ code: 'priority_invalid' });
     expect(f.prompts).toEqual([]);
     expect(f.service.snapshot().items).toEqual([]);
@@ -829,8 +871,18 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('takes the queue by priority, then by creation, as the agent frees up', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'working' });
-    await f.service.create({ requestId: randomUUID(), text: 'Thường một', assignee: herdr(PANE_A), priority: 1 });
-    await f.service.create({ requestId: randomUUID(), text: 'Thường hai', assignee: herdr(PANE_A), priority: 1 });
+    await f.service.create({
+      requestId: randomUUID(),
+      text: 'Thường một',
+      assignee: herdr(PANE_A),
+      priority: 1,
+    });
+    await f.service.create({
+      requestId: randomUUID(),
+      text: 'Thường hai',
+      assignee: herdr(PANE_A),
+      priority: 1,
+    });
     const urgent = await f.service.create({
       requestId: randomUUID(),
       text: 'Gấp',
@@ -848,14 +900,25 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
     await f.service.reconcileNow();
     expect(f.prompts.map((prompt) => prompt.text)).toEqual([promptOf('Gấp')]);
     await f.service.mark({ requestId: randomUUID(), id: urgent, verdict: 'done' });
-    expect(f.prompts.map((prompt) => prompt.text)).toEqual([promptOf('Gấp'), promptOf('Thường một')]);
+    expect(f.prompts.map((prompt) => prompt.text)).toEqual([
+      promptOf('Gấp'),
+      promptOf('Thường một'),
+    ]);
   });
 
   it('passes over a blocked item for a ready one, and sends the blocked one once its wait ends', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' }, { paneId: PANE_B, status: 'idle' });
-    const wait = await f.service.create({ requestId: randomUUID(), text: 'Nền', assignee: herdr(PANE_B) });
-    const current = await f.service.create({ requestId: randomUUID(), text: 'Đang làm', assignee: herdr(PANE_A) });
+    const wait = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Nền',
+      assignee: herdr(PANE_B),
+    });
+    const current = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Đang làm',
+      assignee: herdr(PANE_A),
+    });
     const blocked = await f.service.create({
       requestId: randomUUID(),
       text: 'Gấp chờ nền',
@@ -863,7 +926,12 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
       priority: 0,
       dependsOn: [wait],
     });
-    await f.service.create({ requestId: randomUUID(), text: 'Thường', assignee: herdr(PANE_A), priority: 3 });
+    await f.service.create({
+      requestId: randomUUID(),
+      text: 'Thường',
+      assignee: herdr(PANE_A),
+      priority: 3,
+    });
     expect(f.prompts.map((prompt) => prompt.text)).toEqual([promptOf('Nền'), promptOf('Đang làm')]);
     expect(itemOf(f, blocked)).toMatchObject({
       status: 'queued',
@@ -898,7 +966,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('sends a dependent only after its dependency is done, not while it is in review', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' }, { paneId: PANE_B, status: 'idle' });
-    const first = await f.service.create({ requestId: randomUUID(), text: 'Trước', assignee: herdr(PANE_A) });
+    const first = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Trước',
+      assignee: herdr(PANE_A),
+    });
     const second = await f.service.create({
       requestId: randomUUID(),
       text: 'Sau',
@@ -929,7 +1001,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('leaves a dependent waiting on a failed dependency and names the failed #n', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' }, { paneId: PANE_B, status: 'idle' });
-    const first = await f.service.create({ requestId: randomUUID(), text: 'Trước', assignee: herdr(PANE_A) });
+    const first = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Trước',
+      assignee: herdr(PANE_A),
+    });
     const second = await f.service.create({
       requestId: randomUUID(),
       text: 'Sau',
@@ -951,7 +1027,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('refuses to cancel an item that open items wait for, and names every #n that waits', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'working' }, { paneId: PANE_B, status: 'working' });
-    const first = await f.service.create({ requestId: randomUUID(), text: 'Trước', assignee: herdr(PANE_A) });
+    const first = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Trước',
+      assignee: herdr(PANE_A),
+    });
     const second = await f.service.create({
       requestId: randomUUID(),
       text: 'Chờ',
@@ -983,7 +1063,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('lets an item go once every item that waited for it is finished', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'working' }, { paneId: PANE_B, status: 'working' });
-    const first = await f.service.create({ requestId: randomUUID(), text: 'Trước', assignee: herdr(PANE_A) });
+    const first = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Trước',
+      assignee: herdr(PANE_A),
+    });
     const second = await f.service.create({
       requestId: randomUUID(),
       text: 'Sau',
@@ -1037,7 +1121,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('sends an item at once when everything it waits for is already done', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' }, { paneId: PANE_B, status: 'idle' });
-    const first = await f.service.create({ requestId: randomUUID(), text: 'Trước', assignee: herdr(PANE_A) });
+    const first = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Trước',
+      assignee: herdr(PANE_A),
+    });
     await f.service.mark({ requestId: randomUUID(), id: first, verdict: 'done' });
     const second = await f.service.create({
       requestId: randomUUID(),
@@ -1052,8 +1140,16 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('refuses a wait that would close a loop or wait on itself, and keeps the old list', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'working' });
-    const first = await f.service.create({ requestId: randomUUID(), text: 'Một', assignee: herdr(PANE_A) });
-    const second = await f.service.create({ requestId: randomUUID(), text: 'Hai', assignee: herdr(PANE_A) });
+    const first = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Một',
+      assignee: herdr(PANE_A),
+    });
+    const second = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Hai',
+      assignee: herdr(PANE_A),
+    });
     await f.service.setDependencies({ requestId: randomUUID(), id: first, dependsOn: [second] });
 
     await expect(
@@ -1069,7 +1165,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('refuses more than ten waits and a wait on an item that is no longer on the board', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'working' });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Một', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Một',
+      assignee: herdr(PANE_A),
+    });
     const eleven = Array.from({ length: 11 }, () => randomUUID());
     await expect(
       f.service.setDependencies({ requestId: randomUUID(), id, dependsOn: eleven }),
@@ -1083,7 +1183,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('restores the old wait list when a dependency edit fails to save, and sends nothing', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' }, { paneId: PANE_B, status: 'idle' });
-    const wait = await f.service.create({ requestId: randomUUID(), text: 'Nền', assignee: herdr(PANE_B) });
+    const wait = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Nền',
+      assignee: herdr(PANE_B),
+    });
     const id = await f.service.create({
       requestId: randomUUID(),
       text: 'Sau',
@@ -1137,7 +1241,11 @@ describe('WorkItemService: priority, waits, and acceptance', () => {
   it('finds an open item by its #n and forgets it once it is finished', async () => {
     const f = await openFixture();
     f.panes.push({ paneId: PANE_A, status: 'idle' });
-    const id = await f.service.create({ requestId: randomUUID(), text: 'Mở', assignee: herdr(PANE_A) });
+    const id = await f.service.create({
+      requestId: randomUUID(),
+      text: 'Mở',
+      assignee: herdr(PANE_A),
+    });
     const sequence = itemOf(f, id).sequence;
     expect(f.service.findOpen(sequence)?.id).toBe(id);
 
@@ -1484,7 +1592,11 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
       role: 'worker',
     });
     await vi.waitFor(() =>
-      expect(f.service.snapshot().items[0]?.history.some((event) => event.message?.startsWith('Đang tạo worktree'))).toBe(true),
+      expect(
+        f.service
+          .snapshot()
+          .items[0]?.history.some((event) => event.message?.startsWith('Đang tạo worktree')),
+      ).toBe(true),
     );
     const id = f.service.snapshot().items[0]?.id ?? '';
     const marked = f.service.mark({ requestId: randomUUID(), id, verdict: 'done' });
@@ -1572,7 +1684,9 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     await f.elapse(WORK_ITEM_HOLD_RETRY_MS);
     expect(f.worktreesMade).toHaveLength(1);
     // The retry does not repeat the "making a worktree" note.
-    expect(itemOf(f, id).history.filter((event) => event.message?.startsWith('Đang tạo worktree'))).toHaveLength(1);
+    expect(
+      itemOf(f, id).history.filter((event) => event.message?.startsWith('Đang tạo worktree')),
+    ).toHaveLength(1);
     expect(itemOf(f, id)).toMatchObject({
       status: 'running',
       assignee: { kind: 'session', sessionId: 'chat-1' },
@@ -1581,7 +1695,9 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
 
   it('runs an editing item in a folder that is not a git repo in the folder itself, never waiting on a worktree', async () => {
     const f = await repoFixture();
-    f.worktreeError = new Error('git fetch origin lỗi: fatal: not a git repository (or any of the parent directories): .git');
+    f.worktreeError = new Error(
+      'git fetch origin lỗi: fatal: not a git repository (or any of the parent directories): .git',
+    );
     const id = await f.service.create({
       requestId: randomUUID(),
       text: 'Tính 1 + 1',
@@ -1702,7 +1818,10 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     f.reply = 'Câu trả lời cũ của phiên';
     const squadRunId = randomUUID();
     f.compactSquadRunIds.add(squadRunId);
-    const [id] = await f.service.createWorkItems([{ text: 'Tính 2 + 2', assignee: herdr(PANE_A) }], { squadRunId });
+    const [id] = await f.service.createWorkItems(
+      [{ text: 'Tính 2 + 2', assignee: herdr(PANE_A) }],
+      { squadRunId },
+    );
     if (id === undefined) throw new Error('expected a work item');
 
     // herdr shows the woken pane idle and never busy: past the start window, the old reply is not the answer.
@@ -1722,7 +1841,10 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     f.screen = 'màn hình cuối';
     const squadRunId = randomUUID();
     f.compactSquadRunIds.add(squadRunId);
-    const [id] = await f.service.createWorkItems([{ text: 'Tính 2 + 2', assignee: herdr(PANE_A) }], { squadRunId });
+    const [id] = await f.service.createWorkItems(
+      [{ text: 'Tính 2 + 2', assignee: herdr(PANE_A) }],
+      { squadRunId },
+    );
     if (id === undefined) throw new Error('expected a work item');
     await f.elapse(WORK_ITEM_GRACE_MS);
     expect(itemOf(f, id).status).toBe('running');
@@ -1735,10 +1857,9 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     f.panes.push({ paneId: PANE_A, status: 'idle' });
     const squadRunId = randomUUID();
     f.compactSquadRunIds.add(squadRunId);
-    const [id] = await f.service.createWorkItems(
-      [{ text: 'Sửa repo', assignee: herdr(PANE_A) }],
-      { squadRunId },
-    );
+    const [id] = await f.service.createWorkItems([{ text: 'Sửa repo', assignee: herdr(PANE_A) }], {
+      squadRunId,
+    });
     if (id === undefined) throw new Error('expected a work item');
 
     f.setPane(PANE_A, 'working');
@@ -1768,7 +1889,8 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     );
     const first = ids[0];
     const dependent = ids[1];
-    if (first === undefined || dependent === undefined) throw new Error('expected dependent work items');
+    if (first === undefined || dependent === undefined)
+      throw new Error('expected dependent work items');
     f.setPane(PANE_A, 'blocked');
     f.screen = 'Cần bạn cung cấp URL API.';
     await f.service.reconcileNow();
@@ -1780,11 +1902,13 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     expect(itemOf(f, first).status).not.toBe('done');
     expect(itemOf(f, dependent).status).not.toBe('running');
     expect(f.prompts).toHaveLength(1);
-    expect(settled).toContainEqual(expect.objectContaining({
-      id: first,
-      status: 'failed',
-      result: 'Agent dừng chờ trả lời: Cần bạn cung cấp URL API.',
-    }));
+    expect(settled).toContainEqual(
+      expect.objectContaining({
+        id: first,
+        status: 'failed',
+        result: 'Agent dừng chờ trả lời: Cần bạn cung cấp URL API.',
+      }),
+    );
     stop();
   });
 
@@ -1803,7 +1927,8 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
       ],
       { squadRunId },
     );
-    if (api === undefined || page === undefined || check === undefined) throw new Error('expected three work items');
+    if (api === undefined || page === undefined || check === undefined)
+      throw new Error('expected three work items');
 
     expect(f.openedWith).toEqual([
       { cwd: worktreeOf(api), role: 'chat' },
@@ -1816,8 +1941,13 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
       squadWorkstreamKey('qa', worktreeOf(check)),
     ]);
     expect(f.prompts).toHaveLength(0);
-    expect(f.worktreesMade).toEqual([api, page, check].map((id) => ({ repo: REPO, shortId: id.slice(0, 8) })));
-    expect(itemOf(f, api)).toMatchObject({ status: 'running', assignee: { kind: 'session', sessionId: 'chat-1' } });
+    expect(f.worktreesMade).toEqual(
+      [api, page, check].map((id) => ({ repo: REPO, shortId: id.slice(0, 8) })),
+    );
+    expect(itemOf(f, api)).toMatchObject({
+      status: 'running',
+      assignee: { kind: 'session', sessionId: 'chat-1' },
+    });
     expect(f.submits.map((entry) => [entry.sessionId, entry.mode])).toEqual([
       ['chat-1', 'chat'],
       ['chat-2', 'chat'],
@@ -1831,14 +1961,30 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
     f.compactSquadRunIds.add(squadRunId);
     const [first, second] = await f.service.createWorkItems(
       [
-        { text: 'Đọc cấu hình', assignee: { kind: 'new-session' }, repo: REPO, role: 'worker', agent: 'scout' },
-        { text: 'Đọc tài liệu', assignee: { kind: 'new-session' }, repo: REPO, role: 'worker', agent: 'scout' },
+        {
+          text: 'Đọc cấu hình',
+          assignee: { kind: 'new-session' },
+          repo: REPO,
+          role: 'worker',
+          agent: 'scout',
+        },
+        {
+          text: 'Đọc tài liệu',
+          assignee: { kind: 'new-session' },
+          repo: REPO,
+          role: 'worker',
+          agent: 'scout',
+        },
       ],
       { squadRunId },
     );
-    if (first === undefined || second === undefined) throw new Error('expected two read-only work items');
+    if (first === undefined || second === undefined)
+      throw new Error('expected two read-only work items');
 
-    expect(f.openedWith).toEqual([{ cwd: REPO, role: 'chat' }, { cwd: REPO, role: 'chat' }]);
+    expect(f.openedWith).toEqual([
+      { cwd: REPO, role: 'chat' },
+      { cwd: REPO, role: 'chat' },
+    ]);
     expect(f.openedKeys).toEqual([
       squadWorkstreamKey('worker', REPO),
       squadWorkstreamKey('worker', REPO),
@@ -1857,7 +2003,8 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
       ],
       { squadRunId },
     );
-    if (first === undefined || second === undefined) throw new Error('expected two editing work items');
+    if (first === undefined || second === undefined)
+      throw new Error('expected two editing work items');
 
     expect(f.openedWith).toEqual([
       { cwd: worktreeOf(first), role: 'chat' },
@@ -1880,11 +2027,13 @@ describe('WorkItemService: squad fields, auto assignee, and settings', () => {
 
     f.poolFull = false;
     await f.elapse(WORK_ITEM_HOLD_RETRY_MS);
-    expect(itemOf(f, id)).toMatchObject({ status: 'running', assignee: { kind: 'session', sessionId: 'chat-1' } });
+    expect(itemOf(f, id)).toMatchObject({
+      status: 'running',
+      assignee: { kind: 'session', sessionId: 'chat-1' },
+    });
     expect(f.openedWith).toEqual([{ cwd: worktreeOf(id), role: 'chat' }]);
     expect(f.worktreesMade).toEqual([{ repo: REPO, shortId: id.slice(0, 8) }]);
   });
-
 
   it('cleans the worktree created by a compact editing item', async () => {
     const f = await repoFixture();

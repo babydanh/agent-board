@@ -29,7 +29,11 @@ import type { CompanyCommandServices, CompanyWorkspaceControl } from './clientCo
 import { CompanyError } from './companyError.js';
 import { COMPANY_HOST_TERMINAL_MESSAGE_TYPES } from './companyFollowerProxy.js';
 import { canonicalizeWorkspace } from './companyStore.js';
-import type { WorkspaceCompanyHost, WorkspaceCompanyHostOptions } from './workspaceCompanyHost.js';
+import {
+  folderFrame,
+  type WorkspaceCompanyHost,
+  type WorkspaceCompanyHostOptions,
+} from './workspaceCompanyHost.js';
 
 /** Quiet window before recounting work: a burst of frames collapses into one check. */
 export const COMPANY_WORKSPACE_COUNT_DEBOUNCE_MS = 250;
@@ -411,7 +415,19 @@ export class CompanyWorkspaceRegistry implements CompanyWorkspaceControl {
       if (this.activeKey === open.key) this.activeKey = null;
     }
     this.publishWorkspaces();
-    if (open !== undefined) await open.host.dispose();
+    if (open === undefined) return;
+    try {
+      await open.host.dispose();
+    } catch (error) {
+      // The folder is already off the list; a Rust close still saving its work items says so plainly.
+      if ((error as { settled?: unknown } | null)?.settled instanceof Promise) {
+        throw new CompanyError(
+          'workspace_still_saving',
+          'Đã gỡ thư mục khỏi danh sách; việc của thư mục vẫn đang được lưu, hãy mở lại sau.',
+        );
+      }
+      throw error;
+    }
   }
 
   private async openFolder(target: ResolvedFolder): Promise<OpenFolder> {
@@ -461,12 +477,7 @@ export class CompanyWorkspaceRegistry implements CompanyWorkspaceControl {
     if (this.disposed) return;
     const folder = this.folders.get(key);
     if (folder !== undefined) {
-      // Terminal frames stay untagged; every other frame carries its folder's path.
-      const frame: ServerMessage & { workspacePath?: string } =
-        COMPANY_HOST_TERMINAL_MESSAGE_TYPES[message.type] === true
-          ? message
-          : { ...message, workspacePath: folder.path };
-      this.options.broadcast(frame);
+      this.options.broadcast(folderFrame(message, folder.path));
     }
     if (changesWorkCounts(message)) this.scheduleRecount();
   }

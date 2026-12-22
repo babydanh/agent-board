@@ -4,6 +4,8 @@
  * and Claude Code reads Up as "recall the previous prompt". Returning false from xterm's custom wheel handler skips
  * that conversion (and mouse wheel reports); scrolling a normal buffer and opening the history view do not depend on it.
  */
-export function keepWheelOutOfSession(term: { attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void }): void {
+export function keepWheelOutOfSession(term: {
+  attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void;
+}): void {
   term.attachCustomWheelEventHandler(() => false);
 }

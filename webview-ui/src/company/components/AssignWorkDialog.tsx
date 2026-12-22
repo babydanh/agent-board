@@ -128,9 +128,10 @@ export function AssignWorkDialog({
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   const trimmed = text.trim();
-  const picked = [AUTO_OPTION, CLAUDE_OPTION, AGY_OPTION, ...options].find(
-    (option) => option.key === selectedKey,
-  ) ?? null;
+  const picked =
+    [AUTO_OPTION, CLAUDE_OPTION, AGY_OPTION, ...options].find(
+      (option) => option.key === selectedKey,
+    ) ?? null;
   const assignee: WorkItemAssignee | null = fixedAssignee ?? picked?.assignee ?? null;
   const waitItems: WorkItem[] = scheduling === undefined ? [] : openItemsOf(scheduling.openItems);
   // Only ids the folder still holds as open items can be waited for; a closed one is dropped.

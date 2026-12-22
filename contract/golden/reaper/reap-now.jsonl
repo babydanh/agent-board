@@ -1,0 +1,3 @@
+{"send":{"type":"browserReaperReapNow"},"await":["browserReaperStatus"],"replies":[{"type":"browserReaperStatus","enabled":true,"browsers":[{"projectDir":"<workspace>","pages":1,"idleSince":null,"uptimeMs":"<time>"}],"reapedCount":0,"freedMb":0}]}
+{"send":{"type":"browserReaperReapNow"},"await":["browserReaperStatus"],"replies":[{"type":"browserReaperStatus","enabled":true,"browsers":[{"projectDir":"<workspace>","pages":0,"idleSince":"<iso>","uptimeMs":"<time>"}],"reapedCount":0,"freedMb":0}]}
+{"send":{"type":"browserReaperReapNow"},"await":["browserReaperStatus"],"replies":[{"type":"browserReaperStatus","enabled":true,"browsers":[],"reapedCount":1,"freedMb":50}]}

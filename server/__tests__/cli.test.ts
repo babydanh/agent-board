@@ -246,6 +246,7 @@ describe('dist/cli.js entry-point guard', () => {
     tmpHome: string,
     body: (ctx: { output: () => string; port: number }) => Promise<void>,
     host = '127.0.0.1',
+    extraEnv: NodeJS.ProcessEnv = {},
   ): Promise<void> {
     const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-cli-workspace-'));
     const port = await getFreePort();
@@ -261,6 +262,7 @@ describe('dist/cli.js entry-point guard', () => {
           HOME: tmpHome,
           USERPROFILE: tmpHome,
           OMP_CLI_ENTRY: path.join(tmpHome, 'no-omp'),
+          ...extraEnv,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -435,6 +437,35 @@ describe('dist/cli.js entry-point guard', () => {
       expect(output()).not.toContain('asked again next time');
     });
   });
+
+  // TC-PTY-HOST-ENV-01: PIXEL_AGENTS_PTY_HOST swaps the PTY helper (e.g. the
+  // Rust company-pty-host) for the company the CLI really opens. The CLI hands
+  // its company a bundled default helper path, which used to shadow the env.
+  // The fake helper only proves it was started: it writes a marker and waits.
+  itBuilt(
+    'starts the PTY helper named by PIXEL_AGENTS_PTY_HOST for its company',
+    async () => {
+      const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-cli-ptyhost-'));
+      const marker = path.join(tmpHome, 'pty-host-started');
+      const helper = path.join(tmpHome, 'fake-pty-host.cjs');
+      fs.writeFileSync(
+        helper,
+        `require('fs').writeFileSync(${JSON.stringify(marker)}, 'started');\nprocess.stdin.resume();\n`,
+      );
+      // A readable OMP entry, run by Node (BUN), so the company opens at all.
+      const omp = path.join(tmpHome, 'omp.cjs');
+      fs.writeFileSync(omp, 'process.exit(0);\n');
+      await runCliServer(
+        tmpHome,
+        async () => {
+          await waitForCondition(() => fs.existsSync(marker));
+        },
+        '127.0.0.1',
+        { PIXEL_AGENTS_PTY_HOST: helper, OMP_CLI_ENTRY: omp, BUN: process.execPath },
+      );
+    },
+    30_000,
+  );
 
   // W5: the hook script is copied BEFORE the settings entries, and a failed
   // copy aborts the install. An entry pointing at a script that does not exist

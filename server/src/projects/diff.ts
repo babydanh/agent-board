@@ -11,7 +11,10 @@ export interface ProjectDiffServices {
   readonly sessions: () => readonly SessionRow[];
 }
 
-export function createProjectDiffServices(runtime: { readonly runProcess: ProcessRunner; readonly ledger: Pick<LedgerSource, 'eventRows' | 'sessionRows'> }): ProjectDiffServices {
+export function createProjectDiffServices(runtime: {
+  readonly runProcess: ProcessRunner;
+  readonly ledger: Pick<LedgerSource, 'eventRows' | 'sessionRows'>;
+}): ProjectDiffServices {
   return {
     git: createGitRunner(runtime.runProcess),
     events: () => runtime.ledger.eventRows('1970-01-01T00:00:00.000Z'),

@@ -16,6 +16,8 @@ export class FakeClaudeRuns implements ClaudeRuns {
   readonly starts: { readonly runId: string; readonly input: ClaudeRunStart }[] = [];
   readonly killed: string[] = [];
   readonly forgotten: string[] = [];
+  /** True: `start` answers no pid, as the Rust stub does (the pid reaches the view later). */
+  pidless = false;
   private readonly runs = new Map<string, ClaudeRunView>();
   private readonly listeners = new Set<() => void>();
 
@@ -27,10 +29,10 @@ export class FakeClaudeRuns implements ClaudeRuns {
       state: 'running',
       sessionId: input.sessionId,
       started: false,
-      pid,
+      ...(this.pidless ? {} : { pid }),
     });
     this.starts.push({ runId, input });
-    return { runId, pid };
+    return this.pidless ? { runId } : { runId, pid };
   }
 
   view(runId: string): ClaudeRunView | undefined {
@@ -52,6 +54,11 @@ export class FakeClaudeRuns implements ClaudeRuns {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /** The run's process started: its pid reaches the view. */
+  setPid(runId: string, pid: number): void {
+    this.update(runId, { pid });
   }
 
   /** The CLI opened its session: its first stream line arrived. */

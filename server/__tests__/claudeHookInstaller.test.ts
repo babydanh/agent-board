@@ -102,7 +102,10 @@ describe('claudeHookInstaller', () => {
 
   it('installs every event async except SessionEnd, which must block until delivered', async () => {
     await installHooks();
-    const hooks = readSettings().hooks as Record<string, Array<{ hooks: Array<{ async?: boolean }> }>>;
+    const hooks = readSettings().hooks as Record<
+      string,
+      Array<{ hooks: Array<{ async?: boolean }> }>
+    >;
     expect(hooks['PreToolUse'][0].hooks[0].async).toBe(true);
     expect(hooks['Stop'][0].hooks[0].async).toBe(true);
     expect(hooks['SessionEnd'][0].hooks[0].async).toBeUndefined();
@@ -114,7 +117,10 @@ describe('claudeHookInstaller', () => {
     const legacy = { matcher: '', hooks: [{ type: 'command', command: ourCommand(), timeout: 5 }] };
     fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { PreToolUse: [legacy] } }));
     await installHooks();
-    const hooks = readSettings().hooks as Record<string, Array<{ hooks: Array<{ async?: boolean }> }>>;
+    const hooks = readSettings().hooks as Record<
+      string,
+      Array<{ hooks: Array<{ async?: boolean }> }>
+    >;
     expect(hooks['PreToolUse']).toHaveLength(1);
     expect(hooks['PreToolUse'][0].hooks[0].async).toBe(true);
   });

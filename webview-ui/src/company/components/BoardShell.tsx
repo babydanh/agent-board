@@ -12,7 +12,12 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
 import { cloudAgentCards } from '../agentBoard.js';
-import type { AgentMenuRequest, ProjectNodeAction, ShareRequest, WorkItemMenuAction } from '../agentMenu.js';
+import type {
+  AgentMenuRequest,
+  ProjectNodeAction,
+  ShareRequest,
+  WorkItemMenuAction,
+} from '../agentMenu.js';
 import { shareRequestForNode } from '../agentMenu.js';
 import { boardFlow, buildBoardLanes, planningPrompts } from '../boardView.js';
 import { buildPaletteItems, type PaletteActionId, type PaletteItem } from '../commandPalette.js';
@@ -27,9 +32,22 @@ import {
 import { type DrawerPrefs, readDrawerPrefs, writeDrawerPrefs } from '../drawerPrefs.js';
 import { readDrawerTabPrefs, writeDrawerTabPrefs } from '../drawerTabPrefs.js';
 import { settleCleaned } from '../fleet/cloudClean.js';
-import { cloudFolderKey, type CloudFolders, readCloudFolders, writeCloudFolders } from '../fleet/cloudFolders.js';
+import {
+  cloudFolderKey,
+  type CloudFolders,
+  readCloudFolders,
+  writeCloudFolders,
+} from '../fleet/cloudFolders.js';
 import { sendCloudLine } from '../fleet/cloudInput.js';
-import { cloudNodeId, cloudTreeNodes, parseCloudNodeId, pausedMachineNotice, readCloudSeen, rememberCloud, writeCloudSeen } from '../fleet/cloudNodes.js';
+import {
+  cloudNodeId,
+  cloudTreeNodes,
+  parseCloudNodeId,
+  pausedMachineNotice,
+  readCloudSeen,
+  rememberCloud,
+  writeCloudSeen,
+} from '../fleet/cloudNodes.js';
 import { pendingCloudRow } from '../fleet/cloudRows.js';
 import { randomSuffix, slugFromPrompt } from '../fleet/cloudTaskPick.js';
 import { FLEET_ACTION_LABEL } from '../fleet/fleetActionLabel.js';
@@ -159,9 +177,16 @@ function snapshotNoticeText(state: CompanyViewState): string {
 }
 
 /** The Project already holding `folderPath`, if any: a refused create shows where that folder is. */
-function projectHoldingFolder(nodes: readonly ProjectTreeNode[], folderPath: string): string | undefined {
-  const key = (value: string): string => value.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-  const folder = nodes.find((node) => node.kind === 'folder' && node.path !== undefined && key(node.path) === key(folderPath));
+function projectHoldingFolder(
+  nodes: readonly ProjectTreeNode[],
+  folderPath: string,
+): string | undefined {
+  const key = (value: string): string =>
+    value.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  const folder = nodes.find(
+    (node) =>
+      node.kind === 'folder' && node.path !== undefined && key(node.path) === key(folderPath),
+  );
   return folder === undefined ? undefined : ancestorOf(nodes, folder, 'project')?.id;
 }
 
@@ -175,7 +200,10 @@ export function BoardShell({ client }: BoardShellProps) {
   const paneCheckout = useMemo(() => paneCheckouts(projects.nodes), [projects.nodes]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [projectSettingsNode, setProjectSettingsNode] = useState<string | null>(null);
-  const [newSessionNode, setNewSessionNode] = useState<{ nodeId: string; engine?: ProjectSessionEngine } | null>(null);
+  const [newSessionNode, setNewSessionNode] = useState<{
+    nodeId: string;
+    engine?: ProjectSessionEngine;
+  } | null>(null);
   const [cloudRequest, setCloudRequest] = useState<CloudRequest | null>(null);
   // Which tree node started each cloud session, so it sits under that node like a local session.
   const [cloudFolders, setCloudFolders] = useState<CloudFolders>(readCloudFolders);
@@ -195,7 +223,9 @@ export function BoardShell({ client }: BoardShellProps) {
   const fleet = useFleetState(fleetStore);
   const refreshFleet = useCallback(() => void fleetStore.requestFleet(), []);
   const usageRouteOpen = useUsageRoute();
-  const [activePage, setActivePage] = useState<ShellPage>(() => usageRouteOpen ? 'usage' : 'board');
+  const [activePage, setActivePage] = useState<ShellPage>(() =>
+    usageRouteOpen ? 'usage' : 'board',
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileViewport, setMobileViewport] = useState(
     () => window.matchMedia(`(max-width: ${COMPANY_NAV_MOBILE_MAX_PX}px)`).matches,
@@ -204,21 +234,35 @@ export function BoardShell({ client }: BoardShellProps) {
   const ledgerAvailable = ledger.privileged === true;
   const fleetAvailable = fleet.privileged === true;
   const fleetMachines = fleet.snapshot?.machines;
-  const pendingCloud = useMemo(() => pendingCloudRow(fleet, fleetMachines ?? []), [fleet, fleetMachines]);
+  const pendingCloud = useMemo(
+    () => pendingCloudRow(fleet, fleetMachines ?? []),
+    [fleet, fleetMachines],
+  );
   // Cloud agents join the Project tree as session rows, so they look and sort like the local ones.
   // Tasks the machine removed stay out of the tree until its own reports stop naming them.
   const [cleanedCloud, setCleanedCloud] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const treeNodes = useMemo(
-    () => {
-      if (!fleetAvailable) return projects.nodes;
-      const cloud = cloudTreeNodes({ machines: fleetMachines ?? [], folders: cloudFolders, nodes: projects.nodes, seen: cloudSeen, pending: pendingCloud }).filter((node) => {
-        const ref = parseCloudNodeId(node.id);
-        return ref === null || !cleanedCloud.has(cloudFolderKey(ref.machine, ref.session));
-      });
-      return [...projects.nodes, ...cloud];
-    },
-    [fleetAvailable, projects.nodes, fleetMachines, cloudFolders, cloudSeen, pendingCloud, cleanedCloud],
-  );
+  const treeNodes = useMemo(() => {
+    if (!fleetAvailable) return projects.nodes;
+    const cloud = cloudTreeNodes({
+      machines: fleetMachines ?? [],
+      folders: cloudFolders,
+      nodes: projects.nodes,
+      seen: cloudSeen,
+      pending: pendingCloud,
+    }).filter((node) => {
+      const ref = parseCloudNodeId(node.id);
+      return ref === null || !cleanedCloud.has(cloudFolderKey(ref.machine, ref.session));
+    });
+    return [...projects.nodes, ...cloud];
+  }, [
+    fleetAvailable,
+    projects.nodes,
+    fleetMachines,
+    cloudFolders,
+    cloudSeen,
+    pendingCloud,
+    cleanedCloud,
+  ]);
   useEffect(() => {
     if (!fleetAvailable || fleetMachines === undefined) return;
     const next = rememberCloud(cloudSeen, fleetMachines, cloudFolders, projects.nodes, Date.now());
@@ -237,8 +281,15 @@ export function BoardShell({ client }: BoardShellProps) {
   const cloudTarget = useMemo(
     () => {
       const shown = drawerSubjectFor(state, opened);
-      return shown?.kind === 'cloud' && attachedTerminal !== null && attachedTerminal.machine === shown.machine && attachedTerminal.session === shown.session
-        ? { label: `${shown.machine} · ${shown.session}`, machine: shown.machine, send: (text: string) => sendCloudLine(attachedTerminal.terminalId, text) }
+      return shown?.kind === 'cloud' &&
+        attachedTerminal !== null &&
+        attachedTerminal.machine === shown.machine &&
+        attachedTerminal.session === shown.session
+        ? {
+            label: `${shown.machine} · ${shown.session}`,
+            machine: shown.machine,
+            send: (text: string) => sendCloudLine(attachedTerminal.terminalId, text),
+          }
         : undefined;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `state` changes on every board message; only the selection decides the drawer subject
@@ -270,14 +321,24 @@ export function BoardShell({ client }: BoardShellProps) {
     const cleaned = fleet.cleanedTask;
     if (cleaned === null || cleaned === handledCleaned.current) return;
     handledCleaned.current = cleaned;
-    setCleanedCloud((current) => new Map(current).set(cloudFolderKey(cleaned.machine, cleaned.session), Date.now()));
-    setOpened((current) => (current?.kind === 'cloud' && current.machine === cleaned.machine && current.session === cleaned.session ? null : current));
+    setCleanedCloud((current) =>
+      new Map(current).set(cloudFolderKey(cleaned.machine, cleaned.session), Date.now()),
+    );
+    setOpened((current) =>
+      current?.kind === 'cloud' &&
+      current.machine === cleaned.machine &&
+      current.session === cleaned.session
+        ? null
+        : current,
+    );
     refreshFleet();
   }, [fleet.cleanedTask, refreshFleet]);
   // The machine's refusal (unsaved work) has no page to show on: say it here.
   const cleanInFlight = useRef<{ machine: string; session: string } | null>(null);
   // Set when the machine refused only because commits exist nowhere else: the notice then offers to push the branch and clean.
-  const [pushableClean, setPushableClean] = useState<{ machine: string; session: string } | null>(null);
+  const [pushableClean, setPushableClean] = useState<{ machine: string; session: string } | null>(
+    null,
+  );
   useEffect(() => {
     if (fleet.action?.kind === 'clean') {
       cleanInFlight.current = { machine: fleet.action.machine, session: fleet.action.session };
@@ -294,12 +355,17 @@ export function BoardShell({ client }: BoardShellProps) {
   // A delete or move the server refused (or never answered) used to fail without a word: say so once per failure.
   const shownProjectFailure = useRef('');
   useEffect(() => {
-    const failed = Object.entries(projects.errors).find(([key, reason]) => reason !== '' && (key.startsWith('command:delete:') || key.startsWith('command:move:')));
+    const failed = Object.entries(projects.errors).find(
+      ([key, reason]) =>
+        reason !== '' && (key.startsWith('command:delete:') || key.startsWith('command:move:')),
+    );
     if (failed === undefined) return;
     const signature = `${failed[0]}|${failed[1]}`;
     if (shownProjectFailure.current === signature) return;
     shownProjectFailure.current = signature;
-    setSessionNotice(`${failed[0].startsWith('command:delete:') ? 'Không xóa được' : 'Không di chuyển được'}: ${failed[1]}`);
+    setSessionNotice(
+      `${failed[0].startsWith('command:delete:') ? 'Không xóa được' : 'Không di chuyển được'}: ${failed[1]}`,
+    );
   }, [projects.errors]);
   // Once the machine no longer names a removed task (or the hide time is up), forget it for good, remembered sleeping row included.
   useEffect(() => {
@@ -307,7 +373,9 @@ export function BoardShell({ client }: BoardShellProps) {
     const { remaining, settled } = settleCleaned(cleanedCloud, fleetMachines, Date.now());
     if (settled.length === 0) return;
     setCleanedCloud(remaining);
-    const kept = Object.fromEntries(Object.entries(cloudSeen).filter(([key]) => !settled.includes(key)));
+    const kept = Object.fromEntries(
+      Object.entries(cloudSeen).filter(([key]) => !settled.includes(key)),
+    );
     setCloudSeen(kept);
     writeCloudSeen(kept);
   }, [cleanedCloud, fleetMachines, cloudSeen]);
@@ -358,7 +426,7 @@ export function BoardShell({ client }: BoardShellProps) {
 
   useEffect(() => {
     if (usageRouteOpen) setActivePage('usage');
-    else setActivePage((page) => page === 'usage' ? 'board' : page);
+    else setActivePage((page) => (page === 'usage' ? 'board' : page));
   }, [usageRouteOpen]);
 
   useEffect(() => {
@@ -390,7 +458,10 @@ export function BoardShell({ client }: BoardShellProps) {
   }, [fleetAvailable]);
 
   useEffect(() => {
-    if ((!fleetAvailable && (activePage === 'cloud' || activePage === 'guard')) || (!ledgerAvailable && activePage === 'openspec')) {
+    if (
+      (!fleetAvailable && (activePage === 'cloud' || activePage === 'guard')) ||
+      (!ledgerAvailable && activePage === 'openspec')
+    ) {
       setActivePage('board');
     }
   }, [activePage, fleetAvailable, ledgerAvailable]);
@@ -464,7 +535,10 @@ export function BoardShell({ client }: BoardShellProps) {
     [prefs.collapsedProjects],
   );
 
-  const lanes = useMemo(() => buildBoardLanes(state, cloudAgentCards(treeNodes)), [state, treeNodes]);
+  const lanes = useMemo(
+    () => buildBoardLanes(state, cloudAgentCards(treeNodes)),
+    [state, treeNodes],
+  );
   const squadPath = state.settings?.workspacePath ?? null;
   const squadFolder =
     squadPath === null
@@ -487,7 +561,12 @@ export function BoardShell({ client }: BoardShellProps) {
   );
   // The Project tree's folders: Cây git narrows to one of them, or to all of them.
   const ledgerFolders = useMemo(
-    () => projects.nodes.flatMap((node) => (node.kind === 'folder' && node.path !== undefined ? [{ name: node.name, path: node.path }] : [])),
+    () =>
+      projects.nodes.flatMap((node) =>
+        node.kind === 'folder' && node.path !== undefined
+          ? [{ name: node.name, path: node.path }]
+          : [],
+      ),
     [projects.nodes],
   );
   const pendingQuestions = useMemo(
@@ -526,7 +605,9 @@ export function BoardShell({ client }: BoardShellProps) {
   // left the drawer showing the pane while the composer had nowhere to send. Pick it again, only
   // while nothing else is selected, so a session the user chose since is never overridden.
   const selectionEmpty =
-    state.selection.herdrPaneId === null && state.selection.sessionId === null && state.selection.taskId === null;
+    state.selection.herdrPaneId === null &&
+    state.selection.sessionId === null &&
+    state.selection.taskId === null;
   useEffect(() => {
     if (selectedPaneId !== null && selectionEmpty) client.select({ herdrPaneId: selectedPaneId });
   }, [client, selectedPaneId, selectionEmpty]);
@@ -632,11 +713,16 @@ export function BoardShell({ client }: BoardShellProps) {
     client.select(selectionForTask(state, taskId));
   }
 
-  function openProjectChanges(checkoutPath: string, tab: 'diff' | 'merge' | 'compare' = 'diff', branchA = ''): void {
+  function openProjectChanges(
+    checkoutPath: string,
+    tab: 'diff' | 'merge' | 'compare' = 'diff',
+    branchA = '',
+  ): void {
     setSelectedCheckoutId(checkoutPath);
     setChangesTab(tab);
     setCompareBranchA(branchA);
-    if (tab !== 'compare') projectStore.requestDiff({ checkout: checkoutPath, scope: 'uncommitted', sha: '' });
+    if (tab !== 'compare')
+      projectStore.requestDiff({ checkout: checkoutPath, scope: 'uncommitted', sha: '' });
     selectPage('changes');
   }
 
@@ -650,7 +736,10 @@ export function BoardShell({ client }: BoardShellProps) {
    * ledger session herdr reports) in that pane's terminal. A session with neither (a Claude or
    * agy run in a terminal of its own) has no pane to open or type into: the board says so.
    */
-  function openProjectSession(session: ProjectTreeNode, where: { readonly folderPath?: string }): void {
+  function openProjectSession(
+    session: ProjectTreeNode,
+    where: { readonly folderPath?: string },
+  ): void {
     const id = session.sessionId;
     if (id === undefined) return;
     setSessionNotice(null);
@@ -662,12 +751,17 @@ export function BoardShell({ client }: BoardShellProps) {
     // The tree names omp sessions by their native id; the server adds the board session behind one.
     const boardKey = session.boardSessionId ?? (state.sessions[id] !== undefined ? id : null);
     if (boardKey !== null && state.sessions[boardKey] !== undefined) selectSession(boardKey);
-    else if (boardKey !== null && where.folderPath !== undefined) selectWorkspaceSession(where.folderPath, boardKey);
+    else if (boardKey !== null && where.folderPath !== undefined)
+      selectWorkspaceSession(where.folderPath, boardKey);
     else if (isEndedNode(session)) setStoppedNode(session);
     else if (session.herdrPaneId !== undefined) openHerdr(revealPane(session.herdrPaneId, where));
-    else if (session.agentKind === 'herdr' && session.state === 'sleeping') openSleeping(revealPane(id, where));
+    else if (session.agentKind === 'herdr' && session.state === 'sleeping')
+      openSleeping(revealPane(id, where));
     else if (session.agentKind === 'herdr') openHerdr(revealPane(id, where));
-    else if (session.engine === 'claude' || session.engine === 'agy') setSessionNotice(`Phiên ${session.name} chạy ngoài herdr (cửa sổ terminal riêng): board không mở hay gõ vào được. Gõ ở cửa sổ đang chạy nó, hoặc bấm "+ Phiên mới" để mở phiên trong herdr.`);
+    else if (session.engine === 'claude' || session.engine === 'agy')
+      setSessionNotice(
+        `Phiên ${session.name} chạy ngoài herdr (cửa sổ terminal riêng): board không mở hay gõ vào được. Gõ ở cửa sổ đang chạy nó, hoặc bấm "+ Phiên mới" để mở phiên trong herdr.`,
+      );
     else setSessionNotice(`Phiên ${session.name} không có khung nào để mở trên board lúc này.`);
   }
 
@@ -675,7 +769,9 @@ export function BoardShell({ client }: BoardShellProps) {
   function openCloudNode(node: ProjectTreeNode, machine: string, session: string): void {
     // The terminal cannot open before the machine has created the session: opening it now would wait forever.
     if (pendingCloud?.machine === machine && pendingCloud.session === session) {
-      setSessionNotice(`Phiên cloud ${node.name} đang khởi động trên ${machine}, đợi máy tạo xong rồi bấm lại.`);
+      setSessionNotice(
+        `Phiên cloud ${node.name} đang khởi động trên ${machine}, đợi máy tạo xong rồi bấm lại.`,
+      );
       return;
     }
     if (node.state !== 'sleeping') {
@@ -684,7 +780,9 @@ export function BoardShell({ client }: BoardShellProps) {
       return;
     }
     // Its changes are read from the machine: a paused one cannot answer, so say so instead of opening an empty page.
-    if (fleetMachines?.some((entry) => entry.agentId === machine && entry.state !== 'online') === true) {
+    if (
+      fleetMachines?.some((entry) => entry.agentId === machine && entry.state !== 'online') === true
+    ) {
       setPausedMachine(machine);
       setSessionNotice(pausedMachineNotice(machine));
       return;
@@ -707,7 +805,8 @@ export function BoardShell({ client }: BoardShellProps) {
    * as an omp session of another folder does; the pane shows once the switch lands.
    */
   function revealPane(paneId: string, where: { readonly folderPath?: string }): string {
-    if (where.folderPath !== undefined && herdrPaneHidden(state, paneId)) client.openWorkspace(where.folderPath);
+    if (where.folderPath !== undefined && herdrPaneHidden(state, paneId))
+      client.openWorkspace(where.folderPath);
     return paneId;
   }
 
@@ -720,7 +819,12 @@ export function BoardShell({ client }: BoardShellProps) {
     }
     if (action === 'changes' || action === 'merge' || action === 'compare') {
       const checkout = checkoutPathFor(projects.nodes, node);
-      if (checkout !== null) openProjectChanges(checkout, action === 'merge' ? 'merge' : action === 'compare' ? 'compare' : 'diff', node.branch ?? '');
+      if (checkout !== null)
+        openProjectChanges(
+          checkout,
+          action === 'merge' ? 'merge' : action === 'compare' ? 'compare' : 'diff',
+          node.branch ?? '',
+        );
       return;
     }
     if (action === 'settings') {
@@ -779,7 +883,13 @@ export function BoardShell({ client }: BoardShellProps) {
     const profile = roleProfile(state, role);
     return profile === null
       ? []
-      : [{ role, model: profile.requestedModel, ...(profile.thinking ? { thinking: profile.thinking } : {}) }];
+      : [
+          {
+            role,
+            model: profile.requestedModel,
+            ...(profile.thinking ? { thinking: profile.thinking } : {}),
+          },
+        ];
   });
 
   function openHerdr(paneId: string, tab: HerdrDrawerTab = 'screen', starting = false): void {
@@ -936,7 +1046,12 @@ export function BoardShell({ client }: BoardShellProps) {
       return;
     }
     const name = folderBasename(picked.path) || picked.path;
-    const requestId = projectStore.createNode({ kind: 'folder', parentId: node.kind === 'group' ? node.id : project.id, name, path: picked.path });
+    const requestId = projectStore.createNode({
+      kind: 'folder',
+      parentId: node.kind === 'group' ? node.id : project.id,
+      name,
+      path: picked.path,
+    });
     const outcome = await waitForProjectCreate(projectStore, requestId);
     if ('superseded' in outcome) return;
     if ('refusal' in outcome) {
@@ -992,13 +1107,35 @@ export function BoardShell({ client }: BoardShellProps) {
     { page: 'board', label: 'Bảng việc', icon: 'list', group: 'Không gian làm việc' },
     ...(ledgerAvailable
       ? [
-          { page: 'ledger' as const, label: 'Cây git', icon: 'git-branch' as const, group: 'Không gian làm việc' },
-          { page: 'changes' as const, label: 'Thay đổi', icon: 'file-text' as const, group: 'Không gian làm việc' },
-          { page: 'openspec' as const, label: 'OpenSpec', icon: 'file-text' as const, group: 'Không gian làm việc' },
+          {
+            page: 'ledger' as const,
+            label: 'Cây git',
+            icon: 'git-branch' as const,
+            group: 'Không gian làm việc',
+          },
+          {
+            page: 'changes' as const,
+            label: 'Thay đổi',
+            icon: 'file-text' as const,
+            group: 'Không gian làm việc',
+          },
+          {
+            page: 'openspec' as const,
+            label: 'OpenSpec',
+            icon: 'file-text' as const,
+            group: 'Không gian làm việc',
+          },
         ]
       : []),
     ...(sessionsAvailable
-      ? [{ page: 'sessions' as const, label: 'Phiên agent', icon: 'terminal' as const, group: 'Không gian làm việc' }]
+      ? [
+          {
+            page: 'sessions' as const,
+            label: 'Phiên agent',
+            icon: 'terminal' as const,
+            group: 'Không gian làm việc',
+          },
+        ]
       : []),
     ...(fleetAvailable
       ? [
@@ -1019,10 +1156,20 @@ export function BoardShell({ client }: BoardShellProps) {
     { page: 'usage', label: 'Sử dụng', icon: 'bar-chart', group: 'Không gian làm việc' },
     ...(ledgerAvailable
       ? [
-          { page: 'storage' as const, label: 'Lưu trữ', icon: 'archive' as const, group: 'Thư viện' },
+          {
+            page: 'storage' as const,
+            label: 'Lưu trữ',
+            icon: 'archive' as const,
+            group: 'Thư viện',
+          },
           { page: 'skills' as const, label: 'Kho skill', icon: 'list' as const, group: 'Thư viện' },
           { page: 'mcp' as const, label: 'MCP', icon: 'terminal' as const, group: 'Thư viện' },
-          { page: 'accounts' as const, label: 'Tài khoản', icon: 'users' as const, group: 'Cài đặt' },
+          {
+            page: 'accounts' as const,
+            label: 'Tài khoản',
+            icon: 'users' as const,
+            group: 'Cài đặt',
+          },
         ]
       : []),
   ];
@@ -1169,401 +1316,487 @@ export function BoardShell({ client }: BoardShellProps) {
         </>
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {activePage === 'board' || activePage === 'ledger' ? (
-      <>
-      <div key={activePage} className="company-shell-page flex min-h-0 flex-1 flex-col">
-      {mobileViewport && boardTopBar(false)}
-      {state.needsSnapshot && (
-        <p className="bg-warning/12 px-3 py-1.5 text-2xs text-warning">
-          {snapshotNoticeText(state)}
-        </p>
-      )}
-      {state.workspaceSelectionNotice !== null && (
-        <p
-          role="status"
-          data-testid="workspace-selection-notice"
-          className="bg-warning/12 px-3 py-1.5 text-2xs text-warning"
-        >
-          {state.workspaceSelectionNotice}
-        </p>
-      )}
-      {fleet.action !== null && fleet.action.kind !== 'terminal' && activePage !== 'cloud' && (
-        <div data-testid="fleet-busy" className="bg-warning/12 px-3 py-1.5">
-          <BusyNote
-            text={`${FLEET_ACTION_LABEL[fleet.action.kind]} trên ${fleet.action.machine} (${fleet.action.session})…`}
-            since={fleet.action.startedAt}
-            onCancel={fleetStore.cancelAction}
-          />
-        </div>
-      )}
-      {projectBusy !== null && (
-        <div data-testid="project-busy" className="bg-warning/12 px-3 py-1.5">
-          <BusyNote text={projectBusy} />
-        </div>
-      )}
-      {sessionNotice !== null && (
-        <p role="status" data-testid="session-open-notice" className="flex items-center gap-2 bg-warning/12 px-3 py-1.5 text-2xs text-warning">
-          <span className="min-w-0 flex-1">{sessionNotice}</span>
-          {pausedMachine !== null && sessionNotice === pausedMachineNotice(pausedMachine) && (
-            <button
-              type="button"
-              className="company-btn company-btn-sm company-btn-primary"
-              disabled={fleet.action !== null}
-              onClick={() => fleetStore.wakeMachine(pausedMachine)}
-            >
-              {fleet.action?.kind === 'wake' ? 'Đang bật máy…' : `Bật máy ${pausedMachine}`}
-            </button>
-          )}
-          {pushableClean !== null && sessionNotice?.startsWith('Không xoá được phiên cloud') === true && (
-            <button
-              type="button"
-              className="company-btn company-btn-sm company-btn-primary"
-              disabled={fleet.action !== null}
-              title="Đẩy nhánh cloud/… của phiên lên GitHub (không phải main), rồi xóa phiên trên máy. Commit không mất."
-              onClick={() => {
-                fleetStore.cleanTask(pushableClean.machine, pushableClean.session, true);
-                setPushableClean(null);
-                setSessionNotice(null);
-              }}
-            >
-              Đẩy nhánh rồi xóa
-            </button>
-          )}
-          <button type="button" aria-label="Đóng thông báo" onClick={() => setSessionNotice(null)}>×</button>
-        </p>
-      )}
-      <AttentionBar
-        contract={pendingContract(state)}
-        questions={pendingQuestions}
-        identityOf={(id) => folderIdentityOf(state, id)}
-        onOpenContract={() => openContract(null)}
-        onOpenQuestion={(questionId) => setOpened({ kind: 'question', questionId })}
-      />
-      <TerminalPreviewProvider
-        client={client}
-        state={state}
-        drawerSubject={subject}
-        boardAreaRef={boardAreaRef}
-      >
-        <div ref={boardAreaRef} className="relative flex min-h-0 flex-1 overflow-hidden">
-          {(sidebar === 'overlay' || sidebar === 'sheet') && (
-            <button
-              type="button"
-              aria-label={sidebar === 'sheet' ? 'Đóng đàn agent' : 'Thu gọn đàn agent'}
-              onClick={sidebar === 'sheet' ? dismissSheet : toggleSidebar}
-              className={`${sidebar === 'sheet' ? 'fixed z-30' : 'absolute z-20'} inset-0 cursor-default bg-black/40`}
-            />
-          )}
-          {sidebar === 'rail' && (
-            <AgentRail
-              state={state}
-              selectedSessionId={selectedSessionId}
-              selectedPaneId={selectedPaneId}
-              collapsedProjects={collapsedProjects}
-              onExpand={toggleSidebar}
-              onSelectSession={selectSession}
-              onSelectWorkspaceSession={selectWorkspaceSession}
-              onOpenHerdr={openHerdr}
-              onOpenSleeping={openSleeping}
-              onToggleProject={toggleProject}
-              onMenu={openMenu}
-            />
-          )}
-          {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
-            <AgentSidebar
-              width={prefs.width}
-              presentation={sidebar}
-              onWidthChange={(width) =>
-                setPrefs((current) => ({ ...current, width: clampSidebarWidth(width) }))
-              }
-              onCollapse={toggleSidebar}
-              projectTree={{
-                nodes: treeNodes,
-                selectedProjectId,
-                onSelectProject: (projectId) => {
-                  setSelectedProjectId(projectId);
-                  if (projectId === null) {
-                    client.setViewMode('all');
-                    return;
-                  }
-                  const node = projects.nodes.find((candidate) => candidate.id === projectId);
-                  if (node?.path !== undefined) {
-                    client.setFocusFolder(node.path);
-                    client.setViewMode('folder');
-                  }
-                },
-                onCreateProject: () => void createProjectFromPickedFolder(),
-                onOpenChanges: openProjectChanges,
-                onOpenSettings: openProjectSettings,
-                onNewSession: (nodeId, engine) => setNewSessionNode({ nodeId, ...(engine === undefined ? {} : { engine }) }),
-                onOpenSession: openProjectSession,
-                onOpenStopped: (node) => {
-                  const cloud = parseCloudNodeId(node.id);
-                  if (cloud === null) setStoppedNode(node);
-                  else openCloudNode(node, cloud.machine, cloud.session);
-                },
-                onOpenStoppedHistory: () => setStoppedHistoryOpen(true),
-                onMenu: openMenu,
-                store: projectStore,
-                selection: { sessionId: opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : selectedSessionId, paneId: selectedPaneId },
-                contextOf: (node) => contextOfNode(node, state.sessions),
-                ...(fleetAvailable
-                  ? {
-                      cloud: {
-                        machines: fleet.snapshot?.machines ?? [],
-                        onCreate: ({ machine, prompt, engine, nodeId }) => {
-                          const slug = slugFromPrompt(prompt, randomSuffix());
-                          if (nodeId !== undefined) {
-                            // The tmux session is named after the slug, so its row can be placed before the machine reports it.
-                            const next = { ...cloudFolders, [cloudFolderKey(machine, slug)]: nodeId };
-                            setCloudFolders(next);
-                            writeCloudFolders(next);
+        {activePage === 'board' || activePage === 'ledger' ? (
+          <>
+            <div key={activePage} className="company-shell-page flex min-h-0 flex-1 flex-col">
+              {mobileViewport && boardTopBar(false)}
+              {state.needsSnapshot && (
+                <p className="bg-warning/12 px-3 py-1.5 text-2xs text-warning">
+                  {snapshotNoticeText(state)}
+                </p>
+              )}
+              {state.workspaceSelectionNotice !== null && (
+                <p
+                  role="status"
+                  data-testid="workspace-selection-notice"
+                  className="bg-warning/12 px-3 py-1.5 text-2xs text-warning"
+                >
+                  {state.workspaceSelectionNotice}
+                </p>
+              )}
+              {fleet.action !== null && fleet.action.kind !== 'terminal' && (
+                <div data-testid="fleet-busy" className="bg-warning/12 px-3 py-1.5">
+                  <BusyNote
+                    text={`${FLEET_ACTION_LABEL[fleet.action.kind]} trên ${fleet.action.machine} (${fleet.action.session})…`}
+                    since={fleet.action.startedAt}
+                    onCancel={fleetStore.cancelAction}
+                  />
+                </div>
+              )}
+              {projectBusy !== null && (
+                <div data-testid="project-busy" className="bg-warning/12 px-3 py-1.5">
+                  <BusyNote text={projectBusy} />
+                </div>
+              )}
+              {sessionNotice !== null && (
+                <p
+                  role="status"
+                  data-testid="session-open-notice"
+                  className="flex items-center gap-2 bg-warning/12 px-3 py-1.5 text-2xs text-warning"
+                >
+                  <span className="min-w-0 flex-1">{sessionNotice}</span>
+                  {pausedMachine !== null &&
+                    sessionNotice === pausedMachineNotice(pausedMachine) && (
+                      <button
+                        type="button"
+                        className="company-btn company-btn-sm company-btn-primary"
+                        disabled={fleet.action !== null}
+                        onClick={() => fleetStore.wakeMachine(pausedMachine)}
+                      >
+                        {fleet.action?.kind === 'wake'
+                          ? 'Đang bật máy…'
+                          : `Bật máy ${pausedMachine}`}
+                      </button>
+                    )}
+                  {pushableClean !== null &&
+                    sessionNotice?.startsWith('Không xoá được phiên cloud') === true && (
+                      <button
+                        type="button"
+                        className="company-btn company-btn-sm company-btn-primary"
+                        disabled={fleet.action !== null}
+                        title="Đẩy nhánh cloud/… của phiên lên GitHub (không phải main), rồi xóa phiên trên máy. Commit không mất."
+                        onClick={() => {
+                          fleetStore.cleanTask(pushableClean.machine, pushableClean.session, true);
+                          setPushableClean(null);
+                          setSessionNotice(null);
+                        }}
+                      >
+                        Đẩy nhánh rồi xóa
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    aria-label="Đóng thông báo"
+                    onClick={() => setSessionNotice(null)}
+                  >
+                    ×
+                  </button>
+                </p>
+              )}
+              <AttentionBar
+                contract={pendingContract(state)}
+                questions={pendingQuestions}
+                identityOf={(id) => folderIdentityOf(state, id)}
+                onOpenContract={() => openContract(null)}
+                onOpenQuestion={(questionId) => setOpened({ kind: 'question', questionId })}
+              />
+              <TerminalPreviewProvider
+                client={client}
+                state={state}
+                drawerSubject={subject}
+                boardAreaRef={boardAreaRef}
+              >
+                <div ref={boardAreaRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+                  {(sidebar === 'overlay' || sidebar === 'sheet') && (
+                    <button
+                      type="button"
+                      aria-label={sidebar === 'sheet' ? 'Đóng đàn agent' : 'Thu gọn đàn agent'}
+                      onClick={sidebar === 'sheet' ? dismissSheet : toggleSidebar}
+                      className={`${sidebar === 'sheet' ? 'fixed z-30' : 'absolute z-20'} inset-0 cursor-default bg-black/40`}
+                    />
+                  )}
+                  {sidebar === 'rail' && (
+                    <AgentRail
+                      state={state}
+                      selectedSessionId={selectedSessionId}
+                      selectedPaneId={selectedPaneId}
+                      collapsedProjects={collapsedProjects}
+                      onExpand={toggleSidebar}
+                      onSelectSession={selectSession}
+                      onSelectWorkspaceSession={selectWorkspaceSession}
+                      onOpenHerdr={openHerdr}
+                      onOpenSleeping={openSleeping}
+                      onToggleProject={toggleProject}
+                      onMenu={openMenu}
+                    />
+                  )}
+                  {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
+                    <AgentSidebar
+                      width={prefs.width}
+                      presentation={sidebar}
+                      onWidthChange={(width) =>
+                        setPrefs((current) => ({ ...current, width: clampSidebarWidth(width) }))
+                      }
+                      onCollapse={toggleSidebar}
+                      projectTree={{
+                        nodes: treeNodes,
+                        selectedProjectId,
+                        onSelectProject: (projectId) => {
+                          setSelectedProjectId(projectId);
+                          if (projectId === null) {
+                            client.setViewMode('all');
+                            return;
                           }
-                          fleetStore.createTask({ machine, repo: 'all', slug, prompt, engine });
+                          const node = projects.nodes.find(
+                            (candidate) => candidate.id === projectId,
+                          );
+                          if (node?.path !== undefined) {
+                            client.setFocusFolder(node.path);
+                            client.setViewMode('folder');
+                          }
                         },
-                        nodes: projects.nodes,
-                        // The drawer's own panel reports a failed terminal, so the section keeps its error for creation.
-                        error: opened?.kind === 'cloud' ? null : fleet.actionError,
-                        busy: fleet.action !== null,
-                        request: cloudRequest,
-                      },
+                        onCreateProject: () => void createProjectFromPickedFolder(),
+                        onOpenChanges: openProjectChanges,
+                        onOpenSettings: openProjectSettings,
+                        onNewSession: (nodeId, engine) =>
+                          setNewSessionNode({
+                            nodeId,
+                            ...(engine === undefined ? {} : { engine }),
+                          }),
+                        onOpenSession: openProjectSession,
+                        onOpenStopped: (node) => {
+                          const cloud = parseCloudNodeId(node.id);
+                          if (cloud === null) setStoppedNode(node);
+                          else openCloudNode(node, cloud.machine, cloud.session);
+                        },
+                        onOpenStoppedHistory: () => setStoppedHistoryOpen(true),
+                        onMenu: openMenu,
+                        store: projectStore,
+                        selection: {
+                          sessionId:
+                            opened?.kind === 'cloud'
+                              ? cloudNodeId(opened.machine, opened.session)
+                              : selectedSessionId,
+                          paneId: selectedPaneId,
+                        },
+                        contextOf: (node) => contextOfNode(node, state.sessions),
+                        ...(fleetAvailable
+                          ? {
+                              cloud: {
+                                machines: fleet.snapshot?.machines ?? [],
+                                onCreate: ({ machine, prompt, engine, nodeId }) => {
+                                  const slug = slugFromPrompt(prompt, randomSuffix());
+                                  if (nodeId !== undefined) {
+                                    // The tmux session is named after the slug, so its row can be placed before the machine reports it.
+                                    const next = {
+                                      ...cloudFolders,
+                                      [cloudFolderKey(machine, slug)]: nodeId,
+                                    };
+                                    setCloudFolders(next);
+                                    writeCloudFolders(next);
+                                  }
+                                  fleetStore.createTask({
+                                    machine,
+                                    repo: 'all',
+                                    slug,
+                                    prompt,
+                                    engine,
+                                  });
+                                },
+                                nodes: projects.nodes,
+                                // The drawer's own panel reports a failed terminal, so the section keeps its error for creation.
+                                error: opened?.kind === 'cloud' ? null : fleet.actionError,
+                                busy: fleet.action !== null,
+                                request: cloudRequest,
+                              },
+                            }
+                          : {}),
+                      }}
+                      onOpenRoles={() => setRolesOpen(true)}
+                      onDismiss={dismissSheet}
+                    />
+                  )}
+                  {/* The composer sits under the board column only, so the agent list and the drawer run the full height. */}
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    {ledgerShown ? (
+                      <LedgerView
+                        boardSessions={ledgerBoardSessions}
+                        focus={ledgerFocus}
+                        folders={ledgerFolders}
+                        onOpenBoardSession={selectSession}
+                        panes={ledgerPanes}
+                        onOpenHerdr={openHerdr}
+                        onOpenSleeping={openSleeping}
+                        onClose={() => selectPage('board')}
+                        onCompare={(repo, branch) => {
+                          // The ledger writes `V:/a/b`, the Project tree may write `V:\a\b`: compare them separator- and case-blind.
+                          const key = (value: string) =>
+                            value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+                          const repository = projects.nodes.find(
+                            (node) =>
+                              node.kind === 'repository' &&
+                              node.path !== undefined &&
+                              key(node.path) === key(repo),
+                          );
+                          const branchCheckout = projects.nodes.find(
+                            (node) =>
+                              node.kind === 'checkout' &&
+                              node.parentId === repository?.id &&
+                              node.branch === branch,
+                          );
+                          if (branchCheckout?.path)
+                            openProjectChanges(branchCheckout.path, 'compare', branch);
+                        }}
+                      />
+                    ) : (
+                      <CompanyBoard
+                        lanes={lanes}
+                        flow={boardFlow(
+                          lanes,
+                          squadFolder?.settings?.maxParallel ?? state.settings?.maxWorkers ?? null,
+                        )}
+                        squadFolder={squadFolder}
+                        planning={planningPrompts(state)}
+                        onSelectSession={selectSession}
+                        onSelectTask={selectTask}
+                        onOpenHerdr={openHerdr}
+                        selectedPaneId={selectedPaneId}
+                        selectedSessionId={selectedSessionId}
+                        selectedWorkItem={selectedWorkItem}
+                        onOpenWorkItem={openWorkItemCard}
+                        selectedSquad={selectedSquad}
+                        onOpenSquad={(ref) => setOpened({ kind: 'squad', ...ref })}
+                        client={client}
+                        onMenu={openMenu}
+                        selectedCloudId={
+                          opened?.kind === 'cloud'
+                            ? cloudNodeId(opened.machine, opened.session)
+                            : null
+                        }
+                        onOpenCloud={(machine, session) => {
+                          const node = treeNodes.find(
+                            (entry) => entry.id === cloudNodeId(machine, session),
+                          );
+                          if (node !== undefined) openCloudNode(node, machine, session);
+                        }}
+                        changesFor={(card) => {
+                          const { subject } = card;
+                          if (subject.kind === 'cloud') return null;
+                          // The session in the pane knows where it edits; the pane's own repo is the fallback.
+                          const checkout =
+                            (subject.kind === 'herdr'
+                              ? paneCheckout.get(subject.paneId)
+                              : undefined) ?? card.checkout;
+                          // The counts are the session's own: sessions sharing a checkout must not all show its total.
+                          const session = projects.nodes.find(
+                            (node) =>
+                              node.kind === 'session' &&
+                              (subject.kind === 'herdr'
+                                ? node.herdrPaneId === subject.paneId
+                                : node.boardSessionId === subject.sessionId),
+                          );
+                          const changes = sessionChanges(session);
+                          return checkout === null || changes === null
+                            ? null
+                            : { checkout, ...changes };
+                        }}
+                        onOpenChanges={(checkout) => openProjectChanges(checkout)}
+                        identityOf={(id) => folderIdentityOf(state, id)}
+                      />
+                    )}
+                    {!composerHidden && (
+                      <PromptComposer
+                        client={client}
+                        projectFolders={ledgerFolders}
+                        {...(cloudTarget === undefined ? {} : { cloudTarget })}
+                      />
+                    )}
+                  </div>
+                  <DetailDrawer
+                    client={client}
+                    state={state}
+                    subject={subject}
+                    lanes={lanes}
+                    artifactId={artifactId}
+                    onOpen={setOpened}
+                    onOpenSessionTab={openSessionTab}
+                    onOpenArtifact={(id) => {
+                      setArtifactId(id);
+                      setOpened({ kind: 'files' });
+                    }}
+                    onClearArtifact={() => setArtifactId(null)}
+                    onClose={closeDrawer}
+                    herdrTab={herdrTab}
+                    onHerdrTab={setHerdrTab}
+                    sessionTab={tabPrefs.session}
+                    onSessionTab={(tab) => setTabPrefs({ session: tab })}
+                    prefs={drawerPrefs}
+                    onPrefsChange={setDrawerPrefs}
+                    sidebarWidth={sidebarFootprint}
+                    onMenu={openMenu}
+                    workItemAction={
+                      opened?.kind === 'workItem' &&
+                      workItemAction?.ref.id === opened.id &&
+                      workItemAction.ref.workspacePath === opened.workspacePath
+                        ? { action: workItemAction.action, token: workItemAction.token }
+                        : null
                     }
-                  : {}),
-              }}
-              onOpenRoles={() => setRolesOpen(true)}
-              onDismiss={dismissSheet}
-            />
-          )}
-          {/* The composer sits under the board column only, so the agent list and the drawer run the full height. */}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {ledgerShown ? (
-            <LedgerView
-              boardSessions={ledgerBoardSessions}
-              focus={ledgerFocus}
-              folders={ledgerFolders}
-              onOpenBoardSession={selectSession}
-              panes={ledgerPanes}
-              onOpenHerdr={openHerdr}
-              onOpenSleeping={openSleeping}
-              onClose={() => selectPage('board')}
-              onCompare={(repo, branch) => {
-                // The ledger writes `V:/a/b`, the Project tree may write `V:\a\b`: compare them separator- and case-blind.
-                const key = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-                const repository = projects.nodes.find((node) => node.kind === 'repository' && node.path !== undefined && key(node.path) === key(repo));
-                const branchCheckout = projects.nodes.find((node) => node.kind === 'checkout' && node.parentId === repository?.id && node.branch === branch);
-                if (branchCheckout?.path) openProjectChanges(branchCheckout.path, 'compare', branch);
-              }}
-            />
-          ) : (
-            <CompanyBoard
-              lanes={lanes}
-              flow={boardFlow(lanes, squadFolder?.settings?.maxParallel ?? state.settings?.maxWorkers ?? null)}
-              squadFolder={squadFolder}
-              planning={planningPrompts(state)}
-              onSelectSession={selectSession}
-              onSelectTask={selectTask}
-              onOpenHerdr={openHerdr}
-              selectedPaneId={selectedPaneId}
-              selectedSessionId={selectedSessionId}
-              selectedWorkItem={selectedWorkItem}
-              onOpenWorkItem={openWorkItemCard}
-              selectedSquad={selectedSquad}
-              onOpenSquad={(ref) => setOpened({ kind: 'squad', ...ref })}
-              client={client}
-              onMenu={openMenu}
-              selectedCloudId={opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : null}
-              onOpenCloud={(machine, session) => {
-                const node = treeNodes.find((entry) => entry.id === cloudNodeId(machine, session));
-                if (node !== undefined) openCloudNode(node, machine, session);
-              }}
-              changesFor={(card) => {
-                const { subject } = card;
-                if (subject.kind === 'cloud') return null;
-                // The session in the pane knows where it edits; the pane's own repo is the fallback.
-                const checkout = (subject.kind === 'herdr' ? paneCheckout.get(subject.paneId) : undefined) ?? card.checkout;
-                // The counts are the session's own: sessions sharing a checkout must not all show its total.
-                const session = projects.nodes.find((node) =>
-                  node.kind === 'session' && (subject.kind === 'herdr' ? node.herdrPaneId === subject.paneId : node.boardSessionId === subject.sessionId));
-                const changes = sessionChanges(session);
-                return checkout === null || changes === null ? null : { checkout, ...changes };
-              }}
-              onOpenChanges={(checkout) => openProjectChanges(checkout)}
-              identityOf={(id) => folderIdentityOf(state, id)}
-            />
-          )}
-          {!composerHidden && <PromptComposer client={client} projectFolders={ledgerFolders} {...(cloudTarget === undefined ? {} : { cloudTarget })} />}
+                    onWorkItemActionHandled={(token) =>
+                      setWorkItemAction((current) => (current?.token === token ? null : current))
+                    }
+                  />
+                </div>
+              </TerminalPreviewProvider>
+            </div>
+          </>
+        ) : activePage === 'cloud' ? (
+          <FleetView request={cloudRequest} />
+        ) : activePage === 'guard' ? (
+          <GuardView />
+        ) : activePage === 'sessions' ? (
+          <AgentSessionsPage
+            localSessions={ledger.view?.sessions ?? []}
+            machines={fleet.snapshot?.machines ?? []}
+            onRefreshFleet={refreshFleet}
+            fleetAvailable={fleetAvailable}
+            localAvailable={ledgerAvailable}
+          />
+        ) : activePage === 'openspec' ? (
+          <OpenSpecPage
+            changes={ledger.openSpecChanges}
+            loading={ledger.latest.openSpec !== null}
+            error={ledger.openSpecError}
+            file={ledger.openSpecFile}
+            onRefresh={() => ledgerStore.requestOpenSpec()}
+            onOpenFile={(change, file) =>
+              ledgerStore.requestOpenSpecFile(change.worktree, change.id, file)
+            }
+            onCloseFile={() => ledgerStore.clearOpenSpecFile()}
+          />
+        ) : activePage === 'changes' ? (
+          <ChangesPage
+            store={projectStore}
+            checkoutId={selectedCheckoutId}
+            initialTab={changesTab}
+            initialBranchA={compareBranchA}
+            onClose={() => selectPage('board')}
+          />
+        ) : activePage === 'usage' ? (
+          <div key="usage-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
+            <UsagePage client={client} />
           </div>
-          <DetailDrawer
+        ) : activePage === 'storage' ? (
+          <div key="storage-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
+            <StoragePage />
+          </div>
+        ) : activePage === 'skills' ? (
+          <div key="skills-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
+            <SkillsPage />
+          </div>
+        ) : activePage === 'mcp' ? (
+          <div key="mcp-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
+            <McpPage />
+          </div>
+        ) : (
+          <div key="accounts-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
+            <AccountsPage />
+          </div>
+        )}
+        {projectSettingsNode !== null && (
+          <LayeredSettingsDialog
+            store={projectStore}
+            nodeId={projectSettingsNode}
+            globalOmpRoleModels={globalOmpRoleModels}
+            onClose={() => setProjectSettingsNode(null)}
+          />
+        )}
+        {newSessionNode !== null && (
+          <NewSessionDialog
+            store={projectStore}
+            nodeId={newSessionNode.nodeId}
+            {...(newSessionNode.engine === undefined
+              ? {}
+              : { initialEngine: newSessionNode.engine })}
+            onClose={() => setNewSessionNode(null)}
+            onStarted={({ sessionId, engine, folderPath }) => {
+              setNewSessionNode(null);
+              // Claude and agy open as interactive agents in a herdr tab: show that pane's screen.
+              if (engine !== 'omp') {
+                openHerdr(sessionId, 'screen', true);
+                return;
+              }
+              // An omp chat lives in its folder's board, so the board switches there to show it.
+              if (folderPath !== undefined) selectWorkspaceSession(folderPath, sessionId);
+            }}
+          />
+        )}
+        {shareRequest !== null && (
+          <ShareDialog request={shareRequest} onClose={() => setShareRequest(null)} />
+        )}
+        {stoppedHistoryOpen && (
+          <StoppedHistoryDialog
+            store={projectStore}
+            onOpen={(node) => setStoppedNode(node)}
+            onClose={() => setStoppedHistoryOpen(false)}
+          />
+        )}
+        {stoppedNode !== null && (
+          <StoppedSessionDialog
+            // The tree refreshes while it is open: show the node's newest facts.
+            node={
+              projects.nodes.find((candidate) => candidate.id === stoppedNode.id) ?? stoppedNode
+            }
+            client={client}
+            store={projectStore}
+            onClose={() => setStoppedNode(null)}
+            onWoken={(target) => {
+              setStoppedNode(null);
+              if ('paneId' in target) openHerdr(target.paneId, 'screen', true);
+              else selectWorkspaceSession(target.folder, target.boardSessionId);
+            }}
+          />
+        )}
+        {paletteOpen && (
+          <CommandPalette
+            items={paletteItems}
+            onRun={runPaletteItem}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
+        {rolesOpen && (
+          <RolesDialog client={client} state={state} onClose={() => setRolesOpen(false)} />
+        )}
+        {shortcutsOpen && <ShortcutsSheet isMac={IS_MAC} onClose={() => setShortcutsOpen(false)} />}
+        {menu !== null && (
+          <AgentContextMenu
+            key={menu.token}
             client={client}
             state={state}
-            subject={subject}
-            lanes={lanes}
-            artifactId={artifactId}
-            onOpen={setOpened}
-            onOpenSessionTab={openSessionTab}
-            onOpenArtifact={(id) => {
-              setArtifactId(id);
-              setOpened({ kind: 'files' });
-            }}
-            onClearArtifact={() => setArtifactId(null)}
-            onClose={closeDrawer}
-            herdrTab={herdrTab}
-            onHerdrTab={setHerdrTab}
-            sessionTab={tabPrefs.session}
-            onSessionTab={(tab) => setTabPrefs({ session: tab })}
-            prefs={drawerPrefs}
-            onPrefsChange={setDrawerPrefs}
-            sidebarWidth={sidebarFootprint}
-            onMenu={openMenu}
-            workItemAction={
-              opened?.kind === 'workItem' &&
-              workItemAction?.ref.id === opened.id &&
-              workItemAction.ref.workspacePath === opened.workspacePath
-                ? { action: workItemAction.action, token: workItemAction.token }
-                : null
-            }
-            onWorkItemActionHandled={(token) =>
-              setWorkItemAction((current) => (current?.token === token ? null : current))
-            }
+            request={menu}
+            onClose={closeMenu}
+            onSessionTab={openSessionTab}
+            onHerdrTab={openHerdr}
+            onSelectTask={selectTask}
+            onSelectSession={selectSession}
+            onOpenContract={openContract}
+            onToggleMaximize={toggleDrawerMaximized}
+            onToggleProject={toggleProject}
+            onWorkDialog={setWorkDialog}
+            onWorkItemAction={runWorkItemMenuAction}
+            onSelectSquad={selectSquad}
+            onSquadRemoved={closeRemovedSquad}
+            projectStore={projectStore}
+            onProjectNodeAction={runProjectNodeAction}
+            onShare={setShareRequest}
           />
-        </div>
-      </TerminalPreviewProvider>
-      </div>
-      </>
-      ) : activePage === 'cloud' ? (
-        <FleetView request={cloudRequest} />
-      ) : activePage === 'guard' ? (
-        <GuardView />
-      ) : activePage === 'sessions' ? (
-        <AgentSessionsPage
-          localSessions={ledger.view?.sessions ?? []}
-          machines={fleet.snapshot?.machines ?? []}
-          onRefreshFleet={refreshFleet}
-          fleetAvailable={fleetAvailable}
-          localAvailable={ledgerAvailable}
-        />
-      ) : activePage === 'openspec' ? (
-        <OpenSpecPage
-          changes={ledger.openSpecChanges}
-          loading={ledger.latest.openSpec !== null}
-          error={ledger.openSpecError}
-          file={ledger.openSpecFile}
-          onRefresh={() => ledgerStore.requestOpenSpec()}
-          onOpenFile={(change, file) => ledgerStore.requestOpenSpecFile(change.worktree, change.id, file)}
-          onCloseFile={() => ledgerStore.clearOpenSpecFile()}
-        />
-      ) : activePage === 'changes' ? (
-        <ChangesPage store={projectStore} checkoutId={selectedCheckoutId} initialTab={changesTab} initialBranchA={compareBranchA} onClose={() => selectPage('board')} />
-      ) : activePage === 'usage' ? (
-        <div key="usage-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
-          <UsagePage client={client} />
-        </div>
-      ) : activePage === 'storage' ? (
-        <div key="storage-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
-          <StoragePage />
-        </div>
-      ) : activePage === 'skills' ? (
-        <div key="skills-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
-          <SkillsPage />
-        </div>
-      ) : activePage === 'mcp' ? (
-        <div key="mcp-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
-          <McpPage />
-        </div>
-      ) : (
-        <div key="accounts-page" className="company-shell-page flex min-h-0 flex-1 flex-col">
-          <AccountsPage />
-        </div>
-      )}
-      {projectSettingsNode !== null && (
-        <LayeredSettingsDialog
-          store={projectStore}
-          nodeId={projectSettingsNode}
-          globalOmpRoleModels={globalOmpRoleModels}
-          onClose={() => setProjectSettingsNode(null)}
-        />
-      )}
-      {newSessionNode !== null && (
-        <NewSessionDialog
-          store={projectStore}
-          nodeId={newSessionNode.nodeId}
-          {...(newSessionNode.engine === undefined ? {} : { initialEngine: newSessionNode.engine })}
-          onClose={() => setNewSessionNode(null)}
-          onStarted={({ sessionId, engine, folderPath }) => {
-            setNewSessionNode(null);
-            // Claude and agy open as interactive agents in a herdr tab: show that pane's screen.
-            if (engine !== 'omp') {
-              openHerdr(sessionId, 'screen', true);
-              return;
-            }
-            // An omp chat lives in its folder's board, so the board switches there to show it.
-            if (folderPath !== undefined) selectWorkspaceSession(folderPath, sessionId);
-          }}
-        />
-      )}
-      {shareRequest !== null && <ShareDialog request={shareRequest} onClose={() => setShareRequest(null)} />}
-      {stoppedHistoryOpen && (
-        <StoppedHistoryDialog
-          store={projectStore}
-          onOpen={(node) => setStoppedNode(node)}
-          onClose={() => setStoppedHistoryOpen(false)}
-        />
-      )}
-      {stoppedNode !== null && (
-        <StoppedSessionDialog
-          // The tree refreshes while it is open: show the node's newest facts.
-          node={projects.nodes.find((candidate) => candidate.id === stoppedNode.id) ?? stoppedNode}
-          client={client}
-          store={projectStore}
-          onClose={() => setStoppedNode(null)}
-          onWoken={(target) => {
-            setStoppedNode(null);
-            if ('paneId' in target) openHerdr(target.paneId, 'screen', true);
-            else selectWorkspaceSession(target.folder, target.boardSessionId);
-          }}
-        />
-      )}
-      {paletteOpen && (
-        <CommandPalette
-          items={paletteItems}
-          onRun={runPaletteItem}
-          onClose={() => setPaletteOpen(false)}
-        />
-      )}
-      {rolesOpen && (
-        <RolesDialog client={client} state={state} onClose={() => setRolesOpen(false)} />
-      )}
-      {shortcutsOpen && <ShortcutsSheet isMac={IS_MAC} onClose={() => setShortcutsOpen(false)} />}
-      {menu !== null && (
-        <AgentContextMenu
-          key={menu.token}
+        )}
+        <WorkDialogHost
           client={client}
           state={state}
-          request={menu}
-          onClose={closeMenu}
-          onSessionTab={openSessionTab}
-          onHerdrTab={openHerdr}
-          onSelectTask={selectTask}
-          onSelectSession={selectSession}
-          onOpenContract={openContract}
-          onToggleMaximize={toggleDrawerMaximized}
-          onToggleProject={toggleProject}
-          onWorkDialog={setWorkDialog}
-          onWorkItemAction={runWorkItemMenuAction}
-          onSelectSquad={selectSquad}
-          onSquadRemoved={closeRemovedSquad}
-          projectStore={projectStore}
-          onProjectNodeAction={runProjectNodeAction}
-          onShare={setShareRequest}
+          request={workDialog}
+          onClose={() => setWorkDialog(null)}
         />
-      )}
-      <WorkDialogHost
-        client={client}
-        state={state}
-        request={workDialog}
-        onClose={() => setWorkDialog(null)}
-      />
-    </div>
       </div>
+    </div>
   );
 }

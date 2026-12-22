@@ -48,7 +48,9 @@ const C_LIKE: Language = {
   blockComment: true,
 };
 const PYTHON: Language = {
-  keywords: words('assert await break continue del elif else except finally for from if import in is not or and pass raise return try while with yield'),
+  keywords: words(
+    'assert await break continue del elif else except finally for from if import in is not or and pass raise return try while with yield',
+  ),
   storage: words('async class def False global lambda None nonlocal self True'),
   lineComment: '#',
   blockComment: false,
@@ -59,15 +61,41 @@ const HASH_COMMENTED: Language = {
   lineComment: '#',
   blockComment: false,
 };
-const JSON_LIKE: Language = { keywords: words(''), storage: words('true false null'), lineComment: null, blockComment: false };
+const JSON_LIKE: Language = {
+  keywords: words(''),
+  storage: words('true false null'),
+  lineComment: null,
+  blockComment: false,
+};
 
 const LANGUAGE_BY_EXTENSION: Readonly<Record<string, Language>> = {
-  ts: C_LIKE, tsx: C_LIKE, js: C_LIKE, jsx: C_LIKE, mjs: C_LIKE, cjs: C_LIKE, dart: C_LIKE, java: C_LIKE,
-  kt: C_LIKE, cs: C_LIKE, go: C_LIKE, rs: C_LIKE, c: C_LIKE, h: C_LIKE, cpp: C_LIKE, swift: C_LIKE,
-  css: C_LIKE, scss: C_LIKE, sql: C_LIKE,
+  ts: C_LIKE,
+  tsx: C_LIKE,
+  js: C_LIKE,
+  jsx: C_LIKE,
+  mjs: C_LIKE,
+  cjs: C_LIKE,
+  dart: C_LIKE,
+  java: C_LIKE,
+  kt: C_LIKE,
+  cs: C_LIKE,
+  go: C_LIKE,
+  rs: C_LIKE,
+  c: C_LIKE,
+  h: C_LIKE,
+  cpp: C_LIKE,
+  swift: C_LIKE,
+  css: C_LIKE,
+  scss: C_LIKE,
+  sql: C_LIKE,
   py: PYTHON,
-  sh: HASH_COMMENTED, bash: HASH_COMMENTED, ps1: HASH_COMMENTED, yaml: HASH_COMMENTED, yml: HASH_COMMENTED,
-  toml: HASH_COMMENTED, env: HASH_COMMENTED,
+  sh: HASH_COMMENTED,
+  bash: HASH_COMMENTED,
+  ps1: HASH_COMMENTED,
+  yaml: HASH_COMMENTED,
+  yml: HASH_COMMENTED,
+  toml: HASH_COMMENTED,
+  env: HASH_COMMENTED,
   json: JSON_LIKE,
 };
 
@@ -78,7 +106,9 @@ function patternFor(language: Language): RegExp {
   if (cached !== undefined) return cached;
   const comment = [
     language.blockComment ? String.raw`\/\*.*?(?:\*\/|$)` : null,
-    language.lineComment === null ? null : `${language.lineComment.replace(/[/#]/g, (char) => `\\${char}`)}.*$`,
+    language.lineComment === null
+      ? null
+      : `${language.lineComment.replace(/[/#]/g, (char) => `\\${char}`)}.*$`,
   ].filter((part): part is string => part !== null);
   const source = [
     comment.length > 0 ? `(?<comment>${comment.join('|')})` : null,
@@ -87,7 +117,9 @@ function patternFor(language: Language): RegExp {
     String.raw`(?<word>[A-Za-z_$][\w$]*)`,
     // `/` and `#` stay out of punctuation runs so `);//` still opens a comment.
     String.raw`(?<punctuation>[^\w\s$'"/#` + '`' + String.raw`]+)`,
-  ].filter((part): part is string => part !== null).join('|');
+  ]
+    .filter((part): part is string => part !== null)
+    .join('|');
   const pattern = new RegExp(source, 'g');
   patterns.set(language, pattern);
   return pattern;
@@ -124,7 +156,11 @@ export function highlightLine(text: string, filePath: string): SyntaxToken[] {
   return tokens;
 }
 
-function kindOf(groups: Record<string, string | undefined>, language: Language, rest: string): SyntaxKind {
+function kindOf(
+  groups: Record<string, string | undefined>,
+  language: Language,
+  rest: string,
+): SyntaxKind {
   if (groups.comment !== undefined) return 'comment';
   if (groups.string !== undefined) return 'string';
   if (groups.number !== undefined) return 'number';

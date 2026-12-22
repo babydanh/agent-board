@@ -45,11 +45,20 @@ async function runLibraryRequest(
     switch (msg.type) {
       case 'librarySnapshotRequest': {
         if (msg.section === 'accounts') {
-          send({ type: 'libraryAccountsSnapshot', requestId, accounts: await accounts.readAccounts(msg.refresh === true) });
+          send({
+            type: 'libraryAccountsSnapshot',
+            requestId,
+            accounts: await accounts.readAccounts(msg.refresh === true),
+          });
         } else if (msg.section === 'skills') {
           const list = await skills.readSkills(msg.refresh === true);
           const reason = skills.skillsSourceReason();
-          send({ type: 'librarySkillsSnapshot', requestId, skills: list, ...(reason ? { reason } : {}) });
+          send({
+            type: 'librarySkillsSnapshot',
+            requestId,
+            skills: list,
+            ...(reason ? { reason } : {}),
+          });
         } else if (msg.section === 'claudeRoles') {
           send({
             type: 'libraryClaudeRolesSnapshot',
@@ -76,7 +85,13 @@ async function runLibraryRequest(
         const id = stringField(msg, 'id');
         const sourceId = typeof msg.sourceId === 'string' ? msg.sourceId : undefined;
         const preview = await skills.previewSkill(id, sourceId);
-        send({ type: 'librarySkillPreview', requestId, id, ...(sourceId ? { sourceId } : {}), ...preview });
+        send({
+          type: 'librarySkillPreview',
+          requestId,
+          id,
+          ...(sourceId ? { sourceId } : {}),
+          ...preview,
+        });
         return;
       }
       case 'libraryStorageSearchRequest': {
@@ -93,7 +108,13 @@ async function runLibraryRequest(
       case 'libraryWorkItemRestore': {
         const workItemId = stringField(msg, 'workItemId');
         await storage.restoreWorkItem(workItemId);
-        send({ type: 'libraryCommandResult', requestId, command: 'restoreWorkItem', ok: true, target: workItemId });
+        send({
+          type: 'libraryCommandResult',
+          requestId,
+          command: 'restoreWorkItem',
+          ok: true,
+          target: workItemId,
+        });
         return;
       }
       case 'libraryAccountLogin': {
@@ -105,13 +126,25 @@ async function runLibraryRequest(
       case 'libraryMcpCheckRequest': {
         const name = stringField(msg, 'name');
         await mcp.checkMcpConnection(name);
-        send({ type: 'libraryCommandResult', requestId, command: 'checkMcp', ok: true, target: name });
+        send({
+          type: 'libraryCommandResult',
+          requestId,
+          command: 'checkMcp',
+          ok: true,
+          target: name,
+        });
         return;
       }
       case 'libraryClaudeRoleSet': {
         const request = msg as unknown as LibraryClaudeRoleSet;
         await claudeRoles.setClaudeRole(os.homedir(), request);
-        send({ type: 'libraryCommandResult', requestId, command: 'setClaudeRole', ok: true, target: request.name });
+        send({
+          type: 'libraryCommandResult',
+          requestId,
+          command: 'setClaudeRole',
+          ok: true,
+          target: request.name,
+        });
         send({
           type: 'libraryClaudeRolesSnapshot',
           requestId,
@@ -120,29 +153,53 @@ async function runLibraryRequest(
         return;
       }
       case 'librarySkillModeSet': {
-        const names = Array.isArray(msg.names) ? msg.names.filter((name): name is string => typeof name === 'string') : [];
+        const names = Array.isArray(msg.names)
+          ? msg.names.filter((name): name is string => typeof name === 'string')
+          : [];
         if (msg.mode !== 'name-only' || names.length === 0) {
           throw new LibraryUserError('Yêu cầu đổi chế độ skill không hợp lệ.');
         }
         const changed = await skills.setClaudeSkillMode(os.homedir(), names, 'name-only');
-        send({ type: 'libraryCommandResult', requestId, command: 'setSkillMode', ok: true, target: changed.join(', ') });
+        send({
+          type: 'libraryCommandResult',
+          requestId,
+          command: 'setSkillMode',
+          ok: true,
+          target: changed.join(', '),
+        });
         return;
       }
     }
   } catch (error) {
-    const reason = error instanceof LibraryUserError ? error.message : LIBRARY_OPERATION_FAILED_REASON;
+    const reason =
+      error instanceof LibraryUserError ? error.message : LIBRARY_OPERATION_FAILED_REASON;
     send(errorMessage(msg, requestId, reason));
   }
 }
 
-function errorMessage(msg: Record<string, unknown>, requestId: string, reason: string): ServerMessage {
+/** Exported for the Rust stub, which answers a failed `library.handle` call the same way. */
+export function errorMessage(
+  msg: Record<string, unknown>,
+  requestId: string,
+  reason: string,
+): ServerMessage {
   switch (msg.type) {
     case 'librarySnapshotRequest':
-      if (msg.section === 'accounts') return { type: 'libraryAccountsSnapshot', requestId, accounts: [], reason };
-      if (msg.section === 'skills') return { type: 'librarySkillsSnapshot', requestId, skills: [], reason };
-      if (msg.section === 'mcp') return { type: 'libraryMcpSnapshot', requestId, servers: [], reason };
-      if (msg.section === 'claudeRoles') return { type: 'libraryClaudeRolesSnapshot', requestId, roles: [], reason };
-      return { type: 'libraryStorageSearchResult', requestId, kind: 'workItems', results: [], reason };
+      if (msg.section === 'accounts')
+        return { type: 'libraryAccountsSnapshot', requestId, accounts: [], reason };
+      if (msg.section === 'skills')
+        return { type: 'librarySkillsSnapshot', requestId, skills: [], reason };
+      if (msg.section === 'mcp')
+        return { type: 'libraryMcpSnapshot', requestId, servers: [], reason };
+      if (msg.section === 'claudeRoles')
+        return { type: 'libraryClaudeRolesSnapshot', requestId, roles: [], reason };
+      return {
+        type: 'libraryStorageSearchResult',
+        requestId,
+        kind: 'workItems',
+        results: [],
+        reason,
+      };
     case 'librarySkillPreviewRequest':
       return {
         type: 'librarySkillPreview',
@@ -162,22 +219,42 @@ function errorMessage(msg: Record<string, unknown>, requestId: string, reason: s
         reason,
       };
     case 'libraryWorkItemRestore':
-      return { type: 'libraryCommandResult', requestId, command: 'restoreWorkItem', ok: false, reason };
+      return {
+        type: 'libraryCommandResult',
+        requestId,
+        command: 'restoreWorkItem',
+        ok: false,
+        reason,
+      };
     case 'libraryAccountLogin':
       return { type: 'libraryCommandResult', requestId, command: 'login', ok: false, reason };
     case 'libraryClaudeRoleSet':
-      return { type: 'libraryCommandResult', requestId, command: 'setClaudeRole', ok: false, reason };
+      return {
+        type: 'libraryCommandResult',
+        requestId,
+        command: 'setClaudeRole',
+        ok: false,
+        reason,
+      };
     case 'librarySkillModeSet':
-      return { type: 'libraryCommandResult', requestId, command: 'setSkillMode', ok: false, reason };
+      return {
+        type: 'libraryCommandResult',
+        requestId,
+        command: 'setSkillMode',
+        ok: false,
+        reason,
+      };
     default:
       return { type: 'libraryCommandResult', requestId, command: 'checkMcp', ok: false, reason };
   }
 }
 
 function stringField(message: Record<string, unknown>, key: string): string {
-  return typeof message[key] === 'string' ? message[key] as string : '';
+  return typeof message[key] === 'string' ? (message[key] as string) : '';
 }
 
 function isStorageKind(value: unknown): value is LibraryStorageSearchRequest['kind'] {
-  return value === 'workItems' || value === 'sessions' || value === 'openViking' || value === 'proofs';
+  return (
+    value === 'workItems' || value === 'sessions' || value === 'openViking' || value === 'proofs'
+  );
 }

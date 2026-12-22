@@ -1,0 +1,5 @@
+{"send":{"type":"launchAgent","directoryPath":"<workspace>"},"await":["terminalSessionOpened"],"replies":[{"type":"terminalSessionOpened"}]}
+{"send":{"attach":"first"},"replies":[{"first":"replay","last":"output","lines":["fake claude ready"]}]}
+{"send":{"type":"input","data":"hello\\r"},"replies":[{"first":"output","last":"output","lines":["fake claude heard [hello]"]}]}
+{"send":{"attach":"late"},"replies":[{"first":"replay","last":"replay","lines":["fake claude ready","fake claude heard [hello]"]}]}
+{"send":{"type":"input","data":"/exit\\r"},"await":["terminalSessionClosed"],"replies":[{"first":"output","last":"exit:0","lines":["fake claude bye"]},{"type":"terminalSessionClosed","exitCode":0}]}

@@ -28,20 +28,60 @@ const MARK_CLASS: Readonly<Record<NumberedDiffLine['kind'], string>> = {
   meta: 'text-text-muted',
 };
 
-export function ProjectDiffLine({ line, filePath, onComment }: {
+export function ProjectDiffLine({
+  line,
+  filePath,
+  onComment,
+}: {
   line: NumberedDiffLine;
   filePath: string;
   onComment?: (line: number | null) => void;
 }) {
-  const tokens = useMemo(() => line.kind === 'meta' ? [{ text: line.text, kind: 'plain' as const }] : highlightLine(line.text, filePath), [line, filePath]);
+  const tokens = useMemo(
+    () =>
+      line.kind === 'meta'
+        ? [{ text: line.text, kind: 'plain' as const }]
+        : highlightLine(line.text, filePath),
+    [line, filePath],
+  );
   const numberClass = 'w-9 text-right text-text-muted hover:text-text disabled:invisible';
-  return <div className={`flex whitespace-pre ${LINE_CLASS[line.kind]}`}>
-    <span className="flex shrink-0 gap-1 border-r border-hairline pr-2">
-      {onComment === undefined
-        ? <><span className={numberClass}>{line.oldLine ?? ''}</span><span className={numberClass}>{line.newLine ?? ''}</span></>
-        : <><button disabled={line.oldLine === null} className={numberClass} onClick={() => onComment(line.oldLine)}>{line.oldLine ?? ''}</button><button disabled={line.newLine === null} className={numberClass} onClick={() => onComment(line.newLine)}>{line.newLine ?? ''}</button></>}
-    </span>
-    <span className={`w-5 shrink-0 select-none text-center ${MARK_CLASS[line.kind]}`}>{line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '−' : ''}</span>
-    <span className="pr-3 text-text">{tokens.map((token, index) => <span key={index} className={SYNTAX_CLASS[token.kind]}>{token.text}</span>)}</span>
-  </div>;
+  return (
+    <div className={`flex whitespace-pre ${LINE_CLASS[line.kind]}`}>
+      <span className="flex shrink-0 gap-1 border-r border-hairline pr-2">
+        {onComment === undefined ? (
+          <>
+            <span className={numberClass}>{line.oldLine ?? ''}</span>
+            <span className={numberClass}>{line.newLine ?? ''}</span>
+          </>
+        ) : (
+          <>
+            <button
+              disabled={line.oldLine === null}
+              className={numberClass}
+              onClick={() => onComment(line.oldLine)}
+            >
+              {line.oldLine ?? ''}
+            </button>
+            <button
+              disabled={line.newLine === null}
+              className={numberClass}
+              onClick={() => onComment(line.newLine)}
+            >
+              {line.newLine ?? ''}
+            </button>
+          </>
+        )}
+      </span>
+      <span className={`w-5 shrink-0 select-none text-center ${MARK_CLASS[line.kind]}`}>
+        {line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '−' : ''}
+      </span>
+      <span className="pr-3 text-text">
+        {tokens.map((token, index) => (
+          <span key={index} className={SYNTAX_CLASS[token.kind]}>
+            {token.text}
+          </span>
+        ))}
+      </span>
+    </div>
+  );
 }

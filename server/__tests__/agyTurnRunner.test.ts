@@ -66,7 +66,9 @@ describe('createAgyTurnRunner', () => {
       spawn: fakeSpawn(successfulResult('{"ok":true}'), 0, calls),
     });
 
-    await expect(runner.run('prompt dài', new AbortController().signal)).resolves.toBe('{"ok":true}');
+    await expect(runner.run('prompt dài', new AbortController().signal)).resolves.toBe(
+      '{"ok":true}',
+    );
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ file: 'agy', cwd: 'C:/workspace', prompt: 'prompt dài' });
     expect(calls[0]?.args).toContain('--json-schema');
@@ -96,9 +98,7 @@ describe('createAgyTurnRunner', () => {
       schema: {},
       spawn: fakeSpawn(JSON.stringify({ status: 'ERROR', error: 'bị từ chối' })),
     });
-    await expect(failed.run('prompt', new AbortController().signal)).rejects.toThrow(
-      'bị từ chối',
-    );
+    await expect(failed.run('prompt', new AbortController().signal)).rejects.toThrow('bị từ chối');
 
     const malformed = createAgyTurnRunner({
       cwd: '/workspace',

@@ -20,7 +20,8 @@ export function createProjectCommentServices(runtime: {
     sendToBoardSession: runtime.sendBoardPrompt,
     sendToLedgerSession: async (sessionId, text) => {
       const outcome = await runtime.ledger.sendMessage(sessionId, text);
-      if (!outcome.ok) throw new LibraryUserError(outcome.reason ?? 'Không gửi được nhận xét tới phiên.');
+      if (!outcome.ok)
+        throw new LibraryUserError(outcome.reason ?? 'Không gửi được nhận xét tới phiên.');
     },
   };
 }
@@ -32,20 +33,35 @@ export async function sendProjectComment(
 ): Promise<void> {
   const content = request.content.trim();
   const snippet = request.snippet.slice(0, PROJECT_COMMENT_SNIPPET_MAX_LENGTH);
-  if (!Number.isSafeInteger(request.line) || request.line < 1 || request.file.trim() === '' || content === '') {
+  if (
+    !Number.isSafeInteger(request.line) ||
+    request.line < 1 ||
+    request.file.trim() === '' ||
+    content === ''
+  ) {
     throw new LibraryUserError('Nội dung nhận xét không hợp lệ.');
   }
-  if (content.length > PROJECT_COMMENT_MAX_LENGTH || snippet.trim().length > PROJECT_COMMENT_SNIPPET_MAX_LENGTH) {
+  if (
+    content.length > PROJECT_COMMENT_MAX_LENGTH ||
+    snippet.trim().length > PROJECT_COMMENT_SNIPPET_MAX_LENGTH
+  ) {
     throw new LibraryUserError('Nhận xét quá dài.');
   }
 
   const { nodes } = await deps.loadTree();
-  const checkout = nodes.find((node: ProjectTreeNode) =>
-    node.kind === 'checkout' && node.path !== undefined && ledgerPathKey(node.path) === ledgerPathKey(request.checkout),
+  const checkout = nodes.find(
+    (node: ProjectTreeNode) =>
+      node.kind === 'checkout' &&
+      node.path !== undefined &&
+      ledgerPathKey(node.path) === ledgerPathKey(request.checkout),
   );
-  if (checkout === undefined) throw new LibraryUserError('Worktree này không có trong cây Project.');
-  const recipient = nodes.find((node: ProjectTreeNode) =>
-    node.kind === 'session' && node.parentId === checkout.id && node.sessionId === request.receivingSessionId,
+  if (checkout === undefined)
+    throw new LibraryUserError('Worktree này không có trong cây Project.');
+  const recipient = nodes.find(
+    (node: ProjectTreeNode) =>
+      node.kind === 'session' &&
+      node.parentId === checkout.id &&
+      node.sessionId === request.receivingSessionId,
   );
   if (recipient === undefined || isEnded(recipient)) {
     throw new LibraryUserError('Phiên nhận xét không còn gắn với worktree này.');
@@ -59,7 +75,12 @@ export async function sendProjectComment(
   }
 }
 
-export function formatProjectComment(file: string, line: number, snippet: string, content: string): string {
+export function formatProjectComment(
+  file: string,
+  line: number,
+  snippet: string,
+  content: string,
+): string {
   return `[Nhận xét trên diff] ${file}:${line}\n${snippet}\nNhận xét: ${content}`;
 }
 

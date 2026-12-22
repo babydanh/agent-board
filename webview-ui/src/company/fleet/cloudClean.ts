@@ -21,7 +21,9 @@ export function settleCleaned(
       (machine) =>
         machine.state === 'online' &&
         machine.tmuxSessions !== undefined &&
-        !machine.tmuxSessions.some((session) => cloudFolderKey(machine.agentId, session.name) === key) &&
+        !machine.tmuxSessions.some(
+          (session) => cloudFolderKey(machine.agentId, session.name) === key,
+        ) &&
         !machine.repos.some((repo) => repo.branch === `cloud/${key.replace('/', '-')}`),
     );
     if (gone || now - at > CLOUD_CLEAN_HIDE_MS) settled.push(key);

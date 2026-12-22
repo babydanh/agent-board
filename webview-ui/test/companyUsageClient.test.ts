@@ -77,11 +77,26 @@ describe('usage requests on the company client', () => {
   it('sends force only when a refresh is forced', () => {
     const fake = fakeTransport();
     const client = new CompanyClient(fake.transport);
-    const handle = client.requestUsageStats(true);
+    const handle = client.requestUsageStats('30d', true);
 
     expect(fake.sent).toEqual([
-      { type: 'usageStatsRequest', requestId: handle.requestId, force: true },
+      { type: 'usageStatsRequest', requestId: handle.requestId, range: '30d', force: true },
     ]);
+    expect(client.getState().usageSlots.stats['30d'].requestId).toBe(handle.requestId);
+    expect(client.getState().usageSlots.stats['7d'].loading).toBe(false);
+  });
+
+  it('TC-USAGE-14 asks for one Claude Code window and marks only that slot loading', () => {
+    const fake = fakeTransport();
+    const client = new CompanyClient(fake.transport);
+    const handle = client.requestUsageClaude(30);
+
+    expect(fake.sent).toEqual([
+      { type: 'usageClaudeRequest', requestId: handle.requestId, days: 30 },
+    ]);
+    const { claude } = client.getState().usageSlots;
+    expect(claude[30].loading).toBe(true);
+    expect(claude[7].loading).toBe(false);
   });
 
   it('loads only the history window it asked for', () => {
@@ -103,11 +118,11 @@ describe('usage requests on the company client', () => {
     const fake = fakeTransport();
     const client = new CompanyClient(fake.transport);
     fake.setConnected(false);
-    const handle = client.requestUsageStats();
+    const handle = client.requestUsageStats('7d');
 
     expect(handle.ok).toBe(false);
     expect(fake.sent).toEqual([]);
-    const slot = client.getState().usageSlots.stats;
+    const slot = client.getState().usageSlots.stats['7d'];
     expect(slot.loading).toBe(false);
     expect(slot.requestId).toBeNull();
     expect(slot.errorMessage).toBe(handle.message ?? handle.errorCode ?? USAGE_FAILED_NOTICE);

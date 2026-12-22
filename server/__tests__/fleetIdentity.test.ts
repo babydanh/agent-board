@@ -9,7 +9,12 @@ interface RepoOpts {
   readonly ranges?: readonly (readonly [number, number])[];
 }
 
-function machine(agentId: string, folder: string, files: string[], opts: RepoOpts = {}): FleetHubMachine {
+function machine(
+  agentId: string,
+  folder: string,
+  files: string[],
+  opts: RepoOpts = {},
+): FleetHubMachine {
   const ranges = opts.ranges;
   return {
     agent_id: agentId,
@@ -42,7 +47,11 @@ describe('repository identity in overlaps', () => {
     );
 
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ repo: 'Backend', path: 'src/a.ts', machines: ['danh', 'local-pc'] });
+    expect(warnings[0]).toMatchObject({
+      repo: 'Backend',
+      path: 'src/a.ts',
+      machines: ['danh', 'local-pc'],
+    });
   });
 
   it('TC-IDENT-02: the same folder name with different github_repo is never compared', () => {
@@ -72,8 +81,12 @@ describe('repository identity in overlaps', () => {
       machine('danh', 'HethongBackendApi', ['src/a.ts'], { githubRepo: 'github.com/owner/api' }),
     ];
 
-    const matched = computeFleetOverlaps(machines, [{ repo: 'V:/work/HethongBackendApi', dirtyFiles: ['src/a.ts'] }]);
-    const other = computeFleetOverlaps(machines, [{ repo: 'V:/work/Elsewhere', dirtyFiles: ['src/a.ts'] }]);
+    const matched = computeFleetOverlaps(machines, [
+      { repo: 'V:/work/HethongBackendApi', dirtyFiles: ['src/a.ts'] },
+    ]);
+    const other = computeFleetOverlaps(machines, [
+      { repo: 'V:/work/Elsewhere', dirtyFiles: ['src/a.ts'] },
+    ]);
 
     expect(matched).toHaveLength(1);
     expect(matched[0]).toMatchObject({ local: true, level: 'file' });

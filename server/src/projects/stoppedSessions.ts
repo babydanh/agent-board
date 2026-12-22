@@ -13,6 +13,7 @@ import type { SessionRow } from '../ledger/ledgerDb.js';
 import { LibraryUserError } from '../library/libraryError.js';
 import {
   annotateLedgerRows,
+  currentSessionRows,
   endedMainRows,
   engineForLedger,
   type HerdrProjectSession,
@@ -21,7 +22,6 @@ import {
   type ProjectSessionSnapshot,
   type ProjectTreeOptions,
   pushSessions,
-  withDeadProcessesEnded,
   withPaneFacts,
   withProgress,
 } from './projectTree.js';
@@ -57,35 +57,48 @@ interface StoppedEntry {
   readonly source: StoppedSource;
 }
 
-type StoppedOptions = Pick<ProjectTreeOptions, 'ledger' | 'isAlive' | 'herdrSessions' | 'boardSessionFor' | 'sessionFacts'>;
+type StoppedOptions = Pick<
+  ProjectTreeOptions,
+  'ledger' | 'isAlive' | 'startTimes' | 'herdrSessions' | 'boardSessionFor' | 'sessionFacts'
+>;
 
 function baseName(file: string | null | undefined): string {
   return file?.split(/[\\/]/).pop() ?? '';
 }
 
-function stoppedEntries(options: StoppedOptions): StoppedEntry[] {
+async function stoppedEntries(options: StoppedOptions): Promise<StoppedEntry[]> {
   const panes = options.herdrSessions?.() ?? [];
-  const rows = withDeadProcessesEnded(options.ledger.sessionRows(), options.isAlive);
+  const rows = await currentSessionRows(options);
   const ended = endedMainRows(rows, panes).flatMap(({ row, at }): StoppedEntry[] => {
     if (row.cwd === null || row.cwd === '') return [];
-    return [{
-      key: `${engineForLedger(row)}:${row.sessionId}`,
-      at,
-      haystack: [row.cwd, row.agentName, row.sessionId, baseName(row.sessionFile)].join('\n').toLowerCase(),
-      source: { row },
-    }];
+    return [
+      {
+        key: `${engineForLedger(row)}:${row.sessionId}`,
+        at,
+        haystack: [row.cwd, row.agentName, row.sessionId, baseName(row.sessionFile)]
+          .join('\n')
+          .toLowerCase(),
+        source: { row },
+      },
+    ];
   });
   const asleep = panes.flatMap((pane): StoppedEntry[] => {
     const at = pane.sleptAt === undefined ? Number.NaN : Date.parse(pane.sleptAt);
     if (Number.isNaN(at)) return [];
-    return [{
-      key: `herdr:${pane.id}`,
-      at,
-      haystack: [pane.cwd, pane.title, pane.id, pane.sessionId, baseName(pane.sessionFile)].join('\n').toLowerCase(),
-      source: { pane },
-    }];
+    return [
+      {
+        key: `herdr:${pane.id}`,
+        at,
+        haystack: [pane.cwd, pane.title, pane.id, pane.sessionId, baseName(pane.sessionFile)]
+          .join('\n')
+          .toLowerCase(),
+        source: { pane },
+      },
+    ];
   });
-  return [...ended, ...asleep].sort((a, b) => b.at - a.at || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+  return [...ended, ...asleep].sort(
+    (a, b) => b.at - a.at || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0),
+  );
 }
 
 function parseCursor(cursor: string): { at: number; key: string } {
@@ -95,26 +108,52 @@ function parseCursor(cursor: string): { at: number; key: string } {
 }
 
 /** One page of stopped sessions, newest first; `cursor` is a previous page's `nextCursor`. */
-export async function listStoppedSessions(options: StoppedOptions, request: StoppedListRequest): Promise<StoppedPage> {
-  const limit = Math.min(Math.max(Math.trunc(request.limit ?? DEFAULT_PAGE_SIZE), 1), MAX_PAGE_SIZE);
+export async function listStoppedSessions(
+  options: StoppedOptions,
+  request: StoppedListRequest,
+): Promise<StoppedPage> {
+  const limit = Math.min(
+    Math.max(Math.trunc(request.limit ?? DEFAULT_PAGE_SIZE), 1),
+    MAX_PAGE_SIZE,
+  );
   const needle = request.query?.trim().toLowerCase() ?? '';
-  const matches = stoppedEntries(options).filter((entry) => needle === '' || entry.haystack.includes(needle));
-  const from = request.cursor === undefined || request.cursor === '' ? undefined : parseCursor(request.cursor);
-  const after = from === undefined
-    ? matches
-    : matches.filter((entry) => entry.at < from.at || (entry.at === from.at && entry.key < from.key));
+  const matches = (await stoppedEntries(options)).filter(
+    (entry) => needle === '' || entry.haystack.includes(needle),
+  );
+  const from =
+    request.cursor === undefined || request.cursor === '' ? undefined : parseCursor(request.cursor);
+  const after =
+    from === undefined
+      ? matches
+      : matches.filter(
+          (entry) => entry.at < from.at || (entry.at === from.at && entry.key < from.key),
+        );
   const page = after.slice(0, limit);
   const last = page[page.length - 1];
-  const nextCursor = after.length > limit && last !== undefined ? `${last.at}|${last.key}` : undefined;
+  const nextCursor =
+    after.length > limit && last !== undefined ? `${last.at}|${last.key}` : undefined;
   // Transcript facts are read for this page only: the whole history would read every transcript.
   const rows = await withProgress(
-    annotateLedgerRows(page.flatMap((entry) => (entry.source.row === undefined ? [] : [entry.source.row])), options.ledger, options.boardSessionFor),
+    annotateLedgerRows(
+      page.flatMap((entry) => (entry.source.row === undefined ? [] : [entry.source.row])),
+      options.ledger,
+      options.boardSessionFor,
+    ),
     options.sessionFacts,
   );
-  const panes = await withPaneFacts(page.flatMap((entry) => (entry.source.pane === undefined ? [] : [entry.source.pane])), options.sessionFacts);
+  const panes = await withPaneFacts(
+    page.flatMap((entry) => (entry.source.pane === undefined ? [] : [entry.source.pane])),
+    options.sessionFacts,
+  );
   const snapshots = new Map<string, ProjectSessionSnapshot>([
-    ...rows.map((row): [string, ProjectSessionSnapshot] => [`${engineForLedger(row)}:${row.sessionId}`, ledgerSessionSnapshot(row, row.cwd ?? '')]),
-    ...panes.map((pane): [string, ProjectSessionSnapshot] => [`herdr:${pane.id}`, herdrSessionSnapshot(pane)]),
+    ...rows.map((row): [string, ProjectSessionSnapshot] => [
+      `${engineForLedger(row)}:${row.sessionId}`,
+      ledgerSessionSnapshot(row, row.cwd ?? ''),
+    ]),
+    ...panes.map((pane): [string, ProjectSessionSnapshot] => [
+      `herdr:${pane.id}`,
+      herdrSessionSnapshot(pane),
+    ]),
   ]);
   const items: ProjectTreeNode[] = [];
   for (const entry of page) {

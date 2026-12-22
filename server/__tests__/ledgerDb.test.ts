@@ -110,10 +110,12 @@ describe('openLedgerSource: existing database', () => {
     const database: SqliteDatabase = {
       prepare(query) {
         sql = query;
-        return { all: (...parameters) => {
-          expect(parameters).toEqual([]);
-          return rows;
-        } };
+        return {
+          all: (...parameters) => {
+            expect(parameters).toEqual([]);
+            return rows;
+          },
+        };
       },
       close() {},
     };

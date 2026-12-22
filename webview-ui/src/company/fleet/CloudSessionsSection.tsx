@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
-import type { FleetMachineSnapshot, FleetTaskCreateMessage } from '../../../../core/src/messages.js';
+import type {
+  FleetMachineSnapshot,
+  FleetTaskCreateMessage,
+} from '../../../../core/src/messages.js';
 import type { CloudPlaceNode } from './cloudFolders.js';
 import { cloudHasRepo, pickMachine } from './cloudTaskPick.js';
 import type { CloudRequest } from './FleetView.js';
@@ -34,17 +37,27 @@ export interface CloudSessionsProps {
  */
 export function CloudSessionsSection({ request, nodes, error }: CloudSessionsProps) {
   // A failed create shows under the node that asked for it; only one whose node is gone is shown here.
-  const shown = request?.nodeId !== undefined && nodes.some((node) => node.id === request.nodeId) ? null : error;
+  const shown =
+    request?.nodeId !== undefined && nodes.some((node) => node.id === request.nodeId)
+      ? null
+      : error;
   if (shown === null) return null;
   return (
-    <p role="alert" className="mx-2 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-xs text-warning">
+    <p
+      role="alert"
+      className="mx-2 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-xs text-warning"
+    >
       {shown}
     </p>
   );
 }
 
 /** The request box a right-click "Phiên mới · … cloud" opens under a tree node, and a create's failure. */
-export function CloudFolderRows({ nodeId, depth, ...props }: CloudSessionsProps & { readonly nodeId: string; readonly depth: number }) {
+export function CloudFolderRows({
+  nodeId,
+  depth,
+  ...props
+}: CloudSessionsProps & { readonly nodeId: string; readonly depth: number }) {
   const { machines, request, busy, nodes } = props;
   const [formOpen, setFormOpen] = useState(false);
   useEffect(() => {
@@ -56,7 +69,10 @@ export function CloudFolderRows({ nodeId, depth, ...props }: CloudSessionsProps 
   return (
     <div className="flex flex-col gap-1" style={{ paddingLeft: `${depth * 12}px` }}>
       {error !== null && (
-        <p role="alert" className="mx-2 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-xs text-warning">
+        <p
+          role="alert"
+          className="mx-2 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-xs text-warning"
+        >
           {error}
         </p>
       )}
@@ -109,7 +125,12 @@ function CloudNewForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready || target === null) return;
-        onSubmit({ machine: target, prompt: prompt.trim(), engine, ...(nodeId === undefined ? {} : { nodeId }) });
+        onSubmit({
+          machine: target,
+          prompt: prompt.trim(),
+          engine,
+          ...(nodeId === undefined ? {} : { nodeId }),
+        });
       }}
     >
       <textarea
@@ -133,9 +154,17 @@ function CloudNewForm({
           <option value="omp">omp</option>
         </select>
         <span className="min-w-0 flex-1 truncate text-2xs text-text-muted">
-          {repoMissing ? 'Máy cloud chưa có repo của thư mục này' : target === null ? 'Chưa có máy rảnh đủ 3 repo' : `chạy trên ${target}`}
+          {repoMissing
+            ? 'Máy cloud chưa có repo của thư mục này'
+            : target === null
+              ? 'Chưa có máy rảnh đủ 3 repo'
+              : `chạy trên ${target}`}
         </span>
-        <button type="submit" disabled={!ready} className="company-btn company-btn-sm company-btn-primary">
+        <button
+          type="submit"
+          disabled={!ready}
+          className="company-btn company-btn-sm company-btn-primary"
+        >
           Tạo
         </button>
       </div>

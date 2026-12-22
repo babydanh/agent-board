@@ -16,10 +16,14 @@ let root: string;
 let repo: string;
 
 function sh(cwd: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], {
-    cwd,
-    encoding: 'utf8',
-  }).trim();
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+    },
+  ).trim();
 }
 
 function write(file: string, content: string | Buffer): void {
@@ -62,19 +66,30 @@ describe('readCheckoutDiff: uncommitted', () => {
     const byPath = new Map(diff.files.map((file) => [file.path, file]));
 
     expect(diff.truncated).toBe(false);
-    expect(byPath.get('keep.txt')).toMatchObject({ status: 'modified', additions: 2, deletions: 1 });
+    expect(byPath.get('keep.txt')).toMatchObject({
+      status: 'modified',
+      additions: 2,
+      deletions: 1,
+    });
     expect(byPath.get('keep.txt')?.hunks[0].header).toMatch(/^@@ -1,3 \+1,4 @@/);
     expect(byPath.get('gone.txt')).toMatchObject({ status: 'deleted', additions: 0, deletions: 1 });
-    expect(byPath.get('new-name.txt')).toMatchObject({ status: 'renamed', oldPath: 'old-name.txt' });
+    expect(byPath.get('new-name.txt')).toMatchObject({
+      status: 'renamed',
+      oldPath: 'old-name.txt',
+    });
     // Non-ASCII path printed as-is (core.quotePath=false), untracked file counted as added.
-    expect(byPath.get('moi/tệp-mới.ts')).toMatchObject({ status: 'added', additions: 2, deletions: 0 });
+    expect(byPath.get('moi/tệp-mới.ts')).toMatchObject({
+      status: 'added',
+      additions: 2,
+      deletions: 0,
+    });
     expect(byPath.get('anh.bin')).toMatchObject({ status: 'binary', hunks: [] });
   });
 
   it('refuses a checkout the Project tree does not show, before running git', async () => {
-    await expect(readCheckoutDiff(request('uncommitted'), { git, knownCheckouts: [] })).rejects.toThrow(
-      PROJECT_DIFF_TEXT.unknownCheckout,
-    );
+    await expect(
+      readCheckoutDiff(request('uncommitted'), { git, knownCheckouts: [] }),
+    ).rejects.toThrow(PROJECT_DIFF_TEXT.unknownCheckout);
   });
 
   it('marks the result truncated and drops the cut-off file when the byte budget is hit', async () => {
@@ -91,9 +106,17 @@ describe('readCheckoutDiff: uncommitted', () => {
     write('a.txt', 'moi\n');
     // The real runner flags `ls-files` output past its byte cap as ok + truncated.
     const cutList: GitRunner = {
-      run: (cwd, args, options) => (args.includes('ls-files')
-        ? Promise.resolve({ ok: true, code: 0, stdout: 'a.txt\0half/pa', stderr: '', timedOut: false, truncated: true })
-        : git.run(cwd, args, options)),
+      run: (cwd, args, options) =>
+        args.includes('ls-files')
+          ? Promise.resolve({
+              ok: true,
+              code: 0,
+              stdout: 'a.txt\0half/pa',
+              stderr: '',
+              timedOut: false,
+              truncated: true,
+            })
+          : git.run(cwd, args, options),
     };
     const diff = await readCheckoutDiff(request('uncommitted'), deps({ git: cutList }));
     expect(diff.truncated).toBe(true);
@@ -104,18 +127,48 @@ describe('readCheckoutDiff: uncommitted', () => {
   it('names the sessions that edited each file, newest first', async () => {
     write('keep.txt', 'doi\n');
     const at = (ts: string, sessionId: string): EventRow => ({
-      id: 1, ts, sessionId, kind: 'edit', tool: 'edit', path: `${repo}/keep.txt`, pathKey: null,
-      repo, checkout: repo, isMainCheckout: true, branch: 'main', intent: null,
+      id: 1,
+      ts,
+      sessionId,
+      kind: 'edit',
+      tool: 'edit',
+      path: `${repo}/keep.txt`,
+      pathKey: null,
+      repo,
+      checkout: repo,
+      isMainCheckout: true,
+      branch: 'main',
+      intent: null,
     });
     const session = (sessionId: string, agentKind: string): SessionRow => ({
-      sessionId, pid: null, cwd: repo, agentKind, agentName: null, parentId: null, startedAt: null,
-      lastSeen: null, endedAt: null, state: null, heartbeat: null,
+      sessionId,
+      pid: null,
+      cwd: repo,
+      agentKind,
+      agentName: null,
+      parentId: null,
+      startedAt: null,
+      lastSeen: null,
+      endedAt: null,
+      state: null,
+      heartbeat: null,
     });
-    const diff = await readCheckoutDiff(request('uncommitted'), deps({
-      events: [at('2026-10-20 10:00:00', 'omp-session-aaaa1111'), at('2026-10-20 11:00:00', 'cla-session-bbbb2222')],
-      sessions: [session('omp-session-aaaa1111', 'main'), session('cla-session-bbbb2222', 'claude')],
-    }));
-    expect(diff.files.find((file) => file.path === 'keep.txt')?.author).toBe('claude …bbbb2222, omp …aaaa1111');
+    const diff = await readCheckoutDiff(
+      request('uncommitted'),
+      deps({
+        events: [
+          at('2026-10-20 10:00:00', 'omp-session-aaaa1111'),
+          at('2026-10-20 11:00:00', 'cla-session-bbbb2222'),
+        ],
+        sessions: [
+          session('omp-session-aaaa1111', 'main'),
+          session('cla-session-bbbb2222', 'claude'),
+        ],
+      }),
+    );
+    expect(diff.files.find((file) => file.path === 'keep.txt')?.author).toBe(
+      'claude …bbbb2222, omp …aaaa1111',
+    );
   });
 });
 
@@ -161,7 +214,11 @@ describe('readCheckoutDiff: branch and commit scopes', () => {
     expect(one.files.map((file) => file.path)).toEqual(['keep.txt']);
     const first = await readCheckoutDiff(request('commit', rootSha), deps());
     expect(first.files.map((file) => file.status)).toEqual(['added', 'added', 'added']);
-    await expect(readCheckoutDiff(request('commit', '--output=x'), deps())).rejects.toThrow(PROJECT_DIFF_TEXT.badSha);
-    await expect(readCheckoutDiff(request('commit', 'deadbeef'), deps())).rejects.toThrow(PROJECT_DIFF_TEXT.missingCommit);
+    await expect(readCheckoutDiff(request('commit', '--output=x'), deps())).rejects.toThrow(
+      PROJECT_DIFF_TEXT.badSha,
+    );
+    await expect(readCheckoutDiff(request('commit', 'deadbeef'), deps())).rejects.toThrow(
+      PROJECT_DIFF_TEXT.missingCommit,
+    );
   });
 });

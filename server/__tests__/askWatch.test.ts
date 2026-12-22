@@ -6,7 +6,11 @@ import { FLEET_ASK_CACHE_MS, FLEET_ASK_MIN_IDLE_S } from '../src/fleet/constants
 
 type Machine = FleetSnapshotMessage['machines'][number];
 
-function machine(agentId: string, sessions: { name: string; idleSeconds: number; engine?: 'claude' | 'omp' }[], state: Machine['state'] = 'online'): Machine {
+function machine(
+  agentId: string,
+  sessions: { name: string; idleSeconds: number; engine?: 'claude' | 'omp' }[],
+  state: Machine['state'] = 'online',
+): Machine {
   return {
     agentId,
     receivedAt: 0,
@@ -19,12 +23,23 @@ function machine(agentId: string, sessions: { name: string; idleSeconds: number;
 }
 
 function snapshot(...machines: Machine[]): FleetSnapshotMessage {
-  return { type: 'fleetSnapshot', requestId: '00000000-0000-4000-8000-000000000000', machines, overlaps: [] } as unknown as FleetSnapshotMessage;
+  return {
+    type: 'fleetSnapshot',
+    requestId: '00000000-0000-4000-8000-000000000000',
+    machines,
+    overlaps: [],
+  } as unknown as FleetSnapshotMessage;
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-const askingOf = (message: FleetSnapshotMessage, agent: string) => message.machines.find((m) => m.agentId === agent)?.tmuxSessions?.filter((s) => s.asking === true).map((s) => s.name);
-const questionOf = (message: FleetSnapshotMessage, agent: string, name: string) => message.machines.find((m) => m.agentId === agent)?.tmuxSessions?.find((s) => s.name === name)?.question;
+const askingOf = (message: FleetSnapshotMessage, agent: string) =>
+  message.machines
+    .find((m) => m.agentId === agent)
+    ?.tmuxSessions?.filter((s) => s.asking === true)
+    .map((s) => s.name);
+const questionOf = (message: FleetSnapshotMessage, agent: string, name: string) =>
+  message.machines.find((m) => m.agentId === agent)?.tmuxSessions?.find((s) => s.name === name)
+    ?.question;
 
 describe('createAskWatch', () => {
   it('never waits for a peek: the first snapshot is returned as it came, the next one carries the answer', async () => {
@@ -45,7 +60,10 @@ describe('createAskWatch', () => {
     const watch = createAskWatch(peek, () => 0);
     watch.annotate(
       snapshot(
-        machine('a', [{ name: 'busy', idleSeconds: FLEET_ASK_MIN_IDLE_S - 1 }, { name: 'ompy', idleSeconds: 500, engine: 'omp' }]),
+        machine('a', [
+          { name: 'busy', idleSeconds: FLEET_ASK_MIN_IDLE_S - 1 },
+          { name: 'ompy', idleSeconds: 500, engine: 'omp' },
+        ]),
         machine('b', [{ name: 'idle', idleSeconds: 500 }], 'stale'),
       ),
     );
@@ -71,7 +89,12 @@ describe('createAskWatch', () => {
   });
 
   it('starts one peek at a time per machine, and a failed peek means "not asking"', async () => {
-    const peek = vi.fn(() => new Promise<Map<string, string>>((_, reject) => setTimeout(() => reject(new Error('ssh down')), 5)));
+    const peek = vi.fn(
+      () =>
+        new Promise<Map<string, string>>((_, reject) =>
+          setTimeout(() => reject(new Error('ssh down')), 5),
+        ),
+    );
     const watch = createAskWatch(peek, () => 0);
     const snap = () => snapshot(machine('danh1', [{ name: 'fix', idleSeconds: 300 }]));
     watch.annotate(snap());
@@ -82,9 +105,17 @@ describe('createAskWatch', () => {
   });
 
   it('forgets a session that has started working again', async () => {
-    const watch = createAskWatch(async () => new Map([['fix', 'Which?']]), () => 0);
+    const watch = createAskWatch(
+      async () => new Map([['fix', 'Which?']]),
+      () => 0,
+    );
     watch.annotate(snapshot(machine('danh1', [{ name: 'fix', idleSeconds: 300 }])));
     await flush();
-    expect(askingOf(watch.annotate(snapshot(machine('danh1', [{ name: 'fix', idleSeconds: 2 }]))), 'danh1')).toEqual([]);
+    expect(
+      askingOf(
+        watch.annotate(snapshot(machine('danh1', [{ name: 'fix', idleSeconds: 2 }]))),
+        'danh1',
+      ),
+    ).toEqual([]);
   });
 });

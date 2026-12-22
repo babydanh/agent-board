@@ -96,7 +96,9 @@ describe('claudeRunArgs', () => {
       const args = claudeRunArgs(run);
       const at = args.indexOf('--disallowedTools');
       expect(at).toBeGreaterThan(-1);
-      expect(args.slice(at + 1, at + 1 + CLAUDE_DENIED_TOOLS.length)).toEqual([...CLAUDE_DENIED_TOOLS]);
+      expect(args.slice(at + 1, at + 1 + CLAUDE_DENIED_TOOLS.length)).toEqual([
+        ...CLAUDE_DENIED_TOOLS,
+      ]);
       expect(CLAUDE_DENIED_TOOLS).toContain('Bash(git push*)');
     }
   });

@@ -7,7 +7,8 @@ import { listStoppedSessions } from '../src/projects/stoppedSessions.js';
 import { FakeLedgerSource, sessionRow } from './ledgerFixtures.js';
 
 /** Ledger wall-clock text for the n-th minute of a fixed day. */
-const at = (minute: number, day = 20): string => `2026-10-${String(day).padStart(2, '0')} 10:${String(minute).padStart(2, '0')}:00`;
+const at = (minute: number, day = 20): string =>
+  `2026-10-${String(day).padStart(2, '0')} 10:${String(minute).padStart(2, '0')}:00`;
 
 function source(...rows: ReturnType<typeof sessionRow>[]): FakeLedgerSource {
   return new FakeLedgerSource({ sessions: rows });
@@ -17,8 +18,14 @@ const ids = (items: readonly { sessionId?: string }[]) => items.map((item) => it
 
 describe('listStoppedSessions', () => {
   it('keeps every ended main session, however old, and pages them newest first by cursor', async () => {
-    const rows = Array.from({ length: 25 }, (_, minute) => sessionRow(`e${minute}`, { cwd: 'C:/w', endedAt: at(minute, 5) }));
-    const ledger = source(...rows, sessionRow('live', { cwd: 'C:/w' }), sessionRow('sub', { cwd: 'C:/w', agentKind: 'sub', endedAt: at(30) }));
+    const rows = Array.from({ length: 25 }, (_, minute) =>
+      sessionRow(`e${minute}`, { cwd: 'C:/w', endedAt: at(minute, 5) }),
+    );
+    const ledger = source(
+      ...rows,
+      sessionRow('live', { cwd: 'C:/w' }),
+      sessionRow('sub', { cwd: 'C:/w', agentKind: 'sub', endedAt: at(30) }),
+    );
 
     const first = await listStoppedSessions({ ledger }, { limit: 10 });
     expect(ids(first.items)).toEqual(Array.from({ length: 10 }, (_, index) => `e${24 - index}`));
@@ -36,12 +43,21 @@ describe('listStoppedSessions', () => {
   it('returns session nodes in the ended state with their stop time and folder', async () => {
     const ledger = source(sessionRow('one', { cwd: 'C:/w/app', endedAt: at(1) }));
     const { items } = await listStoppedSessions({ ledger }, {});
-    expect(items[0]).toMatchObject({ kind: 'session', sessionId: 'one', state: 'ended', path: 'C:/w/app' });
+    expect(items[0]).toMatchObject({
+      kind: 'session',
+      sessionId: 'one',
+      state: 'ended',
+      path: 'C:/w/app',
+    });
     expect(Date.parse(items[0]?.stoppedAt ?? '')).not.toBeNaN();
   });
 
   it('does not repeat or skip a session when a newer one ends between two pages', async () => {
-    const ledger = source(...['a', 'b', 'c', 'd'].map((id, minute) => sessionRow(id, { cwd: 'C:/w', endedAt: at(minute) })));
+    const ledger = source(
+      ...['a', 'b', 'c', 'd'].map((id, minute) =>
+        sessionRow(id, { cwd: 'C:/w', endedAt: at(minute) }),
+      ),
+    );
     const first = await listStoppedSessions({ ledger }, { limit: 2 });
     expect(ids(first.items)).toEqual(['d', 'c']);
     ledger.data.sessions?.push(sessionRow('newer', { cwd: 'C:/w', endedAt: at(50) }));
@@ -50,7 +66,9 @@ describe('listStoppedSessions', () => {
   });
 
   it('breaks a tie on the stop time by id so a page boundary never loses one', async () => {
-    const ledger = source(...['a', 'b', 'c'].map((id) => sessionRow(id, { cwd: 'C:/w', endedAt: at(7) })));
+    const ledger = source(
+      ...['a', 'b', 'c'].map((id) => sessionRow(id, { cwd: 'C:/w', endedAt: at(7) })),
+    );
     const first = await listStoppedSessions({ ledger }, { limit: 2 });
     const second = await listStoppedSessions({ ledger }, { limit: 2, cursor: first.nextCursor });
     expect([...ids(first.items), ...ids(second.items)].sort()).toEqual(['a', 'b', 'c']);
@@ -62,8 +80,21 @@ describe('listStoppedSessions', () => {
       sessionRow('claimed', { cwd: 'C:/w', endedAt: at(2), sessionId: 'claimed' }),
     );
     const herdrSessions = () => [
-      { id: 'w1:p1', cwd: 'C:/w', status: 'sleeping', title: 'Ngủ', sleptAt: new Date(2026, 9, 20, 10, 5, 0).toISOString() },
-      { id: 'w1:p2', cwd: 'C:/w', status: 'sleeping', title: 'Giữ phiên', sessionId: 'claimed', sleptAt: new Date(2026, 9, 20, 10, 3, 0).toISOString() },
+      {
+        id: 'w1:p1',
+        cwd: 'C:/w',
+        status: 'sleeping',
+        title: 'Ngủ',
+        sleptAt: new Date(2026, 9, 20, 10, 5, 0).toISOString(),
+      },
+      {
+        id: 'w1:p2',
+        cwd: 'C:/w',
+        status: 'sleeping',
+        title: 'Giữ phiên',
+        sessionId: 'claimed',
+        sleptAt: new Date(2026, 9, 20, 10, 3, 0).toISOString(),
+      },
       { id: 'w1:p3', cwd: 'C:/w', status: 'working', title: 'Đang chạy' },
     ];
     const { items } = await listStoppedSessions({ ledger, herdrSessions }, {});
@@ -71,9 +102,18 @@ describe('listStoppedSessions', () => {
   });
 
   it('reads transcript facts only for the page it returns', async () => {
-    const rows = Array.from({ length: 6 }, (_, minute) => sessionRow(`s${minute}`, { cwd: 'C:/w', sessionFile: `C:/s/${minute}.jsonl`, endedAt: at(minute) }));
+    const rows = Array.from({ length: 6 }, (_, minute) =>
+      sessionRow(`s${minute}`, {
+        cwd: 'C:/w',
+        sessionFile: `C:/s/${minute}.jsonl`,
+        endedAt: at(minute),
+      }),
+    );
     const sessionFacts = vi.fn(async (file: string) => ({ request: `from ${file}` }));
-    const { items } = await listStoppedSessions({ ledger: source(...rows), sessionFacts }, { limit: 2 });
+    const { items } = await listStoppedSessions(
+      { ledger: source(...rows), sessionFacts },
+      { limit: 2 },
+    );
     expect(sessionFacts).toHaveBeenCalledTimes(2);
     expect(items[0]?.request).toBe('from C:/s/5.jsonl');
   });
@@ -99,19 +139,44 @@ describe('listStoppedSessions', () => {
 
   it('answers an empty list with no cursor, and refuses a cursor it cannot read', async () => {
     expect(await listStoppedSessions({ ledger: source() }, {})).toEqual({ items: [], total: 0 });
-    await expect(listStoppedSessions({ ledger: source() }, { cursor: 'rác' })).rejects.toBeInstanceOf(LibraryUserError);
+    await expect(
+      listStoppedSessions({ ledger: source() }, { cursor: 'rác' }),
+    ).rejects.toBeInstanceOf(LibraryUserError);
   });
 });
 
 describe('projectStoppedRequest', () => {
-  const git: GitRunner = { run: async () => ({ ok: true, code: 0, stdout: '', stderr: '', timedOut: false, truncated: false }) };
-  const ask = async (message: Record<string, unknown>, context: Parameters<typeof handleProjectMessage>[2]) => {
+  const git: GitRunner = {
+    run: async () => ({
+      ok: true,
+      code: 0,
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+      truncated: false,
+    }),
+  };
+  const ask = async (
+    message: Record<string, unknown>,
+    context: Parameters<typeof handleProjectMessage>[2],
+  ) => {
     const sent: Record<string, unknown>[] = [];
-    handleProjectMessage({ type: 'projectStoppedRequest', requestId: 'r1', ...message }, (reply) => sent.push(reply as never), context);
+    handleProjectMessage(
+      { type: 'projectStoppedRequest', requestId: 'r1', ...message },
+      (reply) => sent.push(reply as never),
+      context,
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
     return sent;
   };
-  const tree = { ledger: source(...Array.from({ length: 3 }, (_, minute) => sessionRow(`s${minute}`, { cwd: 'C:/w', endedAt: at(minute) }))), git };
+  const tree = {
+    ledger: source(
+      ...Array.from({ length: 3 }, (_, minute) =>
+        sessionRow(`s${minute}`, { cwd: 'C:/w', endedAt: at(minute) }),
+      ),
+    ),
+    git,
+  };
 
   it('answers a privileged connection with a page and its cursor', async () => {
     const [page] = await ask({ limit: 2 }, { privileged: true, tree });
@@ -128,7 +193,11 @@ describe('projectStoppedRequest', () => {
 
   it('answers a bad cursor with a Vietnamese refusal, not silence', async () => {
     const [page] = await ask({ cursor: 'rác' }, { privileged: true, tree });
-    expect(page).toMatchObject({ type: 'projectStoppedPage', ok: false, reason: 'Con trỏ trang không hợp lệ.' });
+    expect(page).toMatchObject({
+      type: 'projectStoppedPage',
+      ok: false,
+      reason: 'Con trỏ trang không hợp lệ.',
+    });
   });
 
   it('refuses when the activity ledger is not wired', async () => {

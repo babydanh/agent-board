@@ -33,18 +33,35 @@ export async function createProjectSessionWorktree(input: {
     const checkout = path.join(folder, name);
     const branch = `project/${name}`;
     if (await exists(checkout)) continue;
-    const branchResult = await input.run('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], input.repo, GIT_TIMEOUT_MS);
+    const branchResult = await input.run(
+      'git',
+      ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
+      input.repo,
+      GIT_TIMEOUT_MS,
+    );
     if (branchResult.code === 0) continue;
     const added = await input.run(
-      'git', ['worktree', 'add', '-b', branch, checkout, 'origin/main'], input.repo, GIT_TIMEOUT_MS,
+      'git',
+      ['worktree', 'add', '-b', branch, checkout, 'origin/main'],
+      input.repo,
+      GIT_TIMEOUT_MS,
     );
     if (added.code === 0) return { path: checkout, branch };
     if (await exists(checkout)) {
-      throw new LibraryUserError(`Không tạo được worktree: ${added.stderr.trim() || added.stdout.trim()}`);
+      throw new LibraryUserError(
+        `Không tạo được worktree: ${added.stderr.trim() || added.stdout.trim()}`,
+      );
     }
-    const branchCheck = await input.run('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], input.repo, GIT_TIMEOUT_MS);
+    const branchCheck = await input.run(
+      'git',
+      ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
+      input.repo,
+      GIT_TIMEOUT_MS,
+    );
     if (branchCheck.code !== 0) {
-      throw new LibraryUserError(`Không tạo được worktree: ${added.stderr.trim() || added.stdout.trim()}`);
+      throw new LibraryUserError(
+        `Không tạo được worktree: ${added.stderr.trim() || added.stdout.trim()}`,
+      );
     }
   }
   throw new LibraryUserError('Không tìm được tên worktree chưa bị trùng.');
@@ -72,8 +89,13 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
-function requireSuccess(result: { readonly code: number; readonly stdout: string; readonly stderr: string }, action: string): void {
+function requireSuccess(
+  result: { readonly code: number; readonly stdout: string; readonly stderr: string },
+  action: string,
+): void {
   if (result.code !== 0) {
-    throw new LibraryUserError(`${action}: ${result.stderr.trim() || result.stdout.trim() || `mã ${result.code}`}`);
+    throw new LibraryUserError(
+      `${action}: ${result.stderr.trim() || result.stdout.trim() || `mã ${result.code}`}`,
+    );
   }
 }

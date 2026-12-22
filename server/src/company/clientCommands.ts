@@ -47,6 +47,8 @@ import {
   type HerdrLink,
   isHerdrKey,
 } from '../herdr/herdrLink.js';
+import type { SquadServicePort } from '../rust/squad.js';
+import type { WorkItemServicePort } from '../rust/workItems.js';
 import type { BrowserReaperControl } from './browserReaper.js';
 import { readClaudeTranscriptLog } from './claudeCode/claudeTranscriptLog.js';
 import type {
@@ -75,12 +77,25 @@ import {
   SESSION_LOG_MAX_LIMIT,
   sessionLogDirectory,
 } from './sessionLog.js';
-import type { SquadService } from './squad/squadService.js';
 import type { UsageControl } from './usagePage.js';
 import { isSquadSettings } from './workItems/squadSettings.js';
 import { isItemRole, isWorkItemAssignee, type WorkItemDraft } from './workItems/workItemModel.js';
-import type { WorkItemService } from './workItems/workItemService.js';
 import { listWorkspaceFiles, readWorkspaceFile } from './workspaceFiles.js';
+
+/** Opens a folder dialog on the board's machine: the canonical folder chosen, or null on cancel. */
+export interface FolderPicker {
+  pickFolder(): Promise<string | null>;
+}
+
+/** Node's own dialog unless cli.ts swaps in the one Rust serves (design §5.8.9). */
+let folderPicker: FolderPicker = { pickFolder: () => pickFolder() };
+
+/** Sets the folder dialog of this process; returns the one it replaces. */
+export function useFolderPicker(picker: FolderPicker): FolderPicker {
+  const previous = folderPicker;
+  folderPicker = picker;
+  return previous;
+}
 
 /** Controller lease returned by an attach; the last attach for a session wins. */
 export interface CompanyTerminalHandle {
@@ -145,9 +160,9 @@ export interface CompanyCommandServices {
   /** One managed session's description; a live run is asked, otherwise its record answers. */
   sessionInfo(sessionId: string): Promise<AgentInfo>;
   /** The folder's manual work items; absent on a follower, which cannot change them. */
-  workItems?: WorkItemService;
+  workItems?: WorkItemServicePort;
   /** The folder's squad leader; absent on a follower, which cannot start a squad. */
-  squad?: SquadService;
+  squad?: SquadServicePort;
 }
 
 /**
@@ -272,6 +287,7 @@ const USAGE_COMMAND_TYPES: ReadonlySet<string> = new Set([
   'usageLimitsRequest',
   'usageHistoryRequest',
   'usageStatsRequest',
+  'usageClaudeRequest',
 ]);
 
 /** Message types this dispatcher owns. Everything else is not a company command. */
@@ -396,6 +412,22 @@ function numberField(msg: Record<string, unknown>, key: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/**
+ * Largest terminal a client may ask for. The PTY helper mirrors every screen
+ * cell, so an unbounded size (65535 x 65535 is over 100 GB) would take down
+ * the helper and every terminal in it. The Rust helper refuses the same sizes.
+ */
+const TERMINAL_MAX_COLS = 1000;
+const TERMINAL_MAX_ROWS = 500;
+
+/** A whole number from 1 to `max`, or null. */
+function terminalSizeField(msg: Record<string, unknown>, key: string, max: number): number | null {
+  const value = msg[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
+    ? value
+    : null;
+}
+
 function objectField(msg: Record<string, unknown>, key: string): Record<string, unknown> | null {
   const value = msg[key];
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -489,6 +521,15 @@ export function handleCompanyCommand(
   }
   if (msg.type === 'companySnapshotRequest' && ctx.workspaces) {
     send({ type: 'companyWorkspaces', workspaces: ctx.workspaces.entries() });
+  } else if (msg.type === 'companySnapshotRequest' && ctx.services) {
+    // A host serving one workspace has no registry; its folder list is that workspace, active.
+    // The board reads the active folder's work from its snapshot, so no counts are kept here.
+    send({
+      type: 'companyWorkspaces',
+      workspaces: [
+        { path: ctx.services.workspaceRoot, active: true, open: true, working: 0, waiting: 0 },
+      ],
+    });
   }
   if (HERDR_COMMAND_TYPES.has(String(msg.type))) {
     void herdrCommand(msg, requestId, ctx.herdr ?? null, send);
@@ -652,7 +693,8 @@ async function herdrCommand(
   try {
     switch (msg.type) {
       case 'herdrRead': {
-        const lines = msg.lines === undefined ? HERDR_DEFAULT_READ_LINES : numberField(msg, 'lines');
+        const lines =
+          msg.lines === undefined ? HERDR_DEFAULT_READ_LINES : numberField(msg, 'lines');
         if (lines === null) {
           fail(send, requestId, 'invalid_request', INVALID_HERDR_REQUEST_MESSAGE);
           return;
@@ -696,7 +738,12 @@ async function herdrCommand(
         }
         // The pane the session runs in now: the board opens its screen.
         const paneNow = await herdr.wake(paneId, prompt);
-        send({ type: 'companyCommandResult', requestId: requestId ?? FALLBACK_REQUEST_ID, ok: true, paneId: paneNow });
+        send({
+          type: 'companyCommandResult',
+          requestId: requestId ?? FALLBACK_REQUEST_ID,
+          ok: true,
+          paneId: paneNow,
+        });
         return;
       }
       case 'herdrWatch': {
@@ -760,7 +807,8 @@ async function openWorkspace(
 const INVALID_USAGE_REQUEST_MESSAGE = 'Yêu cầu đọc sử dụng token không hợp lệ.';
 
 /**
- * The usage page reads: account limits, recorded limit history, and the stats roll-up. Answered from the
+ * The usage page reads: account limits, recorded limit history, the stats roll-up, and Claude Code usage per
+ * account. Answered from the
  * usage reader's cache; they need no open workspace, so they run before routing.
  */
 async function usageCommand(
@@ -792,8 +840,20 @@ async function usageCommand(
         return;
       }
       send({ type: 'usageHistory', requestId, ...(await usage.history(days, force)) });
+    } else if (msg.type === 'usageStatsRequest') {
+      const range = msg.range;
+      if (range !== '7d' && range !== '30d' && range !== 'all') {
+        fail(send, requestId, 'invalid_request', INVALID_USAGE_REQUEST_MESSAGE);
+        return;
+      }
+      send({ type: 'usageStats', requestId, ...(await usage.stats(range, force)) });
     } else {
-      send({ type: 'usageStats', requestId, ...(await usage.stats(force)) });
+      const days = msg.days;
+      if (days !== 7 && days !== 30) {
+        fail(send, requestId, 'invalid_request', INVALID_USAGE_REQUEST_MESSAGE);
+        return;
+      }
+      send({ type: 'usageClaude', requestId, ...(await usage.claude(days, force)) });
     }
   } catch (err) {
     fail(send, requestId, codeOf(err), messageOf(err));
@@ -825,7 +885,7 @@ async function folderCommand(
 
 /** Open Windows' folder dialog on the board's machine; the verdict names the folder chosen, or none on cancel. */
 async function pickFolderCommand(requestId: string | null, send: Send): Promise<void> {
-  const chosen = await pickFolder();
+  const chosen = await folderPicker.pickFolder();
   send({
     type: 'companyCommandResult',
     requestId: requestId ?? FALLBACK_REQUEST_ID,
@@ -1655,10 +1715,25 @@ async function terminalAttach(
     fail(send, requestId, 'invalid_terminal_attach', 'Cần có sessionId và runEpoch.');
     return;
   }
+  const cols =
+    msg.cols === undefined || msg.cols === null
+      ? COMPANY_DEFAULT_TERMINAL_COLS
+      : terminalSizeField(msg, 'cols', TERMINAL_MAX_COLS);
+  const rows =
+    msg.rows === undefined || msg.rows === null
+      ? COMPANY_DEFAULT_TERMINAL_ROWS
+      : terminalSizeField(msg, 'rows', TERMINAL_MAX_ROWS);
+  if (cols === null || rows === null) {
+    fail(
+      send,
+      requestId,
+      'invalid_terminal_attach',
+      `cols và rows phải là số nguyên từ 1 đến ${TERMINAL_MAX_COLS} và ${TERMINAL_MAX_ROWS}.`,
+    );
+    return;
+  }
   const terminal = requireTerminal(requestId, services, send);
   if (!terminal) return;
-  const cols = numberField(msg, 'cols') ?? COMPANY_DEFAULT_TERMINAL_COLS;
-  const rows = numberField(msg, 'rows') ?? COMPANY_DEFAULT_TERMINAL_ROWS;
   let notifiedLeaseId: string | null = null;
   const handle = await terminal.attach(sessionId, runEpoch, cols, rows, (leaseId) => {
     notifiedLeaseId = leaseId;
@@ -1693,12 +1768,7 @@ async function terminalInput(
   const data = stringField(msg, 'data');
   const leaseId = stringField(msg, 'leaseId');
   if (!sessionId || runEpoch === null || data === null || !leaseId) {
-    fail(
-      send,
-      requestId,
-      'invalid_terminal_input',
-      'Cần có sessionId, runEpoch, data và leaseId.',
-    );
+    fail(send, requestId, 'invalid_terminal_input', 'Cần có sessionId, runEpoch, data và leaseId.');
     return;
   }
   if (Buffer.byteLength(data, 'utf-8') > COMPANY_TERMINAL_INPUT_MAX_BYTES) {
@@ -1724,15 +1794,15 @@ async function terminalResize(
 ): Promise<void> {
   const sessionId = stringField(msg, 'sessionId');
   const runEpoch = numberField(msg, 'runEpoch');
-  const cols = numberField(msg, 'cols');
-  const rows = numberField(msg, 'rows');
+  const cols = terminalSizeField(msg, 'cols', TERMINAL_MAX_COLS);
+  const rows = terminalSizeField(msg, 'rows', TERMINAL_MAX_ROWS);
   const leaseId = stringField(msg, 'leaseId');
   if (!sessionId || runEpoch === null || cols === null || rows === null || !leaseId) {
     fail(
       send,
       requestId,
       'invalid_terminal_resize',
-      'Cần có sessionId, runEpoch, cols, rows và leaseId.',
+      `Cần có sessionId, runEpoch, leaseId và cols, rows là số nguyên từ 1 đến ${TERMINAL_MAX_COLS} và ${TERMINAL_MAX_ROWS}.`,
     );
     return;
   }
@@ -1753,12 +1823,7 @@ async function terminalDetach(
   const runEpoch = numberField(msg, 'runEpoch');
   const leaseId = stringField(msg, 'leaseId');
   if (!sessionId || runEpoch === null || !leaseId) {
-    fail(
-      send,
-      requestId,
-      'invalid_terminal_detach',
-      'Cần có sessionId, runEpoch và leaseId.',
-    );
+    fail(send, requestId, 'invalid_terminal_detach', 'Cần có sessionId, runEpoch và leaseId.');
     return;
   }
   const terminal = requireTerminal(requestId, services, send);

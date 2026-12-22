@@ -1871,7 +1871,9 @@ export default function ompBridgeExtension(pi: OmpApi): void {
     toolCallId: string,
     answer: AskAnswer,
   ): Promise<
-    { kind: 'recorded' } | { kind: 'board'; answers: AskAnswers } | { kind: 'failed'; reason: string }
+    | { kind: 'recorded' }
+    | { kind: 'board'; answers: AskAnswers }
+    | { kind: 'failed'; reason: string }
   > {
     try {
       const result = await rpc('answer_question', { toolCallId, questionId, answer });
@@ -2108,7 +2110,9 @@ export default function ompBridgeExtension(pi: OmpApi): void {
     const result = await invokeTool(params as Record<string, unknown>);
     return {
       content: result.content ?? [],
-      ...(result.details === undefined ? {} : { details: result.details as Record<string, unknown> }),
+      ...(result.details === undefined
+        ? {}
+        : { details: result.details as Record<string, unknown> }),
     };
   }
 

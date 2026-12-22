@@ -13,7 +13,10 @@ export function PetLoader({ text }: { text: string }) {
       <div aria-hidden="true" className="pet-loader__track">
         <div className="pet-loader__walker">
           <div className="pet-loader__sprite">
-            <div className="pet-loader__strip" style={{ backgroundImage: 'url("assets/pets/claudio/pet.png")' }} />
+            <div
+              className="pet-loader__strip"
+              style={{ backgroundImage: 'url("assets/pets/claudio/pet.png")' }}
+            />
           </div>
         </div>
       </div>

@@ -6,14 +6,26 @@ import type { StartStep } from '../herdrView.js';
 
 /** Widths of the grey bars: uneven, so they read as lines of terminal text. */
 const BONE_WIDTHS: readonly string[] = ['72%', '90%', '55%', '82%', '40%'];
-const STATE_MARK: Readonly<Record<StartStep['state'], string>> = { done: '✓', active: '…', todo: '·' };
+const STATE_MARK: Readonly<Record<StartStep['state'], string>> = {
+  done: '✓',
+  active: '…',
+  todo: '·',
+};
 
 /**
  * StartLog: what a session start is doing right now. The steps say where it is (the active one also
  * counts seconds from `since`, else from mount; hidden from screen readers so the live region does not
  * re-announce every second) and grey bars hold the place of the terminal that is about to appear.
  */
-export function StartLog({ steps, bones = true, since }: { steps: readonly StartStep[]; bones?: boolean; since?: number }) {
+export function StartLog({
+  steps,
+  bones = true,
+  since,
+}: {
+  steps: readonly StartStep[];
+  bones?: boolean;
+  since?: number;
+}) {
   const [mountedAt] = useState(() => Date.now());
   const startedAt = since ?? mountedAt;
   const [now, setNow] = useState(() => Date.now());

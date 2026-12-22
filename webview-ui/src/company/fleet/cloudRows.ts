@@ -22,7 +22,8 @@ export function pendingCloudRow(
   if (target === null) return null;
   const reported = machines.some(
     (machine) =>
-      machine.agentId === target.machine && (machine.tmuxSessions ?? []).some((session) => session.name === target.session),
+      machine.agentId === target.machine &&
+      (machine.tmuxSessions ?? []).some((session) => session.name === target.session),
   );
   return reported ? null : { machine: target.machine, session: target.session };
 }

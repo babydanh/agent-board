@@ -51,7 +51,11 @@ export interface NativeLaunchInput {
   readonly runnerCommand?: OmpRunnerCommand;
   /** Explicit override for the bundled OMP bridge extension. */
   readonly extensionPath?: string;
-  /** Explicit override for the bundled PTY helper. */
+  /**
+   * Explicit override for the bundled PTY helper. Without one,
+   * `PIXEL_AGENTS_PTY_HOST` (when set) names the helper, e.g. the Rust
+   * `company-pty-host` executable.
+   */
   readonly helperPath?: string;
   /** Directory `dist/` lives in; defaults to this module's own directory. */
   readonly distDir?: string;
@@ -240,7 +244,7 @@ export function resolveNativeLaunch(input: NativeLaunchInput = {}): NativeLaunch
       hint: `The OMP bridge extension was not found at ${path.join(distDir, COMPANY_OMP_BRIDGE_FILENAME)}. Build it, or pass an explicit extension path.`,
     }),
     helperPath: resolveBundled({
-      override: input.helperPath,
+      override: input.helperPath ?? (process.env.PIXEL_AGENTS_PTY_HOST || undefined),
       distDir,
       filename: COMPANY_PTY_HOST_FILENAME,
       code: 'pty_helper_missing',

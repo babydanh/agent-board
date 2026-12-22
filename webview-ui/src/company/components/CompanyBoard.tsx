@@ -353,7 +353,11 @@ function AgentCard({
   const triggers = useAgentMenuGestures<HTMLButtonElement>(
     subject.kind === 'herdr'
       ? { kind: 'herdr', paneId: subject.paneId, drawer: null }
-      : { kind: 'session', sessionId: subject.kind === 'session' ? subject.sessionId : card.key, drawer: null },
+      : {
+          kind: 'session',
+          sessionId: subject.kind === 'session' ? subject.sessionId : card.key,
+          drawer: null,
+        },
     subject.kind === 'cloud' ? () => undefined : onMenu,
     () => {
       if (target !== null) actions.press(target);
@@ -397,7 +401,9 @@ function AgentCard({
         )}
         {/* The change count sits over the right end of this line. */}
         {(updated !== null || showChanges) && (
-          <span className="min-h-5 text-2xs text-text-muted">{updated === null ? '' : `cập nhật ${updated}`}</span>
+          <span className="min-h-5 text-2xs text-text-muted">
+            {updated === null ? '' : `cập nhật ${updated}`}
+          </span>
         )}
       </button>
       {showChanges && (
@@ -479,7 +485,9 @@ export function CompanyBoard({
   // The lane whose "Xoá hết" waits for a second click: one stray click must not empty a lane.
   const [clearing, setClearing] = useState<CompanyLaneId | null>(null);
   // What a lane's last "Xoá hết" could not remove, and why: the server refuses to lose work.
-  const [clearNotice, setClearNotice] = useState<{ lane: CompanyLaneId; text: string } | null>(null);
+  const [clearNotice, setClearNotice] = useState<{ lane: CompanyLaneId; text: string } | null>(
+    null,
+  );
 
   /** Removes every work item card in a finished lane; agent and task cards stay. Refusals are named. */
   async function clearLane(lane: BoardLane): Promise<void> {
@@ -573,22 +581,34 @@ export function CompanyBoard({
                 {lane.label}
               </span>
               <span className="flex shrink-0 items-baseline gap-2 text-xs font-normal text-text-muted">
-                {(lane.id === 'failed' || lane.id === 'done') && lane.workItems.length > 0 && (
-                  clearing === lane.id ? (
+                {(lane.id === 'failed' || lane.id === 'done') &&
+                  lane.workItems.length > 0 &&
+                  (clearing === lane.id ? (
                     <>
-                      <button type="button" className="text-danger hover:underline" onClick={() => void clearLane(lane)}>
+                      <button
+                        type="button"
+                        className="text-danger hover:underline"
+                        onClick={() => void clearLane(lane)}
+                      >
                         Xoá {lane.workItems.length} việc
                       </button>
-                      <button type="button" className="hover:underline" onClick={() => setClearing(null)}>
+                      <button
+                        type="button"
+                        className="hover:underline"
+                        onClick={() => setClearing(null)}
+                      >
                         Thôi
                       </button>
                     </>
                   ) : (
-                    <button type="button" className="hover:underline" onClick={() => setClearing(lane.id)}>
+                    <button
+                      type="button"
+                      className="hover:underline"
+                      onClick={() => setClearing(lane.id)}
+                    >
                       Xoá hết
                     </button>
-                  )
-                )}
+                  ))}
                 {count}
               </span>
             </h3>
@@ -596,7 +616,11 @@ export function CompanyBoard({
             {clearNotice?.lane === lane.id && (
               <p role="status" className="text-2xs text-warning">
                 {clearNotice.text}{' '}
-                <button type="button" className="text-text-muted hover:underline" onClick={() => setClearNotice(null)}>
+                <button
+                  type="button"
+                  className="text-text-muted hover:underline"
+                  onClick={() => setClearNotice(null)}
+                >
                   Đóng
                 </button>
               </p>
@@ -638,9 +662,7 @@ export function CompanyBoard({
                   selectedWorkItem.workspacePath === card.workspacePath
                 }
                 onMenu={onMenu}
-                onOpen={() =>
-                  onOpenWorkItem({ id: card.id, workspacePath: card.workspacePath })
-                }
+                onOpen={() => onOpenWorkItem({ id: card.id, workspacePath: card.workspacePath })}
               />
             ))}
             {lane.cloudIssues.map((card, index) => (

@@ -23,7 +23,10 @@ import type { PtyHostEvent, PtyHostRequest, PtySpawnIdentity, PtySpawnSpec } fro
 export interface PtyClientOptions {
   /** Override the Node executable (tests, packaged layouts). */
   nodeExecutable?: string;
-  /** Override the helper script (tests point this at the TypeScript source). */
+  /**
+   * Override the helper: a JavaScript file runs under Node, anything else (the
+   * Rust `company-pty-host` executable) is started directly.
+   */
   helperScript?: string;
 }
 
@@ -112,6 +115,9 @@ export function resolveHelperScript(): string {
   );
 }
 
+/** Helper files that run under Node; any other helper is an executable. */
+const JS_HELPER_EXTENSIONS = new Set(['.js', '.cjs', '.mjs', '.ts']);
+
 export class PtyClient {
   private readonly pending = new Map<string, PendingRequest>();
   private readonly listeners = new Set<(event: PtyHostEvent) => void>();
@@ -133,18 +139,19 @@ export class PtyClient {
 
   /** Start the helper and resolve once its stdio is attached. */
   static async start(options: PtyClientOptions = {}): Promise<PtyClient> {
-    const node = options.nodeExecutable ?? resolveNodeExecutable();
     const script = options.helperScript ?? resolveHelperScript();
+    const isScript = JS_HELPER_EXTENSIONS.has(path.extname(script).toLowerCase());
+    const program = isScript ? (options.nodeExecutable ?? resolveNodeExecutable()) : script;
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(node, [script], {
+      child = spawn(program, isScript ? [script] : [], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       }) as ChildProcessWithoutNullStreams;
     } catch (err) {
       throw new CompanyError(
         'pty_helper_unavailable',
-        `Cannot start the PTY helper: ${String(node)}`,
+        `Cannot start the PTY helper: ${String(program)}`,
         { cause: err },
       );
     }

@@ -71,12 +71,22 @@ function entriesOf(line: string): Omit<CompanySessionLogEntry, 'seq'>[] {
   if (!isRecord(value) || value['type'] !== 'assistant') return [];
   const message = value['message'];
   if (!isRecord(message) || !Array.isArray(message['content'])) return [];
-  const at = typeof value['timestamp'] === 'string' ? value['timestamp'] : new Date(0).toISOString();
+  const at =
+    typeof value['timestamp'] === 'string' ? value['timestamp'] : new Date(0).toISOString();
   const out: Omit<CompanySessionLogEntry, 'seq'>[] = [];
   for (const block of message['content'] as unknown[]) {
     if (!isRecord(block)) continue;
-    if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text'].trim() !== '') {
-      out.push({ at, kind: 'text', runEpoch: 1, text: clipText(block['text'].trim(), ENTRY_TEXT_CHARS) });
+    if (
+      block['type'] === 'text' &&
+      typeof block['text'] === 'string' &&
+      block['text'].trim() !== ''
+    ) {
+      out.push({
+        at,
+        kind: 'text',
+        runEpoch: 1,
+        text: clipText(block['text'].trim(), ENTRY_TEXT_CHARS),
+      });
     } else if (block['type'] === 'tool_use' && typeof block['name'] === 'string') {
       out.push({
         at,

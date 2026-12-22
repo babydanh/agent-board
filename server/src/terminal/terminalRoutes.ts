@@ -25,14 +25,14 @@ import {
   WS_CLOSE_NO_SESSION,
   WS_CLOSE_UNAUTHORIZED,
 } from '../constants.js';
+import type { PtySessionManagerPort, PtySessionPort } from '../rust/terminal.js';
 import { isAllowedWebSocketOrigin, standaloneHandshakeVerdict } from '../wsAuth.js';
-import type { PtySessionManager } from './ptySessionManager.js';
 
 export interface TerminalRoutesOptions {
   token: string;
   /** Host names a privileged handshake may arrive under (wsAuth.privilegedHostnames). */
   allowedHostnames: ReadonlySet<string>;
-  ptyManager?: PtySessionManager;
+  ptyManager?: PtySessionManagerPort;
 }
 
 /** Minimal structural view of the socket, so tests don't need a real WebSocket. */
@@ -84,7 +84,7 @@ export function registerTerminalRoutes(app: FastifyInstance, options: TerminalRo
       }
 
       const agentId = Number(request.params.agentId);
-      const session = ptyManager.get(agentId);
+      const session: PtySessionPort | undefined = ptyManager.get(agentId);
       if (!session) {
         // Only attaches to PTYs this server spawned -- it can never start one.
         socket.close(WS_CLOSE_NO_SESSION, 'no terminal for agent');
@@ -126,6 +126,11 @@ export function registerTerminalRoutes(app: FastifyInstance, options: TerminalRo
         preReplay.length = 0;
       });
 
+      // A port that redraws the whole screen (Rust's terminal, §12b.4.5) sends it as a fresh replay.
+      const offReplay = session.onReplay?.((snapshot) =>
+        forward(encodeTerminalFrame({ type: 'replay', ...snapshot })),
+      );
+
       socket.on('message', (raw: Buffer | string) => {
         const frame = parseClientFrame(raw.toString());
         if (!frame) return; // Malformed/unknown frames are ignored, never thrown on.
@@ -142,6 +147,7 @@ export function registerTerminalRoutes(app: FastifyInstance, options: TerminalRo
         // ends it.
         offData();
         offExit();
+        offReplay?.();
       });
     },
   );

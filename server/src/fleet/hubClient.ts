@@ -30,7 +30,10 @@ export interface FleetHubRepo {
   readonly head?: string;
   readonly origin_main?: string;
   /** Changed line ranges per file, in merge-base-with-main coordinates (approximate). */
-  readonly changes?: readonly { readonly path: string; readonly ranges: readonly (readonly [number, number])[] }[];
+  readonly changes?: readonly {
+    readonly path: string;
+    readonly ranges: readonly (readonly [number, number])[];
+  }[];
 }
 
 export interface FleetHubTmux {
@@ -100,7 +103,12 @@ export class FleetUnavailableError extends Error {
 const JWT_HEADER = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' })).toString('base64url');
 
 /** Signs a short-lived token locally for one hub role. The private key never leaves the process. */
-export function signHubToken(privateKeyPem: string, nowMs: number, issuer: string, role: 'read' | 'command'): string {
+export function signHubToken(
+  privateKeyPem: string,
+  nowMs: number,
+  issuer: string,
+  role: 'read' | 'command',
+): string {
   const issuedAt = Math.floor(nowMs / 1000);
   const payload = Buffer.from(
     JSON.stringify({
@@ -170,4 +178,3 @@ export function createFleetHubClient(options: FleetHubClientOptions = {}): Fleet
 
   return { fetchFleet };
 }
-

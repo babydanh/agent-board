@@ -12,6 +12,7 @@ import type {
   WorkItemAssignee,
   WorkItemStatus,
 } from '../../../../core/src/messages.js';
+import type { SquadServicePort } from '../../rust/squad.js';
 import { assigneeKey, observeSessionStatus } from '../workItems/workItemModel.js';
 import type { SquadMember } from './squadModel.js';
 import type { LeaderRunner } from './squadRunner.js';
@@ -63,8 +64,12 @@ export interface SquadWiringOptions {
 
 /** A started service and the way to stop it. */
 export interface SquadWiring {
-  readonly service: SquadService;
-  dispose(): void;
+  readonly service: SquadServicePort;
+  /**
+   * Stops the service. A Rust-served wiring returns a promise that may reject with an error carrying
+   * `settled: Promise<void>` while its folder is still saving (design §12b.4.8).
+   */
+  dispose(): void | Promise<void>;
 }
 
 /** Live work items count as queued for an agent until they finish or fail. */
@@ -100,8 +105,11 @@ export async function startSquad(options: SquadWiringOptions): Promise<SquadWiri
   await service.load();
   return {
     service,
-    dispose(): void {
+    // The close returns once the commits made before it are on disk, as Rust's squad.dispose
+    // flushes: a reopen of the folder must not read the state before them.
+    async dispose(): Promise<void> {
       service.dispose();
+      await service.written();
     },
   };
 }

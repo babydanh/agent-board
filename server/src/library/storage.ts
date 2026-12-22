@@ -5,7 +5,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 
-import type { LibraryStorageResult, LibraryStorageSearchRequest } from '../../../core/src/messages.js';
+import type {
+  LibraryStorageResult,
+  LibraryStorageSearchRequest,
+} from '../../../core/src/messages.js';
 import { openLedgerSource } from '../ledger/ledgerDb.js';
 import { LibraryUserError } from './libraryError.js';
 import {
@@ -25,7 +28,9 @@ const execFile = promisify(execFileCallback);
 
 const proofPaths = new Map<string, string>();
 
-export async function searchStorage(request: LibraryStorageSearchRequest): Promise<LibraryStorageResult[]> {
+export async function searchStorage(
+  request: LibraryStorageSearchRequest,
+): Promise<LibraryStorageResult[]> {
   switch (request.kind) {
     case 'workItems': {
       const items = registeredWorkItemServices().flatMap((service) => service.archivedItems());
@@ -35,7 +40,8 @@ export async function searchStorage(request: LibraryStorageSearchRequest): Promi
         title: item.text,
         description: item.reason,
         repo: item.repo,
-        assignee: item.agent ?? item.assignee.sessionId ?? item.assignee.paneId ?? item.assignee.kind,
+        assignee:
+          item.agent ?? item.assignee.sessionId ?? item.assignee.paneId ?? item.assignee.kind,
         status: item.status,
         timestamp: item.updatedAt,
       }));
@@ -63,19 +69,25 @@ export async function resolveProofPath(proofId: string): Promise<string> {
   if (!proofPaths.has(proofId)) throw new LibraryUserError('Không tìm thấy tệp minh chứng.');
   try {
     const allowedRoots = await allowedProofRoots();
-    return await resolveProofPathFromMap(proofId, proofPaths, allowedRoots, (value) => fs.realpath(value));
+    return await resolveProofPathFromMap(proofId, proofPaths, allowedRoots, (value) =>
+      fs.realpath(value),
+    );
   } catch {
     throw new LibraryUserError('Đường dẫn tệp minh chứng không hợp lệ hoặc tệp không còn tồn tại.');
   }
 }
 
-async function searchSessions(request: LibraryStorageSearchRequest): Promise<LibraryStorageResult[]> {
+async function searchSessions(
+  request: LibraryStorageSearchRequest,
+): Promise<LibraryStorageResult[]> {
   const dbPath = path.join(os.homedir(), '.omp', 'agent', 'activity.db');
   const source = openLedgerSource(dbPath);
   try {
     const sessions = source.sessionRows();
     const events = source.eventRows('0000-01-01T00:00:00.000Z');
-    const transcriptPaths = await findSessionTranscripts(sessions.map((session) => session.sessionId));
+    const transcriptPaths = await findSessionTranscripts(
+      sessions.map((session) => session.sessionId),
+    );
     return filterSessionRows(sessions, events, request, transcriptPaths);
   } finally {
     source.close();
@@ -111,14 +123,27 @@ async function searchOpenViking(query: string): Promise<LibraryStorageResult[]> 
   const normalizedQuery = query.slice(0, 200).trim();
   if (normalizedQuery === '') return [];
   try {
-    const help = await execFile(process.platform === 'win32' ? 'ov.exe' : 'ov', ['find', '--help'], { timeout: 20_000, windowsHide: true, encoding: 'utf8' });
-    const supportsJson = `${help.stdout}\n${help.stderr}`.includes('--output') && `${help.stdout}\n${help.stderr}`.includes('json');
+    const help = await execFile(
+      process.platform === 'win32' ? 'ov.exe' : 'ov',
+      ['find', '--help'],
+      { timeout: 20_000, windowsHide: true, encoding: 'utf8' },
+    );
+    const supportsJson =
+      `${help.stdout}\n${help.stderr}`.includes('--output') &&
+      `${help.stdout}\n${help.stderr}`.includes('json');
     const args = ['find', normalizedQuery, '-n', '10'];
     if (supportsJson) args.push('--output', 'json');
-    const result = await execFile(process.platform === 'win32' ? 'ov.exe' : 'ov', args, { timeout: 20_000, windowsHide: true, maxBuffer: 1024 * 1024, encoding: 'utf8' });
+    const result = await execFile(process.platform === 'win32' ? 'ov.exe' : 'ov', args, {
+      timeout: 20_000,
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+      encoding: 'utf8',
+    });
     return parseOpenVikingOutput(result.stdout);
   } catch {
-    throw new LibraryUserError('Không thể tìm trong OpenViking. Hãy kiểm tra công cụ ov rồi thử lại.');
+    throw new LibraryUserError(
+      'Không thể tìm trong OpenViking. Hãy kiểm tra công cụ ov rồi thử lại.',
+    );
   }
 }
 
@@ -167,7 +192,13 @@ async function visitReports(directory: string, found: string[], depth: number): 
     const candidate = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       await visitReports(candidate, found, depth + 1);
-    } else if (entry.isFile() && Object.hasOwn(LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION, path.extname(entry.name).toLocaleLowerCase())) {
+    } else if (
+      entry.isFile() &&
+      Object.hasOwn(
+        LIBRARY_PROOF_MEDIA_TYPE_BY_EXTENSION,
+        path.extname(entry.name).toLocaleLowerCase(),
+      )
+    ) {
       found.push(candidate);
     }
   }

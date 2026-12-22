@@ -50,7 +50,11 @@ export async function previewBranchMerge(
     repo,
     ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', shaA, shaB],
     // Exit 1 means "merged with conflicts", a normal answer.
-    { timeoutMs: PROJECT_MERGE_PREVIEW_TIMEOUT_MS, okCodes: [0, 1], maxBytes: MERGE_OUTPUT_MAX_BYTES },
+    {
+      timeoutMs: PROJECT_MERGE_PREVIEW_TIMEOUT_MS,
+      okCodes: [0, 1],
+      maxBytes: MERGE_OUTPUT_MAX_BYTES,
+    },
   );
   if (result.timedOut) throw new LibraryUserError(PROJECT_MERGE_TEXT.timeout);
   if (!result.ok) throw new LibraryUserError(PROJECT_MERGE_TEXT.failed);
@@ -95,7 +99,8 @@ async function commitOf(git: GitRunner, repo: string, ref: string): Promise<stri
   });
   if (result.timedOut) throw new LibraryUserError(PROJECT_MERGE_TEXT.timeout);
   const sha = result.stdout.trim();
-  if (result.code !== 0 || !SHA_PATTERN.test(sha)) throw new LibraryUserError(PROJECT_MERGE_TEXT.missingBranch(ref));
+  if (result.code !== 0 || !SHA_PATTERN.test(sha))
+    throw new LibraryUserError(PROJECT_MERGE_TEXT.missingBranch(ref));
   return sha;
 }
 

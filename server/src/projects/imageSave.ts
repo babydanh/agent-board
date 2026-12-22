@@ -37,10 +37,12 @@ export function defaultAttachmentDir(): string {
  */
 export async function savePromptImageFor(
   request: Pick<ProjectImageSaveMessage, 'mediaType' | 'dataBase64' | 'machine'>,
-  cloudImage: ((machine: string, fileName: string, dataBase64: string) => Promise<string>) | undefined,
+  cloudImage:
+    ((machine: string, fileName: string, dataBase64: string) => Promise<string>) | undefined,
   dir: string = defaultAttachmentDir(),
 ): Promise<string> {
-  if (request.machine !== undefined && cloudImage === undefined) throw new LibraryUserError('Chưa nối được tới máy cloud để gửi ảnh.');
+  if (request.machine !== undefined && cloudImage === undefined)
+    throw new LibraryUserError('Chưa nối được tới máy cloud để gửi ảnh.');
   const local = await savePromptImage(request, dir);
   if (request.machine === undefined || cloudImage === undefined) return local;
   return cloudImage(request.machine, path.basename(local), request.dataBase64);
@@ -54,10 +56,14 @@ export async function savePromptImage(
 ): Promise<string> {
   const extension = (EXTENSIONS as Readonly<Record<string, string>>)[request.mediaType];
   if (extension === undefined) throw new LibraryUserError('Chỉ nhận ảnh PNG, JPEG, GIF hoặc WebP.');
-  if (typeof request.dataBase64 !== 'string') throw new LibraryUserError('Dữ liệu ảnh không hợp lệ.');
+  if (typeof request.dataBase64 !== 'string')
+    throw new LibraryUserError('Dữ liệu ảnh không hợp lệ.');
   const bytes = Buffer.from(request.dataBase64, 'base64');
   // Buffer.from drops what is not base64; a payload that does not round-trip is refused.
-  if (bytes.length === 0 || bytes.toString('base64').replace(/=+$/, '') !== request.dataBase64.replace(/=+$/, '')) {
+  if (
+    bytes.length === 0 ||
+    bytes.toString('base64').replace(/=+$/, '') !== request.dataBase64.replace(/=+$/, '')
+  ) {
     throw new LibraryUserError('Dữ liệu ảnh không hợp lệ.');
   }
   if (bytes.length > PROMPT_IMAGE_MAX_BYTES) throw new LibraryUserError('Ảnh lớn hơn 10 MB.');

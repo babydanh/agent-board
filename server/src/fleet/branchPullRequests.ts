@@ -54,11 +54,20 @@ export function githubRepositoryFromOrigin(origin: string): string | null {
   const owner = scp?.[2] ?? url?.owner;
   const repository = scp?.[3] ?? url?.repository;
   if (host === undefined || owner === undefined || repository === undefined) return null;
-  if (!/^[A-Za-z0-9.-]+$/.test(host) || !/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repository)) return null;
-  return host.toLowerCase() === 'github.com' ? `${owner}/${repository}` : `${host}/${owner}/${repository}`;
+  if (
+    !/^[A-Za-z0-9.-]+$/.test(host) ||
+    !/^[A-Za-z0-9_.-]+$/.test(owner) ||
+    !/^[A-Za-z0-9_.-]+$/.test(repository)
+  )
+    return null;
+  return host.toLowerCase() === 'github.com'
+    ? `${owner}/${repository}`
+    : `${host}/${owner}/${repository}`;
 }
 
-function parseOriginUrl(origin: string): { host: string; owner: string; repository: string } | null {
+function parseOriginUrl(
+  origin: string,
+): { host: string; owner: string; repository: string } | null {
   try {
     const url = new URL(origin);
     if (url.protocol !== 'https:' && url.protocol !== 'ssh:') return null;
@@ -74,9 +83,15 @@ function checkedQuery(query: FleetPullRequestQuery): FleetPullRequestQuery | nul
   const branch = query.branch.trim();
   if (
     !/^(?:[A-Za-z0-9.-]+\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(query.repo) ||
-    branch.length === 0 || branch.length > 255 || branch.startsWith('-') || branch.includes('..') ||
-    /[\s\0~^:?*[\\]/.test(branch) || branch.endsWith('/') || branch.endsWith('.')
-  ) return null;
+    branch.length === 0 ||
+    branch.length > 255 ||
+    branch.startsWith('-') ||
+    branch.includes('..') ||
+    /[\s\0~^:?*[\\]/.test(branch) ||
+    branch.endsWith('/') ||
+    branch.endsWith('.')
+  )
+    return null;
   return { repo: query.repo, branch };
 }
 
@@ -86,17 +101,32 @@ function queryKey(query: FleetPullRequestQuery): string {
 
 function commandArgs(query: FleetPullRequestQuery): string[] {
   return [
-    'pr', 'list', '--head', query.branch, '--state', 'all', '--limit', '1',
-    '--json', GH_FIELDS, '--repo', query.repo,
+    'pr',
+    'list',
+    '--head',
+    query.branch,
+    '--state',
+    'all',
+    '--limit',
+    '1',
+    '--json',
+    GH_FIELDS,
+    '--repo',
+    query.repo,
   ];
 }
 
 /** Read one branch's latest PR; failed or missing gh commands intentionally resolve to no badge. */
-export function createFleetPullRequestLookup(options: FleetPullRequestOptions = {}): FleetPullRequestLookup {
+export function createFleetPullRequestLookup(
+  options: FleetPullRequestOptions = {},
+): FleetPullRequestLookup {
   const run = options.run ?? runProcess;
   const now = options.now ?? Date.now;
   const maxCallsPerCycle = options.maxCallsPerCycle ?? FLEET_PR_MAX_CALLS_PER_CYCLE;
-  const cache = new Map<string, { readonly expiresAt: number; readonly value: FleetPullRequest | null }>();
+  const cache = new Map<
+    string,
+    { readonly expiresAt: number; readonly value: FleetPullRequest | null }
+  >();
   const inFlight = new Map<string, Promise<FleetPullRequest | null>>();
 
   async function queryGh(query: FleetPullRequestQuery): Promise<FleetPullRequest | null> {
@@ -113,7 +143,9 @@ export function createFleetPullRequestLookup(options: FleetPullRequestOptions = 
     }
   }
 
-  function lookupMany(queries: readonly FleetPullRequestQuery[]): Promise<(FleetPullRequest | null)[]> {
+  function lookupMany(
+    queries: readonly FleetPullRequestQuery[],
+  ): Promise<(FleetPullRequest | null)[]> {
     let launched = 0;
     const byKey = new Map<string, Promise<FleetPullRequest | null>>();
     for (const raw of queries) {
@@ -136,19 +168,23 @@ export function createFleetPullRequestLookup(options: FleetPullRequestOptions = 
         continue;
       }
       launched += 1;
-      const pending = queryGh(query).then((value) => {
-        cache.set(key, { expiresAt: now() + FLEET_PR_CACHE_MS, value });
-        return value;
-      }).finally(() => {
-        if (inFlight.get(key) === pending) inFlight.delete(key);
-      });
+      const pending = queryGh(query)
+        .then((value) => {
+          cache.set(key, { expiresAt: now() + FLEET_PR_CACHE_MS, value });
+          return value;
+        })
+        .finally(() => {
+          if (inFlight.get(key) === pending) inFlight.delete(key);
+        });
       inFlight.set(key, pending);
       byKey.set(key, pending);
     }
-    return Promise.all(queries.map((raw) => {
-      const query = checkedQuery(raw);
-      return query === null ? null : byKey.get(queryKey(query)) ?? Promise.resolve(null);
-    }));
+    return Promise.all(
+      queries.map((raw) => {
+        const query = checkedQuery(raw);
+        return query === null ? null : (byKey.get(queryKey(query)) ?? Promise.resolve(null));
+      }),
+    );
   }
 
   return { lookupMany };
@@ -164,27 +200,52 @@ export function parseGitHubPullRequest(stdout: string): FleetPullRequest | null 
   }
   if (!Array.isArray(payload) || payload.length === 0) return null;
   const first: unknown = payload[0];
-  if (!isRecord(first) || typeof first.number !== 'number' || !Number.isSafeInteger(first.number) || first.number < 1) return null;
-  const state = first.state === 'OPEN' ? 'open' : first.state === 'MERGED' ? 'merged' : first.state === 'CLOSED' ? 'closed' : null;
+  if (
+    !isRecord(first) ||
+    typeof first.number !== 'number' ||
+    !Number.isSafeInteger(first.number) ||
+    first.number < 1
+  )
+    return null;
+  const state =
+    first.state === 'OPEN'
+      ? 'open'
+      : first.state === 'MERGED'
+        ? 'merged'
+        : first.state === 'CLOSED'
+          ? 'closed'
+          : null;
   const url = checkedPullRequestUrl(first.url);
   if (state === null || url === null) return null;
-  const checks = Array.isArray(first.statusCheckRollup) ? first.statusCheckRollup.filter(isRecord) : [];
-  const failedChecks = checks.flatMap((check) => {
-    const state = checkState(check);
-    if (state !== 'red') return [];
-    const name = typeof check.name === 'string' ? check.name : typeof check.context === 'string' ? check.context : 'Kiểm tra CI';
-    return [name.slice(0, 160)];
-  }).slice(0, 20);
-  const ci = failedChecks.length > 0
-    ? 'red'
-    : checks.some((check) => checkState(check) === 'running')
-      ? 'running'
-      : checks.length > 0 && checks.every((check) => checkState(check) === 'green')
-        ? 'green'
-        : 'none';
-  const reviewDecision = typeof first.reviewDecision === 'string' && ['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED'].includes(first.reviewDecision)
-    ? first.reviewDecision
-    : null;
+  const checks = Array.isArray(first.statusCheckRollup)
+    ? first.statusCheckRollup.filter(isRecord)
+    : [];
+  const failedChecks = checks
+    .flatMap((check) => {
+      const state = checkState(check);
+      if (state !== 'red') return [];
+      const name =
+        typeof check.name === 'string'
+          ? check.name
+          : typeof check.context === 'string'
+            ? check.context
+            : 'Kiểm tra CI';
+      return [name.slice(0, 160)];
+    })
+    .slice(0, 20);
+  const ci =
+    failedChecks.length > 0
+      ? 'red'
+      : checks.some((check) => checkState(check) === 'running')
+        ? 'running'
+        : checks.length > 0 && checks.every((check) => checkState(check) === 'green')
+          ? 'green'
+          : 'none';
+  const reviewDecision =
+    typeof first.reviewDecision === 'string' &&
+    ['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED'].includes(first.reviewDecision)
+      ? first.reviewDecision
+      : null;
   return {
     number: first.number,
     state,
@@ -224,7 +285,8 @@ export interface FleetBranchActionInput {
   readonly branch: string;
 }
 
-export type FleetBranchActionResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type FleetBranchActionResult =
+  { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 /** Runs one local work-branch action using argument-vector process calls only. */
 export async function runFleetBranchAction(
@@ -233,34 +295,62 @@ export async function runFleetBranchAction(
 ): Promise<FleetBranchActionResult> {
   const branch = input.branch.trim();
   if (branch === '' || ['main', 'staging'].includes(branch.toLowerCase())) {
-    return { ok: false, reason: 'Chỉ thao tác trên nhánh việc; không thể tác động main hoặc staging.' };
+    return {
+      ok: false,
+      reason: 'Chỉ thao tác trên nhánh việc; không thể tác động main hoặc staging.',
+    };
   }
 
   const run = options.run ?? runProcess;
-  const currentBranch = await runBranchProcess(run, 'git', ['branch', '--show-current'], input.checkout);
+  const currentBranch = await runBranchProcess(
+    run,
+    'git',
+    ['branch', '--show-current'],
+    input.checkout,
+  );
   if (currentBranch === null || currentBranch.stdout.trim() !== branch) {
     return { ok: false, reason: 'Checkout không còn ở nhánh việc đã chọn.' };
   }
 
   if (input.action === 'push') {
-    const pushed = await runBranchProcess(run, 'git', [
-      'push', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`,
-    ], input.checkout, 120_000);
+    const pushed = await runBranchProcess(
+      run,
+      'git',
+      ['push', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`],
+      input.checkout,
+      120_000,
+    );
     return pushed === null
       ? { ok: false, reason: 'Không đẩy được nhánh lên origin.' }
       : { ok: true };
   }
 
-  const repoRootResult = await runBranchProcess(run, 'git', ['rev-parse', '--show-toplevel'], input.checkout);
-  const originResult = await runBranchProcess(run, 'git', ['remote', 'get-url', 'origin'], input.checkout);
+  const repoRootResult = await runBranchProcess(
+    run,
+    'git',
+    ['rev-parse', '--show-toplevel'],
+    input.checkout,
+  );
+  const originResult = await runBranchProcess(
+    run,
+    'git',
+    ['remote', 'get-url', 'origin'],
+    input.checkout,
+  );
   if (repoRootResult === null || originResult === null) {
     return { ok: false, reason: 'Không đọc được repo hoặc origin của checkout.' };
   }
   const githubRepo = githubRepositoryFromOrigin(originResult.stdout);
-  if (githubRepo === null) return { ok: false, reason: 'Origin không phải repository GitHub được hỗ trợ.' };
+  if (githubRepo === null)
+    return { ok: false, reason: 'Origin không phải repository GitHub được hỗ trợ.' };
 
   if (input.action === 'create-draft') {
-    const log = await runBranchProcess(run, 'git', ['log', 'origin/main..HEAD', '--format=%s'], input.checkout);
+    const log = await runBranchProcess(
+      run,
+      'git',
+      ['log', 'origin/main..HEAD', '--format=%s'],
+      input.checkout,
+    );
     if (log === null) return { ok: false, reason: 'Không đọc được commit so với origin/main.' };
     const proposal = await readBranchProposal(repoRootResult.stdout.trim(), branch);
     if (proposal === null) return { ok: false, reason: 'Không đọc được proposal OpenSpec.' };
@@ -271,40 +361,104 @@ export async function runFleetBranchAction(
       ...(proposal === undefined ? [] : ['## OpenSpec proposal', proposal]),
     ].join('\n\n');
     const title = `Draft: ${branch.split('/').at(-1) ?? branch}`;
-    const created = await runBranchProcess(run, 'gh', [
-      'pr', 'create', '--draft', '--title', title, '--body', body,
-      '--base', 'main', '--head', branch, '--repo', githubRepo,
-    ], input.checkout, 60_000);
-    return created === null
-      ? { ok: false, reason: 'Không tạo được PR nháp.' }
-      : { ok: true };
+    const created = await runBranchProcess(
+      run,
+      'gh',
+      [
+        'pr',
+        'create',
+        '--draft',
+        '--title',
+        title,
+        '--body',
+        body,
+        '--base',
+        'main',
+        '--head',
+        branch,
+        '--repo',
+        githubRepo,
+      ],
+      input.checkout,
+      60_000,
+    );
+    return created === null ? { ok: false, reason: 'Không tạo được PR nháp.' } : { ok: true };
   }
 
   if (input.action === 'ready') {
-    const ready = await runBranchProcess(run, 'gh', ['pr', 'ready', branch, '--repo', githubRepo], input.checkout, 60_000);
+    const ready = await runBranchProcess(
+      run,
+      'gh',
+      ['pr', 'ready', branch, '--repo', githubRepo],
+      input.checkout,
+      60_000,
+    );
     return ready === null
       ? { ok: false, reason: 'Không chuyển được PR sang trạng thái sẵn sàng.' }
       : { ok: true };
   }
 
-  const openPullRequests = await runBranchProcess(run, 'gh', [
-    'pr', 'list', '--head', branch, '--state', 'open', '--limit', '1', '--json', 'state', '--repo', githubRepo,
-  ], input.checkout, 60_000);
-  const openStates = openPullRequests === null ? null : parsePullRequestStates(openPullRequests.stdout);
+  const openPullRequests = await runBranchProcess(
+    run,
+    'gh',
+    [
+      'pr',
+      'list',
+      '--head',
+      branch,
+      '--state',
+      'open',
+      '--limit',
+      '1',
+      '--json',
+      'state',
+      '--repo',
+      githubRepo,
+    ],
+    input.checkout,
+    60_000,
+  );
+  const openStates =
+    openPullRequests === null ? null : parsePullRequestStates(openPullRequests.stdout);
   if (openStates === null || openStates.includes('OPEN')) {
     return { ok: false, reason: 'Chỉ xóa nhánh remote khi không còn PR đang mở.' };
   }
-  const pullRequests = await runBranchProcess(run, 'gh', [
-    'pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'state', '--repo', githubRepo,
-  ], input.checkout, 60_000);
-  const pullRequestStates = pullRequests === null ? null : parsePullRequestStates(pullRequests.stdout);
-  if (pullRequestStates === null || !pullRequestStates.some((state) => state === 'MERGED' || state === 'CLOSED')) {
+  const pullRequests = await runBranchProcess(
+    run,
+    'gh',
+    [
+      'pr',
+      'list',
+      '--head',
+      branch,
+      '--state',
+      'all',
+      '--limit',
+      '1',
+      '--json',
+      'state',
+      '--repo',
+      githubRepo,
+    ],
+    input.checkout,
+    60_000,
+  );
+  const pullRequestStates =
+    pullRequests === null ? null : parsePullRequestStates(pullRequests.stdout);
+  if (
+    pullRequestStates === null ||
+    !pullRequestStates.some((state) => state === 'MERGED' || state === 'CLOSED')
+  ) {
     return { ok: false, reason: 'Chỉ xóa nhánh remote khi PR đã gộp hoặc đóng.' };
   }
-  const deleted = await runBranchProcess(run, 'git', ['push', 'origin', '--delete', branch], input.checkout, 120_000);
-  return deleted === null
-    ? { ok: false, reason: 'Không xóa được nhánh remote.' }
-    : { ok: true };
+  const deleted = await runBranchProcess(
+    run,
+    'git',
+    ['push', 'origin', '--delete', branch],
+    input.checkout,
+    120_000,
+  );
+  return deleted === null ? { ok: false, reason: 'Không xóa được nhánh remote.' } : { ok: true };
 }
 
 async function runBranchProcess(
@@ -322,7 +476,10 @@ async function runBranchProcess(
   }
 }
 
-async function readBranchProposal(repoRoot: string, branch: string): Promise<string | undefined | null> {
+async function readBranchProposal(
+  repoRoot: string,
+  branch: string,
+): Promise<string | undefined | null> {
   const changeId = branch.slice(branch.lastIndexOf('/') + 1);
   try {
     return await readFile(join(repoRoot, 'openspec', 'changes', changeId, 'proposal.md'), 'utf8');

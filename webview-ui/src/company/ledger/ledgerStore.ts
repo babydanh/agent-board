@@ -292,7 +292,11 @@ export function reduceLedgerRequest(
         status: 'loading',
         content: '',
       };
-      return { ...state, openSpecFile, latest: { ...state.latest, openSpecFile: request.requestId } };
+      return {
+        ...state,
+        openSpecFile,
+        latest: { ...state.latest, openSpecFile: request.requestId },
+      };
     }
     case 'ledgerTimelineRequest':
       return {
@@ -383,9 +387,7 @@ function settleRefused(state: LedgerState, requestId: string, reason: string): L
   }
   if (state.latest.fileHistory === requestId) {
     const fileHistory: LedgerFileHistoryView | null =
-      next.fileHistory === null
-        ? null
-        : { ...next.fileHistory, status: 'failed', reason };
+      next.fileHistory === null ? null : { ...next.fileHistory, status: 'failed', reason };
     next = { ...next, fileHistory, latest: { ...next.latest, fileHistory: null } };
   }
   if (state.latest.coordination === requestId) {
@@ -448,7 +450,8 @@ function reduceOpenSpecFile(state: LedgerState, message: LedgerOpenSpecFileMessa
     message.worktree !== state.openSpecFile.worktree ||
     message.changeId !== state.openSpecFile.changeId ||
     message.file !== state.openSpecFile.file
-  ) return state;
+  )
+    return state;
   return {
     ...state,
     openSpecFile: {
@@ -485,15 +488,13 @@ function reduceFileDiff(state: LedgerState, message: LedgerFileDiffMessage): Led
   };
   return { ...state, diff, privileged: true, latest: { ...state.latest, diff: null } };
 }
-function reduceFileHistory(
-  state: LedgerState,
-  message: LedgerFileHistoryMessage,
-): LedgerState {
+function reduceFileHistory(state: LedgerState, message: LedgerFileHistoryMessage): LedgerState {
   if (
     message.requestId !== state.latest.fileHistory ||
     state.fileHistory === null ||
     message.path !== state.fileHistory.path
-  ) return state;
+  )
+    return state;
   const fileHistory: LedgerFileHistoryView = {
     requestId: message.requestId,
     path: message.path,

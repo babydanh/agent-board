@@ -8,14 +8,27 @@ export function parseTreeCache(raw: string | null): ProjectTreeNode[] {
   try {
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value)) return [];
-    return value.filter((entry): entry is ProjectTreeNode => typeof entry?.id === 'string' && typeof entry.kind === 'string' && typeof entry.name === 'string');
+    return value.filter(
+      (entry): entry is ProjectTreeNode =>
+        typeof entry?.id === 'string' &&
+        typeof entry.kind === 'string' &&
+        typeof entry.name === 'string',
+    );
   } catch {
     return [];
   }
 }
 
 /** Text a user typed or an agent answered: it stays on the server, never in this browser's storage. */
-const PRIVATE_FIELDS = ['request', 'lastRequest', 'recentRequests', 'lastReply', 'title', 'interrupted', 'progress'] as const;
+const PRIVATE_FIELDS = [
+  'request',
+  'lastRequest',
+  'recentRequests',
+  'lastReply',
+  'title',
+  'interrupted',
+  'progress',
+] as const;
 
 export function storedTreeNodes(nodes: readonly ProjectTreeNode[]): ProjectTreeNode[] {
   return nodes.map((node) => {

@@ -7,7 +7,13 @@
  * prompt goes with the wake, and the dialog closes only once the server confirms it.
  */
 
-import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
@@ -16,7 +22,13 @@ import type { CompanyClient } from '../companyClient.js';
 import { CompanyButton } from '../components/CompanyButton.js';
 import { useNow } from '../useNow.js';
 import { type ProjectStore, type ProjectWakeTarget, waitForProjectWake } from './projectStore.js';
-import { isEndedNode, sessionCode, sessionDisplayName, stoppedLabel, stoppedWakeKind } from './projectTreeView.js';
+import {
+  isEndedNode,
+  sessionCode,
+  sessionDisplayName,
+  stoppedLabel,
+  stoppedWakeKind,
+} from './projectTreeView.js';
 
 /** The server's limit on a wake prompt, in characters. */
 const WAKE_PROMPT_MAX_CHARS = 4000;
@@ -30,7 +42,13 @@ export interface StoppedSessionDialogProps {
   readonly onWoken: (target: ProjectWakeTarget) => void;
 }
 
-export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: StoppedSessionDialogProps) {
+export function StoppedSessionDialog({
+  node,
+  client,
+  store,
+  onClose,
+  onWoken,
+}: StoppedSessionDialogProps) {
   const now = useNow();
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
@@ -48,7 +66,8 @@ export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: 
   useEffect(() => {
     promptRef.current?.focus();
     return () => {
-      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus();
+      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected)
+        opener.focus();
     };
   }, [opener]);
 
@@ -60,14 +79,20 @@ export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: 
     setNotice(null);
     const text = draft.trim();
     if (wakeKind === 'pane') {
-      const verdict = await client.waitForCommand(client.herdrWake(sessionId, text === '' ? undefined : text));
+      const verdict = await client.waitForCommand(
+        client.herdrWake(sessionId, text === '' ? undefined : text),
+      );
       if (verdict.ok) {
         onWoken({ paneId: verdict.paneId ?? sessionId });
         return;
       }
       setNotice(failureNotice(verdict, 'Không đánh thức được.'));
     } else {
-      const outcome = await waitForProjectWake(store, store.wakeSession(sessionId, text), sessionId);
+      const outcome = await waitForProjectWake(
+        store,
+        store.wakeSession(sessionId, text),
+        sessionId,
+      );
       if ('target' in outcome) {
         onWoken(outcome.target);
         return;
@@ -92,14 +117,23 @@ export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: 
     onClose();
   }
 
-  const header = [isEndedNode(node) ? 'Đã tắt' : 'Ngủ đông', node.engine === 'herdr' ? undefined : node.engine, label]
+  const header = [
+    isEndedNode(node) ? 'Đã tắt' : 'Ngủ đông',
+    node.engine === 'herdr' ? undefined : node.engine,
+    label,
+  ]
     .filter(Boolean)
     .join(' · ');
   const dialog = (
     // The company scale (spacing, text sizes) and reduced motion live on .company-ui.
     <div className="company-ui">
       <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button type="button" aria-label="Đóng chi tiết phiên" onClick={onClose} className="absolute inset-0 cursor-default bg-black/40" />
+        <button
+          type="button"
+          aria-label="Đóng chi tiết phiên"
+          onClick={onClose}
+          className="absolute inset-0 cursor-default bg-black/40"
+        />
         <div
           role="dialog"
           aria-modal="true"
@@ -111,45 +145,76 @@ export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: 
           <header className="flex items-start gap-2">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <p className="text-2xs text-text-muted">{header}</p>
-              <h2 id="stopped-session-title" className="break-words text-sm text-text">{sessionDisplayName(node)}</h2>
-              {node.path !== undefined && <p className="truncate text-2xs text-text-muted" title={node.path}>{node.path}</p>}
+              <h2 id="stopped-session-title" className="break-words text-sm text-text">
+                {sessionDisplayName(node)}
+              </h2>
+              {node.path !== undefined && (
+                <p className="truncate text-2xs text-text-muted" title={node.path}>
+                  {node.path}
+                </p>
+              )}
             </div>
-            <CompanyButton type="button" size="sm" aria-label="Đóng" onClick={onClose}>×</CompanyButton>
+            <CompanyButton type="button" size="sm" aria-label="Đóng" onClick={onClose}>
+              ×
+            </CompanyButton>
           </header>
 
           {code !== null && (
             <p className="flex flex-wrap items-center gap-2 text-2xs text-text-muted">
               Mã phiên
-              <code className="min-w-0 break-all rounded-(--company-radius-sm) bg-well px-1.5 py-0.5 font-mono text-text" data-testid="stopped-session-code">{code.full}</code>
-              <CompanyButton type="button" size="sm" onClick={copyCode}>{copied ? 'Đã chép' : 'Chép mã'}</CompanyButton>
+              <code
+                className="min-w-0 break-all rounded-(--company-radius-sm) bg-well px-1.5 py-0.5 font-mono text-text"
+                data-testid="stopped-session-code"
+              >
+                {code.full}
+              </code>
+              <CompanyButton type="button" size="sm" onClick={copyCode}>
+                {copied ? 'Đã chép' : 'Chép mã'}
+              </CompanyButton>
             </p>
           )}
 
-          {node.interrupted !== undefined && <p className="text-status-error">Bị ngắt: {node.interrupted}</p>}
+          {node.interrupted !== undefined && (
+            <p className="text-status-error">Bị ngắt: {node.interrupted}</p>
+          )}
           {progress !== undefined && (
             <p className="text-text-secondary">
               Tiến độ {progress.done}/{progress.total}
               {progress.current === undefined ? '' : ` · đang làm: ${progress.current}`}
             </p>
           )}
-          {progress?.blocked !== undefined && <p className="text-status-error">Kẹt: {progress.blocked}</p>}
+          {progress?.blocked !== undefined && (
+            <p className="text-status-error">Kẹt: {progress.blocked}</p>
+          )}
 
           <section aria-labelledby="stopped-session-reply" className="flex flex-col gap-1">
-            <h3 id="stopped-session-reply" className="text-2xs font-semibold text-text-muted">Agent làm gì gần nhất</h3>
-            <p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-(--company-radius-sm) bg-well p-2 text-text-secondary" data-testid="stopped-session-reply">
+            <h3 id="stopped-session-reply" className="text-2xs font-semibold text-text-muted">
+              Agent làm gì gần nhất
+            </h3>
+            <p
+              className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-(--company-radius-sm) bg-well p-2 text-text-secondary"
+              data-testid="stopped-session-reply"
+            >
               {node.lastReply ?? 'Transcript chưa có câu trả lời nào của agent.'}
             </p>
           </section>
 
           <section aria-labelledby="stopped-session-prompts" className="flex flex-col gap-1">
-            <h3 id="stopped-session-prompts" className="text-2xs font-semibold text-text-muted">Prompt gần nhất</h3>
+            <h3 id="stopped-session-prompts" className="text-2xs font-semibold text-text-muted">
+              Prompt gần nhất
+            </h3>
             {recent.length === 0 && node.request === undefined ? (
               <p className="text-text-muted">Transcript chưa có prompt nào.</p>
             ) : (
               <ol className="flex flex-col gap-1" data-testid="stopped-session-prompts">
                 {recent.map((text, index) => (
-                  <li key={index} className="break-words rounded-(--company-radius-sm) bg-well px-2 py-1 text-text-secondary">
-                    <span className="mr-1 text-text-muted">{index === 0 ? 'Mới nhất:' : `${index + 1}.`}</span>
+                  <li
+                    key={index}
+                    className="break-words rounded-(--company-radius-sm) bg-well px-2 py-1 text-text-secondary"
+                  >
+                    <span className="mr-1 text-text-muted">
+                      {index === 0 ? 'Mới nhất:' : `${index + 1}.`}
+                    </span>
                     {text}
                   </li>
                 ))}
@@ -163,10 +228,19 @@ export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: 
             )}
           </section>
 
-          {notice !== null && <p role="alert" className="rounded-(--company-radius-sm) bg-warning/12 px-2 py-1 text-2xs text-warning">{notice}</p>}
+          {notice !== null && (
+            <p
+              role="alert"
+              className="rounded-(--company-radius-sm) bg-warning/12 px-2 py-1 text-2xs text-warning"
+            >
+              {notice}
+            </p>
+          )}
 
           {wakeKind === null ? (
-            <p className="text-2xs text-text-muted">Board chỉ đánh thức được pane herdr đang ngủ và phiên omp hoặc Claude đã tắt.</p>
+            <p className="text-2xs text-text-muted">
+              Board chỉ đánh thức được pane herdr đang ngủ và phiên omp hoặc Claude đã tắt.
+            </p>
           ) : (
             <form onSubmit={(event) => void wake(event)} className="flex flex-col gap-2">
               <textarea
@@ -181,7 +255,9 @@ export function StoppedSessionDialog({ node, client, store, onClose, onWoken }: 
                 className="min-h-16 resize-y rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text disabled:text-text-muted"
               />
               <div className="flex flex-wrap justify-end gap-1">
-                <CompanyButton type="button" size="sm" onClick={onClose}>Đóng</CompanyButton>
+                <CompanyButton type="button" size="sm" onClick={onClose}>
+                  Đóng
+                </CompanyButton>
                 <CompanyButton type="submit" size="sm" variant="accent" disabled={pending}>
                   {pending ? 'Đang đánh thức…' : 'Đánh thức'}
                 </CompanyButton>

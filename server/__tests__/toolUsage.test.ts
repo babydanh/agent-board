@@ -120,8 +120,14 @@ describe('readToolUsage', () => {
   });
 
   it('reads a file from before token usage as an empty table', async () => {
-    const file = await usageFile(JSON.stringify({ generated_at: '2026-10-01T00:00:00', days: 14, rows: [] }));
+    const file = await usageFile(
+      JSON.stringify({ generated_at: '2026-10-01T00:00:00', days: 14, rows: [] }),
+    );
     const result = await readToolUsage('req', file);
-    expect(result).toMatchObject({ ok: true, tokenUsage: { totalUnits: 0, rows: [] }, nameOnlyCandidates: [] });
+    expect(result).toMatchObject({
+      ok: true,
+      tokenUsage: { totalUnits: 0, rows: [] },
+      nameOnlyCandidates: [],
+    });
   });
 });

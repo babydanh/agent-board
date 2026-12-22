@@ -33,7 +33,8 @@ export async function listOpenSpecChanges(
   for (const worktree of worktrees) {
     if (worktree.worktree === '') continue;
     const absolutePath = resolve(worktree.worktree);
-    const key = process.platform === 'win32' ? absolutePath.toLocaleLowerCase('en-US') : absolutePath;
+    const key =
+      process.platform === 'win32' ? absolutePath.toLocaleLowerCase('en-US') : absolutePath;
     if (!unique.has(key)) unique.set(key, { ...worktree, worktree: absolutePath });
   }
 
@@ -45,7 +46,8 @@ export async function listOpenSpecChanges(
       !(await isDirectory(worktree.worktree)) ||
       !(await isDirectory(openSpecDirectory)) ||
       !(await isDirectory(changesDirectory))
-    ) continue;
+    )
+      continue;
     let entries: Dirent[];
     try {
       entries = await readdir(changesDirectory, { withFileTypes: true });
@@ -96,7 +98,11 @@ export function parseOpenSpecTasks(contents: string): OpenSpecTaskProgress {
         inFence = true;
         fenceCharacter = marker;
         fenceLength = fence[1].length;
-      } else if (marker === fenceCharacter && fence[1].length >= fenceLength && fence[2].trim() === '') {
+      } else if (
+        marker === fenceCharacter &&
+        fence[1].length >= fenceLength &&
+        fence[2].trim() === ''
+      ) {
         inFence = false;
         fenceCharacter = '';
         fenceLength = 0;
@@ -128,12 +134,12 @@ export async function readOpenSpecFile(
     !(await isDirectory(worktree)) ||
     !(await isDirectory(openSpecDirectory)) ||
     !(await isDirectory(changesDirectory))
-  ) return null;
+  )
+    return null;
   const changeDirectory = join(changesDirectory, changeId);
   if (!(await isDirectory(changeDirectory))) return null;
   return readMarkdownFile(join(changeDirectory, file));
 }
-
 
 export function isOpenSpecFileName(value: unknown): value is LedgerOpenSpecFileName {
   return typeof value === 'string' && Object.hasOwn(OPEN_SPEC_FILES, value);
@@ -159,9 +165,14 @@ async function readMarkdownFile(path: string): Promise<string | null> {
 
 function proposalSummary(proposal: string): string {
   const lines = proposal.split(/\r?\n/);
-  const summaryHeading = lines.findIndex((line) => /^##\s+(summary|why|overview)\b/i.test(line.trim()));
+  const summaryHeading = lines.findIndex((line) =>
+    /^##\s+(summary|why|overview)\b/i.test(line.trim()),
+  );
   let start = summaryHeading >= 0 ? summaryHeading + 1 : 0;
-  while (start < lines.length && (lines[start].trim() === '' || /^#{1,6}\s/.test(lines[start].trim()))) {
+  while (
+    start < lines.length &&
+    (lines[start].trim() === '' || /^#{1,6}\s/.test(lines[start].trim()))
+  ) {
     start += 1;
   }
   const paragraph: string[] = [];

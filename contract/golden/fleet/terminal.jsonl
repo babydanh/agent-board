@@ -1,0 +1,2 @@
+{"send":{"type":"fleetTerminalOpen","requestId":"00000000-0000-4000-8000-000000000730","machine":"danh1","session":"work"},"replies":[{"type":"fleetTerminalOpened","requestId":"00000000-0000-4000-8000-000000000730","terminalId":900000001}]}
+{"send":{"attach":"terminal"},"replies":[{"first":"replay","shown":"fake ssh danh1 -- -tt env TERM=xterm-256color tmux attach -t work"}]}

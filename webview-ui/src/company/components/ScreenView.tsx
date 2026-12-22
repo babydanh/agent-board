@@ -41,7 +41,10 @@ export function ScreenView({ lines, className = '', testId, preRef, fitPx }: Scr
   // Wrapped lines keep the screen whole at the drawer's width; unwrapped lines keep
   // their columns and scroll sideways inside the screen's own frame.
   const wrapClass = wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre';
-  const style = fitPx === undefined ? SCREEN_COLORS : { ...SCREEN_COLORS, fontSize: `${fitPx}px`, lineHeight: 1.3 };
+  const style =
+    fitPx === undefined
+      ? SCREEN_COLORS
+      : { ...SCREEN_COLORS, fontSize: `${fitPx}px`, lineHeight: 1.3 };
   return (
     <pre
       ref={preRef}
@@ -62,7 +65,12 @@ interface ScreenRowProps {
   readonly newline: boolean;
 }
 
-const RULE_ROW_STYLE: CSSProperties = { display: 'block', overflow: 'hidden', whiteSpace: 'pre', minHeight: '1lh' };
+const RULE_ROW_STYLE: CSSProperties = {
+  display: 'block',
+  overflow: 'hidden',
+  whiteSpace: 'pre',
+  minHeight: '1lh',
+};
 const BAND_ROW_STYLE: CSSProperties = { display: 'block', minHeight: '1lh' };
 
 /**
@@ -75,7 +83,11 @@ const ScreenRow = memo(function ScreenRow({ line, newline }: ScreenRowProps) {
   const spans = segments.map((segment, index) => (
     <span key={index} style={segmentStyle(segment.style)}>
       {splitLinks(segment.text).map((piece, at) =>
-        piece.href === undefined ? piece.text : <ScreenLink key={at} href={piece.href} text={piece.text} />,
+        piece.href === undefined ? (
+          piece.text
+        ) : (
+          <ScreenLink key={at} href={piece.href} text={piece.text} />
+        ),
       )}
     </span>
   ));
@@ -83,7 +95,8 @@ const ScreenRow = memo(function ScreenRow({ line, newline }: ScreenRowProps) {
   if (rule === true) return <span style={RULE_ROW_STYLE}>{spans}</span>;
   // A box row is a block in the box's colour. A block ends its own line, so no newline follows it,
   // and an empty one still keeps one line's height.
-  if (band !== undefined) return <span style={{ ...BAND_ROW_STYLE, backgroundColor: band }}>{spans}</span>;
+  if (band !== undefined)
+    return <span style={{ ...BAND_ROW_STYLE, backgroundColor: band }}>{spans}</span>;
   return (
     <>
       {spans}

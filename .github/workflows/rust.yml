@@ -1,0 +1,210 @@
+# Rust workspace checks (openspec change server-rust-axum-tauri)
+
+name: Rust
+
+on:
+  push:
+    branches:
+      - feat/rust-server
+      - 'rs/**'
+    paths:
+      - 'rust/**'
+      - 'core/asyncapi.yaml'
+      - 'scripts/generate-rust-messages.ts'
+      - 'scripts/domain-edges*'
+      - 'contract/**'
+      - 'server/**'
+      - 'e2e/**'
+      - 'webview-ui/**'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'core/asyncapi.yaml'
+      - 'scripts/generate-rust-messages.ts'
+      - 'scripts/domain-edges*'
+      - 'contract/**'
+      - 'server/**'
+      - 'e2e/**'
+      - 'webview-ui/**'
+      - '.github/workflows/rust.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show
+      - name: Tauri system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Generated protocol has no drift
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: .
+        run: |
+          npm ci --no-audit --no-fund
+          npm run asyncapi:generate:rust
+          git diff --exit-code -- rust/crates/pa-protocol
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+
+  domain-edges:
+    name: Service wiring map
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Map tests
+        run: node --test scripts/domain-edges.test.mjs
+      - name: Map has no unlisted edge
+        run: node scripts/domain-edges.mjs --check
+
+  # Black-box contract suite (task 0.6) against the Node board; the engine-rust job below runs
+  # the same expectations against the Rust one.
+  contract:
+    name: Contract (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the CLI bundle
+        run: node esbuild.js
+      # node-pty 1.1.0 ships prebuilds/darwin-*/spawn-helper without its exec bit, so the PTY
+      # helper's first spawn fails with "posix_spawnp failed" (the terminal uses @lydell/node-pty).
+      - name: node-pty spawn-helper is executable (macOS)
+        if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper
+      # The conformance suites build the pa-services serve example from parallel workers: with the
+      # pinned toolchain missing, each one ran its own rustup install and they collided.
+      - name: Rust toolchain from rust-toolchain.toml
+        working-directory: rust
+        run: rustup show
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the serve example once (the conformance suites share it)
+        working-directory: rust
+        shell: bash
+        run: |
+          cargo build -p pa-services --example serve --locked
+          exe="$PWD/target/debug/examples/serve"
+          # cygpath -w already names serve.exe when only that file exists (appending .exe gave
+          # serve.exe.exe, so every suite waited for a spawn that failed with ENOENT).
+          if [ "$RUNNER_OS" = Windows ]; then exe="$(cygpath -w "$exe.exe")"; fi
+          test -f "$exe"
+          # rustServe.ts takes the prebuilt binary instead of a cargo build per worker.
+          echo "PA_SERVICES_SERVE_BIN=$exe" >> "$GITHUB_ENV"
+      - name: Contract suite
+        run: npm run test:contract
+      - name: Service conformance (Node and Rust implementations)
+        run: npm run test:server -- __tests__/conformance
+
+  # The same contract suite and the binary-launcher E2E against `pixel-agents --engine rust`
+  # (task 3.10). PIXEL_AGENTS_EXPECT_ENGINE makes both fail when Node serves the board.
+  engine-rust:
+    name: Engine Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, bin: rust/target/release/pixel-agents }
+          - { os: windows-latest, bin: rust/target/release/pixel-agents.exe }
+          - { os: macos-latest, bin: rust/target/release/pixel-agents }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      # Repo-relative with forward slashes: both launchers split on spaces and resolve the path.
+      PIXEL_AGENTS_BOARD_CMD: ${{ matrix.bin }} --engine rust
+      PIXEL_AGENTS_EXPECT_ENGINE: rust
+      PIXEL_AGENTS_CONTRACT_LOG_DIR: ${{ github.workspace }}/test-results/contract-hosts
+      PLAYWRIGHT_BROWSERS_PATH: .playwright-browsers
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the CLI bundle
+        run: node esbuild.js
+      - name: Build the webview (the SPA the board serves)
+        run: npm run build:webview
+      - name: Rust toolchain from rust-toolchain.toml
+        working-directory: rust
+        run: rustup show
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the board binary
+        run: cargo build --manifest-path rust/Cargo.toml -p pa-cli --release --locked
+      - name: The board is served by the Rust engine
+        run: npx vitest run --root contract tests/engine.test.ts --reporter=verbose
+      - name: Contract suite (engine Rust)
+        id: contract
+        run: npm run test:contract
+      - name: Install Chromium
+        # A red contract suite does not hide the E2E result.
+        if: ${{ success() || steps.contract.outcome == 'failure' }}
+        id: chromium
+        shell: bash
+        run: |
+          npx playwright install chromium
+          if [ "$RUNNER_OS" = Linux ]; then npx playwright install-deps chromium; fi
+      - name: E2E through the binary launcher (engine Rust)
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: npm run e2e -- --project binary --run-id engine-rust --workers=1
+      - name: Upload reports and host logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-rust-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            playwright-report/e2e
+            test-results

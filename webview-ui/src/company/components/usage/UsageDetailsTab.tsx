@@ -10,8 +10,8 @@ import type {
   UsageStatsTotals,
 } from '../../../../../core/src/messages.js';
 import { formatPercent, formatTokens } from '../../usage/usageFormat.js';
-import { HISTORY_DAY_LABELS } from '../../usage/usageLabels.js';
-import type { UsageHistoryDays, UsageSlot } from '../../usage/usageState.js';
+import { HISTORY_DAY_LABELS, STATS_RANGE_LABELS } from '../../usage/usageLabels.js';
+import type { UsageHistoryDays, UsageSlot, UsageStatsRange } from '../../usage/usageState.js';
 import { cacheRateLabel } from '../../usage/usageStats.js';
 import { UsageCard } from './UsageCard.js';
 import { UsageClientSection } from './UsageClientSection.js';
@@ -24,9 +24,11 @@ interface UsageDetailsTabProps {
   stats: UsageSlot<UsageStatsMessage>;
   history: UsageSlot<UsageHistoryMessage>;
   days: UsageHistoryDays;
+  /** The overview range the omp tables cover. */
+  range: UsageStatsRange;
 }
 
-export function UsageDetailsTab({ stats, history, days }: UsageDetailsTabProps) {
+export function UsageDetailsTab({ stats, history, days, range }: UsageDetailsTabProps) {
   const data = stats.data;
   const clients = history.data?.clients ?? [];
   return (
@@ -38,7 +40,7 @@ export function UsageDetailsTab({ stats, history, days }: UsageDetailsTabProps) 
       >
         {data !== null && (
           <div className="grid gap-4 lg:grid-cols-2">
-            <UsageCard title="Chi phí theo loại">
+            <UsageCard title="Chi phí theo loại" aside={`omp · ${STATS_RANGE_LABELS[range]}`}>
               <UsageCostBreakdown points={data.costSeries} totals={data.overall} />
             </UsageCard>
             <UsageCard title="Chỉ số khác">

@@ -23,12 +23,15 @@ import {
 import { LocalGuardScanner } from './fleet/localGuard.js';
 import type { HerdrLink } from './herdr/herdrLink.js';
 import { createHttpServer } from './httpServer.js';
-import type { LedgerService } from './ledger/ledgerService.js';
+import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js';
 import type { ProjectCommandContext } from './projects/handler.js';
+import { type FleetSeam, type LocalGuardScannerPort, rustFleet } from './rust/fleet.js';
+import { rustSlice } from './rust/slices.js';
+import type { PtySessionManagerPort } from './rust/terminal.js';
 import type { ServerConfig, StandaloneAccess } from './serverConfig.js';
 import { isServerConfig, isServerTarget, sameStandaloneAccess } from './serverConfig.js';
 import { loadOrCreateStandaloneToken } from './serverToken.js';
-import type { PtySessionManager } from './terminal/ptySessionManager.js';
+import type { VoiceService } from './voice/voiceRoutes.js';
 import { normalizeHostname } from './wsAuth.js';
 
 export type { ServerConfig } from './serverConfig.js';
@@ -60,7 +63,7 @@ export class PixelAgentsServer {
   private ownsServer = false;
   private callback: HookEventCallback | null = null;
   private stopPromise: Promise<void> | null = null;
-  private localGuard: LocalGuardScanner | null = null;
+  private localGuard: LocalGuardScannerPort | null = null;
   /** Register a callback for incoming hook events from any provider. */
   onHookEvent(callback: HookEventCallback): void {
     this.callback = callback;
@@ -86,6 +89,8 @@ export class PixelAgentsServer {
     workspaces?: CompanyWorkspaceControl | null;
     /** Cây git board service; absent or null when the ledger is not wired. */
     ledger?: LedgerService | null;
+    /** The project tree's read-only activity.db reader and git runner; absent = no project tree from the ledger. */
+    ledgerTree?: LedgerTreeReader | null;
     /** Bundled local git-guard entry point and optional roots override. */
     gitGuardScriptPath?: string;
     gitGuardRoots?: readonly string[];
@@ -94,7 +99,9 @@ export class PixelAgentsServer {
     browserReaper?: BrowserReaperControl | null;
     /** Usage page reader; absent when this process runs none. */
     usage?: UsageControl | null;
-    ptyManager?: PtySessionManager;
+    /** What the voice routes run; absent = Node's own. */
+    voice?: VoiceService;
+    ptyManager?: PtySessionManagerPort;
     /** Project persistence and checkout discovery, supplied by the host composition root. */
     projects?: Omit<ProjectCommandContext, 'privileged' | 'agents' | 'herdrSessions'>;
     /** Extra privileged Host names (standalone; see wsAuth.privilegedHostnames). */
@@ -161,10 +168,15 @@ export class PixelAgentsServer {
       ? crypto.randomUUID()
       : loadOrCreateStandaloneToken({ rotate: options?.rotateToken ?? false });
     const store = options?.store;
+    const guardScript = options?.gitGuardScriptPath;
+    // The Rust host runs the scanner when `fleet` is listed (task 3.5b).
     const localGuard =
-      options?.gitGuardScriptPath === undefined
+      guardScript === undefined
         ? null
-        : new LocalGuardScanner(options.gitGuardScriptPath, options.gitGuardRoots);
+        : (rustSlice<FleetSeam | null>('fleet', rustFleet, () => null)?.localGuardScanner(
+            guardScript,
+            options?.gitGuardRoots,
+          ) ?? new LocalGuardScanner(guardScript, options?.gitGuardRoots));
     const { app, port } = await createHttpServer({
       embedded,
       host,
@@ -182,9 +194,11 @@ export class PixelAgentsServer {
       isCompanyExecutionAllowed: options?.isCompanyExecutionAllowed,
       workspaces: options?.workspaces,
       ledger: options?.ledger,
+      ledgerTree: options?.ledgerTree,
       herdr: options?.herdr,
       browserReaper: options?.browserReaper,
       usage: options?.usage,
+      voice: options?.voice,
       ptyManager: options?.ptyManager,
       projects: options?.projects,
       getLocalGuard: () => localGuard?.snapshot() ?? null,

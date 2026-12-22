@@ -11,14 +11,20 @@ const OPEN_DELAY_MS = 350;
 
 /** Pointer handlers for the row, and the row's box once the pointer has rested on it. */
 export function useSessionHover(enabled: boolean): {
-  readonly bind: { onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => void; onPointerLeave: () => void };
+  readonly bind: {
+    onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => void;
+    onPointerLeave: () => void;
+  };
   readonly anchor: DOMRect | null;
 } {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const timer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
   const stop = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
@@ -30,7 +36,10 @@ export function useSessionHover(enabled: boolean): {
         if (!enabled || event.pointerType === 'touch') return;
         const target = event.currentTarget;
         stop();
-        timer.current = window.setTimeout(() => setAnchor(target.getBoundingClientRect()), OPEN_DELAY_MS);
+        timer.current = window.setTimeout(
+          () => setAnchor(target.getBoundingClientRect()),
+          OPEN_DELAY_MS,
+        );
       },
       onPointerLeave: () => {
         stop();

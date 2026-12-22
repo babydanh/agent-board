@@ -233,23 +233,25 @@ async function probeLinux(pid: number): Promise<ProcessProbeResult | null> {
 }
 
 /**
- * Fallback for macOS and any platform without `/proc`: `ps` reports the image
- * and an elapsed time, so the start time is derived at one-second resolution.
- * Coarse, but still enough to tell a live process from a recycled PID.
+ * Fallback for macOS and any platform without `/proc`: `ps` reports the image,
+ * the process group and an elapsed time, so the start time is derived at
+ * one-second resolution. Coarse, but still enough to tell a live process from
+ * a recycled PID. `comm` goes last: BSD `ps` cuts every other column to its
+ * width, and macOS `comm` is the whole image path.
  */
 async function probeElapsed(pid: number, exec: CommandRunner): Promise<ProcessProbeResult> {
   const result = await exec(
     'ps',
-    ['-o', 'comm=,etime=', '-p', String(pid)],
+    ['-o', 'pgid=,etime=,comm=', '-p', String(pid)],
     PROCESS_SUPERVISOR_COMMAND_TIMEOUT_MS,
   );
   if (!result.ok) return { kind: 'unknown', reason: 'ps probe failed' };
   const text = result.stdout.trim();
   if (text === '') return { kind: 'absent' };
-  const match = /^(.+?)\s+((?:(\d+)-)?(?:(\d+):)?(\d+):(\d+))$/.exec(text);
+  const match = /^(\d+)\s+((?:(\d+)-)?(?:(\d+):)?(\d+):(\d+))\s+(.+)$/.exec(text);
   if (match === null) return { kind: 'unknown', reason: 'unparsable ps output' };
-  // Group 1 is the image, group 2 the whole elapsed field, 3..6 its parts.
-  const [, image, , days, hours, minutes, seconds] = match;
+  // Group 1 is the process group, 2 the whole elapsed field, 3..6 its parts, 7 the image.
+  const [, group, , days, hours, minutes, seconds, image] = match;
   const elapsed =
     Number(days ?? 0) * 86_400 +
     Number(hours ?? 0) * 3_600 +
@@ -261,7 +263,7 @@ async function probeElapsed(pid: number, exec: CommandRunner): Promise<ProcessPr
       pid,
       imageName: image.trim(),
       startTime: Date.now() - elapsed * 1000,
-      processGroupId: null,
+      processGroupId: Number(group),
     },
   };
 }
@@ -272,8 +274,48 @@ export function createDefaultProbe(exec: CommandRunner = defaultCommandRunner): 
     if (process.platform === 'win32') return probeWindows(pid, exec);
     const linux = await probeLinux(pid);
     if (linux !== null) return linux;
+    // procfs has an entry for every live pid, so none is a pid that is gone; ps would only exit 1
+    // for it, which reads as a failed probe.
+    if (process.platform === 'linux') return { kind: 'absent' };
     return probeElapsed(pid, exec);
   };
+}
+
+/**
+ * Start times (ms since epoch) of those of `pids` that run; a process whose start time cannot be
+ * read is left out. One PowerShell for all of them on Windows, where each start costs most.
+ */
+export async function readStartTimes(
+  pids: readonly number[],
+  exec: CommandRunner = defaultCommandRunner,
+): Promise<ReadonlyMap<number, number>> {
+  const wanted = pids.filter((pid) => Number.isInteger(pid) && pid > 0);
+  const starts = new Map<number, number>();
+  if (wanted.length === 0) return starts;
+  if (process.platform !== 'win32') {
+    const probe = createDefaultProbe(exec);
+    for (const result of await Promise.all(wanted.map((pid) => probe(pid)))) {
+      if (result.kind === 'running' && result.identity.startTime !== null)
+        starts.set(result.identity.pid, result.identity.startTime);
+    }
+    return starts;
+  }
+  const script = [
+    `$ErrorActionPreference = 'SilentlyContinue'`,
+    `Get-Process -Id ${wanted.join(',')} | ForEach-Object { try { Write-Output ('START=' + $_.Id + '=' + $_.StartTime.ToUniversalTime().ToString('o')) } catch { } }`,
+    // A pid that is gone fails Get-Process, which is an answer here and not a failed read.
+    `exit 0`,
+  ].join('; ');
+  const result = await exec(
+    'powershell',
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    PROCESS_SUPERVISOR_COMMAND_TIMEOUT_MS,
+  );
+  for (const [, pid, time] of result.stdout.matchAll(/^START=(\d+)=(\S+)\s*$/gm)) {
+    const start = Date.parse(time);
+    if (Number.isFinite(start)) starts.set(Number(pid), start);
+  }
+  return starts;
 }
 
 // ── Tracked processes ─────────────────────────────────────────────────────
@@ -477,7 +519,13 @@ export class ProcessSupervisor {
     this.signalProcess =
       options.signal ??
       ((target, signal) => {
-        process.kill(target, signal);
+        try {
+          process.kill(target, signal);
+        } catch (error) {
+          // ESRCH: the tree is already gone (it exited, or only an unreaped zombie still answers
+          // the probe), which is what the signal was for.
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
       });
     this.role = options.role ?? 'owner';
     this.shutdownGraceMs = options.shutdownGraceMs ?? PROCESS_SUPERVISOR_SHUTDOWN_GRACE_MS;

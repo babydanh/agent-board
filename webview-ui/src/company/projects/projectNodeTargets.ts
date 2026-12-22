@@ -10,10 +10,14 @@ export function ancestorOf(
   node: ProjectTreeNode,
   kind: ProjectTreeNode['kind'],
 ): ProjectTreeNode | undefined {
-  let cursor = node.parentId === undefined ? undefined : nodes.find((candidate) => candidate.id === node.parentId);
+  let cursor =
+    node.parentId === undefined
+      ? undefined
+      : nodes.find((candidate) => candidate.id === node.parentId);
   while (cursor !== undefined && cursor.kind !== kind) {
     const parentId = cursor.parentId;
-    cursor = parentId === undefined ? undefined : nodes.find((candidate) => candidate.id === parentId);
+    cursor =
+      parentId === undefined ? undefined : nodes.find((candidate) => candidate.id === parentId);
   }
   return cursor;
 }
@@ -58,7 +62,11 @@ export function checkoutPathFor(
     });
     return busy ?? own ?? edited[0] ?? null;
   }
-  return descendants(nodes, node).find((candidate) => candidate.kind === 'checkout' && candidate.path !== undefined)?.path ?? null;
+  return (
+    descendants(nodes, node).find(
+      (candidate) => candidate.kind === 'checkout' && candidate.path !== undefined,
+    )?.path ?? null
+  );
 }
 
 /** A path compared case-, separator- and trailing-slash-blind, as Windows paths are. */
@@ -76,13 +84,18 @@ export function checkoutChangesByPath(
   const changes = new Map<string, { additions: number; deletions: number }>();
   for (const node of nodes) {
     if (node.kind !== 'checkout' || node.path === undefined) continue;
-    changes.set(pathKey(node.path), { additions: node.additions ?? 0, deletions: node.deletions ?? 0 });
+    changes.set(pathKey(node.path), {
+      additions: node.additions ?? 0,
+      deletions: node.deletions ?? 0,
+    });
   }
   return changes;
 }
 
 /** The lines this one session added and removed (not its checkout's total); null when it has none. */
-export function sessionChanges(node: ProjectTreeNode | undefined): { additions: number; deletions: number } | null {
+export function sessionChanges(
+  node: ProjectTreeNode | undefined,
+): { additions: number; deletions: number } | null {
   const additions = node?.additions ?? 0;
   const deletions = node?.deletions ?? 0;
   return additions + deletions > 0 ? { additions, deletions } : null;
@@ -112,13 +125,20 @@ export function paneCheckouts(nodes: readonly ProjectTreeNode[]): ReadonlyMap<st
 }
 
 /** Folders under a Project or group: the ones "Phiên mới…" lets you pick. */
-export function foldersUnder(nodes: readonly ProjectTreeNode[], node: ProjectTreeNode): ProjectTreeNode[] {
+export function foldersUnder(
+  nodes: readonly ProjectTreeNode[],
+  node: ProjectTreeNode,
+): ProjectTreeNode[] {
   if (node.kind === 'folder') return [node];
   return descendants(nodes, node).filter((candidate) => candidate.kind === 'folder');
 }
 
 /** What the right-click menu of `node` can offer. */
-export function projectMenuContext(nodes: readonly ProjectTreeNode[], node: ProjectTreeNode, cloud = false): ProjectNodeMenuContext {
+export function projectMenuContext(
+  nodes: readonly ProjectTreeNode[],
+  node: ProjectTreeNode,
+  cloud = false,
+): ProjectNodeMenuContext {
   return {
     hasCheckout: checkoutPathFor(nodes, node) !== null,
     folderCount: foldersUnder(nodes, node).length,

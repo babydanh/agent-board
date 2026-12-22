@@ -59,9 +59,18 @@ export class ShareStore {
   create(input: { target: ShareTarget; label: string; ttlMs?: number }): Share {
     this.sweep();
     if (this.#shares.size >= SHARE_MAX_ACTIVE) throw new ShareLimitError();
-    const ttl = Math.min(Math.max(input.ttlMs ?? SHARE_DEFAULT_TTL_MS, SHARE_MIN_TTL_MS), SHARE_MAX_TTL_MS);
+    const ttl = Math.min(
+      Math.max(input.ttlMs ?? SHARE_DEFAULT_TTL_MS, SHARE_MIN_TTL_MS),
+      SHARE_MAX_TTL_MS,
+    );
     const createdAt = this.#now();
-    const share: Share = { token: this.#newToken(), target: input.target, label: input.label, createdAt, expiresAt: createdAt + ttl };
+    const share: Share = {
+      token: this.#newToken(),
+      target: input.target,
+      label: input.label,
+      createdAt,
+      expiresAt: createdAt + ttl,
+    };
     this.#shares.set(share.token, share);
     return share;
   }

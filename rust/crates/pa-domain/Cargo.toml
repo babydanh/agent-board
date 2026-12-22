@@ -1,0 +1,20 @@
+[package]
+name = "pa-domain"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pa-protocol = { path = "../pa-protocol" }
+serde.workspace = true
+# Company store (task 3.9): artifact pages, namespace hash.
+base64.workspace = true
+sha2.workspace = true
+# JSON of the CLI streams the runners read (raw_value: structured output and MCP entries keep their key order)
+# and a package manifest's `bin` field (native launch).
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+
+[lints]
+workspace = true

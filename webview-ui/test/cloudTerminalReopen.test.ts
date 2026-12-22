@@ -1,78 +1,67 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ClientMessage } from '../../core/src/messages.js';
+import type { ClientMessage, ServerMessage } from '../../core/src/messages.js';
 import {
-  CLOUD_TERMINAL_REOPEN_COOLDOWN_MS,
-  reopenOnce,
-  shouldReopenAfterExit,
-  shouldReopenTerminal,
+  CLOUD_TERMINAL_RETRY_DELAYS_MS,
+  CLOUD_TERMINAL_STABLE_MS,
+  isRecoverableEnd,
+  planReconnect,
+  resetReconnects,
 } from '../src/company/fleet/cloudTerminalReopen.js';
 import { createFleetStore } from '../src/company/fleet/fleetStore.js';
 
-const GONE = 4004;
+const GONE = { kind: 'closed', code: 4004 } as const;
+const LOST = { kind: 'exited', exitCode: 255 } as const;
 
-describe('shouldReopenTerminal (TC-CLOUDTERM-01)', () => {
-  it('reopens when the board no longer has the terminal (4004) and nothing was reopened lately', () => {
-    expect(shouldReopenTerminal({ code: GONE, lastReopenAt: null, now: 100_000 })).toBe(true);
+describe('isRecoverableEnd (TC-CLOUDTERM-01)', () => {
+  it('treats a terminal the board lost (4004) and an ssh that lost its connection (255) as fixable by attaching again', () => {
+    expect(isRecoverableEnd(GONE)).toBe(true);
+    expect(isRecoverableEnd(LOST)).toBe(true);
   });
 
-  it('does not reopen for any other close code, so a dropped network is not mistaken for a gone terminal', () => {
-    expect(shouldReopenTerminal({ code: 1006, lastReopenAt: null, now: 100_000 })).toBe(false);
-    expect(shouldReopenTerminal({ code: 1000, lastReopenAt: null, now: 100_000 })).toBe(false);
-  });
-
-  it('waits out the cooldown, so a terminal that dies at once cannot reopen in a loop', () => {
-    const now = 100_000;
-    expect(shouldReopenTerminal({ code: GONE, lastReopenAt: now - CLOUD_TERMINAL_REOPEN_COOLDOWN_MS + 1, now })).toBe(false);
-    expect(shouldReopenTerminal({ code: GONE, lastReopenAt: now - CLOUD_TERMINAL_REOPEN_COOLDOWN_MS, now })).toBe(true);
+  it('leaves other ends alone: a dropped board socket, the reader leaving tmux (0), a tmux session that is gone (1)', () => {
+    expect(isRecoverableEnd({ kind: 'closed', code: 1006 })).toBe(false);
+    expect(isRecoverableEnd({ kind: 'closed', code: 1000 })).toBe(false);
+    expect(isRecoverableEnd({ kind: 'exited', exitCode: 0 })).toBe(false);
+    expect(isRecoverableEnd({ kind: 'exited', exitCode: 1 })).toBe(false);
   });
 });
 
-describe('shouldReopenAfterExit (TC-CLOUDTERM-03)', () => {
-  it('reopens when ssh lost its connection (255): the instabox gateway cut it, tmux and the agent still run', () => {
-    expect(shouldReopenAfterExit({ exitCode: 255, lastReopenAt: null, now: 100_000 })).toBe(true);
+describe('planReconnect (TC-CLOUDTERM-03)', () => {
+  const useAllTries = (terminalId: number): void => {
+    CLOUD_TERMINAL_RETRY_DELAYS_MS.forEach(() => planReconnect(terminalId, LOST, 0));
+  };
+
+  it('waits longer before each try and gives up after the last, although every reopen mounts a new view', () => {
+    const waits = CLOUD_TERMINAL_RETRY_DELAYS_MS.map(() => planReconnect(51, LOST, 0));
+    expect(waits).toEqual([...CLOUD_TERMINAL_RETRY_DELAYS_MS]);
+    expect(waits[0]).toBe(0);
+    expect(waits.every((wait, i) => i === 0 || (wait ?? 0) > (waits[i - 1] ?? 0))).toBe(true);
+    expect(planReconnect(51, LOST, 0)).toBeNull();
   });
 
-  it('does not reopen when the reader left tmux (0) or the tmux session is gone (1)', () => {
-    expect(shouldReopenAfterExit({ exitCode: 0, lastReopenAt: null, now: 100_000 })).toBe(false);
-    expect(shouldReopenAfterExit({ exitCode: 1, lastReopenAt: null, now: 100_000 })).toBe(false);
+  it('does not retry an end a reconnect cannot fix, and spends no try on it', () => {
+    expect(planReconnect(52, { kind: 'exited', exitCode: 0 }, 0)).toBeNull();
+    expect(planReconnect(52, LOST, 0)).toBe(CLOUD_TERMINAL_RETRY_DELAYS_MS[0]);
   });
 
-  it('waits out the cooldown, so a machine ssh cannot reach is not dialled in a loop', () => {
-    const now = 100_000;
-    expect(shouldReopenAfterExit({ exitCode: 255, lastReopenAt: now - CLOUD_TERMINAL_REOPEN_COOLDOWN_MS + 1, now })).toBe(false);
-    expect(shouldReopenAfterExit({ exitCode: 255, lastReopenAt: now - CLOUD_TERMINAL_REOPEN_COOLDOWN_MS, now })).toBe(true);
-  });
-});
-
-describe('reopenOnce (TC-CLOUDTERM-04)', () => {
-  const lostSsh = (now: number) => (lastReopenAt: number | null) =>
-    shouldReopenAfterExit({ exitCode: 255, lastReopenAt, now });
-
-  it('reopens, then refuses a second drop within the cooldown even though every reopen mounts a new view', () => {
-    let reopened = 0;
-    const reopen = () => reopened++;
-    expect(reopenOnce(41, 100_000, lostSsh(100_000), reopen)).toBe(true);
-    // The next view of the same session starts with nothing of its own: the refusal must come from the shared time.
-    expect(reopenOnce(41, 105_000, lostSsh(105_000), reopen)).toBe(false);
-    expect(reopened).toBe(1);
-    expect(reopenOnce(41, 100_000 + CLOUD_TERMINAL_REOPEN_COOLDOWN_MS, lostSsh(100_000 + CLOUD_TERMINAL_REOPEN_COOLDOWN_MS), reopen)).toBe(true);
-    expect(reopened).toBe(2);
+  it('gives a terminal that stayed up a full set of tries again, but not one that died at once (a machine InstaBox keeps cooling down)', () => {
+    useAllTries(53);
+    // ssh printed its refusal and ended within seconds: still the same failure, no new tries.
+    expect(planReconnect(53, LOST, 5_000)).toBeNull();
+    expect(planReconnect(53, LOST, CLOUD_TERMINAL_STABLE_MS)).toBe(CLOUD_TERMINAL_RETRY_DELAYS_MS[0]);
   });
 
-  it('keeps the cooldown per terminal, so one dying session does not block another', () => {
-    let reopened = 0;
-    const reopen = () => reopened++;
-    expect(reopenOnce(42, 200_000, lostSsh(200_000), reopen)).toBe(true);
-    expect(reopenOnce(43, 200_500, lostSsh(200_500), reopen)).toBe(true);
-    expect(reopened).toBe(2);
+  it('counts tries per terminal, so one dying session does not use up another one', () => {
+    useAllTries(54);
+    expect(planReconnect(54, LOST, 0)).toBeNull();
+    expect(planReconnect(55, LOST, 0)).toBe(CLOUD_TERMINAL_RETRY_DELAYS_MS[0]);
   });
 
-  it('does nothing and keeps no time when the view cannot reopen', () => {
-    let reopened = 0;
-    expect(reopenOnce(44, 300_000, lostSsh(300_000), undefined)).toBe(false);
-    expect(reopenOnce(44, 300_001, lostSsh(300_001), () => reopened++)).toBe(true);
-    expect(reopened).toBe(1);
+  it('starts over after the reader asks to reconnect', () => {
+    useAllTries(56);
+    resetReconnects(56);
+    expect(planReconnect(56, LOST, 0)).toBe(CLOUD_TERMINAL_RETRY_DELAYS_MS[0]);
   });
 });
 
@@ -97,7 +86,7 @@ describe('fleetStore.reopenTerminal (TC-CLOUDTERM-02)', () => {
     expect(store.getSnapshot().action?.kind).toBe('terminal');
   });
 
-  it('keeps the terminal while another action holds the lock, instead of dropping it with nothing to reopen it', () => {
+  it('keeps the terminal while another action holds the lock, then reopens it as soon as that action ends', () => {
     const { store, sent } = attachedStore();
     store.wakeMachine('danh');
     const before = sent.length;
@@ -106,6 +95,27 @@ describe('fleetStore.reopenTerminal (TC-CLOUDTERM-02)', () => {
 
     expect(store.getSnapshot().terminal?.terminalId).toBe(7);
     expect(sent).toHaveLength(before);
+
+    store.accept({ type: 'fleetCommandResult', requestId: 't2', ok: true, code: 'success' } as ServerMessage);
+
+    // A finished wake also refreshes the machine list; the reopen is among what was sent, not necessarily last.
+    const opens = sent.slice(before).filter((message) => message.type === 'fleetTerminalOpen');
+    expect(opens).toEqual([expect.objectContaining({ machine: 'danh', session: 'heloo-74pr' })]);
+    expect(store.getSnapshot().terminal).toBeNull();
+    expect(store.getSnapshot().action?.kind).toBe('terminal');
+  });
+
+  it('forgets a waiting reopen when the reader closes the terminal before the other action ends', () => {
+    const { store, sent } = attachedStore();
+    store.wakeMachine('danh');
+    store.reopenTerminal();
+    store.closeTerminal();
+    const before = sent.length;
+
+    store.accept({ type: 'fleetCommandResult', requestId: 't2', ok: true, code: 'success' } as ServerMessage);
+
+    expect(sent.slice(before).filter((message) => message.type === 'fleetTerminalOpen')).toEqual([]);
+    expect(store.getSnapshot().terminal).toBeNull();
   });
 
   it('does nothing when no terminal is attached', () => {

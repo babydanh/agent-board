@@ -37,19 +37,25 @@ export interface SessionWakeDeps {
 
 /** Where the woken session runs: a herdr pane, or a board chat in a board folder. */
 export type SessionWakeTarget =
-  | { readonly paneId: string }
-  | { readonly boardSessionId: string; readonly folder: string };
+  { readonly paneId: string } | { readonly boardSessionId: string; readonly folder: string };
 
 /** Reopens the ended session and resolves with where it runs now. */
-export async function wakeEndedSession(sessionId: string, prompt: string, deps: SessionWakeDeps): Promise<SessionWakeTarget> {
+export async function wakeEndedSession(
+  sessionId: string,
+  prompt: string,
+  deps: SessionWakeDeps,
+): Promise<SessionWakeTarget> {
   const row = deps.sessionRows().find((candidate) => candidate.sessionId === sessionId);
   if (row === undefined) throw new LibraryUserError('Sổ hoạt động không còn ghi phiên này.');
   if (row.endedAt === null) throw new LibraryUserError('Phiên này vẫn đang chạy.');
-  if (row.agentKind?.toLowerCase() === 'sub') throw new LibraryUserError('Subagent không mở lại riêng được: hãy mở lại phiên cha.');
+  if (row.agentKind?.toLowerCase() === 'sub')
+    throw new LibraryUserError('Subagent không mở lại riêng được: hãy mở lại phiên cha.');
   const engine = engineForLedger(row);
-  if (engine !== 'omp' && engine !== 'claude') throw new LibraryUserError('Board chỉ mở lại được phiên omp và Claude.');
+  if (engine !== 'omp' && engine !== 'claude')
+    throw new LibraryUserError('Board chỉ mở lại được phiên omp và Claude.');
   const cwd = row.cwd;
-  if (cwd === null || cwd === '' || !deps.isDirectory(cwd)) throw new LibraryUserError('Thư mục của phiên không còn nữa.');
+  if (cwd === null || cwd === '' || !deps.isDirectory(cwd))
+    throw new LibraryUserError('Thư mục của phiên không còn nữa.');
   if (engine === 'omp' && deps.reopenBoardChat !== undefined) {
     const board = await deps.reopenBoardChat({ nativeSessionId: sessionId, cwd, prompt });
     if (board !== undefined) return { boardSessionId: board.sessionId, folder: board.folder };
@@ -57,8 +63,13 @@ export async function wakeEndedSession(sessionId: string, prompt: string, deps: 
   // omp finds the session exactly by its file; Claude Code by its id.
   const resume = engine === 'omp' && row.sessionFile ? row.sessionFile : sessionId;
   // The id's last characters: an omp id starts with its time, so two sessions of one minute share the first ones.
-  const name = `${engine}-${sessionId.toLowerCase().replace(/[^a-z0-9]/g, '').slice(-8)}`;
+  const name = `${engine}-${sessionId
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(-8)}`;
   const running = deps.findAgent(name);
   if (running !== undefined) return { paneId: running.paneId };
-  return { paneId: await deps.startAgent({ cwd, kind: engine, name, args: ['--resume', resume], prompt }) };
+  return {
+    paneId: await deps.startAgent({ cwd, kind: engine, name, args: ['--resume', resume], prompt }),
+  };
 }

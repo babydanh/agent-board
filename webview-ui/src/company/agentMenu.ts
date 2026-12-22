@@ -698,13 +698,16 @@ export function herdrMenuItems(
       }),
       item({ id: 'focus', label: 'Mở trong herdr', icon: 'external', action: { kind: 'focus' } }),
       ...(omp
-        ? [item({
-            id: 'cloudHandoff',
-            label: 'Đẩy lên cloud làm tiếp',
-            icon: 'send',
-            action: { kind: 'cloudHandoff' },
-            title: 'Nhắn agent viết file bàn giao rồi chạy fast-handoff; omp trên GitHub làm tiếp.',
-          })]
+        ? [
+            item({
+              id: 'cloudHandoff',
+              label: 'Đẩy lên cloud làm tiếp',
+              icon: 'send',
+              action: { kind: 'cloudHandoff' },
+              title:
+                'Nhắn agent viết file bàn giao rồi chạy fast-handoff; omp trên GitHub làm tiếp.',
+            }),
+          ]
         : []),
     ]),
     ...withGroupStart(workItemMenuItems(work)),
@@ -827,14 +830,15 @@ export function projectNodeMenuItems(
     action: ProjectNodeAction,
     startsGroup = false,
     danger = false,
-  ): AgentMenuItem => item({
-    id,
-    label,
-    icon,
-    action: { kind: 'projectNodeAction', action },
-    startsGroup,
-    danger,
-  });
+  ): AgentMenuItem =>
+    item({
+      id,
+      label,
+      icon,
+      action: { kind: 'projectNodeAction', action },
+      startsGroup,
+      danger,
+    });
   const newSessions = (startsGroup = false): AgentMenuItem[] => [
     add('new-omp', 'Phiên mới · omp', 'plus', 'newSessionOmp', startsGroup),
     add('new-claude', 'Phiên mới · Claude', 'plus', 'newSessionClaude'),
@@ -847,11 +851,15 @@ export function projectNodeMenuItems(
       : []),
   ];
   const changes = (startsGroup: boolean): AgentMenuItem[] =>
-    context.hasCheckout ? [add('changes', 'Xem thay đổi', 'file-text', 'changes', startsGroup)] : [];
+    context.hasCheckout
+      ? [add('changes', 'Xem thay đổi', 'file-text', 'changes', startsGroup)]
+      : [];
   switch (node.kind) {
     case 'project':
       return [
-        ...(context.folderCount > 0 ? [add('new-session', 'Phiên mới…', 'plus', 'newSession')] : []),
+        ...(context.folderCount > 0
+          ? [add('new-session', 'Phiên mới…', 'plus', 'newSession')]
+          : []),
         add('add-folder', 'Thêm thư mục…', 'folder', 'addFolder', context.folderCount > 0),
         add('create-group', 'Tạo nhóm…', 'plus', 'createGroup'),
         add('rename', 'Đổi tên…', 'pencil', 'rename', true),
@@ -860,7 +868,9 @@ export function projectNodeMenuItems(
       ];
     case 'group':
       return [
-        ...(context.folderCount > 0 ? [add('new-session', 'Phiên mới…', 'plus', 'newSession')] : []),
+        ...(context.folderCount > 0
+          ? [add('new-session', 'Phiên mới…', 'plus', 'newSession')]
+          : []),
         add('add-folder', 'Thêm thư mục…', 'folder', 'addFolder', context.folderCount > 0),
         add('create-group', 'Tạo nhóm con…', 'plus', 'createGroup'),
         add('rename', 'Đổi tên…', 'pencil', 'rename', true),
@@ -891,17 +901,25 @@ export function projectNodeMenuItems(
         add('compare', 'So sánh với…', 'git-branch', 'compare'),
         add('merge', 'Thử gộp với…', 'git-branch', 'merge'),
         add('copy-path', 'Sao chép đường dẫn', 'copy', 'copyPath', true),
-        ...(node.branch === undefined ? [] : [add('copy-branch', 'Sao chép nhánh', 'copy', 'copyBranch')]),
+        ...(node.branch === undefined
+          ? []
+          : [add('copy-branch', 'Sao chép nhánh', 'copy', 'copyBranch')]),
       ];
     case 'session':
       // A cloud agent lives in tmux on a cloud machine: only its terminal (while awake), its changes and its names apply.
       if (parseCloudNodeId(node.id) !== null) {
         return [
-          ...(node.state === 'sleeping' ? [] : [add('open-session', 'Mở terminal', 'external', 'openSession')]),
+          ...(node.state === 'sleeping'
+            ? []
+            : [add('open-session', 'Mở terminal', 'external', 'openSession')]),
           ...(node.state === 'sleeping' ? [] : [add('share', 'Share session…', 'users', 'share')]),
-          ...(node.path === undefined ? [] : [add('changes', 'Xem thay đổi', 'file-text', 'changes', node.state !== 'sleeping')]),
+          ...(node.path === undefined
+            ? []
+            : [add('changes', 'Xem thay đổi', 'file-text', 'changes', node.state !== 'sleeping')]),
           add('copy-session', 'Sao chép mã phiên', 'copy', 'copySessionId', true),
-          ...(node.path === undefined ? [] : [add('copy-path', 'Sao chép thư mục làm việc', 'copy', 'copyPath')]),
+          ...(node.path === undefined
+            ? []
+            : [add('copy-path', 'Sao chép thư mục làm việc', 'copy', 'copyPath')]),
           add('cloud-clean', 'Xoá phiên cloud…', 'trash', 'cloudClean', true, true),
         ];
       }
@@ -910,11 +928,15 @@ export function projectNodeMenuItems(
           ? [add('wake', 'Đánh thức', 'play', 'wake')]
           : []),
         // Only sessions the board can show: one it runs, or one in a herdr pane. Others have just their changes.
-        ...(node.boardSessionId !== undefined || node.herdrPaneId !== undefined || node.agentKind === 'herdr'
+        ...(node.boardSessionId !== undefined ||
+        node.herdrPaneId !== undefined ||
+        node.agentKind === 'herdr'
           ? [add('open-session', 'Mở phiên', 'external', 'openSession')]
           : []),
         ...changes(true),
-        ...(shareRequestForNode(node) === null ? [] : [add('share', 'Share session…', 'users', 'share')]),
+        ...(shareRequestForNode(node) === null
+          ? []
+          : [add('share', 'Share session…', 'users', 'share')]),
         // A board session renames freely; a herdr pane only while awake (a sleeping pane has no handle to rename).
         ...(node.boardSessionId !== undefined || awakePaneOf(node) !== null
           ? [add('rename', 'Đổi tên…', 'pencil', 'rename')]
@@ -940,7 +962,12 @@ export function projectNodeMenuItems(
 
 /** What a share dialog is opened on: a cloud session, an omp session the board runs, or a herdr pane. */
 export type ShareRequest =
-  | { readonly kind: 'cloud'; readonly machine: string; readonly session: string; readonly name: string }
+  | {
+      readonly kind: 'cloud';
+      readonly machine: string;
+      readonly session: string;
+      readonly name: string;
+    }
   | { readonly kind: 'company'; readonly sessionId: string; readonly name: string }
   | { readonly kind: 'herdr'; readonly paneId: string; readonly name: string };
 
@@ -948,8 +975,10 @@ export type ShareRequest =
 export function shareRequestForNode(node: ProjectTreeNode): ShareRequest | null {
   if (node.state === 'sleeping' || node.state === 'ended') return null;
   const cloud = parseCloudNodeId(node.id);
-  if (cloud !== null) return { kind: 'cloud', machine: cloud.machine, session: cloud.session, name: node.name };
-  if (node.boardSessionId !== undefined) return { kind: 'company', sessionId: node.boardSessionId, name: node.name };
+  if (cloud !== null)
+    return { kind: 'cloud', machine: cloud.machine, session: cloud.session, name: node.name };
+  if (node.boardSessionId !== undefined)
+    return { kind: 'company', sessionId: node.boardSessionId, name: node.name };
   const paneId = awakePaneOf(node);
   return paneId === null ? null : { kind: 'herdr', paneId, name: node.name };
 }

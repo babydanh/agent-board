@@ -18,7 +18,12 @@ interface Switching {
  * screen shows now (`null` for the default mode); `press` sends one Shift+Tab. Gives up, telling
  * `onFail`, after a full lap or when a press changes nothing in time.
  */
-export function useModePicker(mode: string | null, hasScreen: boolean, press: () => void, onFail: (target: string | null) => void) {
+export function useModePicker(
+  mode: string | null,
+  hasScreen: boolean,
+  press: () => void,
+  onFail: (target: string | null) => void,
+) {
   const [switching, setSwitching] = useState<Switching | undefined>(undefined);
   // The callbacks are new on every render, and renders come with every screen update: keeping them out of the
   // effects' dependencies stops each render from restarting the timeout.
@@ -34,7 +39,11 @@ export function useModePicker(mode: string | null, hasScreen: boolean, press: ()
     const step = modeSwitchStep(mode, switching.target, switching.presses);
     if (step === 'press') {
       callbacks.current.press();
-      setSwitching({ target: switching.target, presses: switching.presses + 1, waiting: { from: mode } });
+      setSwitching({
+        target: switching.target,
+        presses: switching.presses + 1,
+        waiting: { from: mode },
+      });
       return;
     }
     if (step === 'give-up') callbacks.current.onFail(switching.target);
@@ -51,5 +60,8 @@ export function useModePicker(mode: string | null, hasScreen: boolean, press: ()
     return () => window.clearTimeout(timer);
   }, [waitingSince]);
 
-  return { busy: switching !== undefined, choose: (target: string | null) => setSwitching({ target, presses: 0, waiting: null }) };
+  return {
+    busy: switching !== undefined,
+    choose: (target: string | null) => setSwitching({ target, presses: 0, waiting: null }),
+  };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, type Mock, vi } from 'vitest';
 
 import type { RoleProfile } from '../../core/src/company.js';
+import { companyBrokerSocketDir } from '../src/company/companyBroker.js';
 import type {
   OmpBridgeEvent,
   OmpBridgeEventHandler,
@@ -133,13 +134,23 @@ describe('buildOmpRunnerArgs approval mode', () => {
 
   it('stops a role run on exec approval, but leaves the user chat on its own omp default', () => {
     expect(approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: profile }))).toBe('write');
-    expect(approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: { ...profile, toolsPolicy: 'omp' } }))).toBeNull();
+    expect(
+      approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: { ...profile, toolsPolicy: 'omp' } })),
+    ).toBeNull();
   });
 
   it('never stops an unattended run on an approval nobody can answer, whatever its role policy', () => {
-    expect(approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: profile, unattended: true }))).toBe('yolo');
     expect(
-      approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: { ...profile, toolsPolicy: 'omp' }, unattended: true })),
+      approvalOf(buildOmpRunnerArgs({ ...base, roleProfile: profile, unattended: true })),
+    ).toBe('yolo');
+    expect(
+      approvalOf(
+        buildOmpRunnerArgs({
+          ...base,
+          roleProfile: { ...profile, toolsPolicy: 'omp' },
+          unattended: true,
+        }),
+      ),
     ).toBe('yolo');
   });
 });
@@ -217,6 +228,31 @@ describe('managed OMP runner', () => {
     expect(runner.identity).toEqual({ pid: 4242, imageName: 'node.exe' });
     await runner.dispose();
   });
+
+  // TC-OMP-SOCK-01: a POSIX bridge listens on a socket; the namespace under ~/.pixel-agents is
+  // too deep for sun_path, so the runner hands it the short private per-user directory.
+  it.skipIf(process.platform === 'win32')(
+    'hands a POSIX bridge the private per-user socket directory',
+    async () => {
+      const pty = fakePty();
+      const seen: OmpBridgeOptions[] = [];
+      const runner = createOmpRunner({
+        ptyClient: pty,
+        command: { file: '/usr/bin/node', args: ['/omp/cli.mjs'] },
+        extensionPath: '/extension/omp-bridge.mjs',
+        environment: { PATH: '/bin' },
+        createBridge: (options) => {
+          seen.push(options);
+          return fakeBridge(options).handle;
+        },
+      });
+
+      await runner.start(runnerInput());
+
+      expect(seen[0]?.socketDir).toBe(companyBrokerSocketDir());
+      await runner.dispose();
+    },
+  );
 
   it('keeps herdr control variables out of the OMP runner environment', async () => {
     const pty = fakePty();

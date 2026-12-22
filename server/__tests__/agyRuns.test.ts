@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { type AgyRunsOptions,createAgyRuns } from '../src/company/agyCode/agyRuns.js';
+import { type AgyRunsOptions, createAgyRuns } from '../src/company/agyCode/agyRuns.js';
 
 class FakeStdin extends EventEmitter {
   readonly chunks: string[] = [];
@@ -108,7 +108,9 @@ describe('createAgyRuns', () => {
     runs.start({ cwd: 'D:/tmp/outside', prompt: 'Tạo file' });
     child.stdout.emit(
       'data',
-      Buffer.from(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '\n' } })}\n`),
+      Buffer.from(
+        `${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '\n' } })}\n`,
+      ),
     );
     child.stdout.emit('end');
     child.emit('close', 0);
@@ -121,8 +123,17 @@ describe('createAgyRuns', () => {
   it('names the permission agy denied, and the rule that would allow it', () => {
     const { runs, child, spawns } = harness();
     runs.start({ cwd: 'V:/repo', prompt: 'Chạy test', conversationId: 'conv-1' });
-    const denied = { status: 'SUCCESS', response: '', denied_actions: [{ action: 'command', display_name: 'RunCommand' }] };
-    child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'init', conversation_id: 'conv-1' })}\n${JSON.stringify({ event: 'result', result: denied })}\n`));
+    const denied = {
+      status: 'SUCCESS',
+      response: '',
+      denied_actions: [{ action: 'command', display_name: 'RunCommand' }],
+    };
+    child.stdout.emit(
+      'data',
+      Buffer.from(
+        `${JSON.stringify({ event: 'init', conversation_id: 'conv-1' })}\n${JSON.stringify({ event: 'result', result: denied })}\n`,
+      ),
+    );
     child.stdout.emit('end');
     child.emit('close', 0);
 

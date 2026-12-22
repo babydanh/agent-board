@@ -152,6 +152,7 @@ components:
         - $ref: '#/components/schemas/UsageLimitsMessage'
         - $ref: '#/components/schemas/UsageHistoryMessage'
         - $ref: '#/components/schemas/UsageStatsMessage'
+        - $ref: '#/components/schemas/UsageClaudeMessage'
         # Ledger (privileged; git graph and activity timeline)
         - $ref: '#/components/schemas/LedgerSnapshotMessage'
         - $ref: '#/components/schemas/LedgerOpenSpecSnapshotMessage'
@@ -196,11 +197,6 @@ components:
         - $ref: '#/components/schemas/LibraryStorageSearchResult'
         - $ref: '#/components/schemas/LibrarySkillPreview'
         - $ref: '#/components/schemas/LibraryCommandResult'
-        # Native terminal (per-session attachments only)
-        - $ref: '#/components/schemas/TerminalAttachedMessage'
-        - $ref: '#/components/schemas/TerminalSnapshotMessage'
-        - $ref: '#/components/schemas/TerminalDataMessage'
-        - $ref: '#/components/schemas/TerminalClosedMessage'
         # Native terminal (per-session attachments only)
         - $ref: '#/components/schemas/TerminalAttachedMessage'
         - $ref: '#/components/schemas/TerminalSnapshotMessage'
@@ -358,6 +354,7 @@ components:
         - $ref: '#/components/schemas/UsageLimitsRequestMessage'
         - $ref: '#/components/schemas/UsageHistoryRequestMessage'
         - $ref: '#/components/schemas/UsageStatsRequestMessage'
+        - $ref: '#/components/schemas/UsageClaudeRequestMessage'
         # Native terminal
         - $ref: '#/components/schemas/TerminalAttachMessage'
         - $ref: '#/components/schemas/TerminalInputMessage'
@@ -6485,8 +6482,8 @@ components:
           pattern: '^[a-z0-9][a-z0-9-]{0,39}$'
         repo:
           type: string
-          enum: [backend, web, app, all]
-          description: all = one worktree per repository under one task folder, one agent for the whole feature.
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+          description: backend, web or app (short names), all = one worktree per repository under one task folder with one agent for the whole feature, or the folder name of any other repository under the machine's /data/home.
         slug:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,39}$'
@@ -9164,16 +9161,38 @@ components:
     UsageStatsRequestMessage:
       type: object
       additionalProperties: false
-      required: [type, requestId]
+      required: [type, requestId, range]
       properties:
         type:
           const: usageStatsRequest
         requestId:
           type: string
           format: uuid
+        range:
+          type: string
+          enum: ['7d', '30d', 'all']
+          description: Window read from ~/.omp/stats.db; 7d and 30d start at local midnight that many days back.
         force:
           type: boolean
           description: Read OMP again instead of answering from the server's cache.
+
+    UsageClaudeRequestMessage:
+      type: object
+      additionalProperties: false
+      required: [type, requestId, days]
+      properties:
+        type:
+          const: usageClaudeRequest
+        requestId:
+          type: string
+          format: uuid
+        days:
+          type: integer
+          enum: [7, 30]
+          description: Window of Claude Code transcript usage, starting at local midnight that many days back.
+        force:
+          type: boolean
+          description: Scan the transcripts again instead of answering from the server's cache.
 
     UsageLimitsMessage:
       type: object
@@ -9241,7 +9260,7 @@ components:
     UsageStatsMessage:
       type: object
       additionalProperties: false
-      required: [type, requestId, generatedAt, overall, byModel, byFolder, byAgentType, timeSeries, modelPerformanceSeries, costSeries]
+      required: [type, requestId, generatedAt, range, overall, byModel, byFolder, byAgentType, timeSeries, modelPerformanceSeries, costSeries]
       properties:
         type:
           const: usageStats
@@ -9251,6 +9270,18 @@ components:
         generatedAt:
           type: string
           format: date-time
+        range:
+          type: string
+          enum: ['7d', '30d', 'all']
+          description: The window these totals cover, as requested.
+        sinceAt:
+          type: string
+          format: date-time
+          description: Start of the window; absent for `all`.
+        lastActivityAt:
+          type: string
+          format: date-time
+          description: Newest omp request in the whole history, whatever the window; absent when stats.db holds none.
         overall:
           $ref: '#/components/schemas/UsageStatsTotals'
         byModel:
@@ -9277,6 +9308,84 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/UsageStatsCostPoint'
+
+    UsageClaudeTokens:
+      type: object
+      additionalProperties: false
+      required: [input, output, cacheRead, cacheWrite]
+      properties:
+        input: { type: integer, minimum: 0 }
+        output: { type: integer, minimum: 0 }
+        cacheRead: { type: integer, minimum: 0 }
+        cacheWrite: { type: integer, minimum: 0 }
+
+    UsageClaudeDay:
+      type: object
+      additionalProperties: false
+      required: [day, requests, tokens]
+      properties:
+        day:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: Local calendar day, YYYY-MM-DD.
+        requests: { type: integer, minimum: 0 }
+        tokens:
+          $ref: '#/components/schemas/UsageClaudeTokens'
+
+    UsageClaudeAccount:
+      type: object
+      additionalProperties: false
+      required: [sessions, requests, tokens, daily]
+      properties:
+        account:
+          type: string
+          description: Account number as doi_claude writes it (`1` for acc1). Absent for sessions no account map names.
+        sessions: { type: integer, minimum: 0 }
+        requests: { type: integer, minimum: 0 }
+        tokens:
+          $ref: '#/components/schemas/UsageClaudeTokens'
+        daily:
+          type: array
+          description: Days with any usage in the window, oldest first.
+          items:
+            $ref: '#/components/schemas/UsageClaudeDay'
+
+    UsageClaudeMessage:
+      type: object
+      additionalProperties: false
+      required: [type, requestId, generatedAt, days, sinceAt, complete, scannedBytes, totalBytes, accounts]
+      description: >-
+        Claude Code token usage per account, read from ~/.claude/projects transcripts and mapped to an account
+        through ~/.claude-session-acc.json. Only usage fields are read; nothing else from the transcripts.
+      properties:
+        type:
+          const: usageClaude
+        requestId:
+          type: string
+          format: uuid
+        generatedAt:
+          type: string
+          format: date-time
+        days:
+          type: integer
+          enum: [7, 30]
+        sinceAt:
+          type: string
+          format: date-time
+        complete:
+          type: boolean
+          description: False while transcripts in the window are still unread; ask again for the rest.
+        scannedBytes: { type: integer, minimum: 0 }
+        totalBytes: { type: integer, minimum: 0 }
+        lastActivityAt:
+          type: string
+          format: date-time
+          description: Newest Claude Code request read so far, whatever the window.
+        accounts:
+          type: array
+          description: Every known account (zero when idle), then the unmapped bucket when it holds usage.
+          items:
+            $ref: '#/components/schemas/UsageClaudeAccount'
 
     TerminalAttachedMessage:
       type: object

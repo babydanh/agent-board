@@ -9,12 +9,22 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { ANNOTATE_LABEL_COLOR, ANNOTATE_MARK_COLOR, ANNOTATE_OUTLINE_COLOR } from '../../constants.js';
+import {
+  ANNOTATE_LABEL_COLOR,
+  ANNOTATE_MARK_COLOR,
+  ANNOTATE_OUTLINE_COLOR,
+} from '../../constants.js';
 
 type Tool = 'rect' | 'arrow' | 'number' | 'text' | 'cover';
 
 type Mark =
-  | { readonly kind: 'rect' | 'arrow' | 'cover'; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }
+  | {
+      readonly kind: 'rect' | 'arrow' | 'cover';
+      readonly x1: number;
+      readonly y1: number;
+      readonly x2: number;
+      readonly y2: number;
+    }
   | { readonly kind: 'number'; readonly x: number; readonly y: number; readonly n: number }
   | { readonly kind: 'text'; readonly x: number; readonly y: number; readonly text: string };
 
@@ -57,7 +67,10 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
     const canvas = canvasRef.current;
     if (canvas === null) return;
     canvas.toBlob((blob) => {
-      if (blob !== null) onDone(new File([blob], image.name.replace(/\.png$/, '-danh-dau.png'), { type: 'image/png' }));
+      if (blob !== null)
+        onDone(
+          new File([blob], image.name.replace(/\.png$/, '-danh-dau.png'), { type: 'image/png' }),
+        );
     }, 'image/png');
   };
 
@@ -65,7 +78,8 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCancel();
       else if (event.key === 'Enter') finish();
-      else if (event.key.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey)) setMarks((current) => current.slice(0, -1));
+      else if (event.key.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey))
+        setMarks((current) => current.slice(0, -1));
       else return;
       event.preventDefault();
     };
@@ -82,7 +96,10 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const { x, y } = point(event);
     if (tool === 'number') {
-      setMarks((current) => [...current, { kind: 'number', x, y, n: current.filter((mark) => mark.kind === 'number').length + 1 }]);
+      setMarks((current) => [
+        ...current,
+        { kind: 'number', x, y, n: current.filter((mark) => mark.kind === 'number').length + 1 },
+      ]);
       return;
     }
     if (tool === 'text') {
@@ -101,12 +118,18 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
   const onPointerUp = () => {
     if (draft === null) return;
     // A click without a drag draws nothing.
-    if ('x2' in draft && Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) > 4) setMarks((current) => [...current, draft]);
+    if ('x2' in draft && Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) > 4)
+      setMarks((current) => [...current, draft]);
     setDraft(null);
   };
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Đánh dấu ảnh chụp" className="company-ui fixed inset-0 z-[60] flex flex-col bg-black/85">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Đánh dấu ảnh chụp"
+      className="company-ui fixed inset-0 z-[60] flex flex-col bg-black/85"
+    >
       <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-sm text-text">
         {TOOLS.map((item) => (
           <button
@@ -121,26 +144,46 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
             {item.label}
           </button>
         ))}
-        <button type="button" title="Hoàn tác (Ctrl+Z)" onClick={() => setMarks((current) => current.slice(0, -1))} disabled={marks.length === 0} className="touch-target rounded-(--company-radius-sm) bg-raised px-2 py-1 text-text-secondary hover:bg-hover disabled:opacity-40">↶</button>
+        <button
+          type="button"
+          title="Hoàn tác (Ctrl+Z)"
+          onClick={() => setMarks((current) => current.slice(0, -1))}
+          disabled={marks.length === 0}
+          className="touch-target rounded-(--company-radius-sm) bg-raised px-2 py-1 text-text-secondary hover:bg-hover disabled:opacity-40"
+        >
+          ↶
+        </button>
         <span className="flex-1" />
-        <button type="button" onClick={onCancel} className="touch-target rounded-(--company-radius-sm) bg-raised px-3 py-1 text-text-secondary hover:bg-hover">Huỷ</button>
-        <button type="button" onClick={finish} className="touch-target rounded-(--company-radius-sm) bg-accent px-3 py-1 text-white">Xong ↵</button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="touch-target rounded-(--company-radius-sm) bg-raised px-3 py-1 text-text-secondary hover:bg-hover"
+        >
+          Huỷ
+        </button>
+        <button
+          type="button"
+          onClick={finish}
+          className="touch-target rounded-(--company-radius-sm) bg-accent px-3 py-1 text-white"
+        >
+          Xong ↵
+        </button>
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center p-3">
-        {picture === null
-          ? <p className="text-sm text-text-muted">Đang mở ảnh…</p>
-          : (
-            <canvas
-              ref={canvasRef}
-              width={picture.naturalWidth}
-              height={picture.naturalHeight}
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={() => setDraft(null)}
-              className="max-h-full max-w-full cursor-crosshair touch-none rounded-(--company-radius-sm) shadow-lg"
-            />
-          )}
+        {picture === null ? (
+          <p className="text-sm text-text-muted">Đang mở ảnh…</p>
+        ) : (
+          <canvas
+            ref={canvasRef}
+            width={picture.naturalWidth}
+            height={picture.naturalHeight}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={() => setDraft(null)}
+            className="max-h-full max-w-full cursor-crosshair touch-none rounded-(--company-radius-sm) shadow-lg"
+          />
+        )}
       </div>
     </div>,
     document.body,
@@ -157,12 +200,22 @@ function paint(canvas: HTMLCanvasElement, picture: HTMLImageElement, marks: read
     context.fillStyle = ANNOTATE_MARK_COLOR;
     context.lineWidth = width;
     if (mark.kind === 'rect') {
-      context.strokeRect(Math.min(mark.x1, mark.x2), Math.min(mark.y1, mark.y2), Math.abs(mark.x2 - mark.x1), Math.abs(mark.y2 - mark.y1));
+      context.strokeRect(
+        Math.min(mark.x1, mark.x2),
+        Math.min(mark.y1, mark.y2),
+        Math.abs(mark.x2 - mark.x1),
+        Math.abs(mark.y2 - mark.y1),
+      );
     } else if (mark.kind === 'arrow') {
       drawArrow(context, mark.x1, mark.y1, mark.x2, mark.y2, width * 5);
     } else if (mark.kind === 'cover') {
       context.fillStyle = ANNOTATE_OUTLINE_COLOR;
-      context.fillRect(Math.min(mark.x1, mark.x2), Math.min(mark.y1, mark.y2), Math.abs(mark.x2 - mark.x1), Math.abs(mark.y2 - mark.y1));
+      context.fillRect(
+        Math.min(mark.x1, mark.x2),
+        Math.min(mark.y1, mark.y2),
+        Math.abs(mark.x2 - mark.x1),
+        Math.abs(mark.y2 - mark.y1),
+      );
     } else if (mark.kind === 'number') {
       const radius = width * 5;
       context.beginPath();
@@ -186,7 +239,14 @@ function paint(canvas: HTMLCanvasElement, picture: HTMLImageElement, marks: read
   }
 }
 
-function drawArrow(context: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, head: number): void {
+function drawArrow(
+  context: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  head: number,
+): void {
   const angle = Math.atan2(y2 - y1, x2 - x1);
   context.beginPath();
   context.moveTo(x1, y1);
@@ -194,8 +254,14 @@ function drawArrow(context: CanvasRenderingContext2D, x1: number, y1: number, x2
   context.stroke();
   context.beginPath();
   context.moveTo(x2, y2);
-  context.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
-  context.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+  context.lineTo(
+    x2 - head * Math.cos(angle - Math.PI / 6),
+    y2 - head * Math.sin(angle - Math.PI / 6),
+  );
+  context.lineTo(
+    x2 - head * Math.cos(angle + Math.PI / 6),
+    y2 - head * Math.sin(angle + Math.PI / 6),
+  );
   context.closePath();
   context.fill();
 }

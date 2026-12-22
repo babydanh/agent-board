@@ -8,14 +8,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectMergePreviewRequestMessage } from '../../core/src/messages.js';
 import { createGitRunner } from '../src/ledger/git.js';
 import { runProcess } from '../src/ledger/processRunner.js';
-import { previewBranchMerge,PROJECT_MERGE_TEXT } from '../src/projects/projectMergePreviewEngine.js';
+import {
+  previewBranchMerge,
+  PROJECT_MERGE_TEXT,
+} from '../src/projects/projectMergePreviewEngine.js';
 
 const git = createGitRunner(runProcess);
 let root: string;
 let repo: string;
 
 function sh(...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+  }).trim();
 }
 
 function commitOn(branch: string, file: string, content: string): void {
@@ -72,14 +78,20 @@ describe('previewBranchMerge', () => {
   });
 
   it('refuses option-like or malformed names, the same branch twice, unknown branches and repos', async () => {
-    await expect(previewBranchMerge(request('--output=x', 'right'), deps())).rejects.toThrow(PROJECT_MERGE_TEXT.badBranch);
-    await expect(previewBranchMerge(request('left..right', 'right'), deps())).rejects.toThrow(PROJECT_MERGE_TEXT.badBranch);
-    await expect(previewBranchMerge(request('left', 'left'), deps())).rejects.toThrow(PROJECT_MERGE_TEXT.sameBranch);
+    await expect(previewBranchMerge(request('--output=x', 'right'), deps())).rejects.toThrow(
+      PROJECT_MERGE_TEXT.badBranch,
+    );
+    await expect(previewBranchMerge(request('left..right', 'right'), deps())).rejects.toThrow(
+      PROJECT_MERGE_TEXT.badBranch,
+    );
+    await expect(previewBranchMerge(request('left', 'left'), deps())).rejects.toThrow(
+      PROJECT_MERGE_TEXT.sameBranch,
+    );
     await expect(previewBranchMerge(request('left', 'khong-co'), deps())).rejects.toThrow(
       PROJECT_MERGE_TEXT.missingBranch('khong-co'),
     );
-    await expect(previewBranchMerge(request('left', 'right'), { git, knownRepos: [] })).rejects.toThrow(
-      PROJECT_MERGE_TEXT.unknownRepo,
-    );
+    await expect(
+      previewBranchMerge(request('left', 'right'), { git, knownRepos: [] }),
+    ).rejects.toThrow(PROJECT_MERGE_TEXT.unknownRepo);
   });
 });

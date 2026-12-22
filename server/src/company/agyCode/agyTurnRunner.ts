@@ -16,7 +16,8 @@ import { isRecord } from '../typeGuards.js';
 const AGY_COMMAND = 'agy';
 const AGY_TIMEOUT_MS = 4 * 60_000;
 const AGY_PRINT_TIMEOUT = '4m';
-const AGY_MISSING_MESSAGE = 'Không tìm thấy Antigravity CLI (lệnh agy). Cài Antigravity CLI rồi thử lại.';
+const AGY_MISSING_MESSAGE =
+  'Không tìm thấy Antigravity CLI (lệnh agy). Cài Antigravity CLI rồi thử lại.';
 const AGY_TIMEOUT_MESSAGE = 'Antigravity CLI quá 4 phút chưa trả lời. Thử lại.';
 
 export interface AgyTurnRunnerOptions {
@@ -75,10 +76,14 @@ function turnText(outcome: ClaudeTurnOutcome, label: string, aborted: boolean): 
   try {
     result = JSON.parse(outcome.stdout);
   } catch {
-    throw new SquadLeaderError(`${label} nhận kết quả không phải JSON từ Antigravity CLI. Thử lại.`);
+    throw new SquadLeaderError(
+      `${label} nhận kết quả không phải JSON từ Antigravity CLI. Thử lại.`,
+    );
   }
   if (!isRecord(result)) {
-    throw new SquadLeaderError(`${label} nhận kết quả không phải JSON hợp lệ từ Antigravity CLI. Thử lại.`);
+    throw new SquadLeaderError(
+      `${label} nhận kết quả không phải JSON hợp lệ từ Antigravity CLI. Thử lại.`,
+    );
   }
   if (outcome.exitCode === 0 && result['status'] === 'SUCCESS') {
     const response = result['response'];

@@ -1,14 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import type { FleetBranchActionMessage, FleetBranchAnalysis, FleetCommandRow, FleetLocalBranchSnapshot, FleetMachineSnapshot, FleetOverlapWarning, FleetPullRequest, FleetTaskCreateMessage } from '../../../../core/src/messages.js';
+import type {
+  FleetBranchActionMessage,
+  FleetBranchAnalysis,
+  FleetCommandRow,
+  FleetLocalBranchSnapshot,
+  FleetMachineSnapshot,
+  FleetOverlapWarning,
+  FleetPullRequest,
+  FleetTaskCreateMessage,
+} from '../../../../core/src/messages.js';
 import { BusyNote } from '../components/BusyNote.js';
 import { CleanupDialog } from './CleanupDialog.js';
 import { openPendingTab } from './cloudLavish.js';
-import { MAX_SESSIONS_PER_MACHINE, pickMachine, projectMachines, randomSuffix, slugFromPrompt } from './cloudTaskPick.js';
+import {
+  MAX_SESSIONS_PER_MACHINE,
+  pickMachine,
+  projectMachines,
+  randomSuffix,
+  slugFromPrompt,
+} from './cloudTaskPick.js';
 import { CloudTerminal } from './CloudTerminal.js';
 import { FLEET_ACTION_LABEL } from './fleetActionLabel.js';
 import { fleetStore } from './fleetClient.js';
-import { createFleetDiffCommentSelector, type FleetDiffCommentSelection } from './fleetDiffComment.js';
+import {
+  createFleetDiffCommentSelector,
+  type FleetDiffCommentSelection,
+} from './fleetDiffComment.js';
 import { type FleetState, useFleetState } from './fleetStore.js';
 import { silenceLabel } from './machineSilence.js';
 import { splitMachines } from './sleepingMachines.js';
@@ -79,15 +97,20 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
         )}
         <ActionStatus fleet={fleet} />
         {fleet.snapshot?.branchAnalysisPending && (
-          <p role="status" className="text-xs text-text-muted">Đang phân tích nhánh trong nền…</p>
+          <p role="status" className="text-xs text-text-muted">
+            Đang phân tích nhánh trong nền…
+          </p>
         )}
         {localBranches.length > 0 && (
           <section aria-labelledby="fleet-local-branches-title" className="space-y-2">
-            <h2 id="fleet-local-branches-title" className="text-sm font-semibold text-text">Nhánh cục bộ</h2>
+            <h2 id="fleet-local-branches-title" className="text-sm font-semibold text-text">
+              Nhánh cục bộ
+            </h2>
             <ul className="space-y-2">
               {localBranches.map((branch) => {
                 const analysis = branchAnalyses.find(
-                  (candidate) => candidate.checkout === branch.checkout && candidate.branch === branch.branch,
+                  (candidate) =>
+                    candidate.checkout === branch.checkout && candidate.branch === branch.branch,
                 );
                 return (
                   <LocalBranchRow
@@ -110,7 +133,11 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
           />
         )}
         {fleet.snapshot !== null && fleet.snapshot.machines.length > 0 && (
-          <TaskForm machines={fleet.snapshot.machines} busy={fleet.action !== null} request={request} />
+          <TaskForm
+            machines={fleet.snapshot.machines}
+            busy={fleet.action !== null}
+            request={request}
+          />
         )}
         {fleet.snapshot?.hubError && (
           <p
@@ -121,12 +148,17 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
           </p>
         )}
         {fleet.error !== null && (
-          <p role="alert" className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
+          <p
+            role="alert"
+            className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
+          >
             {fleet.error}
           </p>
         )}
         {fleet.snapshot === null && fleet.latestRequestId !== null && (
-          <p role="status" className="text-sm text-text-muted">Đang tải danh sách máy Cloud…</p>
+          <p role="status" className="text-sm text-text-muted">
+            Đang tải danh sách máy Cloud…
+          </p>
         )}
         {fleet.snapshot?.machines.length === 0 &&
           fleet.error === null &&
@@ -146,7 +178,11 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
           </div>
         )}
         {asleep.length > 0 && (
-          <button type="button" className="company-btn company-btn-md company-btn-ghost" onClick={() => setSleepersOpen(true)}>
+          <button
+            type="button"
+            className="company-btn company-btn-md company-btn-ghost"
+            onClick={() => setSleepersOpen(true)}
+          >
             Máy đang ngủ ({asleep.length}) · xem thêm
           </button>
         )}
@@ -160,13 +196,18 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
         )}
         {fleet.snapshot !== null && (
           <section aria-labelledby="fleet-overlaps-title" className="space-y-2">
-            <h2 id="fleet-overlaps-title" className="text-sm font-semibold text-text">Cảnh báo trùng tệp</h2>
+            <h2 id="fleet-overlaps-title" className="text-sm font-semibold text-text">
+              Cảnh báo trùng tệp
+            </h2>
             {fleet.snapshot.overlaps.length === 0 ? (
               <p className="text-sm text-text-muted">Chưa phát hiện tệp trùng lặp.</p>
             ) : (
               <ul className="space-y-2">
                 {fleet.snapshot.overlaps.map((overlap) => (
-                  <FleetOverlapItem key={`${overlap.repo}\u0000${overlap.path}`} overlap={overlap} />
+                  <FleetOverlapItem
+                    key={`${overlap.repo}\u0000${overlap.path}`}
+                    overlap={overlap}
+                  />
                 ))}
               </ul>
             )}
@@ -175,7 +216,9 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
         {fleet.snapshot !== null && (
           <section aria-labelledby="fleet-commands-title" className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 id="fleet-commands-title" className="text-sm font-semibold text-text">Lệnh từ xa</h2>
+              <h2 id="fleet-commands-title" className="text-sm font-semibold text-text">
+                Lệnh từ xa
+              </h2>
               <button
                 type="button"
                 disabled={fleet.action !== null}
@@ -218,9 +261,13 @@ export function FleetCommandHistory({ commands }: { commands: readonly FleetComm
               <span className={state.className}>{state.text}</span>
             </div>
             {(command.branch ?? command.path) !== undefined && (
-              <p className="mt-1 break-all font-mono text-text-muted">{command.branch ?? command.path}</p>
+              <p className="mt-1 break-all font-mono text-text-muted">
+                {command.branch ?? command.path}
+              </p>
             )}
-            {command.detail !== undefined && <p className="mt-1 break-words text-text">{command.detail}</p>}
+            {command.detail !== undefined && (
+              <p className="mt-1 break-words text-text">{command.detail}</p>
+            )}
           </li>
         );
       })}
@@ -228,16 +275,34 @@ export function FleetCommandHistory({ commands }: { commands: readonly FleetComm
   );
 }
 
-const VERDICT_LABEL: Record<NonNullable<FleetOverlapWarning['verdict']>, { text: string; className: string; title: string }> = {
-  conflict: { text: 'Git: xung đột', className: 'text-danger', title: 'Git thật sự báo xung đột khi gộp hai bản chụp' },
-  auto: { text: 'Git: tự gộp được', className: 'text-success', title: 'Cùng tệp nhưng git tự gộp được, không cần sửa tay' },
-  incomplete: { text: 'chưa quét hết', className: 'text-warning', title: 'Chưa kiểm xong cặp này, chưa thể nói là an toàn' },
+const VERDICT_LABEL: Record<
+  NonNullable<FleetOverlapWarning['verdict']>,
+  { text: string; className: string; title: string }
+> = {
+  conflict: {
+    text: 'Git: xung đột',
+    className: 'text-danger',
+    title: 'Git thật sự báo xung đột khi gộp hai bản chụp',
+  },
+  auto: {
+    text: 'Git: tự gộp được',
+    className: 'text-success',
+    title: 'Cùng tệp nhưng git tự gộp được, không cần sửa tay',
+  },
+  incomplete: {
+    text: 'chưa quét hết',
+    className: 'text-warning',
+    title: 'Chưa kiểm xong cặp này, chưa thể nói là an toàn',
+  },
 };
 
 function VerdictBadge({ verdict }: { verdict: NonNullable<FleetOverlapWarning['verdict']> }) {
   const label = VERDICT_LABEL[verdict];
   return (
-    <span className={`ml-2 rounded border border-current px-1 ${label.className}`} title={label.title}>
+    <span
+      className={`ml-2 rounded border border-current px-1 ${label.className}`}
+      title={label.title}
+    >
       {label.text}
     </span>
   );
@@ -246,7 +311,9 @@ function VerdictBadge({ verdict }: { verdict: NonNullable<FleetOverlapWarning['v
 export function FleetOverlapItem({ overlap }: { overlap: FleetOverlapWarning }) {
   return (
     <li className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm">
-      <p className="break-all font-mono text-text">{overlap.repo}/{overlap.path}</p>
+      <p className="break-all font-mono text-text">
+        {overlap.repo}/{overlap.path}
+      </p>
       <p className="mt-1 text-xs text-warning">
         {overlap.level === 'line' ? 'Trùng dòng' : 'Trùng tệp'} · Máy: {overlap.machines.join(', ')}
         {overlap.local ? ' · có phiên cục bộ' : ''}
@@ -260,7 +327,9 @@ export function FleetOverlapItem({ overlap }: { overlap: FleetOverlapWarning }) 
         ) : null}
         {overlap.verdict ? <VerdictBadge verdict={overlap.verdict} /> : null}
       </p>
-      {overlap.detail ? <p className="mt-1 break-all font-mono text-xs text-text-muted">{overlap.detail}</p> : null}
+      {overlap.detail ? (
+        <p className="mt-1 break-all font-mono text-xs text-text-muted">{overlap.detail}</p>
+      ) : null}
     </li>
   );
 }
@@ -288,7 +357,9 @@ function LocalBranchRow({
           type="button"
           disabled={busy}
           className="company-btn company-btn-sm company-btn-ghost ml-auto"
-          onClick={() => fleetStore.sendLocalCiFailureComment(branch.checkout, sessionId, pullRequest)}
+          onClick={() =>
+            fleetStore.sendLocalCiFailureComment(branch.checkout, sessionId, pullRequest)
+          }
         >
           Gửi lỗi CI cho agent
         </button>
@@ -299,10 +370,12 @@ function LocalBranchRow({
 }
 
 function BranchActions({ branch, busy }: { branch: FleetLocalBranchSnapshot; busy: boolean }) {
-  if (branch.branch.toLowerCase() === 'main' || branch.branch.toLowerCase() === 'staging') return null;
+  if (branch.branch.toLowerCase() === 'main' || branch.branch.toLowerCase() === 'staging')
+    return null;
   const run = (action: FleetBranchActionMessage['action']) => {
     if (action === 'push' && !window.confirm(`Đẩy nhánh ${branch.branch} lên origin?`)) return;
-    if (action === 'delete-remote' && !window.confirm(`Xóa nhánh ${branch.branch} trên origin?`)) return;
+    if (action === 'delete-remote' && !window.confirm(`Xóa nhánh ${branch.branch} trên origin?`))
+      return;
     fleetStore.runBranchAction({ action, checkout: branch.checkout, branch: branch.branch });
   };
   const pullRequest = branch.pullRequest;
@@ -310,25 +383,52 @@ function BranchActions({ branch, busy }: { branch: FleetLocalBranchSnapshot; bus
 
   return (
     <details className="relative">
-      <summary aria-label={`Thao tác PR cho ${branch.branch}`} className="company-btn company-btn-sm company-btn-ghost cursor-pointer">
+      <summary
+        aria-label={`Thao tác PR cho ${branch.branch}`}
+        className="company-btn company-btn-sm company-btn-ghost cursor-pointer"
+      >
         PR
       </summary>
-      <div role="group" aria-label={`Thao tác nhánh ${branch.branch}`} className="absolute right-0 z-20 mt-1 flex min-w-48 flex-col rounded border border-hairline bg-panel p-1 shadow-xl">
-        <button type="button" disabled={busy} onClick={() => run('push')} className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50">
+      <div
+        role="group"
+        aria-label={`Thao tác nhánh ${branch.branch}`}
+        className="absolute right-0 z-20 mt-1 flex min-w-48 flex-col rounded border border-hairline bg-panel p-1 shadow-xl"
+      >
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => run('push')}
+          className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50"
+        >
           Đẩy nhánh
         </button>
         {pullRequest === undefined && (
-          <button type="button" disabled={busy} onClick={() => run('create-draft')} className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run('create-draft')}
+            className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50"
+          >
             Mở PR nháp
           </button>
         )}
         {pullRequest?.state === 'open' && pullRequest.isDraft && (
-          <button type="button" disabled={busy} onClick={() => run('ready')} className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run('ready')}
+            className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50"
+          >
             Sẵn sàng
           </button>
         )}
         {closed && (
-          <button type="button" disabled={busy} onClick={() => run('delete-remote')} className="rounded px-2 py-1.5 text-left text-warning hover:bg-well disabled:opacity-50">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run('delete-remote')}
+            className="rounded px-2 py-1.5 text-left text-warning hover:bg-well disabled:opacity-50"
+          >
             Xóa nhánh remote
           </button>
         )}
@@ -370,14 +470,17 @@ function BranchAnalysisDetails({ analysis }: { analysis: FleetBranchAnalysis }) 
   );
 }
 
-
 function ActionStatus({ fleet }: { fleet: FleetState }) {
   if (fleet.action !== null) {
     const { kind, machine, session, startedAt } = fleet.action;
     const what = FLEET_ACTION_LABEL[kind];
     return (
       <BusyNote
-        text={kind === 'branch' ? `${what} ${session}…` : `${what} trên ${machine} (${session})… máy đang ngủ thì mất 1–2 phút.`}
+        text={
+          kind === 'branch'
+            ? `${what} ${session}…`
+            : `${what} trên ${machine} (${session})… máy đang ngủ thì mất 1–2 phút.`
+        }
         since={startedAt}
         onCancel={fleetStore.cancelAction}
       />
@@ -385,7 +488,10 @@ function ActionStatus({ fleet }: { fleet: FleetState }) {
   }
   if (fleet.actionError !== null) {
     return (
-      <p role="alert" className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
+      <p
+        role="alert"
+        className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
+      >
         {fleet.actionError}
       </p>
     );
@@ -394,8 +500,13 @@ function ActionStatus({ fleet }: { fleet: FleetState }) {
     const { machine, session } = fleet.createdTask;
     return (
       <p className="flex flex-wrap items-center gap-2 rounded border border-hairline px-3 py-2 text-sm">
-        Đã giao việc: Claude đang chạy trong phiên <span className="font-mono">{session}</span> trên {machine}.
-        <button type="button" className="company-btn company-btn-sm company-btn-ghost" onClick={() => fleetStore.openTerminal(machine, session)}>
+        Đã giao việc: Claude đang chạy trong phiên <span className="font-mono">{session}</span> trên{' '}
+        {machine}.
+        <button
+          type="button"
+          className="company-btn company-btn-sm company-btn-ghost"
+          onClick={() => fleetStore.openTerminal(machine, session)}
+        >
           Mở terminal
         </button>
       </p>
@@ -417,7 +528,15 @@ const TASK_REPOS = [
  * "Tạo Claude cloud": type the request, press the button. By default the board picks the least busy project
  * machine (below 3 agents), all three repositories, and a task name made from the request; "Tùy chọn" overrides.
  */
-function TaskForm({ machines, busy, request }: { machines: readonly FleetMachineSnapshot[]; busy: boolean; request: CloudRequest | null }) {
+function TaskForm({
+  machines,
+  busy,
+  request,
+}: {
+  machines: readonly FleetMachineSnapshot[];
+  busy: boolean;
+  request: CloudRequest | null;
+}) {
   const [engine, setEngine] = useState<TaskEngine>('claude');
   // A new right-click request chooses the agent again, even when the same one was chosen before.
   useEffect(() => {
@@ -441,7 +560,13 @@ function TaskForm({ machines, busy, request }: { machines: readonly FleetMachine
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready || target === null) return;
-        fleetStore.createTask({ machine: target, repo, slug: slug || slugFromPrompt(prompt, randomSuffix()), prompt, engine });
+        fleetStore.createTask({
+          machine: target,
+          repo,
+          slug: slug || slugFromPrompt(prompt, randomSuffix()),
+          prompt,
+          engine,
+        });
         setPrompt('');
         setSlug('');
       }}
@@ -465,7 +590,11 @@ function TaskForm({ machines, busy, request }: { machines: readonly FleetMachine
               : `Cả ${candidates.length} máy đều đã chạy đủ ${MAX_SESSIONS_PER_MACHINE} việc. Đợi một việc xong hoặc chọn máy trong Tùy chọn.`
             : `Sẽ chạy trên ${target}${load ? ` (đang có ${load.sessions}/${MAX_SESSIONS_PER_MACHINE} việc)` : ''} · ${TASK_REPOS.find((item) => item.value === repo)?.label ?? repo}`}
         </p>
-        <button type="submit" disabled={!ready} className="company-btn company-btn-md company-btn-primary">
+        <button
+          type="submit"
+          disabled={!ready}
+          className="company-btn company-btn-md company-btn-primary"
+        >
           Tạo {agentName} cloud
         </button>
       </div>
@@ -485,7 +614,11 @@ function TaskForm({ machines, busy, request }: { machines: readonly FleetMachine
           </label>
           <label>
             Máy
-            <select className="mt-1 w-full rounded border border-hairline bg-transparent p-1 text-sm" value={machine} onChange={(event) => setMachine(event.target.value)}>
+            <select
+              className="mt-1 w-full rounded border border-hairline bg-transparent p-1 text-sm"
+              value={machine}
+              onChange={(event) => setMachine(event.target.value)}
+            >
               <option value={AUTO}>Tự chọn máy rảnh nhất</option>
               {candidates.map((pick) => (
                 <option key={pick.machine} value={pick.machine}>
@@ -499,10 +632,16 @@ function TaskForm({ machines, busy, request }: { machines: readonly FleetMachine
             <select
               className="mt-1 w-full rounded border border-hairline bg-transparent p-1 text-sm"
               value={repo}
-              onChange={(event) => setRepo(TASK_REPOS.find((item) => item.value === event.target.value)?.value ?? 'all')}
+              onChange={(event) =>
+                setRepo(
+                  TASK_REPOS.find((item) => item.value === event.target.value)?.value ?? 'all',
+                )
+              }
             >
               {TASK_REPOS.map((item) => (
-                <option key={item.value} value={item.value}>{item.label}</option>
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
               ))}
             </select>
           </label>
@@ -541,7 +680,6 @@ const FLEET_CI_LABEL: Record<FleetPullRequest['ci'], string> = {
   none: '',
 };
 
-
 function BranchStatusBadges({
   branch,
   ahead,
@@ -550,7 +688,10 @@ function BranchStatusBadges({
 }: Pick<FleetLocalBranchSnapshot, 'branch' | 'ahead' | 'behind' | 'pullRequest'>) {
   return (
     <span className="flex flex-wrap items-center gap-1">
-      <span className="rounded-full bg-panel px-1.5 py-0.5 text-text-muted" title="Số commit hơn/kém origin">
+      <span
+        className="rounded-full bg-panel px-1.5 py-0.5 text-text-muted"
+        title="Số commit hơn/kém origin"
+      >
         origin +{ahead} / −{behind}
       </span>
       {pullRequest && (
@@ -561,7 +702,8 @@ function BranchStatusBadges({
           rel="noreferrer"
           title={`${branch} · ${pullRequest.url}`}
         >
-          PR #{pullRequest.number} · {pullRequest.isDraft ? 'Nháp' : FLEET_PR_STATE_LABEL[pullRequest.state]}
+          PR #{pullRequest.number} ·{' '}
+          {pullRequest.isDraft ? 'Nháp' : FLEET_PR_STATE_LABEL[pullRequest.state]}
           {pullRequest.ci === 'none' ? null : ` · ${FLEET_CI_LABEL[pullRequest.ci]}`}
         </a>
       )}
@@ -596,30 +738,46 @@ function MachineCard({
     <article className="space-y-3 rounded border border-hairline bg-well p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 className="break-all font-mono text-sm font-semibold text-text">{machine.agentId}</h2>
-        <span className={`text-xs ${silence.className}`}>
-          {silence.text}
-        </span>
+        <span className={`text-xs ${silence.className}`}>{silence.text}</span>
       </div>
       <p className="text-xs text-text-muted">
         Lần cuối thấy: {lastSeen}
         {machine.diskFreeGb !== undefined && (
-          <span className={machine.diskFreeGb < 3 ? 'text-warning' : ''}> · đĩa trống {machine.diskFreeGb} GB</span>
+          <span className={machine.diskFreeGb < 3 ? 'text-warning' : ''}>
+            {' '}
+            · đĩa trống {machine.diskFreeGb} GB
+          </span>
         )}
         {machine.skillStale === true && (
-          <span className="text-warning" title="Skill, luật hoặc plugin trên máy này chưa theo bản đồng bộ mới nhất"> · bản cũ, cần đồng bộ</span>
+          <span
+            className="text-warning"
+            title="Skill, luật hoặc plugin trên máy này chưa theo bản đồng bộ mới nhất"
+          >
+            {' '}
+            · bản cũ, cần đồng bộ
+          </span>
         )}
       </p>
       <p className="text-sm text-text-secondary">
-        {machine.sessionCount} phiên · {machine.engines.length > 0 ? machine.engines.join(', ') : 'không có engine'}
+        {machine.sessionCount} phiên ·{' '}
+        {machine.engines.length > 0 ? machine.engines.join(', ') : 'không có engine'}
       </p>
       {(machine.tmuxSessions ?? []).length > 0 && (
         <ul className="space-y-1 border-t border-hairline pt-2">
           {(machine.tmuxSessions ?? []).map((session) => (
-            <li key={session.name} className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary">
+            <li
+              key={session.name}
+              className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary"
+            >
               <span className="font-mono font-medium text-text">{session.name}</span>
               {session.command ? <span>{session.command}</span> : null}
-              {session.branch ? <span className="break-all font-mono">{session.branch}</span> : null}
-              <span className="text-text-muted">{formatIdle(session.idleSeconds)}{session.attached ? ' · có người đang xem' : ''}</span>
+              {session.branch ? (
+                <span className="break-all font-mono">{session.branch}</span>
+              ) : null}
+              <span className="text-text-muted">
+                {formatIdle(session.idleSeconds)}
+                {session.attached ? ' · có người đang xem' : ''}
+              </span>
               <button
                 type="button"
                 disabled={busy}
@@ -635,14 +793,19 @@ function MachineCard({
       {(machine.lavishSessions ?? []).length > 0 && (
         <ul className="space-y-1 border-t border-hairline pt-2">
           {(machine.lavishSessions ?? []).map((session) => (
-            <li key={session.key} className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary">
+            <li
+              key={session.key}
+              className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary"
+            >
               <span className="font-medium text-text">Lavish</span>
               <span className="break-all font-mono">{shortPath(session.file)}</span>
               <button
                 type="button"
                 disabled={busy}
                 className="company-btn company-btn-sm company-btn-ghost ml-auto"
-                onClick={() => fleetStore.openLavish(machine.agentId, session.key, openPendingTab())}
+                onClick={() =>
+                  fleetStore.openLavish(machine.agentId, session.key, openPendingTab())
+                }
               >
                 Mở Lavish
               </button>
@@ -661,40 +824,57 @@ function MachineCard({
                 candidate.path === path &&
                 candidate.branch === repo.branch,
             );
-            const ciSession = path === undefined
-              ? undefined
-              : (machine.tmuxSessions ?? []).find(
-                  (session) =>
-                    session.branch === repo.branch &&
-                    typeof session.cwd === 'string' &&
-                    (session.cwd === path || session.cwd.startsWith(`${path}/`)),
-                );
+            const ciSession =
+              path === undefined
+                ? undefined
+                : (machine.tmuxSessions ?? []).find(
+                    (session) =>
+                      session.branch === repo.branch &&
+                      typeof session.cwd === 'string' &&
+                      (session.cwd === path || session.cwd.startsWith(`${path}/`)),
+                  );
             return (
-              <li key={`${repo.name}-${repo.branch}-${index}`} className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary">
+              <li
+                key={`${repo.name}-${repo.branch}-${index}`}
+                className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary"
+              >
                 <span className="font-medium text-text">{repo.name}</span>
                 <span className="break-all font-mono">{repo.branch}</span>
                 <BranchStatusBadges {...repo} />
                 <span>{repo.dirtyCount} tệp thay đổi</span>
-                <span className={repo.merged === true && repo.dirtyCount === 0 ? 'text-success' : 'text-text-muted'}>{deliveryLabel(repo)}</span>
-                {pullRequest?.ci === 'red' && machine.state === 'online' && ciSession !== undefined && path !== undefined && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="company-btn company-btn-sm company-btn-ghost"
-                    onClick={() => fleetStore.sendCloudComment({
-                      machine: machine.agentId,
-                      path,
-                      session: ciSession.name,
-                      branch: repo.branch,
-                      file: `CI / PR #${pullRequest.number}`,
-                      line: 1,
-                      snippet: pullRequest.failedChecks.join('\n').slice(0, 1200),
-                      content: `CI đỏ · PR #${pullRequest.number} · ${pullRequest.url}. Hãy xử lý lỗi CI; không tự gộp.`,
-                    })}
-                  >
-                    Gửi lỗi CI cho agent
-                  </button>
-                )}
+                <span
+                  className={
+                    repo.merged === true && repo.dirtyCount === 0
+                      ? 'text-success'
+                      : 'text-text-muted'
+                  }
+                >
+                  {deliveryLabel(repo)}
+                </span>
+                {pullRequest?.ci === 'red' &&
+                  machine.state === 'online' &&
+                  ciSession !== undefined &&
+                  path !== undefined && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="company-btn company-btn-sm company-btn-ghost"
+                      onClick={() =>
+                        fleetStore.sendCloudComment({
+                          machine: machine.agentId,
+                          path,
+                          session: ciSession.name,
+                          branch: repo.branch,
+                          file: `CI / PR #${pullRequest.number}`,
+                          line: 1,
+                          snippet: pullRequest.failedChecks.join('\n').slice(0, 1200),
+                          content: `CI đỏ · PR #${pullRequest.number} · ${pullRequest.url}. Hãy xử lý lỗi CI; không tự gộp.`,
+                        })
+                      }
+                    >
+                      Gửi lỗi CI cho agent
+                    </button>
+                  )}
                 {analysis !== undefined ? <BranchAnalysisDetails analysis={analysis} /> : null}
                 {path ? (
                   <button
@@ -711,7 +891,9 @@ function MachineCard({
           })}
         </ul>
       ) : (
-        <p className="border-t border-hairline pt-2 text-xs text-text-muted">Chưa có repository được báo cáo.</p>
+        <p className="border-t border-hairline pt-2 text-xs text-text-muted">
+          Chưa có repository được báo cáo.
+        </p>
       )}
     </article>
   );
@@ -746,7 +928,10 @@ function DiffPanel({
   const shown = lines.slice(0, DIFF_MAX_LINES);
   const selector = useMemo(() => createFleetDiffCommentSelector(diff.text), [diff.text]);
   const [selection, setSelection] = useState<FleetDiffCommentSelection | null>(null);
-  const [selectedRange, setSelectedRange] = useState<{ readonly start: number; readonly end: number } | null>(null);
+  const [selectedRange, setSelectedRange] = useState<{
+    readonly start: number;
+    readonly end: number;
+  } | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [content, setContent] = useState('');
   const machine = snapshot?.machines.find((item) => item.agentId === diff.machine);
@@ -778,7 +963,13 @@ function DiffPanel({
   }
 
   function sendComment(): void {
-    if (!canComment || machine === undefined || repo?.path === undefined || commentSession === undefined || selection === null) {
+    if (
+      !canComment ||
+      machine === undefined ||
+      repo?.path === undefined ||
+      commentSession === undefined ||
+      selection === null
+    ) {
       return;
     }
     fleetStore.sendCloudComment({
@@ -799,15 +990,22 @@ function DiffPanel({
         <span className="break-all font-mono text-sm text-text">
           {diff.machine} · {diff.path}
         </span>
-        {diff.truncated ? <span className="text-xs text-warning">Đã cắt bớt (quá 300 KB)</span> : null}
-        <button type="button" className="company-btn company-btn-sm company-btn-ghost" onClick={() => fleetStore.closeDiff()}>
+        {diff.truncated ? (
+          <span className="text-xs text-warning">Đã cắt bớt (quá 300 KB)</span>
+        ) : null}
+        <button
+          type="button"
+          className="company-btn company-btn-sm company-btn-ghost"
+          onClick={() => fleetStore.closeDiff()}
+        >
           Đóng
         </button>
       </header>
       <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-5">
         {shown.map((line, index) => {
           const canSelect = selector.select(index) !== null;
-          const selected = selectedRange !== null && index >= selectedRange.start && index <= selectedRange.end;
+          const selected =
+            selectedRange !== null && index >= selectedRange.start && index <= selectedRange.end;
           return (
             <button
               key={index}
@@ -824,7 +1022,9 @@ function DiffPanel({
           );
         })}
         {lines.length > shown.length ? (
-          <div className="text-warning">… còn {lines.length - shown.length} dòng. Xem đủ bằng git diff trong terminal.</div>
+          <div className="text-warning">
+            … còn {lines.length - shown.length} dòng. Xem đủ bằng git diff trong terminal.
+          </div>
         ) : null}
       </pre>
       <div className="space-y-2 border-t border-hairline p-3">
@@ -843,10 +1043,17 @@ function DiffPanel({
           placeholder="Viết bình luận gửi tới phiên cloud…"
         />
         {machine?.state === 'online' && commentSession === undefined ? (
-          <p className="text-xs text-warning">Không có phiên tmux đang mở trên nhánh này để nhận bình luận.</p>
+          <p className="text-xs text-warning">
+            Không có phiên tmux đang mở trên nhánh này để nhận bình luận.
+          </p>
         ) : null}
         <div className="flex justify-end">
-          <button type="button" disabled={!canComment} onClick={sendComment} className="company-btn company-btn-sm company-btn-primary">
+          <button
+            type="button"
+            disabled={!canComment}
+            onClick={sendComment}
+            className="company-btn company-btn-sm company-btn-primary"
+          >
             Gửi bình luận
           </button>
         </div>
@@ -858,7 +1065,14 @@ function DiffPanel({
 /** Same three steps the local board shows: only on the branch, on staging, in main. */
 /** Status of the committed HEAD; uncommitted edits are called out so they are not read as delivered. */
 function deliveryLabel(repo: FleetMachineSnapshot['repos'][number]): string {
-  const step = repo.merged === true ? 'đã vào main' : repo.staged === true ? 'đã lên staging' : repo.merged === false ? 'chỉ trên nhánh' : '';
+  const step =
+    repo.merged === true
+      ? 'đã vào main'
+      : repo.staged === true
+        ? 'đã lên staging'
+        : repo.merged === false
+          ? 'chỉ trên nhánh'
+          : '';
   if (step === '' || repo.dirtyCount === 0) return step;
   return `${step} (phần đã commit) · còn ${repo.dirtyCount} tệp chưa commit`;
 }

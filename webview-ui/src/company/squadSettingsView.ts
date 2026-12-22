@@ -69,8 +69,7 @@ export interface SquadSettingsDraft {
 
 /** The outcome of reading a draft: the settings to save, or the reason they cannot be saved. */
 export type SquadSettingsReading =
-  | { ok: true; settings: SquadSettings }
-  | { ok: false; reason: string };
+  { ok: true; settings: SquadSettings } | { ok: false; reason: string };
 
 /** The engine a form choice names, defaulting safely to omp. */
 export function squadEngineOf(choice: string): SquadEngine {

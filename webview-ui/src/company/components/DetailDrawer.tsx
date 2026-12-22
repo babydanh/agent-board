@@ -151,7 +151,8 @@ export function DetailDrawer({
   const liveScreen =
     retained.kind === 'herdr' ||
     retained.kind === 'cloud' ||
-    (liveSessionId !== null && terminalPolicy(rest.state.sessions[liveSessionId]?.status ?? '').attach);
+    (liveSessionId !== null &&
+      terminalPolicy(rest.state.sessions[liveSessionId]?.status ?? '').attach);
   const width = effectiveDrawerWidth(
     rememberedOrChatWidth(prefs.width, liveScreen, boardWidth),
     boardWidth,
@@ -262,7 +263,9 @@ export function DetailDrawer({
             type="button"
             aria-pressed={!prefs.wrapLines}
             title="Giữ nguyên chiều rộng dòng và cuộn ngang khi dòng dài"
-            onClick={() => onPrefsChange((current) => ({ ...current, wrapLines: !current.wrapLines }))}
+            onClick={() =>
+              onPrefsChange((current) => ({ ...current, wrapLines: !current.wrapLines }))
+            }
             onDoubleClick={(event) => event.stopPropagation()}
             className="company-toggle touch-target shrink-0"
           >
@@ -384,12 +387,20 @@ function DrawerContent(props: ContentProps) {
           workspacePath={subject.workspacePath}
           runId={subject.runId}
           onRemoved={props.onClose}
-          onOpenWorkItem={(id) => onOpen({ kind: 'workItem', id, workspacePath: subject.workspacePath })}
+          onOpenWorkItem={(id) =>
+            onOpen({ kind: 'workItem', id, workspacePath: subject.workspacePath })
+          }
           onOpenHolder={openHolder}
         />
       );
     case 'cloud':
-      return <CloudDrawerPanel key={drawerSubjectKey(subject)} machine={subject.machine} session={subject.session} onClose={props.onClose} />;
+      return (
+        <CloudDrawerPanel
+          key={drawerSubjectKey(subject)}
+          machine={subject.machine}
+          session={subject.session}
+        />
+      );
     case 'files':
       return (
         <WorkspaceFileBrowser

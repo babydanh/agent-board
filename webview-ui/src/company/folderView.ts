@@ -112,18 +112,22 @@ export function focusFolder(input: FolderFocusInput): string | null {
 }
 
 /**
- * The folder keys whose data the board shows, in the server's list order. With no
+ * The folder keys whose data the board shows, in the server's list order, then the
+ * untagged folder when one is held: only a single-folder surface sends untagged
+ * frames, and they belong to its one folder, so every mode shows them. With no
  * folder list every held folder is shown, since there is nothing to filter by.
  */
 export function foldersInView(input: FolderFocusInput, folderKeys: readonly string[]): string[] {
   if (input.workspaces === null) return [...folderKeys];
+  const untagged = folderKeys.includes(UNTAGGED_FOLDER) ? [UNTAGGED_FOLDER] : [];
   if (input.viewMode === 'folder') {
     const focus = focusFolder(input);
-    return focus !== null && folderKeys.includes(focus) ? [focus] : [];
+    return focus !== null && folderKeys.includes(focus) ? [focus, ...untagged] : untagged;
   }
-  return input.workspaces
+  const listed = input.workspaces
     .filter((entry) => entry.open && folderKeys.includes(entry.path))
     .map((entry) => entry.path);
+  return [...listed, ...untagged];
 }
 
 /**

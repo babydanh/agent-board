@@ -120,21 +120,17 @@ export function buildInsights(view: LedgerView, nowMs: number): RepoInsight[] {
 function buildRepoInsight(repo: LedgerRepo, view: LedgerView, nowMs: number): RepoInsight {
   const scan = view.overlaps.find((candidate) => candidate.repo === repo.repo) ?? null;
   const mergedPaths = new Set(
-    repo.worktrees.filter((worktree) => worktree.merged).map((worktree) => normalizeCheckoutPath(worktree.path)),
+    repo.worktrees
+      .filter((worktree) => worktree.merged)
+      .map((worktree) => normalizeCheckoutPath(worktree.path)),
   );
   const relevantBlocks = view.mergeBlocks.filter((block) => block.repo === repo.repo);
   const recentBlocks = relevantBlocks.filter((block) => isRecentBlock(block, nowMs));
   const latestBlocks = latestBlockByBranch(recentBlocks);
   const clashes = collectClashes(repo.worktrees, scan, mergedPaths);
-  const rows = repo.worktrees.map((worktree) => makeBranchRow(
-    repo,
-    worktree,
-    view,
-    scan,
-    mergedPaths,
-    clashes.branchFiles,
-    latestBlocks,
-  ));
+  const rows = repo.worktrees.map((worktree) =>
+    makeBranchRow(repo, worktree, view, scan, mergedPaths, clashes.branchFiles, latestBlocks),
+  );
   const todos = makeTodos(repo, rows, clashes, latestBlocks);
   const chips = makeChips(rows, repo.worktrees);
   const matrix = makeMatrix(repo.worktrees, clashes.matrixRows);
@@ -205,7 +201,9 @@ function makeBranchRow(
 
 function makeChips(rows: readonly BranchRow[], worktrees: readonly LedgerWorktree[]): RepoChips {
   const branches = rows.filter((row) => row.status !== 'trunk');
-  const worktreeByPath = new Map(worktrees.map((worktree) => [normalizeCheckoutPath(worktree.path), worktree]));
+  const worktreeByPath = new Map(
+    worktrees.map((worktree) => [normalizeCheckoutPath(worktree.path), worktree]),
+  );
   return {
     collide: branches.filter((row) => row.status === 'collide').length,
     rebase: branches.filter((row) => row.status === 'rebase').length,
@@ -224,10 +222,19 @@ function collectClashes(
   mergedPaths: ReadonlySet<string>,
 ): ClashData {
   const livePaths = new Set(
-    worktrees.filter((worktree) => !worktree.isMain && !worktree.merged).map((worktree) => normalizeCheckoutPath(worktree.path)),
+    worktrees
+      .filter((worktree) => !worktree.isMain && !worktree.merged)
+      .map((worktree) => normalizeCheckoutPath(worktree.path)),
   );
-  const pathByKey = new Map(worktrees.map((worktree) => [normalizeCheckoutPath(worktree.path), worktree.path]));
-  const labelByKey = new Map(worktrees.map((worktree) => [normalizeCheckoutPath(worktree.path), worktree.branch ?? worktree.name]));
+  const pathByKey = new Map(
+    worktrees.map((worktree) => [normalizeCheckoutPath(worktree.path), worktree.path]),
+  );
+  const labelByKey = new Map(
+    worktrees.map((worktree) => [
+      normalizeCheckoutPath(worktree.path),
+      worktree.branch ?? worktree.name,
+    ]),
+  );
   const branchFiles = new Map<string, Set<string>>();
   const branchPairs = new Map<string, Set<string>>();
   const mainBranches = new Set<string>();
@@ -238,8 +245,15 @@ function collectClashes(
   for (const pair of scan.pairs) {
     const aKey = normalizeCheckoutPath(pair.a);
     const bKey = normalizeCheckoutPath(pair.b);
-    if (!livePaths.has(aKey) || !livePaths.has(bKey) || mergedPaths.has(aKey) || mergedPaths.has(bKey)) continue;
-    for (const file of pair.auto) addMatrixTouch(matrixRows, file, pathByKey.get(aKey), 'auto', pathByKey.get(bKey));
+    if (
+      !livePaths.has(aKey) ||
+      !livePaths.has(bKey) ||
+      mergedPaths.has(aKey) ||
+      mergedPaths.has(bKey)
+    )
+      continue;
+    for (const file of pair.auto)
+      addMatrixTouch(matrixRows, file, pathByKey.get(aKey), 'auto', pathByKey.get(bKey));
     if (pair.conflicts.length === 0) continue;
     const aLabel = pair.aLabel || labelByKey.get(aKey) || pair.a;
     const bLabel = pair.bLabel || labelByKey.get(bKey) || pair.b;
@@ -279,7 +293,16 @@ function collectClashes(
       row.cells[mainPath ?? item.lane] = 'conflict';
       row.cells[pathByKey.get(laneKey) ?? item.lane] = 'conflict';
       for (const hunk of conflict.hunks) {
-        row.hunks.push(toCollisionHunk(mainPath ?? item.lane, item.lane, 'main', item.label, conflict.file, hunk));
+        row.hunks.push(
+          toCollisionHunk(
+            mainPath ?? item.lane,
+            item.lane,
+            'main',
+            item.label,
+            conflict.file,
+            hunk,
+          ),
+        );
       }
     }
   }
@@ -336,8 +359,16 @@ function makeMatrix(
   sourceRows: ReadonlyMap<string, { cells: Record<string, Touch>; hunks: CollisionHunk[] }>,
 ): CollisionMatrix {
   const main = worktrees.find((worktree) => worktree.isMain);
-  const rows = Array.from(sourceRows, ([file, value]) => ({ file, cells: value.cells, hunks: value.hunks }));
-  rows.sort((a, b) => Number(!hasConflictCell(a.cells)) - Number(!hasConflictCell(b.cells)) || a.file.localeCompare(b.file));
+  const rows = Array.from(sourceRows, ([file, value]) => ({
+    file,
+    cells: value.cells,
+    hunks: value.hunks,
+  }));
+  rows.sort(
+    (a, b) =>
+      Number(!hasConflictCell(a.cells)) - Number(!hasConflictCell(b.cells)) ||
+      a.file.localeCompare(b.file),
+  );
   // Only branches some file touches get a column: an empty column is noise in a wide matrix.
   const touched = new Set(rows.flatMap((row) => Object.keys(row.cells)));
   const columns = [
@@ -369,7 +400,8 @@ function makeTodos(
   }
   for (const [branch, block] of latestBlocks) {
     const row = rows.find((candidate) => candidate.branch === branch);
-    if (row === undefined || row.status === 'merged' || !blockIsNewer(block, row.lastCommitAt)) continue;
+    if (row === undefined || row.status === 'merged' || !blockIsNewer(block, row.lastCommitAt))
+      continue;
     const files = resolveBranches.get(branch) ?? new Set<string>();
     for (const file of block.files) files.add(file);
     resolveBranches.set(branch, files);
@@ -378,7 +410,17 @@ function makeTodos(
     const row = rows.find((candidate) => candidate.branch === branch);
     if (row === undefined) continue;
     const fileList = [...files].sort();
-    todos.push(todo(repo.repo, 'resolve', 'high', `Gỡ đụng ở ${branch}`, `${branch} đụng ${fileList.length} tệp; xem kỹ các thay đổi trước khi gộp.`, [branch], fileList));
+    todos.push(
+      todo(
+        repo.repo,
+        'resolve',
+        'high',
+        `Gỡ đụng ở ${branch}`,
+        `${branch} đụng ${fileList.length} tệp; xem kỹ các thay đổi trước khi gộp.`,
+        [branch],
+        fileList,
+      ),
+    );
   }
 
   for (const [path, others] of clashes.branchPairs) {
@@ -389,52 +431,154 @@ function makeTodos(
       const other = rowsByPath.get(otherPath);
       if (other?.branch === null || other === undefined) continue;
       const files = clashes.branchFiles.get(path) ?? new Set<string>();
-      const sharedFiles = [...files].filter((file) => (clashes.branchFiles.get(otherPath) ?? new Set()).has(file)).sort();
-      todos.push(todo(repo.repo, 'notify', 'high', `Báo hai nhánh đụng`, `${row.branch} và ${other.branch} cùng sửa ${sharedFiles.length} tệp; báo agent xử lý trước khi gộp.`, [row.branch, other.branch], sharedFiles));
+      const sharedFiles = [...files]
+        .filter((file) => (clashes.branchFiles.get(otherPath) ?? new Set()).has(file))
+        .sort();
+      todos.push(
+        todo(
+          repo.repo,
+          'notify',
+          'high',
+          `Báo hai nhánh đụng`,
+          `${row.branch} và ${other.branch} cùng sửa ${sharedFiles.length} tệp; báo agent xử lý trước khi gộp.`,
+          [row.branch, other.branch],
+          sharedFiles,
+        ),
+      );
     }
   }
 
-  const behindRows = rows.filter((row) => row.status === 'rebase').sort((a, b) => b.behind - a.behind);
+  const behindRows = rows
+    .filter((row) => row.status === 'rebase')
+    .sort((a, b) => b.behind - a.behind);
   if (behindRows.length === 1) {
     const row = behindRows[0]!;
-    todos.push(todo(repo.repo, 'rebase', 'medium', `Rebase ${row.branch ?? row.name}`, `${row.branch ?? row.name} tụt sau main ${row.behind} commit.`, [row.branch ?? row.name], []));
+    todos.push(
+      todo(
+        repo.repo,
+        'rebase',
+        'medium',
+        `Rebase ${row.branch ?? row.name}`,
+        `${row.branch ?? row.name} tụt sau main ${row.behind} commit.`,
+        [row.branch ?? row.name],
+        [],
+      ),
+    );
   } else if (behindRows.length > 1) {
     const branches = behindRows.map((row) => row.branch ?? row.name);
-    const leaders = behindRows.slice(0, 2).map((row) => `${row.branch ?? row.name} (${row.behind})`).join(', ');
-    todos.push(todo(repo.repo, 'rebase', 'medium', `Rebase ${behindRows.length} nhánh`, `Tụt nhiều nhất: ${leaders} commit; rebase nhánh tụt nhiều trước.`, branches, []));
+    const leaders = behindRows
+      .slice(0, 2)
+      .map((row) => `${row.branch ?? row.name} (${row.behind})`)
+      .join(', ');
+    todos.push(
+      todo(
+        repo.repo,
+        'rebase',
+        'medium',
+        `Rebase ${behindRows.length} nhánh`,
+        `Tụt nhiều nhất: ${leaders} commit; rebase nhánh tụt nhiều trước.`,
+        branches,
+        [],
+      ),
+    );
   }
 
   const pushRows = rows.filter((row) => {
     if (row.status === 'trunk' || row.status === 'merged') return false;
-    const worktree = repo.worktrees.find((candidate) => normalizeCheckoutPath(candidate.path) === normalizeCheckoutPath(row.path));
+    const worktree = repo.worktrees.find(
+      (candidate) => normalizeCheckoutPath(candidate.path) === normalizeCheckoutPath(row.path),
+    );
     const missingUpstream = worktree !== undefined && !worktree.hasUpstream && worktree.ahead > 0;
     return row.unpushed > 0 || missingUpstream;
   });
   if (pushRows.length === 1) {
     const row = pushRows[0]!;
     const branch = row.branch ?? row.name;
-    todos.push(todo(repo.repo, 'push', 'medium', `Đẩy ${branch}`, `${branch} có ${row.unpushed > 0 ? `${row.unpushed} commit chưa đẩy` : 'commit chưa có trên GitHub'}.`, [branch], []));
+    todos.push(
+      todo(
+        repo.repo,
+        'push',
+        'medium',
+        `Đẩy ${branch}`,
+        `${branch} có ${row.unpushed > 0 ? `${row.unpushed} commit chưa đẩy` : 'commit chưa có trên GitHub'}.`,
+        [branch],
+        [],
+      ),
+    );
   } else if (pushRows.length > 1) {
     const branches = pushRows.map((row) => row.branch ?? row.name);
-    todos.push(todo(repo.repo, 'push', 'medium', `Đẩy ${pushRows.length} nhánh`, `Commit chỉ nằm trên máy: ${branches.slice(0, 3).join(', ')}${branches.length > 3 ? '…' : ''}.`, branches, []));
+    todos.push(
+      todo(
+        repo.repo,
+        'push',
+        'medium',
+        `Đẩy ${pushRows.length} nhánh`,
+        `Commit chỉ nằm trên máy: ${branches.slice(0, 3).join(', ')}${branches.length > 3 ? '…' : ''}.`,
+        branches,
+        [],
+      ),
+    );
   }
 
   const ready = rows.filter((row) => row.status === 'ready');
   if (ready.length === 1) {
     const row = ready[0]!;
     const branch = row.branch ?? row.name;
-    todos.push(todo(repo.repo, 'merge', 'low', `Gộp ${branch}`, `${branch} sạch và sẵn sàng gộp vào main.`, [branch], []));
+    todos.push(
+      todo(
+        repo.repo,
+        'merge',
+        'low',
+        `Gộp ${branch}`,
+        `${branch} sạch và sẵn sàng gộp vào main.`,
+        [branch],
+        [],
+      ),
+    );
   } else if (ready.length > 1) {
     const branches = ready.map((row) => row.branch ?? row.name);
-    todos.push(todo(repo.repo, 'train', 'low', `Gộp lượt ${ready.length} nhánh`, `${branches.join(', ')} đều sạch và không đụng nhau; có thể gộp cùng lượt.`, branches, []));
+    todos.push(
+      todo(
+        repo.repo,
+        'train',
+        'low',
+        `Gộp lượt ${ready.length} nhánh`,
+        `${branches.join(', ')} đều sạch và không đụng nhau; có thể gộp cùng lượt.`,
+        branches,
+        [],
+      ),
+    );
   }
 
   const cleanRows = rows.filter((row) => row.cleanable);
   if (cleanRows.length === 1) {
     const row = cleanRows[0]!;
-    todos.push(todo(repo.repo, 'clean', 'low', `Dọn ${row.name}`, `${row.name} đã gộp, không còn phiên hay thay đổi chưa lưu.`, [row.branch ?? row.name], []));
+    todos.push(
+      todo(
+        repo.repo,
+        'clean',
+        'low',
+        `Dọn ${row.name}`,
+        `${row.name} đã gộp, không còn phiên hay thay đổi chưa lưu.`,
+        [row.branch ?? row.name],
+        [],
+      ),
+    );
   } else if (cleanRows.length > 1) {
-    todos.push(todo(repo.repo, 'clean', 'low', `Dọn ${cleanRows.length} worktree`, `Đã gộp, không còn phiên hay thay đổi chưa lưu: ${cleanRows.slice(0, 3).map((row) => row.name).join(', ')}${cleanRows.length > 3 ? '…' : ''}.`, cleanRows.map((row) => row.branch ?? row.name), []));
+    todos.push(
+      todo(
+        repo.repo,
+        'clean',
+        'low',
+        `Dọn ${cleanRows.length} worktree`,
+        `Đã gộp, không còn phiên hay thay đổi chưa lưu: ${cleanRows
+          .slice(0, 3)
+          .map((row) => row.name)
+          .join(', ')}${cleanRows.length > 3 ? '…' : ''}.`,
+        cleanRows.map((row) => row.branch ?? row.name),
+        [],
+      ),
+    );
   }
   return todos;
 }
@@ -448,7 +592,16 @@ function todo(
   branches: readonly string[],
   files: readonly string[],
 ): TodoItem {
-  return { id: `${kind}:${branches.join(',')}:${files.join(',')}`, repo, kind, severity, title, detail, branches, files };
+  return {
+    id: `${kind}:${branches.join(',')}:${files.join(',')}`,
+    repo,
+    kind,
+    severity,
+    title,
+    detail,
+    branches,
+    files,
+  };
 }
 
 function makeMergeOrder(
@@ -468,13 +621,16 @@ function makeMergeOrder(
     return a.ahead - b.ahead || a.behind - b.behind;
   });
   return ranked.map((worktree) => {
-    const row = rows.find((candidate) => normalizeCheckoutPath(candidate.path) === normalizeCheckoutPath(worktree.path));
+    const row = rows.find(
+      (candidate) => normalizeCheckoutPath(candidate.path) === normalizeCheckoutPath(worktree.path),
+    );
     const path = normalizeCheckoutPath(worktree.path);
     const conflicts = branchPairs.get(path) ?? new Set<string>();
     const hasMainConflict = mainBranches.has(path);
-    const reason = conflicts.size === 0 && !hasMainConflict
-      ? `${worktree.name} không đụng nhánh sống khác; tụt ${worktree.behind} commit.`
-      : `${worktree.name} gộp trước để nhánh sau rebase; ahead ${worktree.ahead}, tụt ${worktree.behind}.`;
+    const reason =
+      conflicts.size === 0 && !hasMainConflict
+        ? `${worktree.name} không đụng nhánh sống khác; tụt ${worktree.behind} commit.`
+        : `${worktree.name} gộp trước để nhánh sau rebase; ahead ${worktree.ahead}, tụt ${worktree.behind}.`;
     return { path: worktree.path, label: row?.branch ?? worktree.name, reason };
   });
 }
@@ -510,7 +666,8 @@ function latestBlockByBranch(blocks: readonly LedgerMergeBlock[]): Map<string, L
   const latest = new Map<string, LedgerMergeBlock>();
   for (const block of blocks) {
     const current = latest.get(block.branch);
-    if (current === undefined || Date.parse(block.at) > Date.parse(current.at)) latest.set(block.branch, block);
+    if (current === undefined || Date.parse(block.at) > Date.parse(current.at))
+      latest.set(block.branch, block);
   }
   return latest;
 }
@@ -531,8 +688,13 @@ function actionRow(item: TodoItem, insight: RepoInsight): BranchRow | undefined 
  * copy of the todo is what each branch's own agent receives.
  */
 export function actionPlan(item: TodoItem, insight: RepoInsight): ActionPlan {
-  if (item.branches.length > 1 && (item.kind === 'rebase' || item.kind === 'push' || item.kind === 'clean')) {
-    const plans = item.branches.map((branch) => actionPlan({ ...item, branches: [branch] }, insight));
+  if (
+    item.branches.length > 1 &&
+    (item.kind === 'rebase' || item.kind === 'push' || item.kind === 'clean')
+  ) {
+    const plans = item.branches.map((branch) =>
+      actionPlan({ ...item, branches: [branch] }, insight),
+    );
     return {
       message: `Việc cần làm cho ${item.branches.length} nhánh, mỗi nhánh một lệnh: ${plans.map((plan) => plan.command).join(' ; ')}. Không tự chạy lệnh trên board.`,
       command: plans.map((plan) => plan.command).join('\n'),
@@ -546,7 +708,10 @@ export function actionPlan(item: TodoItem, insight: RepoInsight): ActionPlan {
     .filter((matrixRow) => item.files.includes(matrixRow.file))
     .flatMap((matrixRow) => matrixRow.hunks)
     .find((candidate) => candidate.b === row?.path || candidate.a === row?.path);
-  const location = hunk === undefined ? '' : ` tại dòng ${hunk.line}${hunk.symbol === null ? '' : `, hàm ${hunk.symbol}`}`;
+  const location =
+    hunk === undefined
+      ? ''
+      : ` tại dòng ${hunk.line}${hunk.symbol === null ? '' : `, hàm ${hunk.symbol}`}`;
   let command: string;
   let instruction: string;
 

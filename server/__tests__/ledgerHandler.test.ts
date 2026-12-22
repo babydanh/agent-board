@@ -112,18 +112,26 @@ describe('handleLedgerMessage: privileged connections', () => {
       privileged: true,
     });
     await flushAsync();
-    expect(sent[0]).toMatchObject({ type: 'ledgerOpenSpecSnapshot', requestId: 'openspec', changes: [] });
-
-    handleLedgerMessage({
-      type: 'ledgerOpenSpecFileRequest',
-      requestId: 'open-file',
-      worktree: 'C:/not-tracked',
-      changeId: 'feature-one',
-      file: 'proposal.md',
-    }, send, {
-      ledger: h.service,
-      privileged: true,
+    expect(sent[0]).toMatchObject({
+      type: 'ledgerOpenSpecSnapshot',
+      requestId: 'openspec',
+      changes: [],
     });
+
+    handleLedgerMessage(
+      {
+        type: 'ledgerOpenSpecFileRequest',
+        requestId: 'open-file',
+        worktree: 'C:/not-tracked',
+        changeId: 'feature-one',
+        file: 'proposal.md',
+      },
+      send,
+      {
+        ledger: h.service,
+        privileged: true,
+      },
+    );
     await flushAsync();
     expect(sent[1]).toMatchObject({
       type: 'ledgerOpenSpecFile',

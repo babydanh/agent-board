@@ -17,12 +17,18 @@ const defaultWindowsRoots = (): string[] => [
   path.join(homedir(), '.omp'),
 ];
 
+/** A board a test runner started (it inherits VITEST or NODE_ENV=test): it never gets the defaults. */
+const underTest = (): boolean =>
+  process.env['VITEST'] !== undefined || process.env['NODE_ENV'] === 'test';
+
 export function localGuardRoots(value = process.env['PIXEL_AGENTS_GIT_GUARD_ROOTS']): string[] {
   if (value !== undefined)
     return value
       .split(path.delimiter)
       .map((root) => root.trim())
       .filter(Boolean);
+  // The defaults are the operator's repos, whose first scan runs `--fetch --backup`.
+  if (underTest()) return [];
   return process.platform === 'win32' ? defaultWindowsRoots() : [process.cwd()];
 }
 
@@ -109,7 +115,8 @@ export class LocalGuardScanner {
   }
 
   private async tick(): Promise<void> {
-    if (this.running || !existsSync(this.scriptPath)) return;
+    // No roots scans nothing: the script itself would fall back to its cwd.
+    if (this.running || this.roots.length === 0 || !existsSync(this.scriptPath)) return;
     this.running = true;
     try {
       const now = Date.now();

@@ -55,7 +55,8 @@ export async function compareProjectBranches(
     commits(deps.git, repo, `${headB}..${headA}`),
     commits(deps.git, repo, `${headA}..${headB}`),
   ]);
-  const files = mergeBase === null ? [] : await changedFiles(deps.git, repo, mergeBase, headA, headB);
+  const files =
+    mergeBase === null ? [] : await changedFiles(deps.git, repo, mergeBase, headA, headB);
   const merged = await mergeTree(deps.git, repo, headA, headB);
   const conflictSet = new Set(merged.conflicts.map((conflict) => conflict.file));
   return {
@@ -86,22 +87,29 @@ function knownRepo(raw: string, known: readonly string[]): string {
 function checkedBranch(raw: string): string {
   const branch = raw.trim();
   if (
-    branch.length === 0 || branch.length > REF_MAX_LENGTH || branch.startsWith('-') ||
-    branch.includes('..') || /[\s\0~^:?*[\\]/.test(branch)
-  ) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.badBranch);
+    branch.length === 0 ||
+    branch.length > REF_MAX_LENGTH ||
+    branch.startsWith('-') ||
+    branch.includes('..') ||
+    /[\s\0~^:?*[\\]/.test(branch)
+  )
+    throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.badBranch);
   return branch;
 }
 
 async function run(git: GitRunner, cwd: string, args: readonly string[], options = OPTIONS) {
   const result = await git.run(cwd, args, options);
   if (result.timedOut) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.timeout);
-  if (!result.ok || result.truncated) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.failed);
+  if (!result.ok || result.truncated)
+    throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.failed);
   return result.stdout;
 }
 
 async function resolveBranch(git: GitRunner, repo: string, branch: string): Promise<string> {
   const result = await git.run(repo, ['rev-parse', '--verify', '--quiet', `${branch}^{commit}`], {
-    timeoutMs: PROJECT_BRANCH_COMPARE_TIMEOUT_MS, okCodes: [0, 1], maxBytes: 4096,
+    timeoutMs: PROJECT_BRANCH_COMPARE_TIMEOUT_MS,
+    okCodes: [0, 1],
+    maxBytes: 4096,
   });
   if (result.timedOut) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.timeout);
   const sha = result.stdout.trim();
@@ -111,25 +119,53 @@ async function resolveBranch(git: GitRunner, repo: string, branch: string): Prom
   return sha;
 }
 
-async function branchSide(git: GitRunner, repo: string, branch: string, head: string): Promise<ProjectBranchCompareSide> {
-  const worktrees = await run(git, repo, ['worktree', 'list', '--porcelain'], { ...OPTIONS, maxBytes: 256 * 1024 });
+async function branchSide(
+  git: GitRunner,
+  repo: string,
+  branch: string,
+  head: string,
+): Promise<ProjectBranchCompareSide> {
+  const worktrees = await run(git, repo, ['worktree', 'list', '--porcelain'], {
+    ...OPTIONS,
+    maxBytes: 256 * 1024,
+  });
   let checkout: string | undefined;
   let currentPath = '';
   for (const line of worktrees.split(/\r?\n/)) {
     if (line.startsWith('worktree ')) currentPath = normalizeLedgerPath(line.slice(9));
-    else if (line.startsWith('branch refs/heads/') && line.slice('branch refs/heads/'.length) === branch) checkout = currentPath;
+    else if (
+      line.startsWith('branch refs/heads/') &&
+      line.slice('branch refs/heads/'.length) === branch
+    )
+      checkout = currentPath;
   }
   if (checkout === undefined) {
-    const current = await run(git, repo, ['rev-parse', '--show-toplevel'], { ...OPTIONS, maxBytes: 4096 });
-    const currentBranch = (await run(git, repo, ['branch', '--show-current'], { ...OPTIONS, maxBytes: 4096 })).trim();
+    const current = await run(git, repo, ['rev-parse', '--show-toplevel'], {
+      ...OPTIONS,
+      maxBytes: 4096,
+    });
+    const currentBranch = (
+      await run(git, repo, ['branch', '--show-current'], { ...OPTIONS, maxBytes: 4096 })
+    ).trim();
     if (currentBranch === branch) checkout = normalizeLedgerPath(current.trim());
   }
 
-  const metadata = (await run(git, repo, ['log', '-1', '--format=%aI%x00%s', head], { ...OPTIONS, maxBytes: 16 * 1024 })).trim();
+  const metadata = (
+    await run(git, repo, ['log', '-1', '--format=%aI%x00%s', head], {
+      ...OPTIONS,
+      maxBytes: 16 * 1024,
+    })
+  ).trim();
   const [lastCommitAt = '', lastCommitSubject = ''] = metadata.split('\0');
-  const dirtyFiles = checkout === undefined ? [] : parseStatus(await run(
-    git, checkout, ['status', '--porcelain', '-z', '--untracked-files=all'], { ...OPTIONS, maxBytes: 256 * 1024 },
-  ));
+  const dirtyFiles =
+    checkout === undefined
+      ? []
+      : parseStatus(
+          await run(git, checkout, ['status', '--porcelain', '-z', '--untracked-files=all'], {
+            ...OPTIONS,
+            maxBytes: 256 * 1024,
+          }),
+        );
   return {
     branch,
     head,
@@ -154,49 +190,98 @@ function parseStatus(output: string): { path: string; status: string }[] {
   return files;
 }
 
-async function commits(git: GitRunner, repo: string, range: string): Promise<{ commits: ProjectBranchCommit[]; truncated: boolean }> {
-  const stdout = await run(git, repo, ['log', `--max-count=${MAX_COMMITS + 1}`, '--format=%H%x00%s%x00%an%x00%aI', range], {
-    ...OPTIONS, maxBytes: 512 * 1024,
-  });
-  const rows = stdout.trim().split('\n').filter(Boolean).map((row) => {
-    const [sha = '', subject = '', author = '', at = ''] = row.split('\0');
-    return { sha, subject, author, at };
-  });
+async function commits(
+  git: GitRunner,
+  repo: string,
+  range: string,
+): Promise<{ commits: ProjectBranchCommit[]; truncated: boolean }> {
+  const stdout = await run(
+    git,
+    repo,
+    ['log', `--max-count=${MAX_COMMITS + 1}`, '--format=%H%x00%s%x00%an%x00%aI', range],
+    {
+      ...OPTIONS,
+      maxBytes: 512 * 1024,
+    },
+  );
+  const rows = stdout
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((row) => {
+      const [sha = '', subject = '', author = '', at = ''] = row.split('\0');
+      return { sha, subject, author, at };
+    });
   return { commits: rows.slice(0, MAX_COMMITS), truncated: rows.length > MAX_COMMITS };
 }
 
-async function getMergeBase(git: GitRunner, repo: string, a: string, b: string): Promise<string | null> {
-  const result = await git.run(repo, ['merge-base', a, b], { ...OPTIONS, okCodes: [0, 1], maxBytes: 4096 });
+async function getMergeBase(
+  git: GitRunner,
+  repo: string,
+  a: string,
+  b: string,
+): Promise<string | null> {
+  const result = await git.run(repo, ['merge-base', a, b], {
+    ...OPTIONS,
+    okCodes: [0, 1],
+    maxBytes: 4096,
+  });
   if (result.timedOut) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.timeout);
   return result.code === 0 && SHA_PATTERN.test(result.stdout.trim()) ? result.stdout.trim() : null;
 }
 
 async function changedFiles(git: GitRunner, repo: string, base: string, a: string, b: string) {
   const [aFiles, bFiles] = await Promise.all([
-    nameOnly(git, repo, base, a), nameOnly(git, repo, base, b),
+    nameOnly(git, repo, base, a),
+    nameOnly(git, repo, base, b),
   ]);
   const paths = new Set([...aFiles, ...bFiles]);
-  return [...paths].sort().map((path) => ({ path, inA: aFiles.has(path), inB: bFiles.has(path), conflict: false }));
+  return [...paths]
+    .sort()
+    .map((path) => ({ path, inA: aFiles.has(path), inB: bFiles.has(path), conflict: false }));
 }
 
-async function nameOnly(git: GitRunner, repo: string, base: string, head: string): Promise<Set<string>> {
-  const output = await run(git, repo, ['diff', '--name-only', '-z', base, head, '--'], { ...OPTIONS, maxBytes: 512 * 1024 });
+async function nameOnly(
+  git: GitRunner,
+  repo: string,
+  base: string,
+  head: string,
+): Promise<Set<string>> {
+  const output = await run(git, repo, ['diff', '--name-only', '-z', base, head, '--'], {
+    ...OPTIONS,
+    maxBytes: 512 * 1024,
+  });
   return new Set(output.split('\0').filter(Boolean));
 }
 
-async function mergeTree(git: GitRunner, repo: string, a: string, b: string): Promise<{ clean: boolean; conflicts: ProjectBranchCompareConflict[] }> {
+async function mergeTree(
+  git: GitRunner,
+  repo: string,
+  a: string,
+  b: string,
+): Promise<{ clean: boolean; conflicts: ProjectBranchCompareConflict[] }> {
   // Without --no-messages, -z output goes on past the file names with git's merge messages.
-  const result = await git.run(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b], {
-    ...OPTIONS, okCodes: [0, 1], maxBytes: PROJECT_BRANCH_COMPARE_MAX_BYTES,
-  });
+  const result = await git.run(
+    repo,
+    ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b],
+    {
+      ...OPTIONS,
+      okCodes: [0, 1],
+      maxBytes: PROJECT_BRANCH_COMPARE_MAX_BYTES,
+    },
+  );
   if (result.timedOut) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.timeout);
-  if (!result.ok || result.truncated) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.failed);
+  if (!result.ok || result.truncated)
+    throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.failed);
   if (result.code === 0) return { clean: true, conflicts: [] };
   const [tree = '', ...paths] = result.stdout.split('\0').filter(Boolean);
   if (!SHA_PATTERN.test(tree)) throw new LibraryUserError(PROJECT_BRANCH_COMPARE_TEXT.failed);
   const conflicts: ProjectBranchCompareConflict[] = [];
   for (const file of [...new Set(paths)].slice(0, 100)) {
-    const blob = await run(git, repo, ['cat-file', '-p', `${tree}:${file}`], { ...OPTIONS, maxBytes: 256 * 1024 });
+    const blob = await run(git, repo, ['cat-file', '-p', `${tree}:${file}`], {
+      ...OPTIONS,
+      maxBytes: 256 * 1024,
+    });
     conflicts.push({ file, hunks: parseConflictHunks(blob).slice(0, MAX_CONFLICT_HUNKS) });
   }
   return { clean: false, conflicts };
@@ -214,12 +299,20 @@ function parseConflictHunks(content: string): { line: number; ours: string; thei
     while (end < lines.length && !(lines[end] ?? '').startsWith('>>>>>>>')) end += 1;
     if (end >= lines.length) continue;
     // With merge.conflictStyle diff3/zdiff3 the ours side is followed by `||||||| base`: only ours is kept.
-    const baseMarker = lines.slice(index + 1, separator).findIndex((line) => line.startsWith('|||||||'));
+    const baseMarker = lines
+      .slice(index + 1, separator)
+      .findIndex((line) => line.startsWith('|||||||'));
     const oursEnd = baseMarker < 0 ? separator : index + 1 + baseMarker;
     hunks.push({
       line: index + 1,
-      ours: lines.slice(index + 1, oursEnd).slice(0, MAX_HUNK_LINES).join('\n'),
-      theirs: lines.slice(separator + 1, end).slice(0, MAX_HUNK_LINES).join('\n'),
+      ours: lines
+        .slice(index + 1, oursEnd)
+        .slice(0, MAX_HUNK_LINES)
+        .join('\n'),
+      theirs: lines
+        .slice(separator + 1, end)
+        .slice(0, MAX_HUNK_LINES)
+        .join('\n'),
     });
     index = end;
   }

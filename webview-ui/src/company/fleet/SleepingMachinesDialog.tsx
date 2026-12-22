@@ -32,7 +32,12 @@ export function SleepingMachinesDialog({
   return createPortal(
     <div className="company-ui">
       <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button type="button" aria-label="Đóng danh sách máy ngủ" onClick={onClose} className="absolute inset-0 cursor-default bg-black/40" />
+        <button
+          type="button"
+          aria-label="Đóng danh sách máy ngủ"
+          onClick={onClose}
+          className="absolute inset-0 cursor-default bg-black/40"
+        />
         <div
           role="dialog"
           aria-modal="true"
@@ -50,10 +55,15 @@ export function SleepingMachinesDialog({
           </header>
           <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
             {machines.map((machine) => (
-              <li key={machine.agentId} className="flex items-center gap-2 rounded bg-well px-2 py-1.5">
+              <li
+                key={machine.agentId}
+                className="flex items-center gap-2 rounded bg-well px-2 py-1.5"
+              >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-mono text-text">{machine.agentId}</span>
-                  <span className="block text-2xs text-text-muted">Lần cuối thấy: {lastSeenLabel(machine.receivedAt)}</span>
+                  <span className="block text-2xs text-text-muted">
+                    Lần cuối thấy: {lastSeenLabel(machine.receivedAt)}
+                  </span>
                 </span>
                 <CompanyButton
                   type="button"

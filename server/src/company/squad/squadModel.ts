@@ -651,7 +651,9 @@ export function buildLeaderPrompt(input: LeaderPromptInput): string {
           '- Không giao việc không đảo ngược như gộp main, deploy, xoá dữ liệu hoặc xử lý secret; đưa việc đó vào câu hỏi cuối.',
           '- Khi done, note là tổng kết cho người dùng: từng repo đã làm gì, nhánh/worktree, test; phần còn lại; mục "Cần bạn quyết:" với danh sách đánh số hoặc "Không có".',
           ...(input.history.some((event) => event.message?.startsWith('Trả lời của bạn:'))
-            ? ['- Đã có câu trả lời của người dùng ở lịch sử; phải tính đến câu trả lời đó trong lượt này.']
+            ? [
+                '- Đã có câu trả lời của người dùng ở lịch sử; phải tính đến câu trả lời đó trong lượt này.',
+              ]
             : []),
         ]
       : [
@@ -733,7 +735,8 @@ function parseStoredRun(value: unknown): StoredSquadRun | null {
     (fromWorkItemId !== undefined && !isUuid(fromWorkItemId)) ||
     (value['compact'] !== undefined && typeof value['compact'] !== 'boolean') ||
     (value['closed'] !== undefined && typeof value['closed'] !== 'boolean') ||
-    (value['extraTurns'] !== undefined && (!isCount(value['extraTurns']) || value['extraTurns'] > 5))
+    (value['extraTurns'] !== undefined &&
+      (!isCount(value['extraTurns']) || value['extraTurns'] > 5))
   ) {
     return null;
   }

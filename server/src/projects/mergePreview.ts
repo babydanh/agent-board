@@ -11,7 +11,9 @@ export interface ProjectMergePreviewServices {
   readonly git: GitRunner;
 }
 
-export function createProjectMergePreviewServices(runtime: { readonly runProcess: ProcessRunner }): ProjectMergePreviewServices {
+export function createProjectMergePreviewServices(runtime: {
+  readonly runProcess: ProcessRunner;
+}): ProjectMergePreviewServices {
   return { git: createGitRunner(runtime.runProcess) };
 }
 
@@ -21,6 +23,8 @@ export async function previewProjectMerge(
   deps: ProjectModuleDeps<ProjectMergePreviewServices>,
 ): Promise<ProjectMergePreviewResultMessage> {
   const tree = await deps.loadTree();
-  const knownRepos = tree.nodes.filter((node) => node.kind === 'repository' && node.path).map((node) => node.path as string);
+  const knownRepos = tree.nodes
+    .filter((node) => node.kind === 'repository' && node.path)
+    .map((node) => node.path as string);
   return previewBranchMerge(request, { git: deps.services.git, knownRepos });
 }

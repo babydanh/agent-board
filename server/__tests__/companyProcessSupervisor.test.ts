@@ -3,8 +3,11 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
 import {
+  type CommandRunner,
+  createDefaultProbe,
   type ProcessProbeResult,
   ProcessSupervisor,
+  readStartTimes,
   type RegisterRunInput,
   type SupervisedRunPorts,
   type SupervisedRunRecord,
@@ -571,7 +574,8 @@ describe('pause, restart and shutdown ordering', () => {
     const record = await supervisor.restart('run-restart', 3);
 
     expect(calls).toEqual(['abort', 'isQuiescent', 'persist', 'closePty']);
-    expect(terminations).toEqual([1400]);
+    // Windows: one taskkill /T /F. POSIX: SIGTERM, then SIGKILL since the probe still reads it alive.
+    expect(terminations).toEqual(process.platform === 'win32' ? [1400] : [1400, 1400]);
     expect(record.runEpoch).toBe(4);
     expect(record.state).toBe('stopped');
     expect(record.interrupted).toBe(true);
@@ -838,4 +842,63 @@ describe('startup reconciliation', () => {
     expect(terminations).toEqual([]);
     expect(supervisor.trackedCount).toBe(0);
   });
+});
+
+describe('default probe without /proc (macOS ps)', () => {
+  /** A pid no procfs lists, so the probe falls back to `ps` on every platform. */
+  const PID = 2_000_000_000;
+  const IMAGE_PATH = '/Users/runner/hostedtoolcache/node/22.12.0/arm64/bin/node';
+
+  /**
+   * BSD `ps -o`: every column but the last is cut to its width, and `comm` (the full image
+   * path on macOS) is 16 wide; the last column prints whole.
+   */
+  const bsdPs: CommandRunner = async (_file, args) => {
+    const columns = (args[args.indexOf('-o') + 1] ?? '').split(',').map((c) => c.replace('=', ''));
+    const values: Record<string, string> = { comm: IMAGE_PATH, etime: '00:07', pgid: String(PID) };
+    const cells = columns.map((column, index) => {
+      const value = values[column] ?? '-';
+      return index === columns.length - 1 || column !== 'comm' ? value : value.slice(0, 16);
+    });
+    return { ok: true, stdout: `${cells.join(' ')}\n`, stderr: '' };
+  };
+
+  it('reads the whole image path and the process group from macOS ps', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      const result = await createDefaultProbe(bsdPs)(PID);
+      expect(result.kind === 'running' && result.identity.imageName).toBe(IMAGE_PATH);
+      expect(result.kind === 'running' && result.identity.processGroupId).toBe(PID);
+    } finally {
+      if (platform) Object.defineProperty(process, 'platform', platform);
+    }
+  });
+});
+
+describe('readStartTimes', () => {
+  it(
+    'gives the start time of every process that runs and leaves out a pid that names none',
+    async () => {
+      const before = Date.now();
+      const child = spawnChild();
+      const exited = childExit(child);
+      try {
+        const pid = child.pid ?? 0;
+        // Above every pid limit, so it never names a process.
+        const starts = await readStartTimes([pid, 2_147_483_647, process.pid]);
+        expect([...starts.keys()].sort()).toEqual([pid, process.pid].sort());
+        // The same reading a stop makes, within the slack of a coarse source.
+        const probed = await createDefaultProbe()(pid);
+        const start = probed.kind === 'running' ? probed.identity.startTime : null;
+        expect(Math.abs((starts.get(pid) ?? 0) - (start ?? 0))).toBeLessThanOrEqual(2_000);
+        expect(starts.get(pid)).toBeGreaterThan(before - 3_000);
+        expect(starts.get(process.pid)).toBeLessThanOrEqual((starts.get(pid) ?? 0) + 2_000);
+      } finally {
+        child.kill('SIGKILL');
+        await exited;
+      }
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
 });

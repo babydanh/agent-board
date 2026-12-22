@@ -59,22 +59,28 @@ describe('parseFastHandoffResult', () => {
   });
 
   it('rejects exit 2 with the script refusal line', () => {
-    expect(() => parseFastHandoffResult({
-      code: 2,
-      stdout: '>>> DUNG HANDOFF: khong tao duoc Issue',
-      stderr: '',
-    })).toThrow('DUNG HANDOFF');
+    expect(() =>
+      parseFastHandoffResult({
+        code: 2,
+        stdout: '>>> DUNG HANDOFF: khong tao duoc Issue',
+        stderr: '',
+      }),
+    ).toThrow('DUNG HANDOFF');
   });
 });
 
 describe('parseOrchestratorComment', () => {
   it('reads the status summary and log link from the marker comment', () => {
-    expect(parseOrchestratorComment([
-      '**OMP Orchestrator:**',
-      '✅ Hoàn tất trên cloud',
-      '- repo: nhánh omp/issue-42, 3 file khác main',
-      'Log: https://github.com/babydanh/agent-orchestrator/actions/runs/123',
-    ].join('\n'))).toEqual({
+    expect(
+      parseOrchestratorComment(
+        [
+          '**OMP Orchestrator:**',
+          '✅ Hoàn tất trên cloud',
+          '- repo: nhánh omp/issue-42, 3 file khác main',
+          'Log: https://github.com/babydanh/agent-orchestrator/actions/runs/123',
+        ].join('\n'),
+      ),
+    ).toEqual({
       summary: '✅ Hoàn tất trên cloud',
       logUrl: 'https://github.com/babydanh/agent-orchestrator/actions/runs/123',
     });
@@ -91,7 +97,9 @@ describe('cloud helper formatting and parsing', () => {
   it('writes the handoff template fields and appends updates without replacing prior notes', () => {
     const fresh = updateCloudHandoff(undefined, item, '2026-05-01T08:30:00.000Z');
     expect(fresh).toContain('# Handoff: Sửa API');
-    expect(fresh).toContain('Cập nhật: 2026-05-01 08:30 · bởi: omp · nhánh: squad-42 · OpenSpec: không có');
+    expect(fresh).toContain(
+      'Cập nhật: 2026-05-01 08:30 · bởi: omp · nhánh: squad-42 · OpenSpec: không có',
+    );
     expect(fresh).toContain('Xong khi: Kiểm thử API đạt');
     expect(fresh).toContain('| note | Đã thử API | 2026-05-01T08:00:00.000Z |');
     expect(fresh).toContain('## Ràng buộc đang có\n- không đổi (đã so)');
@@ -107,26 +115,44 @@ describe('cloud helper formatting and parsing', () => {
   });
 
   it('lists unlinked handoff Issues and parses paginated orchestrator comments', () => {
-    const issues = parseOpenCloudIssues(JSON.stringify([
-      {
-        number: 42,
-        title: '[Handoff] Sửa API',
-        url: 'https://github.com/babydanh/agent-orchestrator/issues/42',
-        createdAt: '2026-05-01T08:00:00Z',
-        body: '- **Repo mục tiêu**: D:\\work\\repo',
-      },
-      { number: 43, title: '[Bug] khác', url: 'url', createdAt: '2026-05-01T08:00:00Z' },
-    ]), new Set([42]));
+    const issues = parseOpenCloudIssues(
+      JSON.stringify([
+        {
+          number: 42,
+          title: '[Handoff] Sửa API',
+          url: 'https://github.com/babydanh/agent-orchestrator/issues/42',
+          createdAt: '2026-05-01T08:00:00Z',
+          body: '- **Repo mục tiêu**: D:\\work\\repo',
+        },
+        { number: 43, title: '[Bug] khác', url: 'url', createdAt: '2026-05-01T08:00:00Z' },
+      ]),
+      new Set([42]),
+    );
     expect(issues).toEqual([]);
-    expect(parseOpenCloudIssues(JSON.stringify([{
-      number: 42,
-      title: '[Handoff] Sửa API',
-      url: 'https://github.com/babydanh/agent-orchestrator/issues/42',
-      createdAt: '2026-05-01T08:00:00Z',
-      body: '- **Repo mục tiêu**: D:\\work\\repo',
-    }]), new Set())).toMatchObject([{ repo: 'D:\\work\\repo', state: 'running' }]);
-    expect(parseOrchestratorComments(JSON.stringify([[{
-      body: '**OMP Orchestrator:**\nHoàn tất\nLog: https://github.com/actions/runs/1',
-    }]]))).toMatchObject({ summary: 'Hoàn tất', logUrl: 'https://github.com/actions/runs/1' });
+    expect(
+      parseOpenCloudIssues(
+        JSON.stringify([
+          {
+            number: 42,
+            title: '[Handoff] Sửa API',
+            url: 'https://github.com/babydanh/agent-orchestrator/issues/42',
+            createdAt: '2026-05-01T08:00:00Z',
+            body: '- **Repo mục tiêu**: D:\\work\\repo',
+          },
+        ]),
+        new Set(),
+      ),
+    ).toMatchObject([{ repo: 'D:\\work\\repo', state: 'running' }]);
+    expect(
+      parseOrchestratorComments(
+        JSON.stringify([
+          [
+            {
+              body: '**OMP Orchestrator:**\nHoàn tất\nLog: https://github.com/actions/runs/1',
+            },
+          ],
+        ]),
+      ),
+    ).toMatchObject({ summary: 'Hoàn tất', logUrl: 'https://github.com/actions/runs/1' });
   });
 });

@@ -10,7 +10,15 @@ import { FolderTag } from './FolderTag.js';
 
 const CLOSE_FALLBACK = 'Không đóng được Issue này.';
 
-export function CloudIssueCard({ card, index, client }: { card: BoardCloudIssue; index: number; client: CompanyClient }) {
+export function CloudIssueCard({
+  card,
+  index,
+  client,
+}: {
+  card: BoardCloudIssue;
+  index: number;
+  client: CompanyClient;
+}) {
   const { issue } = card;
   const now = useNow();
   const command = useCommandDialog(client);
@@ -50,7 +58,12 @@ export function CloudIssueCard({ card, index, client }: { card: BoardCloudIssue;
       {confirming ? (
         <span className="flex flex-wrap items-center gap-1.5 text-2xs text-text-muted">
           Đóng Issue trên GitHub? Nhánh {branch} vẫn giữ.
-          <CompanyButton size="sm" className="text-danger" data-testid="cloud-issue-close-confirm" onClick={close}>
+          <CompanyButton
+            size="sm"
+            className="text-danger"
+            data-testid="cloud-issue-close-confirm"
+            onClick={close}
+          >
             Đóng
           </CompanyButton>
           <CompanyButton size="sm" onClick={() => setConfirming(false)}>

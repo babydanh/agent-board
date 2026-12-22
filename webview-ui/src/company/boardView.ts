@@ -36,7 +36,7 @@ import { type AgentBoardCard, buildAgentCards } from './agentBoard.js';
 import type { CompanyViewState } from './companyState.js';
 import type { CompanyLaneId } from './constants.js';
 import { COMPANY_LANE_LABELS, COMPANY_LANE_ORDER } from './constants.js';
-import { type FolderIdentity,showsAllFolders } from './folderIdentity.js';
+import { type FolderIdentity, showsAllFolders } from './folderIdentity.js';
 import { foldersInView, samePath } from './folderView.js';
 import { squadLaneFor, visibleSquadRuns } from './squadView.js';
 import { isParkedAssignee } from './workItemReviewView.js';
@@ -290,7 +290,9 @@ function busyWithOwnTurn(item: WorkItem, agents: readonly HerdrAgent[]): boolean
   const worktree = item.worktree.path;
   const pane = agents.find((agent) => agent.paneId === item.assignee.paneId);
   if (pane?.status !== 'working') return false;
-  return [pane.worktreeRoot, pane.cwd].some((path) => path !== undefined && samePath(path, worktree));
+  return [pane.worktreeRoot, pane.cwd].some(
+    (path) => path !== undefined && samePath(path, worktree),
+  );
 }
 
 const OWN_TURN_REASON = 'Agent đang làm việc này; lời nhắn tiếp sẽ gửi khi lượt này xong.';
@@ -339,11 +341,17 @@ function cloudIssueCards(state: CompanyViewState): BoardCloudIssue[] {
   const showAll = showsAllFolders(state);
   const cards = foldersInView(state, Object.keys(state.workItems)).flatMap((workspacePath) => {
     const folder = showAll ? workItemFolderIdentity(state, workspacePath) : null;
-    return workItemsOf(state, workspacePath).cloudIssues.map((issue) => ({ issue, workspacePath, folder }));
+    return workItemsOf(state, workspacePath).cloudIssues.map((issue) => ({
+      issue,
+      workspacePath,
+      folder,
+    }));
   });
-  return cards.sort((left, right) =>
-    Number(right.issue.state === 'finished') - Number(left.issue.state === 'finished') ||
-    right.issue.createdAt.localeCompare(left.issue.createdAt));
+  return cards.sort(
+    (left, right) =>
+      Number(right.issue.state === 'finished') - Number(left.issue.state === 'finished') ||
+      right.issue.createdAt.localeCompare(left.issue.createdAt),
+  );
 }
 
 /** The squad runs the board shows, as cards: each one's lane, heading and proposed rows. */

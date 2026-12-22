@@ -41,10 +41,16 @@ export function McpPage() {
   }, []);
 
   const snapshot = state.mcp;
-  const isLoading = snapshot === null && Object.values(state.pending).some((request) => request.type === 'librarySnapshotRequest' && request.section === 'mcp');
+  const isLoading =
+    snapshot === null &&
+    Object.values(state.pending).some(
+      (request) => request.type === 'librarySnapshotRequest' && request.section === 'mcp',
+    );
   const servers = (snapshot?.servers ?? []).filter((server) => {
-    const matchesTool = filter === 'all' || server.tools.includes(filter as LibraryMcpServer['tools'][number]);
-    const search = `${server.name} ${server.commandName ?? ''} ${server.endpoint ?? ''}`.toLocaleLowerCase();
+    const matchesTool =
+      filter === 'all' || server.tools.includes(filter as LibraryMcpServer['tools'][number]);
+    const search =
+      `${server.name} ${server.commandName ?? ''} ${server.endpoint ?? ''}`.toLocaleLowerCase();
     return matchesTool && search.includes(query.trim().toLocaleLowerCase());
   });
   const commandResult = checkingRequestId ? state.commandResults[checkingRequestId] : undefined;
@@ -60,10 +66,7 @@ export function McpPage() {
   }, [commandResult]);
 
   return (
-    <LibraryPage
-      title="MCP"
-      description="Xem các máy chủ MCP đã cấu hình cho omp, Claude và agy."
-    >
+    <LibraryPage title="MCP" description="Xem các máy chủ MCP đã cấu hình cho omp, Claude và agy.">
       <LibraryToolbar
         query={query}
         onQueryChange={setQuery}
@@ -86,9 +89,11 @@ export function McpPage() {
       {!isLoading && servers.length === 0 && (
         <LibraryEmpty
           title={snapshot ? 'Không tìm thấy máy chủ MCP' : 'Chưa có máy chủ MCP'}
-          description={snapshot
-            ? 'Thử đổi bộ lọc hoặc từ khóa tìm kiếm.'
-            : 'Các máy chủ đã cấu hình sẽ xuất hiện tại đây.'}
+          description={
+            snapshot
+              ? 'Thử đổi bộ lọc hoặc từ khóa tìm kiếm.'
+              : 'Các máy chủ đã cấu hình sẽ xuất hiện tại đây.'
+          }
         />
       )}
       {servers.length > 0 && (
@@ -100,19 +105,24 @@ export function McpPage() {
             >
               <div className="flex items-start justify-between gap-3">
                 <h2 className="min-w-0 break-words font-medium text-text">{server.name}</h2>
-                <span className={`shrink-0 rounded-full px-2 py-1 text-2xs ${
-                  server.status === 'connected'
-                    ? 'bg-status-success/10 text-status-success'
-                    : server.status === 'error'
-                      ? 'bg-danger/10 text-danger'
-                      : 'bg-well text-text-muted'
-                }`}>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-1 text-2xs ${
+                    server.status === 'connected'
+                      ? 'bg-status-success/10 text-status-success'
+                      : server.status === 'error'
+                        ? 'bg-danger/10 text-danger'
+                        : 'bg-well text-text-muted'
+                  }`}
+                >
                   {STATUS_LABELS[server.status]}
                 </span>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {server.tools.map((tool) => (
-                  <span key={tool} className="rounded-full bg-well px-2 py-1 text-2xs text-text-muted">
+                  <span
+                    key={tool}
+                    className="rounded-full bg-well px-2 py-1 text-2xs text-text-muted"
+                  >
                     {TOOL_LABELS[tool]}
                   </span>
                 ))}
@@ -122,8 +132,8 @@ export function McpPage() {
               </div>
               <p className="mt-3 break-all text-xs text-text-secondary">
                 {server.transport === 'stdio'
-                  ? server.commandName ?? 'Lệnh không xác định'
-                  : server.endpoint ?? 'Địa chỉ không xác định'}
+                  ? (server.commandName ?? 'Lệnh không xác định')
+                  : (server.endpoint ?? 'Địa chỉ không xác định')}
               </p>
               <button
                 type="button"

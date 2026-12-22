@@ -47,7 +47,9 @@ if (screen && token) {
 
   const connect = (): void => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${protocol}//${window.location.host}${SHARE_WS_PREFIX}/${encodeURIComponent(token)}`);
+    const socket = new WebSocket(
+      `${protocol}//${window.location.host}${SHARE_WS_PREFIX}/${encodeURIComponent(token)}`,
+    );
     socket.onopen = () => setStatus('Đang xem trực tiếp');
     socket.onmessage = (event: MessageEvent) => {
       const frame = parseServerFrame(String(event.data));
