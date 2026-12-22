@@ -63,11 +63,12 @@ pub fn quit(app: &AppHandle) {
     let app = app.clone();
     async_runtime::spawn(async move {
         let server = app.state::<Server>();
-        // Held until the exit, so nothing starts again meanwhile.
         let mut running = server.running.lock().await;
         if let Some(old) = running.take() {
             old.shutdown().await;
         }
+        // Never released: `exit` only asks the event loop, and nothing may start until it obeys.
+        std::mem::forget(running);
         app.exit(0);
     });
 }
@@ -98,12 +99,17 @@ async fn start(app: &AppHandle) -> Result<Running, String> {
         .map_err(|error| format!("Không khởi động được: {error}"))
 }
 
-/// Serves on `port`, or on a free one when another program has it.
+/// Serves on `port`, or on a free one when another program has it or Windows reserved it.
 async fn serve(home: PathBuf, page: PathBuf, port: u16) -> io::Result<Running> {
     let mut config = Config::new(home, page);
     config.port = port;
     match orchestra::serve(config.clone()).await {
-        Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+            ) =>
+        {
             config.port = 0;
             orchestra::serve(config).await
         }
@@ -151,14 +157,14 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = taken.local_addr().unwrap().port();
-        let served = async_runtime::block_on(async {
+        let bound = async_runtime::block_on(async {
             let server = serve(root.clone(), root.clone(), port).await.unwrap();
-            let served = server.port;
+            let bound = server.port;
             server.shutdown().await;
-            served
+            bound
         });
         let _ = std::fs::remove_dir_all(&root);
-        assert!(served != 0 && served != port);
+        assert!(bound != 0 && bound != port);
     }
 
     #[test]

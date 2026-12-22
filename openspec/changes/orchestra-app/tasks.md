@@ -34,5 +34,6 @@
   - Files: sửa `rust/apps/desktop/**`.
 - [x] 4.2 End to end with the real CLI and the mock API; RAM measured.
   - Done 2026-12-23: `node tools/e2e-app.mjs <Orchestra.exe> tools/mock_api.py <out>` exit 0 (real Claude Code, mock API, page driven in headless Edge, then the app on the same home). Private memory with 4 idle conductors: app 6 MB + WebView2 219 MB with the window open, app 5 MB with it closed; one conductor running with two subagents: claude 166 MB.
-- [ ] 4.3 reviewer + security-reviewer: no open P0-P2.
+- [x] 4.3 reviewer + security-reviewer: no open P0-P2.
+  - Done 2026-12-23: the core was read by reviewer and security-reviewer, the page by react-reviewer, the shell by reviewer; no P0/P1 open, shell P2 (reserved port) fixed. Open, for the user: a project's own hooks run without a trust question (P2). Open P3: changes of the last second are lost when Windows logs off.
 - [ ] 4.4 The user runs one real job on their signed-in account.
