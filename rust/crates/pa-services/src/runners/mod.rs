@@ -22,7 +22,6 @@ mod exec;
 mod machine;
 mod mcp;
 mod run;
-pub mod tree;
 mod turn;
 mod wire;
 
@@ -32,6 +31,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+pub use pa_os::tree;
 
 use pa_domain::company::agy::cli as agy_cli;
 use pa_domain::company::claude::cli::{self as claude_cli, RunArgs};

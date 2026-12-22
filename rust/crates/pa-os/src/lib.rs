@@ -11,3 +11,4 @@ pub mod sqlite;
 pub mod supervisor;
 pub mod system;
 pub mod term_mirror;
+pub mod tree;

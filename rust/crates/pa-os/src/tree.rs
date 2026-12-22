@@ -51,7 +51,7 @@ struct Shared {
     ended: Mutex<bool>,
     /// The job that holds the tree, until a stop or a release.
     #[cfg(windows)]
-    job: Mutex<Option<pa_os::job::KillOnCloseJob>>,
+    job: Mutex<Option<crate::job::KillOnCloseJob>>,
     /// Whether a job held the tree, so a missing one means "already stopped", not "never had one".
     #[cfg(windows)]
     contained: bool,
@@ -83,9 +83,16 @@ fn off_thread(work: impl FnOnce() + Send + 'static) {
 /// The spawn error; `NotFound` when the program is not on PATH.
 pub fn spawn_tree(program: &OsStr, args: &[String], cwd: &Path) -> io::Result<Spawned> {
     let mut command = Command::new(program);
+    command.args(args).current_dir(cwd);
+    spawn_command(command)
+}
+
+/// As [`spawn_tree`], for a command whose environment the caller changed.
+///
+/// # Errors
+/// The spawn error; `NotFound` when the program is not on PATH.
+pub fn spawn_command(mut command: Command) -> io::Result<Spawned> {
     command
-        .args(args)
-        .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -102,7 +109,7 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("the process ended before it started"))?;
-    let job = pa_os::job::KillOnCloseJob::new()
+    let job = crate::job::KillOnCloseJob::new()
         .and_then(|job| job.assign_pid(pid).map(|()| job))
         .ok();
     // Resumed whether or not the job took it: a suspended process would hang the run.
@@ -230,7 +237,7 @@ impl Shared {
 /// process into it. A job still holding one after the wait (a child that outlived the root) is
 /// leaked on purpose, one kernel handle per such run; see `Tree::release`.
 #[cfg(windows)]
-fn close_once_empty(job: pa_os::job::KillOnCloseJob) {
+fn close_once_empty(job: crate::job::KillOnCloseJob) {
     for _ in 0..RELEASE_CHECKS {
         if job.active_processes().is_ok_and(|count| count == 0) {
             drop(job);
@@ -255,7 +262,7 @@ impl Drop for Shared {
 /// `taskkill /PID <pid> /T /F` by its system path, output ignored.
 #[cfg(windows)]
 fn taskkill(pid: u32) {
-    let program = pa_os::system::system_program("taskkill.exe");
+    let program = crate::system::system_program("taskkill.exe");
     let _ = std::process::Command::new(program)
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
@@ -305,7 +312,7 @@ fn terminate(pid: u32) {
 /// Runs the `kill` program with `args`; whether it succeeded.
 #[cfg(not(windows))]
 fn signal(args: &[&str]) -> bool {
-    std::process::Command::new(pa_os::system::system_program("kill"))
+    std::process::Command::new(crate::system::system_program("kill"))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

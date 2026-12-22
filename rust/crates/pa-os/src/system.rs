@@ -1,10 +1,36 @@
 //! Programs that ship with the operating system.
 
+use std::fmt::Write as _;
+use std::io;
 use std::path::PathBuf;
 
 /// The system directory when Windows cannot say (it always can in practice).
 #[cfg(windows)]
 const FALLBACK_SYSTEM_DIR: &str = r"C:\Windows\System32";
+
+/// A fresh UUID v4 from the OS CSPRNG (`crypto.randomUUID`).
+///
+/// # Errors
+///
+/// The OS random source failed.
+pub fn random_uuid() -> io::Result<String> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = bytes.iter().fold(String::with_capacity(32), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    });
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
 
 /// `<system directory>\<name>` (`GetSystemDirectoryW`, normally
 /// `C:\Windows\System32`). A program run by this path cannot be shadowed by a
