@@ -181,3 +181,4 @@ Cách nhận biết: tiến trình khởi động sau lần cuối phiên ghi v�
 - Còn mở: Node có cùng thứ tự ghi trong `recordRunIdentity`/`recordRunIdle` (companyRuntime.ts:1474, 1939); chưa sửa vì ngoài phạm vi.
 - Còn mở: `a_chat_prompt_runs_omp_and_a_dead_child_crashes_its_session` đòi dòng log đầu là "Phiên đã khởi động."; đỏ một lần khi ép lần ghi lúc start chậm 50 ms. Chưa thấy đỏ khi không chèn trễ.
 - Ràng buộc: không đổi (đã so).
+- Kết quả trên a1dfd5b2: Rust 50972056749 (PR) và 50972046822 (push), CI 50972056860 xanh hết. Ba job Engine Rust chạy contract 26/26 file và E2E [binary] đạt ngay lần đầu, log ghi "board served by the rust engine". Đã tick 0.7 và 3.10; hai P3 còn mở ghi ở dòng Done của 3.10.
