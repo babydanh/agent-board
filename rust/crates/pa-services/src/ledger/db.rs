@@ -331,6 +331,7 @@ fn query<T>(
     mut build: impl FnMut(&Row<'_>) -> Option<T>,
 ) -> rusqlite::Result<Vec<T>> {
     let mut statement = db.prepare(sql)?;
+    let columns = statement.column_count();
     let mut rows = statement.query(rusqlite::params_from_iter(params))?;
     let mut out = Vec::new();
     let mut read = 0;
@@ -339,6 +340,13 @@ fn query<T>(
             break;
         }
         read += 1;
+        for column in 0..columns {
+            // Text that is not UTF-8 is a damaged ledger, not an absent value.
+            if let ValueRef::Text(text) = row.get_ref(column)? {
+                std::str::from_utf8(text)
+                    .map_err(|error| rusqlite::Error::Utf8Error(column, error))?;
+            }
+        }
         out.extend(build(&Row(row)));
     }
     Ok(out)
@@ -460,6 +468,22 @@ mod tests {
             ),
             ("", Some(7), None, Some("idle"))
         );
+    }
+
+    /// Text that is not UTF-8 is a damaged ledger: the whole read fails, as it did with named cells.
+    #[test]
+    fn text_that_is_not_utf_8_should_make_the_ledger_unreadable() {
+        let (dir, file) = fixture("bad-text");
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch("UPDATE sessions SET cwd = CAST(x'41ff' AS TEXT)")
+            .unwrap();
+        drop(db);
+        let mut source = Source::new(file);
+        let rows = source.session_rows().len();
+        let state = source.status().state;
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!((rows, state), (0, LedgerDatabaseStatusState::Unreadable));
     }
 
     fn fixture(name: &str) -> (PathBuf, PathBuf) {
