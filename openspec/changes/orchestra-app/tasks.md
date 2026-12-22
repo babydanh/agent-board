@@ -6,13 +6,18 @@
 
 ## 2. Rust (lane A, branch feat/orchestra)
 
-- [ ] 2.1 Stream reader and state machine, pure. Tiêu chí: `cargo test -p pa-orchestra` exit 0 with the recorded stream and the fixtures.
+- [x] 2.1 Stream reader and state machine, pure. Tiêu chí: `cargo test -p pa-orchestra` exit 0 with the recorded stream and the fixtures.
   - Files: tạo `rust/crates/pa-orchestra/**`; sửa `rust/Cargo.toml`, `rust/Cargo.lock`. Nhận: 1.1.
-- [ ] 2.2 Process runner with a fake `claude` binary; resume, idle exit, stop, crash, not signed in. Tiêu chí: tests exit 0, no orphan process.
-- [ ] 2.3 Persistence. Tiêu chí: restart, corrupt-file and concurrent-write tests exit 0.
-- [ ] 2.4 Lean server `pa_server::orchestra::serve(config) -> Running { port, token_url, shutdown }` and `pixel-agents orchestra [--port] [--home]`. Tiêu chí: real-socket tests for auth, origin, caps, answer-once, log subscription exit 0.
+  - Done: `cargo test -p pa-orchestra` exit 0 (71 passed, 1 ignored: the real CLI test); new sample `contract/orchestra/subagent-permission.jsonl`.
+- [x] 2.2 Process runner with a fake `claude` binary; resume, idle exit, stop, crash, not signed in. Tiêu chí: tests exit 0, no orphan process.
+  - Done: `cargo test -p pa-orchestra --test service` exit 0 (13, child process ids checked gone); `--test real_cli -- --ignored` with Claude Code 2.1.355 and the mock exit 0.
+- [x] 2.3 Persistence. Tiêu chí: restart, corrupt-file and concurrent-write tests exit 0.
+  - Done: `cargo test -p pa-orchestra --test store` exit 0 (4); a second app on the same file is refused (`tests/service.rs`).
+- [x] 2.4 Lean server `pa_server::orchestra::serve(config) -> Running { port, token_url, shutdown }` and `pixel-agents orchestra [--port] [--home]`. Tiêu chí: real-socket tests for auth, origin, caps, answer-once, log subscription exit 0.
   - Files: tạo `rust/crates/pa-server/src/orchestra.rs`; sửa `rust/crates/pa-server/src/lib.rs`, `rust/crates/pa-cli/src/{main,args}.rs`.
+  - Done: `cargo test -p pa-server --test orchestra` exit 0 (9), `cargo test -p pa-cli` exit 0; `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` exit 0.
 - [ ] 2.5 Permission flags proven with the real CLI and the mock API.
+  - Partly done: `--permission-mode default` + `ask` rules + `permission.rs` proven, also in subagents and over a project's `acceptEdits` default (`--test real_cli -- --ignored` exit 0). Open: a user default of `bypassPermissions` was not run (the probe was blocked by the auto mode check).
 
 ## 3. Page (lane B, branch rs/orchestra-ui)
 
