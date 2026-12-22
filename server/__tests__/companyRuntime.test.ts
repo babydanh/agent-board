@@ -114,6 +114,9 @@ const LIVE_SESSION_DESCRIPTION = {
 
 const startedRunners: FakeRunner[] = [];
 
+/** What a fake runner waits for after it took a prompt; a test may hold it to keep a send open. */
+let promptDelivery: Promise<void> | undefined;
+
 function makeRunner(sessionId: string, runEpoch: number): FakeRunner {
   const runner: FakeRunner = {
     sessionId,
@@ -146,6 +149,7 @@ function makeRunner(sessionId: string, runEpoch: number): FakeRunner {
     ),
     sendPrompt: vi.fn(async (_epoch: number, prompt: { text: string; runEpoch?: number }) => {
       runner.prompts.push(prompt);
+      await promptDelivery;
     }),
     dispose: vi.fn(async () => {
       runner.disposed += 1;
@@ -163,6 +167,7 @@ function makeRunner(sessionId: string, runEpoch: number): FakeRunner {
 
 async function harness(overrides: Partial<CompanyRuntimeDeps> = {}): Promise<Harness> {
   startedRunners.length = 0;
+  promptDelivery = undefined;
   const store = await CompanyStore.open(WORKSPACE);
   const state: CompanyState = await store.load();
   const usageLedger = new UsageLedger();
@@ -882,7 +887,11 @@ describe('chat sessions', () => {
 
   // TC-REPORT-QUEUE-01: the Judge that passes the last task is still in its turn, and every live
   // runner is taken, so the report request has to wait for a slot instead of being dropped.
-  it('asks for the final report once a slot frees, when the last pass found every runner busy', async () => {
+  // TC-REPORT-QUEUE-02: a second session goes idle while that request is still being sent.
+  it.each([
+    ['01', 'a slot frees', false],
+    ['02', 'another slot frees during the send', true],
+  ])('TC-REPORT-QUEUE-%s asks once for the final report when %s', async (_id, _when, overlap) => {
     const h = await harness();
     const judgeId = await h.coordinator.openNewChat({ role: 'judge' });
     const passFrom = h.rpcHandler();
@@ -1017,9 +1026,26 @@ describe('chat sessions', () => {
     expect(verdict).toMatchObject({ accepted: true, taskStatus: 'done' });
     expect(reportAsks()).toEqual([]);
 
-    judge.listener?.({ kind: 'bridge', event: { k: 'quiescent', idle: true } } as never);
+    const goIdle = (runner: FakeRunner) =>
+      runner.listener?.({ kind: 'bridge', event: { k: 'quiescent', idle: true } } as never);
+    let sent = () => {};
+    if (overlap) {
+      promptDelivery = new Promise((resolve) => (sent = resolve));
+    }
+    goIdle(judge);
 
     await until(() => reportAsks().length > 0, 'the report request to reach a Judge');
+    if (overlap) {
+      const other = h.runners.find((runner) => runner.sessionId === busy[1])!;
+      goIdle(other);
+      await until(
+        () => h.coordinator.readState().sessions[other.sessionId]?.status !== 'busy',
+        'the second session to go idle',
+      );
+      // Long enough for a second drain to send its own copy.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      sent();
+    }
     expect(reportAsks()).toHaveLength(1);
   });
 

@@ -2014,7 +2014,29 @@ class NativeCompanyRuntime implements CompanyRuntime {
   /** Contracts whose report request is being sent or waits in the queue: one at a time each. */
   private readonly reportRequests = new Set<string>();
 
+  private drainingReviewers = false;
+  private drainReviewersAgain = false;
+
+  /**
+   * One drain at a time: two would both send the first request, and the second would then drop the
+   * next one unsent. A session that goes idle meanwhile asks for one more pass, since it may be the
+   * one to park.
+   */
   private async drainPendingReviewerDispatches(): Promise<void> {
+    this.drainReviewersAgain = true;
+    if (this.drainingReviewers) return;
+    this.drainingReviewers = true;
+    try {
+      while (this.drainReviewersAgain) {
+        this.drainReviewersAgain = false;
+        await this.sendPendingReviewerDispatches();
+      }
+    } finally {
+      this.drainingReviewers = false;
+    }
+  }
+
+  private async sendPendingReviewerDispatches(): Promise<void> {
     while (this.pendingReviewerDispatches.length > 0) {
       const pending = this.pendingReviewerDispatches[0];
       const sent = await this.sendReviewerDispatch(pending.role, pending.taskId, pending.attemptId);
