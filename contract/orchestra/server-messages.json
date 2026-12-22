@@ -1,0 +1,126 @@
+[
+  {
+    "type": "snapshot",
+    "orchestras": [
+      {
+        "id": "o1",
+        "name": "Cáo",
+        "folder": "C:/work/sporto",
+        "look": 0,
+        "state": "asking",
+        "jobs": [
+          {
+            "id": "j1",
+            "title": "Sửa lưu đội hình",
+            "after": [],
+            "state": "done",
+            "tail": [
+              "12 test qua"
+            ],
+            "startedAt": 1797950000000,
+            "endedAt": 1797950060000
+          },
+          {
+            "id": "j2",
+            "title": "Đưa lên nhánh",
+            "after": [
+              "j1"
+            ],
+            "state": "ask",
+            "tail": [
+              "git push origin fix"
+            ],
+            "ask": {
+              "id": "a1",
+              "kind": "permission",
+              "text": "Cho chạy lệnh này?",
+              "detail": "git push origin fix",
+              "options": [
+                {
+                  "value": "allow",
+                  "label": "Cho phép"
+                },
+                {
+                  "value": "deny",
+                  "label": "Không"
+                }
+              ],
+              "multi": false
+            },
+            "startedAt": 1797950061000
+          },
+          {
+            "id": "j3",
+            "title": "Soát lại",
+            "after": [
+              "j1",
+              "j2"
+            ],
+            "state": "wait",
+            "tail": []
+          }
+        ],
+        "chat": [
+          {
+            "id": "c1",
+            "at": 1797950000000,
+            "kind": "user",
+            "text": "Sửa lưu đội hình"
+          },
+          {
+            "id": "c2",
+            "at": 1797950000010,
+            "kind": "text",
+            "text": "Mình chia 3 phần."
+          },
+          {
+            "id": "c3",
+            "at": 1797950000020,
+            "kind": "job",
+            "jobId": "j1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "update",
+    "orchestra": {
+      "id": "o1",
+      "name": "Cáo",
+      "folder": "C:/work/sporto",
+      "look": 0,
+      "state": "signed_out",
+      "jobs": [],
+      "chat": [],
+      "error": "Claude Code chưa đăng nhập"
+    }
+  },
+  {
+    "type": "removed",
+    "id": "o1"
+  },
+  {
+    "type": "log",
+    "id": "o1",
+    "jobId": "j1",
+    "reset": true,
+    "lines": [
+      {
+        "seq": 1,
+        "at": 1797950000000,
+        "kind": "tool",
+        "text": "Read roster.service.ts"
+      }
+    ]
+  },
+  {
+    "type": "ack",
+    "commandId": "k1"
+  },
+  {
+    "type": "refused",
+    "commandId": "k2",
+    "message": "Không thấy thư mục"
+  }
+]

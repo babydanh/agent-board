@@ -1,0 +1,52 @@
+[
+  {
+    "commandId": "k1",
+    "type": "create",
+    "name": "Cáo",
+    "folder": "C:/work/sporto"
+  },
+  {
+    "commandId": "k2",
+    "type": "rename",
+    "id": "o1",
+    "name": "Cú"
+  },
+  {
+    "commandId": "k3",
+    "type": "remove",
+    "id": "o1"
+  },
+  {
+    "commandId": "k4",
+    "type": "send",
+    "id": "o1",
+    "text": "Thêm nút hoàn tác",
+    "jobId": "j1"
+  },
+  {
+    "commandId": "k5",
+    "type": "answer",
+    "id": "o1",
+    "askId": "a1",
+    "values": [
+      "allow"
+    ]
+  },
+  {
+    "commandId": "k6",
+    "type": "stop",
+    "id": "o1"
+  },
+  {
+    "commandId": "k7",
+    "type": "openLog",
+    "id": "o1",
+    "jobId": "j1"
+  },
+  {
+    "commandId": "k8",
+    "type": "closeLog",
+    "id": "o1",
+    "jobId": "j1"
+  }
+]
