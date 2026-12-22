@@ -201,6 +201,11 @@ class FakeRuntime implements CompanyRuntime {
     await this.effects.dispose();
   }
 
+  /** A board frame the owner's runtime emits when the company state moves on. */
+  stateChanged(revision: number): void {
+    this.emit({ type: 'companyStateChanged', revision, changes: [] });
+  }
+
   /** A frame the owner's runtime would emit for a live PTY. */
   terminalData(sessionId: string, runEpoch: number, seq: number): void {
     this.emit({
@@ -474,6 +479,24 @@ describe('workspace company host', () => {
     ).rejects.toMatchObject({ code: 'company_role_invalid' });
 
     expect(harness.runtime().openedChats).toEqual([]);
+  });
+
+  // TC-HOST-TAG-01: the board keys folder data by the frame's tag. A snapshot names the folder, so
+  // a live frame without it lands in another scope that no snapshot ever fills.
+  it('tags every live board frame with the folder its snapshot names, for owner and follower', async () => {
+    const owner = await harness.open();
+    const follower = await harness.open({ clientId: 'follower-surface' });
+
+    harness.runtime().stateChanged(1);
+
+    for (const host of [owner, follower]) {
+      const changes = () =>
+        harness.messages.get(host)!.filter((message) => message.type === 'companyStateChanged');
+      await until(() => changes().length > 0);
+      for (const change of changes()) {
+        expect(change).toMatchObject({ workspacePath: host.services.workspaceRoot });
+      }
+    }
   });
 
   it('gives a session to one viewer: the owner surface and a follower never both see it', async () => {

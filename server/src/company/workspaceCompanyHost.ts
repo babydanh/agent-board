@@ -1012,7 +1012,7 @@ async function releaseAfterSettled(
  * apart.
  */
 export async function openWorkspaceCompany(
-  options: WorkspaceCompanyHostOptions,
+  hostOptions: WorkspaceCompanyHostOptions,
 ): Promise<WorkspaceCompanyHost> {
   // One read answers the whole board: the host OMP's own `modelRoles` decide
   // what every Company role runs on. It happens here — once per surface start,
@@ -1022,16 +1022,34 @@ export async function openWorkspaceCompany(
   // OMP, an unreadable payload or a timeout keeps the documented fallback models
   // and says which in the line below.
   const modelRoles = await readCompanyModelRoles({
-    command: hostModelRolesCommand(options),
-    cwd: options.workspacePath,
+    command: hostModelRolesCommand(hostOptions),
+    cwd: hostOptions.workspacePath,
   });
   reportBoardModelRoles(modelRoles);
-  const store = await CompanyStore.open(options.workspacePath, modelRoles);
+  const store = await CompanyStore.open(hostOptions.workspacePath, modelRoles);
+  const options: WorkspaceCompanyHostOptions = {
+    ...hostOptions,
+    onMessage: (message) => hostOptions.onMessage(folderFrame(message, store.workspacePath)),
+  };
   const ownership = options.ownership ?? new CompanyOwnership();
   const role = await ownership.acquire(store.workspaceKey);
   return role === 'owner'
     ? openOwnerCompanyHost(options, store, ownership, modelRoles)
     : openFollowerCompanyHost(options, store, ownership);
+}
+
+/**
+ * A live frame as the board receives it: tagged with the folder that snapshots name, so both land
+ * in the same folder of the board. Terminal frames stay untagged, since the session's lease
+ * decides who gets them.
+ */
+export function folderFrame(
+  message: ServerMessage,
+  workspacePath: string,
+): ServerMessage & { workspacePath?: string } {
+  return COMPANY_HOST_TERMINAL_MESSAGE_TYPES[message.type] === true
+    ? message
+    : { ...message, workspacePath };
 }
 
 /**
