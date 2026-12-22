@@ -24,6 +24,7 @@ const FAKE_LINE = /fake claude (ready|bye|heard \[[^\]\r\n]*\])/g;
 
 let board: Board;
 let conn: WsConn;
+let readyFile: string;
 
 beforeAll(async () => {
   board = await launch({ fakes: ['claude'] });
@@ -32,6 +33,8 @@ beforeAll(async () => {
   if (process.platform === 'win32' && board.fakes) {
     fs.copyFileSync(path.join(board.fakes.bin, 'claude.exe'), path.join(board.fakes.bin, 'claude'));
   }
+  readyFile = path.join(board.fakes?.state ?? '', 'claude-ready');
+  board.fakes?.configure('claude', { readyFile });
   conn = await connect(board);
 }, 60_000);
 
@@ -83,6 +86,10 @@ async function session(): Promise<GoldenLine[]> {
   });
 
   const first = await terminalSocket(agentId);
+  // The fake speaks only once this socket has its screen, so its first line is live output: a
+  // program that spoke before the attach would rightly be in the replay instead.
+  await first.waitFor('replay', 0, WAIT_MS);
+  fs.writeFileSync(readyFile, '');
   await waitForLine(first, 'fake claude ready');
   lines.push({ send: { attach: 'first' }, replies: [shape(first.messages)] });
 
