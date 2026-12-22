@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+
+import { type Camera, camera, START } from '../../src/orchestra/camera.js';
+
+const size = { width: 1376, height: 824 };
+const small = { type: 'fit', box: { width: 888, height: 300 }, reserved: 82, list: false } as const;
+const huge = { ...small, box: { width: 3000, height: 900 } };
+const sized = camera(START, { type: 'resize', size });
+
+describe('camera', () => {
+  it('centres what fits and does not glide on the first fit', () => {
+    const c = camera(sized, small);
+    expect(c).toMatchObject({ k: 1.1, far: false, ease: false });
+    expect(c.x * 2 + 888 * 1.1).toBeCloseTo(size.width);
+    expect(camera(c, { ...small, box: { width: 900, height: 300 } }).ease).toBe(true);
+  });
+
+  it('switches to big titles once when the picture is large, and stays there', () => {
+    let c = camera(sized, huge);
+    expect(c.far).toBe(true);
+    // The far layout is smaller; even if it fits at 1:1 the titles must not flip back and forth.
+    for (let i = 0; i < 4; i++) c = camera(c, small);
+    expect(c.far).toBe(true);
+    expect(c.k).toBeLessThanOrEqual(0.9);
+    expect(camera(c, { type: 'refit' }).far).toBe(false);
+  });
+
+  it('leaves the picture alone after the user moved it, until asked to fit', () => {
+    const moved = camera(camera(sized, small), { type: 'pan', dx: 50, dy: -20 });
+    expect(camera(moved, huge)).toBe(moved);
+    const again: Camera = camera(camera(moved, { type: 'refit' }), small);
+    expect(again.held).toBe(false);
+    expect(again.x).toBeCloseTo(camera(sized, small).x);
+  });
+
+  it('zooms around the pointer, within limits', () => {
+    const c = camera(sized, small);
+    const at = { x: 300, y: 200 };
+    const under = (s: Camera) => [(at.x - s.x) / s.k, (at.y - s.y) / s.k];
+    const next = camera(c, { type: 'zoom', factor: 1.25, at, ease: true });
+    expect(next.k).toBeCloseTo(1.375);
+    expect(under(next)[0]).toBeCloseTo(under(c)[0]);
+    expect(under(next)[1]).toBeCloseTo(under(c)[1]);
+    let out = c;
+    for (let i = 0; i < 30; i++) out = camera(out, { type: 'zoom', factor: 0.8, ease: true });
+    expect(out.k).toBe(0.35);
+    expect(out.far).toBe(true);
+  });
+
+  it('shows a list at reading size on a phone', () => {
+    const phone = camera(START, { type: 'resize', size: { width: 375, height: 600 } });
+    const c = camera(phone, { ...small, box: { width: 264, height: 3000 }, list: true });
+    expect(c).toMatchObject({ k: 1, y: 56, far: false });
+  });
+});
