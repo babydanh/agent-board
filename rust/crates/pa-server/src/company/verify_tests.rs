@@ -629,7 +629,7 @@ async fn the_judge_publishes_the_report_of_a_finished_contract() {
 
 // TC-REPORT-03 (companyRuntime.ts:3399-3434, 2111-2118): the task rows, not the Contract's
 // embedded copies frozen at approval, decide whether every task is done and which attempts and
-// evidence the report cites (deliberate deviation: Node reads `contract.tasks` and refuses).
+// evidence the report cites.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_report_reads_the_live_task_rows() {
     let f = Fixture::open("report-live");

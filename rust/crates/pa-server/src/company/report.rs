@@ -7,10 +7,8 @@
 //! attempts' recorded changes, not from prose. Everything comes from `CompanyState`, so a report
 //! can be rebuilt after a crash.
 //!
-//! Deliberate deviation from Node (which reads `contract.tasks`): the tasks are the canonical task
-//! rows of the Contract's tasks (`live_tasks`), as `drainDispatch` does (companyRuntime.ts:
-//! 2111-2118); the embedded copies keep their approval-time status and attempt ids, so Node refuses
-//! every report and cites no attempt.
+//! The tasks are the canonical task rows of the Contract's tasks (`live_tasks`, Node's
+//! `liveContractTasks`); the embedded copies keep their approval-time status and attempt ids.
 //!
 //! Scope: per call; nothing is kept.
 
@@ -226,7 +224,7 @@ pub async fn publish_report(
                 format!("Unknown contract: {contract_id}."),
             ));
         };
-        // Deviation from Node (contract.tasks): the live rows decide, see the module doc.
+        // The live rows decide, see the module doc.
         let tasks = live_tasks(state, contract);
         if tasks.iter().any(|t| t.status != TaskStatus::Done) {
             return Err(refused(

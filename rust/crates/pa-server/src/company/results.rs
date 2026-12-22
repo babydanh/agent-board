@@ -765,8 +765,7 @@ async fn after_review(
     if passed && task_status == "done" {
         folder.runs.release_task(&input.task_id);
         // Publishing can start another Judge turn, so it runs after this call answers. It waits
-        // for a Judge like any reviewer dispatch (deviation: Node's dispatchReviewer drops it
-        // when the only Judge is still in this turn and no runner slot is free).
+        // for a Judge like any reviewer dispatch: the only one is often still in this turn.
         let (shared, task_id, attempt_id) = (
             Arc::clone(folder),
             input.task_id.clone(),
@@ -917,7 +916,7 @@ async fn ask_for_report(folder: &Folder, task_id: &str) -> Result<Option<Option<
         if state.reports.contains_key(&contract.id) {
             return Ok(None);
         }
-        // Deviation from Node 3391 (contract.tasks, frozen at approval): the live task rows decide.
+        // The live task rows decide: contract.tasks is frozen at approval.
         let open = crate::company::report::live_tasks(state, contract)
             .iter()
             .any(|t| t.status != TaskStatus::Done);

@@ -1077,8 +1077,7 @@ async fn a_qa_pass_goes_to_the_judge_and_its_pass_closes_the_task() {
 
 // TC-REVIEW-PASS-02 (companyRuntime.ts:3236-3243, 3388-3397 maybePublishReport): once the last task
 // of the Contract is done, a Judge is asked for the final report. The task rows decide, not the
-// Contract's embedded copies, which keep the status the Contract was approved with (deliberate
-// deviation: Node 3391 reads the copies and never asks; 2111-2118 already reads `state.tasks`).
+// Contract's embedded copies, which keep the status the Contract was approved with.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_last_done_task_asks_a_judge_for_the_report() {
     let f = Fixture::open("review-report");
@@ -1097,8 +1096,7 @@ async fn the_last_done_task_asks_a_judge_for_the_report() {
 // TC-REVIEW-REPORT-QUEUE-01 (companyRuntime.ts:3388-3397, 3114-3131): the report request waits for
 // a Judge like any reviewer dispatch. When the only Judge is still in the turn that passed the
 // last task and no live runner slot is free, an idle run is parked to make room (or the request
-// is queued, TC-REVIEW-REPORT-QUEUE-02) instead of being dropped (deliberate deviation: Node's
-// maybePublishReport uses dispatchReviewer and drops it).
+// is queued, TC-REVIEW-REPORT-QUEUE-02) instead of being dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_report_request_waits_for_a_judge() {
     let f = Fixture::open("review-report-queue");

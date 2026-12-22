@@ -6,11 +6,14 @@ import * as path from 'node:path';
 import type { Mock } from 'vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CompanyState } from '../../core/src/company.js';
+import type { CompanyState, Task } from '../../core/src/company.js';
 import type { ServerMessage } from '../../core/src/messages.js';
 import { CompanyError } from '../src/company/companyError.js';
 import type { CompanyRuntimeDeps } from '../src/company/companyRuntime.js';
-import { COMPANY_MODEL_CATALOG_TTL_MS } from '../src/company/constants.js';
+import {
+  COMPANY_MAX_LIVE_RUNNERS,
+  COMPANY_MODEL_CATALOG_TTL_MS,
+} from '../src/company/constants.js';
 import { SessionLog, sessionLogDirectory } from '../src/company/sessionLog.js';
 import { UsageLedger } from '../src/company/usageService.js';
 
@@ -875,6 +878,149 @@ describe('chat sessions', () => {
       allow: false,
       reason: 'Path resolves outside the canonical workspace.',
     });
+  });
+
+  // TC-REPORT-QUEUE-01: the Judge that passes the last task is still in its turn, and every live
+  // runner is taken, so the report request has to wait for a slot instead of being dropped.
+  it('asks for the final report once a slot frees, when the last pass found every runner busy', async () => {
+    const h = await harness();
+    const judgeId = await h.coordinator.openNewChat({ role: 'judge' });
+    const passFrom = h.rpcHandler();
+    const busy = [judgeId];
+    while (busy.length < COMPANY_MAX_LIVE_RUNNERS) busy.push(await h.coordinator.openNewChat());
+    const at = '2026-10-02T00:00:00.000Z';
+    const command = {
+      id: 'cmd-1',
+      executable: 'npm',
+      argv: ['test'],
+      cwd: '.',
+      timeoutSeconds: 60,
+    };
+    const task: Task = {
+      id: 'task-1',
+      code: 'PA-T0001',
+      contractId: 'contract-1',
+      phaseId: 'P1',
+      title: 'Write the file',
+      requirementIds: [],
+      dependsOn: [],
+      workstreamId: 'ws-1',
+      readScopes: [],
+      writeScopes: [],
+      sharedResources: [],
+      acceptance: ['crit-1'],
+      executionMode: 'session',
+      status: 'ready',
+      attemptIds: [],
+      routeReason: 'seeded',
+    };
+    const state = h.coordinator.readState();
+    await seed(h, [
+      ...busy.map((id) => ({
+        entity: 'session' as const,
+        op: 'put' as const,
+        id,
+        value: {
+          ...state.sessions[id]!,
+          status: 'busy' as const,
+          ...(id === judgeId ? { activeTaskId: task.id } : {}),
+        },
+      })),
+      {
+        entity: 'settings',
+        op: 'put',
+        id: 'settings',
+        value: {
+          ...state.settings,
+          verificationProfiles: {
+            'crit-1': {
+              id: 'profile-1',
+              criterionIds: ['crit-1'],
+              commands: [command],
+              prerequisites: [],
+              outputScopes: [],
+            },
+          },
+        },
+      },
+      {
+        entity: 'contract',
+        op: 'put',
+        id: 'contract-1',
+        value: {
+          id: 'contract-1',
+          code: 'PA-C0001',
+          revision: 1,
+          promptIds: [],
+          requirements: [],
+          phases: [{ id: 'P1', title: 'Build', ordinal: 0, taskIds: [], acceptanceIds: [] }],
+          // The embedded copy keeps the status it was approved with.
+          tasks: [task],
+          assumptions: [],
+          decisions: [],
+          acceptance: [
+            {
+              id: 'crit-1',
+              requirementIds: [],
+              description: 'the file exists',
+              kind: 'command',
+              required: true,
+            },
+          ],
+          status: 'running',
+        },
+      },
+      {
+        entity: 'task',
+        op: 'put',
+        id: task.id,
+        value: { ...task, status: 'verifying', attemptIds: ['attempt-1'] },
+      },
+      {
+        entity: 'evidence',
+        op: 'put',
+        id: 'ev-1',
+        value: { id: 'ev-1', command, startedAt: at, endedAt: at, exitCode: 0 },
+      },
+      {
+        entity: 'attempt',
+        op: 'put',
+        id: 'attempt-1',
+        value: {
+          id: 'attempt-1',
+          taskId: task.id,
+          sessionId: 'worker-gone',
+          runEpoch: 1,
+          startedAt: at,
+          status: 'running',
+          changes: [],
+          evidenceIds: ['ev-1'],
+          qaVerdict: { verdict: 'pass' },
+        },
+      },
+    ] as Parameters<typeof seed>[1]);
+    const judge = h.runners.find((runner) => runner.sessionId === judgeId)!;
+    const reportAsks = () =>
+      h.runners.flatMap((runner) =>
+        runner.prompts.filter((prompt) => prompt.text.includes('Publish the final report')),
+      );
+
+    const verdict = await passFrom({
+      sessionId: judgeId,
+      runEpoch: judge.runEpoch,
+      method: 'company_tool',
+      toolCallId: 'call-1',
+      toolName: 'company_judge_result',
+      role: 'judge',
+      payload: { taskId: task.id, attemptId: 'attempt-1', verdict: 'pass', evidenceIds: ['ev-1'] },
+    } as never);
+    expect(verdict).toMatchObject({ accepted: true, taskStatus: 'done' });
+    expect(reportAsks()).toEqual([]);
+
+    judge.listener?.({ kind: 'bridge', event: { k: 'quiescent', idle: true } } as never);
+
+    await until(() => reportAsks().length > 0, 'the report request to reach a Judge');
+    expect(reportAsks()).toHaveLength(1);
   });
 
   it('runs a squad chat session opened under a role key on that role model, and a plain chat on its own', async () => {

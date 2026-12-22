@@ -240,6 +240,22 @@ describe('company report', () => {
     });
   });
 
+  // TC-REPORT-LIVE-01: the Contract's embedded task copies keep the state they were approved with.
+  it('reads the live task rows, not the copies frozen in the Contract at approval', () => {
+    const { state, doneTask } = fixture();
+    const contract = state.contracts[CONTRACT_ID];
+    const { sessionId: _sessionId, ...approved } = doneTask;
+    contract.requirements = [contract.requirements[0]];
+    contract.tasks = [{ ...approved, status: 'ready', attemptIds: [] }];
+
+    const report = buildCompanyReport(state, CONTRACT_ID, commands);
+
+    expect(report.requirements[0].result).toBe('satisfied');
+    expect(report.requirements[0].attemptIds).toEqual(doneTask.attemptIds);
+    expect(report.relatedChanges.map((change) => change.path)).toEqual(['src/companyFiles.ts']);
+    expect(report.sessions).toHaveLength(1);
+  });
+
   it('reports a missing contract rather than inventing an empty report', () => {
     const { state } = fixture();
 

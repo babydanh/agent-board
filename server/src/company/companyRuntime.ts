@@ -83,7 +83,7 @@ import {
   type NativeLaunchResolution,
   resolveNativeLaunch,
 } from './companyNativeLaunch.js';
-import { buildCompanyReport } from './companyReport.js';
+import { buildCompanyReport, liveContractTasks } from './companyReport.js';
 import type { CompanyStore } from './companyStore.js';
 import { runnerPtySessionId, RunnerTerminalGateway } from './companyTerminalGateway.js';
 import {
@@ -201,6 +201,9 @@ const IMAGE_MEDIA_TYPES: Readonly<Record<string, true>> = {
 
 /** Roles that review approved work rather than produce it. */
 type ReviewerRole = 'advisor' | 'qa' | 'judge';
+
+/** What the reviewer queue holds: a task for QA or the Judge, or a Judge's final report. */
+type QueuedReviewerRole = 'qa' | 'judge' | 'report';
 
 /** How many repair attempts a task gets before it is reported as blocked. */
 const MAX_REPAIR_ATTEMPTS = 3;
@@ -2003,18 +2006,18 @@ class NativeCompanyRuntime implements CompanyRuntime {
    * is kept here and retried whenever a session goes idle or is parked.
    */
   private readonly pendingReviewerDispatches: {
-    role: ReviewerRole;
+    role: QueuedReviewerRole;
     taskId: string;
     attemptId: string;
   }[] = [];
 
+  /** Contracts whose report request is being sent or waits in the queue: one at a time each. */
+  private readonly reportRequests = new Set<string>();
+
   private async drainPendingReviewerDispatches(): Promise<void> {
     while (this.pendingReviewerDispatches.length > 0) {
       const pending = this.pendingReviewerDispatches[0];
-      const sent =
-        pending.role === 'judge'
-          ? await this.dispatchJudgeForTask(pending.taskId, pending.attemptId)
-          : await this.dispatchQaForTask(pending.taskId, pending.attemptId);
+      const sent = await this.sendReviewerDispatch(pending.role, pending.taskId, pending.attemptId);
       if (sent) {
         this.pendingReviewerDispatches.shift();
         continue;
@@ -2232,14 +2235,16 @@ class NativeCompanyRuntime implements CompanyRuntime {
    * because every reviewer tool (`company_architecture_review`, `company_report`)
    * takes a contractId. A caller that named only the display code left the
    * reviewer unable to address the Contract it was asked to judge.
+   *
+   * Returns false when no session was free, so nothing was sent.
    */
   private async dispatchReviewer(
     role: ReviewerRole,
     contract: Contract,
     instruction: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const session = await this.acquireReviewerSession(role, this.workstreamOf(contract));
-    if (session === undefined) return;
+    if (session === undefined) return false;
     // The Advisor reviews a draft that exists only in company state, not in the
     // workspace, so the draft itself travels with the instruction. Seen live: an
     // Advisor told only the id asked the user for the Contract it was reviewing.
@@ -2267,6 +2272,7 @@ class NativeCompanyRuntime implements CompanyRuntime {
       delivery: 'prompt',
       attachments: [],
     });
+    return true;
   }
 
   private async acquireReviewerSession(
@@ -3112,14 +3118,11 @@ class NativeCompanyRuntime implements CompanyRuntime {
    * Returns true when there is nothing left to retry.
    */
   private async dispatchReviewerOrQueue(
-    role: ReviewerRole,
+    role: QueuedReviewerRole,
     taskId: string,
     attemptId: string,
   ): Promise<boolean> {
-    const send = async (): Promise<boolean> =>
-      role === 'judge'
-        ? await this.dispatchJudgeForTask(taskId, attemptId)
-        : await this.dispatchQaForTask(taskId, attemptId);
+    const send = (): Promise<boolean> => this.sendReviewerDispatch(role, taskId, attemptId);
     if (await send()) return true;
     // Waiting for the next idle transition deadlocked: the session that just
     // reported a result never goes idle on its own, so nothing would ever free a
@@ -3128,6 +3131,17 @@ class NativeCompanyRuntime implements CompanyRuntime {
     if ((await this.parkOneIdleSession()) && (await send())) return true;
     this.pendingReviewerDispatches.push({ role, taskId, attemptId });
     return false;
+  }
+
+  /** Sends one reviewer dispatch; false when no session was free for it. */
+  private async sendReviewerDispatch(
+    role: QueuedReviewerRole,
+    taskId: string,
+    attemptId: string,
+  ): Promise<boolean> {
+    if (role === 'judge') return this.dispatchJudgeForTask(taskId, attemptId);
+    if (role === 'qa') return this.dispatchQaForTask(taskId, attemptId);
+    return this.dispatchReportRequest(taskId);
   }
 
   /** QA asked to run one approved command; it runs for real and reports back. */
@@ -3237,7 +3251,7 @@ class NativeCompanyRuntime implements CompanyRuntime {
       // bridge will not deliver the verdict until the chain it starts finishes.
       if (task !== undefined) {
         queueMicrotask(() => {
-          void this.maybePublishReport(task.contractId).catch((error: unknown) => {
+          void this.maybePublishReport(task.contractId, input).catch((error: unknown) => {
             console.error('[Company] report publish failed.', error);
           });
         });
@@ -3385,15 +3399,40 @@ class NativeCompanyRuntime implements CompanyRuntime {
     });
   }
 
-  private async maybePublishReport(contractId: string): Promise<void> {
-    const contract = this.state().contracts[contractId];
-    if (contract === undefined) return;
-    if (contract.tasks.some((task) => task.status !== 'done')) return;
-    await this.dispatchReviewer(
-      'judge',
-      contract,
-      `Every task in ${contract.code} is done. Publish the final report with company_report.`,
-    );
+  /**
+   * Once every task of the Contract is done, a Judge is asked for the final report. The request
+   * waits for a Judge like any reviewer dispatch: the only one is often still in the turn that
+   * passed the last task.
+   */
+  private async maybePublishReport(contractId: string, last: ReviewerResultInput): Promise<void> {
+    const state = this.state();
+    const contract = state.contracts[contractId];
+    if (contract === undefined || this.reportRequests.has(contractId)) return;
+    if (liveContractTasks(state, contract).some((task) => task.status !== 'done')) return;
+    this.reportRequests.add(contractId);
+    try {
+      await this.dispatchReviewerOrQueue('report', last.taskId, last.attemptId);
+    } catch (error) {
+      this.reportRequests.delete(contractId);
+      throw error;
+    }
+  }
+
+  /** Asks a Judge for the report of the task's Contract; true when nothing is left to send. */
+  private async dispatchReportRequest(taskId: string): Promise<boolean> {
+    const state = this.state();
+    const contract = state.contracts[state.tasks[taskId]?.contractId ?? ''];
+    if (contract === undefined) return true;
+    // A Judge may have published on its own while this request waited.
+    const sent =
+      state.reports[contract.id] !== undefined ||
+      (await this.dispatchReviewer(
+        'judge',
+        contract,
+        `Every task in ${contract.code} is done. Publish the final report with company_report.`,
+      ));
+    if (sent) this.reportRequests.delete(contract.id);
+    return sent;
   }
 
   private async publishReport(
@@ -3413,14 +3452,15 @@ class NativeCompanyRuntime implements CompanyRuntime {
     if (contract === undefined) {
       throw new OmpBridgeRpcError('contract_not_found', `Unknown contract: ${contractId}.`);
     }
-    if (contract.tasks.some((task) => task.status !== 'done')) {
+    const tasks = liveContractTasks(state, contract);
+    if (tasks.some((task) => task.status !== 'done')) {
       throw new OmpBridgeRpcError(
         'contract_incomplete',
         'A report can only be published for a Contract whose tasks are all done.',
       );
     }
     const commands = new Map<string, readonly string[]>();
-    for (const task of contract.tasks) {
+    for (const task of tasks) {
       for (const [criterionId, commandIds] of approvedCommandsByCriterion(state, task)) {
         commands.set(criterionId, commandIds);
       }

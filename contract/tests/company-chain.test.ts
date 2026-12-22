@@ -6,10 +6,9 @@
  * (the approved command runs for real) and passed by the Judge. The golden is the ordered tool
  * calls with the board's answers and the final state, recorded against the Node board.
  *
- * TC-CONTRACT-CHAIN-02 (--engine rust only): once the last task is done the Judge is asked for the
- * final report and publishes it. Node never asks (companyRuntime.ts:3391 reads the Contract's
- * embedded task copies, frozen at approval), so this half has no Node golden: the Rust host reads
- * the live task rows on purpose (results.rs maybe_publish_report, report.rs).
+ * TC-CONTRACT-CHAIN-02: once the last task is done the Judge is asked for the final report and
+ * publishes it. The live task rows decide on both engines, not the Contract's embedded copies,
+ * which keep the status they were approved with.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -19,14 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { connect, type GoldenLine, type Message, type WsConn } from '../src/client.js';
 import { OMP_FAKE_ENTRY } from '../src/fakes.js';
-import {
-  type Board,
-  boardCommand,
-  boardEngine,
-  DEFAULT_BOARD_CMD,
-  eventually,
-  launch,
-} from '../src/launch.js';
+import { type Board, boardCommand, DEFAULT_BOARD_CMD, eventually, launch } from '../src/launch.js';
 import { diff, normalize } from '../src/normalize.js';
 import { readGolden, writeGolden } from '../src/record.js';
 
@@ -229,21 +221,16 @@ describe('TC-CONTRACT-CHAIN-01 company chain', () => {
     expect(diff(readGolden(GOLDEN), lines)).toEqual([]);
   }, 200_000);
 
-  // TC-CONTRACT-CHAIN-02: Rust only (see the file comment); no Node golden by design.
-  it.skipIf(boardEngine() !== 'rust')(
-    'asks the Judge for the final report and publishes it (--engine rust)',
-    async () => {
-      await until('report', async () => ((await snapshot()) as Snapshot).reports.length > 0);
-      const published = steps().find((s) => s.tool === 'company_report');
-      expect(published?.isError).toBe(false);
-      expect(parsed(published?.text ?? '')).toMatchObject({ accepted: true, revision: 1 });
-      const [report] = ((await snapshot()) as Snapshot).reports;
-      expect((report.requirements as Message[]).map((r) => r.result)).toEqual(['satisfied']);
-      expect((report.verificationEvidenceIds as unknown[]).length).toBe(1);
-      expect(report.relatedChanges).toEqual([
-        { path: 'src/standings.txt', kind: 'create', summary: 'The standings.' },
-      ]);
-    },
-    120_000,
-  );
+  it('asks the Judge for the final report and publishes it', async () => {
+    await until('report', async () => ((await snapshot()) as Snapshot).reports.length > 0);
+    const published = steps().find((s) => s.tool === 'company_report');
+    expect(published?.isError).toBe(false);
+    expect(parsed(published?.text ?? '')).toMatchObject({ accepted: true, revision: 1 });
+    const [report] = ((await snapshot()) as Snapshot).reports;
+    expect((report.requirements as Message[]).map((r) => r.result)).toEqual(['satisfied']);
+    expect((report.verificationEvidenceIds as unknown[]).length).toBe(1);
+    expect(report.relatedChanges).toEqual([
+      { path: 'src/standings.txt', kind: 'create', summary: 'The standings.' },
+    ]);
+  }, 120_000);
 });
