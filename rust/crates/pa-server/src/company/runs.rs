@@ -1091,20 +1091,23 @@ impl Runs {
         if !images.is_empty() {
             prompt["images"] = json!(images);
         }
-        if let Some(run) = current {
-            let _ = run
-                .phase
-                .subscribe()
-                .wait_for(|p| *p != Phase::Starting)
-                .await;
-            return run
-                .bridge()?
-                .send_prompt(&prompt.to_string())
-                .await
-                .map_err(bridge_failure);
+        match current {
+            Some(run) => hand_over(&run, &prompt).await,
+            None => self.start_with(folder, &busy, prompt, dist_dir).await,
         }
+    }
+
+    /// The part of `dispatch` for a session (already recorded busy) that had no run: starts one
+    /// with the turn, once more after parking an idle session when the PTY host is full.
+    async fn start_with(
+        &self,
+        folder: &Folder,
+        busy: &CompanySession,
+        prompt: Value,
+        dist_dir: &Path,
+    ) -> Result<(), Failure> {
         let start = |prompt: Value| StartRequest {
-            session: &busy,
+            session: busy,
             first_turn: Some(prompt),
             persist: true,
             resume_file: None,
@@ -1116,6 +1119,15 @@ impl Runs {
                     return Err(error);
                 }
                 self.start(folder, start(prompt)).await.map(drop)
+            }
+            // Another start of this session registered its run first (a chat still opening): the
+            // turn is that run's. Refused, it would leave the session busy with nothing running.
+            Err(error) if error.code == "omp_runner_already_running" => {
+                let Some(run) = self.live(&busy.id, busy.run_epoch) else {
+                    return Err(error);
+                };
+                run.set_busy(true);
+                hand_over(&run, &prompt).await
             }
             other => other.map(drop),
         }
@@ -1262,6 +1274,19 @@ fn active_task(folder: &Folder, session_id: &str) -> Option<String> {
         .sessions
         .get(session_id)
         .and_then(|s| s.active_task_id.clone())
+}
+
+/// Gives a turn to a run that is up or still starting.
+async fn hand_over(run: &Run, prompt: &Value) -> Result<(), Failure> {
+    let _ = run
+        .phase
+        .subscribe()
+        .wait_for(|p| *p != Phase::Starting)
+        .await;
+    run.bridge()?
+        .send_prompt(&prompt.to_string())
+        .await
+        .map_err(bridge_failure)
 }
 
 /// `recordRunIdentity` (callers hold the queue).

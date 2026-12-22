@@ -620,6 +620,32 @@ async fn a_double_submit_starts_one_run_and_delivers_both_prompts() {
     f.until("idle", |f| f.session(&id)["status"] == "idle")
         .await;
 }
+// TC-RUNS-START-RACE-01: a prompt that found no run, because the session's own start had not
+// registered it yet, goes to that run; it is not refused with its session left busy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_that_loses_the_start_race_goes_to_the_run_that_won() {
+    let f = Fixture::open("start-race");
+    let id = live_chat(&f).await;
+    let mut busy = f.folder.store().state().sessions[&id].clone();
+    busy.status = super::CompanySessionStatus::Busy;
+    let change = json!({ "entity": "session", "op": "put", "id": id,
+                         "value": crate::company::coordinator::to_json(&busy) });
+    crate::company::coordinator::commit(
+        &f.folder,
+        vec![serde_json::from_value(change).expect("change")],
+    )
+    .expect("busy");
+    let prompt = json!({ "requestId": "r-late", "text": "late", "runEpoch": 1 });
+    f.folder
+        .runs
+        .start_with(&f.folder, &busy, prompt, std::path::Path::new(""))
+        .await
+        .expect("the live run takes the prompt");
+    f.until("idle", |f| f.session(&id)["status"] == "idle")
+        .await;
+    assert_eq!(turns_of(&id), ["late"]);
+    assert_eq!(f.spawned.lock().expect("spawned").len(), 1);
+}
 // TC-RUNS-JOBS-01: the same write for the same run waits once in the folder's job queue (it
 // reads the run when it runs), so a burst of events cannot grow the queue.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
