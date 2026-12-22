@@ -67,8 +67,14 @@ function freshEndpoint(): string {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pa-rpc-')), 'rpc.sock');
 }
 
-/** Starts the serve example with `env` (plus its RPC settings), serving `services` only. */
-export async function startServe(env: NodeJS.ProcessEnv, services: string): Promise<RustServe> {
+/**
+ * Starts the serve example with `env` (plus its RPC settings), serving `services` only, with no
+ * client yet: it serves one connection at a time, so a test whose board connects leaves it free.
+ */
+export async function spawnServe(
+  env: NodeJS.ProcessEnv,
+  services: string,
+): Promise<Omit<RustServe, 'client'>> {
   const endpoint = freshEndpoint();
   const secret = randomBytes(32).toString('hex');
   const child = spawn(await buildServe(), [], {
@@ -96,7 +102,14 @@ export async function startServe(env: NodeJS.ProcessEnv, services: string): Prom
       reject(error);
     });
   });
-  return { child, client: await RustRpcClient.connect({ endpoint, secret }), endpoint, secret };
+  return { child, endpoint, secret };
+}
+
+/** Starts the serve example and connects a client to it. */
+export async function startServe(env: NodeJS.ProcessEnv, services: string): Promise<RustServe> {
+  const serve = await spawnServe(env, services);
+  const { endpoint, secret } = serve;
+  return { ...serve, client: await RustRpcClient.connect({ endpoint, secret }) };
 }
 
 /**
@@ -127,9 +140,11 @@ export async function connectAgain(
   }
 }
 
-export async function stopServe(rust: RustServe | undefined): Promise<void> {
+export async function stopServe(
+  rust: (Omit<RustServe, 'client'> & Partial<Pick<RustServe, 'client'>>) | undefined,
+): Promise<void> {
   if (!rust) return;
-  rust.client.close();
+  rust.client?.close();
   if (rust.child.exitCode !== null) return;
   const exited = new Promise((resolve) => rust.child.once('exit', resolve));
   rust.child.kill();

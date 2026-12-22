@@ -24,7 +24,14 @@ import {
   rustTerminal,
 } from '../../src/rust/terminal.js';
 import { PtySessionManager } from '../../src/terminal/ptySessionManager.js';
-import { connectAgain, hasRust, type RustServe, startServe, stopServe } from './rustServe.js';
+import {
+  connectAgain,
+  hasRust,
+  type RustServe,
+  spawnServe,
+  startServe,
+  stopServe,
+} from './rustServe.js';
 
 // Compile-time check: Node's classes satisfy the ports the stub implements.
 const nodeManagerIsAPort: (manager: PtySessionManager) => PtySessionManagerPort = (m) => m;
@@ -115,9 +122,12 @@ const HELLO_EXIT_3 =
 const ECHO =
   "process.stdin.on('data', (d) => { for (const line of d.toString().split(/\\r|\\n/)) if (line) process.stdout.write('got:' + line + '\\r\\n'); }); setInterval(() => {}, 60000);";
 const LONG = "process.stdout.write('tc-long\\r\\n'); setInterval(() => {}, 60000);";
-/** Prints 1..count, one per line every few ms, then 'tc-count-done'. */
+/**
+ * Prints 1..count, one per line every few ms, then 'tc-count-done'. Paced by the clock: a Windows
+ * timer fires every ~15 ms at best, so each tick prints every line due by then.
+ */
 function counter(count: number, everyMs: number): string {
-  return `let n = 0; const t = setInterval(() => { n++; process.stdout.write(n + '\\r\\n'); if (n === ${count}) { clearInterval(t); process.stdout.write('tc-count-done\\r\\n'); setInterval(() => {}, 60000); } }, ${everyMs});`;
+  return `let n = 0; const start = Date.now(); const t = setInterval(() => { const due = Math.min(${count}, Math.floor((Date.now() - start) / ${everyMs})); while (n < due) { n++; process.stdout.write(n + '\\r\\n'); } if (n === ${count}) { clearInterval(t); process.stdout.write('tc-count-done\\r\\n'); setInterval(() => {}, 60000); } }, ${everyMs});`;
 }
 
 /** Numbers in the screen text, in order (an escape sequence, a cursor move say, separates two). */
@@ -499,8 +509,8 @@ describe.skipIf(!hasRust)('terminal stub + rust: --no-terminal', () => {
   it('TC-CONF-TERM-NOFLAG-01 --no-terminal disables the terminal even with terminal listed', async () => {
     const cli = path.join(REPO_ROOT, 'dist', 'cli.js');
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-term-noflag-'));
-    const serve = await startServe(process.env, 'terminal');
-    serve.client.close();
+    // The board is the only client: one closed just before could still hold the connection.
+    const serve = await spawnServe(process.env, 'terminal');
     const env: NodeJS.ProcessEnv = {};
     for (const [key, value] of Object.entries(process.env)) {
       if (!key.startsWith('PIXEL_AGENTS_')) env[key] = value;
@@ -517,19 +527,24 @@ describe.skipIf(!hasRust)('terminal stub + rust: --no-terminal', () => {
       PIXEL_AGENTS_RPC_GENERATION: '1',
       PIXEL_AGENTS_RUST_SERVICES: 'terminal',
     });
-    const port = String(40_000 + Math.floor(Math.random() * 20_000));
-    const board = spawn(process.execPath, [cli, '--port', port, '--no-terminal'], {
-      env,
-      cwd: home,
-    });
+    // Its own workspace: the default one is a real project on a developer's machine.
+    const args = [cli, '--no-terminal', '--workspace', home];
+    const board = spawn(process.execPath, args, { env, cwd: home });
+    const exited = new Promise((resolve) => board.once('exit', resolve));
     let output = '';
     board.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
     board.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
     try {
       // What a browser with the token is told: the + Agent button stays off.
       const discovery = path.join(home, '.pixel-agents', 'server.json');
-      await vi.waitFor(() => expect(fs.existsSync(discovery)).toBe(true), WAIT);
-      const { token } = JSON.parse(fs.readFileSync(discovery, 'utf-8')) as { token: string };
+      await vi.waitFor(() => {
+        expect(board.exitCode, output).toBeNull();
+        expect(fs.existsSync(discovery), output).toBe(true);
+      }, WAIT);
+      const { port, token } = JSON.parse(fs.readFileSync(discovery, 'utf-8')) as {
+        port: number;
+        token: string;
+      };
       const availability = await new Promise<Record<string, unknown>>((resolve, reject) => {
         const socket = new WebSocket(
           `ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`,
@@ -546,7 +561,6 @@ describe.skipIf(!hasRust)('terminal stub + rust: --no-terminal', () => {
       expect(availability.available).toBe(false);
       expect(output).toContain('Terminal disabled (--no-terminal)');
     } finally {
-      const exited = new Promise((resolve) => board.once('exit', resolve));
       board.kill();
       await exited;
       await stopServe(serve);
