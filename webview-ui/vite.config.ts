@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { buildSync } from 'esbuild';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Plugin } from 'vite';
+import type { Plugin, UserConfig } from 'vite';
 import { defineConfig } from 'vite';
 
 import { buildAssetIndex, buildFurnitureCatalog } from '../core/src/assets/build.ts';
@@ -149,7 +149,34 @@ function browserMockAssetsPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+/** Vite names the page after its source; a server looks for index.html. */
+function orchestraIndexPlugin(): Plugin {
+  return {
+    name: 'orchestra-index',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const page = bundle['orchestra.html'];
+      if (page) page.fileName = 'index.html';
+    },
+  };
+}
+
+/** The Orchestra page (`--mode orchestra`): its own small bundle, served by its server from "/". */
+const orchestra: UserConfig = {
+  plugins: [react(), orchestraIndexPlugin()],
+  // The Board's sprites and icons are not part of this page.
+  publicDir: false,
+  build: {
+    outDir: '../dist/orchestra',
+    emptyOutDir: true,
+    // The server's content policy allows files, not data: urls.
+    assetsInlineLimit: 0,
+    rolldownOptions: { input: path.resolve(__dirname, 'orchestra.html') },
+  },
+  base: './',
+};
+
+const board: UserConfig = {
   plugins: [tailwindcss(), react(), browserMockAssetsPlugin(), shareViewerPlugin()],
   server: {
     // Dev-only: allow reaching `vite --host` from another device on a
@@ -161,4 +188,6 @@ export default defineConfig({
     emptyOutDir: true,
   },
   base: './',
-});
+};
+
+export default defineConfig(({ mode }) => (mode === 'orchestra' ? orchestra : board));

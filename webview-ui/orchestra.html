@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The page URL carries the server token (?token=); never send it as a Referer. -->
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#0f1113" />
+    <title>Orchestra</title>
+  </head>
+  <body>
+    <!-- Faces of the conductors, drawn with <use> by Avatar.tsx; the coloured square is behind them. -->
+    <svg width="0" height="0" class="sprite" aria-hidden="true">
+      <symbol id="look-0" viewBox="0 0 48 48">
+        <path d="M9 9l10 8h10l10-8v17c0 9-7 14-15 14S9 35 9 26z" fill="#fff" fill-opacity=".95" />
+        <path
+          d="M9 26c5 0 9 3 15 14-8 0-15-5-15-14zM39 26c-5 0-9 3-15 14 8 0 15-5 15-14z"
+          fill="#33130a"
+          fill-opacity=".22"
+        />
+        <circle cx="18" cy="25" r="2.2" fill="#2a120b" />
+        <circle cx="30" cy="25" r="2.2" fill="#2a120b" />
+        <path d="M22 33h4l-2 2.6z" fill="#2a120b" />
+      </symbol>
+      <symbol id="look-1" viewBox="0 0 48 48">
+        <path d="M10 10l8 4h12l8-4v18c0 8-6 13-14 13s-14-5-14-13z" fill="#fff" fill-opacity=".95" />
+        <circle cx="18" cy="23" r="6" fill="#16355c" />
+        <circle cx="30" cy="23" r="6" fill="#16355c" />
+        <circle cx="19" cy="22" r="2.2" fill="#fff" />
+        <circle cx="31" cy="22" r="2.2" fill="#fff" />
+        <path d="M22 29h4l-2 4z" fill="#16355c" />
+      </symbol>
+      <symbol id="look-2" viewBox="0 0 48 48">
+        <circle cx="13" cy="15" r="4" fill="#fff" />
+        <circle cx="35" cy="15" r="4" fill="#fff" />
+        <rect x="10" y="12" width="28" height="28" rx="13" fill="#fff" />
+        <circle cx="18" cy="24" r="2.2" fill="#0d3529" />
+        <circle cx="30" cy="24" r="2.2" fill="#0d3529" />
+        <ellipse cx="24" cy="29" rx="3.4" ry="2.4" fill="#0d3529" />
+        <path
+          d="M8 29l7 1M8 34l7-1M40 29l-7 1M40 34l-7-1"
+          stroke="#0d3529"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="look-3" viewBox="0 0 48 48">
+        <path d="M24 6c8 5 11 11 11 18v6H13v-6c0-7 3-13 11-18z" fill="#fff" fill-opacity=".95" />
+        <path
+          d="M15 30v9M21 30v12M27 30v12M33 30v9"
+          stroke="#fff"
+          stroke-width="4"
+          stroke-linecap="round"
+        />
+        <circle cx="19" cy="23" r="2.4" fill="#3b1440" />
+        <circle cx="29" cy="23" r="2.4" fill="#3b1440" />
+      </symbol>
+      <symbol id="look-plain" viewBox="0 0 48 48">
+        <rect x="10" y="12" width="28" height="26" rx="10" fill="#fff" />
+        <circle cx="19" cy="25" r="2.4" fill="#222" />
+        <circle cx="29" cy="25" r="2.4" fill="#222" />
+      </symbol>
+    </svg>
+    <div id="root"></div>
+    <script type="module" src="/src/orchestra/main.tsx"></script>
+  </body>
+</html>

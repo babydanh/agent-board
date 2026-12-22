@@ -21,9 +21,11 @@
 
 ## 3. Page (lane B, branch rs/orchestra-ui)
 
-- [ ] 3.1 Page, state store, Canvas, Kanban, panel, create form. Tiêu chí: `npm run lint`, tsc, vitest exit 0; production build exit 0.
+- [x] 3.1 Page, state store, Canvas, Kanban, panel, create form. Tiêu chí: `npm run lint`, tsc, vitest exit 0; production build exit 0.
   - Files: tạo `webview-ui/orchestra.html`, `webview-ui/src/orchestra/**`, `webview-ui/test/orchestra/**`; sửa `webview-ui/vite.config.ts`, `webview-ui/package.json`, lockfile. Nhận: 1.1.
-- [ ] 3.2 Reconnect, disconnected and signed-out states, keyboard use, 375/768/1440 without overflow.
+  - Done: `tsc -b` 0, `npm run lint` 0, `npm test` 0 (1880 tests, 49 of this page), `npm run build:webview` 0; page JS 70.9 kB + CSS 4.6 kB gzip; Board output byte-identical.
+- [x] 3.2 Reconnect, disconnected and signed-out states, keyboard use, 375/768/1440 without overflow.
+  - Done: headless Edge over CDP against a mock socket: 43 interaction checks 0 failed, `responsive-check.ts` 320-2560 exit 0; not run yet against the Rust server.
 
 ## 4. App (after 2 and 3)
 
