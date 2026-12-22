@@ -721,3 +721,63 @@ fn what_is_saved_comes_back_with_the_unfinished_jobs_stopped() {
         "ids go on"
     );
 }
+
+#[test]
+fn a_turn_that_succeeds_clears_the_error_of_the_one_before() {
+    let failed = json!({ "type": "result", "is_error": true, "result": "quá tải" });
+    let (mut c, g) = running();
+    c.send("hai", None, 3).unwrap();
+    feed(&mut c, g, &failed, 4);
+    feed(&mut c, g, &init("s1"), 5);
+    feed(&mut c, g, &result(), 6);
+    assert_eq!(
+        (c.view().state, c.view().error),
+        (OrchestraState::Idle, None)
+    );
+}
+
+#[test]
+fn a_background_command_keeps_the_process_until_it_ends() {
+    let task = |subtype: &str| {
+        json!({ "type": "system", "subtype": subtype, "task_id": "b1", "tool_use_id": "u1",
+            "task_type": "local_bash", "is_backgrounded": true, "status": "completed" })
+    };
+    let (mut c, g) = running();
+    feed(&mut c, g, &task("task_started"), 3);
+    feed(&mut c, g, &result(), 4);
+    assert_eq!(c.view().state, OrchestraState::Idle);
+    assert_eq!(c.view().jobs, Vec::new(), "a command is no job");
+    assert_eq!(c.tick(10 * IDLE, IDLE), Vec::new());
+    feed(&mut c, g, &task("task_notification"), 10 * IDLE);
+    assert_eq!(c.tick(11 * IDLE - 1, IDLE), Vec::new());
+    assert_eq!(
+        c.tick(11 * IDLE, IDLE),
+        [Effect::CloseStdin { generation: g }]
+    );
+}
+
+#[test]
+fn a_death_between_two_messages_is_told() {
+    let (mut c, g) = running();
+    c.send("hai", None, 3).unwrap();
+    feed(&mut c, g, &result(), 4);
+    c.exited(g, "", 5);
+    assert_eq!(
+        c.view().state,
+        OrchestraState::Error,
+        "nobody handled the second one"
+    );
+}
+
+#[test]
+fn a_new_plan_leaves_no_edge_to_a_dropped_job() {
+    let plan = |text: &str| say(&format!("```plan\n{text}\n```"));
+    let (mut c, g) = running();
+    let first = r#"[{"id":"1","title":"A"},{"id":"2","title":"B","after":["1"]}]"#;
+    feed(&mut c, g, &plan(first), 3);
+    feed(&mut c, g, &started("2", "B"), 4);
+    feed(&mut c, g, &plan(r#"[{"id":"1","title":"C"}]"#), 5);
+    let jobs = c.view().jobs;
+    assert_eq!((jobs.len(), jobs[0].title.as_str()), (2, "B"));
+    assert_eq!(jobs[0].after, Vec::<String>::new());
+}

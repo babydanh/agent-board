@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -56,6 +57,8 @@ pub struct Config {
 pub struct Service {
     config: Config,
     store: Arc<Store>,
+    /// Keeps other apps off the file until the shutdown.
+    lock: Mutex<Option<File>>,
     state: Mutex<State>,
     /// Rings after every change.
     changes: watch::Sender<u64>,
@@ -103,14 +106,16 @@ impl Service {
     /// Reads the saved conductors and starts the timer and the saver. No process starts.
     ///
     /// # Errors
-    /// The saved file cannot be read; see [`Store::load`].
+    /// Another app uses the file, or it cannot be read; see [`Store::load`].
     pub async fn start(config: Config) -> io::Result<Arc<Self>> {
         let store = Arc::new(Store::new(config.file.clone()));
         let reader = Arc::clone(&store);
-        let content = tokio::task::spawn_blocking(move || reader.load()).await??;
+        let opened = tokio::task::spawn_blocking(move || Ok((reader.lock()?, reader.load()?)));
+        let (held, content) = opened.await.map_err(io::Error::other).flatten()?;
         let service = Arc::new(Self {
             config,
             store,
+            lock: Mutex::new(Some(held)),
             state: Mutex::new(State {
                 next: content.next.max(1),
                 conductors: content
@@ -335,7 +340,8 @@ impl Service {
         }
     }
 
-    async fn save(&self) {
+    /// Whether it worked.
+    async fn save(&self) -> bool {
         let content = {
             let state = lock(&self.state);
             Content {
@@ -345,9 +351,11 @@ impl Service {
         };
         let store = Arc::clone(&self.store);
         let saved = tokio::task::spawn_blocking(move || store.save(&content)).await;
-        if let Err(error) = saved.map_err(io::Error::other).flatten() {
+        let saved = saved.map_err(io::Error::other).flatten();
+        if let Err(error) = &saved {
             eprintln!("[Orchestra] could not save: {error}");
         }
+        saved.is_ok()
     }
 
     /// Stops every process, waits for their end, and saves. Commands are refused from now on.
@@ -380,6 +388,7 @@ impl Service {
             let _ = task.await;
         }
         self.save().await;
+        *lock(&self.lock) = None;
         self.ring();
     }
 }
@@ -403,7 +412,9 @@ async fn keep_saved(service: Arc<Service>) {
     loop {
         service.unsaved.notified().await;
         tokio::time::sleep(SAVE_PAUSE).await;
-        service.save().await;
+        if !service.save().await {
+            service.unsaved.notify_one();
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 //! Every process has a generation. An event of another generation than the live one is ignored, so
 //! a process that was stopped can say what it wants.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +15,8 @@ use crate::wire::{ChatBody, ChatItem, Job, JobState, LogKind, LogLine, Orchestra
 use crate::{permission, plan};
 
 const MAX_JOBS: usize = 40;
+/// Background commands remembered at once.
+const MAX_COMMANDS: usize = 100;
 const MAX_CHAT: usize = 200;
 const MAX_CHAT_BYTES: usize = 16 * 1024;
 const MAX_ERROR_BYTES: usize = 500;
@@ -87,6 +89,8 @@ struct Process {
     closing: bool,
     /// What was written before Claude showed the conversation is open.
     unconfirmed: Vec<String>,
+    /// Background commands that still run; the end of the process would end them.
+    commands: HashSet<String>,
 }
 
 /// One conductor.
@@ -408,6 +412,7 @@ impl Conductor {
             since: 0,
             closing: false,
             unconfirmed: lines,
+            commands: HashSet::new(),
         });
         self.touch();
         effects
@@ -504,7 +509,7 @@ impl Conductor {
             effects.extend(self.exited(generation, "", now));
             return effects;
         }
-        if active || now - process.since < idle_ms {
+        if active || !process.commands.is_empty() || now - process.since < idle_ms {
             return Vec::new();
         }
         self.close(now)
@@ -527,7 +532,8 @@ impl Conductor {
             return Vec::new();
         };
         let jobs_ran = self.jobs.iter().any(|job| job.wire.state.is_active());
-        let interrupted = (process.busy && !process.closing) || jobs_ran || !self.asks.is_empty();
+        let unanswered = process.busy || !process.unconfirmed.is_empty();
+        let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
         self.end_all(JobState::Failed, now);
         self.changed();
         if interrupted {
@@ -580,7 +586,15 @@ impl Conductor {
             Some("task_started") if event["subagent_type"].is_string() => {
                 self.on_started(event, now);
             }
+            Some("task_started") if event["is_backgrounded"] == true => {
+                if let (Some(process), Some(id)) = (&mut self.process, event["task_id"].as_str())
+                    && process.commands.len() < MAX_COMMANDS
+                {
+                    process.commands.insert(id.to_owned());
+                }
+            }
             Some("task_notification") => {
+                self.end_command(event["task_id"].as_str(), now);
                 let Some(at) =
                     self.job_named(event["task_id"].as_str(), event["tool_use_id"].as_str())
                 else {
@@ -594,6 +608,14 @@ impl Conductor {
                 self.end_job(at, state, now);
             }
             _ => {}
+        }
+    }
+
+    fn end_command(&mut self, task: Option<&str>, now: i64) {
+        if let (Some(process), Some(id)) = (&mut self.process, task)
+            && process.commands.remove(id)
+        {
+            process.since = now;
         }
     }
 
@@ -719,6 +741,10 @@ impl Conductor {
     /// A new plan replaces what is left of the one before.
     fn on_plan(&mut self, planned: Vec<plan::Entry>) {
         self.jobs.retain(|job| job.wire.state != JobState::Wait);
+        let kept: Vec<String> = self.jobs.iter().map(|job| job.wire.id.clone()).collect();
+        for job in &mut self.jobs {
+            job.wire.after.retain(|id| kept.contains(id));
+        }
         let mut ids: HashMap<String, String> = HashMap::new();
         for entry in planned {
             let id = self.new_id('j');
@@ -847,6 +873,8 @@ impl Conductor {
         }
         self.touch();
         if event["is_error"] != true {
+            self.error = None;
+            self.signed_out = false;
             return Vec::new();
         }
         let reason = event["result"].as_str().filter(|text| !text.is_empty());

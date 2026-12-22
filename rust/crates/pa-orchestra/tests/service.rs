@@ -413,3 +413,33 @@ async fn a_folder_must_exist_be_absolute_and_have_one_conductor() {
     assert_eq!((lab.last[1].name.as_str(), lab.last[1].look), ("Cú", 1));
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_service_on_the_same_file_is_refused_until_the_first_ends() {
+    let lab = Lab::new(LONG).await;
+    let second = Service::start(config(&lab.root, LONG)).await;
+    assert!(
+        second.is_err(),
+        "it would overwrite what the first one saves"
+    );
+    lab.service.shutdown().await;
+    let third = Service::start(config(&lab.root, LONG)).await.unwrap();
+    third.shutdown().await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_that_failed_is_tried_again() {
+    let lab = Lab::new(LONG).await;
+    let saved = lab.root.join("home").join("orchestra.json");
+    // Nothing can take the place of a folder that is not empty.
+    std::fs::create_dir_all(saved.join("x")).unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    std::fs::remove_dir_all(&saved).unwrap();
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !saved.is_file() {
+        assert!(tokio::time::Instant::now() < end, "never saved");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    lab.end().await;
+}

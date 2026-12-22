@@ -1,7 +1,7 @@
 //! `orchestra.json`: the conductors, their conversations and jobs. Written whole to a temporary file
 //! that then takes the place of the old one, so a reader never sees half a file.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -14,6 +14,8 @@ use crate::conductor::Saved;
 /// Windows refuses to replace a file another program holds open for a moment (a virus scanner).
 const RENAME_TRIES: u32 = 50;
 const RENAME_PAUSE: Duration = Duration::from_millis(20);
+
+const IN_USE: &str = "Orchestra đang mở ở nơi khác";
 
 /// The file's content.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -39,6 +41,23 @@ impl Store {
             path,
             writing: Mutex::new(()),
         }
+    }
+
+    /// Takes the file for one app at a time: a second one would overwrite what the first one saves.
+    /// Held until the returned file is dropped.
+    ///
+    /// # Errors
+    /// Another app holds it, or the folder cannot be written.
+    pub fn lock(&self) -> io::Result<File> {
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let lock = File::create(beside(&self.path, "lock"))?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => io::Error::other(IN_USE),
+            TryLockError::Error(error) => error,
+        })?;
+        Ok(lock)
     }
 
     /// What was saved; nothing when there is no file. A file that is not ours to read as JSON is
