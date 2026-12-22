@@ -773,8 +773,10 @@ function herdrConformance(implementation: HerdrImplementation): void {
 
       const sent = link.prompt('wA:p2', 'việc 1');
       await clock.whenScheduled(2000);
+      // Registered before the fire: the link can schedule again before the fire's answer is back.
+      const again = clock.whenScheduled(2000);
       await clock.fire(2000);
-      await clock.whenScheduled(2000);
+      await again;
       await clock.fire(2000);
       await sent;
 
