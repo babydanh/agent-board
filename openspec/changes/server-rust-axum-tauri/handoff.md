@@ -166,3 +166,18 @@ Cách nhận biết: tiến trình khởi động sau lần cuối phiên ghi v�
 - Không thêm chmod vào `ci.yml`: E2E macOS là bằng chứng của bản sửa.
 - Reviewer (Opus) soát 2f7852c2 và f8523322: không P0-P2. P3 chưa sửa: hook agy (ngoài repo) có thể ghi lại pid cũ, khi đó Dừng từ chối và báo "đã dừng".
 - Ràng buộc: không đổi (đã so).
+
+## Vòng CI 7: engine Rust trên CI (2026-12-22, 2723a07f..)
+
+- Lỗ hổng: không workflow nào đặt PIXEL_AGENTS_BOARD_CMD, nên contract và E2E [binary] trên CI đều chạy `node dist/cli.js`. Job mới `engine-rust` trong rust.yml (3 OS) build pa-cli release rồi chạy cả hai với `--engine rust`.
+- Bằng chứng engine: binary tự ghi pid của nó vào server.json; `--engine node` thì pid là của tiến trình Node con. PIXEL_AGENTS_EXPECT_ENGINE=rust làm TC-ENGINE-01 và company.spec đỏ khi Node phục vụ (đã thử: không đặt lệnh, và binary với `--engine node`, đều đỏ).
+
+| Mục                                                                              | Nguyên nhân gốc                                                                                                                                                                               | Đỏ → xanh                                                                                                                                                                      |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `the_sweep_does_not_park_a_run_someone_is_viewing` (Rust macOS, run 50963122425) | Danh tính của run được ghi hai lần: lúc start và ở job của sự kiện `session`. Lần đầu có thể đã mang đường dẫn, nên test đi tiếp, `age()` rồi job muộn ghi lại lastUsedAt. Viewer đã nhả đúng | Chèn trễ job 51-62 ms: đỏ cùng dạng, pool trả NotIdleLongEnough; test sweep theo timer và squad-chat cũng đỏ. Test chờ đủ hai lần ghi (`identity_settled`): xanh ở mọi mức trễ |
+| Lỗi sản phẩm lộ ra khi chèn trễ: lượt xong mà không có handoff                   | `record_identity` ghi "idle" lên hàng đang "busy", job idle phía sau thấy không còn "busy" nên bỏ qua: không handoff, không thả khoá task, không gọi reviewer đang chờ                        | TC-RUNS-IDENTITY-01 đỏ → xanh. Bốn test đỏ khi trễ 300 ms (reviewer chờ slot, Judge bận, yêu cầu báo cáo, prompt Director) cũng xanh                                           |
+| (review P2) prompt tới lúc phiên mới còn đang khởi động                          | `dispatch` nhận omp_runner_already_running, prompt mất và hàng kẹt "busy"                                                                                                                     | TC-RUNS-START-RACE-01 đỏ → xanh: lượt được giao cho run đã thắng                                                                                                               |
+
+- Còn mở: Node có cùng thứ tự ghi trong `recordRunIdentity`/`recordRunIdle` (companyRuntime.ts:1474, 1939); chưa sửa vì ngoài phạm vi.
+- Còn mở: `a_chat_prompt_runs_omp_and_a_dead_child_crashes_its_session` đòi dòng log đầu là "Phiên đã khởi động."; đỏ một lần khi ép lần ghi lúc start chậm 50 ms. Chưa thấy đỏ khi không chèn trễ.
+- Ràng buộc: không đổi (đã so).
