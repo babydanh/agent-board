@@ -1,6 +1,6 @@
 //! The real tree source of the projects engine: the ledger's activity database (read through the
 //! tree's own read-only reader) and git runner, its cached repo scans and overlap scans, the
-//! liveness of a session's process, the board sessions Node's open folders run, and transcript
+//! liveness of a session's own process, the board sessions Node's open folders run, and transcript
 //! facts. Each caller passes the options Node's caller passes (`ProjectTreeOptions`).
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,7 +14,7 @@ use crate::ledger::process::{RunOptions, RunResult};
 
 use super::ports::NodeReplica;
 use super::progress::{SessionFacts, TranscriptFacts};
-use super::session_stop::process_alive;
+use super::session_stop::{probe, session_alive};
 use super::tree::{Fut, TreeSource};
 
 /// The ledger as the projects engine reads it.
@@ -71,7 +71,7 @@ impl Reach {
         self != Self::Runtime
     }
 
-    /// `isAlive: processAlive`.
+    /// `processLiveness`.
     fn alive(self) -> bool {
         self != Self::Runtime
     }
@@ -143,8 +143,8 @@ impl TreeSource for EngineSource<'_> {
         Box::pin(async { Vec::new() })
     }
 
-    fn is_alive(&self, pid: i64) -> Option<bool> {
-        self.reach.alive().then(|| process_alive(pid))
+    fn is_alive(&self, pid: i64, row: &SessionRow) -> Option<bool> {
+        self.reach.alive().then(|| session_alive(&probe(pid), row))
     }
 
     fn board_session_for(&self, native_session_id: &str) -> Option<String> {

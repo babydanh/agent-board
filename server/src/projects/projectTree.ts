@@ -17,6 +17,7 @@ import type { AgentState } from '../types.js';
 import { EDIT_KINDS } from './projectDiffEngine.js';
 import { type Project, type ProjectNode, ProjectStore } from './projectStore.js';
 import type { SessionProgress, TranscriptFacts } from './sessionProgress.js';
+import { startedWithinSession } from './sessionStop.js';
 
 export interface ProjectSessionSnapshot {
   readonly engine: NonNullable<ProjectTreeNode['engine']>;
@@ -113,6 +114,8 @@ export interface ProjectTreeOptions {
   readonly git: GitRunner;
   /** Whether a ledger session's process still runs; a session whose process is gone is left out. Unset keeps every live row. */
   readonly isAlive?: (pid: number) => boolean;
+  /** When the processes now holding these pids started (ms), as far as the OS says. Unset trusts the pid alone. */
+  readonly startTimes?: (pids: readonly number[]) => Promise<ReadonlyMap<number, number>>;
   readonly agents?: Iterable<AgentState>;
   readonly herdrSessions?: () => readonly HerdrProjectSession[];
   readonly overlapScans?: () => Promise<readonly LedgerOverlapScan[]>;
@@ -944,13 +947,30 @@ export function pushSessions(
  */
 export function withDeadProcessesEnded(
   rows: readonly SessionRow[],
-  isAlive: ((pid: number) => boolean) | undefined,
+  isAlive: ((pid: number, row: SessionRow) => boolean) | undefined,
 ): readonly SessionRow[] {
   if (isAlive === undefined) return rows;
   return rows.flatMap((row) => {
-    if (row.endedAt !== null || row.pid === null || isAlive(row.pid)) return [row];
+    if (row.endedAt !== null || row.pid === null || isAlive(row.pid, row)) return [row];
     const endedAt = row.lastSeen ?? row.heartbeat ?? row.startedAt;
     return endedAt === null ? [] : [{ ...row, endedAt }];
+  });
+}
+
+/**
+ * The ledger's rows with every session whose process is gone ended, also when another process holds
+ * its pid now. A pid whose start time cannot be read keeps its row.
+ */
+export async function currentSessionRows(
+  options: Pick<ProjectTreeOptions, 'ledger' | 'isAlive' | 'startTimes'>,
+): Promise<readonly SessionRow[]> {
+  const rows = withDeadProcessesEnded(options.ledger.sessionRows(), options.isAlive);
+  if (options.startTimes === undefined) return rows;
+  const pids = new Set(rows.flatMap((row) => (row.endedAt === null ? (row.pid ?? []) : [])));
+  const starts = await options.startTimes([...pids]);
+  return withDeadProcessesEnded(rows, (pid, row) => {
+    const start = starts.get(pid);
+    return start === undefined || startedWithinSession(start, row) !== false;
   });
 }
 
@@ -1021,11 +1041,7 @@ export async function buildProjectTreeSnapshot(
 ): Promise<ProjectTreeSnapshot> {
   const state = await store.load();
   const panes = options.herdrSessions?.() ?? [];
-  const rows = withRecentlyEnded(
-    withDeadProcessesEnded(options.ledger.sessionRows(), options.isAlive),
-    panes,
-    Date.now(),
-  );
+  const rows = withRecentlyEnded(await currentSessionRows(options), panes, Date.now());
   const linked = linkHerdrPanes(
     annotateLedgerRows(rows, options.ledger, options.boardSessionFor),
     panes,

@@ -60,7 +60,7 @@ pub(crate) async fn build_tree(
     let now = now_ms();
     let panes = request.herdr_sessions.clone();
     let rows = with_recently_ended(
-        with_dead_processes_ended(source.session_rows(), |pid| source.is_alive(pid)),
+        with_dead_processes_ended(source.session_rows(), |pid, row| source.is_alive(pid, row)),
         &panes,
         now,
     );

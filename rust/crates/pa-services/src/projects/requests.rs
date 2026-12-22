@@ -13,7 +13,7 @@ use super::merge::preview_merge;
 use super::replies::{command_for, command_result, text};
 use super::session_link::SessionLink;
 use super::session_start::{start_session, task_name};
-use super::session_stop::{StopDeps, kill_tree, pid_to_stop, process_alive, protected_pids};
+use super::session_stop::{StopDeps, kill_tree, pid_to_stop, probe, protected_pids, session_alive};
 use super::session_wake::wake_session;
 use super::settings::{Change, apply_effective, change, resolve};
 use super::source::{LedgerLink, Reach};
@@ -171,7 +171,7 @@ impl ProjectsEngine {
         let session_id = text(call.msg, "sessionId").unwrap_or_default();
         let protected = protected_pids(&call.ports.replica());
         let deps = StopDeps {
-            is_alive: &process_alive,
+            probe: &probe,
             protected: &protected,
         };
         let pid = pid_to_stop(session_id, &link.session_rows(), &deps)?;
@@ -183,7 +183,9 @@ impl ProjectsEngine {
     pub(super) async fn session_wake(&self, call: &Call<'_>) -> Result<(), ProjectError> {
         let link = self.ledger_link(NO_LEDGER)?;
         // A killed session never wrote its end: its dead process is what says it ended.
-        let rows = with_dead_processes_ended(link.session_rows(), |pid| Some(process_alive(pid)));
+        let rows = with_dead_processes_ended(link.session_rows(), |pid, row| {
+            Some(session_alive(&probe(pid), row))
+        });
         let session_id = text(call.msg, "sessionId").unwrap_or_default();
         let prompt = text(call.msg, "prompt").unwrap_or_default();
         let ports = SessionLink {

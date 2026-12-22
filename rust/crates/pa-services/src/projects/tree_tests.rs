@@ -668,7 +668,7 @@ fn ends_a_live_row_whose_process_is_gone_when_it_was_last_seen() {
             r.ended_at = Some("2026-10-27 20:00:00".to_owned());
         }),
     ];
-    let ended = with_dead_processes_ended(rows, |pid| Some(pid == 1));
+    let ended = with_dead_processes_ended(rows, |pid, _| Some(pid == 1));
     let pairs: Vec<(&str, Option<&str>)> = ended
         .iter()
         .map(|row| (row.session_id.as_str(), row.ended_at.as_deref()))

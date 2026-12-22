@@ -7,6 +7,7 @@ import {
   createDefaultProbe,
   type ProcessProbeResult,
   ProcessSupervisor,
+  readStartTimes,
   type RegisterRunInput,
   type SupervisedRunPorts,
   type SupervisedRunRecord,
@@ -873,4 +874,31 @@ describe('default probe without /proc (macOS ps)', () => {
       if (platform) Object.defineProperty(process, 'platform', platform);
     }
   });
+});
+
+describe('readStartTimes', () => {
+  it(
+    'gives the start time of every process that runs and leaves out a pid that names none',
+    async () => {
+      const before = Date.now();
+      const child = spawnChild();
+      const exited = childExit(child);
+      try {
+        const pid = child.pid ?? 0;
+        // Above every pid limit, so it never names a process.
+        const starts = await readStartTimes([pid, 2_147_483_647, process.pid]);
+        expect([...starts.keys()].sort()).toEqual([pid, process.pid].sort());
+        // The same reading a stop makes, within the slack of a coarse source.
+        const probed = await createDefaultProbe()(pid);
+        const start = probed.kind === 'running' ? probed.identity.startTime : null;
+        expect(Math.abs((starts.get(pid) ?? 0) - (start ?? 0))).toBeLessThanOrEqual(2_000);
+        expect(starts.get(pid)).toBeGreaterThan(before - 3_000);
+        expect(starts.get(process.pid)).toBeLessThanOrEqual((starts.get(pid) ?? 0) + 2_000);
+      } finally {
+        child.kill('SIGKILL');
+        await exited;
+      }
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
 });

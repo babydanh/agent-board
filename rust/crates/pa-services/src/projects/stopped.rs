@@ -160,7 +160,8 @@ pub(crate) async fn list_stopped_sessions(
         .query
         .as_deref()
         .map_or_default(|query| js_trim(query).to_lowercase());
-    let rows = with_dead_processes_ended(source.session_rows(), |pid| source.is_alive(pid));
+    let rows =
+        with_dead_processes_ended(source.session_rows(), |pid, row| source.is_alive(pid, row));
     let matches: Vec<StoppedEntry> = stopped_entries(&rows, herdr)
         .into_iter()
         .filter(|entry| needle.is_empty() || entry.haystack.contains(&needle))

@@ -11,6 +11,7 @@
  * (repos, ~/.pixel-agents, ~/.omp, the real activity.db) is read or written.
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -40,7 +41,7 @@ import * as projectStoreModule from '../../src/projects/projectStore.js';
 import { ProjectStore } from '../../src/projects/projectStore.js';
 import { buildProjectTreeSnapshot, herdrProjectSessions } from '../../src/projects/projectTree.js';
 import { createTranscriptProgress } from '../../src/projects/sessionProgress.js';
-import { processAlive } from '../../src/projects/sessionStop.js';
+import { processAlive, processLiveness } from '../../src/projects/sessionStop.js';
 import {
   type ProjectRuntimePort,
   type ProjectsSeam,
@@ -159,6 +160,8 @@ interface World {
   agents: AgentState[];
   sleepers: ChildProcess[];
   stopPid: number;
+  /** When the ledger last heard from the live sessions: after their processes started. */
+  seenMs: number;
 }
 
 function slashed(raw: string): string {
@@ -219,6 +222,7 @@ function sleeper(): ChildProcess {
 }
 
 function writeActivityDb(world: World, livePid: number): void {
+  const seen = formatLedgerTime(world.seenMs);
   const db = new DatabaseSync(world.db);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
@@ -245,10 +249,10 @@ function writeActivityDb(world: World, livePid: number): void {
     null,
     transcript,
     at(30),
-    at(0.5),
+    seen,
     null,
     'working',
-    at(0.5),
+    seen,
   );
   session.run(
     S_BOARD,
@@ -259,10 +263,10 @@ function writeActivityDb(world: World, livePid: number): void {
     null,
     null,
     at(20),
-    at(0.5),
+    seen,
     null,
     'idle',
-    at(0.5),
+    seen,
   );
   session.run(
     S_ENDED,
@@ -287,10 +291,10 @@ function writeActivityDb(world: World, livePid: number): void {
     null,
     null,
     at(10),
-    at(0.5),
+    seen,
     null,
     'working',
-    at(0.5),
+    seen,
   );
   const event = db.prepare(
     'INSERT INTO events (ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, branch, intent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -422,6 +426,7 @@ async function createWorld(): Promise<World> {
     ],
     sleepers,
     stopPid: sleepers[1]?.pid ?? 0,
+    seenMs: Math.floor(Date.now() / 1000) * 1000,
   };
   writeActivityDb(world, sleepers[0]?.pid ?? 0);
   // The fixture's projects.json: fixed ids, so both implementations read the same tree.
@@ -469,7 +474,7 @@ function destroyWorld(world: World): void {
   fs.rmSync(world.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-/** Paths under the world's root, pids and ids minted per run read the same on every run. */
+/** Paths under the world's root, pids, the last-seen time and ids minted per run read the same on every run. */
 function norm<T>(value: T, world: World): T {
   const ids = new Map<string, string>();
   let text = JSON.stringify(value);
@@ -477,6 +482,12 @@ function norm<T>(value: T, world: World): T {
     text = text.split(variant).join('<root>');
     text = text.split(variant.toLowerCase()).join('<root>');
   }
+  for (const seen of [
+    formatLedgerTime(world.seenMs),
+    new Date(world.seenMs).toISOString(),
+    String(world.seenMs),
+  ])
+    text = text.split(seen).join('<seen>');
   text = text
     .replace(/<root>\\\\/g, '<root>/')
     .replace(/\\\\/g, '/')
@@ -583,7 +594,7 @@ function nodeImplementation(): Implementation {
       const tree = {
         ledger: source,
         git: ledgerTree.projectTreeGit,
-        isAlive: processAlive,
+        ...processLiveness,
         readRepo: (repo: string) => ledger.repoScan(repo),
         overlapScans: () => ledger.currentOverlapScans(),
         sessionFacts,
@@ -1131,10 +1142,10 @@ function projectsConformance(implementation: Implementation): void {
         null,
         null,
         at(1),
-        at(0.2),
+        formatLedgerTime(world.seenMs),
         null,
         'working',
-        at(0.2),
+        formatLedgerTime(world.seenMs),
       );
       db.close();
       await vi.waitFor(
@@ -1182,6 +1193,92 @@ function projectsConformance(implementation: Implementation): void {
       same('refused', refused);
       expect(sock.claims({ type: 'fleetRequest', requestId: rid(123) })).toBe(false);
       expect(sock.claims({ type: 'libraryAccountsRequest', requestId: rid(124) })).toBe(false);
+    });
+
+    describe('a pid the OS gave to another process', () => {
+      const S_RECYCLED = 'sess-recycled-0006';
+      const S_RESUMED = 'sess-resumed-0007';
+      const S_UNTIMED = 'sess-untimed-0008';
+      const pids = new Map<string, number>();
+
+      beforeAll(async () => {
+        const db = new DatabaseSync(world.db);
+        db.exec('PRAGMA busy_timeout = 5000');
+        const add = async (id: string, started: string | null, seen: () => string | null) => {
+          const child = sleeper();
+          world.sleepers.push(child);
+          await once(child, 'spawn');
+          pids.set(id, child.pid ?? 0);
+          const last = seen();
+          db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+            id,
+            child.pid ?? 0,
+            slashed(world.lib),
+            'main',
+            id,
+            null,
+            null,
+            started,
+            last,
+            null,
+            'working',
+            last,
+          );
+        };
+        // Last heard from an hour before the process now holding its pid started.
+        await add(S_RECYCLED, at(90), () => at(60));
+        // Resumed: an old session whose new process wrote to the ledger again.
+        await add(S_RESUMED, at(90), () => formatLedgerTime(Date.now()));
+        // Nothing to compare the process with.
+        await add(S_UNTIMED, null, () => null);
+        db.close();
+      });
+
+      it('TC-CONF-PROJ-17 the session reads as ended; a resumed one and one without times stay running', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3_100));
+        const nodes = await tree(rid(170));
+        const stateOf = (id: string) => nodes.find((node) => node.sessionId === id)?.state;
+        expect(stateOf(S_RECYCLED)).toBe('ended');
+        const states = [S_RECYCLED, S_RESUMED, S_UNTIMED].map(stateOf);
+        expect(states[1]).toBe(nodes.find((node) => node.sessionId === S_LIVE)?.state);
+        expect(states[2]).toBe(states[1]);
+        same('recycled.states', states);
+        const [page] = await sock.ask({
+          type: 'projectStoppedRequest',
+          requestId: rid(171),
+          limit: 50,
+          query: 'sess-re',
+        });
+        expect((page?.items as ProjectTreeNode[]).map((item) => item.sessionId)).toEqual([
+          S_RECYCLED,
+        ]);
+        same('recycled.stopped', page);
+      }, 120_000);
+
+      it('TC-CONF-PROJ-18 stop never kills a process it cannot prove is the session', async () => {
+        const stop = async (n: number, sessionId: string) =>
+          (await sock.ask({ type: 'projectSessionStop', requestId: rid(n), sessionId }))[0];
+        const recycled = await stop(180, S_RECYCLED);
+        const untimed = await stop(181, S_UNTIMED);
+        // Long enough for a kill sent in the background to land.
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        expect(processAlive(pids.get(S_RECYCLED) ?? 0)).toBe(true);
+        expect(processAlive(pids.get(S_UNTIMED) ?? 0)).toBe(true);
+        expect(recycled).toMatchObject({
+          ok: false,
+          reason: 'Tiến trình của phiên đã dừng: mã tiến trình của nó nay thuộc chương trình khác.',
+        });
+        expect(untimed).toMatchObject({
+          ok: false,
+          reason: 'Không xác minh được tiến trình này có phải của phiên hay không nên không dừng.',
+        });
+        const resumed = await stop(182, S_RESUMED);
+        expect(resumed).toMatchObject({ ok: true });
+        await vi.waitFor(() => expect(processAlive(pids.get(S_RESUMED) ?? 0)).toBe(false), {
+          timeout: 15_000,
+        });
+        same('recycled.stop', [recycled, untimed, resumed]);
+      }, 120_000);
     });
 
     if (!implementation.reference) {
@@ -1446,7 +1543,11 @@ describe('TC-PROJECTS-FILES-01 projects.json: each side reads what the other wro
 
 describe('TC-CONF-PROJ-NORM-01 normalization', () => {
   it('a pid is replaced only as a whole number, never inside a sha that holds its digits', () => {
-    const world = { root: path.join(os.tmpdir(), 'pa-norm-root'), sleepers: [{ pid: 8172 }] };
+    const world = {
+      root: path.join(os.tmpdir(), 'pa-norm-root'),
+      sleepers: [{ pid: 8172 }],
+      seenMs: BASE,
+    };
     const sha = 'caeb0d481cd8172c68239d3a72f29d7f7bce773f';
     expect(norm({ sha, text: 'pid 8172 ended' }, world as unknown as World)).toEqual({
       sha,

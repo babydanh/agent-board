@@ -16,7 +16,7 @@ import { createPrepareWorktree, createProjectSessionRuntime } from './newSession
 import { ProjectStore } from './projectStore.js';
 import { buildProjectTreeSnapshot, type ProjectTreeSnapshot } from './projectTree.js';
 import type { ProjectModuleDeps, ProjectServices } from './services.js';
-import { processAlive } from './sessionStop.js';
+import { processLiveness } from './sessionStop.js';
 import {
   createProjectSettingsServices,
   type ProjectSettingsServices,
@@ -110,7 +110,7 @@ export function createProjectRuntime(input: ProjectRuntimeInput): ProjectRuntime
       await buildProjectTreeSnapshot(store, {
         ledger: ledgerTree.projectTreeSource,
         git: ledgerTree.projectTreeGit,
-        isAlive: processAlive,
+        ...processLiveness,
         readRepo: (repo) => ledger.repoScan(repo),
         overlapScans: () => ledger.currentOverlapScans(),
       });

@@ -281,6 +281,43 @@ export function createDefaultProbe(exec: CommandRunner = defaultCommandRunner): 
   };
 }
 
+/**
+ * Start times (ms since epoch) of those of `pids` that run; a process whose start time cannot be
+ * read is left out. One PowerShell for all of them on Windows, where each start costs most.
+ */
+export async function readStartTimes(
+  pids: readonly number[],
+  exec: CommandRunner = defaultCommandRunner,
+): Promise<ReadonlyMap<number, number>> {
+  const wanted = pids.filter((pid) => Number.isInteger(pid) && pid > 0);
+  const starts = new Map<number, number>();
+  if (wanted.length === 0) return starts;
+  if (process.platform !== 'win32') {
+    const probe = createDefaultProbe(exec);
+    for (const result of await Promise.all(wanted.map((pid) => probe(pid)))) {
+      if (result.kind === 'running' && result.identity.startTime !== null)
+        starts.set(result.identity.pid, result.identity.startTime);
+    }
+    return starts;
+  }
+  const script = [
+    `$ErrorActionPreference = 'SilentlyContinue'`,
+    `Get-Process -Id ${wanted.join(',')} | ForEach-Object { try { Write-Output ('START=' + $_.Id + '=' + $_.StartTime.ToUniversalTime().ToString('o')) } catch { } }`,
+    // A pid that is gone fails Get-Process, which is an answer here and not a failed read.
+    `exit 0`,
+  ].join('; ');
+  const result = await exec(
+    'powershell',
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    PROCESS_SUPERVISOR_COMMAND_TIMEOUT_MS,
+  );
+  for (const [, pid, time] of result.stdout.matchAll(/^START=(\d+)=(\S+)\s*$/gm)) {
+    const start = Date.parse(time);
+    if (Number.isFinite(start)) starts.set(Number(pid), start);
+  }
+  return starts;
+}
+
 // ── Tracked processes ─────────────────────────────────────────────────────
 
 export interface OwnedProcessRef {

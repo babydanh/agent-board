@@ -188,14 +188,14 @@ pub(crate) fn with_recently_ended(
 /// A live row whose process is gone ends when it was last seen; one with no time at all is dropped.
 pub(crate) fn with_dead_processes_ended(
     rows: Vec<SessionRow>,
-    is_alive: impl Fn(i64) -> Option<bool>,
+    is_alive: impl Fn(i64, &SessionRow) -> Option<bool>,
 ) -> Vec<SessionRow> {
     rows.into_iter()
         .filter_map(|mut row| {
             let Some(pid) = row.pid.filter(|_| row.ended_at.is_none()) else {
                 return Some(row);
             };
-            if is_alive(pid) != Some(false) {
+            if is_alive(pid, &row) != Some(false) {
                 return Some(row);
             }
             let ended = row

@@ -127,8 +127,9 @@ function seedHome(home: string): void {
   `);
   const session = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   // One reading of the clock for both live sessions: the route lists them by heartbeat, newest
-  // first, and a second ticking between two readings put Feature before Main.
-  const seen = ledgerTime(0.5);
+  // first, and a second ticking between two readings put Feature before Main. Now, not earlier: a
+  // process started after its session was last seen is not that session's.
+  const seen = ledgerTime(0);
   session.run(
     'sess-live-0001',
     process.pid,

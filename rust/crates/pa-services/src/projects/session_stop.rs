@@ -2,14 +2,19 @@
 //! process tree, the way closing its terminal would. A subagent shares its parent's process and
 //! cannot be stopped alone; the board never stops itself: neither this host's process, any of its
 //! ancestors, nor the Node process it started (named by the reverse replica) is ever a target.
+//!
+//! The OS gives the pid of a process that ended to a new one, and the ledger keeps no start time.
+//! What it does keep is when the session last wrote to it, from its own process: a process that
+//! started after that is not the session's.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
+use pa_os::supervisor::{NativeOs, ProbeResult, ProcessIdentity, ProcessOs};
 
 use crate::ledger::db::SessionRow;
 use crate::ledger::process::{RunOptions, run};
+use crate::ledger::text::parse_time;
 
 use super::error::ProjectError;
 use super::ports::NodeReplica;
@@ -19,15 +24,39 @@ const SUBAGENT: &str = "Subagent chạy chung tiến trình với phiên cha: t�
 const NO_PID: &str = "Sổ hoạt động không ghi tiến trình của phiên này.";
 const SELF: &str = "Đây là tiến trình của chính board.";
 const DEAD: &str = "Tiến trình của phiên đã dừng.";
+const RECYCLED: &str =
+    "Tiến trình của phiên đã dừng: mã tiến trình của nó nay thuộc chương trình khác.";
+const UNPROVEN: &str =
+    "Không xác minh được tiến trình này có phải của phiên hay không nên không dừng.";
+/// The ledger's text drops the milliseconds of a time.
+const LEDGER_TIME_RESOLUTION_MS: u64 = 1_000;
 const KILL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `processAlive`: whether a process with this pid runs; one the OS will not describe counts as
-/// running (Node's `EPERM`).
-pub(crate) fn process_alive(pid: i64) -> bool {
-    let Ok(pid) = u32::try_from(pid) else {
-        return false;
-    };
-    !matches!(NativeOs.probe(pid), ProbeResult::Absent)
+/// What the OS says about `pid` right now.
+pub(crate) fn probe(pid: i64) -> ProbeResult {
+    u32::try_from(pid).map_or(ProbeResult::Absent, |pid| NativeOs.probe(pid))
+}
+
+/// `startedWithinSession`: whether `identity` can be the session's process; `None` when either side
+/// has no time to compare. A resumed session writes its new pid and the time together, so it can.
+fn started_within_session(identity: &ProcessIdentity, row: &SessionRow) -> Option<bool> {
+    let start = i64::try_from(identity.start_time_ms?).ok()?;
+    let recorded = [&row.last_seen, &row.heartbeat, &row.started_at]
+        .into_iter()
+        .filter_map(|text| parse_time(text.as_deref()))
+        .max()?;
+    let slack = LEDGER_TIME_RESOLUTION_MS + identity.start_time_source.tolerance_ms();
+    Some(start <= recorded.saturating_add_unsigned(slack))
+}
+
+/// Whether the session's process still runs, for display: one the OS will not describe, or without
+/// a time to compare, counts as running (Node's `EPERM` and `currentSessionRows`).
+pub(crate) fn session_alive(found: &ProbeResult, row: &SessionRow) -> bool {
+    match found {
+        ProbeResult::Absent => false,
+        ProbeResult::Unknown(_) => true,
+        ProbeResult::Running(identity) => started_within_session(identity, row) != Some(false),
+    }
 }
 
 /// This process and every ancestor the OS names, nearest first.
@@ -60,7 +89,8 @@ pub(crate) fn protected_pids(replica: &NodeReplica) -> Vec<i64> {
 
 /// What a stop checks and kills; the real OS in production, fakes in the tests.
 pub(crate) struct StopDeps<'a> {
-    pub(crate) is_alive: &'a (dyn Fn(i64) -> bool + Send + Sync),
+    /// Which process holds a pid right now, and since when.
+    pub(crate) probe: &'a (dyn Fn(i64) -> ProbeResult + Send + Sync),
     /// Pids never stopped: the host's own, its ancestors' and Node's.
     pub(crate) protected: &'a [i64],
 }
@@ -90,10 +120,17 @@ pub(crate) fn pid_to_stop(
     if deps.protected.contains(&pid) {
         return Err(ProjectError::user(SELF));
     }
-    if !(deps.is_alive)(pid) {
-        return Err(ProjectError::user(DEAD));
+    // Read last, right before the kill: the pid may have changed hands since the tree was drawn.
+    let own = match (deps.probe)(pid) {
+        ProbeResult::Absent => return Err(ProjectError::user(DEAD)),
+        ProbeResult::Unknown(_) => None,
+        ProbeResult::Running(identity) => started_within_session(&identity, row),
+    };
+    match own {
+        Some(true) => Ok(pid),
+        Some(false) => Err(ProjectError::user(RECYCLED)),
+        None => Err(ProjectError::user(UNPROVEN)),
     }
-    Ok(pid)
 }
 
 /// `killClaudeTree`: the process and the ones it started. Windows: `taskkill /PID <pid> /T /F`

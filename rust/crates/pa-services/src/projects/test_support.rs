@@ -161,7 +161,7 @@ impl TreeSource for FakeSource {
         Box::pin(async move { scans })
     }
 
-    fn is_alive(&self, pid: i64) -> Option<bool> {
+    fn is_alive(&self, pid: i64, _row: &SessionRow) -> Option<bool> {
         self.alive.map(|alive| alive(pid))
     }
 

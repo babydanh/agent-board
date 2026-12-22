@@ -64,7 +64,7 @@ pub(crate) trait TreeSource: Send + Sync {
         Box::pin(async { Vec::new() })
     }
     /// Whether a ledger session's process still runs; `None` keeps the row as it is.
-    fn is_alive(&self, _pid: i64) -> Option<bool> {
+    fn is_alive(&self, _pid: i64, _row: &SessionRow) -> Option<bool> {
         None
     }
     /// The board session an open folder runs for an omp (native) session id.

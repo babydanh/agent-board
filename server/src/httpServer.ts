@@ -48,7 +48,7 @@ import type { LedgerService, LedgerTreeReader } from './ledger/ledgerService.js'
 import type { ProjectCommandContext } from './projects/handler.js';
 import { buildProjectTreeSnapshot, herdrProjectSessions } from './projects/projectTree.js';
 import { createTranscriptProgress, type TranscriptFacts } from './projects/sessionProgress.js';
-import { processAlive } from './projects/sessionStop.js';
+import { processLiveness } from './projects/sessionStop.js';
 import { type FleetSeam, rustFleet } from './rust/fleet.js';
 import { rustSlice } from './rust/slices.js';
 import type { PtySessionManagerPort } from './rust/terminal.js';
@@ -283,7 +283,7 @@ function projectTreeFromLedger(options: HttpServerOptions): Pick<ProjectCommandC
     tree: {
       ledger: ledgerTree.projectTreeSource,
       git: ledgerTree.projectTreeGit,
-      isAlive: processAlive,
+      ...processLiveness,
       readRepo: (repo) => ledger.repoScan(repo),
       overlapScans: () => ledger.currentOverlapScans(),
       sessionFacts,

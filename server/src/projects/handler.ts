@@ -18,6 +18,7 @@ import type {
   ServerMessage,
 } from '../../../core/src/messages.js';
 import { killClaudeTree } from '../company/claudeCode/claudeProcess.js';
+import { createDefaultProbe } from '../company/processSupervisor.js';
 import { LibraryUserError } from '../library/libraryError.js';
 import type { AgentState } from '../types.js';
 import { getProjectBranchCompare } from './branchCompare.js';
@@ -29,14 +30,14 @@ import { startProjectSession } from './newSession.js';
 import { type ProjectNode, type ProjectState, ProjectStore } from './projectStore.js';
 import {
   buildProjectTreeSnapshot,
+  currentSessionRows,
   forgetChangeCounts,
   type HerdrProjectSession,
   type ProjectTreeOptions,
   type ProjectTreeSnapshot,
-  withDeadProcessesEnded,
 } from './projectTree.js';
 import type { ProjectModuleDeps, ProjectServices } from './services.js';
-import { processAlive, stopLedgerSession } from './sessionStop.js';
+import { processAlive, processLiveness, stopLedgerSession } from './sessionStop.js';
 import { wakeEndedSession } from './sessionWake.js';
 import {
   clearProjectSettings,
@@ -273,9 +274,10 @@ async function runProjectRequest(
         if (context.tree === undefined)
           throw new LibraryUserError('Sổ hoạt động chưa được kết nối.');
         const ledger = context.tree.ledger;
-        stopLedgerSession(typeof msg.sessionId === 'string' ? msg.sessionId : '', {
+        await stopLedgerSession(typeof msg.sessionId === 'string' ? msg.sessionId : '', {
           sessionRows: () => ledger.sessionRows(),
           isAlive: processAlive,
+          probe: createDefaultProbe(),
           killTree: (pid) => killClaudeTree(pid),
           selfPid: process.pid,
         });
@@ -288,12 +290,13 @@ async function runProjectRequest(
         const services = context.services?.session;
         if (services === undefined) throw new LibraryUserError('Chức năng chưa được kết nối.');
         const ledger = context.tree.ledger;
+        // A killed session never wrote its end: its dead process is what says it ended.
+        const rows = await currentSessionRows({ ledger, ...processLiveness });
         const target = await wakeEndedSession(
           typeof msg.sessionId === 'string' ? msg.sessionId : '',
           typeof msg.prompt === 'string' ? msg.prompt : '',
           {
-            // A killed session never wrote its end: its dead process is what says it ended.
-            sessionRows: () => withDeadProcessesEnded(ledger.sessionRows(), processAlive),
+            sessionRows: () => rows,
             ...(services.reopenBoardChat === undefined
               ? {}
               : { reopenBoardChat: services.reopenBoardChat }),
@@ -311,7 +314,7 @@ async function runProjectRequest(
         const options = treeOptions(context);
         const page = await listStoppedSessions(
           // A killed session never wrote its end: its dead process is what says it ended.
-          { ...options, isAlive: processAlive },
+          { ...options, ...processLiveness },
           {
             ...(typeof msg.cursor === 'string' ? { cursor: msg.cursor } : {}),
             ...(typeof msg.limit === 'number' ? { limit: msg.limit } : {}),

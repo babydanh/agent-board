@@ -3,10 +3,12 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use pa_os::supervisor::{ProbeResult, ProcessIdentity, StartTimeSource};
 use serde_json::{Value, json};
 
 use crate::ledger::db::SessionRow;
 use crate::ledger::process::RunResult;
+use crate::ledger::text::parse_time;
 
 use super::engine_fakes::FakeSessions;
 use super::error::ProjectError;
@@ -16,7 +18,7 @@ use super::ports::ReopenedChat;
 use super::runner::{LiveAgent, Runner};
 use super::session_start::start_session;
 use super::session_stop::{
-    StopDeps, kill_tree, own_lineage, pid_to_stop, process_alive, protected_pids,
+    StopDeps, kill_tree, own_lineage, pid_to_stop, probe, protected_pids, session_alive,
 };
 use super::session_wake::wake_session;
 use super::test_support::{TempDir, ok};
@@ -299,12 +301,77 @@ fn row(id: &str, pid: Option<i64>) -> SessionRow {
     }
 }
 
+/// When the rows below last wrote to the ledger.
+const SEEN: &str = "2026-10-27 22:08:41";
+
+/// A process that started `offset_ms` after the ledger time `at`; none given means the OS names no
+/// start time.
+fn running(at: Option<&str>, offset_ms: i64) -> ProbeResult {
+    ProbeResult::Running(ProcessIdentity {
+        pid: 42,
+        image_name: "node.exe".to_owned(),
+        image_name_truncated: false,
+        start_time_ms: at
+            .map(|at| u64::try_from(parse_time(Some(at)).unwrap() + offset_ms).unwrap()),
+        start_time_source: StartTimeSource::FileTime,
+        process_group_id: None,
+    })
+}
+
+#[test]
+fn a_stop_should_refuse_a_pid_another_process_holds_now_and_one_it_cannot_verify() {
+    let seen = SessionRow {
+        last_seen: Some(SEEN.to_owned()),
+        started_at: Some("2026-10-27 21:00:00".to_owned()),
+        ..row("s", Some(42))
+    };
+    let stop = |row: &SessionRow, found: &ProbeResult| {
+        let deps = StopDeps {
+            probe: &|_| found.clone(),
+            protected: &[],
+        };
+        pid_to_stop("s", std::slice::from_ref(row), &deps).map_err(user)
+    };
+    let recycled = Err(
+        "Tiến trình của phiên đã dừng: mã tiến trình của nó nay thuộc chương trình khác."
+            .to_owned(),
+    );
+    let unproven = Err(
+        "Không xác minh được tiến trình này có phải của phiên hay không nên không dừng.".to_owned(),
+    );
+    // The ledger's text drops the milliseconds: a start in the same second is the session's.
+    let same_second = running(Some(SEEN), 999);
+    let later = running(Some(SEEN), 2_000);
+    assert_eq!(stop(&seen, &same_second), Ok(42));
+    assert_eq!(stop(&seen, &later), recycled);
+    assert!(!session_alive(&later, &seen));
+    // omp's idle sessions move only their heartbeat.
+    let beating = SessionRow {
+        heartbeat: Some("2026-10-27 22:09:00".to_owned()),
+        ..seen.clone()
+    };
+    assert_eq!(stop(&beating, &later), Ok(42));
+    let untimed = row("s", Some(42));
+    let unknown = ProbeResult::Unknown("access denied".to_owned());
+    for (row, found) in [
+        (&untimed, &later),
+        (&seen, &running(None, 0)),
+        (&seen, &unknown),
+    ] {
+        assert_eq!(stop(row, found), unproven);
+        assert!(session_alive(found, row), "shown as before");
+    }
+}
+
 #[test]
 fn a_stop_should_refuse_ended_sub_unknown_own_and_dead_sessions() {
     let lineage = own_lineage();
     assert_eq!(lineage[0], i64::from(std::process::id()));
     let deps = StopDeps {
-        is_alive: &|pid| pid == 42,
+        probe: &|pid| match pid {
+            42 => running(Some(SEEN), -1),
+            _ => ProbeResult::Absent,
+        },
         protected: &lineage,
     };
     let ended = SessionRow {
@@ -321,7 +388,10 @@ fn a_stop_should_refuse_ended_sub_unknown_own_and_dead_sessions() {
         row("c", None),
         row("d", Some(lineage[0])),
         row("e", Some(7)),
-        row("f", Some(42)),
+        SessionRow {
+            last_seen: Some(SEEN.to_owned()),
+            ..row("f", Some(42))
+        },
     ];
     let refusal = |id: &str| user(pid_to_stop(id, &rows, &deps).unwrap_err());
     assert_eq!(refusal("a"), "Phiên này đã kết thúc.");
@@ -364,7 +434,7 @@ fn sleeper() -> std::process::Child {
 async fn kill_tree_should_end_a_sleeper_child() {
     let mut child = sleeper();
     let pid = i64::from(child.id());
-    assert!(process_alive(pid));
+    assert!(matches!(probe(pid), ProbeResult::Running(_)));
     kill_tree(pid);
     let mut ended = false;
     for _ in 0..100 {

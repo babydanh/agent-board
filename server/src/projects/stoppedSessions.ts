@@ -13,6 +13,7 @@ import type { SessionRow } from '../ledger/ledgerDb.js';
 import { LibraryUserError } from '../library/libraryError.js';
 import {
   annotateLedgerRows,
+  currentSessionRows,
   endedMainRows,
   engineForLedger,
   type HerdrProjectSession,
@@ -21,7 +22,6 @@ import {
   type ProjectSessionSnapshot,
   type ProjectTreeOptions,
   pushSessions,
-  withDeadProcessesEnded,
   withPaneFacts,
   withProgress,
 } from './projectTree.js';
@@ -59,16 +59,16 @@ interface StoppedEntry {
 
 type StoppedOptions = Pick<
   ProjectTreeOptions,
-  'ledger' | 'isAlive' | 'herdrSessions' | 'boardSessionFor' | 'sessionFacts'
+  'ledger' | 'isAlive' | 'startTimes' | 'herdrSessions' | 'boardSessionFor' | 'sessionFacts'
 >;
 
 function baseName(file: string | null | undefined): string {
   return file?.split(/[\\/]/).pop() ?? '';
 }
 
-function stoppedEntries(options: StoppedOptions): StoppedEntry[] {
+async function stoppedEntries(options: StoppedOptions): Promise<StoppedEntry[]> {
   const panes = options.herdrSessions?.() ?? [];
-  const rows = withDeadProcessesEnded(options.ledger.sessionRows(), options.isAlive);
+  const rows = await currentSessionRows(options);
   const ended = endedMainRows(rows, panes).flatMap(({ row, at }): StoppedEntry[] => {
     if (row.cwd === null || row.cwd === '') return [];
     return [
@@ -117,7 +117,7 @@ export async function listStoppedSessions(
     MAX_PAGE_SIZE,
   );
   const needle = request.query?.trim().toLowerCase() ?? '';
-  const matches = stoppedEntries(options).filter(
+  const matches = (await stoppedEntries(options)).filter(
     (entry) => needle === '' || entry.haystack.includes(needle),
   );
   const from =
