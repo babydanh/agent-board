@@ -119,6 +119,38 @@ fn finish(fleet: &Fleet, call: &str, size: usize) {
     );
 }
 
+/// TC-RAM-FLEET-01: a kept reply takes the room of its text. The byte cap counts text, so a kept
+/// tree of small values held several times the cap.
+#[tokio::test]
+async fn a_finished_reply_takes_about_the_room_its_byte_count_says() {
+    let fleet = Fleet::new(Registry::new().hub(), None, None);
+    let key = (1, "c".to_owned());
+    lock(&fleet.shared.requests).by_call.insert(
+        key.clone(),
+        Record {
+            socket: "s".to_owned(),
+            frames: Vec::new(),
+            bytes: 0,
+            done: false,
+            tasks: Vec::new(),
+        },
+    );
+    let (sender, frames) = tokio::sync::mpsc::unbounded_channel();
+    drop(frames);
+    let out = Out {
+        shared: Arc::clone(&fleet.shared),
+        key: key.clone(),
+        sender,
+    };
+    let ((), _, held) = crate::alloc_probe::heap_of(|| {
+        let row = |n: u32| json!({ "id": n, "a": "x", "b": null, "c": true });
+        let rows: Vec<Value> = (0..2_000).map(row).collect();
+        out.send(json!({ "type": "fleetSnapshot", "rows": rows }), true);
+    });
+    let counted = lock(&fleet.shared.requests).by_call[&key].bytes;
+    assert!(held < counted * 2, "{held} held for {counted} counted");
+}
+
 #[tokio::test]
 async fn finished_replies_kept_for_a_resync_are_capped_in_bytes() {
     let fleet = Fleet::new(Registry::new().hub(), None, None);

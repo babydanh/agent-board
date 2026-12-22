@@ -9,6 +9,7 @@ use pa_protocol::messages::{
     LedgerPending, LedgerRepo, LedgerSession, LedgerSpamRule, LedgerUnscannedFolder, LedgerView,
     LedgerWorktree,
 };
+use sha2::{Digest, Sha256};
 
 use super::constants::{
     CALLS_LONG_MS, CALLS_SHORT_MS, DAY_MS, DEFAULT_AGENT_KIND, MAIN_WRITES_MAX, NOTICE_CONTENT_MAX,
@@ -128,11 +129,35 @@ pub(crate) fn build(input: ViewInput<'_>) -> LedgerView {
     }
 }
 
-/// JSON of the view without its timestamp: equal content means nothing changed.
-pub(crate) fn content_json(view: &LedgerView) -> String {
-    let mut copy = view.clone();
-    copy.generated_at = String::new();
-    serde_json::to_string(&copy).unwrap_or_default()
+/// The view as the fleet reads it, which looks at open sessions only: a ledger keeps every
+/// session that ever ran, tens of thousands of them.
+pub(crate) fn with_open_sessions(mut view: LedgerView) -> LedgerView {
+    view.sessions.retain(|session| session.open);
+    view
+}
+
+/// Digest of the view without its timestamp: an equal digest means nothing changed.
+pub(crate) fn content_digest(view: &mut LedgerView) -> [u8; 32] {
+    let generated_at = std::mem::take(&mut view.generated_at);
+    let mut hashed = Hashed(Sha256::new());
+    // Neither the writer nor the view's fields can fail.
+    let _ = serde_json::to_writer(&mut hashed, view);
+    view.generated_at = generated_at;
+    hashed.0.finalize().into()
+}
+
+/// Hashes what is written to it, so the JSON of a view is never held whole.
+struct Hashed(Sha256);
+
+impl std::io::Write for Hashed {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn worktree_view(
@@ -305,6 +330,7 @@ fn session_view(row: &SessionRow, events: &[&EventRow], now_ms: i64) -> LedgerSe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alloc_probe::heap_of;
 
     fn session(id: &str, ended: Option<&str>, heartbeat: Option<String>) -> SessionRow {
         SessionRow {
@@ -343,6 +369,40 @@ mod tests {
             now,
         );
         assert!(built.sessions[0].live && built.sessions[0].open);
+    }
+
+    /// TC-RAM-LEDGER-02
+    #[test]
+    fn the_fleet_view_should_hold_open_sessions_only() {
+        let rows = [
+            session("open", None, None),
+            session("ended", Some("x"), None),
+        ];
+        let kept = with_open_sessions(view(&rows, &[], 1_765_000_000_000));
+        let ids: Vec<&str> = kept
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        assert_eq!(ids, ["open"]);
+    }
+
+    /// TC-RAM-LEDGER-01: the view of a big ledger is several MB; telling whether it changed
+    /// neither copies it nor keeps its text.
+    #[test]
+    fn the_digest_should_tell_content_apart_from_time_without_copying_the_view() {
+        let rows: Vec<SessionRow> = (0..2_000)
+            .map(|n| session(&format!("session-{n}"), None, None))
+            .collect();
+        let now = 1_765_000_000_000;
+        let (mut early, mut late) = (view(&rows, &[], now), view(&rows, &[], now + 5_000));
+        let mut other = view(&rows[1..], &[], now);
+        let (digest, allocated, _) = heap_of(|| content_digest(&mut early));
+        assert_eq!(digest, content_digest(&mut late));
+        assert_ne!(digest, content_digest(&mut other));
+        assert_ne!(early.generated_at, late.generated_at);
+        assert_ne!(early.generated_at, "");
+        assert!(allocated < 64 * 1024, "{allocated}");
     }
 
     #[test]

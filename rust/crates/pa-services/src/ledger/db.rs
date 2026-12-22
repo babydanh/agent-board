@@ -7,12 +7,13 @@ use std::path::PathBuf;
 
 use pa_protocol::messages::{LedgerDatabaseStatus, LedgerDatabaseStatusState, LedgerFileTouch};
 use rusqlite::Connection;
-use rusqlite::types::Value;
+use rusqlite::types::{Value, ValueRef};
 
 use super::constants::{
     AGENT_MESSAGES_MAX, FILE_HISTORY_MAX, MAIN_WRITES_MAX, NOTICES_MAX, PENDING_MAX,
     SQLITE_BUSY_TIMEOUT,
 };
+use super::text::path_key;
 
 /// One `sessions` row.
 #[derive(Debug, Clone, Default)]
@@ -87,6 +88,10 @@ const EVENTS_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key,
 const MAIN_WRITES_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
     branch, intent FROM events WHERE is_main_checkout = 1 AND kind IN ('edit', 'write') \
     AND ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2";
+/// Columns of the two queries above that a filter reads before the row is built.
+const KIND: usize = 3;
+const PATH: usize = 5;
+const CHECKOUT: usize = 8;
 const PENDING_SQL: &str = "SELECT checkout, session_id, branch, dirty, unpushed, not_in_main, has_remote, ts \
     FROM pending ORDER BY ts DESC LIMIT ?1";
 const NOTICES_SQL: &str = "SELECT id, ts, to_session, from_session, rel_key, content, delivered FROM notices \
@@ -103,36 +108,34 @@ const FILE_HISTORY_SQL: &str = "SELECT e.ts, e.session_id, s.agent_kind, s.agent
 /// Most rows any query keeps, whatever it asked for: the day's events of a busy ledger stay bounded.
 const ROWS_MAX: usize = 200_000;
 
-/// One row as named columns, read loosely: a column of another type counts as absent.
-struct Row(Vec<(String, Value)>);
+/// One row of a query's answer, read in place by column number (the order the query names them),
+/// loosely: a column of another type counts as absent.
+struct Row<'a>(&'a rusqlite::Row<'a>);
 
-impl Row {
-    fn value(&self, name: &str) -> Option<&Value> {
-        self.0
-            .iter()
-            .find(|(column, _)| column == name)
-            .map(|(_, value)| value)
-    }
-
-    fn text(&self, name: &str) -> Option<String> {
-        match self.value(name) {
-            Some(Value::Text(text)) => Some(text.clone()),
+impl Row<'_> {
+    fn str(&self, column: usize) -> Option<&str> {
+        match self.0.get_ref(column) {
+            Ok(ValueRef::Text(text)) => std::str::from_utf8(text).ok(),
             _ => None,
         }
     }
 
-    fn required_text(&self, name: &str) -> String {
-        self.text(name).unwrap_or_default()
+    fn text(&self, column: usize) -> Option<String> {
+        self.str(column).map(str::to_owned)
     }
 
-    fn number(&self, name: &str) -> Option<i64> {
-        match self.value(name) {
-            Some(Value::Integer(value)) => Some(*value),
+    fn required_text(&self, column: usize) -> String {
+        self.text(column).unwrap_or_default()
+    }
+
+    fn number(&self, column: usize) -> Option<i64> {
+        match self.0.get_ref(column) {
+            Ok(ValueRef::Integer(value)) => Some(value),
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "ledger counts and ids are whole numbers"
             )]
-            Some(Value::Real(value)) => Some(*value as i64),
+            Ok(ValueRef::Real(value)) => Some(value as i64),
             _ => None,
         }
     }
@@ -163,84 +166,84 @@ impl Source {
     }
 
     pub(crate) fn session_rows(&mut self) -> Vec<SessionRow> {
-        self.read(SESSIONS_SQL, &[])
-            .into_iter()
-            .map(|row| SessionRow {
-                session_id: row.required_text("session_id"),
-                pid: row.number("pid"),
-                cwd: row.text("cwd"),
-                agent_kind: row.text("agent_kind"),
-                agent_name: row.text("agent_name"),
-                parent_id: row.text("parent_id"),
-                session_file: row.text("session_file"),
-                started_at: row.text("started_at"),
-                last_seen: row.text("last_seen"),
-                ended_at: row.text("ended_at"),
-                state: row.text("state"),
-                heartbeat: row.text("heartbeat"),
+        self.read(SESSIONS_SQL, &[], |row| {
+            Some(SessionRow {
+                session_id: row.required_text(0),
+                pid: row.number(1),
+                cwd: row.text(2),
+                agent_kind: row.text(3),
+                agent_name: row.text(4),
+                parent_id: row.text(5),
+                session_file: row.text(6),
+                started_at: row.text(7),
+                last_seen: row.text(8),
+                ended_at: row.text(9),
+                state: row.text(10),
+                heartbeat: row.text(11),
             })
-            .collect()
+        })
     }
 
     /// The newest `ROWS_MAX` events since `since`, oldest first: a busy day drops its oldest rows, never its newest.
     pub(crate) fn event_rows(&mut self, since: &str) -> Vec<EventRow> {
-        self.read(
-            EVENTS_SQL,
-            &[Value::Text(since.to_owned()), limit(ROWS_MAX)],
-        )
-        .iter()
-        .rev()
-        .map(event_row)
-        .collect()
+        self.events_where(since, |_| true)
+    }
+
+    /// The edits of `event_rows(since)` that name a file, in `checkout` or in no known checkout.
+    pub(crate) fn checkout_edits(&mut self, since: &str, checkout: &str) -> Vec<EventRow> {
+        let key = path_key(checkout);
+        self.events_where(since, |row| {
+            matches!(row.str(KIND), Some("edit" | "write"))
+                && row.str(PATH).is_some()
+                && row.str(CHECKOUT).is_none_or(|c| path_key(c) == key)
+        })
+    }
+
+    /// The rows of `event_rows(since)` that `keep` accepts; the others are never built.
+    fn events_where(&mut self, since: &str, keep: impl Fn(&Row<'_>) -> bool) -> Vec<EventRow> {
+        let params = [Value::Text(since.to_owned()), limit(ROWS_MAX)];
+        let mut rows = self.read(EVENTS_SQL, &params, |row| keep(row).then(|| event_row(row)));
+        rows.reverse();
+        rows
     }
 
     pub(crate) fn main_write_rows(&mut self, since: &str) -> Vec<EventRow> {
-        self.read(
-            MAIN_WRITES_SQL,
-            &[Value::Text(since.to_owned()), limit(MAIN_WRITES_MAX)],
-        )
-        .iter()
-        .map(event_row)
-        .collect()
+        let params = [Value::Text(since.to_owned()), limit(MAIN_WRITES_MAX)];
+        self.read(MAIN_WRITES_SQL, &params, |row| Some(event_row(row)))
     }
 
     pub(crate) fn pending_rows(&mut self) -> Vec<PendingRow> {
-        self.read(PENDING_SQL, &[limit(PENDING_MAX)])
-            .into_iter()
-            .map(|row| PendingRow {
-                checkout: row.required_text("checkout"),
-                session_id: row.text("session_id"),
-                branch: row.text("branch"),
-                dirty: row.number("dirty").unwrap_or(0),
-                unpushed: row.number("unpushed").unwrap_or(0),
-                not_in_main: row.number("not_in_main").unwrap_or(0),
-                has_remote: row.number("has_remote").unwrap_or(0) != 0,
-                ts: row.required_text("ts"),
+        self.read(PENDING_SQL, &[limit(PENDING_MAX)], |row| {
+            Some(PendingRow {
+                checkout: row.required_text(0),
+                session_id: row.text(1),
+                branch: row.text(2),
+                dirty: row.number(3).unwrap_or(0),
+                unpushed: row.number(4).unwrap_or(0),
+                not_in_main: row.number(5).unwrap_or(0),
+                has_remote: row.number(6).unwrap_or(0) != 0,
+                ts: row.required_text(7),
             })
-            .collect()
+        })
     }
 
     pub(crate) fn notice_rows(&mut self) -> Vec<NoticeRow> {
-        self.read(NOTICES_SQL, &[limit(NOTICES_MAX)])
-            .iter()
-            .map(notice_row)
-            .collect()
+        self.read(NOTICES_SQL, &[limit(NOTICES_MAX)], |row| {
+            Some(notice_row(row))
+        })
     }
 
     pub(crate) fn agent_message_rows(&mut self, since: &str) -> Vec<NoticeRow> {
-        self.read(
-            AGENT_MESSAGES_SQL,
-            &[Value::Text(since.to_owned()), limit(AGENT_MESSAGES_MAX)],
-        )
-        .iter()
-        .map(|row| NoticeRow {
-            from_kind: row.text("from_kind"),
-            from_cwd: row.text("from_cwd"),
-            to_kind: row.text("to_kind"),
-            to_cwd: row.text("to_cwd"),
-            ..notice_row(row)
+        let params = [Value::Text(since.to_owned()), limit(AGENT_MESSAGES_MAX)];
+        self.read(AGENT_MESSAGES_SQL, &params, |row| {
+            Some(NoticeRow {
+                from_kind: row.text(7),
+                from_cwd: row.text(8),
+                to_kind: row.text(9),
+                to_cwd: row.text(10),
+                ..notice_row(row)
+            })
         })
-        .collect()
     }
 
     pub(crate) fn file_history(&mut self, path_key: &str, since: &str) -> Vec<LedgerFileTouch> {
@@ -249,30 +252,34 @@ impl Source {
             Value::Text(since.to_owned()),
             limit(FILE_HISTORY_MAX),
         ];
-        self.read(FILE_HISTORY_SQL, &params)
-            .into_iter()
-            .map(|row| LedgerFileTouch {
-                ts: row.required_text("ts"),
-                session_id: row.required_text("session_id"),
-                agent_kind: row.text("agent_kind"),
-                agent_name: row.text("agent_name"),
-                branch: row.text("branch"),
-                checkout: row.text("checkout"),
-                tool: row.text("tool"),
-                intent: row.text("intent"),
+        self.read(FILE_HISTORY_SQL, &params, |row| {
+            Some(LedgerFileTouch {
+                ts: row.required_text(0),
+                session_id: row.required_text(1),
+                agent_kind: row.text(2),
+                agent_name: row.text(3),
+                branch: row.text(4),
+                checkout: row.text(5),
+                tool: row.text(6),
+                intent: row.text(7),
             })
-            .collect()
+        })
     }
 
-    /// Runs one query; a failure closes the handle so the next call reopens it.
-    fn read(&mut self, sql: &str, params: &[Value]) -> Vec<Row> {
+    /// Runs one query and keeps what `build` makes of each row; a failure closes the handle so the next call reopens it.
+    fn read<T>(
+        &mut self,
+        sql: &str,
+        params: &[Value],
+        build: impl FnMut(&Row<'_>) -> Option<T>,
+    ) -> Vec<T> {
         if !self.connect() {
             return Vec::new();
         }
         let Some(db) = self.db.as_ref() else {
             return Vec::new();
         };
-        match query(db, sql, params) {
+        match query(db, sql, params, build) {
             Ok(rows) => {
                 self.status = status(LedgerDatabaseStatusState::Ok, None);
                 rows
@@ -317,50 +324,54 @@ fn limit(max: usize) -> Value {
     Value::Integer(i64::try_from(max).unwrap_or(i64::MAX))
 }
 
-fn query(db: &Connection, sql: &str, params: &[Value]) -> rusqlite::Result<Vec<Row>> {
+fn query<T>(
+    db: &Connection,
+    sql: &str,
+    params: &[Value],
+    mut build: impl FnMut(&Row<'_>) -> Option<T>,
+) -> rusqlite::Result<Vec<T>> {
     let mut statement = db.prepare(sql)?;
-    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let mut rows = statement.query(rusqlite::params_from_iter(params))?;
     let mut out = Vec::new();
+    let mut read = 0;
     while let Some(row) = rows.next()? {
-        if out.len() >= ROWS_MAX {
+        if read >= ROWS_MAX {
             break;
         }
-        let mut columns = Vec::with_capacity(names.len());
-        for (index, name) in names.iter().enumerate() {
-            columns.push((name.clone(), row.get::<_, Value>(index)?));
-        }
-        out.push(Row(columns));
+        read += 1;
+        out.extend(build(&Row(row)));
     }
     Ok(out)
 }
 
-fn event_row(row: &Row) -> EventRow {
+/// A row of `EVENTS_SQL` or `MAIN_WRITES_SQL`.
+fn event_row(row: &Row<'_>) -> EventRow {
     EventRow {
-        id: row.number("id").unwrap_or(0),
-        ts: row.required_text("ts"),
-        session_id: row.required_text("session_id"),
-        kind: row.required_text("kind"),
-        tool: row.text("tool"),
-        path: row.text("path"),
-        path_key: row.text("path_key"),
-        repo: row.text("repo"),
-        checkout: row.text("checkout"),
-        is_main_checkout: row.number("is_main_checkout") == Some(1),
-        branch: row.text("branch"),
-        intent: row.text("intent"),
+        id: row.number(0).unwrap_or(0),
+        ts: row.required_text(1),
+        session_id: row.required_text(2),
+        kind: row.required_text(KIND),
+        tool: row.text(4),
+        path: row.text(PATH),
+        path_key: row.text(6),
+        repo: row.text(7),
+        checkout: row.text(CHECKOUT),
+        is_main_checkout: row.number(9) == Some(1),
+        branch: row.text(10),
+        intent: row.text(11),
     }
 }
 
-fn notice_row(row: &Row) -> NoticeRow {
+/// The columns `NOTICES_SQL` and `AGENT_MESSAGES_SQL` both start with.
+fn notice_row(row: &Row<'_>) -> NoticeRow {
     NoticeRow {
-        id: row.number("id").unwrap_or(0),
-        ts: row.required_text("ts"),
-        to_session: row.required_text("to_session"),
-        from_session: row.text("from_session"),
-        rel_key: row.text("rel_key"),
-        content: row.required_text("content"),
-        delivered: row.number("delivered").unwrap_or(0),
+        id: row.number(0).unwrap_or(0),
+        ts: row.required_text(1),
+        to_session: row.required_text(2),
+        from_session: row.text(3),
+        rel_key: row.text(4),
+        content: row.required_text(5),
+        delivered: row.number(6).unwrap_or(0),
         ..NoticeRow::default()
     }
 }
@@ -368,6 +379,88 @@ fn notice_row(row: &Row) -> NoticeRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alloc_probe::heap_of;
+
+    /// `count` events, one a second: every tenth is an edit in `C:/other`, the rest are commands.
+    fn events_fixture(name: &str, count: usize) -> (PathBuf, PathBuf) {
+        let (dir, file) = fixture(name);
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, ts TEXT, session_id TEXT, kind TEXT, tool TEXT, \
+             path TEXT, path_key TEXT, repo TEXT, checkout TEXT, is_main_checkout INTEGER, branch TEXT, intent TEXT); \
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {count}) \
+             INSERT INTO events SELECT i, printf('2026-01-01 %06d', i), 'session-1', \
+             iif(i % 10 = 0, 'edit', 'bash'), 'Edit', iif(i % 10 = 0, 'C:/other/a.rs', NULL), \
+             NULL, 'C:/repo', 'C:/other', 0, 'main', 'an intent' FROM n;"
+        ))
+        .unwrap();
+        (dir, file)
+    }
+
+    /// TC-RAM-DB-01: rows are read into their structs; a named cell per column first took
+    /// several times the rows' own room (408 MB for the 200,000 events of a diff).
+    #[test]
+    fn event_rows_should_allocate_little_more_than_the_rows_they_return() {
+        let (dir, file) = events_fixture("events-direct", 2_000);
+        let mut source = Source::new(file);
+        let (rows, allocated, held) = heap_of(|| source.event_rows("2000-01-01 00:00:00"));
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(rows.len(), 2_000);
+        assert!(allocated * 2 < held * 5, "{allocated} for {held}");
+    }
+
+    /// TC-RAM-DB-02: a diff's authors come from the edits of one checkout, so only those are built.
+    #[test]
+    fn checkout_edits_should_build_only_the_edits_of_the_checkout() {
+        let (dir, file) = events_fixture("events-edits", 3_000);
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(
+            "INSERT INTO events (id, ts, session_id, kind, path, checkout) VALUES \
+             (9001, '2026-01-02 1', 's1', 'write', 'C:/App/a.rs', 'c:\\app\\'), \
+             (9002, '2026-01-02 2', 's2', 'edit', 'C:/App/b.rs', NULL), \
+             (9003, '2026-01-02 3', 's3', 'edit', NULL, 'C:/App'), \
+             (9004, '2026-01-02 4', 's4', 'bash', 'C:/App/c.rs', 'C:/App'), \
+             (9005, '1999-01-02 5', 's5', 'edit', 'C:/App/d.rs', 'C:/App');",
+        )
+        .unwrap();
+        drop(db);
+        let mut source = Source::new(file);
+        let (rows, allocated, _) =
+            heap_of(|| source.checkout_edits("2000-01-01 00:00:00", "C:/App"));
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+        assert_eq!(ids, [9001, 9002]);
+        assert!(allocated < 150_000, "{allocated}");
+    }
+
+    /// The ledger is written by other tools: a value of another type counts as absent.
+    #[test]
+    fn a_column_of_another_type_should_count_as_absent() {
+        let (dir, file) = fixture("loose-types");
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(
+            "DELETE FROM sessions; INSERT INTO sessions (session_id, pid, cwd, state) \
+             VALUES (x'00ff', 7.9, x'01', 'idle');",
+        )
+        .unwrap();
+        drop(db);
+        let mut source = Source::new(file);
+        let rows = source.session_rows();
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        let row = &rows[0];
+        assert_eq!(
+            (
+                row.session_id.as_str(),
+                row.pid,
+                row.cwd.as_deref(),
+                row.state.as_deref()
+            ),
+            ("", Some(7), None, Some("idle"))
+        );
+    }
 
     fn fixture(name: &str) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("pa-ledger-db-{name}-{}", std::process::id()));

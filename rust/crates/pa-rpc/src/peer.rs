@@ -75,7 +75,7 @@ impl Outbox {
         }
     }
 
-    fn push_notification(&self, frame: &str) {
+    fn push_notification(&self, frame: String) {
         let mut state = lock(&self.state);
         if state.closed || state.overflowed {
             return;
@@ -85,7 +85,7 @@ impl Outbox {
             return;
         }
         state.queued_notifications += 1;
-        state.frames.push_back((frame.to_owned(), Kind::Droppable));
+        state.frames.push_back((frame, Kind::Droppable));
         self.wake.notify_one();
     }
 
@@ -304,7 +304,7 @@ impl Peer {
         self.generation
     }
 
-    pub(crate) fn push_notification(&self, frame: &str) {
+    pub(crate) fn push_notification(&self, frame: String) {
         self.outbox.push_notification(frame);
     }
 

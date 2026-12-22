@@ -210,6 +210,9 @@ pub(crate) struct CloudControl {
     forwards: Mutex<HashMap<String, ForwardEntry>>,
     stamps: AtomicU64,
     fallback: Mutex<Option<(Instant, Arc<Value>)>>,
+    /// Held by the caller that lists the accounts, and by the one that reads every machine's tmux.
+    listing: tokio::sync::Mutex<()>,
+    reading: tokio::sync::Mutex<()>,
 }
 
 impl CloudControl {
@@ -223,6 +226,8 @@ impl CloudControl {
             forwards: Mutex::new(HashMap::new()),
             stamps: AtomicU64::new(0),
             fallback: Mutex::new(None),
+            listing: tokio::sync::Mutex::default(),
+            reading: tokio::sync::Mutex::default(),
         }
     }
 
@@ -231,11 +236,19 @@ impl CloudControl {
     }
 
     /// `#accountFor`: the account home whose `instabox ls` lists `machine` (cached 10 min).
+    /// Callers that come while a listing runs wait for it and take its answer.
     async fn account_for(&self, machine: &str) -> Result<PathBuf, FleetError> {
-        let fresh = lock(&self.accounts)
-            .as_ref()
-            .is_some_and(|(at, by)| at.elapsed() < ACCOUNT_CACHE && by.contains_key(machine));
-        if !fresh {
+        let asked = Instant::now();
+        let answered = || {
+            lock(&self.accounts).as_ref().is_some_and(|(at, by)| {
+                *at >= asked || (at.elapsed() < ACCOUNT_CACHE && by.contains_key(machine))
+            })
+        };
+        let mut turn = None;
+        if !answered() {
+            turn = Some(self.listing.lock().await);
+        }
+        if !answered() {
             let homes = config_homes(&self.home).await;
             let listings = futures_join(
                 homes
@@ -251,6 +264,7 @@ impl CloudControl {
             }
             *lock(&self.accounts) = Some((Instant::now(), by_machine));
         }
+        drop(turn);
         lock(&self.accounts)
             .as_ref()
             .and_then(|(_, by)| by.get(machine).cloned())
@@ -838,6 +852,8 @@ impl CloudControl {
 
     /// `readRunningTmux`: the tmux sessions of every running machine, for a hub that is down.
     pub(crate) async fn read_running_tmux(&self) -> Result<Arc<Value>, FleetError> {
+        // A caller that comes while a read runs waits here, then finds its answer cached.
+        let _turn = self.reading.lock().await;
         if let Some((at, response)) = lock(&self.fallback).as_ref()
             && at.elapsed() < ASK_CACHE
         {

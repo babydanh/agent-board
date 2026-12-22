@@ -120,6 +120,12 @@ impl Ledger {
         (db::Source::new(config.db.clone()), config.git.clone())
     }
 
+    /// `ledger.getView` with its open sessions only (what the fleet reads of it).
+    pub(crate) async fn open_view(&self) -> Option<Value> {
+        let view = view::with_open_sessions(self.inner.get_view().await);
+        serde_json::to_value(view).ok()
+    }
+
     /// `ledger.repoScan`: one repo's scan from the shared cache.
     pub(crate) async fn repo_scan(&self, repo: &str) -> git::RepoScan {
         self.inner.repo_scan(repo).await

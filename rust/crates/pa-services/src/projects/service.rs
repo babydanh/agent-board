@@ -26,6 +26,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use pa_rpc::{BoxFuture, Hub, RpcError, Service};
+use serde::Serialize;
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -88,7 +90,8 @@ fn project_error(error: &RpcError) -> ProjectError {
 /// One admitted `projects.handle` request.
 struct Record {
     socket: String,
-    frames: Vec<Value>,
+    /// As text: a tree of small values takes many times the room `bytes` counts.
+    frames: Vec<Arc<RawValue>>,
     bytes: usize,
     done: bool,
     tasks: Vec<AbortHandle>,
@@ -227,11 +230,23 @@ impl Shared {
 struct Out {
     shared: Arc<Shared>,
     key: (u64, String),
-    sender: tokio::sync::mpsc::UnboundedSender<Value>,
+    sender: tokio::sync::mpsc::UnboundedSender<Arc<RawValue>>,
+}
+
+/// One `projects.reply`; the last one carries no message.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Frame<'a> {
+    call_id: &'a str,
+    index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'a Value>,
+    #[serde(rename = "final")]
+    last: bool,
 }
 
 impl Out {
-    fn push(&self, message: Option<Value>) {
+    fn push(&self, message: Option<&Value>) {
         let frame = {
             let mut requests = lock(&self.shared.requests);
             let Some(record) = requests
@@ -241,16 +256,19 @@ impl Out {
             else {
                 return;
             };
-            let index = record.frames.len();
             let last = message.is_none();
-            let frame = match message {
-                Some(message) => {
-                    json!({ "callId": self.key.1, "index": index, "message": message, "final": false })
-                }
-                None => json!({ "callId": self.key.1, "index": index, "final": true }),
+            let frame = Frame {
+                call_id: &self.key.1,
+                index: record.frames.len(),
+                message,
+                last,
             };
-            record.bytes += frame.to_string().len();
-            record.frames.push(frame.clone());
+            let Ok(frame) = to_raw_value(&frame) else {
+                return;
+            };
+            let frame: Arc<RawValue> = frame.into();
+            record.bytes += frame.get().len();
+            record.frames.push(Arc::clone(&frame));
             if last {
                 record.done = true;
                 record.tasks.clear();
@@ -270,7 +288,7 @@ impl Out {
 
 impl ReplySink for Out {
     fn send(&self, message: Value) {
-        self.push(Some(message));
+        self.push(Some(&message));
     }
 }
 
@@ -491,13 +509,13 @@ impl Projects {
         if requests.by_call.contains_key(&key) {
             return Ok(json!({}));
         }
-        let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<Value>();
+        let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<Arc<RawValue>>();
         let hub = self.shared.hub.clone();
         let writer = tokio::spawn(async move {
             while let Some(frame) = frames.recv().await {
                 if hub.generation() == Some(generation) {
                     // Lost with the pipe: the stub reads it again through `projects.status`.
-                    let _ = hub.notify_lossless("projects.reply", &frame, None).await;
+                    let _ = hub.notify_lossless("projects.reply", &*frame, None).await;
                 }
             }
         });
@@ -550,13 +568,13 @@ impl Projects {
                 };
                 let mut replies = Vec::new();
                 for frame in record.frames.iter().skip(from) {
-                    let size = frame.to_string().len();
+                    let size = frame.get().len();
                     if size > budget && paged {
                         break;
                     }
                     budget = budget.saturating_sub(size);
                     paged = true;
-                    replies.push(frame.clone());
+                    replies.push(&**frame);
                 }
                 let more = from + replies.len() < record.frames.len();
                 let state = if record.done { "done" } else { "running" };
@@ -732,3 +750,7 @@ impl Service for Projects {
         self.route(generation, method, &params)
     }
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

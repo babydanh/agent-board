@@ -68,7 +68,8 @@ impl ProjectsEngine {
     pub(super) async fn diff(&self, call: &Call<'_>) -> Result<(), ProjectError> {
         let tree = self.full_tree(call.ports).await?;
         let link = self.ledger_link(NO_TREE)?;
-        let events = link.event_rows(ALL_EVENTS_SINCE);
+        let checkout = text(call.msg, "checkout").unwrap_or_default();
+        let events = link.checkout_edits(ALL_EVENTS_SINCE, checkout);
         let sessions = link.session_rows();
         let input = DiffInput {
             nodes: &tree.nodes,

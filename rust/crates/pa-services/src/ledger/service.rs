@@ -17,6 +17,7 @@ use pa_protocol::messages::{
     LedgerOverlapScan, LedgerView, LedgerWorktree,
 };
 use pa_rpc::{Hub, RpcError};
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -36,7 +37,7 @@ use super::process::{RunOptions, run};
 use super::text::{format_time, normalize_path, now_ms, path_key};
 use super::timeline::{self, event_of};
 use super::tool_usage;
-use super::view::{self, ViewInput, content_json, spam_rule};
+use super::view::{self, ViewInput, content_digest, spam_rule};
 
 /// Longest wait for Node's answer to a reverse call.
 const REVERSE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -65,6 +66,14 @@ struct GitEntry {
     rerun: bool,
 }
 
+/// The `ledger.snapshot` notification, written from the view itself.
+#[derive(Serialize)]
+struct Snapshot<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    view: &'a LedgerView,
+}
+
 #[derive(Default)]
 struct State {
     /// Snapshot listeners of the attached Node.
@@ -78,7 +87,8 @@ struct State {
     overlaps: HashMap<String, OverlapRecord>,
     overlap_queue: VecDeque<String>,
     overlap_current: Option<String>,
-    last_content: Option<String>,
+    /// Digest of the last view notified.
+    last_content: Option<[u8; 32]>,
     refresh_count: u64,
     applied_count: u64,
     tool_usage_error: String,
@@ -300,20 +310,23 @@ impl Inner {
             state.refresh_count += 1;
             state.refresh_count
         };
-        let view = self.assemble(now_ms(), await_missing).await;
-        let content = content_json(&view);
+        let mut view = self.assemble(now_ms(), await_missing).await;
+        let content = content_digest(&mut view);
         let mut state = self.state();
         // A slower refresh that started earlier must not overwrite a newer snapshot.
         if sequence < state.applied_count {
             return view;
         }
         state.applied_count = sequence;
-        if state.last_content.as_deref() != Some(content.as_str()) {
+        if state.last_content != Some(content) {
             state.last_content = Some(content);
             // Under the lock, so snapshots go out in the order they were applied.
             self.hub.notify(
                 "ledger.snapshot",
-                &json!({ "type": "ledgerSnapshot", "view": view }),
+                &Snapshot {
+                    kind: "ledgerSnapshot",
+                    view: &view,
+                },
             );
         }
         drop(state);

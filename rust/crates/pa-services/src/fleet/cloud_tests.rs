@@ -80,6 +80,72 @@ fn cloud() -> CloudControl {
     cloud
 }
 
+/// A cloud control over a CLI that logs each command and takes a while to list one machine.
+fn slow_cloud(name: &str) -> (CloudControl, PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (script, calls) = (dir.join("cli.cjs"), dir.join("calls.txt"));
+    std::fs::write(
+        &script,
+        "const [log, command] = process.argv.slice(2);\n\
+         require('node:fs').appendFileSync(log, command + '\\n');\n\
+         const machines = [{ name: 'danh1', state: 'running' }];\n\
+         setTimeout(() => { if (command === 'ls') console.log(JSON.stringify(machines)); }, 300);\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: [&script, &calls]
+            .map(|path| path.to_string_lossy().into_owned())
+            .to_vec(),
+    };
+    (CloudControl::new(dir.clone(), launcher), dir, calls)
+}
+
+fn listings(calls: &std::path::Path) -> usize {
+    let log = std::fs::read_to_string(calls).expect("calls");
+    log.lines().filter(|line| *line == "ls").count()
+}
+
+/// TC-RAM-CLOUD-01: the board asks for several machines at once; each used to list every account.
+#[tokio::test]
+async fn callers_at_the_same_time_should_share_one_account_listing() {
+    let (cloud, dir, calls) = slow_cloud("accounts");
+    let (a, b, c) = tokio::join!(
+        cloud.account_for("danh1"),
+        cloud.account_for("danh1"),
+        cloud.account_for("danh1")
+    );
+    let count = listings(&calls);
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join(".config");
+    assert_eq!((a, b, c), (Ok(home.clone()), Ok(home.clone()), Ok(home)));
+    assert_eq!(count, 1);
+}
+
+/// A machine the cached listing lacks may be new: each later question lists again, as Node does.
+#[tokio::test]
+async fn an_unknown_machine_should_be_looked_for_again_each_time() {
+    let (cloud, dir, calls) = slow_cloud("unknown");
+    assert!(cloud.account_for("danh9").await.is_err());
+    assert!(cloud.account_for("danh9").await.is_err());
+    let count = listings(&calls);
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(count, 2);
+}
+
+/// TC-RAM-CLOUD-02
+#[tokio::test]
+async fn callers_at_the_same_time_should_share_one_running_tmux_read() {
+    let (cloud, dir, calls) = slow_cloud("tmux");
+    let (a, b) = tokio::join!(cloud.read_running_tmux(), cloud.read_running_tmux());
+    let count = listings(&calls);
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(a, b);
+    assert_eq!(count, 1);
+}
+
 #[tokio::test]
 async fn a_terminal_node_never_heard_of_is_disposed_and_its_id_forgotten() {
     let cloud = cloud();

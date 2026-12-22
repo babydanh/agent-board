@@ -5,6 +5,8 @@
 //! The first frame must be `rpc.hello` with the per-launch secret; the server
 //! proves it knows the secret too, and serves one authenticated peer at a time.
 
+#[cfg(test)]
+mod alloc_probe;
 mod codec;
 mod error;
 mod handshake;
@@ -19,6 +21,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{BufReader, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
@@ -157,9 +160,9 @@ pub struct Hub {
 impl Hub {
     /// Queues a notification on the peer's connection; it is written after
     /// anything queued before it and before any reply queued after it.
-    pub fn notify(&self, method: &str, params: &Value) {
+    pub fn notify<P: Serialize + ?Sized>(&self, method: &str, params: &P) {
         if let Some(peer) = self.live() {
-            peer.push_notification(&codec::notification(method, params));
+            peer.push_notification(codec::notification(method, params));
         }
     }
 
@@ -170,10 +173,10 @@ impl Hub {
     /// # Errors
     /// `NotConnected` without a peer, `Disconnected` when the connection
     /// closes while waiting, `Timeout(deadline)` past `deadline` (`None`: no deadline).
-    pub fn notify_lossless(
+    pub fn notify_lossless<P: Serialize + ?Sized>(
         &self,
         method: &str,
-        params: &Value,
+        params: &P,
         deadline: Option<Duration>,
     ) -> BoxFuture<Result<(), RpcError>> {
         let frame = codec::notification(method, params);

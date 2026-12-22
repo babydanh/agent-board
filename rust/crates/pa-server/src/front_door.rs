@@ -801,8 +801,12 @@ struct SocketOut {
 
 impl Outbound for SocketOut {
     fn reply(&self, message: Value) {
-        lock(&self.gate).observe_outbound(&message);
-        if let Ok(text) = serde_json::to_string(&message) {
+        self.reply_ref(&message);
+    }
+
+    fn reply_ref(&self, message: &Value) {
+        lock(&self.gate).observe_outbound(message);
+        if let Ok(text) = serde_json::to_string(message) {
             self.queue.push(text);
         }
     }

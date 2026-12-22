@@ -143,7 +143,7 @@ impl Ledger {
                 };
                 let targets: Vec<_> = lock(&ledger.subscribers).values().cloned().collect();
                 for out in targets {
-                    out.reply(message.clone());
+                    out.reply_ref(message);
                 }
             }),
         );

@@ -41,6 +41,10 @@ impl Outbound for Held {
         self.out.reply(message);
     }
 
+    fn reply_ref(&self, message: &Value) {
+        self.out.reply_ref(message);
+    }
+
     fn set_company_view(&self, mode: CompanyViewMode) {
         self.out.set_company_view(mode);
     }
@@ -96,6 +100,32 @@ mod tests {
 
     impl Outbound for Sink {
         fn reply(&self, _message: Value) {}
+    }
+
+    /// Counts the messages that came by reference and the ones copied for it.
+    #[derive(Default)]
+    struct Counted(Mutex<(usize, usize)>);
+
+    impl Outbound for Counted {
+        fn reply(&self, _message: Value) {
+            self.0.lock().expect("counts").1 += 1;
+        }
+
+        fn reply_ref(&self, _message: &Value) {
+            self.0.lock().expect("counts").0 += 1;
+        }
+    }
+
+    /// TC-RAM-SERVER-01: a shared message passes the wrapper without a copy.
+    #[test]
+    fn a_held_sender_hands_a_shared_message_on_by_reference() {
+        let counted = Arc::new(Counted::default());
+        let out: Arc<dyn Outbound> = counted.clone();
+        let held = InFlight::default()
+            .admit("s1", &out)
+            .expect("under the cap");
+        held.reply_ref(&Value::Null);
+        assert_eq!(*counted.0.lock().expect("counts"), (1, 0));
     }
 
     /// TC-INFLIGHT-01: a socket gets `MAX_IN_FLIGHT` running requests, the next is refused

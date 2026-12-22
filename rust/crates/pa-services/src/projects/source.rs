@@ -50,6 +50,11 @@ impl LedgerLink {
     pub(crate) fn event_rows(&self, since: &str) -> Vec<EventRow> {
         self.db().event_rows(since)
     }
+
+    /// The edits of `event_rows(since)` a diff of `checkout` names authors from.
+    pub(crate) fn checkout_edits(&self, since: &str, checkout: &str) -> Vec<EventRow> {
+        self.db().checkout_edits(since, checkout)
+    }
 }
 
 /// Which of the tree options a caller passes, besides the ledger and git.

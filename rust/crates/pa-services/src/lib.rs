@@ -5,6 +5,9 @@
 //! listed ones, and Node swaps in a stub for exactly those
 //! (`server/src/rust/services.ts`).
 
+#[cfg(test)]
+#[path = "../../pa-rpc/src/alloc_probe.rs"]
+mod alloc_probe;
 pub mod fleet;
 pub mod folder_picker;
 pub mod herdr;

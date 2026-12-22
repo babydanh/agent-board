@@ -284,7 +284,11 @@ struct LedgerOut {
 
 impl Outbound for LedgerOut {
     fn reply(&self, message: Value) {
-        self.out.reply(message);
+        self.reply_ref(&message);
+    }
+
+    fn reply_ref(&self, message: &Value) {
+        self.out.reply_ref(message);
         if let Some(surface) = self.surface.upgrade() {
             surface.schedule(&self.socket_id);
         }
@@ -462,6 +466,46 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// TC-RAM-SERVER-02: the snapshot every socket shares reaches each one uncopied, and still
+    /// refreshes the tree it shows.
+    #[tokio::test]
+    async fn a_shared_snapshot_is_handed_on_by_reference_and_refreshes_the_tree() {
+        #[derive(Default)]
+        struct ByRef(Mutex<usize>);
+        impl Outbound for ByRef {
+            fn reply(&self, _message: Value) {}
+            fn reply_ref(&self, _message: &Value) {
+                *lock(&self.0) += 1;
+            }
+        }
+        let inner = Arc::new(Inner::default());
+        let surface = surface(Arc::clone(&inner)).await;
+        let ingress = SurfaceIngress(Arc::clone(&surface));
+        let sink = Arc::new(ByRef::default());
+        let out: Arc<dyn Outbound> = sink.clone();
+        let socket = SocketInfo {
+            socket_id: "p".to_owned(),
+            privileged: true,
+        };
+        ingress.socket_opened(&socket, &out);
+        ingress.handle(
+            &socket,
+            &msg(&json!({ "type": "projectTreeRequest", "requestId": "r1" })),
+            &out,
+        );
+        let ledger_out = LedgerOut {
+            out,
+            surface: Arc::downgrade(&surface),
+            socket_id: socket.socket_id,
+        };
+        ledger_out.reply_ref(&json!({ "type": "ledgerSnapshot" }));
+        tokio::time::sleep(PROJECT_TREE_DEBOUNCE * 2).await;
+        let refreshed = lock(&inner.0)
+            .iter()
+            .any(|(_, m)| m["requestId"] == REFRESH_REQUEST_ID);
+        assert_eq!((*lock(&sink.0), refreshed), (1, true));
     }
 
     /// A read-only socket never gets a tree refresh (`scheduleProjectTree` returns for it,

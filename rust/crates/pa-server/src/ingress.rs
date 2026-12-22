@@ -31,6 +31,11 @@ pub const PENDING_REASON: &str =
 pub trait Outbound: Send + Sync {
     /// Sends one reply to this socket (no egress filter, as Node's direct replies).
     fn reply(&self, message: Value);
+    /// Sends one reply that other sockets get too, read from the shared message: a sink that
+    /// writes text needs no copy of a big one, and a wrapper hands it on.
+    fn reply_ref(&self, message: &Value) {
+        self.reply(message.clone());
+    }
     /// Switches the socket's company view (`companyViewMode`); a sink without a gate ignores it.
     fn set_company_view(&self, _mode: crate::egress::CompanyViewMode) {}
     /// The socket's company view; `Folder` (Node's default) for a sink without a gate.

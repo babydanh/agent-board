@@ -38,6 +38,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pa_rpc::{BoxFuture, Hub, Registry, RpcError, Service};
+use serde::Serialize;
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 
 use self::cloud::{CloudControl, Opened, TerminalPort};
@@ -70,7 +72,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// One admitted request.
 struct Record {
     socket: String,
-    frames: Vec<Value>,
+    /// As text: a tree of small values takes many times the room `bytes` counts.
+    frames: Vec<Arc<RawValue>>,
     /// What `frames` hold, as sent.
     bytes: usize,
     done: bool,
@@ -118,14 +121,9 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// The Rust ledger's view, or `None` when it fails.
+    /// The Rust ledger's view with its open sessions, or `None` when it fails.
     async fn ledger_view_whole(&self) -> Option<Value> {
-        let ledger = self.ledger.as_ref()?;
-        ledger
-            .call("getView", Value::Null)
-            .await
-            .ok()
-            .filter(Value::is_object)
+        self.ledger.as_ref()?.open_view().await
     }
 
     /// The view as the snapshot waits for it: at most 5 s (a cold view can take a minute).
@@ -261,7 +259,19 @@ fn terminal_failed(message: &str) -> FleetError {
 struct Out {
     shared: Arc<Shared>,
     key: (u64, String),
-    sender: tokio::sync::mpsc::UnboundedSender<Value>,
+    sender: tokio::sync::mpsc::UnboundedSender<Arc<RawValue>>,
+}
+
+/// One `fleet.reply`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Frame<'a> {
+    call_id: &'a str,
+    socket_id: &'a str,
+    index: usize,
+    message: &'a Value,
+    #[serde(rename = "final")]
+    last: bool,
 }
 
 impl Replies for Out {
@@ -275,9 +285,19 @@ impl Replies for Out {
             else {
                 return;
             };
-            let frame = json!({ "callId": self.key.1, "socketId": record.socket, "index": record.frames.len(), "message": message, "final": last });
-            record.bytes += frame.to_string().len();
-            record.frames.push(frame.clone());
+            let frame = Frame {
+                call_id: &self.key.1,
+                socket_id: &record.socket,
+                index: record.frames.len(),
+                message: &message,
+                last,
+            };
+            let Ok(frame) = to_raw_value(&frame) else {
+                return;
+            };
+            let frame: Arc<RawValue> = frame.into();
+            record.bytes += frame.get().len();
+            record.frames.push(Arc::clone(&frame));
             if last {
                 record.done = true;
                 record.tasks.clear();
@@ -391,13 +411,13 @@ impl Fleet {
         if requests.by_call.contains_key(&key) {
             return Ok(json!({}));
         }
-        let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<Value>();
+        let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<Arc<RawValue>>();
         let hub = self.shared.hub.clone();
         let writer = tokio::spawn(async move {
             while let Some(frame) = frames.recv().await {
                 if hub.generation() == Some(generation) {
                     // Lost with the pipe: the stub reads it again through `fleet.status`.
-                    let _ = hub.notify_lossless("fleet.reply", &frame, None).await;
+                    let _ = hub.notify_lossless("fleet.reply", &*frame, None).await;
                 }
             }
         });
@@ -456,13 +476,13 @@ impl Fleet {
                 };
                 let mut replies = Vec::new();
                 for frame in record.frames.iter().skip(from) {
-                    let size = frame.to_string().len();
+                    let size = frame.get().len();
                     if size > budget && paged {
                         break;
                     }
                     budget = budget.saturating_sub(size);
                     paged = true;
-                    replies.push(frame.clone());
+                    replies.push(&**frame);
                 }
                 let more = from + replies.len() < record.frames.len();
                 let state = if record.done { "done" } else { "running" };
