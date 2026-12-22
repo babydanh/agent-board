@@ -188,3 +188,18 @@ Cách nhận biết: tiến trình khởi động sau lần cuối phiên ghi v�
 - Lượt thứ năm (f0104ed3): Rust 50979044791 và CI 50979044782 xanh; Rust 50979034814 đỏ Contract windows (board Node) ở TC-CONF-TERM-NOFLAG-01, hết 60 s. serve chỉ nhận một kết nối; test đóng client của mình rồi bật board ngay. Chèn trễ lúc đóng: board thoát vì `busy`, và `finally` chờ sự kiện exit đã qua nên ra đúng "timed out in 60000ms" như CI (log CI không in output của board nên đây là suy ra từ triệu chứng, chưa phải bằng chứng trực tiếp). Sửa: `spawnServe` không mở client, board tự chọn cổng và mở thư mục tạm thay vì thư mục mặc định (dự án thật trên máy dev), board thoát thì báo kèm output. Cùng đợt: TC-CONF-TERM-HANDOFF-01 (mất pipe) ngốn 9,0-9,4 s trong hạn 10 s trên Windows và đỏ một lần ở máy, vì setInterval 4 ms nhảy ~15 ms; bộ đếm nay theo đồng hồ (khoảng 2,5 s), hạn giữ nguyên. Khi máy tải 100% hai test này vẫn từng quá hạn một lần sau bản sửa.
 - Kết quả trên 04394965: Rust 50985748334 (PR), 50985740171 (push) và CI 50985748378 xanh mọi job; sáu job Engine Rust đều ghi "board served by the rust engine", E2E [binary] "1 passed" không retry.
 - Reviewer soát f41ab95b..04394965: không P0-P2. P3 đã sửa: bộ đếm in bù tối đa 8 dòng mỗi nhịp để không nhảy tới cuối trước khi cắt pipe. Nếu company-prompt.test.ts lại đỏ trên Rust: chữ và ack đi qua hai task (runs.rs pump_bridge và submit), fake mới chỉ cố định thứ tự trên pipe.
+
+## RAM của bản Rust (2026-12-22)
+
+Đo trên bản sao activity.db thật, mỗi lần khoảng 10 phút, RAM riêng của tiến trình board:
+
+| Bản                   | Khi dùng ổn định | Đỉnh    | Sau khi đóng trang |
+| --------------------- | ---------------- | ------- | ------------------ |
+| Node                  | 758 MB           | 1126 MB | 735 MB             |
+| Rust cũ (`d39ccee7`)  | 526 MB           | 716 MB  | 274 MB             |
+| Rust mới (`f21c42ad`) | 142 MB           | 281 MB  | 38 MB              |
+
+- Nguyên nhân: reply của cây dự án giữ dạng JSON value (100 MB dưới mức trần 32 MB); mỗi snapshot sổ (7 MB) bị chép năm lần; heap cổ điển của Windows không trả lại bộ nhớ (sửa bằng segment heap trong manifest).
+- Lần đo Node chạy lúc máy tải 100% nên chậm hơn và chỉ xong 20 cây dự án (Rust 356); chưa đo lại.
+- Contract `--engine rust` tại `a61f6c30`: 141 qua, 10 bỏ qua, exit 0.
+- Còn lại (P3): một lần `instabox ls` lỗi thì mọi người đang chờ cùng nhận `no_machine`; bấm lại là hết.
