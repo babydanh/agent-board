@@ -19,6 +19,13 @@ type WithoutCommandId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 export type Command = WithoutCommandId<OrchestraClientMessage>;
 export type CommandResult = { ok: true } | { ok: false; message: string };
 
+/** A message being written, or on its way. */
+export interface Draft {
+  text: string;
+  busy: boolean;
+  error: string;
+}
+
 export interface OrchestraPageState {
   connection: 'connecting' | 'open' | 'lost';
   /** The first snapshot has arrived. */
@@ -28,8 +35,11 @@ export interface OrchestraPageState {
   log: { id: string; jobId: string; lines: OrchestraLogLine[] } | null;
   /** By `answerKey`. `busy` stays on after the ack, until the question goes away. */
   answers: Record<string, { busy: boolean; error?: string }>;
+  /** By `draftKey`; here and not in a form, so closing a panel loses no text and no failure. */
+  drafts: Record<string, Draft>;
 }
 
+export const draftKey = (id: string, jobId?: string) => `${id}/${jobId ?? ''}`;
 export const answerKey = (id: string, askId: string) => `${id}/${askId}`;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -108,6 +118,7 @@ export class OrchestraClient {
     orchestras: [],
     log: null,
     answers: {},
+    drafts: {},
   };
   private readonly listeners = new Set<() => void>();
   private readonly waiting = new Map<string, (result: CommandResult) => void>();
@@ -210,6 +221,29 @@ export class OrchestraClient {
 
   private setAnswer(key: string, answer: { busy: boolean; error?: string }): void {
     this.set(dropOldAnswers({ ...this.state, answers: { ...this.state.answers, [key]: answer } }));
+  }
+
+  setDraft(id: string, jobId: string | undefined, text: string): void {
+    this.putDraft(draftKey(id, jobId), { text, busy: false, error: '' });
+  }
+
+  /** The text goes away only once the server has it. */
+  sendDraft(id: string, jobId: string | undefined): void {
+    const key = draftKey(id, jobId);
+    const draft = this.state.drafts[key];
+    const text = draft?.text.trim();
+    if (!text || draft.busy) return;
+    this.putDraft(key, { ...draft, busy: true, error: '' });
+    void this.send({ type: 'send', id, text, jobId }).then((result) =>
+      this.putDraft(key, result.ok ? null : { ...draft, busy: false, error: result.message }),
+    );
+  }
+
+  private putDraft(key: string, draft: Draft | null): void {
+    const drafts = { ...this.state.drafts };
+    if (draft) drafts[key] = draft;
+    else delete drafts[key];
+    this.set({ ...this.state, drafts });
   }
 
   openLog(id: string, jobId: string): void {

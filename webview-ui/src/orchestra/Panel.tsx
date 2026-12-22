@@ -24,12 +24,13 @@ import { JOB_WORD } from './view.js';
 const NEAR_END = 30;
 
 /** Follows the newest line, unless the reader has scrolled up. */
-function useFollow(content: unknown) {
+function useFollow(...content: unknown[]) {
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   useLayoutEffect(() => {
     if (atEnd.current) ref.current!.scrollTop = ref.current!.scrollHeight;
-  }, [content]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the content decides, by identity
+  }, content);
   const onScroll = () => {
     const box = ref.current!;
     atEnd.current = box.scrollTop + box.clientHeight > box.scrollHeight - NEAR_END;
@@ -61,7 +62,7 @@ const LogLine = memo(function LogLine({ line }: { line: OrchestraLogLine }) {
 function JobLog({ orchestraId, job }: { orchestraId: string; job: OrchestraJob }) {
   const client = useClient();
   const lines = useOrchestra((s) => s.log?.lines);
-  const follow = useFollow(lines);
+  const follow = useFollow(lines, job);
   useEffect(() => {
     client.openLog(orchestraId, job.id);
     return () => client.closeLog();

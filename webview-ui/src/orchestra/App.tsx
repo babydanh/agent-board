@@ -44,10 +44,16 @@ function usePanel(orchestras: Orchestra[]) {
     setTarget(next);
   }, []);
   const close = useCallback(() => setTarget(undefined), []);
+  /** Closes because the user went elsewhere: the keyboard stays there. */
+  const leave = useCallback(() => {
+    opener.current = null;
+    setTarget(undefined);
+  }, []);
 
   const orchestra = orchestras.find((o) => o.id === target?.id);
   const job = orchestra?.jobs.find((j) => j.id === target?.jobId);
-  const shown = orchestra && (job || !target?.jobId) ? { orchestra, job } : undefined;
+  // A job the server has let go of leaves the panel with its conductor's conversation.
+  const shown = orchestra && { orchestra, job };
   const isOpen = shown !== undefined;
   useEffect(() => {
     if (isOpen || !opener.current) return;
@@ -55,7 +61,7 @@ function usePanel(orchestras: Orchestra[]) {
     opener.current = null;
     if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
   }, [isOpen]);
-  return { target: isOpen ? target : undefined, shown, open, close };
+  return { target: isOpen ? target : undefined, shown, open, close, leave };
 }
 
 function Connection() {
@@ -89,7 +95,7 @@ export function App() {
   const [oneView, setOneView] = useRememberedView('one', 'canvas');
   const [allView, setAllView] = useRememberedView('all', 'kanban');
   const panel = usePanel(orchestras);
-  const { close } = panel;
+  const { close, leave } = panel;
   const addButton = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLElement>(null);
 
@@ -101,9 +107,9 @@ export function App() {
     (id: string) => {
       setPicked(id);
       setAll(false);
-      close();
+      leave();
     },
-    [close],
+    [leave],
   );
   const endCreate = useCallback(() => {
     setCreating(false);
@@ -113,10 +119,13 @@ export function App() {
   useEffect(() => {
     const fresh = known && orchestras.find((o) => !known.has(o.id));
     if (!fresh) return;
+    if (showAll || current?.id !== fresh.id) {
+      pick(fresh.id);
+      return;
+    }
     setKnown(undefined);
-    pick(fresh.id);
     stage.current?.querySelector<HTMLInputElement>('.dock input')?.focus();
-  }, [known, orchestras, pick]);
+  }, [known, orchestras, pick, showAll, current?.id]);
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
@@ -143,7 +152,7 @@ export function App() {
         onPick={pick}
         onAll={() => {
           setAll(true);
-          close();
+          leave();
         }}
         onAdd={() => setCreating(true)}
       />

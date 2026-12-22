@@ -9,6 +9,19 @@ interface Props {
   ask: OrchestraAsk;
 }
 
+/** The pressed button is about to go: give the keyboard to a message box in sight, or to the job. */
+function handOver(form: HTMLFormElement) {
+  const stage = form.closest('.stage');
+  const targets = [
+    stage?.querySelector<HTMLElement>('.sheet .message input'),
+    stage?.querySelector<HTMLElement>('.dock input'),
+    form.parentElement?.querySelector<HTMLElement>(':scope > button'),
+  ];
+  targets
+    .find((target) => target?.checkVisibility({ visibilityProperty: true }))
+    ?.focus({ preventScroll: true });
+}
+
 /** A question or permission request, answered where it shows. */
 export function Ask({ orchestraId, ask }: Props) {
   const client = useClient();
@@ -21,11 +34,7 @@ export function Ask({ orchestraId, ask }: Props) {
   const send = (values: string[]) => {
     if (values.length === 0) return;
     client.answer(orchestraId, ask.id, values);
-    // The pressed button is about to go: hand the keyboard to the message box.
-    const stage = root.current?.closest('.stage');
-    stage?.querySelector<HTMLElement>('.sheet .message input, .dock input')?.focus({
-      preventScroll: true,
-    });
+    if (root.current) handOver(root.current);
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

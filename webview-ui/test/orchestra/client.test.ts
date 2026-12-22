@@ -161,6 +161,41 @@ describe('answers', () => {
   });
 });
 
+describe('messages', () => {
+  it('keeps one draft per conversation and sends a double press once', async () => {
+    const { client, last } = connect([sample()]);
+    client.setDraft('o1', undefined, 'thêm nút hoàn tác');
+    client.setDraft('o1', 'j1', 'giữ tên cột');
+    client.sendDraft('o1', 'j1');
+    client.sendDraft('o1', 'j1');
+    const sent = last().messages();
+    expect(sent).toMatchObject([{ type: 'send', id: 'o1', jobId: 'j1', text: 'giữ tên cột' }]);
+    expect(client.getState().drafts['o1/j1']).toMatchObject({ busy: true });
+    last().receive({ type: 'ack', commandId: sent[0].commandId });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getState().drafts['o1/j1']).toBeUndefined();
+    expect(client.getState().drafts['o1/']).toMatchObject({ text: 'thêm nút hoàn tác' });
+  });
+
+  it('keeps the text and says so when it could not be sent', async () => {
+    const { client, last } = connect([sample()]);
+    client.setDraft('o1', undefined, 'sửa giúp');
+    client.sendDraft('o1', undefined);
+    last().drop();
+    await vi.advanceTimersByTimeAsync(0);
+    const draft = client.getState().drafts['o1/'];
+    expect(draft).toMatchObject({ text: 'sửa giúp', busy: false });
+    expect(draft.error).toBeTruthy();
+  });
+
+  it('does not send blanks', () => {
+    const { client, last } = connect([sample()]);
+    client.setDraft('o1', undefined, '   ');
+    client.sendDraft('o1', undefined);
+    expect(last().sent).toEqual([]);
+  });
+});
+
 describe('job log', () => {
   it('replaces on reset, appends by seq, skips what it has and other jobs', () => {
     const { client, last } = connect([sample()]);

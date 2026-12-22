@@ -106,7 +106,7 @@ export function Surface({ camera, move, box, reserved, list, children }: Props) 
 
   const keys = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    if ((event.target as Element).closest('input')) return;
+    if ((event.target as Element).closest('input, .cmd')) return;
     const arrow = ARROWS[event.key];
     if (arrow) move({ type: 'pan', dx: arrow[0], dy: arrow[1] });
     else if (event.key === '+' || event.key === '=') zoomBy(ZOOM_IN);

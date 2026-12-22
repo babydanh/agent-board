@@ -1047,6 +1047,9 @@ input::placeholder {
   .stage:has(.sheet) .dock {
     visibility: hidden;
   }
+  .stage:has(.sheet) .net {
+    top: 70px;
+  }
 }
 @media (max-width: 700px) {
   .app {
@@ -1063,6 +1066,12 @@ input::placeholder {
   }
   .view {
     margin-left: auto;
+  }
+  /* Beside the zoom buttons, not over them. */
+  .net:not(.soft) {
+    left: 12px;
+    transform: none;
+    font-size: 13px;
   }
   .rail {
     flex-direction: row;
