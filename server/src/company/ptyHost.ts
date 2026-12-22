@@ -103,9 +103,9 @@ export function writeFrame(value: PtyHostResponse | PtyHostEvent): void {
 }
 
 /**
- * node-pty 1.1.0 ships its macOS `spawn-helper` without the exec bit and restores it in a
- * postinstall that npm may gate, so every spawn dies with "posix_spawnp failed". Best effort:
- * where the file cannot be changed, the spawn reports its own error.
+ * node-pty 1.1.0 ships its macOS `spawn-helper` without the exec bit, so every spawn dies with
+ * "posix_spawnp failed". Best effort: where the file cannot be changed, the spawn reports its
+ * own error.
  */
 export function ensureSpawnHelperExecutable(
   root: string,

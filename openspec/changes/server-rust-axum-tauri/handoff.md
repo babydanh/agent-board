@@ -140,7 +140,7 @@ Phiên làm vòng này bị ngắt trước khi ghi handoff. Mục này dựng l
 | Contract windows PROJ-11                                         | Suy luận, không có vết trực tiếp trên CI: PROJ-08 đã thấy tiến trình chết, sau đó Node đọc "running" với cùng dòng sổ, tức Windows đã cấp lại pid cho tiến trình khác                              | Thử ở máy: 1/5 lần pid sống lại sau 2,6 s. Trỏ pid của phiên vào tiến trình sống ở phía Node: đỏ đúng diff của CI. Test đổi sang pid không tồn tại sau khi xác nhận tiến trình chết, thêm kiểm "ended" (2eff7cb4): 31/31, 2 lần |
 
 - Chuỗi đầy đủ không trình duyệt (script tạm, reducer thật của webview + mock omp), trước hai bản sửa sau review: in-process và binary đều đi hết hỏi → duyệt → xong → báo cáo "satisfied".
-- CHƯA PUSH, chưa có CI cho vòng 5: `safe-push-check.py` exit 2 vì nhánh `worktree-agent-a67f8e651b06952eb` (V:/pixel-agents/.claude/worktrees/agent-a67f8e651b06952eb, commit upstream v1.6.0 ngày 2026-11-09) cũng có commit ở adapters/vscode/PixelAgentsViewProvider.ts và server/src/httpServer.ts. Không báo va chạm nào khác, gitleaks không báo gì. Cần người dùng quyết rồi mới `git push mine feat/rust-server` và `git push private feat/rust-server`.
+- Đã push 8865f474 lên `mine` và `private` (2026-12-22). Rust 50952620697 và 50952613474 xanh hết 3 OS; CI 50952620783 chỉ đỏ E2E macOS shard 1 và 2.
 - Đã sửa ở mục "Pid bị cấp lại" bên dưới: sổ hoạt động chỉ có pid, phiên đã chết hiện "đang chạy" và nút Dừng có thể dừng nhầm tiến trình khác.
 - Ràng buộc: không đổi (đã so).
 
@@ -154,4 +154,15 @@ Cách nhận biết: tiến trình khởi động sau lần cuối phiên ghi v�
 - Soát (reviewer): 2d0f07c8 không có phát hiện. Bản sửa pid không có P0/P1, 4 P2: đã sửa agy và cây nhanh.
 - Còn mở (P2, chưa sửa): (1) đồng hồ bị chỉnh lùi, đổi múi giờ, hoặc giờ lặp khi hết DST làm phiên đang sống tạm hiện "ended"; Đánh thức lúc đó có thể mở agent thứ hai. (2) Linux: Rust nhớ giờ boot một lần (`supervisor/unix.rs` boot_time_seconds), nên đồng hồ chỉnh sau khi server chạy làm lệch phép so; Node đọc lại mỗi lần. (3) Giữa lần đọc cuối và lệnh kill vẫn còn khoảng hở rất ngắn, vì taskkill/kill nhận pid.
 - Máy quá tải làm PowerShell vượt hạn 10 giây thì Node không đọc được giờ: Dừng từ chối, cây giữ "đang chạy", và PROJ-17/18 đỏ (gặp một lần, chạy lại xanh).
+- Ràng buộc: không đổi (đã so).
+
+## Vòng CI 6 trên PR #11 (2026-12-22, ca63eb8f..)
+
+| Cách                                                                          | Kết quả                                     | Vì sao                                                                                                    |
+| ----------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| E2E macOS chờ nút "Câu hỏi" 45 s (run 50952620783): đọc error-context.md      | Trang có "Error: posix_spawnp failed."      | node-pty 1.1.0 phát hành `spawn-helper` không có quyền chạy; `rust.yml` có bước chmod, `ci.yml` thì không |
+| `ptyHost.ts` tự cấp quyền trước lần spawn đầu (f8523322, TC-PTY-HELPER-01/02) | Test quyền file bỏ qua trên Windows; chờ CI | Sửa ở sản phẩm vì máy Mac thật cũng hỏng, không chỉ CI                                                    |
+
+- Không thêm chmod vào `ci.yml`: E2E macOS là bằng chứng của bản sửa.
+- Reviewer (Opus) soát 2f7852c2 và f8523322: không P0-P2. P3 chưa sửa: hook agy (ngoài repo) có thể ghi lại pid cũ, khi đó Dừng từ chối và báo "đã dừng".
 - Ràng buộc: không đổi (đã so).
