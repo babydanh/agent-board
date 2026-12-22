@@ -76,6 +76,8 @@ function runSession(extension, config) {
     fire('message_end', {
       message: { role: 'assistant', content: [{ type: 'text', text: reply }] },
     });
+    // A turn ends only after its prompt was answered.
+    await new Promise((resolve) => setImmediate(resolve));
     busy = false;
     fire('agent_end', {});
   };
@@ -89,7 +91,12 @@ function runSession(extension, config) {
       handlers.set(event, [...(handlers.get(event) ?? []), handler]);
     },
     sendUserMessage(message) {
-      setImmediate(() => void turn(textOf(message)));
+      const text = textOf(message);
+      // The plain turn speaks before this call returns, so its text is on the pipe ahead of the
+      // extension's answer to the prompt and reaches the browser ahead of the command's reply:
+      // later, the two would race. A scenario's calls need the answer first.
+      if (scenario) setImmediate(() => void turn(text));
+      else void turn(text);
     },
   };
   import(pathToFileURL(extension).href).then((module) => {
