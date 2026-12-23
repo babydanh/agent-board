@@ -1,0 +1,21 @@
+{
+  "requests": {
+    "voice.state": {
+      "params": {},
+      "reply": {
+        "ready": false,
+        "note": "Chưa có khoá giọng nói"
+      }
+    },
+    "voice.write": {
+      "params": {
+        "upload": "u1",
+        "mime": "audio/webm"
+      },
+      "reply": {
+        "text": "Sửa lưu đội hình"
+      }
+    }
+  },
+  "topics": {}
+}

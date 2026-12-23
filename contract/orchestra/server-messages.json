@@ -122,5 +122,62 @@
     "type": "refused",
     "commandId": "k2",
     "message": "Không thấy thư mục"
+  },
+  {
+    "type": "snapshot",
+    "orchestras": [],
+    "readOnly": true
+  },
+  {
+    "type": "update",
+    "orchestra": {
+      "id": "o2",
+      "name": "Cú",
+      "folder": "C:/work/shop",
+      "look": 1,
+      "state": "idle",
+      "engine": "omp",
+      "account": {
+        "id": "work",
+        "name": "Công ty"
+      },
+      "machine": "danh3",
+      "jobs": [
+        {
+          "id": "j1",
+          "title": "Soát lại",
+          "after": [],
+          "state": "run",
+          "tail": [],
+          "startedAt": 1797950000000,
+          "folder": "C:/work/shop.worktrees/j1",
+          "branch": "orchestra/j1"
+        }
+      ],
+      "chat": []
+    }
+  },
+  {
+    "type": "reply",
+    "commandId": "k3",
+    "data": {
+      "engines": []
+    }
+  },
+  {
+    "type": "push",
+    "open": "k4",
+    "data": {
+      "accounts": []
+    }
+  },
+  {
+    "type": "closed",
+    "open": "k4"
+  },
+  {
+    "type": "closed",
+    "open": "k5",
+    "message": "Không thấy terminal này"
   }
 ]

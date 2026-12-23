@@ -1,0 +1,35 @@
+{
+  "requests": {
+    "share.start": {
+      "params": {
+        "id": "o1",
+        "minutes": 60
+      },
+      "reply": {
+        "state": "on",
+        "url": "http://127.0.0.1:4100/s/vi-du",
+        "endsAt": 1797953600000,
+        "viewers": 0
+      }
+    },
+    "share.end": {
+      "params": {
+        "id": "o1"
+      },
+      "reply": null
+    }
+  },
+  "topics": {
+    "share": {
+      "params": {
+        "id": "o1"
+      },
+      "pushes": [
+        {
+          "state": "off",
+          "viewers": 0
+        }
+      ]
+    }
+  }
+}

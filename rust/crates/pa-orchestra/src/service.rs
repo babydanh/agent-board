@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 use crate::conductor::{Conductor, Effect};
 use crate::process::{Event, Handle, Launch};
 use crate::store::{Content, Store};
-use crate::wire::{Command, ServerMessage};
+use crate::wire::{Command, Engine, Orchestra, ServerMessage};
 
 const MAX_CONDUCTORS: u32 = 50;
 const MAX_NAME_CHARS: usize = 40;
@@ -37,6 +37,7 @@ const RELATIVE_FOLDER: &str = "Cần đường dẫn đầy đủ của thư m�
 const BAD_NAME: &str = "Tên cần từ 1 đến 40 ký tự";
 const TOO_MANY: &str = "Đã đủ 50 nhạc trưởng";
 const TOO_MANY_LOGS: &str = "Đang mở quá nhiều nhật ký";
+const NOT_BUILT: &str = "Chưa có";
 const CLOSING: &str = "Ứng dụng đang tắt";
 
 /// What the service starts from.
@@ -160,7 +161,15 @@ impl Service {
     /// Why it was refused, for the user.
     pub async fn run(self: &Arc<Self>, command: Command) -> Result<(), String> {
         match command {
-            Command::Create { name, folder } => self.create(&name, folder).await,
+            Command::Create {
+                name,
+                folder,
+                engine: None | Some(Engine::Claude),
+                account: None,
+                machine: None,
+            } => self.create(&name, folder, None).await.map(drop),
+            // Said instead of making another conductor than the one asked for.
+            Command::Create { .. } => Err(NOT_BUILT.to_owned()),
             Command::Rename { id, name } => {
                 let name = valid_name(&name)?;
                 self.with(&id, |conductor, _| {
@@ -180,7 +189,43 @@ impl Service {
         }
     }
 
-    async fn create(self: &Arc<Self>, name: &str, folder: String) -> Result<(), String> {
+    /// A new conductor that goes on with a Claude Code session started elsewhere, at its first
+    /// message. Its id. The caller makes sure that `session` is a session id and that no other
+    /// program still runs it.
+    ///
+    /// # Errors
+    /// As for `create`: a bad name or folder, or the folder has a conductor.
+    pub async fn adopt(
+        self: &Arc<Self>,
+        name: &str,
+        folder: String,
+        session: &str,
+    ) -> Result<String, String> {
+        self.create(name, folder, Some(session)).await
+    }
+
+    /// One conductor, as clients see it.
+    #[must_use]
+    pub fn orchestra(&self, id: &str) -> Option<Orchestra> {
+        lock(&self.state).find(id).map(|c| c.view())
+    }
+
+    /// Every conductor, as clients see it.
+    #[must_use]
+    pub fn orchestras(&self) -> Vec<Orchestra> {
+        lock(&self.state)
+            .conductors
+            .iter()
+            .map(Conductor::view)
+            .collect()
+    }
+
+    async fn create(
+        self: &Arc<Self>,
+        name: &str,
+        folder: String,
+        session: Option<&str>,
+    ) -> Result<String, String> {
         let name = valid_name(name)?;
         let folder = tokio::task::spawn_blocking(move || real_folder(&folder)).await;
         let folder = folder.map_err(|error| error.to_string())??;
@@ -199,13 +244,15 @@ impl Service {
         let look = (0..=MAX_CONDUCTORS).find(|look| !used(look)).unwrap_or(0);
         let id = format!("o{}", state.next);
         state.next += 1;
-        state
-            .conductors
-            .push(Conductor::new(&id, &name, &folder, look));
+        let mut conductor = Conductor::new(&id, &name, &folder, look);
+        if let Some(session) = session {
+            conductor.adopt(session);
+        }
+        state.conductors.push(conductor);
         drop(state);
         self.unsaved.notify_one();
         self.ring();
-        Ok(())
+        Ok(id)
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {
@@ -485,6 +532,7 @@ impl View {
         } else {
             messages.push(ServerMessage::Snapshot {
                 orchestras: state.conductors.iter().map(Conductor::view).collect(),
+                read_only: false,
             });
         }
         self.seen = Some(now);

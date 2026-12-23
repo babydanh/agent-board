@@ -5,6 +5,7 @@
 //! and tells the clients.
 
 pub mod conductor;
+pub mod contract;
 mod job;
 mod lines;
 pub mod permission;

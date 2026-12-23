@@ -1,0 +1,45 @@
+{
+  "requests": {
+    "history.search": {
+      "params": {
+        "query": "đội hình",
+        "kind": "job"
+      },
+      "reply": {
+        "items": [
+          {
+            "hitId": "h1",
+            "kind": "job",
+            "title": "Sửa lưu đội hình",
+            "snippet": "…lưu đội hình khi mất mạng…",
+            "at": 1797950000000,
+            "id": "o1",
+            "jobId": "j1"
+          },
+          {
+            "kind": "activity",
+            "title": "Cáo",
+            "snippet": "src/roster.ts"
+          }
+        ],
+        "next": "20"
+      }
+    },
+    "history.read": {
+      "params": {
+        "hitId": "h1",
+        "after": "100"
+      },
+      "reply": {
+        "items": [
+          {
+            "at": 1797950000000,
+            "kind": "tool",
+            "text": "Read roster.service.ts"
+          }
+        ]
+      }
+    }
+  },
+  "topics": {}
+}

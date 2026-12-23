@@ -1,0 +1,24 @@
+[
+  {
+    "commandId": "f1",
+    "type": "engines.list",
+    "params": {}
+  },
+  {
+    "commandId": "f2",
+    "type": "open",
+    "topic": "usage",
+    "params": {}
+  },
+  {
+    "commandId": "f3",
+    "type": "close",
+    "open": "f2"
+  },
+  {
+    "commandId": "f4",
+    "type": "upload",
+    "uploadId": "u1",
+    "data": "R0lG"
+  }
+]

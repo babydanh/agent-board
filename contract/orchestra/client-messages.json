@@ -48,5 +48,14 @@
     "type": "closeLog",
     "id": "o1",
     "jobId": "j1"
+  },
+  {
+    "commandId": "k9",
+    "type": "create",
+    "name": "Cú",
+    "folder": "C:/work/shop",
+    "engine": "omp",
+    "account": "work",
+    "machine": "danh3"
   }
 ]

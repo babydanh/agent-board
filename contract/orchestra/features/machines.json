@@ -1,0 +1,75 @@
+{
+  "requests": {
+    "machines.plan": {
+      "params": {
+        "id": "o1",
+        "machine": "danh3",
+        "text": "Chạy hết test"
+      },
+      "reply": {
+        "planId": "p1",
+        "machine": "danh3",
+        "repo": "sporto",
+        "branch": "fix/roster",
+        "commits": 2,
+        "uncommitted": 1
+      }
+    },
+    "machines.give": {
+      "params": {
+        "planId": "p1"
+      },
+      "reply": null
+    }
+  },
+  "topics": {
+    "machines": {
+      "params": {},
+      "pushes": [
+        {
+          "machines": [
+            {
+              "machine": "danh3",
+              "state": "awake",
+              "seenAt": 1797950000000,
+              "sessions": 1
+            },
+            {
+              "machine": "danh4",
+              "state": "asleep",
+              "sessions": 0
+            }
+          ]
+        },
+        {
+          "machines": [],
+          "trouble": "Chưa cài InstaBox"
+        }
+      ]
+    },
+    "machines.work": {
+      "params": {
+        "id": "o1"
+      },
+      "pushes": [
+        {
+          "machine": "danh3",
+          "branch": "fix/roster",
+          "state": "asking",
+          "tail": [
+            "12 test qua"
+          ],
+          "question": "Chạy tiếp?"
+        },
+        {
+          "machine": "danh3",
+          "branch": "fix/roster",
+          "state": "unknown",
+          "tail": [],
+          "message": "Máy đang ngủ"
+        },
+        null
+      ]
+    }
+  }
+}

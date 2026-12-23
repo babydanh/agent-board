@@ -1,0 +1,32 @@
+{
+  "requests": {
+    "library.list": {
+      "params": {
+        "id": "o1",
+        "query": "test"
+      },
+      "reply": {
+        "items": [
+          {
+            "itemId": "user/skill/tdd",
+            "kind": "skill",
+            "name": "tdd",
+            "description": "Viết test trước",
+            "source": "user"
+          }
+        ],
+        "next": "50"
+      }
+    },
+    "library.read": {
+      "params": {
+        "itemId": "user/skill/tdd"
+      },
+      "reply": {
+        "text": "# TDD",
+        "truncated": false
+      }
+    }
+  },
+  "topics": {}
+}

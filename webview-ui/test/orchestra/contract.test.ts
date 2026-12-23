@@ -1,0 +1,73 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import type { OrchestraRequests, OrchestraTopics } from '../../../core/src/orchestra.js';
+
+const folder = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../contract/orchestra/features',
+);
+
+// The compiler keeps these lists complete: a name missing here, or one too many, does not build.
+const REQUESTS: Record<keyof OrchestraRequests, true> = {
+  'changes.diff': true,
+  'usage.refresh': true,
+  'engines.list': true,
+  'accounts.list': true,
+  'accounts.choose': true,
+  'terminal.list': true,
+  'terminal.start': true,
+  'terminal.input': true,
+  'terminal.resize': true,
+  'terminal.end': true,
+  'sessions.list': true,
+  'sessions.read': true,
+  'sessions.take': true,
+  'history.search': true,
+  'history.read': true,
+  'machines.plan': true,
+  'machines.give': true,
+  'library.list': true,
+  'library.read': true,
+  'voice.state': true,
+  'voice.write': true,
+  'share.start': true,
+  'share.end': true,
+  'desktop.state': true,
+  'desktop.pickFolder': true,
+  'desktop.startWithSystem': true,
+  'desktop.saveImage': true,
+};
+const TOPICS: Record<keyof OrchestraTopics, true> = {
+  changes: true,
+  usage: true,
+  terminal: true,
+  machines: true,
+  'machines.work': true,
+  share: true,
+};
+
+const samples = readdirSync(folder).map((name) => ({
+  feature: path.basename(name, '.json'),
+  ...(JSON.parse(readFileSync(path.join(folder, name), 'utf8')) as {
+    requests: Record<string, unknown>;
+    topics: Record<string, unknown>;
+  }),
+}));
+
+describe('the contract of the features', () => {
+  // The Rust side checks the content of every sample (pa-orchestra/tests/contract.rs).
+  it('has one sample for every request and topic, in the file of its feature', () => {
+    const names = (part: 'requests' | 'topics') =>
+      samples.flatMap((sample) => Object.keys(sample[part])).sort();
+    expect(names('requests')).toEqual(Object.keys(REQUESTS).sort());
+    expect(names('topics')).toEqual(Object.keys(TOPICS).sort());
+    for (const { feature, requests, topics } of samples) {
+      const owned = [...Object.keys(requests), ...Object.keys(topics)];
+      expect(owned.every((name) => name.split('.')[0] === feature)).toBe(true);
+    }
+  });
+});

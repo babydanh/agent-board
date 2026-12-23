@@ -87,13 +87,9 @@ async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
     let service = service.await.unwrap();
     let (mut view, mut log) = (service.view(), Vec::new());
     let folder = root.join("project").to_string_lossy().into_owned();
-    service
-        .run(Command::Create {
-            name: "Cáo".to_owned(),
-            folder,
-        })
-        .await
-        .unwrap();
+    let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
+    let create: Command = serde_json::from_value(create).unwrap();
+    service.run(create).await.unwrap();
 
     let bash = |command: &str| json!([["Bash", { "command": command, "description": "d" }]]);
     let inner = json!([

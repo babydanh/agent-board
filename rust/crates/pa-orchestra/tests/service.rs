@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pa_orchestra::service::{Config, Service, View};
-use pa_orchestra::wire::{ChatBody, Command, JobState, Orchestra, OrchestraState, ServerMessage};
+use pa_orchestra::wire::{
+    ChatBody, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
+};
 use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
 use serde_json::Value;
 
@@ -48,6 +50,9 @@ impl Lab {
         lab.run(Command::Create {
             name: "Cáo".to_owned(),
             folder: lab.project(),
+            engine: None,
+            account: None,
+            machine: None,
         })
         .await
         .unwrap();
@@ -79,7 +84,7 @@ impl Lab {
         loop {
             for message in self.view.poll() {
                 match message {
-                    ServerMessage::Snapshot { orchestras } => self.last = orchestras,
+                    ServerMessage::Snapshot { orchestras, .. } => self.last = orchestras,
                     ServerMessage::Update { orchestra } => {
                         self.last.retain(|o| o.id != orchestra.id);
                         self.last.push(orchestra);
@@ -288,6 +293,9 @@ async fn removing_a_running_conductor_kills_it() {
     lab.run(Command::Create {
         name: "Cú".to_owned(),
         folder: lab.project(),
+        engine: None,
+        account: None,
+        machine: None,
     })
     .await
     .unwrap();
@@ -314,7 +322,7 @@ async fn a_shutdown_kills_and_keeps_the_conversation() {
     );
     let again = Service::start(config(&lab.root, LONG)).await.unwrap();
     let snapshot = again.view().poll();
-    let ServerMessage::Snapshot { orchestras } = &snapshot[0] else {
+    let ServerMessage::Snapshot { orchestras, .. } = &snapshot[0] else {
         panic!("{snapshot:?}")
     };
     assert_eq!(
@@ -322,6 +330,59 @@ async fn a_shutdown_kills_and_keeps_the_conversation() {
         ("Cáo", 2)
     );
     again.shutdown().await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conductor_that_takes_over_a_session_goes_on_with_it() {
+    let lab = Lab::new(LONG).await;
+    let folder = lab.root.join("khác");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.to_string_lossy().into_owned();
+    let id = lab.service.adopt("Cú", folder, "s-1").await.unwrap();
+    assert_eq!(id, "o2");
+    assert_eq!(lab.service.orchestra(&id).unwrap().name, "Cú");
+    assert_eq!(lab.service.orchestras().len(), 2);
+    let text = "ECHO tiếp".to_owned();
+    let send = Command::Send {
+        id: id.clone(),
+        text,
+        job_id: None,
+    };
+    lab.run(send).await.unwrap();
+    let mut changes = lab.service.changes();
+    let answered = async {
+        while words(&lab.service.orchestra(&id).unwrap()).is_empty() {
+            changes.changed().await.unwrap();
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(20), answered).await;
+    waited.expect("an answer");
+    let argv = std::fs::read_to_string(lab.root.join("khác").join("argv.log")).unwrap();
+    assert!(argv.contains(r#""--resume","s-1""#), "{argv}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_choice_that_is_not_built_yet_is_refused_not_ignored() {
+    let lab = Lab::new(LONG).await;
+    let create = |engine, account: Option<&str>, machine: Option<&str>| Command::Create {
+        name: "Cú".to_owned(),
+        folder: lab.root.to_string_lossy().into_owned(),
+        engine,
+        account: account.map(str::to_owned),
+        machine: machine.map(str::to_owned),
+    };
+    for command in [
+        create(Some(Engine::Omp), None, None),
+        create(None, Some("work"), None),
+        create(None, None, Some("danh3")),
+    ] {
+        assert_eq!(lab.run(command).await, Err("Chưa có".to_owned()));
+    }
+    lab.run(create(Some(Engine::Claude), None, None))
+        .await
+        .unwrap();
     lab.end().await;
 }
 
@@ -356,6 +417,9 @@ async fn a_missing_program_is_told() {
     lab.run(Command::Create {
         name: "Cáo".to_owned(),
         folder,
+        engine: None,
+        account: None,
+        machine: None,
     })
     .await
     .unwrap();
@@ -381,6 +445,9 @@ async fn a_folder_must_exist_be_absolute_and_have_one_conductor() {
     let create = |name: &str, folder: &str| Command::Create {
         name: name.to_owned(),
         folder: folder.to_owned(),
+        engine: None,
+        account: None,
+        machine: None,
     };
     let file = lab.root.join("tệp");
     std::fs::write(&file, "").unwrap();

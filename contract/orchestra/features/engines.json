@@ -1,0 +1,24 @@
+{
+  "requests": {
+    "engines.list": {
+      "params": {},
+      "reply": {
+        "engines": [
+          {
+            "id": "claude",
+            "name": "Claude Code",
+            "installed": true,
+            "version": "2.1.355"
+          },
+          {
+            "id": "omp",
+            "name": "omp",
+            "installed": false,
+            "note": "Chưa cài omp"
+          }
+        ]
+      }
+    }
+  },
+  "topics": {}
+}

@@ -1,0 +1,75 @@
+{
+  "requests": {
+    "terminal.list": {
+      "params": {
+        "id": "o1"
+      },
+      "reply": {
+        "terminals": [
+          {
+            "terminalId": "t1",
+            "title": "PowerShell"
+          }
+        ]
+      }
+    },
+    "terminal.start": {
+      "params": {
+        "id": "o1",
+        "cols": 100,
+        "rows": 30
+      },
+      "reply": {
+        "terminalId": "t1",
+        "title": "PowerShell"
+      }
+    },
+    "terminal.input": {
+      "params": {
+        "terminalId": "t1",
+        "data": "git status\r"
+      },
+      "reply": null
+    },
+    "terminal.resize": {
+      "params": {
+        "terminalId": "t1",
+        "cols": 120,
+        "rows": 30
+      },
+      "reply": null
+    },
+    "terminal.end": {
+      "params": {
+        "terminalId": "t1"
+      },
+      "reply": null
+    }
+  },
+  "topics": {
+    "terminal": {
+      "params": {
+        "terminalId": "t1"
+      },
+      "pushes": [
+        {
+          "kind": "screen",
+          "data": "PS C:/work/sporto> ",
+          "cols": 100,
+          "rows": 30
+        },
+        {
+          "kind": "output",
+          "data": "git status\r\n"
+        },
+        {
+          "kind": "ended",
+          "code": 0
+        },
+        {
+          "kind": "ended"
+        }
+      ]
+    }
+  }
+}

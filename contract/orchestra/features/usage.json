@@ -1,0 +1,55 @@
+{
+  "requests": {
+    "usage.refresh": {
+      "params": {},
+      "reply": {
+        "accounts": [],
+        "trouble": "Không thấy omp trên máy này"
+      }
+    }
+  },
+  "topics": {
+    "usage": {
+      "params": {},
+      "pushes": [
+        {
+          "accounts": [
+            {
+              "provider": "anthropic",
+              "name": "fa*",
+              "state": "ok",
+              "windows": [
+                {
+                  "label": "5 giờ",
+                  "leftPercent": 62,
+                  "resetsAt": 1797957200000
+                },
+                {
+                  "label": "7 ngày",
+                  "leftPercent": 38,
+                  "resetsAt": 1798209200000
+                }
+              ]
+            },
+            {
+              "provider": "openai-codex",
+              "name": "ke*",
+              "state": "old",
+              "windows": [
+                {
+                  "label": "7 ngày"
+                }
+              ]
+            },
+            {
+              "provider": "google",
+              "state": "signed_out",
+              "windows": []
+            }
+          ],
+          "readAt": 1797950000000
+        }
+      ]
+    }
+  }
+}

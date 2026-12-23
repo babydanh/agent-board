@@ -138,6 +138,11 @@ impl Conductor {
         })
     }
 
+    /// Goes on with a session that was started elsewhere, from the next message on.
+    pub fn adopt(&mut self, session: &str) {
+        self.session = Some(session.to_owned());
+    }
+
     /// A conductor as it was saved; what ran then reads as stopped.
     #[must_use]
     pub fn restore(saved: Saved) -> Self {
@@ -250,6 +255,9 @@ impl Conductor {
             look: self.look,
             state: self.state(),
             error: self.error.clone(),
+            engine: None,
+            account: None,
+            machine: None,
             ask: self.ask_of(None),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),

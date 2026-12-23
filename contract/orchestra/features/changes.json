@@ -1,0 +1,64 @@
+{
+  "requests": {
+    "changes.diff": {
+      "params": {
+        "id": "o1",
+        "jobId": "j1",
+        "path": "src/roster.ts",
+        "after": "2"
+      },
+      "reply": {
+        "items": [
+          {
+            "header": "@@ -10,2 +10,3 @@ function save()",
+            "lines": [
+              "   const team = read();",
+              "-  write(team);",
+              "+  if (!team) return;",
+              "+  write(team);"
+            ]
+          }
+        ],
+        "next": "3"
+      }
+    }
+  },
+  "topics": {
+    "changes": {
+      "params": {
+        "id": "o1",
+        "jobId": "j1"
+      },
+      "pushes": [
+        {
+          "branch": "orchestra/j1",
+          "base": "main",
+          "files": [
+            {
+              "path": "src/roster.ts",
+              "state": "modified",
+              "added": 14,
+              "removed": 3
+            },
+            {
+              "path": "src/team.ts",
+              "from": "src/squad.ts",
+              "state": "renamed",
+              "added": 0,
+              "removed": 0
+            },
+            {
+              "path": "logo.png",
+              "state": "added"
+            }
+          ],
+          "truncated": false
+        },
+        {
+          "files": [],
+          "truncated": false
+        }
+      ]
+    }
+  }
+}

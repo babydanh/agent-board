@@ -2,6 +2,7 @@
 //! `contract/orchestra`. Jobs and chat items are also what `orchestra.json` keeps.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// What a conductor is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +18,25 @@ pub enum OrchestraState {
     Error,
     /// Claude Code is not signed in.
     SignedOut,
+}
+
+/// The program that conducts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// Claude Code.
+    Claude,
+    /// omp.
+    Omp,
+}
+
+/// The account a conductor uses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// Its id in `accounts.list`.
+    pub id: String,
+    /// What the user reads.
+    pub name: String,
 }
 
 /// Where a job stands.
@@ -108,6 +128,12 @@ pub struct Job {
     /// When it ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+    /// Its own worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The branch of that worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// One line of the conversation.
@@ -165,6 +191,15 @@ pub struct Orchestra {
     /// Why it stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The program; without it, Claude Code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<Engine>,
+    /// The account; without it, the one the program is signed in with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
+    /// The cloud machine that has its work; without it, this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// A question from the conductor itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,
@@ -208,11 +243,18 @@ pub struct LogLine {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "few live at once, and each only until it is written"
+)]
 pub enum ServerMessage {
     /// Every conductor; the first message of a socket.
     Snapshot {
         /// The conductors.
         orchestras: Vec<Orchestra>,
+        /// A shared link: every command is refused.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read_only: bool,
     },
     /// One conductor changed.
     Update {
@@ -247,6 +289,28 @@ pub enum ServerMessage {
         /// Why, for the user.
         message: String,
     },
+    /// What a feature's request brings.
+    Reply {
+        /// The request's id.
+        command_id: String,
+        /// The answer.
+        data: Value,
+    },
+    /// Something of an open topic.
+    Push {
+        /// The id of the `open`.
+        open: String,
+        /// What it brings.
+        data: Value,
+    },
+    /// The topic ended by itself.
+    Closed {
+        /// The id of the `open`.
+        open: String,
+        /// Why, when it could not go on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
 }
 
 /// What a client sends.
@@ -274,6 +338,15 @@ pub enum Command {
         name: String,
         /// Its folder.
         folder: String,
+        /// The program; without it, Claude Code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine: Option<Engine>,
+        /// The account's id; without it, the one the program is signed in with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        /// The cloud machine; without it, this computer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
     },
     /// Another name.
     Rename {

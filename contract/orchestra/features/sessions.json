@@ -1,0 +1,51 @@
+{
+  "requests": {
+    "sessions.list": {
+      "params": {
+        "query": "sporto"
+      },
+      "reply": {
+        "items": [
+          {
+            "sessionId": "5f0c1c1e-0000-4000-8000-000000000001",
+            "engine": "claude",
+            "title": "Sửa lưu đội hình",
+            "folder": "C:/work/sporto",
+            "updatedAt": 1797950000000,
+            "source": "terminal",
+            "live": false
+          }
+        ],
+        "next": "50"
+      }
+    },
+    "sessions.read": {
+      "params": {
+        "sessionId": "5f0c1c1e-0000-4000-8000-000000000001"
+      },
+      "reply": {
+        "items": [
+          {
+            "at": 1797950000000,
+            "kind": "user",
+            "text": "Sửa lưu đội hình"
+          },
+          {
+            "kind": "text",
+            "text": "Xong rồi."
+          }
+        ]
+      }
+    },
+    "sessions.take": {
+      "params": {
+        "sessionId": "5f0c1c1e-0000-4000-8000-000000000001",
+        "name": "Cáo"
+      },
+      "reply": {
+        "id": "o2"
+      }
+    }
+  },
+  "topics": {}
+}

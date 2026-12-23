@@ -50,6 +50,8 @@ impl Entry {
             ask: None,
             started_at: None,
             ended_at: None,
+            folder: None,
+            branch: None,
         })
     }
 

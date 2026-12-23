@@ -1,6 +1,14 @@
-/** Wire types of the Orchestra socket (`/ws/orchestra`). Mirrored by `rust/crates/pa-orchestra`; samples in `contract/orchestra`. */
+/**
+ * Wire types of the Orchestra socket (`/ws/orchestra`). Mirrored by `rust/crates/pa-orchestra`
+ * (`wire.rs`, `contract/`); samples in `contract/orchestra`. Changes only add optional fields or new
+ * names, so an open page and a saved `orchestra.json` stay readable.
+ *
+ * No type here holds a secret value: accounts, keys and machines are names and states.
+ */
 
 export type OrchestraState = 'idle' | 'running' | 'asking' | 'error' | 'signed_out';
+/** The program that conducts. */
+export type OrchestraEngine = 'claude' | 'omp';
 export type JobState = 'wait' | 'run' | 'ask' | 'done' | 'failed' | 'stopped';
 
 export interface OrchestraAsk {
@@ -24,6 +32,9 @@ export interface OrchestraJob {
   ask?: OrchestraAsk;
   startedAt?: number;
   endedAt?: number;
+  /** Its own worktree and branch, when it has them (F1). */
+  folder?: string;
+  branch?: string;
 }
 
 export type OrchestraChatItem =
@@ -38,6 +49,12 @@ export interface Orchestra {
   look: number;
   state: OrchestraState;
   error?: string;
+  /** Without it, Claude Code (F3). */
+  engine?: OrchestraEngine;
+  /** Without it, the account the program is signed in with (F4). */
+  account?: { id: string; name: string };
+  /** The cloud machine that has its work; without it, this computer (F8). */
+  machine?: string;
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
   /** Jobs of the current turn and any still active, in start order. */
@@ -53,16 +70,32 @@ export interface OrchestraLogLine {
 }
 
 export type OrchestraServerMessage =
-  | { type: 'snapshot'; orchestras: Orchestra[] }
+  /** `readOnly`: a shared link (F11); every command is refused and the page hides its controls. */
+  | { type: 'snapshot'; orchestras: Orchestra[]; readOnly?: boolean }
   | { type: 'update'; orchestra: Orchestra }
   | { type: 'removed'; id: string }
   /** `reset` replaces the shown lines; otherwise append by `seq`. */
   | { type: 'log'; id: string; jobId: string; reset: boolean; lines: OrchestraLogLine[] }
   | { type: 'ack'; commandId: string }
-  | { type: 'refused'; commandId: string; message: string };
+  | { type: 'refused'; commandId: string; message: string }
+  /** The answer of a feature's request; one without an answer gets `ack`. */
+  | { type: 'reply'; commandId: string; data: unknown }
+  /** Something of an open topic; `open` is the `commandId` that opened it. */
+  | { type: 'push'; open: string; data: unknown }
+  /** The topic ended by itself; with `message`, because it could not go on. */
+  | { type: 'closed'; open: string; message?: string };
 
 export type OrchestraClientMessage = { commandId: string } & (
-  | { type: 'create'; name: string; folder: string }
+  | {
+      type: 'create';
+      name: string;
+      folder: string;
+      engine?: OrchestraEngine;
+      /** An id of `accounts.list`. */
+      account?: string;
+      /** A name of the topic `machines`. */
+      machine?: string;
+    }
   | { type: 'rename'; id: string; name: string }
   | { type: 'remove'; id: string }
   /** With `jobId` the conductor is told the message is about that job. */
@@ -71,4 +104,328 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'stop'; id: string }
   | { type: 'openLog'; id: string; jobId: string }
   | { type: 'closeLog'; id: string; jobId: string }
+);
+/*
+ * Features F1-F12. One scheme for all of them:
+ *
+ * - A request {commandId, type: '<feature>.<verb>', params} gets one 'reply', 'ack' or 'refused'. One
+ *   client's requests to one feature run in the order they came.
+ * - {commandId, type: 'open', topic, params} gets 'ack', then 'push'es until {type: 'close', open} or
+ *   'closed'. The first push is the whole state, so opening again after a lost connection is enough.
+ *   A topic is read only while somebody has it open.
+ * - A long list comes in pages: ask again with 'after: next' until there is no 'next'. A message over
+ *   256 KB is refused.
+ * - Bytes (sound, images) go first as 'upload' frames of one 'uploadId'; the request that uses them
+ *   names it in 'params.upload'.
+ *
+ * The part before the dot names the one feature that owns the request or topic.
+ */
+
+/** A page of a list. */
+export interface OrchestraPage<T> {
+  items: T[];
+  /** Asks for the next page; absent at the end. */
+  next?: string;
+}
+
+/** A line of a conversation that is not in the page's own chat (F6, F7). */
+export interface OrchestraPastLine {
+  at?: number;
+  kind: 'user' | 'text' | 'tool' | 'result';
+  text: string;
+}
+
+/* F1 changes */
+
+export interface OrchestraChangedFile {
+  path: string;
+  /** Where a renamed file was. */
+  from?: string;
+  state: 'added' | 'modified' | 'deleted' | 'renamed';
+  /** Lines; absent for a binary file. */
+  added?: number;
+  removed?: number;
+}
+
+export interface OrchestraChanges {
+  /** Absent when the job has no worktree of its own: then nobody knows which changes are its own. */
+  branch?: string;
+  /** What the branch is compared with. */
+  base?: string;
+  files: OrchestraChangedFile[];
+  /** There are more files than are listed. */
+  truncated: boolean;
+}
+
+export interface OrchestraDiffHunk {
+  /** The "@@ -1,2 +1,3 @@" line. */
+  header: string;
+  /** Lines with their first character: space, + or -. */
+  lines: string[];
+}
+
+/* F2 usage */
+
+export interface OrchestraUsageWindow {
+  /** Such as "5 giờ". */
+  label: string;
+  /** A whole number, 0 to 100; absent when it is not known. Never made up. */
+  leftPercent?: number;
+  resetsAt?: number;
+}
+
+export interface OrchestraUsageAccount {
+  /** Such as "anthropic". */
+  provider: string;
+  /** Masked by the program that reports it. */
+  name?: string;
+  /** 'old': the last known numbers, because the newest reading failed. */
+  state: 'ok' | 'old' | 'signed_out' | 'unknown';
+  windows: OrchestraUsageWindow[];
+}
+
+export interface OrchestraUsage {
+  accounts: OrchestraUsageAccount[];
+  readAt?: number;
+  /** Why nothing is known, for the user. */
+  trouble?: string;
+}
+
+/* F3 engines */
+
+export interface OrchestraEngineInfo {
+  id: OrchestraEngine;
+  name: string;
+  installed: boolean;
+  version?: string;
+  /** What the user should do, or what this engine cannot do here. */
+  note?: string;
+}
+
+/* F4 accounts */
+
+export interface OrchestraAccount {
+  id: string;
+  name: string;
+  engine: OrchestraEngine;
+  state: 'ready' | 'signed_out' | 'limited' | 'unknown';
+  /** The one used when none is chosen. */
+  standard: boolean;
+}
+
+/* F5 terminal */
+
+export interface OrchestraTerminal {
+  terminalId: string;
+  title: string;
+}
+
+export type OrchestraTerminalPush =
+  /** The whole screen with its history: replaces what is shown. Always first. */
+  | { kind: 'screen'; data: string; cols: number; rows: number }
+  | { kind: 'output'; data: string }
+  | { kind: 'ended'; code?: number };
+
+/* F6 sessions */
+
+export interface OrchestraSession {
+  sessionId: string;
+  engine: OrchestraEngine;
+  title: string;
+  folder: string;
+  updatedAt: number;
+  /** Where it was found. */
+  source: 'terminal' | 'herdr';
+  /** Another program still runs it: it can be read, not taken over. */
+  live: boolean;
+}
+
+/* F7 history */
+
+export interface OrchestraHit {
+  /** Asks for the whole conversation; absent when there is only this line. */
+  hitId?: string;
+  kind: 'chat' | 'job' | 'session' | 'activity';
+  title: string;
+  /** The words around what was found, as plain text. */
+  snippet: string;
+  at?: number;
+  /** The conductor and the job to open, when they still exist. */
+  id?: string;
+  jobId?: string;
+}
+
+/* F8 machines */
+
+export interface OrchestraMachine {
+  /** What a command names. */
+  machine: string;
+  state: 'awake' | 'asleep' | 'unknown';
+  seenAt?: number;
+  /** Sessions that run on it. */
+  sessions: number;
+}
+
+export interface OrchestraMachines {
+  machines: OrchestraMachine[];
+  /** Why the list is empty or old, for the user. */
+  trouble?: string;
+}
+
+/** What would be sent, for the user to read. Nothing has left the computer yet. */
+export interface OrchestraMachinePlan {
+  /** Names exactly this plan in 'machines.give'; ends after a few minutes and after one use. */
+  planId: string;
+  machine: string;
+  repo: string;
+  branch: string;
+  /** Commits that are not in the remote repository yet and would be pushed. */
+  commits: number;
+  /** Files with changes that are not committed: they stay here. */
+  uncommitted: number;
+}
+
+export interface OrchestraMachineWork {
+  machine: string;
+  branch: string;
+  state: 'sending' | 'running' | 'asking' | 'ended' | 'failed' | 'unknown';
+  /** The newest lines, at most twenty. */
+  tail: string[];
+  question?: string;
+  /** Why it failed or is unknown, for the user. */
+  message?: string;
+}
+
+/* F9 library */
+
+export interface OrchestraLibraryItem {
+  itemId: string;
+  kind: 'skill' | 'prompt';
+  /** What goes after "/" in a message. */
+  name: string;
+  description: string;
+  source: 'project' | 'user' | 'plugin';
+}
+
+/* F11 share */
+
+export interface OrchestraShare {
+  state: 'off' | 'on';
+  /** The link: whoever has it can read this one conductor. It is not the page's own address. */
+  url?: string;
+  endsAt?: number;
+  viewers: number;
+}
+
+/* F12 desktop */
+
+export interface OrchestraDesktop {
+  canPickFolder: boolean;
+  /** Absent where the app cannot start with the system. */
+  startsWithSystem?: boolean;
+}
+
+/** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
+export interface OrchestraRequests {
+  'changes.diff': {
+    params: { id: string; jobId: string; path: string; after?: string };
+    /** 'binary' has no hunks. */
+    reply: OrchestraPage<OrchestraDiffHunk> & { binary?: boolean };
+  };
+  /** Reads again now, at most once a minute. */
+  'usage.refresh': { params: NoParams; reply: OrchestraUsage };
+  'engines.list': { params: NoParams; reply: { engines: OrchestraEngineInfo[] } };
+  'accounts.list': {
+    params: { engine: OrchestraEngine };
+    reply: { accounts: OrchestraAccount[] };
+  };
+  /** Without 'account', back to the standard one. Refused while the conductor works. */
+  'accounts.choose': { params: { id: string; account?: string }; reply: null };
+  'terminal.list': { params: { id: string }; reply: { terminals: OrchestraTerminal[] } };
+  'terminal.start': {
+    params: { id: string; cols: number; rows: number };
+    reply: OrchestraTerminal;
+  };
+  'terminal.input': { params: { terminalId: string; data: string }; reply: null };
+  'terminal.resize': {
+    params: { terminalId: string; cols: number; rows: number };
+    reply: null;
+  };
+  'terminal.end': { params: { terminalId: string }; reply: null };
+  /** Newest first. */
+  'sessions.list': {
+    params: { query?: string; after?: string };
+    reply: OrchestraPage<OrchestraSession>;
+  };
+  /** The newest lines first; each page in reading order. */
+  'sessions.read': {
+    params: { sessionId: string; after?: string };
+    reply: OrchestraPage<OrchestraPastLine>;
+  };
+  /** Makes a conductor that goes on with the session. */
+  'sessions.take': { params: { sessionId: string; name: string }; reply: { id: string } };
+  /** Newest first. */
+  'history.search': {
+    params: { query: string; kind?: OrchestraHit['kind']; after?: string };
+    reply: OrchestraPage<OrchestraHit>;
+  };
+  /** As 'sessions.read'. */
+  'history.read': {
+    params: { hitId: string; after?: string };
+    reply: OrchestraPage<OrchestraPastLine>;
+  };
+  /** The one question before code leaves the computer: the page shows the plan and asks. */
+  'machines.plan': {
+    params: { id: string; machine: string; text: string };
+    reply: OrchestraMachinePlan;
+  };
+  /** The user said yes to the plan. */
+  'machines.give': { params: { planId: string }; reply: null };
+  'library.list': {
+    /** 'id': also what the conductor's project has. */
+    params: { id?: string; query?: string; after?: string };
+    reply: OrchestraPage<OrchestraLibraryItem>;
+  };
+  'library.read': { params: { itemId: string }; reply: { text: string; truncated: boolean } };
+  /** 'ready' is false without a key; the key itself never leaves the server. */
+  'voice.state': { params: NoParams; reply: { ready: boolean; note?: string } };
+  /** 'mime' as the recorder names it. */
+  'voice.write': { params: { upload: string; mime: string }; reply: { text: string } };
+  'share.start': { params: { id: string; minutes: number }; reply: OrchestraShare };
+  'share.end': { params: { id: string }; reply: null };
+  'desktop.state': { params: NoParams; reply: OrchestraDesktop };
+  /** No 'folder': the user changed their mind. */
+  'desktop.pickFolder': { params: NoParams; reply: { folder?: string } };
+  'desktop.startWithSystem': { params: { on: boolean }; reply: null };
+  /** The path goes into the text of the message; the program opens the file itself. */
+  'desktop.saveImage': { params: { upload: string; mime: string }; reply: { path: string } };
+}
+
+/** Every topic of a feature: what 'open' takes, and what each 'push' brings. */
+export interface OrchestraTopics {
+  changes: { params: { id: string; jobId: string }; push: OrchestraChanges };
+  usage: { params: NoParams; push: OrchestraUsage };
+  terminal: { params: { terminalId: string }; push: OrchestraTerminalPush };
+  machines: { params: NoParams; push: OrchestraMachines };
+  /** 'null': this conductor's work is not on a machine. */
+  'machines.work': { params: { id: string }; push: OrchestraMachineWork | null };
+  share: { params: { id: string }; push: OrchestraShare };
+}
+
+type NoParams = Record<string, never>;
+
+export type OrchestraFeatureMessage = { commandId: string } & (
+  | {
+      [K in keyof OrchestraRequests]: { type: K; params: OrchestraRequests[K]['params'] };
+    }[keyof OrchestraRequests]
+  | {
+      [K in keyof OrchestraTopics]: {
+        type: 'open';
+        topic: K;
+        params: OrchestraTopics[K]['params'];
+      };
+    }[keyof OrchestraTopics]
+  | { type: 'close'; open: string }
+  /** The next bytes of an upload, base64; each frame waits for the 'ack' of the one before. */
+  | { type: 'upload'; uploadId: string; data: string }
 );

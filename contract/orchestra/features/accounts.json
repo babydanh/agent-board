@@ -1,0 +1,35 @@
+{
+  "requests": {
+    "accounts.list": {
+      "params": {
+        "engine": "claude"
+      },
+      "reply": {
+        "accounts": [
+          {
+            "id": "standard",
+            "name": "Đang đăng nhập",
+            "engine": "claude",
+            "state": "ready",
+            "standard": true
+          },
+          {
+            "id": "work",
+            "name": "Công ty",
+            "engine": "claude",
+            "state": "signed_out",
+            "standard": false
+          }
+        ]
+      }
+    },
+    "accounts.choose": {
+      "params": {
+        "id": "o1",
+        "account": "work"
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

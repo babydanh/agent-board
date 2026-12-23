@@ -1,0 +1,33 @@
+{
+  "requests": {
+    "desktop.state": {
+      "params": {},
+      "reply": {
+        "canPickFolder": true,
+        "startsWithSystem": false
+      }
+    },
+    "desktop.pickFolder": {
+      "params": {},
+      "reply": {
+        "folder": "C:/work/sporto"
+      }
+    },
+    "desktop.startWithSystem": {
+      "params": {
+        "on": true
+      },
+      "reply": null
+    },
+    "desktop.saveImage": {
+      "params": {
+        "upload": "u1",
+        "mime": "image/png"
+      },
+      "reply": {
+        "path": "C:/work/attachments/1.png"
+      }
+    }
+  },
+  "topics": {}
+}
