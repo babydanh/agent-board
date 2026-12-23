@@ -1,7 +1,8 @@
 //! Where the window may go: the page this app serves. Anything else (a link, a redirect, a script)
-//! is refused.
+//! is refused. What that page may use of the computer is decided here too.
 
 use tauri::Url;
+use tauri::webview::PermissionKind;
 
 /// Whether the window may navigate to `url`; `port` is the app's own server (0 before it runs).
 pub fn allowed(url: &Url, port: u16) -> bool {
@@ -9,6 +10,13 @@ pub fn allowed(url: &Url, port: u16) -> bool {
         && url.host_str() == Some("127.0.0.1")
         && port != 0
         && url.port() == Some(port)
+}
+
+/// Whether the page at `url` gets what it asks the web view for: the microphone, for the message box,
+/// and only for the page this app serves. Without an answer `WebView2` would ask the user in a prompt
+/// of its own, for a camera or a location too.
+pub fn grants(kind: PermissionKind, url: &Url, port: u16) -> bool {
+    kind == PermissionKind::Microphone && allowed(url, port)
 }
 
 #[cfg(test)]
@@ -53,6 +61,23 @@ mod tests {
                 && !allows("file:///C:/Windows/win.ini", PAGE)
                 && !allows("http://tauri.localhost/", PAGE)
         );
+    }
+
+    #[test]
+    fn only_the_page_gets_the_microphone_and_nothing_else() {
+        let page = Url::parse("http://127.0.0.1:3198/?token=abc").unwrap();
+        let other = Url::parse("http://127.0.0.1:4000/").unwrap();
+        assert!(grants(PermissionKind::Microphone, &page, PAGE));
+        assert!(!grants(PermissionKind::Microphone, &other, PAGE));
+        for kind in [
+            PermissionKind::Camera,
+            PermissionKind::Geolocation,
+            PermissionKind::Notifications,
+            PermissionKind::ClipboardRead,
+            PermissionKind::Other,
+        ] {
+            assert!(!grants(kind, &page, PAGE), "{kind:?}");
+        }
     }
 
     #[test]

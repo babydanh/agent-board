@@ -32,6 +32,10 @@ const MAX_FRAME_BYTES: usize = 4 * 1024;
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(30);
+/// A connection the server has written nothing to for this long is closed: it never finished its
+/// request, or has no further one. A viewer hears a ping in time.
+const QUIET: Duration = Duration::from_secs(45);
+const _: () = assert!(QUIET.as_secs() > PING_EVERY.as_secs() + SEND_TIMEOUT.as_secs());
 /// Sockets of the link at once, pages and viewers together: a proxy may open it to anyone, and
 /// the app's own server shares the process's file handles.
 const MAX_SOCKETS: usize = 256;
@@ -107,7 +111,7 @@ fn start(gate: Arc<Gate>, page: &Path) -> std::io::Result<Server> {
         .layer(middleware::from_fn(headers))
         .with_state(gate);
     let task = tokio::spawn(async move {
-        let sockets = Capped::new(listener, MAX_SOCKETS);
+        let sockets = Capped::new(listener, MAX_SOCKETS, QUIET);
         if let Err(error) = axum::serve(sockets, router).await {
             eprintln!("[Orchestra] the shared link stopped: {error}");
         }
@@ -162,8 +166,14 @@ async fn close(mut socket: WebSocket, code: u16) {
         code,
         reason: "".into(),
     };
-    let sent = socket.send(Message::Close(Some(frame)));
-    let _ = tokio::time::timeout(SEND_TIMEOUT, sent).await;
+    // Until the viewer closes too: a socket dropped with something unread resets the connection,
+    // and the viewer would never see the code.
+    let said = async {
+        if socket.send(Message::Close(Some(frame))).await.is_ok() {
+            while let Some(Ok(_)) = socket.recv().await {}
+        }
+    };
+    let _ = tokio::time::timeout(SEND_TIMEOUT, said).await;
 }
 
 async fn send(socket: &mut WebSocket, message: &ServerMessage) -> bool {

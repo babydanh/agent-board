@@ -171,6 +171,9 @@ pub async fn serve(config: Config) -> io::Result<Running> {
             program: omp.file.into(),
             args: omp.args,
         }),
+        sessions: Some(Arc::new(sessions::OnDisk {
+            claude_home: config.claude_home.clone(),
+        })),
     })
     .await?;
     let static_files = ServeDir::new(&config.static_dir);

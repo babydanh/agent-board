@@ -10,6 +10,8 @@ import type {
 import {
   ACK_TIMEOUT_MS,
   FRAME_MAX_BYTES,
+  LINK_FULL,
+  LINK_OVER,
   LOG_MAX_LINES,
   NOT_SENT,
   RETRY_FIRST_MS,
@@ -38,7 +40,8 @@ export interface Draft {
 }
 
 export interface OrchestraPageState {
-  connection: 'connecting' | 'open' | 'lost';
+  /** `ended` and `full` are the last word of a shared link: nothing connects again. */
+  connection: 'connecting' | 'open' | 'lost' | 'ended' | 'full';
   /** The first snapshot has arrived. */
   ready: boolean;
   /** A shared link: the page shows no control. */
@@ -172,7 +175,7 @@ export class OrchestraClient {
       for (const { frame } of this.topics.values()) socket.send(JSON.stringify(frame));
     };
     socket.onmessage = (event: MessageEvent<string>) => this.receive(event.data);
-    socket.onclose = () => this.lose();
+    socket.onclose = ({ code }) => this.lose(code);
   }
 
   private receive(text: string): void {
@@ -196,12 +199,14 @@ export class OrchestraClient {
     this.set(reduce(this.state, message));
   }
 
-  private lose(): void {
+  private lose(code: number): void {
     this.socket = null;
-    this.set({ ...this.state, connection: 'lost' });
+    const last = LINK_OVER.includes(code) ? 'ended' : code === LINK_FULL ? 'full' : undefined;
+    this.set({ ...this.state, connection: last ?? 'lost' });
     for (const commandId of [...this.waiting.keys()]) {
       this.settle(commandId, { ok: false, message: NOT_SENT });
     }
+    if (last) return;
     setTimeout(() => this.connect(), Math.min(RETRY_FIRST_MS * 2 ** this.failures, RETRY_MAX_MS));
     this.failures += 1;
   }

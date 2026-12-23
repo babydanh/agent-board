@@ -8,6 +8,9 @@ export const FRAME_MAX_BYTES = 64 * 1024;
 export const LOG_MAX_LINES = 500;
 /** Bytes of one upload frame; as base64 with its envelope it stays under FRAME_MAX_BYTES. */
 export const UPLOAD_CHUNK_BYTES = 45_000;
+/** How the server closes a shared link that is over (or never was), and one with no place left. */
+export const LINK_OVER = [4404, 4410];
+export const LINK_FULL = 4429;
 /** Conductors have this many colours; the first four also have a face of their own. */
 export const LOOKS = 8;
 export const OWN_FACES = 4;

@@ -12,6 +12,7 @@ mod waiting;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
+use tauri::webview::PermissionResponse;
 use tauri::{AppHandle, Manager as _, RunEvent};
 use tauri_plugin_notification::NotificationExt as _;
 
@@ -35,6 +36,17 @@ fn main() {
                 })
                 .build(),
         )
+        .on_permission_request(|webview, kind| {
+            let port = server::port(webview.app_handle());
+            let granted = webview
+                .url()
+                .is_ok_and(|url| navigation::grants(kind, &url, port));
+            if granted {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Deny
+            }
+        })
         .manage(server::Server::default())
         .setup(|app| {
             let app = app.handle();

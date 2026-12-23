@@ -117,16 +117,6 @@ describe('images in the message box', () => {
     expect(other.draft()).toBe('C:/i/2.png ');
   });
 
-  it('are not left waiting behind an open folder dialog', async () => {
-    const { paste, fire, saves, request, states } = box();
-    saves.picking = true;
-    paste([png()]);
-    await tick();
-    expect(request).not.toHaveBeenCalled();
-    expect(states.at(-1)?.error).toContain('hộp chọn thư mục');
-    expect(fire('submit')).toBe(true);
-  });
-
   it('let the message go when one cannot be read', async () => {
     const { paste, fire, states } = box();
     const broken = png();

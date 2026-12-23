@@ -76,6 +76,13 @@ function Connection() {
       </p>
     );
   }
+  if (connection === 'ended' || connection === 'full') {
+    return (
+      <p className="net soft" role="status">
+        {connection === 'full' ? 'Link đã đủ người xem' : 'Link đã tắt'}
+      </p>
+    );
+  }
   if (!ready) {
     return (
       <p className="net soft" role="status">

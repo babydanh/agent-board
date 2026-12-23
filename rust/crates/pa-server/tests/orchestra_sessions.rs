@@ -193,6 +193,65 @@ async fn a_key_at_the_end_of_a_title_is_hidden_before_the_title_is_cut() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_session_opened_again_after_the_take_over_is_refused_at_the_first_message() {
+    let lab = Lab::new().await;
+    claude_session(&lab, ONE, "other");
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let take = json!({ "sessionId": ONE, "name": "Sóc" });
+    let taken = request(&mut ws, "t", "sessions.take", take).await;
+    let id = taken["data"]["id"].as_str().expect("an id").to_owned();
+    let record = lab.root.join("home/.claude/sessions/1.json");
+    put(
+        &record,
+        &[json!({ "pid": std::process::id(), "sessionId": ONE })],
+    );
+
+    let send = json!({ "type": "send", "id": id, "text": "ECHO tiếp" });
+    ask(&mut ws, "s", &send).await;
+    let refused = until(&mut ws, |m| m["commandId"] == "s").await;
+    assert_eq!(refused["type"], "refused", "{refused}");
+    assert!(refused["message"].as_str().unwrap().contains("đang chạy"));
+    let argv = lab.root.join("other").join("argv.log");
+    assert!(!argv.exists(), "nothing started");
+
+    // Written just now, by a program that keeps no record.
+    std::fs::remove_file(record).unwrap();
+    age(&claude_file(&lab, ONE), Duration::from_secs(5));
+    ask(&mut ws, "s2", &send).await;
+    let refused = until(&mut ws, |m| m["commandId"] == "s2").await;
+    assert_eq!(refused["type"], "refused", "{refused}");
+
+    age(&claude_file(&lab, ONE), Duration::from_hours(1));
+    ask(&mut ws, "s3", &send).await;
+    let answer = until(&mut ws, |m| m["commandId"] == "s3").await;
+    assert_eq!(answer["type"], "ack", "{answer}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_check_at_the_first_message_looks_in_the_folder_of_the_account() {
+    let lab = Lab::new().await;
+    let account = lab.account();
+    let file = account.join(format!("projects/p/{ONE}.jsonl"));
+    session_at(&file, &lab, "other");
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let take = json!({ "sessionId": ONE, "name": "Sóc" });
+    let taken = request(&mut ws, "t", "sessions.take", take).await;
+    let id = taken["data"]["id"].as_str().expect("an id").to_owned();
+    let record = json!({ "pid": std::process::id(), "sessionId": ONE });
+    put(&account.join("sessions/1.json"), &[record]);
+
+    let send = json!({ "type": "send", "id": id, "text": "ECHO tiếp" });
+    ask(&mut ws, "s", &send).await;
+    let answer = until(&mut ws, |m| m["commandId"] == "s").await;
+    assert_eq!(answer["type"], "refused", "{answer}");
+    assert!(!lab.root.join("other").join("argv.log").exists());
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_still_runs_is_refused() {
     let lab = Lab::new().await;
     claude_session(&lab, ONE, "one");

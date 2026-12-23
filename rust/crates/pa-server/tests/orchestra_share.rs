@@ -193,6 +193,26 @@ async fn ending_the_link_closes_the_viewers_and_the_port() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_that_still_talks_hears_why_the_link_ended() {
+    let (lab, mut ws, url) = shared().await;
+    let mut viewer = view(&url).await;
+    next(&mut viewer).await;
+    ask(
+        &mut ws,
+        "e",
+        &json!({ "type": "share.end", "params": { "id": "o1" } }),
+    )
+    .await;
+    // What the server has not read when it closes must not cost the close code.
+    for n in 0..200 {
+        let stop = json!({ "type": "stop", "id": "o1" });
+        ask(&mut viewer, &format!("c{n}"), &stop).await;
+    }
+    assert_eq!(closed_with(&mut viewer).await, 4410);
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_link_takes_eight_viewers_and_ends_with_the_app_or_the_conductor() {
     let (lab, mut ws, url) = shared().await;
     let mut viewers = Vec::new();

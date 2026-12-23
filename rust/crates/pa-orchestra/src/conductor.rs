@@ -85,6 +85,8 @@ pub struct Saved {
     engine: Option<Engine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account: Option<Chosen>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    taken: bool,
 }
 
 #[derive(Debug)]
@@ -137,6 +139,8 @@ pub struct Conductor {
     /// `None`: Claude Code.
     engine: Option<Engine>,
     account: Option<Chosen>,
+    /// The session was started elsewhere and has not gone on here yet.
+    taken: bool,
 }
 
 impl Conductor {
@@ -160,12 +164,21 @@ impl Conductor {
             chat: Vec::new(),
             engine: None,
             account: None,
+            taken: false,
         })
     }
 
     /// Goes on with a session that was started elsewhere, from the next message on.
     pub fn adopt(&mut self, session: &str) {
         self.session = Some(session.to_owned());
+        self.taken = true;
+    }
+
+    /// The session of another program that the next message would start on.
+    #[must_use]
+    pub fn session_to_check(&self) -> Option<&str> {
+        let first = self.taken && self.process.is_none();
+        self.session.as_deref().filter(|_| first)
     }
 
     /// A conductor as it was saved; what ran then reads as stopped.
@@ -203,6 +216,7 @@ impl Conductor {
             job_branches: HashSet::new(),
             engine: saved.engine,
             account: saved.account,
+            taken: saved.taken,
         }
     }
 
@@ -220,6 +234,7 @@ impl Conductor {
             chat: self.chat.iter().cloned().collect(),
             engine: self.engine,
             account: self.account.clone(),
+            taken: self.taken,
         }
     }
 
@@ -722,6 +737,9 @@ impl Conductor {
         if let Some(process) = &mut self.process {
             process.busy = true;
             process.unconfirmed.clear();
+        }
+        if std::mem::take(&mut self.taken) {
+            self.changed();
         }
         let session = event["session_id"].as_str();
         if session.is_some() && session != self.session.as_deref() {
