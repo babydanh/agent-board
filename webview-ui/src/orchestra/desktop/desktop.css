@@ -1,0 +1,47 @@
+.message form {
+  position: relative;
+}
+
+.message .imageNote {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  margin: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--node);
+  font-size: 13px;
+}
+
+.message .imageNote:empty {
+  display: none;
+}
+
+.startSwitch {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--node);
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.startSwitch label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.startSwitch input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--text);
+}

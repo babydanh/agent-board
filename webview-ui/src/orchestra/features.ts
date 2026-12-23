@@ -108,5 +108,9 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   share: {},
 
   // F12
-  desktop: {},
+  desktop: {
+    createForm: () => import('./desktop/CreateForm.js'),
+    messageBox: () => import('./desktop/MessageBox.js'),
+    allView: () => import('./desktop/AllView.js'),
+  },
 };

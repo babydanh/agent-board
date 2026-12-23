@@ -1,0 +1,41 @@
+import { useState } from 'react';
+
+import type { CreateFormProps } from '../features.js';
+import { useClient } from '../hooks.js';
+import { useDesktop } from './useDesktop.js';
+
+interface ButtonProps {
+  busy: boolean;
+  error: string;
+  onPick: () => void;
+}
+
+export function FolderButton({ busy, error, onPick }: ButtonProps) {
+  return (
+    <>
+      <button type="button" className="b" disabled={busy} onClick={onPick}>
+        {busy ? 'Đang chọn…' : 'Chọn thư mục…'}
+      </button>
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The folder dialog of Windows, beside typing the path. */
+export default function CreateForm({ setFolder }: CreateFormProps) {
+  const client = useClient();
+  const [desktop] = useDesktop();
+  const [state, setState] = useState({ busy: false, error: '' });
+  if (!desktop?.canPickFolder) return null;
+  const pick = async () => {
+    setState({ busy: true, error: '' });
+    const result = await client.request('desktop.pickFolder', {});
+    setState({ busy: false, error: result.ok ? '' : result.message });
+    if (result.ok && result.data.folder) setFolder(result.data.folder);
+  };
+  return <FolderButton {...state} onPick={() => void pick()} />;
+}
