@@ -79,10 +79,13 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   usage: { titleBar: () => import('./usage/TitleBar.js') },
 
   // F3
-  engines: {},
+  engines: { createForm: () => import('./engines/CreateField.js') },
 
   // F4
-  accounts: {},
+  accounts: {
+    createForm: () => import('./accounts/CreateField.js'),
+    conductorTab: { label: 'Tài khoản', load: () => import('./accounts/Tab.js') },
+  },
 
   // F5
   terminal: {},
