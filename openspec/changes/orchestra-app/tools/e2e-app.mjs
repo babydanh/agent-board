@@ -299,6 +299,72 @@ try {
     'chat hides plan block:',
     !(await js('document.querySelector(".sheet").innerText')).includes('"after"'),
   );
+  // The features of orchestra-full, on the same conductor.
+  if (!(await click('Terminal'))) throw Error('no terminal tab');
+  await until('terminal runs', '!!document.querySelector(".terminalBar .x:not(:disabled)")', 30);
+  await sleep(4000);
+  await js('document.querySelector(".xterm-helper-textarea").focus()');
+  await cdp('Input.insertText', { text: 'echo a > made-in-terminal.txt' });
+  await enter();
+  for (let i = 0; i < 80 && !fs.existsSync(path.join(p1, 'made-in-terminal.txt')); i++)
+    await sleep(250);
+  console.log(
+    'terminal wrote in the project:',
+    fs.existsSync(path.join(p1, 'made-in-terminal.txt')),
+  );
+  await shot('f-terminal');
+  await js('document.querySelector("[aria-label=\\"Đóng terminal\\"]").click()');
+  await until('terminal ended', '!!document.querySelector(".terminalBar .b")', 15);
+  await click('Chia sẻ');
+  await until(
+    'share off',
+    '[...document.querySelectorAll("button")].some(b=>b.textContent.trim()==="Tạo link")',
+    15,
+  );
+  await click('Tạo link');
+  await until('share on', '!!document.querySelector("[aria-label=\\"Link chỉ xem\\"]")', 15);
+  const link = await js('document.querySelector("[aria-label=\\"Link chỉ xem\\"]").value');
+  console.log('link is not the app:', new URL(link).port !== new URL(url).port);
+  console.log('link opens:', (await fetch(link)).status);
+  await click('Tắt link');
+  await until(
+    'share ended',
+    '[...document.querySelectorAll("button")].some(b=>b.textContent.trim()==="Tạo link")',
+    15,
+  );
+  const dead = await fetch(link).then(
+    (r) => r.status,
+    () => 'closed',
+  );
+  console.log('link after its end:', dead);
+  await click('Trò chuyện');
+  fs.mkdirSync(path.join(p1, '.claude', 'commands'), { recursive: true });
+  fs.writeFileSync(path.join(p1, '.claude', 'commands', 'thu.md'), 'Lệnh thử\n');
+  await type('.sheet input:not([type=file])', '/');
+  await until('slash offers', 'document.querySelector(".sheet").innerText.includes("/thu")', 15);
+  await shot('f-slash');
+  await js('document.querySelector(".sheet input:not([type=file])").select()');
+  await cdp('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Backspace',
+    code: 'Backspace',
+    windowsVirtualKeyCode: 8,
+  });
+  await js(
+    'window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true}))',
+  );
+  await until('search opens', '!!document.querySelector("input[type=search]")', 10);
+  await type('input[type=search]', 'đội hình');
+  await until(
+    'search finds',
+    '[...document.querySelectorAll("li b")].some(b=>/Cáo|đội hình/.test(b.textContent))',
+    30,
+  );
+  await shot('f-search');
+  await js(
+    'document.querySelector("input[type=search]").closest("header").querySelector("button").click()',
+  );
+  mem('after the features');
   for (const n of ['Cú', 'Rái', 'Mực']) {
     const d = proj('p-' + n.normalize('NFD').replace(/[^\w]/g, '').replace(/đ/g, 'd'));
     await js(
