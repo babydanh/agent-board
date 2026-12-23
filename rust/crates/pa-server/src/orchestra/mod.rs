@@ -95,13 +95,18 @@ pub struct Config {
     pub idle: Duration,
     /// The omp program; `None` finds the installed one when a feature needs it.
     pub omp: Option<RunnerCommand>,
+    /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` of the home.
+    pub claude_home: PathBuf,
 }
 
 impl Config {
     /// A free port and the `claude` on PATH.
     #[must_use]
     pub fn new(home: PathBuf, static_dir: PathBuf) -> Self {
+        let claude_home = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map_or_else(|| home.join(".claude"), PathBuf::from);
         Self {
+            claude_home,
             port: 0,
             home,
             static_dir,

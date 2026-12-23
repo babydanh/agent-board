@@ -97,7 +97,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   machines: {},
 
   // F9
-  library: {},
+  library: { messageBox: () => import('./library/Commands.js') },
 
   // F10
   voice: {},

@@ -29,6 +29,8 @@ pub fn config(root: &std::path::Path) -> Config {
         claude: env!("CARGO_BIN_EXE_pa-server-fake-claude").into(),
         // Never the installed omp: that one asks the providers.
         omp: Some(fake_omp(root)),
+        // Never the real `CLAUDE_CONFIG_DIR`: it holds the user's sessions.
+        claude_home: root.join("home").join(".claude"),
         ..Config::new(root.join("home"), root.join("dist"))
     }
 }
