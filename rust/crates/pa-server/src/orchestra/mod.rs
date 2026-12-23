@@ -46,6 +46,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
 use tower_http::services::ServeDir;
 
+pub use self::desktop::StartWithSystem;
 use self::feature::{Context, Spec};
 use self::registry::Registry;
 use crate::auth;
@@ -96,6 +97,8 @@ pub struct Config {
     pub omp: Option<RunnerCommand>,
     /// The shell of the terminals; `None` finds the user's when one is opened.
     pub shell: Option<RunnerCommand>,
+    /// Starts the app with the system; only the desktop app has it.
+    pub start_with_system: Option<Arc<dyn StartWithSystem>>,
 }
 
 impl Config {
@@ -111,6 +114,7 @@ impl Config {
             idle: IDLE,
             omp: None,
             shell: None,
+            start_with_system: None,
         }
     }
 }
@@ -186,6 +190,12 @@ pub async fn serve(config: Config) -> io::Result<Running> {
 }
 
 impl Running {
+    /// The conductors, for the app around the server.
+    #[must_use]
+    pub fn service(&self) -> &Arc<Service> {
+        &self.service
+    }
+
     /// Ends the sockets, the features and the Claude processes, saves, and frees the port.
     pub async fn shutdown(mut self) {
         let _ = self.stop.send(true);
