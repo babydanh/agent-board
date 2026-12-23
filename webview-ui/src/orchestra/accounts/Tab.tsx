@@ -9,7 +9,7 @@ import { AccountList } from './views.js';
 
 export default function Tab({ orchestra }: ConductorProps) {
   const client = useClient();
-  const accounts = useAccounts(orchestra.engine ?? 'claude');
+  const list = useAccounts(orchestra.engine ?? 'claude');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const current = orchestra.account?.id ?? 'standard';
@@ -23,17 +23,12 @@ export default function Tab({ orchestra }: ConductorProps) {
   };
   return (
     <div className="log">
-      {accounts ? (
-        <AccountList
-          accounts={accounts}
-          current={current}
-          busy={busy}
-          onChoose={(id) => void choose(id)}
-        />
+      {list ? (
+        <AccountList {...list} current={current} busy={busy} onChoose={(id) => void choose(id)} />
       ) : (
         <p role="status">Đang đọc…</p>
       )}
-      {accounts && accounts.length > 1 && <p>Đổi tài khoản thì bắt đầu cuộc trò chuyện mới.</p>}
+      {list && list.accounts.length > 1 && <p>Đổi tài khoản thì bắt đầu cuộc trò chuyện mới.</p>}
       {error && (
         <p className="err" role="alert">
           {error}

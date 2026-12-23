@@ -37,6 +37,13 @@ describe('the changes of a job', () => {
     expect(list({ branch: 'b', files: [], truncated: false })).toContain('Chưa đổi tệp nào');
   });
 
+  it('says when the end of a diff is not there', () => {
+    const diff = (cut: boolean) =>
+      renderToStaticMarkup(createElement(Diff, { hunks: [], binary: false, cut }));
+    expect(diff(true)).toContain('không hiện hết');
+    expect(diff(false)).not.toContain('không hiện hết');
+  });
+
   it('colours the lines of a diff and says when a file is binary', () => {
     const markup = renderToStaticMarkup(
       createElement(Diff, {

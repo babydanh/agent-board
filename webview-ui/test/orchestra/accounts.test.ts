@@ -56,6 +56,18 @@ describe('the account of a conductor', () => {
     expect(field([standard, work])).toContain('name="account"');
   });
 
+  it('says why the own accounts are missing, in the form and in the panel', () => {
+    const trouble = 'Không đọc được orchestra-accounts.json';
+    const list = { accounts: [standard], current: 'standard', busy: false, onChoose: () => {} };
+    for (const markup of [
+      renderToStaticMarkup(createElement(AccountField, { accounts: [standard], trouble })),
+      renderToStaticMarkup(createElement(AccountList, { ...list, trouble })),
+    ]) {
+      expect(markup).toMatch(/role="alert"[^>]*>Không đọc được/);
+    }
+    expect(renderToStaticMarkup(createElement(AccountList, list))).not.toContain('alert');
+  });
+
   it('marks the one in use and what is signed out', () => {
     const markup = renderToStaticMarkup(
       createElement(AccountList, {

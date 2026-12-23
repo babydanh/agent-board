@@ -10,6 +10,7 @@ import { Diff, FileList } from './views.js';
 interface Shown {
   hunks: OrchestraDiffHunk[];
   binary: boolean;
+  cut?: boolean;
   next?: string;
   busy: boolean;
   error?: string;
@@ -29,7 +30,8 @@ function FileDiff({ id, jobId, path }: { id: string; jobId: string; path: string
         if (!result.ok) return { ...old, busy: false, error: result.message };
         const hunks = [...(after ? old.hunks : []), ...result.data.items];
         const binary = result.data.binary === true;
-        return { hunks, binary, next: result.data.next, busy: false };
+        const { next, truncated: cut } = result.data;
+        return { hunks, binary, cut, next, busy: false };
       });
     },
     [client, id, jobId, path],
@@ -47,7 +49,7 @@ function FileDiff({ id, jobId, path }: { id: string; jobId: string; path: string
   };
   return (
     <>
-      <Diff hunks={shown.hunks} binary={shown.binary} />
+      <Diff hunks={shown.hunks} binary={shown.binary} cut={shown.cut} />
       {shown.error && (
         <p className="err" role="alert">
           {shown.error}

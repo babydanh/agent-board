@@ -330,15 +330,16 @@ export interface OrchestraDesktop {
 export interface OrchestraRequests {
   'changes.diff': {
     params: { id: string; jobId: string; path: string; after?: string };
-    /** 'binary' has no hunks. */
-    reply: OrchestraPage<OrchestraDiffHunk> & { binary?: boolean };
+    /** 'binary' has no hunks. 'truncated': the last page, and there was more than is read. */
+    reply: OrchestraPage<OrchestraDiffHunk> & { binary?: boolean; truncated?: boolean };
   };
   /** Reads again now, at most once a minute. */
   'usage.refresh': { params: NoParams; reply: OrchestraUsage };
   'engines.list': { params: NoParams; reply: { engines: OrchestraEngineInfo[] } };
   'accounts.list': {
     params: { engine: OrchestraEngine };
-    reply: { accounts: OrchestraAccount[] };
+    /** `trouble`: why the user's own accounts are not in the list, for the user. */
+    reply: { accounts: OrchestraAccount[]; trouble?: string };
   };
   /** Without 'account', back to the standard one. Refused while the conductor works. */
   'accounts.choose': { params: { id: string; account?: string }; reply: null };

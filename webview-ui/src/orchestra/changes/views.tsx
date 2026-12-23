@@ -62,13 +62,22 @@ const Hunk = memo(function Hunk({ hunk }: { hunk: OrchestraDiffHunk }) {
   );
 });
 
-export function Diff({ hunks, binary }: { hunks: OrchestraDiffHunk[]; binary: boolean }) {
+interface DiffProps {
+  hunks: OrchestraDiffHunk[];
+  binary: boolean;
+  cut?: boolean;
+}
+
+export function Diff({ hunks, binary, cut }: DiffProps) {
   if (binary) return <p>Tệp nhị phân, không xem được.</p>;
   return (
-    <pre className="diff" tabIndex={0}>
-      {hunks.map((hunk, i) => (
-        <Hunk key={i} hunk={hunk} />
-      ))}
-    </pre>
+    <>
+      <pre className="diff" tabIndex={0}>
+        {hunks.map((hunk, i) => (
+          <Hunk key={i} hunk={hunk} />
+        ))}
+      </pre>
+      {cut && <p>Thay đổi quá dài, không hiện hết.</p>}
+    </>
   );
 }
