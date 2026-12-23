@@ -15,9 +15,12 @@
 
 ## 3. Cloud lane B: around the work
 
-- [ ] 3.1 F7 search and history, F9 library in the message box
-- [ ] 3.2 F6 sessions started elsewhere
-- [ ] 3.3 F10 voice, F11 read-only link
+- [x] 3.1 F7 search and history, F9 library in the message box
+  - Done: Ctrl K over jobs, conversations and ledger (read-only, redacted); "/" lists user and project skills and prompts (plugin skills not listed).
+- [x] 3.2 F6 sessions started elsewhere
+  - Done: "Phiên khác" lists and reads Claude Code, omp and herdr sessions; takes over a stopped Claude one; a live or doubtful one is refused.
+- [x] 3.3 F10 voice, F11 read-only link
+  - Done: mic with a one-time Groq notice and a no-key message; read-only link on its own loopback listener and token, secrets hidden, ends by hand, time, conductor and app.
 
 ## 4. Home lane C: Windows
 
