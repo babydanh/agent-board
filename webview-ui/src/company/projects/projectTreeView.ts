@@ -190,6 +190,25 @@ export function countSessions(branch: ProjectTreeBranch): { total: number; runni
   }, own);
 }
 
+const SESSION_STATE_LABEL: Readonly<Record<string, string>> = {
+  running: 'đang chạy',
+  working: 'đang chạy',
+  active: 'đang chạy',
+  busy: 'đang chạy',
+  waiting: 'đang chờ',
+  waiting_input: 'chờ bạn',
+  blocked: 'chờ bạn',
+  idle: 'rảnh',
+  done: 'vừa xong',
+  sleeping: 'ngủ',
+  ended: 'đã tắt',
+};
+
+/** A session's state in words; a state with none is shown as the server names it. */
+export function sessionStateLabel(state: string | undefined): string | undefined {
+  return state === undefined ? undefined : (SESSION_STATE_LABEL[state.toLowerCase()] ?? state);
+}
+
 const RUNNING_STATES: ReadonlySet<string> = new Set(['running', 'busy', 'active', 'working']);
 const WAITING_ON_YOU_STATES: ReadonlySet<string> = new Set([
   'waiting_input',

@@ -1,0 +1,581 @@
+/**
+ * canvasModel: what the canvas shows, from the same state the lanes and the Project tree read.
+ *
+ * One group per Project. In it stand the agents (tree sessions, herdr panes and board sessions the
+ * tree does not hold, cloud agents, conductors and their jobs), each a face with its state, model
+ * and last live line, with its subagents and its open work under it. Agents at rest are folded.
+ *
+ * Pure and DOM-free.
+ */
+
+import { AGENT_ENGINES, agentEngineForKind } from '../../../../core/src/agentEngines.js';
+import type {
+  CompanySessionSummary,
+  HerdrAgent,
+  ProjectTreeNode,
+  WorkItemAssignee,
+} from '../../../../core/src/messages.js';
+import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import { latestLogLine, paneActivity } from '../agentBoard.js';
+import { pendingQuestionSessionIds, sleepingName } from '../agentSidebarView.js';
+import { herdrAgentLabel } from '../assigneeOptions.js';
+import { laneForTaskStatus, planningPrompts } from '../boardView.js';
+import type { CompanyViewState } from '../companyState.js';
+import type { CompanyLaneId } from '../constants.js';
+import { shortModelName } from '../drawerView.js';
+import { parseCloudNodeId } from '../fleet/cloudNodes.js';
+import { HERDR_TONE_LABELS, herdrToneFor } from '../herdrView.js';
+import {
+  buildAgentTree,
+  isEndedNode,
+  isSelectedSession,
+  type ProjectTreeBranch,
+  sessionDisplayName,
+  sessionFaceHue,
+  type SessionFaceMood,
+  sessionFaceMood,
+  sessionStateLabel,
+  type TreeSelection,
+} from '../projects/projectTreeView.js';
+import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.js';
+import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
+import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
+
+/** The group of agents whose folder no Project holds. */
+export const OTHER_GROUP_ID = 'canvas:other';
+const OTHER_GROUP_NAME = 'Ngoài dự án';
+
+/** What a press on a face opens. */
+export type FaceSubject =
+  | { kind: 'node'; node: ProjectTreeNode; folderPath?: string }
+  | { kind: 'herdr'; paneId: string }
+  | { kind: 'sleeping'; paneId: string }
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'conductor'; id: string }
+  | { kind: 'job'; id: string; jobId: string };
+
+export interface CanvasFace {
+  /** Stable across renders and unique on the canvas. */
+  id: string;
+  subject: FaceSubject;
+  name: string;
+  mood: SessionFaceMood;
+  hue: number;
+  cloud: boolean;
+  stateLabel: string;
+  /** The model when it is known, else the program; null when neither is. */
+  model: string | null;
+  /** What it does right now, in one line. */
+  live: string | null;
+  selected: boolean;
+}
+
+export type WorkSubject =
+  | { kind: 'workItem'; id: string; workspacePath: string }
+  | { kind: 'task'; taskId: string }
+  | { kind: 'squad'; runId: string; workspacePath: string }
+  | { kind: 'plan'; sessionId: string };
+
+export interface CanvasWork {
+  id: string;
+  subject: WorkSubject;
+  text: string;
+  stateLabel: string;
+  lane: CompanyLaneId;
+}
+
+export type CanvasItem =
+  | { kind: 'face'; key: string; face: CanvasFace; children: CanvasItem[] }
+  | { kind: 'work'; key: string; work: CanvasWork; children: CanvasItem[] };
+
+export interface CanvasGroup {
+  id: string;
+  name: string;
+  /** The Project's own tree node; null for the agents outside every Project. */
+  node: ProjectTreeNode | null;
+  items: CanvasItem[];
+  /** Agents at rest, folded into a strip. */
+  resting: CanvasFace[];
+  total: number;
+  working: number;
+  waiting: number;
+}
+
+export interface CanvasInput {
+  state: CompanyViewState;
+  /** The Project tree, cloud rows included, without the ended sessions the user cleared. */
+  nodes: readonly ProjectTreeNode[];
+  conductors: readonly Orchestra[];
+  /** Groups whose resting agents are shown too. */
+  unfolded: ReadonlySet<string>;
+  /** Faces that rested only a moment ago: folding them at once would move the picture under the hand. */
+  awake: ReadonlySet<string>;
+  selection: TreeSelection;
+  /** Shows this Project alone. */
+  onlyProject?: string | null;
+}
+
+/** A face with its subagents, before resting ones are folded. */
+interface Family {
+  face: CanvasFace;
+  children: Family[];
+  works: CanvasItem[];
+}
+
+interface Draft {
+  group: CanvasGroup;
+  families: Family[];
+  /** Work no agent on the canvas holds. */
+  works: { item: CanvasItem; squadRunId?: string }[];
+}
+
+const FACE_AT_REST: ReadonlySet<SessionFaceMood> = new Set(['idle', 'sleep']);
+/** Board sessions whose process is gone: they rest, whatever ended them. */
+const PARKED_STATUSES: ReadonlySet<string> = new Set([
+  'parked',
+  'paused',
+  'stopped',
+  'crashed',
+  'archived',
+]);
+
+const pathKey = (path: string): string =>
+  path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+const tidy = (text: string | undefined): string | null => text?.replace(/\s+/g, ' ').trim() || null;
+
+function modelName(model: string | undefined): string | null {
+  return model ? shortModelName(model).replace(/:[^:/]+$/, '') : null;
+}
+
+function engineName(kind: string | undefined): string | null {
+  const id = agentEngineForKind(kind);
+  return AGENT_ENGINES.find((engine) => engine.id === id)?.label ?? null;
+}
+
+/** The herdr pane a tree session runs in. */
+export const paneOfNode = (node: ProjectTreeNode): string | undefined =>
+  node.herdrPaneId ?? (node.agentKind === 'herdr' ? node.sessionId : undefined);
+
+function boardSessionOf(state: CompanyViewState, node: ProjectTreeNode) {
+  const id = node.boardSessionId ?? node.sessionId;
+  return id === undefined ? undefined : state.sessions[id];
+}
+
+function nodeFace(
+  state: CompanyViewState,
+  branch: ProjectTreeBranch,
+  selection: TreeSelection,
+): CanvasFace {
+  const { node, folderPath } = branch;
+  const pane = paneOfNode(node);
+  const session = boardSessionOf(state, node);
+  const live =
+    (pane === undefined ? null : paneActivity(state.herdr.screens[pane]?.text)) ??
+    (session === undefined ? null : latestLogLine(state.sessionLogs[session.id]?.entries ?? []));
+  return {
+    id: node.id,
+    subject: { kind: 'node', node, ...(folderPath === undefined ? {} : { folderPath }) },
+    name: sessionDisplayName(node),
+    mood: sessionFaceMood(node),
+    hue: sessionFaceHue(node.sessionId ?? node.id),
+    cloud: parseCloudNodeId(node.id) !== null,
+    stateLabel: sessionStateLabel(node.state) ?? 'rảnh',
+    model:
+      modelName(session?.effectiveModel ?? session?.requestedModel) ??
+      (pane === undefined ? null : modelName(state.herdr.infos[pane]?.model)) ??
+      engineName(node.engine) ??
+      engineName(node.agentKind),
+    live:
+      live ??
+      tidy(node.progress?.blocked) ??
+      tidy(node.progress?.current) ??
+      tidy(node.lastReply) ??
+      tidy(node.lastRequest),
+    selected: isSelectedSession(node, selection),
+  };
+}
+
+const MOOD_BY_TONE: Readonly<Record<ReturnType<typeof herdrToneFor>, SessionFaceMood>> = {
+  working: 'work',
+  needs: 'waiting',
+  done: 'done',
+  idle: 'idle',
+  unknown: 'idle',
+};
+
+function paneFace(state: CompanyViewState, agent: HerdrAgent, chosen: string | null): CanvasFace {
+  const tone = herdrToneFor(agent.status);
+  return {
+    id: `herdr:${agent.paneId}`,
+    subject: { kind: 'herdr', paneId: agent.paneId },
+    name: herdrAgentLabel(agent),
+    mood: MOOD_BY_TONE[tone],
+    hue: sessionFaceHue(agent.sessionId ?? agent.paneId),
+    cloud: false,
+    stateLabel: HERDR_TONE_LABELS[tone],
+    model:
+      modelName(state.herdr.infos[agent.paneId]?.model) ?? engineName(agent.kind) ?? agent.kind,
+    live: paneActivity(state.herdr.screens[agent.paneId]?.text),
+    selected: chosen === agent.paneId,
+  };
+}
+
+function sessionMood(session: CompanySessionSummary, asks: boolean): SessionFaceMood {
+  if (asks || session.status === 'waiting_input') return 'waiting';
+  if (session.status === 'busy' || session.status === 'starting') return 'work';
+  return PARKED_STATUSES.has(session.status) ? 'sleep' : 'idle';
+}
+
+function sessionFace(
+  state: CompanyViewState,
+  session: CompanySessionSummary,
+  asks: boolean,
+  chosen: string | null,
+): CanvasFace {
+  const mood = sessionMood(session, asks);
+  return {
+    id: `session:${session.id}`,
+    subject: { kind: 'session', sessionId: session.id },
+    name: tidy(session.name) ?? session.code,
+    mood,
+    hue: sessionFaceHue(session.id),
+    cloud: false,
+    stateLabel: mood === 'waiting' ? HERDR_TONE_LABELS.needs : sessionStatusLabel(session.status),
+    model: modelName(session.effectiveModel ?? session.requestedModel),
+    live: latestLogLine(state.sessionLogs[session.id]?.entries ?? []),
+    selected: chosen === session.id,
+  };
+}
+
+const CONDUCTOR_FACE: Readonly<
+  Record<Orchestra['state'], { mood: SessionFaceMood; label: string }>
+> = {
+  idle: { mood: 'idle', label: 'rảnh' },
+  running: { mood: 'work', label: 'đang chạy' },
+  asking: { mood: 'waiting', label: 'chờ bạn' },
+  error: { mood: 'error', label: 'lỗi' },
+  signed_out: { mood: 'error', label: 'chưa đăng nhập' },
+};
+const JOB_FACE: Readonly<Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>> =
+  {
+    wait: { mood: 'idle', label: 'chờ lượt' },
+    run: { mood: 'work', label: 'đang chạy' },
+    ask: { mood: 'waiting', label: 'chờ bạn' },
+    done: { mood: 'done', label: 'xong' },
+    failed: { mood: 'error', label: 'lỗi' },
+    stopped: { mood: 'sleep', label: 'đã dừng' },
+  };
+
+function conductorItem(conductor: Orchestra): CanvasItem {
+  const { mood, label } = CONDUCTOR_FACE[conductor.state];
+  const cloud = conductor.machine !== undefined;
+  const lastLine = [...conductor.chat].reverse().find((line) => line.kind !== 'job');
+  const face = (id: string, extra: Omit<CanvasFace, 'id' | 'cloud' | 'selected'>): CanvasFace => ({
+    id,
+    cloud,
+    selected: false,
+    ...extra,
+  });
+  const id = `conductor:${conductor.id}`;
+  return {
+    kind: 'face',
+    key: id,
+    face: face(id, {
+      subject: { kind: 'conductor', id: conductor.id },
+      name: conductor.name,
+      mood,
+      hue: sessionFaceHue(conductor.id),
+      stateLabel: label,
+      model: engineName(conductor.engine ?? 'claude'),
+      live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
+    }),
+    children: conductor.jobs.map((job): CanvasItem => {
+      const jobId = `job:${conductor.id}:${job.id}`;
+      return {
+        kind: 'face',
+        key: jobId,
+        face: face(jobId, {
+          subject: { kind: 'job', id: conductor.id, jobId: job.id },
+          name: job.title,
+          mood: JOB_FACE[job.state].mood,
+          hue: sessionFaceHue(jobId),
+          stateLabel: JOB_FACE[job.state].label,
+          model: null,
+          live: tidy(job.ask?.text ?? job.tail.at(-1)),
+        }),
+        children: [],
+      };
+    }),
+  };
+}
+
+/** Finds the group a folder belongs to: the Project whose folder holds it, the deepest one first. */
+function groupFinder(drafts: readonly Draft[], nodes: readonly ProjectTreeNode[], other: Draft) {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const byRoot = new Map(drafts.map((draft) => [draft.group.id, draft]));
+  const folders = nodes
+    .flatMap((node) => {
+      if (node.kind === 'session' || node.path === undefined) return [];
+      let root = node;
+      for (let up = node; up.parentId !== undefined;) {
+        const parent = byId.get(up.parentId);
+        if (parent === undefined) break;
+        root = up = parent;
+      }
+      const draft = byRoot.get(root.id);
+      return draft === undefined ? [] : [{ key: pathKey(node.path), draft }];
+    })
+    .sort((a, b) => b.key.length - a.key.length);
+  return (path: string | undefined): Draft => {
+    if (path === undefined) return other;
+    const key = pathKey(path);
+    const home = folders.find((folder) => key === folder.key || key.startsWith(`${folder.key}/`));
+    return home?.draft ?? other;
+  };
+}
+
+function emptyDraft(id: string, name: string, node: ProjectTreeNode | null): Draft {
+  const group = { id, name, node, items: [], resting: [], total: 0, working: 0, waiting: 0 };
+  return { group, families: [], works: [] };
+}
+
+/** The sessions of a Project's tree, each with its subagents, wherever they sit in its folders. */
+function familiesOf(
+  state: CompanyViewState,
+  branch: ProjectTreeBranch,
+  selection: TreeSelection,
+): Family[] {
+  const below = branch.children.flatMap((child) => familiesOf(state, child, selection));
+  if (branch.node.kind !== 'session' || isEndedNode(branch.node)) return below;
+  return [{ face: nodeFace(state, branch, selection), children: below, works: [] }];
+}
+
+/** The agents no tree session stands for: panes, sleeping panes and board sessions. */
+function looseFaces(
+  state: CompanyViewState,
+  nodes: readonly ProjectTreeNode[],
+  selection: TreeSelection,
+): { face: CanvasFace; path: string | undefined }[] {
+  const held = new Set(
+    nodes.flatMap((node) =>
+      node.kind === 'session'
+        ? [paneOfNode(node), node.boardSessionId, node.sessionId].filter((id) => id !== undefined)
+        : [],
+    ),
+  );
+  const asking = pendingQuestionSessionIds(state);
+  return [
+    ...state.herdr.agents
+      .filter((agent) => !held.has(agent.paneId) && !held.has(agent.sessionId ?? agent.paneId))
+      .map((agent) => ({
+        face: paneFace(state, agent, selection.paneId),
+        path: agent.worktreeRoot ?? agent.cwd ?? agent.workspacePath,
+      })),
+    ...state.herdr.sleeping
+      .filter((pane) => !held.has(pane.paneId))
+      .map((pane) => ({
+        face: {
+          id: `sleeping:${pane.paneId}`,
+          subject: { kind: 'sleeping' as const, paneId: pane.paneId },
+          name: sleepingName(pane),
+          mood: 'sleep' as const,
+          hue: sessionFaceHue(pane.paneId),
+          cloud: false,
+          stateLabel: 'ngủ',
+          model: null,
+          live: null,
+          selected: selection.paneId === pane.paneId,
+        },
+        path: pane.worktreeRoot ?? pane.cwd ?? pane.workspacePath,
+      })),
+    ...Object.values(state.sessions)
+      .filter((session) => !held.has(session.id))
+      .map((session) => ({
+        face: sessionFace(state, session, asking.has(session.id), selection.sessionId),
+        path: session.cwd ?? state.settings?.workspacePath,
+      })),
+  ];
+}
+
+/** Every open piece of work, with the agent that has it and the folder it is filed under. */
+function openWork(state: CompanyViewState) {
+  const card = (work: CanvasWork): CanvasItem => ({
+    kind: 'work',
+    key: work.id,
+    work,
+    children: [],
+  });
+  const holderOf = (assignee: WorkItemAssignee) => assignee.paneId ?? assignee.sessionId;
+  const home = state.settings?.workspacePath;
+  return [
+    ...visibleWorkItems(state)
+      .filter(({ item }) => item.status !== 'done')
+      .map(({ item, workspacePath }) => ({
+        item: card({
+          id: `work:${workspacePath}:${item.id}`,
+          subject: { kind: 'workItem', id: item.id, workspacePath },
+          text: item.text,
+          stateLabel: statusWordVi(item.status),
+          lane: laneForWorkItem(item.status),
+        }),
+        holder: holderOf(item.assignee),
+        path: workspacePath,
+        squadRunId: item.squadRunId,
+      })),
+    ...Object.values(state.tasks)
+      .filter((task) => laneForTaskStatus(task.status) !== 'done')
+      .map((task) => ({
+        item: card({
+          id: `task:${task.id}`,
+          subject: { kind: 'task', taskId: task.id },
+          text: task.title,
+          stateLabel: taskStatusLabel(task.status),
+          lane: laneForTaskStatus(task.status),
+        }),
+        holder: task.sessionId,
+        path: home,
+        squadRunId: undefined,
+      })),
+    ...planningPrompts(state).flatMap(({ promptId, preview, session }) =>
+      session === null
+        ? []
+        : [
+            {
+              item: card({
+                id: `plan:${promptId}`,
+                subject: { kind: 'plan', sessionId: session.id },
+                text: preview,
+                stateLabel: 'Đang lên kế hoạch',
+                lane: 'running',
+              }),
+              holder: session.id,
+              path: home,
+              squadRunId: undefined,
+            },
+          ],
+    ),
+  ];
+}
+
+/** The ids work can name an agent by. */
+function holderIds({ subject }: CanvasFace): (string | undefined)[] {
+  switch (subject.kind) {
+    case 'node':
+      return [paneOfNode(subject.node), subject.node.boardSessionId, subject.node.sessionId];
+    case 'herdr':
+    case 'sleeping':
+      return [subject.paneId];
+    case 'session':
+      return [subject.sessionId];
+    default:
+      return [];
+  }
+}
+
+const everyFamily = (families: readonly Family[]): Family[] =>
+  families.flatMap((family) => [family, ...everyFamily(family.children)]);
+
+/** What of a family is in sight; its resting members go to `resting`. */
+function shown(
+  family: Family,
+  keep: (face: CanvasFace) => boolean,
+  resting: CanvasFace[],
+): CanvasItem | null {
+  const children = family.children
+    .map((child) => shown(child, keep, resting))
+    .filter((child) => child !== null);
+  const { face, works } = family;
+  if (children.length === 0 && works.length === 0 && !keep(face)) {
+    resting.push(face);
+    return null;
+  }
+  return { kind: 'face', key: face.id, face, children: [...children, ...works] };
+}
+
+export function buildCanvas(input: CanvasInput): CanvasGroup[] {
+  const { state, nodes, selection } = input;
+  const drafts = buildAgentTree(nodes).map((root) => {
+    const draft = emptyDraft(root.node.id, root.node.name, root.node);
+    draft.families = familiesOf(state, root, selection);
+    return draft;
+  });
+  const other = emptyDraft(OTHER_GROUP_ID, OTHER_GROUP_NAME, null);
+  const groupOf = groupFinder(drafts, nodes, other);
+  for (const { face, path } of looseFaces(state, nodes, selection))
+    groupOf(path).families.push({ face, children: [], works: [] });
+
+  const everyDraft = [...drafts, other];
+  const holders = new Map<string, Family>();
+  for (const family of everyDraft.flatMap((draft) => everyFamily(draft.families)))
+    for (const id of holderIds(family.face)) if (id !== undefined) holders.set(id, family);
+  /** Which families work for each squad run. */
+  const crews = new Map<string, Set<Family>>();
+  for (const { item, holder, path, squadRunId } of openWork(state)) {
+    const family = holder === undefined ? undefined : holders.get(holder);
+    if (family === undefined) {
+      groupOf(path).works.push({ item, ...(squadRunId === undefined ? {} : { squadRunId }) });
+      continue;
+    }
+    family.works.push(item);
+    if (squadRunId !== undefined)
+      crews.set(squadRunId, (crews.get(squadRunId) ?? new Set()).add(family));
+  }
+
+  const groups = everyDraft.map((draft) => {
+    const { group } = draft;
+    const faces = everyFamily(draft.families).map((family) => family.face);
+    const keep = (face: CanvasFace) =>
+      !FACE_AT_REST.has(face.mood) ||
+      face.selected ||
+      input.awake.has(face.id) ||
+      input.unfolded.has(group.id);
+    const items = new Map<Family, CanvasItem>();
+    for (const family of draft.families) {
+      const item = shown(family, keep, group.resting);
+      if (item !== null) items.set(family, item);
+    }
+    const squads = visibleSquadRuns(state).flatMap(({ run, workspacePath }): CanvasItem[] => {
+      const lane = squadLaneFor(run);
+      if (lane === null || lane === 'done' || groupOf(workspacePath) !== draft) return [];
+      const crew = [...(crews.get(run.id) ?? [])].flatMap((family) => {
+        const item = items.get(family);
+        items.delete(family);
+        return item === undefined ? [] : [item];
+      });
+      const waitingWork = draft.works.filter((work) => work.squadRunId === run.id);
+      draft.works = draft.works.filter((work) => work.squadRunId !== run.id);
+      const id = `squad:${run.id}`;
+      return [
+        {
+          kind: 'work',
+          key: id,
+          work: {
+            id,
+            subject: { kind: 'squad', runId: run.id, workspacePath },
+            text: run.request,
+            stateLabel: squadStatusLabel(run.status),
+            lane,
+          },
+          children: [...crew, ...waitingWork.map((work) => work.item)],
+        },
+      ];
+    });
+    group.items = [
+      ...input.conductors
+        .filter((conductor) => groupOf(conductor.folder) === draft)
+        .map(conductorItem),
+      ...squads,
+      ...items.values(),
+      ...draft.works.map((work) => work.item),
+    ];
+    group.total = faces.length;
+    group.working = faces.filter((face) => face.mood === 'work').length;
+    group.waiting = faces.filter((face) => face.mood === 'waiting').length;
+    return group;
+  });
+  if (input.onlyProject) return groups.filter((group) => group.id === input.onlyProject);
+  return groups.filter(
+    (group) => group.node !== null || group.items.length > 0 || group.resting.length > 0,
+  );
+}

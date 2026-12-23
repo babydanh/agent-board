@@ -37,6 +37,7 @@ import {
   sessionFaceHue,
   sessionFaceMood,
   sessionProgressView,
+  sessionStateLabel,
   sessionSummary,
   stoppedLabel,
   type TreeSelection,
@@ -58,19 +59,6 @@ const AGENT_KIND_CLASS: Readonly<Record<NonNullable<ProjectTreeNode['agentKind']
   thinkrail: 'text-status-active',
   herdr: 'text-text-secondary',
   board: 'text-text',
-};
-const SESSION_STATE_LABEL: Readonly<Record<string, string>> = {
-  running: 'đang chạy',
-  working: 'đang chạy',
-  active: 'đang chạy',
-  busy: 'đang chạy',
-  waiting: 'đang chờ',
-  waiting_input: 'chờ bạn',
-  blocked: 'chờ bạn',
-  idle: 'rảnh',
-  done: 'vừa xong',
-  sleeping: 'ngủ',
-  ended: 'đã tắt',
 };
 const STRUCTURE_ICON: Readonly<Partial<Record<ProjectTreeNode['kind'], string>>> = {
   project: '▰',
@@ -555,10 +543,7 @@ function ProjectTreeRow({
   const isSub = isSession && node.agentKind === 'sub';
   const selected =
     isSession && props.selection !== undefined && isSelectedSession(node, props.selection);
-  const stateLabel =
-    node.state === undefined
-      ? undefined
-      : (SESSION_STATE_LABEL[node.state.toLowerCase()] ?? node.state);
+  const stateLabel = sessionStateLabel(node.state);
   const context = isSession && !isSub ? contextChip(props.contextOf?.(node) ?? null) : null;
   const agentEngine =
     node.agentKind === undefined

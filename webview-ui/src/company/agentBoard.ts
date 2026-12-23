@@ -96,14 +96,14 @@ function collapseSpaces(text: string): string {
 }
 
 /** A pane's activity line from its screen text; null when herdr has sent no screen. */
-function paneActivity(text: string | undefined): string | null {
+export function paneActivity(text: string | undefined): string | null {
   if (text === undefined) return null;
   const plain = parseAnsiScreen(text).map((line) => line.map((segment) => segment.text).join(''));
   return screenActivityLine(plain);
 }
 
 /** A session's newest logged line of text, collapsed; null when no entry has text. */
-function latestLogLine(entries: readonly CompanySessionLogEntry[]): string | null {
+export function latestLogLine(entries: readonly CompanySessionLogEntry[]): string | null {
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry: CompanySessionLogEntry | undefined = entries[i];
     const line = collapseSpaces(entry?.text ?? '');
