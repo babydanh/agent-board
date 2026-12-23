@@ -97,7 +97,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   history: {},
 
   // F8
-  machines: {},
+  machines: { conductorTab: { label: 'Cloud', load: () => import('./machines/Tab.js') } },
 
   // F9
   library: {},
