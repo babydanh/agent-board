@@ -258,6 +258,19 @@ describe('connection', () => {
     expect(waits[6]).toBeLessThanOrEqual(10_000);
   });
 
+  it.each([
+    [4404, 'ended'],
+    [4410, 'ended'],
+    [4429, 'full'],
+  ])('a shared link closed with %i is %s and is not tried again', (code, connection) => {
+    const { client, sockets, last } = connect();
+    last().open();
+    last().drop(code);
+    vi.advanceTimersByTime(60_000);
+    expect(client.getState().connection).toBe(connection);
+    expect(sockets).toHaveLength(1);
+  });
+
   it('starts from the short wait again after a good connection', () => {
     const { sockets, last } = connect([sample()]);
     for (let i = 0; i < 4; i++) {

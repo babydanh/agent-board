@@ -90,6 +90,20 @@ describe('page states', () => {
     expect(markup).toContain('Sửa lưu đội hình');
   });
 
+  it.each([
+    [4404, 'Link đã tắt'],
+    [4410, 'Link đã tắt'],
+    [4429, 'Link đã đủ người xem'],
+  ])('says why a shared link closed with %i, and offers nothing', (code, words) => {
+    const { client, last } = connect();
+    last().open();
+    last().drop(code);
+    const markup = page(client);
+    expect(markup).toContain(words);
+    expect(markup).not.toContain('nối');
+    expect(markup).not.toContain('<button');
+  });
+
   it('tells a signed-out user what to do', () => {
     const { client } = connect([{ ...sample(), state: 'signed_out', jobs: [] }]);
     expect(page(client)).toContain('/login');

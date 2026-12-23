@@ -39,7 +39,7 @@ export class FakeSocket {
   sent: string[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
 
   send(text: string): void {
     this.sent.push(text);
@@ -48,9 +48,10 @@ export class FakeSocket {
     this.readyState = 1;
     this.onopen?.();
   }
-  drop(): void {
+  /** 1006 is what a browser says of a connection that was cut. */
+  drop(code = 1006): void {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.({ code });
   }
   receive(message: OrchestraServerMessage): void {
     this.onmessage?.({ data: JSON.stringify(message) });
