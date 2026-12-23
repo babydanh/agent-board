@@ -634,11 +634,12 @@
     padding: 0 6px;
   }
   .cv-project {
-    flex: 1 1 96px;
-    min-width: 96px;
+    flex: 1 1 72px;
+    min-width: 72px;
   }
   .cv-count,
-  .cv-next {
+  .cv-next,
+  .cv-top .company-icon-btn svg + span {
     display: none;
   }
   .cv-dock {

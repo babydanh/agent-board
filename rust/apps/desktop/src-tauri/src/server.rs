@@ -172,14 +172,21 @@ async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), Stri
 async fn start(app: &AppHandle) -> Result<Running, String> {
     let dist = page::find(app.path().resource_dir().ok().as_deref())?;
     let home = std::env::home_dir().ok_or("Không tìm thấy thư mục home.")?;
-    let mut config = Config::new(home, dist.join("webview"));
     let installed = app.config().identifier == INSTALLED;
+    let args = if installed {
+        Vec::new()
+    } else {
+        // Nor the user's own folder, nor the browsers of the whole computer.
+        let folder = home.to_string_lossy().into_owned();
+        vec!["--no-browser-reaper".to_owned(), "--workspace".to_owned(), folder]
+    };
+    let mut config = Config::new(home, dist.join("webview"));
     config.port = if installed { PORT } else { 0 };
     config.board = Some(BoardSettings {
         engine: Some(Engine {
             program: page::engine()?,
             dist,
-            args: Vec::new(),
+            args,
         }),
         port: if installed { BOARD_PORT } else { 0 },
     });
