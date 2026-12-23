@@ -50,7 +50,7 @@ export function ScreenView({ lines, className = '', testId, preRef, fitPx }: Scr
       ref={preRef}
       data-testid={testId}
       data-wrap={wrap ? 'on' : 'off'}
-      className={`m-0 min-w-0 max-w-full select-text font-mono text-2xs leading-4 ${wrapClass} ${className}`}
+      className={`m-0 min-w-0 max-w-full select-text font-mono text-xs leading-4 ${wrapClass} ${className}`}
       style={style}
     >
       {lines.map((line, row) => (

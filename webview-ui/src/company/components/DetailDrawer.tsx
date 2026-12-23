@@ -65,7 +65,7 @@ import { SessionBody } from './SessionBody.js';
 import { SleepingPanel } from './SleepingPanel.js';
 import { SquadRunPanel } from './SquadRunPanel.js';
 import { TaskReport } from './TaskReport.js';
-import { Chip, IconButton } from './ui.js';
+import { Chip, Empty, IconButton } from './ui.js';
 import { WorkItemPanel } from './WorkItemPanel.js';
 import { WorkspaceFileBrowser } from './WorkspaceFileBrowser.js';
 
@@ -230,7 +230,11 @@ export function DetailDrawer({
         )}
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h2 className="ui-dialog-title flex-none shrink">{heading.title}</h2>
-          {heading.status && <Chip>{heading.status}</Chip>}
+          {heading.status && (
+            <span className="inline-flex flex-none">
+              <Chip>{heading.status}</Chip>
+            </span>
+          )}
         </div>
         {menuSubject !== null && (
           <IconButton
@@ -530,7 +534,7 @@ function TaskSubject({
   const task = state.tasks[taskId];
   const card = findCard(lanes, taskId);
   if (task === undefined) {
-    return <p className="p-2 text-2xs text-text-muted">Việc này không còn trong công ty nữa.</p>;
+    return <Empty title="Việc này không còn trong công ty nữa" />;
   }
 
   const sessionId = card?.session?.id ?? null;
@@ -553,18 +557,20 @@ function TaskSubject({
 
   const attempts = Object.values(state.attempts).filter((attempt) => attempt.taskId === taskId);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 p-3">
       {card && <TaskFacts card={card} />}
-      <div className="flex flex-col gap-2 p-2">
-        {attempts.map((attempt) => (
-          <AttemptRow
-            key={attempt.id}
-            attempt={attempt}
-            evidence={state.evidence}
-            onOpenArtifact={onOpenArtifact}
-          />
-        ))}
-      </div>
+      {attempts.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {attempts.map((attempt) => (
+            <AttemptRow
+              key={attempt.id}
+              attempt={attempt}
+              evidence={state.evidence}
+              onOpenArtifact={onOpenArtifact}
+            />
+          ))}
+        </div>
+      )}
       <TaskReport state={state} taskId={taskId} onOpenArtifact={onOpenArtifact} />
     </div>
   );
@@ -572,17 +578,17 @@ function TaskSubject({
 
 function TaskFacts({ card }: { card: BoardCard }) {
   return (
-    <section className="m-2.5 flex flex-col gap-2 rounded-(--company-radius-md) bg-raised p-2.5 text-2xs">
-      <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-1.5">
-        <dt className="text-text-muted">Trạng thái</dt>
-        <dd className="text-text">{taskStatusLabel(card.status)}</dd>
-        <dt className="text-text-muted">Hợp đồng</dt>
-        <dd className="text-text">
-          {card.contractCode} · {card.phaseTitle}
+    <section className="flex flex-col gap-2 rounded-[12px] bg-raised p-3 text-xs">
+      <dl className="ui-facts">
+        <dt>Trạng thái</dt>
+        <dd>{taskStatusLabel(card.status)}</dd>
+        <dt>Hợp đồng</dt>
+        <dd>
+          {card.contractCode}, {card.phaseTitle}
         </dd>
         {card.waitReason && (
           <>
-            <dt className="text-text-muted">Đang chờ</dt>
+            <dt>Đang chờ</dt>
             <dd className="text-warning">
               {card.waitReason === 'blocked_by_dependencies'
                 ? `${WAIT_REASON_LABELS[card.waitReason]} (${card.blockedByCodes.join(', ')})`
@@ -592,8 +598,8 @@ function TaskFacts({ card }: { card: BoardCard }) {
         )}
         {card.routeReason && (
           <>
-            <dt className="text-text-muted">Lý do</dt>
-            <dd className="italic text-text-muted">{card.routeReason}</dd>
+            <dt>Lý do</dt>
+            <dd className="text-text-muted">{card.routeReason}</dd>
           </>
         )}
       </dl>
@@ -615,11 +621,13 @@ function ContractSubject({
     contractId === null ? pendingContract(state) : (state.contracts[contractId] ?? null);
   if (contract === null) {
     return (
-      <p className="p-3 text-2xs text-text-muted">
-        {contractId === null
-          ? 'Không còn kế hoạch nào chờ duyệt.'
-          : 'Kế hoạch này không còn trên bảng.'}
-      </p>
+      <Empty
+        title={
+          contractId === null
+            ? 'Không còn kế hoạch nào chờ duyệt.'
+            : 'Kế hoạch này không còn trên bảng.'
+        }
+      />
     );
   }
   // Only a plan that awaits the user's decision offers the decision; any other plan reads on its own.
@@ -652,10 +660,10 @@ function QuestionSubject({
 }) {
   const question = state.questions[questionId];
   if (question === undefined || question.status !== 'pending') {
-    return <p className="p-3 text-2xs text-text-muted">Câu hỏi này đã được xử lý.</p>;
+    return <Empty title="Câu hỏi này đã được xử lý." />;
   }
   return (
-    <div className="p-2">
+    <div className="px-3 pt-1">
       <QuestionPanel
         question={question}
         onAnswer={(input) => client.answerQuestion(input)}

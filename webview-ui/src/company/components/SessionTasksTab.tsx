@@ -10,6 +10,7 @@ import type { Attempt } from '../../../../core/src/company.js';
 import type { CompanyViewState } from '../companyState.js';
 import { AttemptRow } from './AttemptRow.js';
 import { SessionInsightTab } from './SessionInsightPanels.js';
+import { Section } from './ui.js';
 
 export interface SessionTasksTabProps {
   state: CompanyViewState;
@@ -33,14 +34,13 @@ export function SessionTasksTab({
   );
   const session = state.sessions[sessionId];
   return (
-    <div className="flex flex-col gap-3 p-3 text-2xs">
+    <div className="flex flex-col gap-4 p-3 text-xs">
       {header}
       {session !== undefined && <SessionInsightTab session={session} />}
       {attempts.length === 0 ? (
         <p className="text-text-muted">Chưa có lượt thử nào.</p>
       ) : (
-        <section aria-label="Lượt thử" className="flex flex-col gap-2">
-          <h3 className="text-xs font-semibold text-text-muted">Lượt thử</h3>
+        <Section title="Lượt thử">
           {attempts.map((attempt) => (
             <AttemptRow
               key={attempt.id}
@@ -49,7 +49,7 @@ export function SessionTasksTab({
               onOpenArtifact={onOpenArtifact}
             />
           ))}
-        </section>
+        </Section>
       )}
     </div>
   );

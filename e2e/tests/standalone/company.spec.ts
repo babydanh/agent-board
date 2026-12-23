@@ -94,12 +94,12 @@ test(
       // A task opens the drawer on its activity. The attempt's check sits under
       // Việc; the report sits under Chi tiết. The drawer itself is labelled Chi tiết,
       // so the tabs are read from the session's own tab strip.
-      const tabs = drawer.getByRole('navigation', { name: 'Phần của phiên' });
-      await tabs.getByRole('button', { name: 'Việc', exact: true }).click();
+      const tabs = drawer.getByRole('tablist', { name: 'Phần của phiên' });
+      await tabs.getByRole('tab', { name: 'Việc', exact: true }).click();
       // The declared check ran against the real workspace and exited zero.
       await expect(drawer).toContainText('mã thoát 0');
 
-      await tabs.getByRole('button', { name: 'Chi tiết', exact: true }).click();
+      await tabs.getByRole('tab', { name: 'Chi tiết', exact: true }).click();
       // The report names the file that changed and says the requirement passed
       // (a satisfied requirement reads "Đã đạt").
       // The Judge writes the report after the task lands in Xong, so the panel can still read

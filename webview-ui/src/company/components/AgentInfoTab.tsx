@@ -6,7 +6,6 @@
  * source did not report says so rather than disappearing.
  */
 
-import type { ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentInfo } from '../../../../core/src/company.js';
@@ -29,6 +28,7 @@ import { type CommandResultView, failureNotice } from '../commandResults.js';
 import type { CompanyClient, CompanyCommandHandle } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';
 import { CompanyButton } from './CompanyButton.js';
+import { Chip, Section } from './ui.js';
 
 /**
  * Sends an info request now, and again on demand. The reply itself arrives as
@@ -117,7 +117,7 @@ interface AgentInfoViewProps {
 }
 
 const NOT_YET_REPLIED =
-  'Chưa có thông tin về agent này. Máy chủ trả lời sau khi nhận yêu cầu; nếu mãi không có, máy chủ có thể chưa hỗ trợ việc này — bấm Làm mới để thử lại.';
+  'Máy chủ trả lời sau khi nhận yêu cầu; nếu mãi không có, máy chủ có thể chưa hỗ trợ việc này.';
 
 function AgentInfoView({ info, failure, fallbackCwd, showModel, onRefresh }: AgentInfoViewProps) {
   const [toolFilter, setToolFilter] = useState('');
@@ -126,36 +126,38 @@ function AgentInfoView({ info, failure, fallbackCwd, showModel, onRefresh }: Age
   return (
     <div
       data-testid="agent-info"
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-2xs"
+      className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto text-xs"
     >
       <div className="flex items-center justify-between gap-2">
         <p className="min-w-0 truncate text-text-muted">
-          {info === undefined ? 'Chưa có thông tin.' : collectedLine(info)}
+          {info === undefined ? '' : collectedLine(info)}
         </p>
         <CompanyButton size="sm" onClick={onRefresh}>
           Làm mới
         </CompanyButton>
       </div>
       {failure && (
-        <p role="alert" className="text-warning">
+        <p role="alert" className="ui-note" data-tone="warn">
           {failure}
         </p>
       )}
       {info === undefined ? (
-        <p className="text-text-muted">{NOT_YET_REPLIED}</p>
+        <p className="text-text-muted" title={NOT_YET_REPLIED}>
+          Chưa có thông tin. Bấm Làm mới để thử lại.
+        </p>
       ) : (
         <>
           {info.note && <p className="text-text-muted">{info.note}</p>}
           <FoldersSection info={info} fallbackCwd={fallbackCwd} />
           {showModel && (
-            <InfoSection title="Mô hình">
-              <p className="text-text">{modelLine(info)}</p>
+            <Section title="Mô hình">
+              <p className="break-words text-text">{modelLine(info)}</p>
               {info.sessionFile && (
                 <p className="truncate font-mono text-text-muted" title={info.sessionFile}>
                   {info.sessionFile}
                 </p>
               )}
-            </InfoSection>
+            </Section>
           )}
           <ToolsSection info={info} filter={toolFilter} onFilter={setToolFilter} />
           <McpSection info={info} />
@@ -164,15 +166,6 @@ function AgentInfoView({ info, failure, fallbackCwd, showModel, onRefresh }: Age
         </>
       )}
     </div>
-  );
-}
-
-function InfoSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-1.5">
-      <h3 className="text-xs font-semibold text-text-muted">{title}</h3>
-      {children}
-    </section>
   );
 }
 
@@ -191,7 +184,7 @@ function FilterBox({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={label}
-      className="rounded-(--company-radius-sm) bg-raised px-2 py-1 text-2xs text-text"
+      className="ui-input"
     />
   );
 }
@@ -199,16 +192,16 @@ function FilterBox({
 function FoldersSection({ info, fallbackCwd }: { info: AgentInfo; fallbackCwd: string | null }) {
   const folder = workingFolder(info) ?? fallbackCwd;
   return (
-    <InfoSection title="Thư mục">
+    <Section title="Thư mục">
       <p className="truncate font-mono text-text" title={folder ?? undefined}>
         {folder ?? 'Chưa rõ thư mục làm việc.'}
       </p>
       {info.launchCwd && info.launchCwd !== folder && (
         <p className="truncate text-text-muted" title={info.launchCwd}>
-          khởi chạy ở {info.launchCwd}
+          khởi chạy ở <span className="font-mono">{info.launchCwd}</span>
         </p>
       )}
-    </InfoSection>
+    </Section>
   );
 }
 
@@ -224,37 +217,41 @@ function ToolsSection({
   const gap = toolsGap(info);
   if (gap !== null) {
     return (
-      <InfoSection title="Tool">
+      <Section title="Tool">
         <p className="text-text-muted">{gap}</p>
-      </InfoSection>
+      </Section>
     );
   }
   const groups = groupToolsBySource(
     (info.tools ?? []).filter((tool) => matchesFilter(tool.name, filter)),
   );
   return (
-    <InfoSection title="Tool">
+    <Section title="Tool">
       <FilterBox label="Lọc tool" value={filter} onChange={onFilter} />
       {groups.length === 0 && <p className="text-text-muted">Không có tool nào khớp bộ lọc.</p>}
       {groups.map((group) => (
-        <div key={group.key} className="flex flex-col gap-1">
-          <h4 className="text-text-muted">
-            {group.label} · {group.activeCount}/{group.tools.length} đang bật
+        <div key={group.key} className="flex flex-col gap-1.5">
+          <h4 className="flex items-baseline gap-2 text-text-muted">
+            {group.label}
+            <span className="ui-count">
+              {group.activeCount}/{group.tools.length} đang bật
+            </span>
           </h4>
           <ul className="flex flex-wrap gap-1">
             {group.tools.map((tool) => (
               <li
                 key={tool.name}
-                className={`rounded-(--company-radius-sm) px-1.5 py-0.5 font-mono ${tool.active ? 'bg-accent/12 text-text' : 'bg-raised text-text-muted'}`}
+                className="ui-chip font-mono"
+                data-tone={tool.active ? 'accent' : 'plain'}
+                title={tool.active ? 'Đang bật' : 'Đang tắt'}
               >
-                {tool.name}
+                <span>{tool.name}</span>
               </li>
             ))}
           </ul>
         </div>
       ))}
-      <p className="text-text-muted">Khung sáng: tool đang bật.</p>
-    </InfoSection>
+    </Section>
   );
 }
 
@@ -262,29 +259,31 @@ function McpSection({ info }: { info: AgentInfo }) {
   const gap = mcpGap(info);
   if (gap !== null) {
     return (
-      <InfoSection title="Máy chủ MCP">
+      <Section title="Máy chủ MCP">
         <p className="text-text-muted">{gap}</p>
-      </InfoSection>
+      </Section>
     );
   }
   const servers = mcpServerViews(info.tools ?? [], info.toolUsage ?? []);
   return (
-    <InfoSection title="Máy chủ MCP">
-      {servers.map((server) => (
-        <div key={server.name} className="flex items-baseline justify-between gap-2">
-          <span className="min-w-0 truncate font-mono text-text">
-            {server.name}
-            {server.estimated && <span className="text-text-muted"> {ESTIMATED_MCP_LABEL}</span>}
-          </span>
-          <span className="shrink-0 text-text-muted">
-            {server.toolCount} tool · {server.activeCount} đang bật
-          </span>
-          <span className={`shrink-0 ${server.used ? 'text-status-success' : 'text-text-muted'}`}>
-            {server.used ? `đã dùng ${server.usageCount} lần` : 'chưa dùng'}
-          </span>
-        </div>
-      ))}
-    </InfoSection>
+    <Section title="Máy chủ MCP">
+      <div className="ui-list">
+        {servers.map((server) => (
+          <div key={server.name} className="ui-row">
+            <span className="ui-words">
+              <span className="ui-name font-mono">{server.name}</span>
+              <span className="ui-meta">
+                {server.toolCount} tool, {server.activeCount} đang bật
+                {server.estimated && ` ${ESTIMATED_MCP_LABEL}`}
+              </span>
+            </span>
+            <Chip tone={server.used ? 'good' : 'plain'}>
+              {server.used ? `đã dùng ${server.usageCount} lần` : 'chưa dùng'}
+            </Chip>
+          </div>
+        ))}
+      </div>
+    </Section>
   );
 }
 
@@ -300,17 +299,17 @@ function SkillsSection({
   const gap = skillsGap(info);
   if (gap !== null) {
     return (
-      <InfoSection title="Skill">
+      <Section title="Skill">
         <p className="text-text-muted">{gap}</p>
-      </InfoSection>
+      </Section>
     );
   }
   const skills = sortSkills(info.skills ?? []).filter((skill) => matchesFilter(skill.name, filter));
   return (
-    <InfoSection title="Skill">
+    <Section title="Skill">
       <FilterBox label="Lọc skill" value={filter} onChange={onFilter} />
       {skills.length === 0 && <p className="text-text-muted">Không có skill nào khớp bộ lọc.</p>}
-      <ul className="flex flex-col gap-1">
+      <ul className="ui-list">
         {skills.map((skill) => (
           <li key={skill.name} className="px-2 py-1">
             <span className={skill.used ? 'font-semibold text-text' : 'text-text-muted'}>
@@ -318,12 +317,12 @@ function SkillsSection({
             </span>
             {skill.used && <span className="ml-2 text-status-success">đã dùng</span>}
             {skill.description && (
-              <span className="block text-text-muted">{skill.description}</span>
+              <span className="block break-words text-text-muted">{skill.description}</span>
             )}
           </li>
         ))}
       </ul>
-    </InfoSection>
+    </Section>
   );
 }
 
@@ -331,20 +330,19 @@ function UsageSection({ info }: { info: AgentInfo }) {
   const bars = usageBars(info.toolUsage ?? []);
   const message = usageGap(info) ?? (bars.length === 0 ? 'Chưa dùng tool nào.' : null);
   return (
-    <InfoSection title="Dùng nhiều nhất">
+    <Section title="Dùng nhiều nhất">
       {message !== null && <p className="text-text-muted">{message}</p>}
       {bars.map((bar) => (
         <div key={bar.name} className="flex items-center gap-2">
-          <span className="w-[40%] min-w-0 truncate font-mono text-text">{bar.name}</span>
-          <span className="relative h-2 min-w-0 flex-1 rounded-full bg-raised">
-            <span
-              className="absolute inset-y-0 left-0 rounded-full bg-accent"
-              style={{ width: `${bar.share * 100}%` }}
-            />
+          <span className="w-[40%] min-w-0 truncate font-mono text-text" title={bar.name}>
+            {bar.name}
           </span>
-          <span className="w-8 shrink-0 text-right font-mono text-text-muted">{bar.count}</span>
+          <span className="ui-meter flex-1">
+            <span className="block" style={{ width: `${bar.share * 100}%` }} />
+          </span>
+          <span className="w-8 shrink-0 text-right tabular-nums text-text-muted">{bar.count}</span>
         </div>
       ))}
-    </InfoSection>
+    </Section>
   );
 }

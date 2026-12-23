@@ -99,7 +99,7 @@ export function PreviewPrompt({ client, state, target, onPinChange }: PreviewPro
   }
 
   return (
-    <div className="flex shrink-0 flex-col gap-1 p-2" data-testid="preview-prompt">
+    <div className="flex shrink-0 flex-col gap-1.5 p-2 text-xs" data-testid="preview-prompt">
       {input.kind === 'ready' && input.choices && (
         <div role="group" aria-label="Phím gửi tới agent" className="flex flex-wrap gap-1">
           {HERDR_CHOICE_KEYS.map((choice) => (
@@ -109,23 +109,24 @@ export function PreviewPrompt({ client, state, target, onPinChange }: PreviewPro
           ))}
         </div>
       )}
-      {input.kind === 'off' && <p className="text-2xs text-text-muted">{input.reason}</p>}
-      <div className="flex items-end gap-1">
+      {input.kind === 'off' && <p className="text-text-muted">{input.reason}</p>}
+      <div className="flex items-end gap-1.5">
         <textarea
           rows={1}
           value={draft}
           disabled={!ready}
           aria-label="Lời nhắc tới agent"
-          placeholder={ready ? 'Gửi lời nhắc tới agent · Esc để đóng' : undefined}
+          placeholder={ready ? 'Nhắn agent (Esc đóng)' : undefined}
           onChange={(event) => setDraft(event.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onKeyDown={onKeyDown}
-          className="max-h-20 min-h-0 min-w-0 flex-1 resize-none rounded-(--company-radius-sm) bg-well px-2 py-1 text-2xs text-text disabled:opacity-60"
+          className="ui-input max-h-20 flex-1 resize-none"
         />
         {ready && (
           <CompanyButton
             size="sm"
+            variant="accent"
             className="shrink-0"
             disabled={draft.trim() === '' || busy}
             onClick={send}
@@ -136,6 +137,7 @@ export function PreviewPrompt({ client, state, target, onPinChange }: PreviewPro
         {wakePane !== null && (
           <CompanyButton
             size="sm"
+            variant="accent"
             className="shrink-0"
             disabled={wakeStatus?.kind === 'sending'}
             onClick={() => {
@@ -165,13 +167,13 @@ function SendNote({
   if (status === null) return null;
   if (status.kind === 'failed') {
     return (
-      <p role="alert" className="text-2xs text-danger">
+      <p role="alert" className="text-danger">
         {status.message}
       </p>
     );
   }
   return (
-    <p role="status" className="text-2xs text-text-muted">
+    <p role="status" className="text-text-muted">
       {status.kind === 'sending' ? sendingText : sentText}
     </p>
   );

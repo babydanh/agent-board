@@ -10,6 +10,8 @@ import path from 'node:path';
 
 import { WebSocketServer } from 'ws';
 
+import { activity, answerPage, guard, squadRuns } from './fake-pages.mjs';
+
 const [dist, port, size = 'big'] = process.argv.slice(2);
 const now = Date.now();
 const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
@@ -118,7 +120,7 @@ PROJECTS.forEach((name, p) => {
           ? {
               insight: {
                 observedAt: ago(1),
-                planMode: 'off',
+                planMode: 'none',
                 subagents: ['Đọc mã nguồn', 'Viết test', 'Soát thay đổi']
                   .slice(0, 1 + (p % 3))
                   .map((task, s) => ({
@@ -165,7 +167,10 @@ PROJECTS.forEach((name, p) => {
           type: 'companySessionLog',
           sessionId: id,
           replay: true,
-          entries: [{ seq: 1, at: ago(1), kind: 'text', runEpoch: 1, text: LIVE[key % 5] }],
+          entries: [
+            ...activity,
+            { seq: 99, at: ago(1), kind: 'text', runEpoch: 1, text: LIVE[key % 5] },
+          ],
         });
     } else if (i % 3 === 1) {
       const paneId = `w${p}:p${key}`;
@@ -325,6 +330,7 @@ const fleet = {
       engines: ['claude', 'omp'],
       repos: [{ name: 'web', branch: 'main', ahead: 0, behind: 0, dirtyCount: 0 }],
       diskFreeGb: 120,
+      guard: { ...guard, machine: 'macmini' },
       taskSlugs: ['in-phieu', 'do-toc-do'],
       tmuxSessions: [
         {
@@ -350,6 +356,7 @@ const fleet = {
     },
   ],
   overlaps: [],
+  localGuard: guard,
 };
 const entries = MODELS.map((model) => ({
   id: `anthropic/${model}`,
@@ -387,31 +394,14 @@ function answer(send, message) {
       repos: ['web'],
       agents: [],
     });
-    send({ type: 'companySquad', workspacePath: FOLDER(0), revision: 1, runs: [] });
+    send({ type: 'companySquad', workspacePath: FOLDER(0), revision: 1, runs: squadRuns });
     send({ type: 'herdrAgents', available: true, agents: herdr, sleeping });
     logs.forEach(send);
   } else if (type === 'companyModelCatalogRequest')
     send({ type: 'companyModelCatalog', requestId, entries });
   else if (type === 'projectTreeRequest') send({ type: 'projectTreeSnapshot', requestId, nodes });
   else if (type === 'fleetSnapshotRequest') send({ type: 'fleetSnapshot', requestId, ...fleet });
-  else if (type === 'ledgerViewRequest')
-    send({
-      type: 'ledgerSnapshot',
-      requestId,
-      view: {
-        generatedAt: ago(0),
-        database: { state: 'ok' },
-        repos: [],
-        unscannedFolders: [],
-        sessions: [],
-        pending: [],
-        notices: [],
-        mainWrites: [],
-        overlaps: [],
-        mergeBlocks: [],
-        spamRule: {},
-      },
-    });
+  else if (answerPage(send, message)) return;
   else if (type.startsWith('ledger')) send({ type: 'ledgerCommandResult', requestId, ok: true });
   else if (type.startsWith('fleet')) send({ type: 'fleetCommandResult', requestId, ok: true });
   else if (type.startsWith('company')) send({ type: 'companyCommandResult', requestId, ok: true });

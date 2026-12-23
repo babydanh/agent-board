@@ -6,6 +6,7 @@
 
 import { ACTIVITY_LABELS, type ActivityCounts } from '../agentSidebarView.js';
 import { StatusDot } from './StatusDot.js';
+import type { Tone } from './ui.js';
 
 type ActivityKey = keyof ActivityCounts;
 
@@ -17,17 +18,24 @@ function shownKeys(counts: ActivityCounts): ActivityKey[] {
   return ACTIVITY_KEYS.filter((key) => key !== 'error' || counts[key] > 0);
 }
 
+const COUNT_TONE: Readonly<Record<ActivityKey, Tone>> = {
+  working: 'good',
+  needs: 'warn',
+  idle: 'plain',
+  error: 'bad',
+};
+
 export function ActivityChips({ counts }: { counts: ActivityCounts }) {
   return (
     <p
       aria-label="Tóm tắt hoạt động"
       data-testid="activity-counts"
-      className="flex flex-wrap gap-x-3 gap-y-1 px-2.5 py-1.5 text-2xs text-text-muted"
+      className="flex flex-wrap gap-1 px-2.5 py-1.5"
     >
       {shownKeys(counts).map((key) => (
-        <span key={key} className="inline-flex items-center gap-1.5">
+        <span key={key} className="ui-chip" data-tone={COUNT_TONE[key]}>
           <StatusDot tone={key} />
-          <span className="font-mono text-text">{counts[key]}</span>
+          <strong className="tabular-nums">{counts[key]}</strong>
           <span>{ACTIVITY_LABELS[key]}</span>
         </span>
       ))}
@@ -37,12 +45,12 @@ export function ActivityChips({ counts }: { counts: ActivityCounts }) {
 
 export function ActivityStack({ counts }: { counts: ActivityCounts }) {
   return (
-    <div data-testid="rail-counts" className="flex flex-col items-center gap-1 px-1 py-2 text-2xs">
+    <div data-testid="rail-counts" className="flex flex-col items-center gap-1 px-1 py-2 text-xs">
       {shownKeys(counts).map((key) => (
         <span
           key={key}
           title={`${ACTIVITY_LABELS[key]}: ${counts[key]}`}
-          className="inline-flex items-center gap-1 font-mono text-text"
+          className="inline-flex items-center gap-1 tabular-nums text-text"
         >
           <StatusDot tone={key} />
           {counts[key]}

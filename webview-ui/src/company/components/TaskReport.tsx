@@ -23,7 +23,9 @@ export function TaskReport({ state, taskId, onOpenArtifact }: TaskReportProps) {
         );
   if (contract === undefined || report === undefined) {
     return (
-      <p className="p-2 text-2xs text-text-muted">Chưa có báo cáo cho bản sửa hợp đồng này.</p>
+      <p className="text-xs text-text-muted" title="Cho bản sửa hợp đồng này">
+        Chưa có báo cáo
+      </p>
     );
   }
   return (

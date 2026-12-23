@@ -44,10 +44,13 @@ import { useCoalescedFrame } from '../useCoalescedFrame.js';
 import { useHerdrScreenWatch } from '../useHerdrScreenWatch.js';
 import { useParsedScreen } from '../useParsedScreen.js';
 import { useScreenSelection } from '../useScreenSelection.js';
+import { AgentFace } from './AgentFace.js';
 import { PreviewPrompt } from './PreviewPrompt.js';
 import { PinnedScreenFrame, ScreenFreezeChip } from './ScreenFrame.js';
 import { ScreenView } from './ScreenView.js';
+import type { DotTone } from './StatusDot.js';
 import { TerminalMirror } from './TerminalMirror.js';
+import { Chip } from './ui.js';
 
 /** Newest rows of screen and scrollback a preview keeps; the panel scrolls through them. */
 const PREVIEW_HISTORY_ROWS = 400;
@@ -272,7 +275,7 @@ function PreviewPanel({
       role="group"
       aria-label="Xem trước terminal"
       data-testid="terminal-preview"
-      className="company-fade-in fixed z-40 flex flex-col overflow-hidden rounded-(--company-radius-md) border border-hairline bg-raised"
+      className="company-fade-in fixed z-40 flex flex-col overflow-hidden rounded-[14px] bg-raised shadow-[0_0_0_1px_var(--color-hairline)]"
       style={{
         left: box.left,
         top: box.top,
@@ -339,16 +342,18 @@ function HerdrPreview({
   const header =
     agent !== undefined
       ? {
-          title: `${agent.kind} · ${agent.paneId}`,
+          title: agent.kind,
+          meta: agent.paneId,
           note: HERDR_TONE_LABELS[herdrToneFor(agent.status)],
+          tone: herdrToneFor(agent.status),
         }
       : sleeping !== undefined
-        ? { title: sleepingName(sleeping), note: 'Ngủ đông' }
+        ? { title: sleepingName(sleeping), note: 'Ngủ đông', tone: 'parked' as const }
         : null;
   if (header === null) return <PreviewNotice text="Agent này không còn trong herdr." />;
   return (
     <>
-      <PreviewHeader title={header.title} note={header.note} />
+      <PreviewHeader id={paneId} {...header} />
       {frozen && (
         <div className="px-2 pt-1">
           <ScreenFreezeChip />
@@ -382,7 +387,10 @@ function SessionPreview({
   return (
     <>
       <PreviewHeader
-        title={`${session.code} · ${companyRoleLabel(session.role)}`}
+        id={sessionId}
+        tone={session.status === 'busy' ? 'working' : 'idle'}
+        title={session.code}
+        meta={companyRoleLabel(session.role)}
         note={sessionStatusLabel(session.status)}
       />
       <TerminalMirror
@@ -409,7 +417,13 @@ function LogTailPreview({
   const entries = logEntriesFor(state, sessionId, null).slice(-PREVIEW_LOG_ENTRIES);
   return (
     <>
-      <PreviewHeader title={code} note="không có terminal · nhật ký" />
+      <PreviewHeader
+        id={sessionId}
+        tone="parked"
+        title={code}
+        meta="nhật ký"
+        note="không có terminal"
+      />
       {entries.length === 0 ? (
         <PreviewNotice text="Chưa có nhật ký." />
       ) : (
@@ -427,15 +441,31 @@ function LogTailPreview({
   );
 }
 
-function PreviewHeader({ title, note }: { title: string; note: string }) {
+function PreviewHeader({
+  id,
+  tone,
+  title,
+  meta,
+  note,
+}: {
+  id: string;
+  tone: DotTone;
+  title: string;
+  meta?: string;
+  note: string;
+}) {
   return (
-    <header className="flex shrink-0 items-baseline justify-between gap-2 px-2 py-1.5 text-2xs">
-      <span className="min-w-0 truncate font-mono text-text">{title}</span>
-      <span className="shrink-0 text-text-muted">{note}</span>
+    <header className="flex shrink-0 items-center gap-2 px-2.5 py-2 text-xs">
+      <AgentFace id={id} tone={tone} />
+      <span className="ui-words">
+        <span className="ui-name">{title}</span>
+        {meta !== undefined && <span className="ui-meta">{meta}</span>}
+      </span>
+      <Chip>{note}</Chip>
     </header>
   );
 }
 
 function PreviewNotice({ text }: { text: string }) {
-  return <p className="p-2 text-2xs text-text-muted">{text}</p>;
+  return <p className="p-3 text-xs text-text-muted">{text}</p>;
 }

@@ -41,6 +41,7 @@ import { PetLoader } from './PetLoader.js';
 import { ScreenFreezeChip } from './ScreenFrame.js';
 import { ScreenView } from './ScreenView.js';
 import { StartLog } from './StartLog.js';
+import { Note, Tabs } from './ui.js';
 
 const HERDR_TABS = ['screen', 'info'] as const satisfies readonly HerdrDrawerTab[];
 
@@ -144,40 +145,29 @@ export function HerdrPanel({
       );
     }
     return (
-      <p role="status" data-testid="herdr-pane-missing" className="p-2 text-2xs text-text-muted">
-        {missing.text}
-      </p>
+      <div className="p-3">
+        <Note testId="herdr-pane-missing">{missing.text}</Note>
+      </div>
     );
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2 pb-2" data-testid="herdr-panel">
+    <div className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3 text-xs" data-testid="herdr-panel">
       {/* One row: the tabs, then where the agent works and when the screen was read. */}
       <div className="flex min-w-0 items-center gap-2">
-        <nav aria-label="Phần của agent herdr" className="flex shrink-0 gap-1">
-          {HERDR_TABS.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              onClick={() => onTabChange(entry)}
-              aria-current={tab === entry}
-              className={`relative cursor-pointer px-2 py-1 text-2xs ${
-                tab === entry
-                  ? 'text-text after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent'
-                  : 'text-text-muted hover:text-text'
-              }`}
-            >
-              {HERDR_DRAWER_TAB_LABELS[entry]}
-            </button>
-          ))}
-        </nav>
+        <Tabs
+          label="Phần của agent herdr"
+          items={HERDR_TABS.map((id) => ({ id, label: HERDR_DRAWER_TAB_LABELS[id] }))}
+          active={tab}
+          onPick={onTabChange}
+        />
         <p
-          className="min-w-0 flex-1 truncate text-right text-2xs text-text-muted"
+          className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-text-muted"
           title={[agent.title, agent.cwd].filter(Boolean).join('\n')}
         >
-          {[agent.kind, agent.cwd, screen ? formatLogTime(screen.at) : null]
-            .filter(Boolean)
-            .join(' · ')}
+          <span className="shrink-0">{agent.kind}</span>
+          <span className="min-w-0 truncate font-mono">{agent.cwd}</span>
+          {screen && <span className="shrink-0 tabular-nums">{formatLogTime(screen.at)}</span>}
         </p>
       </div>
 
@@ -203,16 +193,16 @@ export function HerdrPanel({
           {agent.kind === 'claude' && screen && (
             // The CLI only cycles modes (Shift+Tab): the picker presses it until the footer shows the chosen one.
             <div
-              className="flex flex-wrap items-center gap-1"
+              className="ui-tabs self-start"
               role="group"
               aria-label="Chế độ quyền của Claude Code"
               aria-busy={modePicker.busy}
             >
               {PERMISSION_MODE_CHOICES.map((choice) => (
-                <CompanyButton
+                <button
                   key={choice.label ?? 'default'}
-                  size="sm"
-                  variant={choice.label === mode ? 'accent' : 'default'}
+                  type="button"
+                  className="ui-tab"
                   aria-pressed={choice.label === mode}
                   // aria-disabled, not disabled: a disabled button drops the keyboard focus it was just given.
                   aria-disabled={modePicker.busy}
@@ -221,7 +211,7 @@ export function HerdrPanel({
                   }}
                 >
                   {choice.label ?? 'Mặc định'}
-                </CompanyButton>
+                </button>
               ))}
             </div>
           )}
@@ -233,14 +223,12 @@ export function HerdrPanel({
             ) : starting ? (
               <StartLog steps={paneStartSteps(true, false)} since={openedAt} />
             ) : (
-              <p className="rounded-(--company-radius-sm) bg-well p-2 text-2xs text-text-muted">
-                Chưa đọc màn hình.
-              </p>
+              <p className="rounded-[12px] bg-well p-3 text-text-muted">Chưa đọc màn hình.</p>
             )}
           </div>
 
           {notice && (
-            <p role="alert" className="text-2xs text-warning">
+            <p role="alert" className="ui-note" data-tone="warn">
               {notice}
             </p>
           )}
@@ -291,7 +279,7 @@ function HerdrScreenView({
     <div
       ref={scrollRef}
       onScroll={onScroll}
-      className="min-h-0 min-w-0 flex-1 overflow-auto rounded-(--company-radius-sm) bg-well p-1.5"
+      className="min-h-0 min-w-0 flex-1 overflow-auto rounded-[12px] bg-well p-2"
     >
       <ScreenView
         testId="herdr-screen"

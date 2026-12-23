@@ -2,6 +2,8 @@ import type { Contract, VerificationEvidence } from '../../../../core/src/compan
 import { buildContractPlanView, type ContractPlanView } from '../contractPlanView.js';
 import { contractStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { CompanyButton } from './CompanyButton.js';
+import { Icon } from './Icon.js';
+import { Chip } from './ui.js';
 
 /**
  * ContractPlanPanel: the plan the user reads BEFORE approving.
@@ -38,42 +40,41 @@ export function ContractPlanPanel({
   const view = buildContractPlanView(contract, commandsByCriterion, evidence);
 
   return (
-    <div className="flex flex-col gap-3 p-3 overflow-y-auto" data-testid="contract-plan">
-      <header className="flex items-baseline justify-between gap-2">
-        <h2 className="text-sm text-text-primary">
-          {view.code} &middot; bản sửa {view.revision}
+    <div className="flex min-w-0 flex-col gap-4 px-3 pb-3 text-xs" data-testid="contract-plan">
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-text">
+          {view.code} <span className="ui-count">bản sửa {view.revision}</span>
         </h2>
-        <span className="text-xs text-text-muted">{contractStatusLabel(view.status)}</span>
+        <Chip>{contractStatusLabel(view.status)}</Chip>
       </header>
 
-      <dl className="grid grid-cols-3 gap-2 text-xs text-text-muted">
-        <div>
-          <dt>Mục tiêu</dt>
-          <dd className="text-text-primary">
-            {view.summary.coveredRequirementCount}/{view.summary.requirementCount} đã lên kế hoạch
-          </dd>
-        </div>
-        <div>
-          <dt>Nhiệm vụ</dt>
-          <dd className="text-text-primary">{view.summary.taskCount}</dd>
-        </div>
-        <div>
-          <dt>Phạm vi ghi</dt>
-          <dd className="text-text-primary">{view.summary.scopeCount}</dd>
-        </div>
+      <dl className="ui-facts tabular-nums">
+        <dt>Mục tiêu</dt>
+        <dd>
+          {view.summary.coveredRequirementCount}/{view.summary.requirementCount} đã lên kế hoạch
+        </dd>
+        <dt>Nhiệm vụ</dt>
+        <dd>{view.summary.taskCount}</dd>
+        <dt>Phạm vi ghi</dt>
+        <dd>{view.summary.scopeCount}</dd>
       </dl>
 
-      <section aria-label="Mục tiêu">
-        <h3 className="mb-1 text-xs font-semibold text-text-muted">Điều bạn đã yêu cầu</h3>
-        <ul className="flex flex-col gap-1 text-sm">
+      <section aria-label="Mục tiêu" className="ui-section">
+        <h3 className="ui-section-title">Điều bạn đã yêu cầu</h3>
+        <ul className="flex flex-col gap-1.5 text-sm">
           {view.goals.map((goal) => (
             <li key={goal.id} className="flex items-start gap-2">
-              <span aria-hidden="true" className={goal.covered ? 'text-accent' : 'text-warning'}>
-                {goal.covered ? '[x]' : '[ ]'}
+              <span
+                aria-hidden="true"
+                className={`mt-0.5 shrink-0 ${goal.covered ? 'text-status-success' : 'text-warning'}`}
+              >
+                {goal.covered ? <Icon name="check" /> : '○'}
               </span>
-              <span className="text-text-primary">{goal.text}</span>
+              <span className="min-w-0 flex-1 break-words text-text">{goal.text}</span>
               {goal.taskCodes.length > 0 && (
-                <span className="text-xs text-text-muted">({goal.taskCodes.join(', ')})</span>
+                <span className="shrink-0 text-xs text-text-muted">
+                  {goal.taskCodes.join(', ')}
+                </span>
               )}
             </li>
           ))}
@@ -81,31 +82,31 @@ export function ContractPlanPanel({
       </section>
 
       {view.phases.map((phase) => (
-        <section key={phase.id} aria-label={`Giai đoạn ${phase.ordinal}`}>
-          <h3 className="mb-1 text-xs font-semibold text-text-muted">
+        <section key={phase.id} aria-label={`Giai đoạn ${phase.ordinal}`} className="ui-section">
+          <h3 className="ui-section-title">
             {phase.ordinal}. {phase.title}
           </h3>
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-1.5">
             {phase.tasks.map((task) => (
-              <li key={task.code} className="rounded-(--company-radius-md) p-2">
-                <div className="flex items-baseline justify-between gap-2 text-sm">
-                  <span className="text-text-primary">
+              <li key={task.code} className="flex flex-col gap-0.5 rounded-[12px] bg-raised p-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 text-sm break-words text-text">
                     <span className="text-text-muted">{task.code}</span> {task.title}
                   </span>
-                  <span className="text-xs text-text-muted">{taskStatusLabel(task.status)}</span>
+                  <span className="shrink-0 text-text-muted">{taskStatusLabel(task.status)}</span>
                 </div>
                 {task.writeScopes.length > 0 && (
-                  <p className="mt-1 text-xs text-text-muted">
-                    ghi: <span className="text-text-primary">{task.writeScopes.join(', ')}</span>
+                  <p className="break-all text-text-muted">
+                    ghi: <span className="font-mono text-text">{task.writeScopes.join(', ')}</span>
                   </p>
                 )}
                 {task.readScopes.length > 0 && (
-                  <p className="text-xs text-text-muted">
-                    đọc: <span className="text-text-primary">{task.readScopes.join(', ')}</span>
+                  <p className="break-all text-text-muted">
+                    đọc: <span className="font-mono text-text">{task.readScopes.join(', ')}</span>
                   </p>
                 )}
                 {task.dependsOnCodes.length > 0 && (
-                  <p className="text-xs text-text-muted">sau: {task.dependsOnCodes.join(', ')}</p>
+                  <p className="text-text-muted">sau: {task.dependsOnCodes.join(', ')}</p>
                 )}
               </li>
             ))}
@@ -114,26 +115,28 @@ export function ContractPlanPanel({
       ))}
 
       {view.acceptance.length > 0 && (
-        <section aria-label="Tiêu chí nghiệm thu">
-          <h3 className="mb-1 text-xs font-semibold text-text-muted">
-            Cách chúng ta biết nó đã hoàn thành
-          </h3>
-          <ul className="flex flex-col gap-1 text-sm">
+        <section aria-label="Tiêu chí nghiệm thu" className="ui-section">
+          <h3 className="ui-section-title">Cách chúng ta biết nó đã hoàn thành</h3>
+          <ul className="flex flex-col gap-1.5 text-sm">
             {view.acceptance.map((criterion) => (
-              <li key={criterion.id} className="flex items-baseline gap-2">
-                <span
-                  className={
+              <li key={criterion.id} className="flex items-start gap-2">
+                <Chip
+                  tone={
                     criterion.state === 'passed'
-                      ? 'text-accent'
+                      ? 'good'
                       : criterion.state === 'failed'
-                        ? 'text-warning'
-                        : 'text-text-muted'
+                        ? 'bad'
+                        : 'plain'
                   }
                 >
                   {ACCEPTANCE_LABEL[criterion.state]}
+                </Chip>
+                <span className="min-w-0 flex-1 break-words text-text">
+                  {criterion.description}
                 </span>
-                <span className="text-text-primary">{criterion.description}</span>
-                {criterion.required && <span className="text-xs text-text-muted">bắt buộc</span>}
+                {criterion.required && (
+                  <span className="shrink-0 text-xs text-text-muted">bắt buộc</span>
+                )}
               </li>
             ))}
           </ul>
@@ -141,12 +144,9 @@ export function ContractPlanPanel({
       )}
 
       {!view.canApprove && (
-        <section
-          aria-label="Vì sao chưa thể phê duyệt"
-          className="rounded-(--company-radius-md) bg-warning/12 p-2"
-        >
-          <h3 className="mb-1 text-xs font-semibold text-warning">Chưa sẵn sàng phê duyệt</h3>
-          <ul className="list-inside list-disc text-sm text-text-primary">
+        <section aria-label="Vì sao chưa thể phê duyệt" className="ui-note" data-tone="warn">
+          <h3 className="w-full font-semibold">Chưa sẵn sàng phê duyệt</h3>
+          <ul className="list-inside list-disc text-sm text-text">
             {view.approvalBlockers.map((blocker) => (
               <li key={blocker}>{blocker}</li>
             ))}
@@ -155,7 +155,10 @@ export function ContractPlanPanel({
       )}
 
       {onApprove !== undefined && onReject !== undefined && (
-        <footer className="flex gap-2">
+        <footer className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-panel py-2">
+          <CompanyButton className="text-danger" onClick={() => onReject(view.revision)}>
+            Từ chối
+          </CompanyButton>
           <CompanyButton
             variant="accent"
             disabled={!view.canApprove}
@@ -163,7 +166,6 @@ export function ContractPlanPanel({
           >
             Duyệt và chạy
           </CompanyButton>
-          <CompanyButton onClick={() => onReject(view.revision)}>Từ chối</CompanyButton>
         </footer>
       )}
     </div>

@@ -102,7 +102,7 @@ export function TerminalMirror({
   }, [client, frames, rows, runEpoch, sessionId]);
 
   if (screen.length === 0) {
-    return <p className="p-2 text-2xs text-text-muted">Đang chờ màn hình…</p>;
+    return <p className="p-2 text-xs text-text-muted">Đang chờ màn hình…</p>;
   }
   return (
     <PinnedScreenFrame>

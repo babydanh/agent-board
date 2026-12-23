@@ -15,7 +15,16 @@ import type {
 } from '../../../../core/src/company.js';
 import { companyRoleLabel } from '../roleProfiles.js';
 import { changeKindLabel, requirementOutcomeLabel, sessionStatusLabel } from '../statusLabels.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
+import { Chip, Section, type Tone } from './ui.js';
+
+const OUTCOME_TONE: Readonly<Record<string, Tone>> = {
+  satisfied: 'good',
+  failed: 'bad',
+  blocked: 'warn',
+  in_progress: 'info',
+};
 
 export interface ReportPanelProps {
   report: CompanyReport;
@@ -29,38 +38,39 @@ export function ReportPanel({ report, contract, evidence, onOpenArtifact }: Repo
     contract?.tasks.find((task) => task.id === taskId)?.code ?? taskId;
 
   return (
-    <div className="flex flex-col gap-3 p-2 text-sm" data-testid="report-panel">
-      <section aria-label="Điều bạn đã yêu cầu">
-        <h3 className="mb-1 text-xs font-semibold text-text-muted">Điều bạn đã yêu cầu</h3>
-        <ul className="flex list-inside list-disc flex-col gap-1 text-text">
+    <div className="flex min-w-0 flex-col gap-4 text-xs" data-testid="report-panel">
+      <Section title="Điều bạn đã yêu cầu">
+        <ul className="flex flex-col gap-1.5 text-sm text-text">
           {report.requirements.map((requirement) => {
             const source = contract?.requirements.find(
               (entry) => entry.id === requirement.requirementId,
             );
             return (
-              <li key={requirement.requirementId}>
-                <span>{source?.text ?? requirement.requirementId}</span>
-                <span className="ml-2 text-2xs text-text-muted">
-                  qua {requirement.taskIds.map(taskCode).join(', ') || 'không có nhiệm vụ'} &middot;
-                  {requirementOutcomeLabel(requirement.result)}
+              <li key={requirement.requirementId} className="flex min-w-0 items-start gap-2">
+                <span className="min-w-0 flex-1 break-words">
+                  {source?.text ?? requirement.requirementId}
+                  <span className="block text-xs text-text-muted">
+                    qua {requirement.taskIds.map(taskCode).join(', ') || 'không có nhiệm vụ'}
+                  </span>
                 </span>
+                <Chip tone={OUTCOME_TONE[requirement.result] ?? 'plain'}>
+                  {requirementOutcomeLabel(requirement.result)}
+                </Chip>
               </li>
             );
           })}
         </ul>
-      </section>
+      </Section>
 
-      <section aria-label="Thay đổi liên quan">
-        <h3 className="mb-1 text-xs font-semibold text-text-muted">Thay đổi liên quan</h3>
+      <Section title="Thay đổi liên quan">
         {report.relatedChanges.length === 0 && (
-          <p className="text-2xs text-text-muted">Không có tệp nào bị thay đổi.</p>
+          <p className="text-text-muted">Không có tệp nào bị thay đổi.</p>
         )}
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-1.5">
           {report.relatedChanges.map((change) => (
-            <li key={change.path} className="flex flex-wrap items-baseline gap-2">
-              <span className="text-accent-bright">{changeKindLabel(change.kind)}</span>
-              <span className="text-text">{change.path}</span>
-              <span className="text-2xs text-text-muted">{change.summary}</span>
+            <li key={change.path} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-text-muted">{changeKindLabel(change.kind)}</span>
+              <span className="min-w-0 flex-1 break-all font-mono text-text">{change.path}</span>
               {change.diffArtifactId && (
                 <CompanyButton
                   size="sm"
@@ -69,32 +79,32 @@ export function ReportPanel({ report, contract, evidence, onOpenArtifact }: Repo
                   Khác biệt
                 </CompanyButton>
               )}
+              <span className="w-full text-text-muted">{change.summary}</span>
             </li>
           ))}
         </ul>
-      </section>
+      </Section>
 
-      <section aria-label="Bằng chứng kiểm chứng">
-        <h3 className="mb-1 text-xs font-semibold text-text-muted">Bằng chứng kiểm chứng</h3>
+      <Section title="Bằng chứng kiểm chứng">
         {report.verificationEvidenceIds.length === 0 && (
-          <p className="text-2xs text-text-muted">Chưa ghi nhận kiểm chứng nào.</p>
+          <p className="text-text-muted">Chưa ghi nhận kiểm chứng nào.</p>
         )}
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-1.5">
           {report.verificationEvidenceIds.map((evidenceId) => {
             const record = evidence[evidenceId];
             if (!record) {
               return (
-                <li key={evidenceId} className="text-2xs text-text-muted">
+                <li key={evidenceId} className="break-all text-text-muted">
                   bằng chứng {evidenceId} chưa tới
                 </li>
               );
             }
             return (
-              <li key={evidenceId} className="flex flex-wrap items-baseline gap-2">
-                <span className="text-text">
+              <li key={evidenceId} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="min-w-0 flex-1 break-all font-mono text-text">
                   {record.command.executable} {record.command.argv.join(' ')}
                 </span>
-                <span className={record.exitCode === 0 ? 'text-status-success' : 'text-warning'}>
+                <span className={record.exitCode === 0 ? 'text-status-success' : 'text-danger'}>
                   {record.signal ? `tín hiệu ${record.signal}` : `mã thoát ${record.exitCode}`}
                 </span>
                 {record.stdoutArtifactId && (
@@ -117,33 +127,41 @@ export function ReportPanel({ report, contract, evidence, onOpenArtifact }: Repo
             );
           })}
         </ul>
-      </section>
+      </Section>
 
-      <section aria-label="Ghi chú của cố vấn">
-        <h3 className="mb-1 text-xs font-semibold text-text-muted">Ghi chú của cố vấn</h3>
+      <Section title="Ghi chú của cố vấn">
         {report.advisorNotes.length === 0 && (
-          <p className="text-2xs text-text-muted">Không có ghi chú kiến trúc nào.</p>
+          <p className="text-text-muted">Không có ghi chú kiến trúc nào.</p>
         )}
         <ul className="flex list-inside list-disc flex-col gap-1 text-text">
           {report.advisorNotes.map((note) => (
             <li key={note}>{note}</li>
           ))}
         </ul>
-      </section>
+      </Section>
 
-      <section aria-label="Các phiên và mô hình">
-        <h3 className="mb-1 text-xs font-semibold text-text-muted">Các phiên</h3>
-        <ul className="flex flex-col gap-1">
+      <Section title="Các phiên và mô hình">
+        <ul className="ui-list">
           {report.sessions.map((session) => (
-            <li key={session.sessionId} className="text-2xs text-text-muted">
-              {session.sessionId} &middot; {companyRoleLabel(session.role)} &middot; kỳ{' '}
-              {session.runEpoch} &middot; {session.effectiveModel ?? session.requestedModel}{' '}
-              &middot;
-              {sessionStatusLabel(session.status)}
+            <li key={session.sessionId} className="ui-row">
+              <span className="ui-lead">
+                <AgentFace
+                  id={session.sessionId}
+                  tone={session.status === 'failed' ? 'error' : 'idle'}
+                />
+              </span>
+              <span className="ui-words">
+                <span className="ui-name">{companyRoleLabel(session.role)}</span>
+                <span className="ui-meta" title={`${session.sessionId}, kỳ ${session.runEpoch}`}>
+                  {session.effectiveModel ?? session.requestedModel}, kỳ {session.runEpoch},{' '}
+                  {session.sessionId}
+                </span>
+              </span>
+              <Chip>{sessionStatusLabel(session.status)}</Chip>
             </li>
           ))}
         </ul>
-      </section>
+      </Section>
     </div>
   );
 }

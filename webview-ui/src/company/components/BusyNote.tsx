@@ -1,3 +1,5 @@
+import './ui.css';
+
 import { useEffect, useState } from 'react';
 
 import { BUSY_SLOW_AFTER_MS } from '../constants.js';
@@ -29,31 +31,25 @@ export function BusyNote({
 
   return (
     <div role="status" aria-live="polite" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
+      <div className="ui-note">
         <span
           aria-hidden
           className="inline-block size-3 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"
         />
-        <span className="min-w-0 flex-1">
-          {text}
-          {view !== null && ` · ${view.seconds} giây`}
-          {view?.slow === true && ' · lâu hơn thường'}
-        </span>
+        <span className="min-w-0 flex-1">{text}</span>
+        {view !== null && <span className="tabular-nums text-text-muted">{view.seconds} giây</span>}
+        {view?.slow === true && <span className="text-warning">lâu hơn thường</span>}
         {view?.slow === true && onCancel && (
-          <button
-            type="button"
-            className="company-btn company-btn-sm company-btn-ghost"
-            onClick={onCancel}
-          >
+          <button type="button" className="company-btn company-btn-ghost" onClick={onCancel}>
             Dừng chờ
           </button>
         )}
       </div>
       {skeleton && (
         <div aria-hidden className="flex flex-col gap-1.5">
-          <div className="h-3 w-3/4 rounded bg-hairline motion-safe:animate-pulse" />
-          <div className="h-3 w-1/2 rounded bg-hairline motion-safe:animate-pulse" />
-          <div className="h-3 w-2/3 rounded bg-hairline motion-safe:animate-pulse" />
+          <div className="h-3 w-3/4 rounded-[6px] bg-raised motion-safe:animate-pulse" />
+          <div className="h-3 w-1/2 rounded-[6px] bg-raised motion-safe:animate-pulse" />
+          <div className="h-3 w-2/3 rounded-[6px] bg-raised motion-safe:animate-pulse" />
         </div>
       )}
     </div>

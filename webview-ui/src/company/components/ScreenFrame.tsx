@@ -16,7 +16,7 @@ export function ScreenFrame({ children }: { children: ReactNode }) {
   const clip = wrap ? 'overflow-hidden' : 'overflow-x-auto overflow-y-hidden';
   return (
     <div
-      className={`flex min-h-0 min-w-0 flex-1 flex-col justify-end rounded-(--company-radius-md) bg-well p-3 ${clip}`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col justify-end rounded-[12px] bg-well p-3 ${clip}`}
     >
       {children}
     </div>
@@ -26,11 +26,8 @@ export function ScreenFrame({ children }: { children: ReactNode }) {
 /** Shown while a held or selected screen is frozen: the newest text lands once the reader lets go. */
 export function ScreenFreezeChip() {
   return (
-    <p
-      role="status"
-      className="self-start rounded-full bg-raised px-2 py-0.5 text-2xs text-warning"
-    >
-      Đang chọn chữ — tạm dừng cập nhật
+    <p role="status" className="ui-chip self-start" data-tone="warn">
+      Đang chọn chữ, tạm dừng cập nhật
     </p>
   );
 }
@@ -46,7 +43,7 @@ export function PinnedScreenFrame({ children }: { children: ReactNode }) {
     <div
       ref={scroller}
       onScroll={onScroll}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-contain rounded-(--company-radius-md) bg-well p-3"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-contain rounded-[12px] bg-well p-3"
     >
       <div className="mt-auto flex min-w-0 flex-col">{children}</div>
     </div>

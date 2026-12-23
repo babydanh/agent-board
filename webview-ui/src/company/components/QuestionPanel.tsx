@@ -24,6 +24,7 @@ import {
   type QuestionSelection,
 } from '../questionAnswers.js';
 import { type QuestionProvenance, questionProvenanceNote } from '../questionProvenance.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
 
 export interface QuestionPanelProps {
@@ -56,34 +57,39 @@ function PromptRow({
   };
 
   return (
-    <fieldset className="mb-3 p-2">
-      <legend className="px-2 text-sm text-text">{prompt.question}</legend>
+    <fieldset className="flex min-w-0 flex-col gap-1.5">
+      <legend className="mb-2 text-base leading-snug font-semibold break-words text-text">
+        {prompt.question}
+      </legend>
       {prompt.options.map((option, index) => {
         const checked = picked.indices.includes(index);
         return (
           <label
             key={option.label}
-            className={`flex cursor-pointer items-start gap-2 rounded-(--company-radius-sm) px-2 py-1 text-sm ${checked ? 'company-selected' : 'hover:bg-hover'}`}
+            className="ui-row cursor-pointer items-start bg-raised text-sm hover:bg-hover"
+            data-selected={checked}
           >
             <input
               type={prompt.multi ? 'checkbox' : 'radio'}
               checked={checked}
               onChange={() => toggle(index)}
-              className="mt-1"
+              className="mt-1 shrink-0 accent-(--color-accent)"
             />
-            <span className="text-text">
+            <span className="min-w-0 flex-1 break-words text-text">
               {option.label}
               {prompt.recommended === index && (
-                <span className="ml-2 text-2xs text-accent-bright">khuyến nghị</span>
+                <span className="ui-chip ml-2 align-middle" data-tone="accent">
+                  khuyến nghị
+                </span>
               )}
               {option.description && (
-                <span className="block text-2xs text-text-muted">{option.description}</span>
+                <span className="block text-xs text-text-muted">{option.description}</span>
               )}
             </span>
           </label>
         );
       })}
-      <label className="mt-2 flex flex-col gap-1 text-2xs text-text-muted">
+      <label className="ui-field mt-1">
         Hoặc tự nhập câu trả lời của bạn
         <textarea
           value={picked.text}
@@ -91,7 +97,7 @@ function PromptRow({
             onChange({ ...selection, [prompt.id]: { ...picked, text: event.target.value } })
           }
           rows={2}
-          className="w-full rounded-(--company-radius-sm) bg-raised p-1 text-sm text-text"
+          className="ui-input"
         />
       </label>
     </fieldset>
@@ -144,15 +150,27 @@ export function QuestionPanel({ question, onAnswer, provenance }: QuestionPanelP
       decision,
     });
 
+  const digestNote = question.actionDigest
+    ? 'Câu trả lời này áp dụng đúng cho những gì đang hiển thị; thay đổi bất kỳ thứ gì khác sẽ phải hỏi lại.'
+    : undefined;
+
   return (
     <section
       aria-label={questionHeadline(question)}
       data-testid="question-panel"
-      className="rounded-(--company-radius-md) bg-warning/12 p-3"
+      className="flex min-w-0 flex-col gap-3"
     >
-      <h3 className="mb-2 text-sm text-warning">{questionHeadline(question)}</h3>
+      <div className="flex min-w-0 items-center gap-2">
+        <AgentFace
+          id={question.sessionId}
+          tone={question.status === 'pending' ? 'needs' : 'done'}
+        />
+        <h3 className="min-w-0 text-xs font-semibold break-words text-warning">
+          {questionHeadline(question)}
+        </h3>
+      </div>
       {provenance !== undefined && (
-        <p className="mb-2 text-2xs text-warning" data-testid="question-provenance">
+        <p className="text-xs text-text-muted" data-testid="question-provenance">
           {questionProvenanceNote(provenance)}
         </p>
       )}
@@ -162,10 +180,10 @@ export function QuestionPanel({ question, onAnswer, provenance }: QuestionPanelP
       {question.status !== 'pending' ? (
         <div className="flex flex-col gap-2">
           {question.questions.map((prompt) => (
-            <div key={prompt.id} className="rounded-(--company-radius-md) bg-raised p-2">
-              <p className="text-xs text-text">{prompt.question}</p>
+            <div key={prompt.id} className="rounded-[12px] bg-raised p-2.5">
+              <p className="text-sm font-semibold text-text">{prompt.question}</p>
               {prompt.options.length > 0 && (
-                <ul className="mt-1 list-disc pl-4 text-2xs text-text-muted">
+                <ul className="mt-1 list-disc pl-4 text-xs text-text-muted">
                   {prompt.options.map((option, optionIndex) => (
                     <li key={`${prompt.id}-${optionIndex}`}>{option.label}</li>
                   ))}
@@ -173,7 +191,7 @@ export function QuestionPanel({ question, onAnswer, provenance }: QuestionPanelP
               )}
             </div>
           ))}
-          <p className="text-xs text-text-muted">{resolvedSummary(question)}</p>
+          <p className="ui-note">{resolvedSummary(question)}</p>
         </div>
       ) : (
         <>
@@ -185,33 +203,36 @@ export function QuestionPanel({ question, onAnswer, provenance }: QuestionPanelP
               onChange={setSelection}
             />
           ))}
-          <div className="flex flex-wrap gap-2">
+          <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-panel py-2">
             {question.kind === 'approval' ? (
               <>
                 <CompanyButton
-                  size="sm"
+                  className="text-danger"
+                  title={digestNote}
+                  onClick={() => submit('reject')}
+                >
+                  Từ chối
+                </CompanyButton>
+                <CompanyButton
                   variant="accent"
+                  title={digestNote}
                   disabled={!ready}
                   onClick={() => submit('approve_once')}
                 >
                   Duyệt một lần
                 </CompanyButton>
-                <CompanyButton size="sm" onClick={() => submit('reject')}>
-                  Từ chối
-                </CompanyButton>
               </>
             ) : (
-              <CompanyButton size="sm" variant="accent" disabled={!ready} onClick={() => submit()}>
+              <CompanyButton
+                variant="accent"
+                title={digestNote}
+                disabled={!ready}
+                onClick={() => submit()}
+              >
                 Gửi câu trả lời
               </CompanyButton>
             )}
           </div>
-          {question.actionDigest && (
-            <p className="mt-2 text-2xs text-text-muted">
-              Câu trả lời này áp dụng đúng cho những gì đang hiển thị; thay đổi bất kỳ thứ gì khác
-              sẽ phải hỏi lại.
-            </p>
-          )}
         </>
       )}
     </section>

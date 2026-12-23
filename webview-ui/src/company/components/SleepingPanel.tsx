@@ -15,9 +15,10 @@ import { failureNotice } from '../commandResults.js';
 import type { CompanyClient } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';
 import { useNow } from '../useNow.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
 import { ConfirmAction } from './ConfirmAction.js';
-import { Icon } from './Icon.js';
+import { Empty } from './ui.js';
 
 /** The server's limit on a wake prompt, in characters. */
 const WAKE_PROMPT_MAX_CHARS = 4000;
@@ -67,9 +68,7 @@ export function SleepingPanel({ client, state, paneId, onClose }: SleepingPanelP
     failureNotice(wakeOutcome, 'Máy chủ từ chối lệnh này.');
 
   if (session === undefined) {
-    return (
-      <p className="p-2 text-2xs text-text-muted">Phiên ngủ đông này không còn trong herdr.</p>
-    );
+    return <Empty title="Phiên ngủ đông này không còn trong herdr." />;
   }
 
   const row = sleepingRowFor(session, now);
@@ -90,56 +89,69 @@ export function SleepingPanel({ client, state, paneId, onClose }: SleepingPanelP
     setCloseRequest(handle.ok ? handle.requestId : null);
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2" data-testid="sleeping-panel">
-      <div className="flex flex-col gap-1 text-2xs text-text-muted">
-        <p>
-          <Icon name="moon" className="mr-0.5" /> Ngủ đông · {row.repo.label}
-        </p>
-        <p className="truncate text-text">{row.name}</p>
-        {row.sleptLabel !== null && <p>{row.sleptLabel}</p>}
-        <p>Thời điểm ngủ đông: {sleptAt}</p>
-        {row.branch !== null && (
-          <p>
-            Nhánh: <span className="font-mono text-status-active">{row.branch}</span>
-          </p>
-        )}
-        {row.worktreeRoot !== null && (
-          <p className="truncate" title={row.worktreeRoot}>
-            {row.worktreeRoot}
-          </p>
-        )}
-        {row.cwd !== null && (
-          <p className="truncate" title={row.cwd}>
-            {row.cwd}
-          </p>
-        )}
-        <p className="truncate" title={row.sessionFile}>
-          Tệp phiên: {row.sessionFile}
-        </p>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 text-xs" data-testid="sleeping-panel">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <AgentFace id={paneId} tone="parked" size="lg" />
+        <div className="ui-words">
+          <span className="ui-name">{row.name}</span>
+          <span className="ui-meta">
+            Ngủ đông ở {row.repo.label}
+            {row.sleptLabel !== null && `, ${row.sleptLabel}`}
+          </span>
+        </div>
       </div>
 
       {notice && (
-        <p
-          role="alert"
-          className="rounded-(--company-radius-sm) bg-warning/12 px-2 py-1 text-2xs text-warning"
-        >
+        <p role="alert" className="ui-note" data-tone="warn">
           {notice}
         </p>
       )}
 
-      <form onSubmit={wake} className="flex gap-1">
+      <form onSubmit={wake} className="flex flex-wrap gap-1.5">
         <input
           aria-label="Lời nhắc khi đánh thức"
           value={draft}
           maxLength={WAKE_PROMPT_MAX_CHARS}
           onChange={(event) => setDraft(event.target.value)}
-          placeholder="Lời nhắc khi đánh thức (không bắt buộc)"
-          className="min-w-0 flex-1 rounded-(--company-radius-sm) bg-raised px-2 py-1 text-2xs text-text"
+          placeholder="Lời nhắc (không bắt buộc)"
+          className="ui-input min-w-[min(100%,200px)] flex-1"
         />
-        <CompanyButton type="submit" size="sm" disabled={waking}>
+        <CompanyButton type="submit" variant="accent" disabled={waking}>
           {waking ? 'Đang đánh thức…' : 'Đánh thức'}
         </CompanyButton>
       </form>
+
+      <dl className="ui-facts">
+        <dt>Ngủ lúc</dt>
+        <dd>{sleptAt}</dd>
+        {row.branch !== null && (
+          <>
+            <dt>Nhánh</dt>
+            <dd className="font-mono">{row.branch}</dd>
+          </>
+        )}
+        {row.worktreeRoot !== null && (
+          <>
+            <dt>Worktree</dt>
+            <dd className="truncate font-mono" title={row.worktreeRoot}>
+              {row.worktreeRoot}
+            </dd>
+          </>
+        )}
+        {row.cwd !== null && (
+          <>
+            <dt>Thư mục</dt>
+            <dd className="truncate font-mono" title={row.cwd}>
+              {row.cwd}
+            </dd>
+          </>
+        )}
+        <dt>Tệp phiên</dt>
+        <dd className="truncate font-mono" title={row.sessionFile}>
+          {row.sessionFile}
+        </dd>
+      </dl>
+
       {confirmingClose ? (
         <ConfirmAction
           message="Xoá phiên này? Pane herdr sẽ bị đóng. Lịch sử omp vẫn còn trong file phiên."
@@ -153,7 +165,7 @@ export function SleepingPanel({ client, state, paneId, onClose }: SleepingPanelP
         <CompanyButton
           type="button"
           size="sm"
-          className="text-danger"
+          className="self-start text-danger"
           disabled={closing}
           onClick={() => setConfirmingClose(true)}
         >
