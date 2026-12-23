@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { draftKey, type OrchestraClient } from '../../src/orchestra/client.js';
 import { FolderButton } from '../../src/orchestra/desktop/CreateForm.js';
-import { type SaveState, takeImages } from '../../src/orchestra/desktop/images.js';
+import { savesOf, type SaveState, takeImages } from '../../src/orchestra/desktop/images.js';
 import { StartSwitch } from '../../src/orchestra/desktop/StartSwitch.js';
 import { FEATURES } from '../../src/orchestra/features.js';
 import { connect, sample } from './support.js';
@@ -15,6 +15,20 @@ const nothing = () => {};
 
 const png = (name = 'a.png') => new File(['image'], name, { type: 'image/png' });
 
+/** A form that writes to `id`. */
+function formOf(client: OrchestraClient, id: string) {
+  const form = new EventTarget();
+  const stop = takeImages(form as HTMLFormElement, savesOf(client), { id });
+  /** Fires an event; returns whether the browser still acts on it. */
+  const fire = (type: string, data: object = {}) =>
+    form.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), data));
+  const paste = (files: File[], text = '') =>
+    fire('paste', { clipboardData: { files, getData: () => text } });
+  const drop = (files: File[]) => fire('drop', { dataTransfer: { files, types: ['Files'] } });
+  const draft = () => client.getState().drafts[draftKey(id)]?.text ?? '';
+  return { stop, fire, paste, drop, draft };
+}
+
 /** A message form with a client whose uploads and saves the test answers. */
 function box() {
   const { client } = connect([sample()]);
@@ -23,22 +37,10 @@ function box() {
   vi.spyOn(client, 'upload').mockImplementation(async () => ({ ok: true, data: 'u1' }));
   const request = vi.fn(async () => ({ ok: true, data: { path: `C:/i/${(saved += 1)}.png` } }));
   client.request = request as unknown as OrchestraClient['request'];
-  const form = new EventTarget();
+  const saves = savesOf(client);
   const states: SaveState[] = [];
-  const stop = takeImages(
-    form as HTMLFormElement,
-    client,
-    () => ({ id }),
-    (state) => states.push(state),
-  );
-  /** Fires an event; returns whether the browser still acts on it. */
-  const fire = (type: string, data: object = {}) =>
-    form.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), data));
-  const paste = (files: File[], text = '') =>
-    fire('paste', { clipboardData: { files, getData: () => text } });
-  const drop = (files: File[]) => fire('drop', { dataTransfer: { files, types: ['Files'] } });
-  const draft = () => client.getState().drafts[draftKey(id)]?.text ?? '';
-  return { client, id, request, states, stop, fire, paste, drop, draft };
+  saves.subscribe(() => states.push(saves.state(draftKey(id))));
+  return { client, id, request, saves, states, ...formOf(client, id) };
 }
 
 describe('images in the message box', () => {
@@ -82,13 +84,65 @@ describe('images in the message box', () => {
   });
 
   it('do not disturb a message on its way', async () => {
-    const { client, id, paste, request } = box();
+    const { client, id, paste, request, states } = box();
     client.setDraft(id, undefined, 'đi');
     client.sendDraft(id, undefined);
     paste([png()]);
     await tick();
     expect(request).not.toHaveBeenCalled();
     expect(client.getState().drafts[draftKey(id)]).toMatchObject({ text: 'đi', busy: true });
+    expect(states.at(-1)?.error).toContain('Đang gửi');
+  });
+
+  it('hold the message back in every form that writes to the same one', async () => {
+    const { client, id, paste, stop } = box();
+    paste([png()]);
+    stop();
+    const again = formOf(client, id);
+    expect(again.fire('submit')).toBe(false);
+    expect(formOf(client, 'other').fire('submit')).toBe(true);
+    await tick();
+    expect(again.fire('submit')).toBe(true);
+    expect(again.draft()).toBe('C:/i/1.png ');
+  });
+
+  it('wait their turn when more come, each for the one it was meant for', async () => {
+    const { client, paste, draft } = box();
+    const other = formOf(client, 'other');
+    paste([png()]);
+    other.paste([png()]);
+    paste([png()]);
+    await tick();
+    expect(draft()).toBe('C:/i/1.png C:/i/3.png ');
+    expect(other.draft()).toBe('C:/i/2.png ');
+  });
+
+  it('are not left waiting behind an open folder dialog', async () => {
+    const { paste, fire, saves, request, states } = box();
+    saves.picking = true;
+    paste([png()]);
+    await tick();
+    expect(request).not.toHaveBeenCalled();
+    expect(states.at(-1)?.error).toContain('hộp chọn thư mục');
+    expect(fire('submit')).toBe(true);
+  });
+
+  it('let the message go when one cannot be read', async () => {
+    const { paste, fire, states } = box();
+    const broken = png();
+    broken.arrayBuffer = () => Promise.reject(new Error('gone'));
+    paste([broken]);
+    await tick();
+    expect(states.at(-1)).toEqual({ saving: false, error: 'Không lưu được ảnh.' });
+    expect(fire('submit')).toBe(true);
+  });
+
+  it('keep what went wrong with the one it was for', async () => {
+    const { drop, saves, id } = box();
+    drop([new File(['x'], 'a.pdf', { type: 'application/pdf' })]);
+    await tick();
+    expect(saves.state(draftKey(id)).error).not.toBe('');
+    expect(saves.state(draftKey('other'))).toEqual({ saving: false, error: '' });
   });
 });
 

@@ -16,6 +16,9 @@ import { findOrStart, typist } from './session.js';
 
 const FONT = '"Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace';
 
+/** Tab and Escape belong to the shell. */
+export const LEAVE_KEY = 'F6';
+
 export interface ScreenEvents {
   onFound: (terminal: OrchestraTerminal) => void;
   /** It does not run, or no longer. */
@@ -33,6 +36,8 @@ function draw(box: HTMLElement) {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.attachCustomKeyEventHandler((event) => {
+    // The way out by keyboard, for the page around it.
+    if (event.key === LEAVE_KEY) return false;
     const action = terminalClipboardKey(event, term.hasSelection());
     if (action === 'copy') {
       void copyText(term.getSelection());
@@ -78,7 +83,11 @@ export function openScreen(
     close = client.open(
       'terminal',
       { terminalId },
-      (push) => show(term, push, onOver),
+      (push) => {
+        show(term, push, onOver);
+        // Also after a lost connection, which may have missed a change.
+        if (push.kind === 'screen') void resize();
+      },
       (why) => why && onOver(why),
     );
     term.focus();

@@ -49,6 +49,8 @@ describe('the terminal of a conductor', () => {
     const tab = createElement(TerminalTab, { orchestra: sample() });
     const markup = renderToStaticMarkup(createElement(ClientContext, { value: client }, tab));
     expect(markup).toContain('aria-label="Đóng terminal"');
+    // Tab belongs to the shell: the way out by keyboard is told.
+    expect(markup).toContain('F6 để rời');
   });
 });
 

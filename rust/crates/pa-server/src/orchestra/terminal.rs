@@ -211,7 +211,11 @@ impl Feature for Shells {
             let session = self.session(&named.terminal_id)?;
             // The frames end without an exit when this client was too slow: it gets the screen anew.
             loop {
-                let mut frames = session.attach().await;
+                // On its own: a tab left meanwhile ends this task, and an attach cut short would
+                // hold all further output for nobody.
+                let attaching = Arc::clone(&session);
+                let attached = tokio::spawn(async move { attaching.attach().await }).await;
+                let mut frames = attached.map_err(|error| error.to_string())?;
                 while let Some(frame) = frames.recv().await {
                     let ended = matches!(frame, Frame::Exit(_));
                     show(&push, frame).await?;

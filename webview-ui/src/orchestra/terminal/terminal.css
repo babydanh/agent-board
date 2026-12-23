@@ -22,6 +22,18 @@
   color: var(--dim);
 }
 
+.terminalBar small {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+/* No keyboard, nothing to leave with. */
+@media (hover: none) {
+  .terminalBar small {
+    display: none;
+  }
+}
+
 .terminalScreen {
   /* xterm measures the width inside the border. */
   box-sizing: content-box;
