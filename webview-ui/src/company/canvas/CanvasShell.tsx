@@ -1,0 +1,318 @@
+/**
+ * CanvasShell: the Board drawn as a canvas. The logic is useBoardShell, the same as BoardShell's,
+ * and every panel, page and dialog is the Board's own part; this file is only the new frame.
+ */
+
+import './canvas.css';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import type { Orchestra } from '../../../../core/src/orchestra.js';
+import type { CompanyClient } from '../companyClient.js';
+import { BoardTopBar } from '../components/BoardTopBar.js';
+import {
+  ShellBoard,
+  ShellComposer,
+  ShellDialogs,
+  ShellDrawer,
+  ShellNotices,
+  ShellPageView,
+  ShellSidebar,
+} from '../components/ShellParts.js';
+import { TerminalPreviewProvider } from '../components/TerminalPreview.js';
+import { IS_MAC, useBoardShell } from '../components/useBoardShell.js';
+import { cloudNodeId } from '../fleet/cloudNodes.js';
+import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.js';
+import { BoardCanvas } from './BoardCanvas.js';
+import {
+  buildCanvas,
+  type CanvasFace,
+  type CanvasGroup,
+  type CanvasItem,
+  type CanvasWork,
+} from './canvasModel.js';
+import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
+import { CanvasRail } from './CanvasRail.js';
+
+const NO_CONDUCTORS: readonly Orchestra[] = [];
+const AWAKE_CHECK_MS = 60_000;
+
+const facesIn = (items: readonly CanvasItem[]): CanvasFace[] =>
+  items.flatMap((item) => [
+    ...(item.kind === 'face' ? [item.face] : []),
+    ...facesIn(item.children),
+  ]);
+
+const LIVE_MOODS: readonly CanvasFace['mood'][] = ['work', 'waiting', 'error', 'done'];
+
+/** The agents that worked a moment ago, so one that just finished does not fold away at once. */
+function useAwake() {
+  const [seen, setSeen] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const live = useRef<readonly string[]>([]);
+  const refresh = useCallback(
+    () =>
+      setSeen((old) => {
+        const next = keepAwake(old, live.current, Date.now());
+        const same = next.size === old.size && [...next.keys()].every((id) => old.has(id));
+        // A live agent is in sight anyway: only who is in the map is worth a render.
+        return same ? old : next;
+      }),
+    [],
+  );
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSeen((old) => keepAwake(old, live.current, Date.now()));
+    }, AWAKE_CHECK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  const awake = useMemo(() => new Set(seen.keys()), [seen]);
+  const note = useCallback(
+    (faces: readonly CanvasFace[]) => {
+      live.current = faces.filter((face) => LIVE_MOODS.includes(face.mood)).map((face) => face.id);
+      refresh();
+    },
+    [refresh],
+  );
+  return { awake, note };
+}
+
+export function CanvasShell({ client }: { client: CompanyClient }) {
+  const shell = useBoardShell(client, true);
+  const {
+    state,
+    activePage,
+    treeNodes,
+    opened,
+    selectedSessionId,
+    selectedPaneId,
+    selectedProjectId,
+    setSelectedProjectId,
+    sidebar,
+    sidebarCollapsed,
+    toggleSidebar,
+    dismissSheet,
+    cloudRequest,
+    fleetAvailable,
+    mode,
+    boardAreaRef,
+    subject,
+  } = shell;
+  const [prefs, setPrefs] = useState<CanvasPrefs>(readCanvasPrefs);
+  useEffect(() => writeCanvasPrefs(prefs), [prefs]);
+  const { awake, note } = useAwake();
+
+  const nodes = useMemo(() => withoutDismissed(treeNodes, readDismissed()), [treeNodes]);
+  const unfolded = useMemo(() => new Set(prefs.unfolded), [prefs.unfolded]);
+  const sessionId =
+    opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : selectedSessionId;
+  const groups = useMemo(
+    () =>
+      buildCanvas({
+        state,
+        nodes,
+        conductors: NO_CONDUCTORS,
+        unfolded,
+        awake,
+        selection: { sessionId, paneId: selectedPaneId },
+        onlyProject: selectedProjectId,
+      }),
+    [state, nodes, unfolded, awake, sessionId, selectedPaneId, selectedProjectId],
+  );
+  useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
+
+  // A cloud session is asked for in a box under its folder in the list, so the list has to be open.
+  const requestToken = cloudRequest?.token;
+  useEffect(() => {
+    if (requestToken !== undefined && sidebarCollapsed) toggleSidebar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
+  }, [requestToken]);
+
+  // The shell's functions are new on every render; the cards are memoised, so they get stable ones.
+  const latest = useRef(shell);
+  useEffect(() => {
+    latest.current = shell;
+  });
+  const openFace = useCallback((face: CanvasFace) => {
+    const { subject: target } = face;
+    const { openHerdr, openSleeping, openProjectSession, selectSession } = latest.current;
+    switch (target.kind) {
+      case 'node':
+        return openProjectSession(
+          target.node,
+          target.folderPath === undefined ? {} : { folderPath: target.folderPath },
+        );
+      case 'herdr':
+        return openHerdr(target.paneId);
+      case 'sleeping':
+        return openSleeping(target.paneId);
+      case 'session':
+        return selectSession(target.sessionId);
+    }
+  }, []);
+  const openWork = useCallback(({ subject: target }: CanvasWork) => {
+    const { openWorkItemCard, selectTask, selectSquad, selectSession } = latest.current;
+    switch (target.kind) {
+      case 'workItem':
+        return openWorkItemCard({ id: target.id, workspacePath: target.workspacePath });
+      case 'task':
+        return selectTask(target.taskId);
+      case 'squad':
+        return selectSquad({ runId: target.runId, workspacePath: target.workspacePath });
+      case 'plan':
+        return selectSession(target.sessionId);
+    }
+  }, []);
+  /** A project's name aims the message box at its folder, with no agent chosen. */
+  const aimAt = useCallback(
+    (group: CanvasGroup) => {
+      latest.current.closeDrawer();
+      if (group.folderPath !== null) client.setFocusFolder(group.folderPath);
+    },
+    [client],
+  );
+  const fold = useCallback(
+    (id: string) =>
+      setPrefs((old) => ({
+        ...old,
+        unfolded: old.unfolded.includes(id)
+          ? old.unfolded.filter((entry) => entry !== id)
+          : [...old.unfolded, id],
+      })),
+    [],
+  );
+  const keepCamera = useCallback(
+    (camera: CanvasPrefs['camera']) => setPrefs((old) => ({ ...old, camera })),
+    [],
+  );
+
+  const chooseProject = (id: string) => {
+    setSelectedProjectId(id === '' ? null : id);
+    const node = treeNodes.find((entry) => entry.id === id);
+    if (id === '' || node?.path === undefined) return client.setViewMode('all');
+    client.setFocusFolder(node.path);
+    client.setViewMode('folder');
+  };
+  const working = groups.reduce((sum, group) => sum + group.working, 0);
+  const waiting = groups
+    .flatMap((group) => facesIn(group.items))
+    .filter((face) => face.mood === 'waiting');
+  const nextWaiting =
+    waiting[(waiting.findIndex((face) => face.selected) + 1) % Math.max(1, waiting.length)];
+
+  const boardPage = activePage === 'board' || activePage === 'ledger';
+  const onCanvas = activePage === 'board' && prefs.view === 'canvas';
+  return (
+    <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
+      <CanvasRail
+        shell={shell}
+        view={prefs.view}
+        onView={(view) => setPrefs((old) => ({ ...old, view }))}
+      />
+      <div className="cv-main">
+        {boardPage ? (
+          <>
+            <header className="cv-top">
+              <select
+                className="cv-project"
+                aria-label="Dự án"
+                value={selectedProjectId ?? ''}
+                onChange={(event) => chooseProject(event.target.value)}
+              >
+                <option value="">Tất cả dự án</option>
+                {treeNodes
+                  .filter((node) => node.kind === 'project')
+                  .map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.name}
+                    </option>
+                  ))}
+              </select>
+              <span className="cv-count">{working} đang chạy</span>
+              {nextWaiting !== undefined && (
+                <button type="button" className="cv-next" onClick={() => openFace(nextWaiting)}>
+                  {waiting.length} chờ bạn
+                </button>
+              )}
+              <span className="min-w-0 flex-1" />
+              <BoardTopBar
+                state={state}
+                client={client}
+                sidebarCollapsed={sidebarCollapsed}
+                mode={mode}
+                onToggleSidebar={toggleSidebar}
+                filesOpen={opened?.kind === 'files'}
+                onToggleFiles={shell.toggleFiles}
+                ledgerAvailable={shell.ledgerAvailable}
+                ledgerOpen={shell.ledgerShown}
+                onToggleLedger={shell.toggleActiveLedgerPage}
+                isMac={IS_MAC}
+                onOpenPalette={() => shell.setPaletteOpen(true)}
+                onOpenShortcuts={() => shell.setShortcutsOpen(true)}
+                onOpenRoles={() => shell.setRolesOpen(true)}
+                onOpenUsage={() => shell.selectPage('usage')}
+                inHeader
+              />
+            </header>
+            <ShellNotices client={client} shell={shell} />
+            <TerminalPreviewProvider
+              client={client}
+              state={state}
+              drawerSubject={subject}
+              boardAreaRef={boardAreaRef}
+            >
+              <div ref={boardAreaRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+                {(sidebar === 'overlay' || sidebar === 'sheet') && (
+                  <button
+                    type="button"
+                    aria-label="Đóng danh sách phiên"
+                    onClick={sidebar === 'sheet' ? dismissSheet : toggleSidebar}
+                    className="absolute inset-0 z-20 cursor-default bg-black/40"
+                  />
+                )}
+                {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
+                  <ShellSidebar client={client} shell={shell} presentation={sidebar} />
+                )}
+                <div className="relative flex min-w-0 flex-1 flex-col">
+                  {onCanvas ? (
+                    <>
+                      <BoardCanvas
+                        groups={groups}
+                        state={state}
+                        nodes={treeNodes}
+                        cloud={fleetAvailable}
+                        targetPath={state.focusPath}
+                        camera={prefs.camera}
+                        onCamera={keepCamera}
+                        onFace={openFace}
+                        onWork={openWork}
+                        onGroup={aimAt}
+                        onFold={fold}
+                        onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
+                        unfolded={unfolded}
+                        onMenu={shell.openMenu}
+                      />
+                      <div className="cv-dock">
+                        <ShellComposer client={client} shell={shell} />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <ShellBoard client={client} shell={shell} />
+                      <div className="cv-dock cv-dock--below">
+                        <ShellComposer client={client} shell={shell} />
+                      </div>
+                    </>
+                  )}
+                </div>
+                <ShellDrawer client={client} shell={shell} />
+              </div>
+            </TerminalPreviewProvider>
+          </>
+        ) : (
+          <ShellPageView client={client} shell={shell} />
+        )}
+      </div>
+      <ShellDialogs client={client} shell={shell} />
+    </div>
+  );
+}

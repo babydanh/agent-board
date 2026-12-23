@@ -77,6 +77,7 @@ import { readVoiceCommands } from '../voiceCommands.js';
 import { workItemsOf } from '../workItemView.js';
 import { composerFolderChoices, folderLabelFor } from '../workspaces.js';
 import { ComposerSendMenu } from './ComposerSendMenu.js';
+import { Icon } from './Icon.js';
 import { OmpSessionPicker } from './OmpSessionPicker.js';
 import { ScreenAnnotateDialog } from './ScreenAnnotateDialog.js';
 import { CreateWorkDialog } from './WorkDialogHost.js';
@@ -760,7 +761,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             data-testid="prompt-attach-image"
             className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
           >
-            {images.saving > 0 ? '…' : '📎'}
+            {images.saving > 0 ? '…' : <Icon name="paperclip" />}
           </button>
           <button
             type="button"
@@ -790,27 +791,30 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             ) : voice.state === 'transcribing' ? (
               '…'
             ) : (
-              '🎤'
+              <Icon name="mic" />
             )}
           </button>
           {voice.mics.length > 0 && (
-            <select
-              aria-label="Chọn mic"
-              title={`Mic đang dùng: ${voice.mics.find((mic) => mic.id === voice.micId)?.label ?? 'mic mặc định của trình duyệt'}. Bấm để đổi (tên mic hiện sau lần đầu cho trình duyệt dùng micro).`}
-              value={voice.mics.some((mic) => mic.id === voice.micId) ? voice.micId : ''}
-              onChange={(event) => voice.chooseMic(event.target.value)}
-              data-testid="prompt-mic"
-              className="w-5 shrink-0 cursor-pointer appearance-none rounded-[var(--company-radius-sm)] bg-transparent py-1 text-center text-xs text-text-muted hover:bg-hover hover:text-text"
-            >
-              <option value="" className="bg-raised text-text">
-                ▾ Mic mặc định của trình duyệt
-              </option>
-              {voice.mics.map((mic) => (
-                <option key={mic.id} value={mic.id} className="bg-raised text-text">
-                  {mic.label}
+            <span className="relative flex shrink-0 items-center text-text-muted">
+              <Icon name="chevron-down" className="pointer-events-none absolute left-1 text-2xs" />
+              <select
+                aria-label="Chọn mic"
+                title={`Mic đang dùng: ${voice.mics.find((mic) => mic.id === voice.micId)?.label ?? 'mic mặc định của trình duyệt'}. Bấm để đổi (tên mic hiện sau lần đầu cho trình duyệt dùng micro).`}
+                value={voice.mics.some((mic) => mic.id === voice.micId) ? voice.micId : ''}
+                onChange={(event) => voice.chooseMic(event.target.value)}
+                data-testid="prompt-mic"
+                className="w-5 shrink-0 cursor-pointer appearance-none rounded-[var(--company-radius-sm)] bg-transparent py-1 text-xs text-transparent hover:bg-hover"
+              >
+                <option value="" className="bg-raised text-text">
+                  Mic mặc định của trình duyệt
                 </option>
-              ))}
-            </select>
+                {voice.mics.map((mic) => (
+                  <option key={mic.id} value={mic.id} className="bg-raised text-text">
+                    {mic.label}
+                  </option>
+                ))}
+              </select>
+            </span>
           )}
           <button
             type="button"
@@ -821,7 +825,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             data-testid="prompt-capture"
             className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
           >
-            {capture !== null && 'left' in capture ? capture.left : '📸'}
+            {capture !== null && 'left' in capture ? capture.left : <Icon name="camera" />}
           </button>
           <ComposerSendMenu
             sendLabel={images.saving > 0 ? 'Đang lưu ảnh...' : busy ? 'Đang gửi...' : 'Gửi'}

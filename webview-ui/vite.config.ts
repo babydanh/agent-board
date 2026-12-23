@@ -186,6 +186,9 @@ const board: UserConfig = {
   build: {
     outDir: '../dist/webview',
     emptyOutDir: true,
+    rolldownOptions: {
+      input: ['index.html', 'canvas.html'].map((page) => path.resolve(__dirname, page)),
+    },
   },
   base: './',
 };

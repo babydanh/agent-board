@@ -17,6 +17,7 @@ import type {
 } from '../../../../core/src/messages.js';
 import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
 import { latestLogLine, paneActivity } from '../agentBoard.js';
+import type { AgentMenuSubject } from '../agentMenu.js';
 import { pendingQuestionSessionIds, sleepingName } from '../agentSidebarView.js';
 import { herdrAgentLabel } from '../assigneeOptions.js';
 import { laneForTaskStatus, planningPrompts } from '../boardView.js';
@@ -25,6 +26,7 @@ import type { CompanyLaneId } from '../constants.js';
 import { shortModelName } from '../drawerView.js';
 import { parseCloudNodeId } from '../fleet/cloudNodes.js';
 import { HERDR_TONE_LABELS, herdrToneFor } from '../herdrView.js';
+import { projectMenuContext } from '../projects/projectNodeTargets.js';
 import {
   buildAgentTree,
   isEndedNode,
@@ -37,6 +39,7 @@ import {
   sessionStateLabel,
   type TreeSelection,
 } from '../projects/projectTreeView.js';
+import { SUBAGENT_STATUS_LABELS } from '../sessionInsightView.js';
 import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.js';
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
@@ -93,9 +96,13 @@ export interface CanvasGroup {
   name: string;
   /** The Project's own tree node; null for the agents outside every Project. */
   node: ProjectTreeNode | null;
+  /** Where new work for this Project goes: its first folder. */
+  folderPath: string | null;
   items: CanvasItem[];
   /** Agents at rest, folded into a strip. */
   resting: CanvasFace[];
+  /** Pieces of work no agent holds, beyond the few shown. */
+  moreWork: number;
   total: number;
   working: number;
   waiting: number;
@@ -115,6 +122,29 @@ export interface CanvasInput {
   onlyProject?: string | null;
 }
 
+/**
+ * What the menu of a face opens on: the board session or the pane it stands for, which have the
+ * fullest menus, with the tree's own actions added; else the tree node.
+ */
+export function menuSubjectOf(
+  subject: Exclude<FaceSubject, { kind: 'conductor' | 'job' }>,
+  state: CompanyViewState,
+  nodes: readonly ProjectTreeNode[],
+  cloud: boolean,
+): AgentMenuSubject {
+  if (subject.kind !== 'node') return { ...subject, drawer: null };
+  const { node } = subject;
+  const tree = { node, menu: projectMenuContext(nodes, node, cloud) };
+  const session = boardSessionOf(state, node);
+  if (session !== undefined) return { kind: 'session', sessionId: session.id, drawer: null, tree };
+  const paneId = paneOfNode(node);
+  if (paneId !== undefined && state.herdr.agents.some((agent) => agent.paneId === paneId))
+    return { kind: 'herdr', paneId, drawer: null, tree };
+  if (paneId !== undefined && state.herdr.sleeping.some((pane) => pane.paneId === paneId))
+    return { kind: 'sleeping', paneId, drawer: null, tree };
+  return { kind: 'projectNode', ...tree };
+}
+
 /** A face with its subagents, before resting ones are folded. */
 interface Family {
   face: CanvasFace;
@@ -128,6 +158,9 @@ interface Draft {
   /** Work no agent on the canvas holds. */
   works: { item: CanvasItem; squadRunId?: string }[];
 }
+
+/** Loose work beyond this is only counted: the kanban view lists it all. */
+const LOOSE_WORK_SHOWN = 4;
 
 const FACE_AT_REST: ReadonlySet<SessionFaceMood> = new Set(['idle', 'sleep']);
 /** Board sessions whose process is gone: they rest, whatever ended them. */
@@ -165,11 +198,13 @@ function boardSessionOf(state: CompanyViewState, node: ProjectTreeNode) {
 function nodeFace(
   state: CompanyViewState,
   branch: ProjectTreeBranch,
+  asking: ReadonlySet<string>,
   selection: TreeSelection,
 ): CanvasFace {
   const { node, folderPath } = branch;
   const pane = paneOfNode(node);
   const session = boardSessionOf(state, node);
+  const asks = session !== undefined && asking.has(session.id);
   const live =
     (pane === undefined ? null : paneActivity(state.herdr.screens[pane]?.text)) ??
     (session === undefined ? null : latestLogLine(state.sessionLogs[session.id]?.entries ?? []));
@@ -177,10 +212,10 @@ function nodeFace(
     id: node.id,
     subject: { kind: 'node', node, ...(folderPath === undefined ? {} : { folderPath }) },
     name: sessionDisplayName(node),
-    mood: sessionFaceMood(node),
+    mood: asks ? 'waiting' : sessionFaceMood(node),
     hue: sessionFaceHue(node.sessionId ?? node.id),
     cloud: parseCloudNodeId(node.id) !== null,
-    stateLabel: sessionStateLabel(node.state) ?? 'rảnh',
+    stateLabel: asks ? HERDR_TONE_LABELS.needs : (sessionStateLabel(node.state) ?? 'rảnh'),
     model:
       modelName(session?.effectiveModel ?? session?.requestedModel) ??
       (pane === undefined ? null : modelName(state.herdr.infos[pane]?.model)) ??
@@ -335,26 +370,73 @@ function groupFinder(drafts: readonly Draft[], nodes: readonly ProjectTreeNode[]
   };
 }
 
-function emptyDraft(id: string, name: string, node: ProjectTreeNode | null): Draft {
-  const group = { id, name, node, items: [], resting: [], total: 0, working: 0, waiting: 0 };
+function firstFolder(branch: ProjectTreeBranch): string | null {
+  if (branch.node.kind === 'session') return null;
+  if (branch.node.kind !== 'project' && branch.node.path) return branch.node.path;
+  for (const child of branch.children) {
+    const path = firstFolder(child);
+    if (path !== null) return path;
+  }
+  return branch.node.path ?? null;
+}
+
+function emptyDraft(id: string, name: string, root: ProjectTreeBranch | null): Draft {
+  const group: CanvasGroup = {
+    id,
+    name,
+    node: root?.node ?? null,
+    folderPath: root === null ? null : firstFolder(root),
+    items: [],
+    resting: [],
+    moreWork: 0,
+    total: 0,
+    working: 0,
+    waiting: 0,
+  };
   return { group, families: [], works: [] };
+}
+
+/** The subagents OMP reports for a session, for when the tree has no session of theirs. */
+function reportedSubagents(session: CompanySessionSummary | undefined): Family[] {
+  if (session === undefined) return [];
+  return (session.insight?.subagents ?? [])
+    .filter((sub) => sub.status === 'running' || sub.status === 'pending')
+    .map((sub) => ({
+      face: {
+        id: `sub:${session.id}:${sub.id}`,
+        subject: { kind: 'session', sessionId: session.id },
+        name: tidy(sub.task) ?? sub.agent,
+        mood: sub.status === 'running' ? 'work' : 'idle',
+        hue: sessionFaceHue(sub.id),
+        cloud: false,
+        stateLabel: SUBAGENT_STATUS_LABELS[sub.status].toLowerCase(),
+        model: sub.agent,
+        live: tidy(sub.currentTool),
+        selected: false,
+      },
+      children: [],
+      works: [],
+    }));
 }
 
 /** The sessions of a Project's tree, each with its subagents, wherever they sit in its folders. */
 function familiesOf(
   state: CompanyViewState,
   branch: ProjectTreeBranch,
+  asking: ReadonlySet<string>,
   selection: TreeSelection,
 ): Family[] {
-  const below = branch.children.flatMap((child) => familiesOf(state, child, selection));
+  const below = branch.children.flatMap((child) => familiesOf(state, child, asking, selection));
   if (branch.node.kind !== 'session' || isEndedNode(branch.node)) return below;
-  return [{ face: nodeFace(state, branch, selection), children: below, works: [] }];
+  const children = below.length > 0 ? below : reportedSubagents(boardSessionOf(state, branch.node));
+  return [{ face: nodeFace(state, branch, asking, selection), children, works: [] }];
 }
 
 /** The agents no tree session stands for: panes, sleeping panes and board sessions. */
 function looseFaces(
   state: CompanyViewState,
   nodes: readonly ProjectTreeNode[],
+  asking: ReadonlySet<string>,
   selection: TreeSelection,
 ): { face: CanvasFace; path: string | undefined }[] {
   const held = new Set(
@@ -364,7 +446,6 @@ function looseFaces(
         : [],
     ),
   );
-  const asking = pendingQuestionSessionIds(state);
   return [
     ...state.herdr.agents
       .filter((agent) => !held.has(agent.paneId) && !held.has(agent.sessionId ?? agent.paneId))
@@ -495,20 +576,23 @@ function shown(
 
 export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   const { state, nodes, selection } = input;
+  const asking = pendingQuestionSessionIds(state);
   const drafts = buildAgentTree(nodes).map((root) => {
-    const draft = emptyDraft(root.node.id, root.node.name, root.node);
-    draft.families = familiesOf(state, root, selection);
+    const draft = emptyDraft(root.node.id, root.node.name, root);
+    draft.families = familiesOf(state, root, asking, selection);
     return draft;
   });
   const other = emptyDraft(OTHER_GROUP_ID, OTHER_GROUP_NAME, null);
   const groupOf = groupFinder(drafts, nodes, other);
-  for (const { face, path } of looseFaces(state, nodes, selection))
+  for (const { face, path } of looseFaces(state, nodes, asking, selection))
     groupOf(path).families.push({ face, children: [], works: [] });
 
   const everyDraft = [...drafts, other];
   const holders = new Map<string, Family>();
   for (const family of everyDraft.flatMap((draft) => everyFamily(draft.families)))
-    for (const id of holderIds(family.face)) if (id !== undefined) holders.set(id, family);
+    for (const id of holderIds(family.face))
+      // A session comes before the subagents it reports, which carry its id too.
+      if (id !== undefined && !holders.has(id)) holders.set(id, family);
   /** Which families work for each squad run. */
   const crews = new Map<string, Set<Family>>();
   for (const { item, holder, path, squadRunId } of openWork(state)) {
@@ -567,8 +651,9 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
         .map(conductorItem),
       ...squads,
       ...items.values(),
-      ...draft.works.map((work) => work.item),
+      ...draft.works.slice(0, LOOSE_WORK_SHOWN).map((work) => work.item),
     ];
+    group.moreWork = Math.max(0, draft.works.length - LOOSE_WORK_SHOWN);
     group.total = faces.length;
     group.working = faces.filter((face) => face.mood === 'work').length;
     group.waiting = faces.filter((face) => face.mood === 'waiting').length;

@@ -130,7 +130,8 @@ function projectHoldingFolder(
 
 export type BoardShellModel = ReturnType<typeof useBoardShell>;
 
-export function useBoardShell(client: CompanyClient) {
+/** `sidebarStartsClosed`: the canvas shows every agent itself, so its list opens on request. */
+export function useBoardShell(client: CompanyClient, sidebarStartsClosed = false) {
   const projects = useProjectState(projectStore);
   const projectBusy = projectBusyLabel(Object.values(projects.pending));
   const paneCheckout = useMemo(() => paneCheckouts(projects.nodes), [projects.nodes]);
@@ -316,7 +317,10 @@ export function useBoardShell(client: CompanyClient) {
     writeCloudSeen(kept);
   }, [cleanedCloud, fleetMachines, cloudSeen]);
   const [artifactId, setArtifactId] = useState<string | null>(null);
-  const [prefs, setPrefs] = useState<SidebarPrefs>(() => readSidebarPrefs(browserStorage()));
+  const [prefs, setPrefs] = useState<SidebarPrefs>(() => {
+    const saved = readSidebarPrefs(browserStorage());
+    return sidebarStartsClosed ? { ...saved, collapsed: true } : saved;
+  });
   // A phone's sidebar sheet starts closed and is not remembered; other layouts keep the saved pref.
   const [sheetOpen, setSheetOpen] = useState(false);
   const [drawerPrefs, setDrawerPrefs] = useState<DrawerPrefs>(() =>

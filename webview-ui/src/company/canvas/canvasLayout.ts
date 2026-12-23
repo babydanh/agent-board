@@ -1,7 +1,7 @@
 /**
  * canvasLayout: where everything on the canvas stands. Sizes are fixed per kind, so nothing has to
- * be measured and nothing can overlap. On a wide window a family grows to the right, parent to
- * child; on a phone it is one column with children indented under their parent.
+ * be measured and nothing can overlap. A family is a tree: children hang indented under their
+ * parent, each joined to it by a line from face to face. A phone gets one column of projects.
  *
  * Pure and DOM-free.
  */
@@ -15,15 +15,15 @@ export interface Box {
 
 export interface LayoutItem {
   key: string;
-  size: keyof typeof SIZES;
+  size: keyof typeof HEIGHTS;
   children: LayoutItem[];
 }
 
 export interface LayoutGroup {
   id: string;
   items: LayoutItem[];
-  /** How many agents its strip at the bottom holds. */
-  resting: number;
+  /** It has a strip at the bottom, for the agents at rest and the work not shown. */
+  strip: boolean;
 }
 
 export interface CanvasEdge {
@@ -40,32 +40,33 @@ export interface CanvasLayout {
   edges: CanvasEdge[];
 }
 
-export const SIZES = {
-  lead: { width: 256, height: 92 },
-  face: { width: 256, height: 76 },
-  sub: { width: 224, height: 60 },
-  work: { width: 224, height: 52 },
-} as const;
+const HEIGHTS = { lead: 84, face: 68, sub: 52, work: 44 } as const;
 
 /** Below this width the canvas is one column. */
 export const NARROW_STAGE = 640;
 export const GROUP_HEAD = 48;
 export const GROUP_PAD = 16;
 export const REST_STRIP = 44;
-const CHILD_GAP = 48;
-const ROW_GAP = 12;
-const FAMILY_GAP = 20;
+/** Between a parent and its children, which belong together. */
+const ROW_GAP = 4;
+const FAMILY_GAP = 12;
 const GROUP_GAP = 32;
-const INDENT = 24;
-const EMPTY_WIDTH = 256;
-/** The canvas column of a phone, wide enough for a grandchild. */
-const NARROW_WIDTH = SIZES.face.width + 2 * INDENT;
+/** Puts a child just right of the line that comes down from the middle of its parent's face. */
+const INDENT = 46;
+const MAX_DEPTH = 2;
+/** How far into its card the middle of a face is (canvas.css sets the faces' sizes). */
+const FACE_MIDDLE = { lead: 38, face: 31, sub: 19, work: 19 } as const;
+/** One column of faces. Projects stand on a grid of these, so their edges line up. */
+const COLUMN = 268;
+const GRID = COLUMN + 2 * GROUP_PAD + GROUP_GAP;
 /** How wide a group may grow, in faces side by side. */
 const MAX_COLUMNS = 4;
 const GROUP_ASPECT = 1.5;
 
 interface Placed {
   key: string;
+  /** Where the line to its children starts, from its left side. */
+  middle: number;
   box: Box;
   parent?: string;
 }
@@ -76,38 +77,27 @@ interface Block<T> {
   height: number;
 }
 
-/** A family with its parent in the middle of its children's height. Returns its own size. */
-function spread(item: LayoutItem, x: number, y: number, out: Placed[], parent?: string): Box {
-  const { width, height } = SIZES[item.size];
-  let bottom = y;
-  let right = x + width;
-  for (const child of item.children) {
-    const box = spread(child, x + width + CHILD_GAP, bottom, out, item.key);
-    bottom = box.y + box.height + ROW_GAP;
-    right = Math.max(right, box.x + box.width);
-  }
-  const total = Math.max(height, bottom - ROW_GAP - y);
-  const own = { x, y: y + (total - height) / 2, width, height };
-  out.push({ key: item.key, box: own, ...(parent === undefined ? {} : { parent }) });
-  return { x, y, width: right - x, height: total };
-}
-
-/** A family as an indented list. */
-function stack(item: LayoutItem, depth: number, y: number, out: Placed[], parent?: string): Box {
-  const x = Math.min(depth, 2) * INDENT;
-  const { height } = SIZES[item.size];
-  const width = Math.min(SIZES[item.size].width, NARROW_WIDTH - x);
+/** A family as an indented list, `width` wide. Returns where it ends. */
+function hang(
+  item: LayoutItem,
+  width: number,
+  y: number,
+  out: Placed[],
+  depth = 0,
+  parent?: string,
+): number {
+  const x = Math.min(depth, MAX_DEPTH) * INDENT;
+  const height = HEIGHTS[item.size];
   out.push({
     key: item.key,
-    box: { x, y, width, height },
+    middle: FACE_MIDDLE[item.size],
+    box: { x, y, width: width - x, height },
     ...(parent === undefined ? {} : { parent }),
   });
-  let bottom = y + height;
-  for (const child of item.children) {
-    const box = stack(child, depth + 1, bottom + ROW_GAP, out, item.key);
-    bottom = box.y + box.height;
-  }
-  return { x: 0, y, width: NARROW_WIDTH, height: bottom - y };
+  return item.children.reduce(
+    (bottom, child) => hang(child, width, bottom + ROW_GAP, out, depth + 1, item.key),
+    y + height,
+  );
 }
 
 /** Puts each block at the highest free place, then the leftmost, inside `maxWidth`. Keeps the order given. */
@@ -133,56 +123,45 @@ function pack<T>(blocks: readonly Block<T>[], maxWidth: number, gap: number) {
   };
 }
 
-type Packing<T> = ReturnType<typeof pack<T>>;
-
-/** The packing of the widths tried that `score` likes best. */
-function bestPacking<T>(
-  blocks: readonly Block<T>[],
-  widths: readonly number[],
-  gap: number,
-  score: (size: { width: number; height: number }) => number,
-): Packing<T> {
-  return widths
-    .map((width) => pack(blocks, width, gap))
-    .reduce((best, next) => (score(next) > score(best) ? next : best));
-}
-
-function layoutGroup(group: LayoutGroup, narrow: boolean) {
-  const families = group.items.map((item): Block<Placed[]> => {
-    const value: Placed[] = [];
-    const { width, height } = narrow ? stack(item, 0, 0, value) : spread(item, 0, 0, value);
-    return { value, width, height };
-  });
-  const widest = Math.max(EMPTY_WIDTH, ...families.map((family) => family.width));
-  const widths = narrow
-    ? [NARROW_WIDTH]
-    : Array.from({ length: MAX_COLUMNS }, (_, i) =>
-        Math.max(widest, (i + 1) * (SIZES.face.width + FAMILY_GAP) - FAMILY_GAP),
-      );
-  const inner = bestPacking(families, widths, FAMILY_GAP, ({ width, height }) => {
-    const aspect = width / Math.max(1, height);
-    return -Math.abs(Math.log(aspect / GROUP_ASPECT));
-  });
-  const width = narrow ? NARROW_WIDTH : Math.max(EMPTY_WIDTH, inner.width);
-  const strip = group.resting > 0 ? REST_STRIP : 0;
+function groupOfColumns(group: LayoutGroup, columns: number) {
+  const width = columns * GRID - GROUP_GAP;
+  const inner = width - 2 * GROUP_PAD;
+  const column = Math.floor((inner - (columns - 1) * FAMILY_GAP) / columns);
+  const families = pack(
+    group.items.map((item): Block<Placed[]> => {
+      const value: Placed[] = [];
+      const height = hang(item, column, 0, value);
+      return { value, width: column, height };
+    }),
+    inner,
+    FAMILY_GAP,
+  );
+  const strip = group.strip ? REST_STRIP : 0;
   return {
-    value: { id: group.id, families: inner.placed },
-    width: width + 2 * GROUP_PAD,
-    height: GROUP_HEAD + inner.height + strip + GROUP_PAD,
+    value: { id: group.id, families: families.placed },
+    width,
+    height: GROUP_HEAD + families.height + strip + GROUP_PAD,
   };
 }
 
-/** A line that leaves the parent's side and lands on the child's. */
-function edgePath(from: Box, to: Box, narrow: boolean): string {
-  const y2 = to.y + to.height / 2;
-  if (narrow) {
-    const x = from.x + INDENT / 2;
-    return `M${x} ${from.y + from.height}V${y2 - 8}Q${x} ${y2} ${x + 8} ${y2}H${to.x}`;
-  }
-  const x1 = from.x + from.width;
-  const y1 = from.y + from.height / 2;
-  const middle = (x1 + to.x) / 2;
-  return `M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${to.x} ${y2}`;
+/** A project with as many columns as brings it nearest to a pleasant shape. */
+function layoutGroup(group: LayoutGroup, narrow: boolean) {
+  const most = narrow ? 1 : Math.min(MAX_COLUMNS, Math.max(1, group.items.length));
+  const off = ({ width, height }: { width: number; height: number }) =>
+    Math.abs(Math.log(width / height / GROUP_ASPECT));
+  return Array.from({ length: most }, (_, i) => groupOfColumns(group, i + 1)).reduce(
+    (best, next) => (off(next) < off(best) ? next : best),
+  );
+}
+
+const TURN = 14;
+
+/** A line that comes down from the parent's face and turns into the child's. */
+function edgePath(from: Box, middle: number, to: Box): string {
+  const x = from.x + middle;
+  const y = to.y + to.height / 2;
+  const turn = Math.min(TURN, to.x - x);
+  return `M${x} ${from.y + from.height / 2}V${y - turn}Q${x} ${y} ${x + turn} ${y}H${to.x}`;
 }
 
 export function layoutCanvas(
@@ -191,15 +170,15 @@ export function layoutCanvas(
 ): CanvasLayout {
   const narrow = stage.width < NARROW_STAGE;
   const blocks = groups.map((group) => layoutGroup(group, narrow));
-  const widest = Math.max(1, ...blocks.map((block) => block.width));
-  const total = blocks.reduce((sum, block) => sum + block.width + GROUP_GAP, 0);
-  const widths = narrow
-    ? [widest]
-    : Array.from({ length: 12 }, (_, i) => widest + ((total - widest) * i) / 11);
-  // The widest zoom at which the whole canvas is seen.
-  const world = bestPacking(blocks, widths, GROUP_GAP, ({ width, height }) =>
-    Math.min(stage.width / Math.max(1, width), stage.height / Math.max(1, height)),
-  );
+  const columns = blocks.map((block) => (block.width + GROUP_GAP) / GRID);
+  const fewest = Math.max(1, ...columns);
+  const most = narrow ? fewest : columns.reduce((sum, count) => sum + count, 0);
+  // The width that shows the whole canvas at the closest zoom.
+  const zoom = ({ width, height }: { width: number; height: number }) =>
+    Math.min(stage.width / Math.max(1, width), stage.height / Math.max(1, height));
+  const world = Array.from({ length: Math.max(1, most - fewest + 1) }, (_, i) =>
+    pack(blocks, (fewest + i) * GRID - GROUP_GAP, GROUP_GAP),
+  ).reduce((best, next) => (zoom(next) > zoom(best) ? next : best));
   const boxes = new Map<string, Box>();
   const items = new Map<string, Box>();
   const edges: CanvasEdge[] = [];
@@ -208,14 +187,15 @@ export function layoutCanvas(
     for (const family of value.families) {
       const left = x + GROUP_PAD + family.x;
       const top = y + GROUP_HEAD + family.y;
+      const middles = new Map(family.value.map(({ key, middle }) => [key, middle]));
       for (const { key, box } of family.value)
         items.set(key, { ...box, x: left + box.x, y: top + box.y });
-      for (const { key, parent } of [...family.value].reverse())
+      for (const { key, parent } of family.value)
         if (parent !== undefined)
           edges.push({
             from: parent,
             to: key,
-            path: edgePath(items.get(parent)!, items.get(key)!, narrow),
+            path: edgePath(items.get(parent)!, middles.get(parent)!, items.get(key)!),
           });
     }
   }

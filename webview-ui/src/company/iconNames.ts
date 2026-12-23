@@ -44,4 +44,15 @@ export type IconName =
   | 'keyboard'
   | 'users'
   | 'bar-chart'
-  | 'settings';
+  | 'settings'
+  | 'canvas'
+  | 'columns'
+  | 'cloud'
+  | 'layers'
+  | 'plug'
+  | 'book'
+  | 'diff'
+  | 'key'
+  | 'paperclip'
+  | 'mic'
+  | 'camera';

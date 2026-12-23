@@ -88,16 +88,22 @@ export interface ProjectMenuFacts {
 }
 
 /** What a menu was opened on. */
+/** The Project tree's node behind an agent, for the actions only the tree offers. */
+export interface TreeMenuFacts {
+  node: ProjectTreeNode;
+  menu?: ProjectNodeMenuContext;
+}
+
 export type AgentMenuSubject =
-  | { kind: 'session'; sessionId: string; drawer: DrawerView | null }
+  | { kind: 'session'; sessionId: string; drawer: DrawerView | null; tree?: TreeMenuFacts }
   | { kind: 'task'; taskId: string; sessionId: string | null; drawer: DrawerView | null }
   | { kind: 'workItem'; id: string; workspacePath: string }
   | { kind: 'planning'; promptId: string; sessionId: string | null }
   | { kind: 'squad'; runId: string; workspacePath: string }
-  | { kind: 'herdr'; paneId: string; drawer: DrawerView | null }
-  | { kind: 'sleeping'; paneId: string; drawer: DrawerView | null }
+  | { kind: 'herdr'; paneId: string; drawer: DrawerView | null; tree?: TreeMenuFacts }
+  | { kind: 'sleeping'; paneId: string; drawer: DrawerView | null; tree?: TreeMenuFacts }
   | { kind: 'project'; project: ProjectMenuFacts }
-  | { kind: 'projectNode'; node: ProjectTreeNode; menu?: ProjectNodeMenuContext };
+  | ({ kind: 'projectNode' } & TreeMenuFacts);
 
 export type SessionControlAction =
   'interrupt' | 'pause' | 'resume' | 'restart' | 'kill' | 'archive' | 'delete';
@@ -958,6 +964,23 @@ export function projectNodeMenuItems(
     case 'file-agg':
       return [];
   }
+}
+
+/** What the tree offers for a session and its own menu may not. */
+const TREE_ONLY_ITEMS: ReadonlySet<string> = new Set(['changes', 'stop', 'cloud-handoff']);
+
+/** An agent's own menu followed by the tree's actions it lacks, so one menu holds them all. */
+export function withTreeItems(
+  items: readonly AgentMenuItem[],
+  node: ProjectTreeNode,
+  menu?: ProjectNodeMenuContext,
+): AgentMenuItem[] {
+  const plain = (label: string) => label.replace('…', '');
+  const offered = new Set(items.map((entry) => plain(entry.label)));
+  const extra = projectNodeMenuItems(node, menu).filter(
+    (entry) => TREE_ONLY_ITEMS.has(entry.id) && !offered.has(plain(entry.label)),
+  );
+  return [...items, ...withGroupStart(extra)];
 }
 
 /** What a share dialog is opened on: a cloud session, an omp session the board runs, or a herdr pane. */

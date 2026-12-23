@@ -1,0 +1,574 @@
+/*
+ * The canvas interface. Colours come from the Board's own tokens (.company-ui in index.css); each
+ * agent's colour is its face's hue, and the line to a subagent carries the subagent's colour.
+ */
+.cv-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+.cv-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The icon rail */
+.cv-rail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  width: 52px;
+  padding: 8px 0;
+  overflow-y: auto;
+  background: var(--color-panel);
+  scrollbar-width: none;
+}
+.cv-rail button {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 34px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  color: var(--color-text-muted);
+  font-size: 17px;
+}
+.cv-rail button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.cv-rail button[aria-current='page'],
+.cv-rail button[aria-pressed='true'] {
+  background: var(--color-selected);
+  color: var(--color-accent);
+}
+.cv-rail hr {
+  width: 20px;
+  margin: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--color-hairline);
+}
+.cv-rail .cv-space {
+  flex: 1;
+}
+.cv-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--color-danger);
+  color: var(--color-bg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+}
+
+/* The line above the canvas */
+.cv-top {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  background: var(--color-panel);
+}
+.cv-project {
+  min-width: 0;
+  max-width: 220px;
+  padding: 5px 6px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.cv-project:hover {
+  background: var(--color-hover);
+}
+.cv-project option {
+  background: var(--color-raised);
+}
+.cv-count {
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.cv-next {
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  background: var(--color-selected);
+  white-space: nowrap;
+  color: var(--color-accent-bright);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.cv-next:hover {
+  background: var(--color-hover);
+}
+
+/* The canvas itself */
+.board-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.board-canvas .canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  overflow: clip;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.board-canvas .canvas.drag,
+.board-canvas .canvas.drag * {
+  cursor: grabbing;
+}
+.board-canvas .canvas:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -3px;
+}
+.board-canvas .world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.board-canvas .world.ease {
+  transition: transform 0.36s cubic-bezier(0.33, 1, 0.68, 1);
+}
+.board-canvas .zoom {
+  position: absolute;
+  bottom: 14px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  padding: 2px;
+  cursor: default;
+  border-radius: var(--company-radius-md);
+  background: var(--color-panel);
+}
+.board-canvas .zoom .ic {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--color-text-muted);
+}
+.board-canvas .zoom .ic:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.board-canvas .icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A project */
+.cv-group {
+  position: absolute;
+  border-radius: 18px;
+  background: var(--color-panel);
+}
+.cv-group[data-target='true'] {
+  box-shadow: 0 0 0 1.5px var(--color-accent);
+}
+.cv-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 10px 0 16px;
+}
+.cv-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.cv-title:hover {
+  color: var(--color-accent-bright);
+}
+.cv-waiting {
+  white-space: nowrap;
+  color: var(--color-accent-bright);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cv-tool {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--color-text-muted);
+}
+.cv-tool:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+/* An agent */
+.cv-face {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 14px;
+  text-align: left;
+}
+.cv-face:hover {
+  background: var(--color-raised);
+}
+.cv-face[aria-pressed='true'] {
+  background: var(--color-raised);
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+.cv-figure {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+}
+/* The face is drawn at 16px; on the canvas it is a character, so it grows as a whole. */
+.cv-figure > .session-face {
+  scale: 2.7;
+}
+.cv-face--sub {
+  padding-left: 2px;
+}
+.cv-face--sub .cv-figure {
+  width: 34px;
+  height: 34px;
+}
+.cv-face--sub .cv-figure > .session-face {
+  scale: 2;
+}
+.cv-face--lead .cv-figure {
+  width: 60px;
+  height: 60px;
+}
+.cv-face--lead .cv-figure > .session-face {
+  scale: 3.5;
+}
+.cv-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.cv-name,
+.cv-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-name {
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.cv-face--lead .cv-name {
+  font-size: 16px;
+  line-height: 21px;
+}
+.cv-meta {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 15px;
+}
+.cv-model::before {
+  content: ' ';
+  margin-left: 6px;
+}
+.cv-live {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  line-height: 15px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.cv-face--sub .cv-live {
+  -webkit-line-clamp: 1;
+}
+[data-mood='waiting'] > .cv-words .cv-state {
+  color: var(--color-accent-bright);
+  font-weight: 600;
+}
+[data-mood='error'] > .cv-words .cv-state {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+/* Agents at rest */
+.cv-strip {
+  position: absolute;
+  right: 16px;
+  bottom: 8px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cv-rest {
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+  border-radius: 8px;
+  opacity: 0.72;
+}
+.cv-rest .cv-figure {
+  width: 28px;
+  height: 28px;
+}
+.cv-rest .session-face {
+  scale: 1.35;
+}
+.cv-rest:hover,
+.cv-rest:focus-visible {
+  background: var(--color-hover);
+  opacity: 1;
+}
+.cv-more {
+  padding: 4px 6px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cv-more--work {
+  margin-left: auto;
+}
+.cv-more:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+/* Work */
+.cv-work {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 12px;
+  cursor: pointer;
+  border-radius: 10px;
+  background: var(--color-raised);
+  text-align: left;
+}
+.cv-work:hover {
+  background: var(--color-hover);
+}
+.cv-work-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+  font-size: 12.5px;
+  line-height: 17px;
+}
+.cv-work .cv-state {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 15px;
+}
+.cv-work[data-lane='needs_input'] .cv-state,
+.cv-work[data-lane='review'] .cv-state {
+  color: var(--color-accent-bright);
+}
+.cv-work[data-lane='failed'] .cv-state {
+  color: var(--color-danger);
+}
+
+/* Lines */
+.cv-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.cv-edge {
+  fill: none;
+  stroke: var(--color-hover);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.cv-edge--face {
+  stroke: hsl(var(--face-hue) 30% 38%);
+}
+.cv-edge--face[data-live='true'] {
+  stroke: hsl(var(--face-hue) 62% 58%);
+}
+
+/* From far away only names are read. */
+.board-canvas .world.far .cv-meta,
+.board-canvas .world.far .cv-live,
+.board-canvas .world.far .cv-work .cv-state {
+  display: none;
+}
+.board-canvas .world.far .cv-work-text {
+  font-size: 18px;
+  line-height: 24px;
+}
+.board-canvas .world.far .cv-name {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  font-size: 19px;
+  line-height: 23px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.board-canvas .world.far .cv-title {
+  font-size: 26px;
+}
+.board-canvas .world.far .cv-waiting {
+  font-size: 18px;
+}
+
+/* The one message box, floating over the canvas */
+.cv-dock {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  container-type: inline-size;
+  width: min(720px, calc(100% - 128px));
+  padding: 4px;
+  translate: -50% 0;
+  border-radius: 16px;
+  background: var(--color-panel);
+  box-shadow: 0 0 0 1px var(--color-hairline);
+}
+/* The composer paints the page's ground; in the dock its ground is the dock. */
+.cv-dock > * {
+  background: transparent;
+}
+.cv-dock textarea {
+  border-color: transparent;
+  background: transparent;
+}
+@container (max-width: 519px) {
+  .cv-dock textarea {
+    min-height: 88px;
+  }
+}
+.cv-dock textarea:focus-visible {
+  outline: none;
+}
+.cv-dock:focus-within {
+  box-shadow: 0 0 0 1px var(--color-text-muted);
+}
+/* Its tools stand beside the text, not under it. */
+@container (min-width: 520px) {
+  .cv-dock textarea {
+    padding: 4px 236px 4px 8px;
+  }
+}
+
+/* Under the kanban lanes it is part of the page. */
+.cv-dock--below {
+  position: static;
+  width: auto;
+  margin: 0 8px 8px;
+  translate: none;
+}
+
+@media (max-width: 640px) {
+  .cv-shell {
+    flex-direction: column-reverse;
+  }
+  .cv-rail {
+    flex-direction: row;
+    width: 100%;
+    height: auto;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    overflow-x: auto;
+  }
+  .cv-rail button {
+    width: 44px;
+    height: 44px;
+  }
+  .cv-rail hr {
+    width: 1px;
+    height: 20px;
+    margin: 0 4px;
+    border-top: 0;
+    border-left: 1px solid var(--color-hairline);
+  }
+  .cv-top {
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .cv-project {
+    flex: 1 1 96px;
+    min-width: 96px;
+  }
+  .cv-count,
+  .cv-next {
+    display: none;
+  }
+  .cv-dock {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    translate: none;
+    border-radius: 14px 14px 0 0;
+  }
+  .board-canvas .zoom {
+    top: 10px;
+    right: 10px;
+    bottom: auto;
+    left: auto;
+    flex-direction: row;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-canvas .world.ease {
+    transition: none;
+  }
+}

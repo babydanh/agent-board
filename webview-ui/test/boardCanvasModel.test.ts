@@ -9,7 +9,7 @@ import {
 } from '../src/company/canvas/canvasModel.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
 import { cloudNodeId } from '../src/company/fleet/cloudNodes.js';
-import { session } from './companyFixtures.js';
+import { question, session } from './companyFixtures.js';
 
 const node = (
   id: string,
@@ -123,6 +123,82 @@ describe('buildCanvas', () => {
       ],
     });
     expect(names(shop?.items ?? [])).toEqual(['cha', 'cha>con']);
+  });
+
+  it('says a tree session waits when its board session has asked something', () => {
+    const state = emptyCompanyState();
+    state.sessions['s1'] = session({ id: 's1', status: 'busy' });
+    state.questions['q'] = question({ sessionId: 's1' });
+    const [shop] = build({
+      state,
+      nodes: [
+        ...tree,
+        node('n1', 'session', 'shop-folder', { state: 'idle', boardSessionId: 's1' }),
+      ],
+    });
+    expect(shop).toMatchObject({ waiting: 1, items: [{ face: { stateLabel: 'chờ bạn' } }] });
+  });
+
+  it('draws the subagents OMP reports when the tree holds none, without a double', () => {
+    const state = emptyCompanyState();
+    const sub = (id: string, status: 'running' | 'completed') =>
+      ({ id, agent: 'explore', task: `việc ${id}`, status, tokens: 1, durationMs: 1 }) as const;
+    state.sessions['s1'] = session({
+      id: 's1',
+      insight: {
+        observedAt: '2026-10-02T10:00:00.000Z',
+        planMode: 'off',
+        subagents: [sub('a', 'running'), sub('b', 'completed')],
+      },
+    });
+    const own = node('cha', 'session', 'shop-folder', {
+      state: 'running',
+      sessionId: 'x',
+      boardSessionId: 's1',
+    });
+    expect(names(build({ state, nodes: [...tree, own] })[0]?.items ?? [])).toEqual([
+      'cha',
+      'cha>việc a',
+    ]);
+    const child = node('con', 'session', 'shop-folder', { state: 'running', parentSessionId: 'x' });
+    expect(names(build({ state, nodes: [...tree, own, child] })[0]?.items ?? [])).toEqual([
+      'cha',
+      'cha>con',
+    ]);
+  });
+
+  it('files work under the session itself, not under a subagent it reports', () => {
+    const state = emptyCompanyState();
+    state.sessions['s1'] = session({
+      id: 's1',
+      insight: {
+        observedAt: '2026-10-02T10:00:00.000Z',
+        planMode: 'off',
+        subagents: [{ id: 'a', agent: 'explore', status: 'running', tokens: 1, durationMs: 1 }],
+      },
+    });
+    state.workItems['V:/work/shop'] = {
+      items: [item('w', { assignee: { kind: 'session', sessionId: 's1' } })],
+    } as unknown as (typeof state.workItems)[string];
+    const nodes = [
+      ...tree,
+      node('cha', 'session', 'shop-folder', { state: 'running', boardSessionId: 's1' }),
+    ];
+    expect(names(build({ state, nodes })[0]?.items ?? [])).toEqual([
+      'cha',
+      'cha>explore',
+      'cha>việc w',
+    ]);
+  });
+
+  it('shows a few pieces of loose work and counts the others', () => {
+    const state = emptyCompanyState();
+    state.workItems['V:/work/shop'] = {
+      items: Array.from({ length: 7 }, (_, i) => item(`w${i}`)),
+    } as unknown as (typeof state.workItems)[string];
+    const [shop] = build({ state });
+    expect(shop?.items).toHaveLength(4);
+    expect(shop?.moreWork).toBe(3);
   });
 
   it('folds a resting session, and keeps it out while it is awake, chosen or its group unfolded', () => {

@@ -1,0 +1,70 @@
+/**
+ * canvasPrefs: what the canvas remembers in this browser between visits (the view, where the user
+ * left the camera, the projects whose resting agents are shown) and, while the page is open, which
+ * agents went to rest only a moment ago.
+ */
+
+const KEY = 'company.canvas.v1';
+
+export interface CanvasPrefs {
+  view: 'canvas' | 'kanban';
+  /**
+   * `narrow` says which of the two layouts, one column or many, the place belongs to. Null until the user moves the canvas: it then fits everything by itself.
+   */
+  camera: { x: number; y: number; k: number; narrow: boolean } | null;
+  unfolded: readonly string[];
+}
+
+export const DEFAULT_PREFS: CanvasPrefs = { view: 'canvas', camera: null, unfolded: [] };
+
+function parseCamera(value: unknown): CanvasPrefs['camera'] {
+  if (typeof value !== 'object' || value === null) return null;
+  const { x, y, k, narrow } = value as Record<string, unknown>;
+  const known = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(k) && (k as number) > 0;
+  return known ? { x: x as number, y: y as number, k: k as number, narrow: narrow === true } : null;
+}
+
+export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
+  try {
+    const value = JSON.parse(raw ?? '') as Record<string, unknown> | null;
+    const unfolded = Array.isArray(value?.['unfolded']) ? (value['unfolded'] as unknown[]) : [];
+    return {
+      view: value?.['view'] === 'kanban' ? 'kanban' : 'canvas',
+      camera: parseCamera(value?.['camera']),
+      unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function readCanvasPrefs(): CanvasPrefs {
+  try {
+    return parseCanvasPrefs(window.localStorage.getItem(KEY));
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function writeCanvasPrefs(prefs: CanvasPrefs): void {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(prefs));
+  } catch {
+    // Storage is optional in embedded and restricted browser contexts.
+  }
+}
+
+/** How long an agent stays in sight after its last work. */
+export const AWAKE_MS = 10 * 60_000;
+
+/** When each agent was last seen at work, without the ones that have rested longer than `forMs`. */
+export function keepAwake(
+  seen: ReadonlyMap<string, number>,
+  live: readonly string[],
+  now: number,
+  forMs = AWAKE_MS,
+): ReadonlyMap<string, number> {
+  const next = new Map([...seen].filter(([, at]) => now - at <= forMs));
+  for (const id of live) next.set(id, now);
+  return next;
+}

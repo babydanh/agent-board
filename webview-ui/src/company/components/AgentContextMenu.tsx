@@ -49,6 +49,7 @@ import {
   sleepingMenuItems,
   squadRunMenuItems,
   taskCardMenuItems,
+  withTreeItems,
   workItemCardMenuItems,
   type WorkItemMenuAction,
   type WorkMenuFacts,
@@ -362,6 +363,9 @@ export function AgentContextMenu({
   onShare,
 }: AgentContextMenuProps) {
   const { subject, anchor, returnFocus } = request;
+  // The tree node the menu is on, or the one behind the agent it is on.
+  const tree =
+    subject.kind === 'projectNode' ? subject : 'tree' in subject ? subject.tree : undefined;
   const sessionId = actingSessionId(subject);
   const paneId = subject.kind === 'herdr' || subject.kind === 'sleeping' ? subject.paneId : null;
   const isHerdr = subject.kind === 'herdr';
@@ -418,7 +422,11 @@ export function AgentContextMenu({
       task !== undefined && task.contractId in state.contracts ? task.contractId : null,
     work,
   };
-  const items = itemsFor(subject, facts);
+  const ownItems = itemsFor(subject, facts);
+  const items =
+    ownItems === null || tree === undefined || tree === subject
+      ? ownItems
+      : withTreeItems(ownItems, tree.node, tree.menu);
   const header = headerLines(subject, facts);
   const cleanIds = subject.kind === 'project' ? subject.project.cleanable : [];
 
@@ -625,8 +633,8 @@ export function AgentContextMenu({
   }
 
   function executeProjectNodeAction(action: ProjectNodeAction): void {
-    if (subject.kind !== 'projectNode') return;
-    const node = subject.node;
+    if (tree === undefined) return;
+    const node = tree.node;
     if (action === 'copyPath' || action === 'copyBranch' || action === 'copySessionId') {
       const text =
         action === 'copyPath' ? node.path : action === 'copyBranch' ? node.branch : node.sessionId;
@@ -689,8 +697,8 @@ export function AgentContextMenu({
 
   function submitProjectRename(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (subject.kind !== 'projectNode' || draft.trim() === '') return;
-    const node = subject.node;
+    if (tree === undefined || draft.trim() === '') return;
+    const node = tree.node;
     const name = draft.trim();
     if (node.kind === 'session') {
       if (projectRenameProblem !== null) return;
@@ -706,8 +714,8 @@ export function AgentContextMenu({
   }
 
   function moveProjectNode(targetId: string): void {
-    if (subject.kind !== 'projectNode' || projectStore === undefined) return;
-    const node = subject.node;
+    if (tree === undefined || projectStore === undefined) return;
+    const node = tree.node;
     const allNodes = projectStore.getSnapshot().nodes;
     const target = allNodes.find((entry) => entry.id === targetId);
     if (target === undefined || !canMoveProjectNode(allNodes, node.id, target.id)) return;
@@ -768,48 +776,47 @@ export function AgentContextMenu({
       case 'project-delete':
         return {
           message:
-            subject.kind === 'projectNode' && subject.node.kind === 'group'
-              ? `Xoá nhóm ${subject.node.name}? Các mục con sẽ chuyển lên cấp trên.`
-              : `Xoá ${subject.kind === 'projectNode' ? subject.node.name : 'project'} khỏi danh sách? Tệp trên đĩa vẫn được giữ.`,
+            tree !== undefined && tree.node.kind === 'group'
+              ? `Xoá nhóm ${tree.node.name}? Các mục con sẽ chuyển lên cấp trên.`
+              : `Xoá ${tree !== undefined ? tree.node.name : 'project'} khỏi danh sách? Tệp trên đĩa vẫn được giữ.`,
           label: 'Xoá khỏi danh sách',
           run: () => {
-            if (subject.kind === 'projectNode') projectStore?.deleteNode(subject.node.id);
+            if (tree !== undefined) projectStore?.deleteNode(tree.node.id);
             onClose();
           },
         };
       case 'project-remove-folder':
         return {
-          message: `Bỏ thư mục ${subject.kind === 'projectNode' ? subject.node.name : ''} khỏi project? Tệp trên đĩa vẫn được giữ.`,
+          message: `Bỏ thư mục ${tree !== undefined ? tree.node.name : ''} khỏi project? Tệp trên đĩa vẫn được giữ.`,
           label: 'Bỏ khỏi project',
           run: () => {
-            if (subject.kind === 'projectNode') projectStore?.deleteNode(subject.node.id);
+            if (tree !== undefined) projectStore?.deleteNode(tree.node.id);
             onClose();
           },
         };
       case 'project-stop':
         return {
-          message: `Tắt phiên ${subject.kind === 'projectNode' ? subject.node.name : ''}? Tiến trình agent và các lệnh nó đang chạy dừng ngay; việc chưa lưu của phiên sẽ mất.`,
+          message: `Tắt phiên ${tree !== undefined ? tree.node.name : ''}? Tiến trình agent và các lệnh nó đang chạy dừng ngay; việc chưa lưu của phiên sẽ mất.`,
           label: 'Tắt phiên',
           run: () => {
-            if (subject.kind === 'projectNode' && subject.node.sessionId !== undefined) {
-              projectStore?.stopSession(subject.node.sessionId);
+            if (tree !== undefined && tree.node.sessionId !== undefined) {
+              projectStore?.stopSession(tree.node.sessionId);
             }
             onClose();
           },
         };
       case 'cloud-clean':
         return {
-          message: `Xoá phiên cloud ${subject.kind === 'projectNode' ? subject.node.name : ''}? Máy cloud tắt agent, gỡ worktree và nhánh cục bộ của phiên. Commit chưa push được đẩy lên nhánh cloud/… trên GitHub trước khi xoá nên không mất; máy từ chối nếu còn file chưa commit.`,
+          message: `Xoá phiên cloud ${tree !== undefined ? tree.node.name : ''}? Máy cloud tắt agent, gỡ worktree và nhánh cục bộ của phiên. Commit chưa push được đẩy lên nhánh cloud/… trên GitHub trước khi xoá nên không mất; máy từ chối nếu còn file chưa commit.`,
           label: 'Xoá phiên cloud',
           run: () => {
-            if (subject.kind === 'projectNode') onProjectNodeAction?.(subject.node, 'cloudClean');
+            if (tree !== undefined) onProjectNodeAction?.(tree.node, 'cloudClean');
             onClose();
           },
         };
       case 'close-herdr': {
         const sleepingPane =
-          subject.kind === 'sleeping' ||
-          (subject.kind === 'projectNode' && subject.node.state === 'sleeping');
+          subject.kind === 'sleeping' || (tree !== undefined && tree.node.state === 'sleeping');
         const message = sleepingPane
           ? 'Xoá phiên này? Pane herdr sẽ bị đóng. Lịch sử omp vẫn còn trong file phiên.'
           : 'Xoá phiên này? Pane herdr sẽ bị đóng; phiên đang chạy sẽ dừng. Lịch sử omp vẫn còn trong file phiên.';
@@ -817,7 +824,7 @@ export function AgentContextMenu({
           message,
           label: 'Xoá phiên',
           run: () => {
-            if (subject.kind === 'projectNode') onProjectNodeAction?.(subject.node, 'closeHerdr');
+            if (tree !== undefined) onProjectNodeAction?.(tree.node, 'closeHerdr');
             else if (paneId !== null) track(client.herdrClose(paneId));
             onClose();
           },
@@ -975,8 +982,7 @@ export function AgentContextMenu({
   const ruleHint = isHerdr ? HERDR_NAME_RULE : `Tối đa ${SESSION_NAME_MAX_LENGTH} ký tự.`;
 
   // Renaming a project-tree session row: a board session takes a free name, a bare herdr pane the a-z rule.
-  const sessionRowNode =
-    subject.kind === 'projectNode' && subject.node.kind === 'session' ? subject.node : null;
+  const sessionRowNode = tree !== undefined && tree.node.kind === 'session' ? tree.node : null;
   const sessionRowIsBoard = sessionRowNode?.boardSessionId !== undefined;
   const projectRenameProblem =
     sessionRowNode === null
@@ -1002,15 +1008,15 @@ export function AgentContextMenu({
    * closes now: it closes on any scroll or click, and the dialog may stay open for a while.
    */
   function browseIntoProject(): void {
-    if (subject.kind !== 'projectNode') return;
-    onProjectNodeAction?.(subject.node, 'addFolderBrowse');
+    if (tree === undefined) return;
+    onProjectNodeAction?.(tree.node, 'addFolderBrowse');
     onClose();
   }
 
   async function submitProjectNodeCreate(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (subject.kind !== 'projectNode' || projectStore === undefined) return;
-    const node = subject.node;
+    if (tree === undefined || projectStore === undefined) return;
+    const node = tree.node;
     const projectId = nodeAncestor(node, 'project');
     if (projectId === undefined) return;
     const parentId = node.kind === 'group' ? node.id : projectId;
@@ -1231,12 +1237,8 @@ export function AgentContextMenu({
             .filter(
               (node) =>
                 (node.kind === 'project' || node.kind === 'group') &&
-                subject.kind === 'projectNode' &&
-                canMoveProjectNode(
-                  projectStore?.getSnapshot().nodes ?? [],
-                  subject.node.id,
-                  node.id,
-                ),
+                tree !== undefined &&
+                canMoveProjectNode(projectStore?.getSnapshot().nodes ?? [], tree.node.id, node.id),
             )
             .map((node) => (
               <CompanyButton key={node.id} size="sm" onClick={() => moveProjectNode(node.id)}>
