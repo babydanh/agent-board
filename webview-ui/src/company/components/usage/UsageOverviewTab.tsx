@@ -34,7 +34,7 @@ export function UsageOverviewTab({ stats, claude, limits, range }: UsageOverview
   return (
     <div className="flex flex-col gap-4">
       <UsageClaudeSection slot={claude} range={range} ompAccounts={ompAccounts} />
-      <h2 className="text-sm font-semibold text-text">Lịch sử omp</h2>
+      <h2 className="ui-section-title">Lịch sử omp</h2>
       <UsageSection
         hasData={data !== null}
         loading={stats.loading}
@@ -75,10 +75,10 @@ function CoverageNote({ stats }: { stats: UsageStatsMessage }) {
   const first = parseTime(stats.overall.firstAt);
   const last = parseTime(stats.overall.lastAt);
   if (empty !== null || first === null || last === null) {
-    return <p className="text-2xs text-text-muted">{empty ?? 'Chưa có yêu cầu nào.'}</p>;
+    return <p className="ui-meta">{empty ?? 'Chưa có yêu cầu nào.'}</p>;
   }
   return (
-    <p className="text-2xs tabular-nums text-text-muted">
+    <p className="ui-meta tabular-nums">
       Dữ liệu phủ từ {WHEN_FORMAT.format(first)} đến {WHEN_FORMAT.format(last)}.
     </p>
   );

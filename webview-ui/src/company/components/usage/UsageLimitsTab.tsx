@@ -21,6 +21,7 @@ import {
   usageBarTone,
 } from '../../usage/usageLimits.js';
 import type { UsageSlot } from '../../usage/usageState.js';
+import { Chip, Choices } from '../ui.js';
 import { type HistoryPanel, UsageAccountCard } from './UsageAccountCard.js';
 import { UsageCard } from './UsageCard.js';
 import { UsageMeter } from './UsageMeter.js';
@@ -93,13 +94,13 @@ function LimitsBody({ data, history }: { data: UsageLimitsMessage; history: Hist
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-2xs tabular-nums text-text-muted">
+      <p className="ui-meta tabular-nums">
         {LIMITS_STATUS_LABELS[data.status]}
-        {data.cached ? ' · từ bộ nhớ đệm' : ''}
-        {generatedAt !== null ? ` · cập nhật lúc ${formatClock(generatedAt)}` : ''}
+        {data.cached ? ', từ bộ nhớ đệm' : ''}
+        {generatedAt !== null ? `, cập nhật lúc ${formatClock(generatedAt)}` : ''}
       </p>
       {data.snapshots.length === 0 ? (
-        <p className="text-xs text-text-muted">Chưa có tài khoản nào được báo cáo.</p>
+        <p className="ui-meta">Chưa có tài khoản nào được báo cáo.</p>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -108,7 +109,7 @@ function LimitsBody({ data, history }: { data: UsageLimitsMessage; history: Hist
                 aria-label="Nhà cung cấp"
                 value={selectedProvider ?? ''}
                 onChange={(event) => setProvider(event.target.value)}
-                className="touch-target rounded-(--company-radius-sm) bg-raised px-2 text-xs text-text"
+                className="ui-input w-auto"
               >
                 <option value="">Tất cả nhà cung cấp</option>
                 {providers.map((name) => (
@@ -118,30 +119,23 @@ function LimitsBody({ data, history }: { data: UsageLimitsMessage; history: Hist
                 ))}
               </select>
             )}
-            <div role="group" aria-label="Sắp xếp" className="flex flex-wrap gap-1">
-              {SORT_OPTIONS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={sort === option}
-                  onClick={() => setSort(option)}
-                  className="company-toggle touch-target text-xs"
-                >
-                  {SORT_LABELS[option]}
-                </button>
-              ))}
-            </div>
+            <Choices
+              label="Sắp xếp"
+              items={SORT_OPTIONS.map((option) => ({ id: option, label: SORT_LABELS[option] }))}
+              active={sort}
+              onPick={setSort}
+            />
             <button
               type="button"
               aria-pressed={hideEmpty}
               onClick={() => setHideEmpty((current) => !current)}
-              className="company-toggle touch-target text-xs"
+              className="ui-chip min-h-8"
             >
               Ẩn tài khoản trống
             </button>
           </div>
           {arranged.shown.length === 0 ? (
-            <p className="text-xs text-text-muted">Không có tài khoản nào khớp bộ lọc.</p>
+            <p className="ui-meta">Không có tài khoản nào khớp bộ lọc.</p>
           ) : (
             <div className="grid gap-3 min-[1100px]:grid-cols-2">
               {arranged.shown.map((entry) => (
@@ -160,15 +154,18 @@ function LimitsBody({ data, history }: { data: UsageLimitsMessage; history: Hist
 /** The accounts the grid leaves out: they have no limit windows, so only their notes show. */
 function HiddenAccounts({ entries }: { entries: readonly AccountEntry[] }) {
   return (
-    <section aria-label="Tài khoản không có giới hạn" className="flex flex-col gap-2">
-      <h3 className="text-xs font-medium text-text-secondary">
-        Tài khoản không có giới hạn ({entries.length})
+    <section aria-label="Tài khoản không có giới hạn" className="ui-section">
+      <h3 className="ui-section-title">
+        Tài khoản không có giới hạn <span className="ui-count">{entries.length}</span>
       </h3>
-      <ul className="flex flex-col gap-1 text-2xs text-text-muted">
+      <ul className="flex flex-col gap-1 text-xs text-text-muted">
         {entries.map((entry) => (
-          <li key={entry.key} className="truncate">
-            {entry.snapshot.provider} · {accountTitle(entry.snapshot)} ·{' '}
-            {entry.snapshot.note ?? snapshotStatusLabel(entry.snapshot.status)}
+          <li key={entry.key} className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="truncate text-text">{accountTitle(entry.snapshot)}</span>
+            <Chip>{entry.snapshot.provider}</Chip>
+            <span className="min-w-0 truncate">
+              {entry.snapshot.note ?? snapshotStatusLabel(entry.snapshot.status)}
+            </span>
           </li>
         ))}
       </ul>
@@ -187,11 +184,11 @@ function CapacityCard({ lines }: { lines: readonly CapacityLine[] }) {
           >
             <div className="min-w-0">
               <p className="truncate text-xs text-text">{line.title}</p>
-              <p className="truncate text-2xs text-text-muted">{line.provider}</p>
+              <p className="ui-meta">{line.provider}</p>
             </div>
             <div className="flex min-w-0 flex-col gap-1">
-              <p className="text-2xs tabular-nums text-text-muted">
-                {line.usedText} · {line.remainingText}
+              <p className="text-xs tabular-nums text-text-muted">
+                {line.usedText}, {line.remainingText}
               </p>
               {line.usedFraction !== null && (
                 <UsageMeter fraction={line.usedFraction} tone={usageBarTone(line.usedFraction)} />

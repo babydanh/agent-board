@@ -1,9 +1,10 @@
 /**
- * UsageCard: the surface a usage panel sits on, with its title and an optional note beside it. Cards
- * separate by tone, not by borders.
+ * UsageCard: a usage panel, the kit's group with an optional note beside its title.
  */
 
 import type { ReactNode } from 'react';
+
+import { Group } from '../ui.js';
 
 interface UsageCardProps {
   title: string;
@@ -13,12 +14,11 @@ interface UsageCardProps {
 
 export function UsageCard({ title, aside, children }: UsageCardProps) {
   return (
-    <section className="flex min-w-0 flex-col gap-3 rounded-(--company-radius-md) bg-raised p-4">
-      <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="text-sm font-semibold text-text">{title}</h2>
-        {aside !== undefined && <div className="text-2xs text-text-muted">{aside}</div>}
-      </header>
+    <Group
+      title={title}
+      {...(aside === undefined ? {} : { actions: <span className="ui-count">{aside}</span> })}
+    >
       {children}
-    </section>
+    </Group>
   );
 }

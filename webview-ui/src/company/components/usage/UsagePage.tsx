@@ -20,7 +20,9 @@ import {
 import { useCompanyState } from '../../useCompanyState.js';
 import { useUsageRefresh } from '../../useUsageRefresh.js';
 import { closeUsagePage, selectUsageTab, useUsageTab } from '../../useUsageRoute.js';
+import { CompanyButton } from '../CompanyButton.js';
 import { Icon } from '../Icon.js';
+import { IconButton } from '../ui.js';
 import { UsageDetailsTab } from './UsageDetailsTab.js';
 import { UsageLimitsTab } from './UsageLimitsTab.js';
 import { UsageOverviewTab } from './UsageOverviewTab.js';
@@ -62,51 +64,33 @@ export function UsagePage({ client }: { client: CompanyClient }) {
 
   return (
     <div className="company-ui flex h-full min-h-0 w-full flex-col overflow-hidden bg-bg text-text">
-      <header className="flex flex-col gap-3 bg-panel px-3 pb-3 pt-2.5 md:px-6">
-        <div className="mx-auto flex w-full max-w-[90rem] flex-wrap items-center gap-x-3 gap-y-2">
-          <button
-            type="button"
-            onClick={closeUsagePage}
-            className="company-icon-btn touch-target gap-1 px-2 text-xs"
-          >
-            <Icon name="chevron-left" />
-            Bảng
-          </button>
-          <span
-            aria-hidden="true"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-(--company-radius-sm) bg-raised text-text-secondary"
-          >
-            <Icon name="bar-chart" />
-          </span>
-          <div className="min-w-[10rem] flex-1">
-            <h1 className="truncate text-base font-semibold">Sử dụng token</h1>
-            <p className="truncate text-2xs text-text-muted">
-              Token Claude Code theo tài khoản, lịch sử và giới hạn của omp
-            </p>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <UsageRefreshPill nextDueAt={refresh.nextDueAt} />
-            {updatedAt !== null && (
-              <span className="text-2xs tabular-nums text-text-muted">
-                Cập nhật lúc {formatClock(updatedAt)}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={refresh.refreshAll}
-              disabled={busy}
-              aria-busy={busy}
-              aria-label={busy ? 'Đang làm mới' : 'Làm mới'}
-              title={busy ? 'Đang làm mới…' : 'Làm mới'}
-              className="company-icon-btn touch-target"
-            >
-              <span className={busy ? 'inline-flex animate-spin' : 'inline-flex'}>
-                <Icon name="refresh" />
-              </span>
-            </button>
-          </div>
+      <header className="ui-page-head static">
+        <CompanyButton type="button" onClick={closeUsagePage}>
+          <Icon name="chevron-left" />
+          Bảng
+        </CompanyButton>
+        <h1
+          className="ui-title truncate"
+          title="Token Claude Code theo tài khoản, lịch sử và giới hạn của omp"
+        >
+          Sử dụng token
+        </h1>
+        <div className="ui-page-actions">
+          <UsageRefreshPill nextDueAt={refresh.nextDueAt} />
+          {updatedAt !== null && (
+            <span className="ui-count">Cập nhật lúc {formatClock(updatedAt)}</span>
+          )}
+          <IconButton
+            icon="refresh"
+            label={busy ? 'Đang làm mới' : 'Làm mới'}
+            title={busy ? 'Đang làm mới…' : 'Làm mới'}
+            onClick={refresh.refreshAll}
+            disabled={busy}
+            aria-busy={busy}
+            {...(busy ? { className: 'animate-spin' } : {})}
+          />
         </div>
-        <div className="mx-auto w-full max-w-[90rem]">
+        <div className="w-full">
           <UsageTabBar
             tab={tab}
             onSelectTab={selectUsageTab}
@@ -118,7 +102,7 @@ export function UsagePage({ client }: { client: CompanyClient }) {
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[90rem] flex-col gap-4 px-3 py-4 md:px-6">
+        <div className="ui-page-body">
           {tab === 'overview' && (
             <UsageOverviewTab
               stats={stats}

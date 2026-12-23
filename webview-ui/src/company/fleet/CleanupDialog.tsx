@@ -1,3 +1,5 @@
+import './fleet.css';
+
 import { useState } from 'react';
 
 import type {
@@ -5,6 +7,8 @@ import type {
   FleetCleanupProgressMessage,
   FleetOverlapWarning,
 } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, DialogFrame, IconButton, Section, type Tone } from '../components/ui.js';
 import { cleanupView, keyOf } from './cleanupView.js';
 import type { FleetCleanupState } from './fleetStore.js';
 
@@ -16,14 +20,11 @@ const STEP_LABEL: Record<FleetCleanupProgressMessage['step'], string> = {
   clean: 'Dọn thư mục',
 };
 
-const STATUS_LABEL: Record<
-  FleetCleanupProgressMessage['status'],
-  { text: string; className: string }
-> = {
-  running: { text: 'đang chạy', className: 'text-warning' },
-  ok: { text: 'xong', className: 'text-success' },
-  failed: { text: 'lỗi', className: 'text-danger' },
-  skipped: { text: 'bỏ qua', className: 'text-text-muted' },
+const STATUS_LABEL: Record<FleetCleanupProgressMessage['status'], { text: string; tone: Tone }> = {
+  running: { text: 'đang chạy', tone: 'warn' },
+  ok: { text: 'xong', tone: 'good' },
+  failed: { text: 'lỗi', tone: 'bad' },
+  skipped: { text: 'bỏ qua', tone: 'plain' },
 };
 
 export interface CleanupDialogProps {
@@ -51,22 +52,22 @@ function ItemRow({
   onToggle: () => void;
 }) {
   return (
-    <li className="rounded border border-hairline bg-well px-3 py-2 text-xs">
-      <label className="flex cursor-pointer items-start gap-2">
+    <li>
+      <label className="ui-row cursor-pointer items-start hover:bg-raised">
         <input
           type="checkbox"
           checked={checked}
           disabled={disabled}
           onChange={onToggle}
-          className="mt-0.5"
+          className="mt-1"
         />
-        <span className="min-w-0">
-          <span className="font-mono font-semibold text-text">
-            {item.branch ?? '(không có nhánh)'}
-          </span>{' '}
-          <span className="font-mono text-text-muted">{item.machine}</span>
-          <span className="mt-1 block break-all font-mono text-text-muted">{item.path}</span>
-          <span className="mt-1 block text-text">{item.reason}</span>
+        <span className="ui-words">
+          <span className="ui-name">
+            <span className="font-mono">{item.branch ?? '(không có nhánh)'}</span>{' '}
+            <span className="ui-count font-mono">{item.machine}</span>
+          </span>
+          <span className="font-mono text-xs break-all text-text-muted">{item.path}</span>
+          <span className="text-xs break-words text-text-secondary">{item.reason}</span>
         </span>
       </label>
     </li>
@@ -74,18 +75,23 @@ function ItemRow({
 }
 
 function ProgressList({ events }: { events: readonly FleetCleanupProgressMessage[] }) {
-  if (events.length === 0) return <p className="text-xs text-text-muted">Đang bắt đầu…</p>;
+  if (events.length === 0) return <p className="ui-meta">Đang bắt đầu…</p>;
   return (
-    <ul className="space-y-1">
+    <ul className="ui-list">
       {events.map((event, index) => {
         const status = STATUS_LABEL[event.status];
         return (
-          <li key={`${event.machine}${event.path}${event.step}${index}`} className="text-xs">
-            <span className="font-mono text-text">{event.branch ?? event.path}</span>{' '}
-            <span className="text-text-muted">· {STEP_LABEL[event.step]}</span>{' '}
-            <span className={status.className}>{status.text}</span>
+          <li
+            key={`${event.machine}${event.path}${event.step}${index}`}
+            className="ui-row fleet-row"
+          >
+            <span className="ui-words">
+              <span className="ui-name font-mono">{event.branch ?? event.path}</span>
+              <span className="ui-meta">{STEP_LABEL[event.step]}</span>
+            </span>
+            <Chip tone={status.tone}>{status.text}</Chip>
             {event.detail !== undefined && (
-              <span className="block break-words text-text-muted">{event.detail}</span>
+              <span className="fleet-more text-xs break-words text-text-muted">{event.detail}</span>
             )}
           </li>
         );
@@ -125,55 +131,52 @@ export function CleanupDialog({
     );
 
   return (
-    <section
-      aria-labelledby="fleet-cleanup-title"
-      className="space-y-3 rounded border border-hairline bg-panel p-3"
+    <DialogFrame
+      title="Dọn & lên staging"
+      titleId="fleet-cleanup-title"
+      width={640}
+      onClose={onClose}
+      head={
+        <IconButton
+          icon="refresh"
+          label="Tải lại kế hoạch"
+          disabled={running}
+          onClick={onRefresh}
+        />
+      }
+      foot={
+        <CompanyButton
+          type="button"
+          variant="accent"
+          disabled={!view.canStart || running}
+          onClick={start}
+        >
+          Bắt đầu
+        </CompanyButton>
+      }
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="fleet-cleanup-title" className="text-sm font-semibold text-text">
-          Dọn & lên staging
-        </h2>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={running}
-            onClick={onRefresh}
-            className="company-btn company-btn-sm company-btn-ghost"
-          >
-            Tải lại kế hoạch
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="company-btn company-btn-sm company-btn-ghost"
-          >
-            Đóng
-          </button>
-        </div>
-      </div>
       {cleanup.error !== null && (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="ui-note" data-tone="bad">
           {cleanup.error}
         </p>
       )}
       {plan === null ? (
-        <p className="text-sm text-text-muted">
+        <p className="ui-meta">
           {cleanup.planRequestId === null ? 'Chưa tải kế hoạch.' : 'Đang đọc các máy cloud…'}
         </p>
       ) : (
         <>
-          <p className="text-xs text-text-muted">
-            Chưa chọn gì thì chưa chạy gì. Nhánh lên staging từng cái một; thư mục rác được sao lưu
-            rồi mới dọn, và không bao giờ ép xóa.
+          <p
+            className="text-xs text-text-muted"
+            title="Chưa chọn gì thì chưa chạy gì. Nhánh lên staging từng cái một; thư mục rác được sao lưu rồi mới dọn, và không bao giờ ép xóa."
+          >
+            Sao lưu trước khi dọn, không ép xóa.
           </p>
-          <div className="space-y-1">
-            <h3 className="text-xs font-semibold text-text">
-              Nhánh có việc dở ({plan.staging.length})
-            </h3>
+          <Section title="Nhánh có việc dở" aside={plan.staging.length}>
             {plan.staging.length === 0 ? (
-              <p className="text-xs text-text-muted">Không có.</p>
+              <p className="ui-meta">Không có.</p>
             ) : (
-              <ul className="space-y-1">
+              <ul className="ui-list">
                 {plan.staging.map((item) => (
                   <ItemRow
                     key={keyOf(item)}
@@ -185,13 +188,12 @@ export function CleanupDialog({
                 ))}
               </ul>
             )}
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-xs font-semibold text-text">Thư mục rác ({plan.junk.length})</h3>
+          </Section>
+          <Section title="Thư mục rác" aside={plan.junk.length}>
             {plan.junk.length === 0 ? (
-              <p className="text-xs text-text-muted">Không có.</p>
+              <p className="ui-meta">Không có.</p>
             ) : (
-              <ul className="space-y-1">
+              <ul className="ui-list">
                 {plan.junk.map((item) => (
                   <ItemRow
                     key={keyOf(item)}
@@ -203,17 +205,17 @@ export function CleanupDialog({
                 ))}
               </ul>
             )}
-          </div>
+          </Section>
           {plan.kept.length > 0 && (
             <details className="text-xs">
               <summary className="cursor-pointer text-text-muted">
                 Giữ lại, không đụng tới ({plan.kept.length})
               </summary>
-              <ul className="mt-1 space-y-1">
+              <ul className="ui-list mt-1">
                 {plan.kept.map((item) => (
-                  <li key={keyOf(item)} className="text-text-muted">
-                    <span className="font-mono">{item.branch ?? item.path}</span> · {item.machine} ·{' '}
-                    {item.reason}
+                  <li key={keyOf(item)} className="px-2 py-1 break-words text-text-muted">
+                    <span className="font-mono text-text">{item.branch ?? item.path}</span>{' '}
+                    {item.machine}: {item.reason}
                   </li>
                 ))}
               </ul>
@@ -222,7 +224,7 @@ export function CleanupDialog({
         </>
       )}
       {view.blocked.length > 0 && (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="ui-note" data-tone="bad">
           Chưa thể bắt đầu:{' '}
           {view.blocked
             .map(
@@ -233,28 +235,21 @@ export function CleanupDialog({
           . Bỏ tick một trong hai hoặc gỡ xung đột trước.
         </p>
       )}
-      <button
-        type="button"
-        disabled={!view.canStart || running}
-        onClick={start}
-        className="company-btn company-btn-md company-btn-primary"
-      >
-        Bắt đầu
-      </button>
       {run !== null && <ProgressList events={run.events} />}
       {run?.done != null && (
-        <div role="status" className="space-y-1 text-xs">
+        <div role="status" className="flex flex-col gap-1.5 text-xs">
           {run.done.refused !== undefined && <p className="text-danger">{run.done.refused}</p>}
-          <p className="text-text">
-            {run.done.staged} nhánh đã lên staging · {run.done.cleaned} thư mục đã dọn ·{' '}
-            {run.done.failed} lỗi · {run.done.skipped} bỏ qua.
-          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <Chip tone="good">{run.done.staged} nhánh đã lên staging</Chip>
+            <Chip>{run.done.cleaned} thư mục đã dọn</Chip>
+            <Chip tone={run.done.failed > 0 ? 'bad' : 'plain'}>{run.done.failed} lỗi</Chip>
+            <Chip>{run.done.skipped} bỏ qua</Chip>
+          </div>
           <p className="text-text-muted">
-            Chưa có gì được đưa lên main hay production. Muốn đưa lên production, bạn cần ra lệnh
-            riêng.
+            Chưa lên main hay production. Muốn lên production, bạn cần ra lệnh riêng.
           </p>
         </div>
       )}
-    </section>
+    </DialogFrame>
   );
 }

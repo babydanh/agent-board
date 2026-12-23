@@ -62,17 +62,17 @@ export function UsageSparkline({ series, label, sinceMs, endMs }: UsageSparkline
 
   const reading = hovered ?? latest;
   const readingText = `${formatPercent(reading.usedFraction)} lúc ${WHEN_FORMAT.format(reading.at)}${
-    reading.reset ? ' · đã đặt lại' : ''
+    reading.reset ? ', đã đặt lại' : ''
   }`;
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <p className="text-2xs tabular-nums text-text-secondary" aria-live="polite">
+      <p className="text-xs tabular-nums text-text-secondary" aria-live="polite">
         {hovered === null ? 'Mới nhất: ' : ''}
         {readingText}
       </p>
       <div
-        className="relative h-16 w-full touch-pan-y overflow-hidden rounded-(--company-radius-sm) bg-well"
+        className="relative h-16 w-full touch-pan-y overflow-hidden rounded-xl bg-well"
         onPointerMove={readPointer}
         onPointerDown={readPointer}
         onPointerLeave={clearHover}

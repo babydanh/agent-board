@@ -40,7 +40,7 @@ export function UsageTable<Row>({
   rowKey,
 }: UsageTableProps<Row>) {
   const [sort, setSort] = useState<SortState>({ key: defaultKey, dir: 'desc' });
-  if (rows.length === 0) return <p className="text-xs text-text-muted">Chưa có dữ liệu.</p>;
+  if (rows.length === 0) return <p className="ui-meta">Chưa có dữ liệu.</p>;
 
   const sorted = sortRows(rows, sort.key, sort.dir, (row, key) => {
     const column = columns.find((candidate) => candidate.key === key);
@@ -57,7 +57,7 @@ export function UsageTable<Row>({
   };
 
   return (
-    <div className="max-h-[26rem] overflow-auto rounded-(--company-radius-sm)">
+    <div className="max-h-[26rem] overflow-auto rounded-xl">
       <table className="w-full min-w-[30rem] border-collapse text-xs">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -75,7 +75,7 @@ export function UsageTable<Row>({
                   key={column.key}
                   scope="col"
                   aria-sort={ariaSort}
-                  className={`sticky top-0 z-[1] bg-raised px-3 py-2 font-normal text-text-muted ${align}`}
+                  className={`sticky top-0 z-[1] bg-panel px-3 py-2 font-medium text-text-muted ${align}`}
                 >
                   <button
                     type="button"
@@ -92,7 +92,7 @@ export function UsageTable<Row>({
         </thead>
         <tbody>
           {sorted.map((row) => (
-            <tr key={rowKey(row)} className="even:bg-panel hover:bg-hover">
+            <tr key={rowKey(row)} className="hover:bg-raised">
               {columns.map((column) => {
                 const align = column.align === 'end' ? 'text-right' : 'text-left';
                 return (

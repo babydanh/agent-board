@@ -12,6 +12,7 @@ import {
   type UsageHistoryDays,
   type UsageStatsRange,
 } from '../../usage/usageState.js';
+import { Choices } from '../ui.js';
 
 const TAB_LABELS: Record<UsageTab, string> = {
   overview: 'Tổng quan',
@@ -38,52 +39,32 @@ export function UsageTabBar({
 }: UsageTabBarProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div
-        role="group"
-        aria-label="Trang sử dụng"
-        className="inline-flex rounded-(--company-radius-md) bg-well p-0.5"
-      >
-        {USAGE_TABS.map((option) => (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={option === tab}
-            onClick={() => onSelectTab(option)}
-            className="touch-target rounded-(--company-radius-sm) px-3 py-1.5 text-xs text-text-muted hover:text-text aria-pressed:bg-raised aria-pressed:text-text"
-          >
-            {TAB_LABELS[option]}
-          </button>
-        ))}
-      </div>
-      {tab === 'overview' && (
-        <div role="group" aria-label="Khoảng thời gian" className="flex flex-wrap gap-1">
-          {USAGE_STATS_RANGES.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={option === range}
-              onClick={() => onSelectRange(option)}
-              className="company-toggle touch-target text-xs"
-            >
-              {STATS_RANGE_LABELS[option]}
-            </button>
-          ))}
-        </div>
-      )}
-      {tab !== 'overview' && (
-        <div role="group" aria-label="Khoảng thời gian" className="flex flex-wrap gap-1">
-          {USAGE_HISTORY_DAYS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={option === days}
-              onClick={() => onSelectDays(option)}
-              className="company-toggle touch-target text-xs"
-            >
-              {HISTORY_DAY_LABELS[option]}
-            </button>
-          ))}
-        </div>
+      <Choices
+        label="Trang sử dụng"
+        items={USAGE_TABS.map((option) => ({ id: option, label: TAB_LABELS[option] }))}
+        active={tab}
+        onPick={onSelectTab}
+      />
+      {tab === 'overview' ? (
+        <Choices
+          label="Khoảng thời gian"
+          items={USAGE_STATS_RANGES.map((option) => ({
+            id: option,
+            label: STATS_RANGE_LABELS[option],
+          }))}
+          active={range}
+          onPick={onSelectRange}
+        />
+      ) : (
+        <Choices
+          label="Khoảng thời gian"
+          items={USAGE_HISTORY_DAYS.map((option) => ({
+            id: option,
+            label: HISTORY_DAY_LABELS[option],
+          }))}
+          active={days}
+          onPick={onSelectDays}
+        />
       )}
     </div>
   );

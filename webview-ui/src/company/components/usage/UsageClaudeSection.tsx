@@ -24,7 +24,7 @@ import { UsageTimeChart } from './UsageTimeChart.js';
 const WINDOW_NOTE: Record<UsageStatsRange, string> = {
   '7d': '7 ngày gần nhất',
   '30d': '30 ngày gần nhất',
-  all: '30 ngày gần nhất · Claude Code chỉ giữ transcript khoảng 30 ngày',
+  all: '30 ngày gần nhất',
 };
 
 const tokenColumn = (
@@ -73,7 +73,18 @@ export function UsageClaudeSection({ slot, range, ompAccounts }: UsageClaudeSect
   return (
     <UsageSection hasData={data !== null} loading={slot.loading} errorMessage={slot.errorMessage}>
       {data !== null && (
-        <UsageCard title="Claude Code theo tài khoản" aside={WINDOW_NOTE[range]}>
+        <UsageCard
+          title="Claude Code theo tài khoản"
+          aside={
+            <span
+              {...(range === 'all'
+                ? { title: 'Claude Code chỉ giữ transcript khoảng 30 ngày' }
+                : {})}
+            >
+              {WINDOW_NOTE[range]}
+            </span>
+          }
+        >
           <ClaudeBody data={data} ompAccounts={ompAccounts} />
         </UsageCard>
       )}
@@ -94,14 +105,14 @@ function ClaudeBody({
   const unmapped = used.some((row) => row.account === undefined);
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-xs text-text">{accountCountText(data.accounts, ompAccounts)}</p>
+      <p className="ui-meta">{accountCountText(data.accounts, ompAccounts)}</p>
       {progress !== null && (
-        <p role="status" className="text-2xs text-caution">
+        <p role="status" className="ui-note" data-tone="warn">
           {progress}
         </p>
       )}
       {empty !== null ? (
-        <p className="text-xs text-text-muted">{empty}</p>
+        <p className="ui-meta">{empty}</p>
       ) : (
         <>
           <UsageTable
@@ -112,25 +123,37 @@ function ClaudeBody({
             rowKey={(row) => row.account ?? ''}
           />
           {unmapped && (
-            <p className="text-2xs text-text-muted">
-              "Không rõ tài khoản": phiên không có trong ~/.claude-session-acc.json (tệp này chỉ ghi
-              khi đổi tài khoản bằng doi_claude), nên không gán bừa cho tài khoản nào.
+            <p
+              className="text-xs text-text-muted"
+              title="Phiên không có trong ~/.claude-session-acc.json (tệp này chỉ ghi khi đổi tài khoản bằng doi_claude), nên không gán bừa cho tài khoản nào."
+            >
+              "Không rõ tài khoản": phiên chưa được ghi tài khoản
             </p>
           )}
-          <div className="grid gap-3 lg:grid-cols-2">
-            {used.map((row) => (
-              <div key={row.account ?? ''} className="flex min-w-0 flex-col gap-1.5">
-                <h3 className="text-xs font-semibold text-text">
-                  {claudeAccountLabel(row)} · {formatTokens(claudeTokenTotal(row.tokens))} token
-                </h3>
-                <UsageTimeChart
-                  points={claudeDailyPoints(row)}
-                  showCost={false}
-                  label={`Token mỗi ngày của ${claudeAccountLabel(row)}`}
-                />
+          {used.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-xs text-text-muted">
+                Biểu đồ theo tài khoản
+              </summary>
+              <div className="mt-2 grid gap-3 lg:grid-cols-2">
+                {used.map((row) => (
+                  <div key={row.account ?? ''} className="flex min-w-0 flex-col gap-1.5">
+                    <h3 className="ui-section-title">
+                      {claudeAccountLabel(row)}
+                      <span className="ui-count">
+                        {formatTokens(claudeTokenTotal(row.tokens))} token
+                      </span>
+                    </h3>
+                    <UsageTimeChart
+                      points={claudeDailyPoints(row)}
+                      showCost={false}
+                      label={`Token mỗi ngày của ${claudeAccountLabel(row)}`}
+                    />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </details>
+          )}
         </>
       )}
     </div>

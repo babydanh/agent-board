@@ -1,3 +1,5 @@
+import './fleet.css';
+
 import type {
   FleetMachineSnapshot,
   FleetSnapshotMessage,
@@ -5,6 +7,7 @@ import type {
   GitGuardRisk,
   GitGuardWorktree,
 } from '../../../../core/src/messages.js';
+import { Chip, Group, IconButton, Page, RowWords } from '../components/ui.js';
 import { fleetStore } from './fleetClient.js';
 import { useFleetState } from './fleetStore.js';
 import { classifyWorktreeShelf, type WorktreeShelfCategory } from './worktreeShelf.js';
@@ -100,111 +103,111 @@ function commandSuggestion(risk: GitGuardRisk, worktree?: GitGuardWorktree): str
   }
 }
 
-function RiskRows({
-  risks,
-  worktree,
-}: {
-  risks: readonly GitGuardRisk[];
-  worktree?: GitGuardWorktree;
-}) {
-  if (risks.length === 0) return null;
+function RiskRow({ risk, worktree }: { risk: GitGuardRisk; worktree?: GitGuardWorktree }) {
+  const red = risk.level === 'red';
   return (
-    <ul className="mt-2 space-y-2">
-      {risks.map((risk) => (
-        <li
-          key={`${risk.kind}:${risk.path}`}
-          className={`rounded border px-3 py-2 text-sm ${risk.level === 'red' ? 'border-danger/30 bg-danger/12' : 'border-warning/30 bg-warning/10'}`}
-        >
-          <p className={risk.level === 'red' ? 'text-danger' : 'text-warning'}>
-            <strong>
-              {risk.level === 'red' ? 'ĐỎ' : 'VÀNG'} · {RISK_LABELS[risk.kind]}
-            </strong>{' '}
-            — {risk.detail}
-          </p>
-          <p className="mt-1 text-xs text-text-muted">
-            Gợi ý: <code className="break-all">{commandSuggestion(risk, worktree)}</code>
-          </p>
-        </li>
-      ))}
-    </ul>
+    <li className="ui-row fleet-row">
+      <Chip tone={red ? 'bad' : 'warn'}>{red ? 'Đỏ' : 'Vàng'}</Chip>
+      <RowWords
+        name={RISK_LABELS[risk.kind]}
+        meta={<span title={`${risk.detail} (${risk.path})`}>{risk.detail}</span>}
+      />
+      <code
+        className="ui-code fleet-more py-1.5 break-all select-all"
+        title="Lệnh gợi ý"
+        aria-label="Lệnh gợi ý"
+      >
+        {commandSuggestion(risk, worktree)}
+      </code>
+    </li>
+  );
+}
+
+function WorktreeRow({ worktree }: { worktree: GitGuardWorktree }) {
+  return (
+    <li className="ui-row fleet-row">
+      <RowWords
+        name={
+          <span className="font-mono" title={worktree.path}>
+            {worktree.path}
+          </span>
+        }
+        meta={<span className="font-mono">{worktree.branch ?? 'detached'}</span>}
+      />
+      {worktree.unpushed > 0 && (
+        <Chip tone={worktree.backedUp ? 'warn' : 'bad'}>
+          {worktree.backedUp ? 'đã sao lưu' : 'chưa sao lưu'}
+        </Chip>
+      )}
+      <p className="fleet-more text-xs text-text-muted tabular-nums">
+        {worktree.unpushed} commit chưa đẩy, {worktree.dirty} tệp đổi,{' '}
+        {worktree.ignored ?? 'chưa rõ'} tệp bị bỏ qua, idle {worktree.idleDays} ngày
+      </p>
+      {worktree.unpushedSubjects.length > 0 && (
+        <ul className="fleet-more text-xs break-words text-text-secondary">
+          {worktree.unpushedSubjects.map((subject, index) => (
+            <li key={index}>{subject}</li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
 function MachineRisks({ source }: { source: GuardSource }) {
   const report = source.report;
-  const machineRisks = report.risks.length;
   const red = report.risks.filter((risk) => risk.level === 'red').length;
   return (
-    <details className="rounded border border-hairline bg-panel">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
-        <strong>{source.machine === 'local' ? 'Máy local' : source.machine}</strong>
-        <span className="text-xs text-text-muted">Quét lúc {scanTime(report.scannedAt)}</span>
-        <span className="ml-auto text-xs text-text-secondary">{machineRisks} rủi ro</span>
-        {red > 0 && (
-          <span className="rounded-full bg-danger/12 px-2 text-xs text-danger">{red} đỏ</span>
-        )}
-      </summary>
-      <div className="space-y-2 border-t border-hairline p-3">
-        {report.repos.map((repo) => {
-          const repoRiskCount = reportRisks(report, repo.repo).length;
-          return (
-            <details key={repo.repo} className="rounded border border-hairline">
-              <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
-                <span className="break-all font-mono">{repo.repo}</span>
-                <span className="ml-auto text-xs text-text-muted">
-                  {repo.worktrees.length} worktree · {repoRiskCount} rủi ro
-                </span>
-              </summary>
-              <div className="space-y-3 border-t border-hairline p-3">
-                {repo.worktrees.map((worktree) => {
-                  const risks = reportRisks(report, repo.repo, worktree.path);
+    <Group
+      title={source.machine === 'local' ? 'Máy local' : source.machine}
+      count={report.risks.length}
+      actions={
+        <>
+          {red > 0 && <Chip tone="bad">{red} đỏ</Chip>}
+          <span className="ui-count">Quét lúc {scanTime(report.scannedAt)}</span>
+        </>
+      }
+    >
+      {report.repos.map((repo) => {
+        const risks = reportRisks(report, repo.repo);
+        return (
+          <section key={repo.repo} className="flex min-w-0 flex-col gap-0.5" aria-label={repo.repo}>
+            {risks.length > 0 && (
+              <ul className="ui-list">
+                {risks.map((risk) => {
+                  const worktree = repo.worktrees.find(
+                    (entry) => pathKey(entry.path) === pathKey(risk.path),
+                  );
                   return (
-                    <section
-                      key={worktree.path}
-                      className="rounded border border-hairline px-3 py-2"
-                    >
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <strong className="break-all font-mono text-text">{worktree.path}</strong>
-                        <span className="rounded bg-well px-1.5 py-0.5 text-text-secondary">
-                          {worktree.branch ?? 'detached'}
-                        </span>
-                        <span className="text-text-muted">
-                          {worktree.unpushed} commit chưa đẩy · {worktree.dirty} tệp đổi ·{' '}
-                          {worktree.ignored ?? 'chưa rõ'} tệp bị bỏ qua · idle {worktree.idleDays}{' '}
-                          ngày
-                        </span>
-                        {worktree.unpushed > 0 && (
-                          <span className={worktree.backedUp ? 'text-warning' : 'text-danger'}>
-                            {worktree.backedUp ? 'đã sao lưu' : 'chưa sao lưu'}
-                          </span>
-                        )}
-                      </div>
-                      {worktree.unpushedSubjects.length > 0 && (
-                        <p className="mt-1 break-words text-xs text-text-muted">
-                          Commit: {worktree.unpushedSubjects.join(' · ')}
-                        </p>
-                      )}
-                      <RiskRows risks={risks} worktree={worktree} />
-                    </section>
+                    <RiskRow
+                      key={`${risk.kind}:${risk.path}`}
+                      risk={risk}
+                      {...(worktree === undefined ? {} : { worktree })}
+                    />
                   );
                 })}
-                <RiskRows
-                  risks={reportRisks(report, repo.repo).filter(
-                    (risk) =>
-                      !repo.worktrees.some(
-                        (worktree) => pathKey(worktree.path) === pathKey(risk.path),
-                      ),
-                  )}
-                />
-              </div>
+              </ul>
+            )}
+            <details>
+              <summary className="ui-row cursor-pointer">
+                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={repo.repo}>
+                  {repo.repo}
+                </span>
+                <span className="ui-count">
+                  {repo.worktrees.length} worktree, {risks.length} rủi ro
+                </span>
+              </summary>
+              <ul className="ui-list pl-3">
+                {repo.worktrees.map((worktree) => (
+                  <WorktreeRow key={worktree.path} worktree={worktree} />
+                ))}
+              </ul>
             </details>
-          );
-        })}
-        {report.repos.length === 0 && (
-          <p className="text-sm text-text-muted">Chưa tìm thấy repository.</p>
-        )}
-      </div>
-    </details>
+          </section>
+        );
+      })}
+      {report.repos.length === 0 && <p className="ui-meta">Chưa tìm thấy repository.</p>}
+    </Group>
   );
 }
 
@@ -229,44 +232,48 @@ const SHELVES: readonly { readonly category: WorktreeShelfCategory; readonly tit
 
 function WorktreeShelf({ entries }: { entries: readonly ShelfEntry[] }) {
   return (
-    <details className="rounded border border-hairline bg-panel">
-      <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
-        Kệ worktree · {entries.length}
+    <details className="ui-group">
+      <summary
+        className="ui-group-title"
+        title="Rác được tự dọn theo luật an toàn: local qua who.py prune --yes, cloud không dùng --force và giữ nhánh."
+      >
+        Kệ worktree <span className="ui-count">{entries.length}</span>
       </summary>
-      <div className="space-y-4 border-t border-hairline p-3">
-        <p className="text-xs text-text-muted">
-          Rác được tự dọn theo luật an toàn: local qua who.py prune --yes, cloud không dùng --force
-          và giữ nhánh.
-        </p>
-        {SHELVES.map(({ category, title }) => {
-          const rows = entries.filter((entry) => entry.category === category);
-          return (
-            <section key={category} className="space-y-2">
-              <h3 className="text-xs font-semibold text-text-secondary">
-                {title} · {rows.length}
-              </h3>
-              {rows.length === 0 ? (
-                <p className="text-xs text-text-muted">Không có worktree.</p>
-              ) : (
-                <ul className="space-y-1">
-                  {rows.map(({ machine, repo, worktree }) => (
-                    <li
-                      key={`${machine}:${worktree.path}`}
-                      className="rounded bg-well px-3 py-2 text-xs"
-                    >
-                      <p className="break-all font-mono text-text">{worktree.path}</p>
-                      <p className="mt-1 text-text-muted">
-                        {machine} · {repo} · {worktree.branch ?? 'detached'} · idle{' '}
-                        {worktree.idleDays} ngày
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          );
-        })}
-      </div>
+      {SHELVES.map(({ category, title }) => {
+        const rows = entries.filter((entry) => entry.category === category);
+        return (
+          <section key={category} className="ui-section">
+            <h3 className="ui-section-title">
+              {title} <span className="ui-count">{rows.length}</span>
+            </h3>
+            {rows.length === 0 ? (
+              <p className="ui-meta">Không có worktree.</p>
+            ) : (
+              <ul className="ui-list">
+                {rows.map(({ machine, repo, worktree }) => (
+                  <li key={`${machine}:${worktree.path}`} className="ui-row">
+                    <RowWords
+                      name={
+                        <span className="font-mono" title={worktree.path}>
+                          {worktree.path}
+                        </span>
+                      }
+                      meta={
+                        <span title={`${machine}, ${repo}`}>
+                          {machine}, {repo}, {worktree.branch ?? 'detached'}
+                        </span>
+                      }
+                    />
+                    <span className="ui-count" title="Số ngày không hoạt động">
+                      {worktree.idleDays} ngày
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
     </details>
   );
 }
@@ -283,65 +290,51 @@ export function GuardView() {
     snapshot?.machines.filter((machine) => machine.guard === undefined) ?? [];
 
   return (
-    <div className="company-shell-page flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold text-text">Rủi ro mất code</h1>
-          <p className="text-xs text-text-muted">
-            Local và cloud · tự sao lưu commit chưa đẩy · cập nhật fleet định kỳ.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => fleetStore.requestFleet()}
-          className="company-btn company-btn-md company-btn-ghost touch-target shrink-0"
-        >
-          Làm mới
-        </button>
-      </header>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        <div className="flex flex-wrap gap-2 text-sm" aria-live="polite">
-          <span className="rounded-full bg-danger/12 px-2 py-1 text-danger">Đỏ · {red}</span>
-          <span className="rounded-full bg-warning/10 px-2 py-1 text-warning">Vàng · {yellow}</span>
-        </div>
-        {snapshot?.hubError && (
-          <p
-            role="alert"
-            className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
-          >
-            Không lấy được báo cáo từ hub cloud: {snapshot.hubError} Dữ liệu máy local vẫn được hiển
-            thị.
-          </p>
-        )}
-        {snapshot === null && fleet.error !== null && (
-          <p
-            role="alert"
-            className="rounded border border-danger/30 bg-danger/12 px-3 py-2 text-sm text-danger"
-          >
-            {fleet.error}
-          </p>
-        )}
-        {snapshot === null && fleet.latestRequestId !== null && (
-          <p role="status" className="text-sm text-text-muted">
-            Đang tải báo cáo git guard…
-          </p>
-        )}
-        {snapshot !== null && allSources.length === 0 && (
-          <p className="text-sm text-text-muted">Chưa có máy nào gửi báo cáo git guard.</p>
-        )}
-        {machinesWithoutGuard.length > 0 && (
-          <p className="text-xs text-text-muted">
-            Chưa nhận được git guard từ:{' '}
-            {machinesWithoutGuard.map((machine) => machine.agentId).join(', ')}.
-          </p>
-        )}
-        {snapshot !== null &&
-          allSources.map((source) => <MachineRisks key={source.machine} source={source} />)}
-        {snapshot !== null && risks.length === 0 && allSources.length > 0 && (
-          <p className="text-sm text-status-success">Chưa phát hiện rủi ro mất code.</p>
-        )}
-        {snapshot !== null && <WorktreeShelf entries={shelf} />}
-      </div>
-    </div>
+    <Page
+      title="Rủi ro mất code"
+      actions={
+        <>
+          <span className="flex gap-1.5" aria-live="polite">
+            <Chip tone={red > 0 ? 'bad' : 'plain'}>Đỏ {red}</Chip>
+            <Chip tone={yellow > 0 ? 'warn' : 'plain'}>Vàng {yellow}</Chip>
+          </span>
+          <IconButton icon="refresh" label="Làm mới" onClick={() => fleetStore.requestFleet()} />
+        </>
+      }
+    >
+      {snapshot?.hubError && (
+        <p role="alert" className="ui-note" data-tone="warn">
+          Không lấy được báo cáo từ hub cloud: {snapshot.hubError} Dữ liệu máy local vẫn được hiển
+          thị.
+        </p>
+      )}
+      {snapshot === null && fleet.error !== null && (
+        <p role="alert" className="ui-note" data-tone="bad">
+          {fleet.error}
+        </p>
+      )}
+      {snapshot === null && fleet.latestRequestId !== null && (
+        <p role="status" className="ui-meta">
+          Đang tải báo cáo git guard…
+        </p>
+      )}
+      {snapshot !== null && allSources.length === 0 && (
+        <p className="ui-meta">Chưa có máy nào gửi báo cáo git guard.</p>
+      )}
+      {machinesWithoutGuard.length > 0 && (
+        <p className="text-xs break-words text-text-muted">
+          Chưa nhận được git guard từ:{' '}
+          {machinesWithoutGuard.map((machine) => machine.agentId).join(', ')}.
+        </p>
+      )}
+      {snapshot !== null && risks.length === 0 && allSources.length > 0 && (
+        <p className="ui-note" data-tone="good">
+          Chưa phát hiện rủi ro mất code.
+        </p>
+      )}
+      {snapshot !== null &&
+        allSources.map((source) => <MachineRisks key={source.machine} source={source} />)}
+      {snapshot !== null && <WorktreeShelf entries={shelf} />}
+    </Page>
   );
 }

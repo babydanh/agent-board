@@ -21,7 +21,7 @@ import { UsageResetIn } from './UsageResetIn.js';
 import { TONE_TEXT } from './usageToneStyle.js';
 
 const ROW_CLASS =
-  'flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-(--company-radius-sm) px-2 py-1.5 text-left';
+  'flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-2 py-1.5 text-left';
 
 interface UsageLimitRowProps {
   quotaWindow: QuotaWindow;
@@ -42,27 +42,25 @@ export function UsageLimitRow({ quotaWindow, expanded, onToggle, detail }: Usage
     <>
       <span className="flex min-w-0 flex-1 basis-40 items-center gap-1.5">
         <span className="truncate text-xs text-text">{windowSpanName(quotaWindow)}</span>
-        <span className="shrink-0 rounded-full bg-well px-1.5 text-2xs text-text-muted">
-          {windowScopeLabel(quotaWindow)}
-        </span>
+        <span className="ui-chip shrink-0">{windowScopeLabel(quotaWindow)}</span>
       </span>
-      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-text-muted">
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-text-muted">
         <UsageResetIn resetAt={quotaWindow.resetAt} />
         {bar !== null && <Icon name={expanded ? 'chevron-up' : 'chevron-down'} />}
       </span>
       <span className="flex w-full items-center gap-2">
         {bar === null ? (
-          <span className="text-2xs tabular-nums text-text-muted">
+          <span className="text-xs tabular-nums text-text-muted">
             {counts || 'Chưa có số liệu'}
           </span>
         ) : (
           <>
-            <span className="shrink-0 text-2xs tabular-nums text-text-muted">{counts}</span>
+            <span className="shrink-0 text-xs tabular-nums text-text-muted">{counts}</span>
             <span className="min-w-0 flex-1">
               <UsageMeter fraction={bar.fraction} tone={bar.tone} />
             </span>
             <span
-              className={`w-12 shrink-0 text-right text-2xs tabular-nums ${TONE_TEXT[bar.tone]}`}
+              className={`w-12 shrink-0 text-right text-xs tabular-nums ${TONE_TEXT[bar.tone]}`}
             >
               {formatPercent(bar.fraction)}
             </span>
@@ -79,7 +77,7 @@ export function UsageLimitRow({ quotaWindow, expanded, onToggle, detail }: Usage
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className={`${ROW_CLASS} hover:bg-hover`}
+        className={`${ROW_CLASS} hover:bg-raised`}
       >
         {body}
       </button>

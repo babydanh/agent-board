@@ -5,6 +5,8 @@ import { Terminal } from '@xterm/xterm';
 import { useEffect, useRef } from 'react';
 
 import { TERMINAL_FONT_SIZE_PX, TERMINAL_THEME } from '../../constants.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip } from '../components/ui.js';
 import { CLOUD_HISTORY_SCROLLBACK_LINES, historyToTerminal } from './cloudHistoryText.js';
 
 const TERMINAL_FONT_FAMILY = '"Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace';
@@ -70,20 +72,19 @@ export function CloudHistory({
   }, [text, onClose]);
 
   return (
-    <section className="absolute inset-0 z-10 flex min-h-0 flex-col rounded border border-hairline bg-well">
-      <header className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
-        <span className="font-mono text-sm text-text-primary">Lịch sử · {label}</span>
-        <span className="flex-1 truncate text-xs text-text-muted">
-          {truncated ? 'Đã cắt phần cũ nhất. ' : ''}Ảnh chụp lúc bấm; cuộn không trễ. Esc để về
-          terminal.
-        </span>
-        <button
-          type="button"
-          className="company-btn company-btn-sm company-btn-ghost"
-          onClick={onClose}
+    <section className="absolute inset-0 z-10 flex min-h-0 flex-col overflow-hidden rounded-[18px] bg-well">
+      <header className="flex items-center gap-2 bg-panel py-1.5 pr-2 pl-3">
+        <span
+          className="min-w-0 flex-1 truncate text-sm font-semibold text-text"
+          title="Ảnh chụp lúc bấm; cuộn không trễ. Esc để về terminal."
         >
+          Lịch sử <span className="font-mono font-normal text-text-muted">{label}</span>
+        </span>
+        {truncated && <Chip tone="warn">Đã cắt phần cũ nhất</Chip>}
+        <span className="ui-key max-sm:hidden">Esc</span>
+        <CompanyButton type="button" size="sm" onClick={onClose}>
           Về terminal
-        </button>
+        </CompanyButton>
       </header>
       <div ref={host} className="min-h-0 flex-1 p-1" />
     </section>

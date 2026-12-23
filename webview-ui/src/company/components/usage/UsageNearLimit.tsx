@@ -16,7 +16,7 @@ const NEAR_LIMIT_COUNT = 4;
 export function UsageNearLimit({ snapshots }: { snapshots: readonly QuotaSnapshot[] }) {
   const items = nearLimitWindows(snapshots, NEAR_LIMIT_COUNT);
   if (items.length === 0) {
-    return <p className="text-xs text-text-muted">Chưa có giới hạn nào có mức dùng.</p>;
+    return <p className="ui-meta">Chưa có giới hạn nào có mức dùng.</p>;
   }
   return (
     <ul className="flex flex-col gap-3">
@@ -29,8 +29,8 @@ export function UsageNearLimit({ snapshots }: { snapshots: readonly QuotaSnapsho
           >
             <div className="min-w-0">
               <p className="truncate text-xs text-text">{windowName(item.quotaWindow)}</p>
-              <p className="truncate text-2xs text-text-muted">
-                {item.provider} · {item.accountTitle}
+              <p className="ui-meta">
+                {item.provider}, {item.accountTitle}
               </p>
             </div>
             <UsageMeter fraction={item.usedFraction} tone={tone} />
@@ -39,7 +39,7 @@ export function UsageNearLimit({ snapshots }: { snapshots: readonly QuotaSnapsho
             </span>
             <UsageResetIn
               resetAt={item.quotaWindow.resetAt}
-              className="text-right text-2xs text-text-muted"
+              className="text-right text-xs text-text-muted"
             />
           </li>
         );

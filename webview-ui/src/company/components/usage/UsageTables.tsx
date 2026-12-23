@@ -38,7 +38,7 @@ const MODEL_COLUMNS: UsageColumn<UsageStatsModelRow>[] = [
     sortValue: (row) => row.model,
     cell: (row) => (
       <span className="whitespace-nowrap">
-        {row.model} <span className="text-text-muted">· {row.provider}</span>
+        {row.model} <span className="text-text-muted">{row.provider}</span>
       </span>
     ),
   },

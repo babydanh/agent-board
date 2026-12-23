@@ -1,0 +1,11 @@
+/* Rows of the Cloud and risk pages: they wrap instead of squeezing their words. */
+.fleet-row {
+  flex-wrap: wrap;
+}
+.fleet-row > .ui-words {
+  flex-basis: 12rem;
+}
+.fleet-more {
+  flex-basis: 100%;
+  min-width: 0;
+}

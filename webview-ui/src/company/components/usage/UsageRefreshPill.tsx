@@ -4,6 +4,7 @@
  */
 
 import { formatCountdownClock } from '../../usage/usageFormat.js';
+import { Chip } from '../ui.js';
 import { useNowMs } from './useNowMs.js';
 
 interface UsageRefreshPillProps {
@@ -14,12 +15,8 @@ export function UsageRefreshPill({ nextDueAt }: UsageRefreshPillProps) {
   const nowMs = useNowMs(1_000);
   const remainingMs = Math.max(0, nextDueAt() - nowMs);
   return (
-    <span
-      title="Trang tự làm mới số liệu khi đang hiện"
-      className="inline-flex items-center gap-1.5 rounded-full bg-raised px-2.5 py-1 text-2xs tabular-nums text-text-secondary"
-    >
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-status-success" />
-      Tự làm mới · {formatCountdownClock(remainingMs)}
-    </span>
+    <Chip title="Trang tự làm mới số liệu khi đang hiện">
+      Tự làm mới {formatCountdownClock(remainingMs)}
+    </Chip>
   );
 }

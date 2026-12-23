@@ -29,14 +29,14 @@ export function UsageClientSection({ clients }: { clients: readonly UsageClientB
     ...new Set(clients.flatMap((client) => client.metrics.map((metric) => metric.key))),
   ];
   return (
-    <div className="max-h-[26rem] overflow-auto rounded-(--company-radius-sm)">
+    <div className="max-h-[26rem] overflow-auto rounded-xl">
       <table className="w-full min-w-[28rem] border-collapse text-xs">
         <caption className="sr-only">Mức dùng theo máy khách</caption>
         <thead>
           <tr>
             <th
               scope="col"
-              className="sticky top-0 z-[1] bg-raised px-3 py-2 text-left font-normal text-text-muted"
+              className="sticky top-0 z-[1] bg-panel px-3 py-2 text-left font-medium text-text-muted"
             >
               Máy khách
             </th>
@@ -44,7 +44,7 @@ export function UsageClientSection({ clients }: { clients: readonly UsageClientB
               <th
                 key={key}
                 scope="col"
-                className="sticky top-0 z-[1] bg-raised px-3 py-2 text-right font-normal text-text-muted"
+                className="sticky top-0 z-[1] bg-panel px-3 py-2 text-right font-medium text-text-muted"
               >
                 {METRIC_LABELS[key] ?? key}
               </th>
@@ -53,7 +53,7 @@ export function UsageClientSection({ clients }: { clients: readonly UsageClientB
         </thead>
         <tbody>
           {clients.map((client) => (
-            <tr key={client.name} className="even:bg-panel hover:bg-hover">
+            <tr key={client.name} className="hover:bg-raised">
               <th
                 scope="row"
                 className="whitespace-nowrap px-3 py-2 text-left font-normal text-text"

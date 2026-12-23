@@ -31,7 +31,7 @@ export function UsageTimeChart({
   const first = timed[0];
   const last = timed[timed.length - 1];
   if (first === undefined || last === undefined) {
-    return <p className="text-xs text-text-muted">Chưa có dữ liệu trong khoảng này.</p>;
+    return <p className="ui-meta">Chưa có dữ liệu trong khoảng này.</p>;
   }
 
   const maxTokens = timed.reduce((max, point) => Math.max(max, point.tokens), 0);
@@ -59,11 +59,11 @@ export function UsageTimeChart({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-2xs text-text-muted">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-text-muted">
         <span>Cột: token, cao nhất {formatTokens(maxTokens)}</span>
         {showCost && <span>Đường: chi phí đã báo cáo, cao nhất {formatUsd(maxCost)}</span>}
       </div>
-      <div className="min-h-[14rem] w-full flex-1 overflow-hidden rounded-(--company-radius-sm) bg-well">
+      <div className="min-h-[12rem] w-full flex-1 overflow-hidden rounded-xl bg-well">
         <svg
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
           preserveAspectRatio="none"
@@ -86,7 +86,7 @@ export function UsageTimeChart({
           )}
         </svg>
       </div>
-      <div className="flex justify-between text-2xs tabular-nums text-text-muted">
+      <div className="flex justify-between text-xs tabular-nums text-text-muted">
         <span>{WHEN_FORMAT.format(first.at)}</span>
         <span>{WHEN_FORMAT.format(last.at)}</span>
       </div>

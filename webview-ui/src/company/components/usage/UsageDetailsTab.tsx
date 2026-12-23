@@ -4,6 +4,8 @@
  * burn over the history window follows when the server reports clients.
  */
 
+import { Fragment } from 'react';
+
 import type {
   UsageHistoryMessage,
   UsageStatsMessage,
@@ -39,20 +41,22 @@ export function UsageDetailsTab({ stats, history, days, range }: UsageDetailsTab
         errorMessage={stats.errorMessage}
       >
         {data !== null && (
-          <div className="grid gap-4 lg:grid-cols-2">
-            <UsageCard title="Chi phí theo loại" aside={`omp · ${STATS_RANGE_LABELS[range]}`}>
-              <UsageCostBreakdown points={data.costSeries} totals={data.overall} />
-            </UsageCard>
-            <UsageCard title="Chỉ số khác">
-              <ExtraFigures totals={data.overall} />
-            </UsageCard>
+          <div className="flex flex-col gap-4">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <UsageCard title="Chi phí theo loại" aside={`omp, ${STATS_RANGE_LABELS[range]}`}>
+                <UsageCostBreakdown points={data.costSeries} totals={data.overall} />
+              </UsageCard>
+              <UsageCard title="Chỉ số khác">
+                <ExtraFigures totals={data.overall} />
+              </UsageCard>
+            </div>
             <UsageTables data={data} />
             <ModelPerformanceTable points={data.modelPerformanceSeries} />
           </div>
         )}
       </UsageSection>
       {history.errorMessage !== null && (
-        <p role="alert" className="text-2xs text-danger">
+        <p role="alert" className="ui-note" data-tone="bad">
           {history.errorMessage}
         </p>
       )}
@@ -78,12 +82,12 @@ function ExtraFigures({ totals }: { totals: UsageStatsTotals }) {
     { label: 'Tốc độ trung bình', value: speedText(totals.avgTokensPerSecond ?? null) },
   ];
   return (
-    <dl className="grid gap-3 sm:grid-cols-2">
+    <dl className="ui-facts">
       {figures.map((figure) => (
-        <div key={figure.label} className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-2xs text-text-muted">{figure.label}</dt>
-          <dd className="text-xs tabular-nums text-text">{figure.value}</dd>
-        </div>
+        <Fragment key={figure.label}>
+          <dt>{figure.label}</dt>
+          <dd className="text-right tabular-nums">{figure.value}</dd>
+        </Fragment>
       ))}
     </dl>
   );

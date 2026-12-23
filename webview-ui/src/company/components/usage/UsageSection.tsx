@@ -16,12 +16,12 @@ export function UsageSection({ hasData, loading, errorMessage, children }: Usage
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {loading && (
-        <span role="status" className="text-2xs text-text-muted">
+        <span role="status" className="ui-meta">
           Đang tải…
         </span>
       )}
       {errorMessage !== null && (
-        <p role="alert" className="text-2xs text-danger">
+        <p role="alert" className="ui-note" data-tone="bad">
           {errorMessage}
           {hasData ? ' Đang hiện dữ liệu lần trước.' : ''}
         </p>
@@ -29,7 +29,7 @@ export function UsageSection({ hasData, loading, errorMessage, children }: Usage
       {hasData ? (
         children
       ) : !loading && errorMessage === null ? (
-        <p className="text-xs text-text-muted">Chưa có dữ liệu.</p>
+        <p className="ui-meta">Chưa có dữ liệu.</p>
       ) : null}
     </div>
   );

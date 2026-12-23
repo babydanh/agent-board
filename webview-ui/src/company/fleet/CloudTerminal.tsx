@@ -13,6 +13,8 @@ import {
   TERMINAL_THEME,
 } from '../../constants.js';
 import { serverToken } from '../../transport/serverToken.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { IconButton } from '../components/ui.js';
 import { shouldOpenHistory } from './cloudHistoryTrigger.js';
 import { registerCloudInput } from './cloudInput.js';
 import { exitScreen } from './cloudTerminalExit.js';
@@ -273,38 +275,35 @@ export function CloudTerminal({
   return (
     // `fill`: in the detail drawer the terminal takes all the height it is given, not a fixed 420px.
     <section
-      className={`flex flex-col rounded border border-hairline bg-well ${fill ? 'min-h-0 flex-1' : 'min-h-[420px]'}`}
+      className={`flex flex-col overflow-hidden rounded-[18px] bg-well ${fill ? 'min-h-0 flex-1' : 'min-h-[420px]'}`}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
-        <span className="min-w-0 shrink truncate font-mono text-sm text-text-primary" title={label}>
+      <header className="flex items-center gap-2 bg-panel py-1.5 pr-2 pl-3">
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-sm text-text"
+          title={`${label}. Thoát khung không tắt agent. Thoát tmux: Ctrl+B rồi D.`}
+          aria-description="Thoát khung không tắt agent. Thoát tmux: Ctrl+B rồi D."
+        >
           {label}
         </span>
-        <span className="min-w-0 flex-1 truncate text-xs text-text-muted">
-          {view.phase === 'live'
-            ? 'Thoát khung không tắt agent. Thoát tmux: Ctrl+B rồi D.'
-            : PHASE_TITLE[view.phase]}
-        </span>
+        {view.phase !== 'live' && (
+          <span className="min-w-0 truncate text-xs text-text-muted">
+            {PHASE_TITLE[view.phase]}
+          </span>
+        )}
         {onHistory && (
-          <button
+          <CompanyButton
             type="button"
+            size="sm"
             disabled={historyBusy}
-            className="company-btn company-btn-sm company-btn-ghost shrink-0 whitespace-nowrap"
+            className="shrink-0 whitespace-nowrap"
             onClick={onHistory}
             title="Tải lịch sử một lần rồi cuộn trên máy bạn, không trễ"
           >
             {historyBusy ? 'Đang tải…' : 'Lịch sử'}
-          </button>
+          </CompanyButton>
         )}
         <MoreMenu onReconnect={reconnectNow} onRestart={onRestart} restartBusy={restartBusy} />
-        {onClose && (
-          <button
-            type="button"
-            className="company-btn company-btn-sm company-btn-ghost shrink-0 whitespace-nowrap"
-            onClick={onClose}
-          >
-            Đóng
-          </button>
-        )}
+        {onClose && <IconButton icon="close" label="Đóng" onClick={onClose} />}
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={host} className="min-h-0 flex-1 p-1" />
@@ -348,25 +347,28 @@ function TerminalOverlay({ view, onReconnect }: { view: View; onReconnect?: () =
       role="status"
       aria-live="polite"
     >
-      <div className="pointer-events-auto flex max-w-md flex-col items-center gap-2 rounded border border-hairline bg-well px-4 py-3 text-center text-sm text-text-primary shadow-lg">
+      <div className="ui-menu pointer-events-auto max-w-md items-center gap-2 px-4 py-3 text-center">
         {waiting ? (
           <>
             <span>
               {view.phase === 'retrying' ? `${view.note} Đang tự nối lại…` : view.note}{' '}
-              <span className="text-text-muted">{seconds} giây</span>
+              <span className="text-text-muted tabular-nums">{seconds} giây</span>
             </span>
-            <span className="text-xs text-text-muted">
-              Máy đang ngủ thì mất 1–2 phút. Agent trên máy vẫn chạy trong tmux.
+            <span
+              className="text-xs text-text-muted"
+              title="Máy đang ngủ thì mất 1–2 phút. Agent trên máy vẫn chạy trong tmux."
+            >
+              Máy ngủ mất 1–2 phút
             </span>
           </>
         ) : (
           <>
             <span>{view.note}</span>
-            <span className="text-xs text-text-muted">Agent trên máy vẫn chạy trong tmux.</span>
+            <span className="text-xs text-text-muted">Agent vẫn chạy trong tmux</span>
             {onReconnect && (
-              <button type="button" className="company-btn company-btn-sm" onClick={onReconnect}>
+              <CompanyButton type="button" size="sm" variant="accent" onClick={onReconnect}>
                 Nối lại
-              </button>
+              </CompanyButton>
             )}
           </>
         )}
@@ -409,27 +411,20 @@ function MoreMenu({
   };
   return (
     <div ref={root} className="relative shrink-0">
-      <button
-        type="button"
-        className="company-btn company-btn-sm company-btn-ghost whitespace-nowrap"
+      <IconButton
+        icon="more"
+        label="Thêm thao tác"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Thêm thao tác"
-        title="Thêm thao tác"
         onClick={() => setOpen((current) => !current)}
-      >
-        ⋯
-      </button>
+      />
       {open && (
-        <div
-          role="menu"
-          className="absolute right-0 top-full z-20 mt-1 flex flex-col whitespace-nowrap rounded border border-hairline bg-well py-1 text-sm shadow-lg"
-        >
+        <div role="menu" className="ui-menu absolute top-full right-0 z-20 mt-1 whitespace-nowrap">
           {onReconnect && (
             <button
               type="button"
               role="menuitem"
-              className="px-3 py-1.5 text-left text-text-primary hover:bg-hairline"
+              className="ui-menu-item"
               onClick={pick(onReconnect)}
               title="Mở lại kết nối tới phiên này (agent trên máy vẫn chạy trong tmux)"
             >
@@ -441,7 +436,7 @@ function MoreMenu({
               type="button"
               role="menuitem"
               disabled={restartBusy}
-              className="px-3 py-1.5 text-left text-text-primary hover:bg-hairline disabled:opacity-50"
+              className="ui-menu-item"
               onClick={pick(onRestart)}
               title="Tắt Claude rồi mở lại đúng hội thoại cũ (dùng khi màn hình đen hoặc đứng)"
             >

@@ -34,7 +34,9 @@ export function UsageCostBreakdown({
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-xs tabular-nums text-text">{costLabel(totals)}</p>
+      <p className="text-right text-base font-semibold tabular-nums text-text">
+        {costLabel(totals)}
+      </p>
       {showRows && (
         <ul className="flex flex-col gap-2">
           {rows.map((row) => {
@@ -42,12 +44,15 @@ export function UsageCostBreakdown({
               breakdown.total > 0 ? Math.min((row.value / breakdown.total) * 100, 100) : 0;
             return (
               <li key={row.label} className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-2 text-2xs">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="text-text-secondary">{row.label}</span>
                   <span className="tabular-nums text-text">{formatUsd(row.value)}</span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-well">
-                  <div className="h-full rounded-full bg-accent" style={{ width: `${share}%` }} />
+                  <div
+                    className="h-full rounded-full bg-status-active"
+                    style={{ width: `${share}%` }}
+                  />
                 </div>
               </li>
             );

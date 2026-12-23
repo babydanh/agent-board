@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 
 import { BusyNote } from '../components/BusyNote.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Icon } from '../components/Icon.js';
+import { RowWords } from '../components/ui.js';
 import { CloudHistory } from './CloudHistory.js';
 import { lavishOfSession, openPendingTab } from './cloudLavish.js';
 import { CloudTerminal } from './CloudTerminal.js';
@@ -39,27 +42,33 @@ export function CloudDrawerPanel({ machine, session }: { machine: string; sessio
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       {lavish.length > 0 && (
-        <ul className="flex flex-col gap-1 rounded border border-hairline bg-well px-3 py-2">
+        <ul className="ui-list">
           {lavish.map((entry) => (
-            <li key={entry.key} className="flex items-center gap-2 text-xs text-text-secondary">
-              <span className="font-medium text-text">Lavish</span>
-              <span className="min-w-0 flex-1 truncate font-mono" title={entry.file}>
-                {entry.file.replace(/^\/data\/home\/(wt\/)?/, '')}
-              </span>
-              <button
+            <li key={entry.key} className="ui-row">
+              <RowWords
+                lead={<Icon name="file-text" />}
+                name="Lavish"
+                meta={
+                  <span className="font-mono" title={entry.file}>
+                    {entry.file.replace(/^\/data\/home\/(wt\/)?/, '')}
+                  </span>
+                }
+              />
+              <CompanyButton
                 type="button"
+                size="sm"
                 disabled={fleet.action !== null}
-                className="company-btn company-btn-sm company-btn-ghost"
                 onClick={() => fleetStore.openLavish(machine, entry.key, openPendingTab())}
               >
                 {fleet.action?.kind === 'lavish' && fleet.action.session === entry.key
                   ? 'Đang mở…'
                   : 'Mở Lavish'}
-              </button>
-              <button
+              </CompanyButton>
+              <CompanyButton
                 type="button"
+                size="sm"
+                variant="danger"
                 disabled={fleet.action !== null}
-                className="company-btn company-btn-sm company-btn-ghost"
                 onClick={() => {
                   if (
                     window.confirm(
@@ -73,7 +82,7 @@ export function CloudDrawerPanel({ machine, session }: { machine: string; sessio
                 {fleet.action?.kind === 'lavishDelete' && fleet.action.session === entry.key
                   ? 'Đang xóa…'
                   : 'Xóa'}
-              </button>
+              </CompanyButton>
             </li>
           ))}
         </ul>
@@ -83,7 +92,7 @@ export function CloudDrawerPanel({ machine, session }: { machine: string; sessio
           <CloudTerminal
             key={terminal.terminalId}
             terminalId={terminal.terminalId}
-            label={`${machine} · ${session}`}
+            label={`${machine} / ${session}`}
             fill
             onHistory={() => fleetStore.requestHistory(machine, session)}
             historyBusy={fleet.action?.kind === 'history'}
@@ -103,17 +112,14 @@ export function CloudDrawerPanel({ machine, session }: { machine: string; sessio
             <CloudHistory
               text={history.text}
               truncated={history.truncated}
-              label={`${machine} · ${session}`}
+              label={`${machine} / ${session}`}
               onClose={fleetStore.closeHistory}
             />
           )}
         </div>
       )}
       {attached && fleet.actionError !== null && (
-        <p
-          role="alert"
-          className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning"
-        >
+        <p role="alert" className="ui-note" data-tone="warn">
           {fleet.actionError}
         </p>
       )}
@@ -126,18 +132,15 @@ export function CloudDrawerPanel({ machine, session }: { machine: string; sessio
         />
       )}
       {!attached && !connecting && fleet.actionError !== null && (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
-        >
-          <span>{fleet.actionError}</span>
-          <button
+        <div role="alert" className="ui-note" data-tone="warn">
+          <span className="min-w-0 flex-1">{fleet.actionError}</span>
+          <CompanyButton
             type="button"
-            className="company-btn company-btn-sm company-btn-ghost self-start"
+            size="sm"
             onClick={() => fleetStore.openTerminal(machine, session)}
           >
             Thử lại
-          </button>
+          </CompanyButton>
         </div>
       )}
     </div>

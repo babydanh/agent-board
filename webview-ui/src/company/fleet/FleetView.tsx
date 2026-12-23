@@ -1,3 +1,5 @@
+import './fleet.css';
+
 import { useEffect, useMemo, useState } from 'react';
 
 import type {
@@ -10,9 +12,14 @@ import type {
   FleetPullRequest,
   FleetTaskCreateMessage,
 } from '../../../../core/src/messages.js';
+import { AgentFace } from '../components/AgentFace.js';
 import { BusyNote } from '../components/BusyNote.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Icon } from '../components/Icon.js';
+import { Chip, Group, IconButton, Page, RowWords, type Tone } from '../components/ui.js';
 import { CleanupDialog } from './CleanupDialog.js';
 import { openPendingTab } from './cloudLavish.js';
+import { cloudNodeId } from './cloudNodes.js';
 import {
   MAX_SESSIONS_PER_MACHINE,
   pickMachine,
@@ -50,223 +57,193 @@ export function FleetView({ request = null }: { request?: CloudRequest | null })
   const { awake, asleep } = splitMachines(fleet.snapshot?.machines ?? []);
 
   return (
-    <div className="company-shell-page flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold text-text">Cloud</h1>
-          <p className="text-xs text-text-muted">Máy InstaBox được báo cáo cho hub fleet.</p>
-        </div>
-        <div className="flex shrink-0 gap-2">
-          <button
+    <Page
+      title="Cloud"
+      actions={
+        <>
+          <CompanyButton
             type="button"
             onClick={() => {
               if (!cleanupOpen) fleetStore.requestCleanupPlan();
               setCleanupOpen(!cleanupOpen);
             }}
-            className="company-btn company-btn-md company-btn-ghost touch-target"
           >
             Dọn & lên staging
-          </button>
-          <button
-            type="button"
-            onClick={() => fleetStore.requestFleet()}
-            className="company-btn company-btn-md company-btn-ghost touch-target"
-          >
-            Làm mới
-          </button>
+          </CompanyButton>
+          <IconButton icon="refresh" label="Làm mới" onClick={() => fleetStore.requestFleet()} />
+        </>
+      }
+    >
+      {fleet.terminal !== null && (
+        <CloudTerminal
+          key={fleet.terminal.terminalId}
+          terminalId={fleet.terminal.terminalId}
+          label={`${fleet.terminal.machine} / ${fleet.terminal.session}`}
+          onClose={() => fleetStore.closeTerminal()}
+          onReopen={fleetStore.reopenTerminal}
+        />
+      )}
+      {cleanupOpen && (
+        <CleanupDialog
+          cleanup={fleet.cleanup}
+          overlaps={fleet.snapshot?.overlaps ?? []}
+          onRefresh={() => fleetStore.requestCleanupPlan()}
+          onStart={(staging, junk) => fleetStore.startCleanup(staging, junk)}
+          onClose={() => setCleanupOpen(false)}
+        />
+      )}
+      <ActionStatus fleet={fleet} />
+      {fleet.snapshot?.branchAnalysisPending && (
+        <p role="status" className="ui-meta">
+          Đang phân tích nhánh trong nền…
+        </p>
+      )}
+      {fleet.snapshot?.hubError && (
+        <p role="alert" className="ui-note" data-tone="warn">
+          Hub không khả dụng: {fleet.snapshot.hubError}
+        </p>
+      )}
+      {fleet.error !== null && (
+        <p role="alert" className="ui-note" data-tone="warn">
+          {fleet.error}
+        </p>
+      )}
+      {localBranches.length > 0 && (
+        <Group title="Nhánh cục bộ" count={localBranches.length}>
+          <ul className="ui-list">
+            {localBranches.map((branch) => {
+              const analysis = branchAnalyses.find(
+                (candidate) =>
+                  candidate.checkout === branch.checkout && candidate.branch === branch.branch,
+              );
+              return (
+                <LocalBranchRow
+                  key={`${branch.checkout}\0${branch.branch}`}
+                  branch={branch}
+                  analysis={analysis}
+                  busy={fleet.action !== null}
+                />
+              );
+            })}
+          </ul>
+        </Group>
+      )}
+      {fleet.diff !== null && (
+        <DiffPanel
+          key={`${fleet.diff.machine}\0${fleet.diff.path}`}
+          diff={fleet.diff}
+          snapshot={fleet.snapshot}
+          busy={fleet.action !== null}
+        />
+      )}
+      {fleet.snapshot !== null && fleet.snapshot.machines.length > 0 && (
+        <TaskForm
+          machines={fleet.snapshot.machines}
+          busy={fleet.action !== null}
+          request={request}
+        />
+      )}
+      {fleet.snapshot === null && fleet.latestRequestId !== null && (
+        <p role="status" className="ui-meta">
+          Đang tải danh sách máy Cloud…
+        </p>
+      )}
+      {fleet.snapshot?.machines.length === 0 &&
+        fleet.error === null &&
+        fleet.snapshot?.hubError === undefined && (
+          <p className="ui-meta">Hub chưa báo cáo máy nào.</p>
+        )}
+      {awake.length > 0 && (
+        <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+          {awake.map((machine) => (
+            <MachineCard
+              key={machine.agentId}
+              machine={machine}
+              analyses={branchAnalyses}
+              busy={fleet.action !== null}
+            />
+          ))}
         </div>
-      </header>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        {fleet.terminal !== null && (
-          <CloudTerminal
-            key={fleet.terminal.terminalId}
-            terminalId={fleet.terminal.terminalId}
-            label={`${fleet.terminal.machine} · ${fleet.terminal.session}`}
-            onClose={() => fleetStore.closeTerminal()}
-            onReopen={fleetStore.reopenTerminal}
-          />
-        )}
-        {cleanupOpen && (
-          <CleanupDialog
-            cleanup={fleet.cleanup}
-            overlaps={fleet.snapshot?.overlaps ?? []}
-            onRefresh={() => fleetStore.requestCleanupPlan()}
-            onStart={(staging, junk) => fleetStore.startCleanup(staging, junk)}
-            onClose={() => setCleanupOpen(false)}
-          />
-        )}
-        <ActionStatus fleet={fleet} />
-        {fleet.snapshot?.branchAnalysisPending && (
-          <p role="status" className="text-xs text-text-muted">
-            Đang phân tích nhánh trong nền…
-          </p>
-        )}
-        {localBranches.length > 0 && (
-          <section aria-labelledby="fleet-local-branches-title" className="space-y-2">
-            <h2 id="fleet-local-branches-title" className="text-sm font-semibold text-text">
-              Nhánh cục bộ
-            </h2>
-            <ul className="space-y-2">
-              {localBranches.map((branch) => {
-                const analysis = branchAnalyses.find(
-                  (candidate) =>
-                    candidate.checkout === branch.checkout && candidate.branch === branch.branch,
-                );
-                return (
-                  <LocalBranchRow
-                    key={`${branch.checkout}\0${branch.branch}`}
-                    branch={branch}
-                    analysis={analysis}
-                    busy={fleet.action !== null}
-                  />
-                );
-              })}
+      )}
+      {asleep.length > 0 && (
+        <CompanyButton type="button" className="self-start" onClick={() => setSleepersOpen(true)}>
+          Máy đang ngủ <span className="ui-count">{asleep.length}</span>
+        </CompanyButton>
+      )}
+      {sleepersOpen && asleep.length > 0 && (
+        <SleepingMachinesDialog
+          machines={asleep}
+          wakingMachine={fleet.action?.kind === 'wake' ? fleet.action.machine : null}
+          busy={fleet.action !== null}
+          onClose={() => setSleepersOpen(false)}
+        />
+      )}
+      {fleet.snapshot !== null && (
+        <Group title="Cảnh báo trùng tệp" count={fleet.snapshot.overlaps.length}>
+          {fleet.snapshot.overlaps.length === 0 ? (
+            <p className="ui-meta">Chưa phát hiện tệp trùng lặp.</p>
+          ) : (
+            <ul className="ui-list">
+              {fleet.snapshot.overlaps.map((overlap) => (
+                <FleetOverlapItem key={`${overlap.repo}\0${overlap.path}`} overlap={overlap} />
+              ))}
             </ul>
-          </section>
-        )}
-        {fleet.diff !== null && (
-          <DiffPanel
-            key={`${fleet.diff.machine}\0${fleet.diff.path}`}
-            diff={fleet.diff}
-            snapshot={fleet.snapshot}
-            busy={fleet.action !== null}
-          />
-        )}
-        {fleet.snapshot !== null && fleet.snapshot.machines.length > 0 && (
-          <TaskForm
-            machines={fleet.snapshot.machines}
-            busy={fleet.action !== null}
-            request={request}
-          />
-        )}
-        {fleet.snapshot?.hubError && (
-          <p
-            role="alert"
-            className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
-          >
-            Hub không khả dụng: {fleet.snapshot.hubError}
-          </p>
-        )}
-        {fleet.error !== null && (
-          <p
-            role="alert"
-            className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
-          >
-            {fleet.error}
-          </p>
-        )}
-        {fleet.snapshot === null && fleet.latestRequestId !== null && (
-          <p role="status" className="text-sm text-text-muted">
-            Đang tải danh sách máy Cloud…
-          </p>
-        )}
-        {fleet.snapshot?.machines.length === 0 &&
-          fleet.error === null &&
-          fleet.snapshot?.hubError === undefined && (
-            <p className="text-sm text-text-muted">Hub chưa báo cáo máy nào.</p>
           )}
-        {awake.length > 0 && (
-          <div className="grid gap-3 md:grid-cols-2">
-            {awake.map((machine) => (
-              <MachineCard
-                key={machine.agentId}
-                machine={machine}
-                analyses={branchAnalyses}
-                busy={fleet.action !== null}
-              />
-            ))}
-          </div>
-        )}
-        {asleep.length > 0 && (
-          <button
-            type="button"
-            className="company-btn company-btn-md company-btn-ghost"
-            onClick={() => setSleepersOpen(true)}
-          >
-            Máy đang ngủ ({asleep.length}) · xem thêm
-          </button>
-        )}
-        {sleepersOpen && asleep.length > 0 && (
-          <SleepingMachinesDialog
-            machines={asleep}
-            wakingMachine={fleet.action?.kind === 'wake' ? fleet.action.machine : null}
-            busy={fleet.action !== null}
-            onClose={() => setSleepersOpen(false)}
-          />
-        )}
-        {fleet.snapshot !== null && (
-          <section aria-labelledby="fleet-overlaps-title" className="space-y-2">
-            <h2 id="fleet-overlaps-title" className="text-sm font-semibold text-text">
-              Cảnh báo trùng tệp
-            </h2>
-            {fleet.snapshot.overlaps.length === 0 ? (
-              <p className="text-sm text-text-muted">Chưa phát hiện tệp trùng lặp.</p>
-            ) : (
-              <ul className="space-y-2">
-                {fleet.snapshot.overlaps.map((overlap) => (
-                  <FleetOverlapItem
-                    key={`${overlap.repo}\u0000${overlap.path}`}
-                    overlap={overlap}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-        {fleet.snapshot !== null && (
-          <section aria-labelledby="fleet-commands-title" className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="fleet-commands-title" className="text-sm font-semibold text-text">
-                Lệnh từ xa
-              </h2>
-              <button
-                type="button"
-                disabled={fleet.action !== null}
-                onClick={() => fleetStore.requestCommands()}
-                className="company-btn company-btn-sm company-btn-ghost"
-              >
-                {fleet.commands === null ? 'Tải lịch sử' : 'Làm mới lịch sử'}
-              </button>
-            </div>
-            <FleetCommandHistory commands={fleet.commands} />
-          </section>
-        )}
-      </div>
-    </div>
+        </Group>
+      )}
+      {fleet.snapshot !== null && (
+        <Group
+          title="Lệnh từ xa"
+          actions={
+            <CompanyButton
+              type="button"
+              size="sm"
+              disabled={fleet.action !== null}
+              onClick={() => fleetStore.requestCommands()}
+            >
+              {fleet.commands === null ? 'Tải lịch sử' : 'Làm mới lịch sử'}
+            </CompanyButton>
+          }
+        >
+          <FleetCommandHistory commands={fleet.commands} />
+        </Group>
+      )}
+    </Page>
   );
 }
 
-const COMMAND_STATE_LABEL: Record<FleetCommandRow['state'], { text: string; className: string }> = {
-  queued: { text: 'Đang chờ', className: 'text-text-muted' },
-  delivered: { text: 'Đang chạy', className: 'text-warning' },
-  success: { text: 'Thành công', className: 'text-success' },
-  failed: { text: 'Thất bại', className: 'text-danger' },
-  refused: { text: 'Bị từ chối', className: 'text-danger' },
-  expired: { text: 'Hết hạn', className: 'text-text-muted' },
+const COMMAND_STATE_LABEL: Record<FleetCommandRow['state'], { text: string; tone: Tone }> = {
+  queued: { text: 'Đang chờ', tone: 'plain' },
+  delivered: { text: 'Đang chạy', tone: 'warn' },
+  success: { text: 'Thành công', tone: 'good' },
+  failed: { text: 'Thất bại', tone: 'bad' },
+  refused: { text: 'Bị từ chối', tone: 'bad' },
+  expired: { text: 'Hết hạn', tone: 'plain' },
 };
 
 /** The hub's recent remote commands: what was asked, of which machine, how it ended and what the machine said. */
 export function FleetCommandHistory({ commands }: { commands: readonly FleetCommandRow[] | null }) {
-  if (commands === null) return <p className="text-sm text-text-muted">Chưa tải lịch sử lệnh.</p>;
-  if (commands.length === 0) return <p className="text-sm text-text-muted">Chưa có lệnh nào.</p>;
+  if (commands === null) return <p className="ui-meta">Chưa tải lịch sử lệnh.</p>;
+  if (commands.length === 0) return <p className="ui-meta">Chưa có lệnh nào.</p>;
   return (
-    <ul className="space-y-1">
+    <ul className="ui-list">
       {commands.map((command) => {
         const state = COMMAND_STATE_LABEL[command.state];
+        const target = command.branch ?? command.path;
         return (
-          <li key={command.id} className="rounded border border-hairline bg-well px-3 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-mono font-semibold text-text">{command.verb}</span>
-              <span className="font-mono text-text-muted">{command.machine}</span>
-              <span className={state.className}>{state.text}</span>
-            </div>
-            {(command.branch ?? command.path) !== undefined && (
-              <p className="mt-1 break-all font-mono text-text-muted">
-                {command.branch ?? command.path}
-              </p>
-            )}
+          <li key={command.id} className="ui-row fleet-row">
+            <RowWords
+              name={<span className="font-mono">{command.verb}</span>}
+              meta={
+                <span className="font-mono" title={target}>
+                  {command.machine}
+                  {target === undefined ? '' : `  ${target}`}
+                </span>
+              }
+            />
+            <Chip tone={state.tone}>{state.text}</Chip>
             {command.detail !== undefined && (
-              <p className="mt-1 break-words text-text">{command.detail}</p>
+              <p className="fleet-more text-xs break-words text-text-secondary">{command.detail}</p>
             )}
           </li>
         );
@@ -277,21 +254,21 @@ export function FleetCommandHistory({ commands }: { commands: readonly FleetComm
 
 const VERDICT_LABEL: Record<
   NonNullable<FleetOverlapWarning['verdict']>,
-  { text: string; className: string; title: string }
+  { text: string; tone: Tone; title: string }
 > = {
   conflict: {
     text: 'Git: xung đột',
-    className: 'text-danger',
+    tone: 'bad',
     title: 'Git thật sự báo xung đột khi gộp hai bản chụp',
   },
   auto: {
     text: 'Git: tự gộp được',
-    className: 'text-success',
+    tone: 'good',
     title: 'Cùng tệp nhưng git tự gộp được, không cần sửa tay',
   },
   incomplete: {
     text: 'chưa quét hết',
-    className: 'text-warning',
+    tone: 'warn',
     title: 'Chưa kiểm xong cặp này, chưa thể nói là an toàn',
   },
 };
@@ -299,36 +276,35 @@ const VERDICT_LABEL: Record<
 function VerdictBadge({ verdict }: { verdict: NonNullable<FleetOverlapWarning['verdict']> }) {
   const label = VERDICT_LABEL[verdict];
   return (
-    <span
-      className={`ml-2 rounded border border-current px-1 ${label.className}`}
-      title={label.title}
-    >
+    <Chip tone={label.tone} title={label.title}>
       {label.text}
-    </span>
+    </Chip>
   );
 }
 
 export function FleetOverlapItem({ overlap }: { overlap: FleetOverlapWarning }) {
+  const machines = overlap.machines.join(', ');
   return (
-    <li className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm">
-      <p className="break-all font-mono text-text">
-        {overlap.repo}/{overlap.path}
-      </p>
-      <p className="mt-1 text-xs text-warning">
-        {overlap.level === 'line' ? 'Trùng dòng' : 'Trùng tệp'} · Máy: {overlap.machines.join(', ')}
-        {overlap.local ? ' · có phiên cục bộ' : ''}
-        {overlap.baseDiffers ? (
-          <span
-            className="ml-2 rounded border border-warning/30 px-1"
-            title="Hai máy đang ở bản origin/main khác nhau nên số dòng chỉ gần đúng"
-          >
-            khác nền
+    <li className="ui-row fleet-row">
+      <RowWords
+        lead={<Icon name="alert-triangle" />}
+        name={
+          <span className="font-mono" title={`${overlap.repo}/${overlap.path}`}>
+            {overlap.repo}/{overlap.path}
           </span>
-        ) : null}
-        {overlap.verdict ? <VerdictBadge verdict={overlap.verdict} /> : null}
-      </p>
+        }
+        meta={<span title={`Máy: ${machines}`}>{machines}</span>}
+      />
+      <Chip tone="warn">{overlap.level === 'line' ? 'Trùng dòng' : 'Trùng tệp'}</Chip>
+      {overlap.local ? <Chip>có phiên cục bộ</Chip> : null}
+      {overlap.baseDiffers ? (
+        <Chip tone="warn" title="Hai máy đang ở bản origin/main khác nhau nên số dòng chỉ gần đúng">
+          khác nền
+        </Chip>
+      ) : null}
+      {overlap.verdict ? <VerdictBadge verdict={overlap.verdict} /> : null}
       {overlap.detail ? (
-        <p className="mt-1 break-all font-mono text-xs text-text-muted">{overlap.detail}</p>
+        <p className="fleet-more font-mono text-xs break-all text-text-muted">{overlap.detail}</p>
       ) : null}
     </li>
   );
@@ -346,24 +322,40 @@ function LocalBranchRow({
   const pullRequest = branch.pullRequest;
   const sessionId = branch.sessionIds[0];
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded border border-hairline bg-well px-3 py-2 text-xs">
-      <span className="font-medium text-text">{branch.repo}</span>
-      <span className="break-all font-mono">{branch.branch}</span>
-      <span className="break-all text-text-muted">{branch.checkout}</span>
+    <li className="ui-row fleet-row">
+      <RowWords
+        lead={
+          sessionId === undefined ? (
+            <Icon name="git-branch" />
+          ) : (
+            <AgentFace id={sessionId} tone="idle" />
+          )
+        }
+        name={
+          <span className="font-mono" title={branch.branch}>
+            {branch.branch}
+          </span>
+        }
+        meta={
+          <span title={branch.checkout}>
+            {branch.repo} <span className="font-mono">{branch.checkout}</span>
+          </span>
+        }
+      />
       <BranchStatusBadges {...branch} />
-      <BranchActions branch={branch} busy={busy} />
       {pullRequest?.ci === 'red' && sessionId !== undefined && (
-        <button
+        <CompanyButton
           type="button"
+          size="sm"
           disabled={busy}
-          className="company-btn company-btn-sm company-btn-ghost ml-auto"
           onClick={() =>
             fleetStore.sendLocalCiFailureComment(branch.checkout, sessionId, pullRequest)
           }
         >
           Gửi lỗi CI cho agent
-        </button>
+        </CompanyButton>
       )}
+      <BranchActions branch={branch} busy={busy} />
       {analysis !== undefined ? <BranchAnalysisDetails analysis={analysis} /> : null}
     </li>
   );
@@ -385,21 +377,16 @@ function BranchActions({ branch, busy }: { branch: FleetLocalBranchSnapshot; bus
     <details className="relative">
       <summary
         aria-label={`Thao tác PR cho ${branch.branch}`}
-        className="company-btn company-btn-sm company-btn-ghost cursor-pointer"
+        className="company-btn cursor-pointer"
       >
         PR
       </summary>
       <div
         role="group"
         aria-label={`Thao tác nhánh ${branch.branch}`}
-        className="absolute right-0 z-20 mt-1 flex min-w-48 flex-col rounded border border-hairline bg-panel p-1 shadow-xl"
+        className="ui-menu absolute right-0 z-20 mt-1"
       >
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => run('push')}
-          className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50"
-        >
+        <button type="button" disabled={busy} onClick={() => run('push')} className="ui-menu-item">
           Đẩy nhánh
         </button>
         {pullRequest === undefined && (
@@ -407,7 +394,7 @@ function BranchActions({ branch, busy }: { branch: FleetLocalBranchSnapshot; bus
             type="button"
             disabled={busy}
             onClick={() => run('create-draft')}
-            className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50"
+            className="ui-menu-item"
           >
             Mở PR nháp
           </button>
@@ -417,7 +404,7 @@ function BranchActions({ branch, busy }: { branch: FleetLocalBranchSnapshot; bus
             type="button"
             disabled={busy}
             onClick={() => run('ready')}
-            className="rounded px-2 py-1.5 text-left hover:bg-well disabled:opacity-50"
+            className="ui-menu-item"
           >
             Sẵn sàng
           </button>
@@ -427,45 +414,50 @@ function BranchActions({ branch, busy }: { branch: FleetLocalBranchSnapshot; bus
             type="button"
             disabled={busy}
             onClick={() => run('delete-remote')}
-            className="rounded px-2 py-1.5 text-left text-warning hover:bg-well disabled:opacity-50"
+            className="ui-menu-item"
+            data-danger="true"
           >
             Xóa nhánh remote
           </button>
         )}
-        <span className="px-2 py-1.5 text-text-muted">Gộp qua merge-lane</span>
+        <span className="px-2.5 py-1 text-xs text-text-muted">Gộp qua merge-lane</span>
       </div>
     </details>
   );
 }
+
 function BranchAnalysisDetails({ analysis }: { analysis: FleetBranchAnalysis }) {
   return (
-    <div className="basis-full space-y-1 rounded bg-panel/60 px-2 py-1.5 text-xs text-text-muted">
-      <p>
-        So với origin/main: {analysis.changedFileCount} tệp
-        {analysis.modules.length > 0
-          ? ` · module chính: ${analysis.modules.map((module) => `${module.name} (${module.count})`).join(', ')}`
-          : ''}
-      </p>
+    <div className="fleet-more flex flex-col gap-1 rounded-[10px] bg-bg px-2.5 py-2 text-xs text-text-muted">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span>So với origin/main: {analysis.changedFileCount} tệp</span>
+        {analysis.modules.map((module) => (
+          <Chip key={module.name} title="Module chính">
+            {module.name} {module.count}
+          </Chip>
+        ))}
+      </div>
       {analysis.changedFiles.length > 0 ? (
-        <p className="break-all font-mono">Tệp: {analysis.changedFiles.slice(0, 5).join(', ')}</p>
+        <p className="font-mono break-all">{analysis.changedFiles.slice(0, 5).join(', ')}</p>
       ) : null}
       {analysis.overlaps.length === 0 ? (
         <p>Không có nhánh khác đang chạm cùng tệp.</p>
       ) : (
-        <ul className="space-y-0.5">
+        <ul className="flex flex-col gap-0.5">
           {analysis.overlaps.map((overlap) => (
-            <li key={overlap.branch}>
-              Trùng với {overlap.branch}: {overlap.files.join(', ')} ·{' '}
+            <li key={overlap.branch} className="break-words">
+              Trùng với {overlap.branch}: {overlap.files.join(', ')} (
               {overlap.mergeClean === false
                 ? 'xung đột thật (merge-tree)'
                 : overlap.mergeClean === true
                   ? 'merge-tree sạch'
                   : 'chưa xác minh được (thay đổi chưa commit hoặc thiếu ref)'}
+              )
             </li>
           ))}
         </ul>
       )}
-      <p className="font-medium text-text">Đề xuất: {analysis.suggestion}</p>
+      <p className="text-text">Đề xuất: {analysis.suggestion}</p>
     </div>
   );
 }
@@ -488,10 +480,7 @@ function ActionStatus({ fleet }: { fleet: FleetState }) {
   }
   if (fleet.actionError !== null) {
     return (
-      <p
-        role="alert"
-        className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
-      >
+      <p role="alert" className="ui-note" data-tone="warn">
         {fleet.actionError}
       </p>
     );
@@ -499,16 +488,19 @@ function ActionStatus({ fleet }: { fleet: FleetState }) {
   if (fleet.createdTask !== null) {
     const { machine, session } = fleet.createdTask;
     return (
-      <p className="flex flex-wrap items-center gap-2 rounded border border-hairline px-3 py-2 text-sm">
-        Đã giao việc: Claude đang chạy trong phiên <span className="font-mono">{session}</span> trên{' '}
-        {machine}.
-        <button
+      <p className="ui-note">
+        <AgentFace id={cloudNodeId(machine, session)} tone="working" cloud size="sm" />
+        <span className="min-w-0 flex-1">
+          Đã giao việc: Claude đang chạy trong phiên <span className="font-mono">{session}</span>{' '}
+          trên {machine}.
+        </span>
+        <CompanyButton
           type="button"
-          className="company-btn company-btn-sm company-btn-ghost"
+          size="sm"
           onClick={() => fleetStore.openTerminal(machine, session)}
         >
           Mở terminal
-        </button>
+        </CompanyButton>
       </p>
     );
   }
@@ -518,7 +510,7 @@ function ActionStatus({ fleet }: { fleet: FleetState }) {
 const AUTO = '';
 
 const TASK_REPOS = [
-  { value: 'all', label: 'Cả 3 repo (một agent làm trọn tính năng)' },
+  { value: 'all', label: 'Cả 3 repo' },
   { value: 'backend', label: 'Chỉ Backend' },
   { value: 'web', label: 'Chỉ Web' },
   { value: 'app', label: 'Chỉ App' },
@@ -556,7 +548,7 @@ function TaskForm({
   return (
     <form
       id="tao-claude-cloud"
-      className="space-y-2 rounded border border-hairline bg-well p-3"
+      className="ui-group"
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready || target === null) return;
@@ -571,40 +563,37 @@ function TaskForm({
         setSlug('');
       }}
     >
-      <label className="block text-sm font-semibold text-text">
-        Tạo {agentName} cloud
-        <textarea
-          className="mt-1 w-full rounded border border-hairline bg-transparent p-2 text-sm font-normal"
-          rows={3}
-          maxLength={20000}
-          placeholder="Gõ việc cần làm, ví dụ: Sửa lỗi xếp sân đôi khi đổi giờ thi đấu"
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
-        />
-      </label>
+      <textarea
+        aria-label={`Tạo ${agentName} cloud`}
+        className="ui-input"
+        rows={3}
+        maxLength={20000}
+        placeholder="Việc cần làm…"
+        title="Ví dụ: Sửa lỗi xếp sân đôi khi đổi giờ thi đấu"
+        value={prompt}
+        onChange={(event) => setPrompt(event.target.value)}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-xs text-text-muted">
           {target === null
             ? candidates.length === 0
               ? `Chưa có máy nào ${repo === 'all' ? 'đủ 3 repo đồ án' : 'có repo này'}.`
               : `Cả ${candidates.length} máy đều đã chạy đủ ${MAX_SESSIONS_PER_MACHINE} việc. Đợi một việc xong hoặc chọn máy trong Tùy chọn.`
-            : `Sẽ chạy trên ${target}${load ? ` (đang có ${load.sessions}/${MAX_SESSIONS_PER_MACHINE} việc)` : ''} · ${TASK_REPOS.find((item) => item.value === repo)?.label ?? repo}`}
+            : `Trên ${target}${load ? ` (${load.sessions}/${MAX_SESSIONS_PER_MACHINE} việc)` : ''}, ${TASK_REPOS.find((item) => item.value === repo)?.label ?? repo}`}
         </p>
-        <button
-          type="submit"
-          disabled={!ready}
-          className="company-btn company-btn-md company-btn-primary"
-        >
+        <CompanyButton type="submit" variant="accent" disabled={!ready}>
           Tạo {agentName} cloud
-        </button>
+        </CompanyButton>
       </div>
       <details className="text-xs text-text-muted">
-        <summary className="cursor-pointer">Tùy chọn (agent, máy, repo, tên việc)</summary>
-        <div className="mt-2 grid gap-2 md:grid-cols-4">
-          <label>
+        <summary className="cursor-pointer" title="Agent, máy, repo, tên việc">
+          Tùy chọn
+        </summary>
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="ui-field">
             Agent
             <select
-              className="mt-1 w-full rounded border border-hairline bg-transparent p-1 text-sm"
+              className="ui-input"
               value={engine}
               onChange={(event) => setEngine(event.target.value === 'omp' ? 'omp' : 'claude')}
             >
@@ -612,10 +601,10 @@ function TaskForm({
               <option value="omp">omp</option>
             </select>
           </label>
-          <label>
+          <label className="ui-field">
             Máy
             <select
-              className="mt-1 w-full rounded border border-hairline bg-transparent p-1 text-sm"
+              className="ui-input"
               value={machine}
               onChange={(event) => setMachine(event.target.value)}
             >
@@ -627,10 +616,10 @@ function TaskForm({
               ))}
             </select>
           </label>
-          <label>
+          <label className="ui-field">
             Repo
             <select
-              className="mt-1 w-full rounded border border-hairline bg-transparent p-1 text-sm"
+              className="ui-input"
               value={repo}
               onChange={(event) =>
                 setRepo(
@@ -645,13 +634,14 @@ function TaskForm({
               ))}
             </select>
           </label>
-          <label>
-            Tên việc (để trống: tự đặt từ nội dung)
+          <label className="ui-field">
+            Tên việc
             <input
-              className="mt-1 w-full rounded border border-hairline bg-transparent p-1 font-mono text-sm"
+              className="ui-input font-mono"
               value={slug}
               maxLength={40}
-              placeholder="sua-xep-san-ab12"
+              placeholder="tự đặt"
+              title="Để trống: tự đặt từ nội dung. Ví dụ: sua-xep-san-ab12"
               onChange={(event) => setSlug(event.target.value.toLowerCase())}
             />
           </label>
@@ -680,6 +670,13 @@ const FLEET_CI_LABEL: Record<FleetPullRequest['ci'], string> = {
   none: '',
 };
 
+const FLEET_CI_TONE: Record<FleetPullRequest['ci'], Tone> = {
+  green: 'good',
+  red: 'bad',
+  running: 'warn',
+  none: 'plain',
+};
+
 function BranchStatusBadges({
   branch,
   ahead,
@@ -687,24 +684,24 @@ function BranchStatusBadges({
   pullRequest,
 }: Pick<FleetLocalBranchSnapshot, 'branch' | 'ahead' | 'behind' | 'pullRequest'>) {
   return (
-    <span className="flex flex-wrap items-center gap-1">
-      <span
-        className="rounded-full bg-panel px-1.5 py-0.5 text-text-muted"
-        title="Số commit hơn/kém origin"
-      >
-        origin +{ahead} / −{behind}
-      </span>
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
+      <Chip title="Số commit hơn/kém origin">
+        +{ahead} −{behind}
+      </Chip>
       {pullRequest && (
         <a
-          className="rounded-full border border-hairline px-1.5 py-0.5 text-text hover:text-accent"
+          className="ui-chip hover:text-accent"
+          data-tone={FLEET_CI_TONE[pullRequest.ci]}
           href={pullRequest.url}
           target="_blank"
           rel="noreferrer"
-          title={`${branch} · ${pullRequest.url}`}
+          title={`${branch}, ${pullRequest.url}`}
         >
-          PR #{pullRequest.number} ·{' '}
-          {pullRequest.isDraft ? 'Nháp' : FLEET_PR_STATE_LABEL[pullRequest.state]}
-          {pullRequest.ci === 'none' ? null : ` · ${FLEET_CI_LABEL[pullRequest.ci]}`}
+          <span>
+            PR #{pullRequest.number}{' '}
+            {pullRequest.isDraft ? 'Nháp' : FLEET_PR_STATE_LABEL[pullRequest.state]}
+            {pullRequest.ci === 'none' ? null : `, ${FLEET_CI_LABEL[pullRequest.ci]}`}
+          </span>
         </a>
       )}
     </span>
@@ -734,87 +731,95 @@ function MachineCard({
   }, []);
   const silence = silenceLabel(machine.state, machine.receivedAt, nowMs);
 
+  const sessions = machine.tmuxSessions ?? [];
+  const lavishSessions = machine.lavishSessions ?? [];
+
   return (
-    <article className="space-y-3 rounded border border-hairline bg-well p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 className="break-all font-mono text-sm font-semibold text-text">{machine.agentId}</h2>
-        <span className={`text-xs ${silence.className}`}>{silence.text}</span>
-      </div>
-      <p className="text-xs text-text-muted">
-        Lần cuối thấy: {lastSeen}
+    <Group
+      title={
+        <span className="font-mono" title={`Lần cuối thấy: ${lastSeen}`}>
+          {machine.agentId}
+        </span>
+      }
+      actions={
+        <Chip tone={machine.state === 'stale' ? 'warn' : 'plain'} title={silence.text}>
+          {silence.text}
+        </Chip>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-muted">
+        <span>Lần cuối thấy: {lastSeen}</span>
+        <Chip>{machine.sessionCount} phiên</Chip>
+        <Chip>{machine.engines.length > 0 ? machine.engines.join(', ') : 'không có engine'}</Chip>
         {machine.diskFreeGb !== undefined && (
-          <span className={machine.diskFreeGb < 3 ? 'text-warning' : ''}>
-            {' '}
-            · đĩa trống {machine.diskFreeGb} GB
-          </span>
+          <Chip tone={machine.diskFreeGb < 3 ? 'warn' : 'plain'}>
+            đĩa trống {machine.diskFreeGb} GB
+          </Chip>
         )}
         {machine.skillStale === true && (
-          <span
-            className="text-warning"
+          <Chip
+            tone="warn"
             title="Skill, luật hoặc plugin trên máy này chưa theo bản đồng bộ mới nhất"
           >
-            {' '}
-            · bản cũ, cần đồng bộ
-          </span>
+            bản cũ, cần đồng bộ
+          </Chip>
         )}
-      </p>
-      <p className="text-sm text-text-secondary">
-        {machine.sessionCount} phiên ·{' '}
-        {machine.engines.length > 0 ? machine.engines.join(', ') : 'không có engine'}
-      </p>
-      {(machine.tmuxSessions ?? []).length > 0 && (
-        <ul className="space-y-1 border-t border-hairline pt-2">
-          {(machine.tmuxSessions ?? []).map((session) => (
-            <li
-              key={session.name}
-              className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary"
-            >
-              <span className="font-mono font-medium text-text">{session.name}</span>
-              {session.command ? <span>{session.command}</span> : null}
-              {session.branch ? (
-                <span className="break-all font-mono">{session.branch}</span>
-              ) : null}
-              <span className="text-text-muted">
-                {formatIdle(session.idleSeconds)}
-                {session.attached ? ' · có người đang xem' : ''}
-              </span>
-              <button
-                type="button"
+      </div>
+      {(sessions.length > 0 || lavishSessions.length > 0) && (
+        <ul className="ui-list">
+          {sessions.map((session) => (
+            <li key={session.name} className="ui-row">
+              <RowWords
+                lead={
+                  <AgentFace
+                    id={cloudNodeId(machine.agentId, session.name)}
+                    tone={machine.state === 'stale' ? 'parked' : 'idle'}
+                    cloud
+                  />
+                }
+                name={<span className="font-mono">{session.name}</span>}
+                meta={
+                  <span title={session.branch}>
+                    {formatIdle(session.idleSeconds)}
+                    {session.attached ? ', có người đang xem' : ''}
+                    {session.command ? `  ${session.command}` : ''}
+                    {session.branch ? <span className="font-mono"> {session.branch}</span> : null}
+                  </span>
+                }
+              />
+              <IconButton
+                icon="terminal"
+                label="Mở terminal"
                 disabled={busy}
-                className="company-btn company-btn-sm company-btn-ghost ml-auto"
                 onClick={() => fleetStore.openTerminal(machine.agentId, session.name)}
-              >
-                Mở terminal
-              </button>
+              />
             </li>
           ))}
-        </ul>
-      )}
-      {(machine.lavishSessions ?? []).length > 0 && (
-        <ul className="space-y-1 border-t border-hairline pt-2">
-          {(machine.lavishSessions ?? []).map((session) => (
-            <li
-              key={session.key}
-              className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary"
-            >
-              <span className="font-medium text-text">Lavish</span>
-              <span className="break-all font-mono">{shortPath(session.file)}</span>
-              <button
-                type="button"
+          {lavishSessions.map((session) => (
+            <li key={session.key} className="ui-row">
+              <RowWords
+                lead={<Icon name="file-text" />}
+                name="Lavish"
+                meta={
+                  <span className="font-mono" title={session.file}>
+                    {shortPath(session.file)}
+                  </span>
+                }
+              />
+              <IconButton
+                icon="external"
+                label="Mở Lavish"
                 disabled={busy}
-                className="company-btn company-btn-sm company-btn-ghost ml-auto"
                 onClick={() =>
                   fleetStore.openLavish(machine.agentId, session.key, openPendingTab())
                 }
-              >
-                Mở Lavish
-              </button>
+              />
             </li>
           ))}
         </ul>
       )}
       {machine.repos.length > 0 ? (
-        <ul className="space-y-1 border-t border-hairline pt-2">
+        <ul className="ui-list">
           {machine.repos.map((repo, index) => {
             const path = repo.path;
             const pullRequest = repo.pullRequest;
@@ -833,32 +838,30 @@ function MachineCard({
                       typeof session.cwd === 'string' &&
                       (session.cwd === path || session.cwd.startsWith(`${path}/`)),
                   );
+            const delivery = deliveryLabel(repo);
             return (
-              <li
-                key={`${repo.name}-${repo.branch}-${index}`}
-                className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary"
-              >
-                <span className="font-medium text-text">{repo.name}</span>
-                <span className="break-all font-mono">{repo.branch}</span>
-                <BranchStatusBadges {...repo} />
-                <span>{repo.dirtyCount} tệp thay đổi</span>
-                <span
-                  className={
-                    repo.merged === true && repo.dirtyCount === 0
-                      ? 'text-success'
-                      : 'text-text-muted'
+              <li key={`${repo.name}-${repo.branch}-${index}`} className="ui-row fleet-row">
+                <RowWords
+                  lead={<Icon name="git-branch" />}
+                  name={repo.name}
+                  meta={
+                    <span className="font-mono" title={repo.branch}>
+                      {repo.branch}
+                    </span>
                   }
-                >
-                  {deliveryLabel(repo)}
-                </span>
+                />
+                <BranchStatusBadges {...repo} />
+                <Chip tone={repo.dirtyCount > 0 ? 'warn' : 'plain'}>
+                  {repo.dirtyCount} tệp thay đổi
+                </Chip>
                 {pullRequest?.ci === 'red' &&
                   machine.state === 'online' &&
                   ciSession !== undefined &&
                   path !== undefined && (
-                    <button
+                    <CompanyButton
                       type="button"
+                      size="sm"
                       disabled={busy}
-                      className="company-btn company-btn-sm company-btn-ghost"
                       onClick={() =>
                         fleetStore.sendCloudComment({
                           machine: machine.agentId,
@@ -873,29 +876,36 @@ function MachineCard({
                       }
                     >
                       Gửi lỗi CI cho agent
-                    </button>
+                    </CompanyButton>
                   )}
-                {analysis !== undefined ? <BranchAnalysisDetails analysis={analysis} /> : null}
                 {path ? (
-                  <button
-                    type="button"
+                  <IconButton
+                    icon="diff"
+                    label="Xem thay đổi"
                     disabled={busy}
-                    className="company-btn company-btn-sm company-btn-ghost ml-auto"
                     onClick={() => fleetStore.requestDiff(machine.agentId, path)}
-                  >
-                    Xem thay đổi
-                  </button>
+                  />
                 ) : null}
+                {delivery !== '' && (
+                  <p
+                    className={`fleet-more text-xs ${
+                      repo.merged === true && repo.dirtyCount === 0
+                        ? 'text-status-success'
+                        : 'text-text-muted'
+                    }`}
+                  >
+                    {delivery}
+                  </p>
+                )}
+                {analysis !== undefined ? <BranchAnalysisDetails analysis={analysis} /> : null}
               </li>
             );
           })}
         </ul>
       ) : (
-        <p className="border-t border-hairline pt-2 text-xs text-text-muted">
-          Chưa có repository được báo cáo.
-        </p>
+        <p className="ui-meta">Chưa có repository được báo cáo.</p>
       )}
-    </article>
+    </Group>
   );
 }
 
@@ -906,7 +916,7 @@ function shortPath(file: string): string {
 
 function diffLineClass(line: string): string {
   if (line.startsWith('###')) return 'font-semibold text-text';
-  if (line.startsWith('+') && !line.startsWith('+++')) return 'text-success';
+  if (line.startsWith('+') && !line.startsWith('+++')) return 'text-status-success';
   if (line.startsWith('-') && !line.startsWith('---')) return 'text-warning';
   if (line.startsWith('@@')) return 'text-accent';
   return 'text-text-secondary';
@@ -985,23 +995,21 @@ function DiffPanel({
   }
 
   return (
-    <section className="flex max-h-[70vh] flex-col rounded border border-hairline bg-well">
-      <header className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
-        <span className="break-all font-mono text-sm text-text">
-          {diff.machine} · {diff.path}
+    <Group
+      label="Thay đổi trên máy cloud"
+      title={
+        <span className="font-mono" title={`${diff.machine}: ${diff.path}`}>
+          {diff.machine} {diff.path}
         </span>
-        {diff.truncated ? (
-          <span className="text-xs text-warning">Đã cắt bớt (quá 300 KB)</span>
-        ) : null}
-        <button
-          type="button"
-          className="company-btn company-btn-sm company-btn-ghost"
-          onClick={() => fleetStore.closeDiff()}
-        >
-          Đóng
-        </button>
-      </header>
-      <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-5">
+      }
+      actions={
+        <>
+          {diff.truncated ? <Chip tone="warn">Đã cắt bớt (quá 300 KB)</Chip> : null}
+          <IconButton icon="close" label="Đóng" onClick={() => fleetStore.closeDiff()} />
+        </>
+      }
+    >
+      <pre className="ui-code max-h-[50vh]">
         {shown.map((line, index) => {
           const canSelect = selector.select(index) !== null;
           const selected =
@@ -1027,38 +1035,39 @@ function DiffPanel({
           </div>
         ) : null}
       </pre>
-      <div className="space-y-2 border-t border-hairline p-3">
-        <p className="text-xs text-text-muted">
-          {selection === null
-            ? 'Chọn dòng trong diff; Shift+click để chọn một đoạn trong cùng tệp.'
-            : `Đang nhận xét ${selection.file}:${selection.line}. Shift+click để mở rộng đoạn.`}
+      <p className="ui-meta" title="Shift+click để chọn một đoạn trong cùng tệp">
+        {selection === null ? (
+          'Chọn dòng để nhận xét'
+        ) : (
+          <span className="font-mono">
+            {selection.file}:{selection.line}
+          </span>
+        )}
+      </p>
+      <textarea
+        aria-label="Bình luận về diff"
+        rows={3}
+        maxLength={4_000}
+        value={content}
+        onChange={(event) => setContent(event.currentTarget.value)}
+        className="ui-input"
+        placeholder="Bình luận gửi phiên cloud…"
+      />
+      {machine?.state === 'online' && commentSession === undefined ? (
+        <p className="ui-note" data-tone="warn">
+          Không có phiên tmux đang mở trên nhánh này để nhận bình luận.
         </p>
-        <textarea
-          aria-label="Bình luận về diff"
-          rows={3}
-          maxLength={4_000}
-          value={content}
-          onChange={(event) => setContent(event.currentTarget.value)}
-          className="company-input w-full resize-y text-sm"
-          placeholder="Viết bình luận gửi tới phiên cloud…"
-        />
-        {machine?.state === 'online' && commentSession === undefined ? (
-          <p className="text-xs text-warning">
-            Không có phiên tmux đang mở trên nhánh này để nhận bình luận.
-          </p>
-        ) : null}
-        <div className="flex justify-end">
-          <button
-            type="button"
-            disabled={!canComment}
-            onClick={sendComment}
-            className="company-btn company-btn-sm company-btn-primary"
-          >
-            Gửi bình luận
-          </button>
-        </div>
-      </div>
-    </section>
+      ) : null}
+      <CompanyButton
+        type="button"
+        variant="accent"
+        className="self-end"
+        disabled={!canComment}
+        onClick={sendComment}
+      >
+        Gửi bình luận
+      </CompanyButton>
+    </Group>
   );
 }
 
