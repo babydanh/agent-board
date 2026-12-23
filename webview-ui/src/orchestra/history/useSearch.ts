@@ -56,7 +56,12 @@ export interface Reading {
 export function useReading() {
   const client = useClient();
   const [reading, setReading] = useState<Reading & { hitId: string }>();
-  const load = async (hitId: string, title: string, after?: string, have: OrchestraPastLine[] = []) => {
+  const load = async (
+    hitId: string,
+    title: string,
+    after?: string,
+    have: OrchestraPastLine[] = [],
+  ) => {
     const result = await client.request('history.read', { hitId, after });
     const base = { hitId, title };
     if (!result.ok) return setReading({ ...base, lines: have, next: after, error: result.message });

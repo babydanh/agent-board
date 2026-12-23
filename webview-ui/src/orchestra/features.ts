@@ -103,7 +103,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   voice: { messageBox: () => import('./voice/VoiceButton.js') },
 
   // F11
-  share: {},
+  share: { conductorTab: { label: 'Chia sẻ', load: () => import('./share/ShareTab.js') } },
 
   // F12
   desktop: {},
