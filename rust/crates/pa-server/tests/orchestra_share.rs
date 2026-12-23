@@ -80,6 +80,30 @@ async fn the_link_shows_one_conductor_with_its_secrets_hidden() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_paths_in_the_chat_do_not_name_the_user() {
+    let lab = Lab::new().await;
+    let mut ws = lab.with_conductor().await;
+    let image = lab.root.join("home/.pixel-agents/attachments/a.png");
+    let source = lab.root.join("project/src/a.rs");
+    let text = format!("ECHO {} {}", image.display(), source.display());
+    let send = json!({ "type": "send", "id": "o1", "text": text });
+    ask(&mut ws, "s", &send).await;
+    until(&mut ws, |m| m["orchestra"]["state"] == "idle").await;
+    let params = json!({ "id": "o1", "minutes": 5 });
+    let share = request(&mut ws, "h", "share.start", params).await;
+    let mut viewer = view(share["data"]["url"].as_str().unwrap()).await;
+    let chat = next(&mut viewer).await["orchestras"][0]["chat"].clone();
+    let said = chat[0]["text"].as_str().unwrap().replace('\\', "/");
+    assert_eq!(
+        said, "ECHO ~/.pixel-agents/attachments/a.png project/src/a.rs",
+        "{chat}"
+    );
+    assert_eq!(chat.as_array().unwrap().len(), 2);
+    assert!(!chat.to_string().contains("pa-server-orchestra-"), "{chat}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn every_command_of_a_viewer_is_refused() {
     let (lab, mut ws, url) = shared().await;
     let mut viewer = view(&url).await;

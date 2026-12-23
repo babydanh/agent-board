@@ -55,8 +55,9 @@ impl Share {
     }
 
     fn open_link(&self, id: &str, lasts: Duration) -> Result<(), String> {
-        let page = &self.context.config.static_dir;
-        listener::open(&self.links, &self.context.service, page, id, lasts)
+        let config = &self.context.config;
+        let folders = (config.static_dir.as_path(), config.home.as_path());
+        listener::open(&self.links, &self.context.service, folders, id, lasts)
     }
 }
 

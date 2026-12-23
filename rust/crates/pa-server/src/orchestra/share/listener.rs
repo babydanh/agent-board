@@ -1,7 +1,7 @@
 //! The link's own server: the built page and a socket that only speaks.
 
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,13 +48,15 @@ const NO_PORT: &str = "Không mở được cổng cho link";
 struct Gate {
     links: Arc<Links>,
     service: Arc<Service>,
+    /// The user's: hidden in what a viewer sees.
+    home: PathBuf,
 }
 
 /// Opens a link to `conductor`, starting the listener for the first one.
 pub(super) fn open(
     links: &Arc<Links>,
     service: &Arc<Service>,
-    page: &Path,
+    (page, home): (&Path, &Path),
     conductor: &str,
     lasts: Duration,
 ) -> Result<(), String> {
@@ -62,6 +64,7 @@ pub(super) fn open(
         let gate = Arc::new(Gate {
             links: Arc::clone(links),
             service: Arc::clone(service),
+            home: home.to_owned(),
         });
         start(gate, page).map_err(|_| NO_PORT.to_owned())
     };
@@ -184,7 +187,8 @@ async fn watch(mut socket: WebSocket, gate: &Gate, mut seat: Seat) {
 }
 
 fn now(gate: &Gate, seat: &Seat) -> Option<Orchestra> {
-    gate.service.orchestra(&seat.conductor).map(shown)
+    let orchestra = gate.service.orchestra(&seat.conductor)?;
+    Some(shown(orchestra, &gate.home))
 }
 
 /// `true` when the link ended; `false` when the viewer is gone.

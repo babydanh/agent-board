@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use pa_orchestra::contract::share::ShareState;
@@ -52,17 +53,65 @@ async fn a_new_link_replaces_the_old_one_and_twenty_is_the_most() {
     );
 }
 
-/// A helper's command is in its job's last lines before anybody is asked about it.
-#[test]
-fn the_last_lines_of_a_job_stay_with_the_owner() {
+fn sample() -> pa_orchestra::wire::Orchestra {
     let sample = include_str!("../../../../../../contract/orchestra/server-messages.json");
     let messages: serde_json::Value = serde_json::from_str(sample).unwrap_or_default();
     let orchestra = messages[0]["orchestras"][0].clone();
     let orchestra = serde_json::from_value::<pa_orchestra::wire::Orchestra>(orchestra);
-    let Ok(mut orchestra) = orchestra else {
+    let Ok(orchestra) = orchestra else {
         panic!("the sample has an orchestra");
     };
+    orchestra
+}
+
+/// A helper's command is in its job's last lines before anybody is asked about it.
+#[test]
+fn the_last_lines_of_a_job_stay_with_the_owner() {
+    let mut orchestra = sample();
     orchestra.jobs[0].tail = vec!["Bash curl https://inner.test".to_owned()];
-    let seen = shown(orchestra);
+    let seen = shown(orchestra, Path::new("C:/Users/An"));
     assert!(seen.jobs.iter().all(|job| job.tail.is_empty()));
+}
+
+/// What a viewer reads of `text`, said about the project in `folder` by the user of `home`.
+fn seen(home: &str, folder: &str, text: &str) -> String {
+    let mut orchestra = sample();
+    folder.clone_into(&mut orchestra.folder);
+    text.clone_into(&mut orchestra.jobs[0].title);
+    shown(orchestra, Path::new(home)).jobs[0].title.clone()
+}
+
+#[test]
+fn a_path_shows_neither_the_users_name_nor_where_the_project_is() {
+    let (home, project) = (r"C:\Users\An Bình", "C:/Users/An Bình/work/shop");
+    for (text, shown) in [
+        (
+            r"[C:\Users\An Bình\.pixel-agents\attachments\a.png]",
+            r"[~\.pixel-agents\attachments\a.png]",
+        ),
+        ("sửa c:/users/AN BÌNH/work/shop/a.rs", "sửa shop/a.rs"),
+        (r"C:\Users\An Bình\Work\Shop, xong", "shop, xong"),
+        (r#""C:\\Users\\An Bình\\x""#, r#""~\\x""#),
+        ("cd /c/Users/An Bình/x", "cd ~/x"),
+        ("C:/Users/An Bình", "~"),
+        ("C:/Users/An Bình2/x", "C:/Users/An Bình2/x"),
+        ("D:/khác/x", "D:/khác/x"),
+    ] {
+        assert_eq!(seen(home, project, text), shown, "{text}");
+    }
+    let unix = seen("/home/an", "/srv/shop", "/srv/shop/a /home/an/b");
+    assert_eq!(unix, "shop/a ~/b");
+}
+
+#[test]
+fn the_name_stays_hidden_when_the_project_is_or_holds_the_home() {
+    let home = "C:/Users/An";
+    assert_eq!(seen(home, home, "C:/Users/An/x"), "~/x");
+    assert_eq!(
+        seen(home, "C:/Users", "C:/Users/An/x C:/Users/y"),
+        "~/x Users/y"
+    );
+    let mut orchestra = sample();
+    home.clone_into(&mut orchestra.folder);
+    assert_eq!(shown(orchestra, Path::new(home)).folder, "~");
 }
