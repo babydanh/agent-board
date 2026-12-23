@@ -46,6 +46,15 @@ const NO_OMP: &str = "Chưa cài omp";
 const GATE_FILE: &str = "orchestra-omp-gate.js";
 const CLOSING: &str = "Ứng dụng đang tắt";
 
+/// Whether another program runs a session that was started elsewhere.
+pub trait SessionCheck: std::fmt::Debug + Send + Sync {
+    /// May block.
+    ///
+    /// # Errors
+    /// It runs, or that is not known; for the user.
+    fn is_free(&self, session: &str) -> Result<(), String>;
+}
+
 /// What the service starts from.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -59,6 +68,8 @@ pub struct Config {
     pub idle: Duration,
     /// The omp program, when there is one.
     pub omp: Option<OmpProgram>,
+    /// Asked right before a session of [`Service::adopt`] goes on here; `None` never refuses.
+    pub sessions: Option<Arc<dyn SessionCheck>>,
 }
 
 /// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
@@ -197,15 +208,31 @@ impl Service {
                 })
             }
             Command::Remove { id } => self.remove(&id),
-            Command::Send { id, text, job_id } => self.with(&id, |conductor, now| {
-                conductor.send(&text, job_id.as_deref(), now)
-            }),
+            Command::Send { id, text, job_id } => {
+                self.check_session(&id).await?;
+                self.with(&id, |conductor, now| {
+                    conductor.send(&text, job_id.as_deref(), now)
+                })
+            }
             Command::Answer { id, ask_id, values } => {
                 self.with(&id, |conductor, _| conductor.answer(&ask_id, &values))
             }
             Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
         }
+    }
+
+    /// Two programs on one session file damage it, and the other one may have been opened again
+    /// since the take-over.
+    async fn check_session(&self, id: &str) -> Result<(), String> {
+        let session = lock(&self.state)
+            .find(id)
+            .and_then(|conductor| conductor.session_to_check().map(str::to_owned));
+        let (Some(session), Some(check)) = (session, self.config.sessions.clone()) else {
+            return Ok(());
+        };
+        let checked = tokio::task::spawn_blocking(move || check.is_free(&session)).await;
+        checked.map_err(|error| error.to_string())?
     }
 
     /// The accounts a conductor on `engine` can use.
@@ -234,8 +261,8 @@ impl Service {
     }
 
     /// A new conductor that goes on with a Claude Code session started elsewhere, at its first
-    /// message. Its id. The caller makes sure that `session` is a session id and that no other
-    /// program still runs it.
+    /// message, if [`Config::sessions`] finds it free then. Its id. The caller makes sure that
+    /// `session` is a session id.
     ///
     /// # Errors
     /// As for `create`: a bad name or folder, or the folder has a conductor.

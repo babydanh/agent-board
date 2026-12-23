@@ -107,6 +107,7 @@ impl Lab {
             extra_args: Vec::new(),
             idle: Duration::from_mins(1),
             omp: None,
+            sessions: None,
         };
         let service = Service::start(service).await.unwrap();
         let notes = Arc::<Notes>::default();

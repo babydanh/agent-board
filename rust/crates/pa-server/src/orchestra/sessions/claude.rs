@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::time::SystemTime;
 
 use pa_domain::company::pool::parse_iso_millis;
 use pa_domain::company::session_log::is_session_log_id;
@@ -35,6 +36,14 @@ pub(in crate::orchestra) struct Session {
 pub(in crate::orchestra) fn sessions(claude_home: &Path) -> Vec<Session> {
     let found = files::newest(&claude_home.join("projects"));
     found.into_iter().filter_map(session).collect()
+}
+
+/// When a session was last written; `id` is a session id.
+pub(super) fn written(claude_home: &Path, id: &str) -> Option<SystemTime> {
+    let folders = fs::read_dir(claude_home.join("projects")).ok()?.flatten();
+    let files = folders.map(|folder| folder.path().join(format!("{id}.jsonl")));
+    let times = files.filter_map(|file| fs::metadata(file).ok()?.modified().ok());
+    times.max()
 }
 
 fn session(file: Found) -> Option<Session> {

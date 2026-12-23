@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pa_orchestra::contract::PastLine;
 use pa_orchestra::contract::sessions::{List, Read, Session, Source, Take, Taken};
+use pa_orchestra::service::SessionCheck;
 use pa_orchestra::wire::Engine;
 use serde_json::Value;
 
@@ -48,6 +49,30 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
 struct Sessions {
     context: Arc<Context>,
     herdr: herdr::Herdr,
+}
+
+/// Whether another program runs a session, by what Claude Code leaves on disk.
+#[derive(Debug)]
+pub(super) struct OnDisk {
+    pub(super) claude_home: PathBuf,
+}
+
+impl SessionCheck for OnDisk {
+    fn is_free(&self, session: &str) -> Result<(), String> {
+        let running = claude::running(&self.claude_home, process::alive());
+        let written = claude::written(&self.claude_home, session);
+        if running.ids.contains(session) || written.is_some_and(is_fresh) {
+            return Err(RUNNING.to_owned());
+        }
+        if running.doubt {
+            return Err(DOUBT.to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn is_fresh(written: SystemTime) -> bool {
+    written.elapsed().is_ok_and(|age| age < LIVE_AGE)
 }
 
 /// A listed session and where its conversation is.
@@ -83,11 +108,10 @@ fn millis(time: SystemTime) -> i64 {
 /// The sessions on disk, without the app's own.
 fn on_disk(home: &Path, claude_home: &Path) -> Vec<Listed> {
     let running = claude::running(claude_home, process::alive());
-    let fresh = |time: SystemTime| time.elapsed().is_ok_and(|age| age < LIVE_AGE);
     let own = own(home);
     let listed = |found: claude::Session, engine, at: fn(PathBuf) -> Place| Listed {
         session: Session {
-            live: running.ids.contains(&found.id) || fresh(found.file.modified),
+            live: running.ids.contains(&found.id) || is_fresh(found.file.modified),
             updated_at: millis(found.file.modified),
             engine,
             title: redact(&found.title),

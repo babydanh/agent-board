@@ -2,10 +2,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pa_orchestra::service::{Config, OmpProgram, Service, View};
+use pa_orchestra::service::{Config, OmpProgram, Service, SessionCheck, View};
 use pa_orchestra::wire::{
     ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
 };
@@ -35,6 +36,7 @@ fn config(root: &std::path::Path, idle: Duration) -> Config {
             program: env!("CARGO_BIN_EXE_pa-fake-claude").into(),
             args: vec!["--prefix".to_owned()],
         }),
+        sessions: None,
     }
 }
 
@@ -371,6 +373,70 @@ async fn a_conductor_that_takes_over_a_session_goes_on_with_it() {
     waited.expect("an answer");
     let argv = std::fs::read_to_string(lab.root.join("khác").join("argv.log")).unwrap();
     assert!(argv.contains(r#""--resume","s-1""#), "{argv}");
+    lab.end().await;
+}
+
+/// Notes what it is asked; free while the switch is on.
+#[derive(Debug, Default)]
+struct Watched {
+    free: AtomicBool,
+    asked: Mutex<Vec<String>>,
+}
+
+impl SessionCheck for Watched {
+    fn is_free(&self, session: &str) -> Result<(), String> {
+        self.asked.lock().unwrap().push(session.to_owned());
+        let free = self.free.load(Ordering::SeqCst);
+        free.then_some(()).ok_or_else(|| "đang chạy".to_owned())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_taken_over_is_checked_before_its_first_start_only() {
+    let mut lab = Lab::new(LONG).await;
+    lab.run(Command::Remove {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    let watched = Arc::new(Watched::default());
+    let project = lab.project();
+    lab.service.adopt("Cú", project, "s-1").await.unwrap();
+    // Also when the app closed in between.
+    lab.service.shutdown().await;
+    lab.service = Service::start(Config {
+        sessions: Some(watched.clone()),
+        ..config(&lab.root, LONG)
+    })
+    .await
+    .unwrap();
+    lab.view = lab.service.view();
+    let send = |text: &str| Command::Send {
+        id: "o2".to_owned(),
+        text: text.to_owned(),
+        job_id: None,
+    };
+
+    assert_eq!(
+        lab.run(send("ECHO một")).await,
+        Err("đang chạy".to_owned())
+    );
+    let left = lab.until("untouched", |_| true).await;
+    assert_eq!((left.chat.len(), left.state), (0, OrchestraState::Idle));
+    assert!(lab.noted("argv.log").is_empty(), "nothing started");
+
+    watched.free.store(true, Ordering::SeqCst);
+    lab.run(send("ECHO hai")).await.unwrap();
+    lab.until("the first reply", says("hai")).await;
+    // From now on the session is this app's own.
+    watched.free.store(false, Ordering::SeqCst);
+    let stop = Command::Stop {
+        id: "o2".to_owned(),
+    };
+    lab.run(stop).await.unwrap();
+    lab.run(send("ECHO ba")).await.unwrap();
+    lab.until("the second reply", says("ba")).await;
+    assert_eq!(*watched.asked.lock().unwrap(), ["s-1", "s-1"]);
     lab.end().await;
 }
 

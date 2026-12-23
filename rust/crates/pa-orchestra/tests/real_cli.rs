@@ -85,6 +85,7 @@ async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
         extra_args: sources.to_vec(),
         idle: Duration::from_secs(2),
         omp: None,
+        sessions: None,
     });
     let service = service.await.unwrap();
     let (mut view, mut log) = (service.view(), Vec::new());
@@ -201,6 +202,7 @@ async fn a_job_in_a_worktree_is_merged_back_without_a_question() {
         extra_args: sources.to_vec(),
         idle: Duration::from_mins(1),
         omp: None,
+        sessions: None,
     });
     let service = service.await.unwrap();
     let (mut view, mut log) = (service.view(), Vec::new());
@@ -278,6 +280,7 @@ async fn an_omp_subagents_push_asks_and_the_answer_reaches_it() {
         extra_args: Vec::new(),
         idle: Duration::from_mins(1),
         omp: Some(omp),
+        sessions: None,
     });
     let service = service.await.unwrap();
     let (mut view, mut log) = (service.view(), Vec::new());

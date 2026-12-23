@@ -114,6 +114,43 @@ async fn a_terminal_session_is_listed_read_and_taken_over() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_session_opened_again_after_the_take_over_is_refused_at_the_first_message() {
+    let lab = Lab::new().await;
+    claude_session(&lab, ONE, "other");
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let take = json!({ "sessionId": ONE, "name": "Sóc" });
+    let taken = request(&mut ws, "t", "sessions.take", take).await;
+    let id = taken["data"]["id"].as_str().expect("an id").to_owned();
+    let record = lab.root.join("home/.claude/sessions/1.json");
+    put(
+        &record,
+        &[json!({ "pid": std::process::id(), "sessionId": ONE })],
+    );
+
+    let send = json!({ "type": "send", "id": id, "text": "ECHO tiếp" });
+    ask(&mut ws, "s", &send).await;
+    let refused = until(&mut ws, |m| m["commandId"] == "s").await;
+    assert_eq!(refused["type"], "refused", "{refused}");
+    assert!(refused["message"].as_str().unwrap().contains("đang chạy"));
+    let argv = lab.root.join("other").join("argv.log");
+    assert!(!argv.exists(), "nothing started");
+
+    // Written just now, by a program that keeps no record.
+    std::fs::remove_file(record).unwrap();
+    age(&claude_file(&lab, ONE), Duration::from_secs(5));
+    ask(&mut ws, "s2", &send).await;
+    let refused = until(&mut ws, |m| m["commandId"] == "s2").await;
+    assert_eq!(refused["type"], "refused", "{refused}");
+
+    age(&claude_file(&lab, ONE), Duration::from_hours(1));
+    ask(&mut ws, "s3", &send).await;
+    let sent = until(&mut ws, |m| m["commandId"] == "s3").await;
+    assert_eq!(sent["type"], "ack", "{sent}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_still_runs_is_refused() {
     let lab = Lab::new().await;
     claude_session(&lab, ONE, "one");
