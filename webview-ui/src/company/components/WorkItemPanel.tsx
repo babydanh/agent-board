@@ -419,7 +419,7 @@ export function WorkItemPanel({
           {hasLiveHolder(item.assignee) && (
             <button
               type="button"
-              className="company-btn company-btn-sm company-btn-ghost shrink-0"
+              className="company-btn company-btn-sm shrink-0"
               data-testid="work-item-open-holder"
               onClick={() => onOpenHolder(item.assignee)}
             >

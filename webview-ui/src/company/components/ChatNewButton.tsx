@@ -15,7 +15,7 @@ import { openPickedFolder } from '../folderPick.js';
 import { focusFolder, FOLDER_LIST_LOADING_MESSAGE, folderListLoading } from '../folderView.js';
 import { CompanyButton } from './CompanyButton.js';
 import { FloatingNotice } from './FloatingNotice.js';
-import { Icon } from './Icon.js';
+import { IconButton } from './ui.js';
 
 const NEW_CHAT_FALLBACK = 'Chưa mở được phiên mới.';
 
@@ -69,16 +69,7 @@ export function ChatNewButton({ client, disabled = false, compact = false }: Cha
   return (
     <div className="relative flex shrink-0 items-center">
       {compact ? (
-        <button
-          type="button"
-          aria-label={label}
-          title={title}
-          disabled={blocked}
-          onClick={onClick}
-          className="company-icon-btn touch-target shrink-0 px-2 text-sm disabled:cursor-default disabled:opacity-50"
-        >
-          <Icon name="plus" />
-        </button>
+        <IconButton icon="plus" label={label} title={title} disabled={blocked} onClick={onClick} />
       ) : (
         <CompanyButton
           size="sm"

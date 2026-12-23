@@ -54,6 +54,7 @@ import {
   type WorkItemMenuAction,
   type WorkMenuFacts,
 } from '../agentMenu.js';
+import { sessionTone } from '../agentSidebarView.js';
 import { pendingQuestionSessionIds, sleepingName } from '../agentSidebarView.js';
 import { herdrAgentLabel, sessionLabelOf } from '../assigneeOptions.js';
 import { copyText } from '../clipboard.js';
@@ -70,10 +71,12 @@ import { findSquadRun, squadStatusLabel } from '../squadView.js';
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { judgeChipFor, worktreeOffer } from '../workItemReviewView.js';
 import { findWorkItem, statusWordVi } from '../workItemView.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
 import { ConfirmAction } from './ConfirmAction.js';
 import { FolderNameDialog } from './FolderNameDialog.js';
 import { Icon } from './Icon.js';
+import { RowWords } from './ui.js';
 import type { WorkDialogRequest } from './WorkDialogHost.js';
 
 export interface AgentContextMenuProps {
@@ -267,6 +270,18 @@ function itemsFor(subject: AgentMenuSubject, facts: MenuFacts): AgentMenuItem[] 
   }
 }
 
+/** The face the header wears when the menu is open on one agent. */
+function faceFor(subject: AgentMenuSubject, facts: MenuFacts, questionPending: boolean) {
+  if (subject.kind === 'session' && facts.session !== undefined) {
+    const tone = sessionTone(facts.session.status, questionPending);
+    return <AgentFace id={facts.session.id} tone={tone} />;
+  }
+  if (subject.kind === 'herdr' && facts.agent !== undefined)
+    return <AgentFace id={subject.paneId} tone={herdrToneFor(facts.agent.status)} />;
+  if (subject.kind === 'sleeping') return <AgentFace id={subject.paneId} tone="parked" />;
+  return undefined;
+}
+
 /** The two lines the menu's header prints about what it is open on. */
 function headerLines(
   subject: AgentMenuSubject,
@@ -428,6 +443,11 @@ export function AgentContextMenu({
       ? ownItems
       : withTreeItems(ownItems, tree.node, tree.menu);
   const header = headerLines(subject, facts);
+  const face = faceFor(
+    subject,
+    facts,
+    session !== undefined && pendingQuestionSessionIds(state).has(session.id),
+  );
   const cleanIds = subject.kind === 'project' ? subject.project.cleanable : [];
 
   const menuRef = useRef<HTMLDivElement>(null);
@@ -1091,20 +1111,17 @@ export function AgentContextMenu({
       data-testid="agent-menu"
       tabIndex={-1}
       onKeyDown={onMenuKeyDown}
-      className="fixed z-50 min-w-[220px] max-w-[min(280px,calc(100vw-16px))] rounded-(--company-radius-md) border border-hairline bg-raised py-1 text-xs text-text"
+      className="ui-menu fixed z-50 max-h-[calc(100dvh-16px)] min-w-[220px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto *:shrink-0"
       style={{ left: position.x, top: position.y }}
     >
-      <div className="px-3 pt-1.5 pb-2">
-        <p className="truncate font-semibold text-text">{header.title}</p>
-        {header.subtitle !== '' && (
-          <p className="truncate text-2xs text-text-muted">{header.subtitle}</p>
-        )}
+      <div className="flex items-center gap-2.5 px-2.5 pt-1.5 pb-2">
+        <RowWords lead={face} name={header.title} meta={header.subtitle} />
       </div>
 
       {items === null ? (
-        <p className="px-3 py-2 text-text-muted">{GONE_TEXT}</p>
+        <p className="px-2.5 py-2 text-text-muted">{GONE_TEXT}</p>
       ) : mode === 'menu' ? (
-        <div role="menu" aria-label="Thao tác" className="flex flex-col py-0.5">
+        <div role="menu" aria-label="Thao tác" className="flex flex-col gap-px">
           {items.map((entry) => (
             <MenuItemButton key={entry.id} item={entry} onRun={runItem} />
           ))}
@@ -1112,22 +1129,23 @@ export function AgentContextMenu({
       ) : mode === 'project-create-group' ? (
         <form
           onSubmit={(event) => void submitProjectNodeCreate(event)}
-          className="flex flex-col gap-2 px-3 py-2"
+          className="flex flex-col gap-2 px-2.5 py-2"
         >
-          <label className="flex flex-col gap-1 text-text-muted">
+          <label className="ui-field">
             Tên nhóm
             <input
               ref={inputRef}
               autoFocus
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+              className="ui-input"
             />
           </label>
           <div className="flex gap-1">
             <CompanyButton
               type="submit"
               size="sm"
+              variant="accent"
               disabled={draft.trim() === '' || projectStore === undefined}
             >
               Tạo nhóm
@@ -1140,25 +1158,26 @@ export function AgentContextMenu({
       ) : mode === 'project-add-folder' ? (
         <form
           onSubmit={(event) => void submitProjectNodeCreate(event)}
-          className="flex flex-col gap-2 px-3 py-2"
+          className="flex flex-col gap-2 px-2.5 py-2"
         >
           {folderSuggestions.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <p className="text-text-muted">Thư mục gần đây</p>
+            <div className="flex flex-col gap-px">
+              <p className="ui-meta">Thư mục gần đây</p>
               {folderSuggestions.map((entry) => (
                 <button
                   key={entry.path}
                   type="button"
                   title={entry.path}
                   onClick={() => setProjectPathDraft(entry.path)}
-                  className={`truncate rounded-(--company-radius-sm) px-2 py-1 text-left hover:bg-hover ${projectPathDraft === entry.path ? 'bg-selected text-text' : 'text-text-secondary'}`}
+                  data-active={projectPathDraft === entry.path}
+                  className="ui-menu-item"
                 >
-                  {entry.name ?? entry.path}
+                  <span className="min-w-0 truncate">{entry.name ?? entry.path}</span>
                 </button>
               ))}
             </div>
           )}
-          <label className="flex flex-col gap-1 text-text-muted">
+          <label className="ui-field">
             Đường dẫn thư mục
             <span className="flex gap-1">
               <input
@@ -1167,25 +1186,26 @@ export function AgentContextMenu({
                 value={projectPathDraft}
                 placeholder="D:\du-an\thu-muc"
                 onChange={(event) => setProjectPathDraft(event.target.value)}
-                className="min-w-0 flex-1 rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+                className="ui-input flex-1"
               />
               <CompanyButton size="sm" onClick={browseIntoProject}>
                 Duyệt…
               </CompanyButton>
             </span>
           </label>
-          <label className="flex flex-col gap-1 text-text-muted">
+          <label className="ui-field">
             Tên hiển thị (tuỳ chọn)
             <input
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+              className="ui-input"
             />
           </label>
           <div className="flex gap-1">
             <CompanyButton
               type="submit"
               size="sm"
+              variant="accent"
               disabled={projectPathDraft.trim() === '' || projectStore === undefined}
             >
               Thêm thư mục
@@ -1196,8 +1216,8 @@ export function AgentContextMenu({
           </div>
         </form>
       ) : mode === 'project-rename' ? (
-        <form onSubmit={submitProjectRename} className="flex flex-col gap-2 px-3 py-2">
-          <label className="flex flex-col gap-1 text-text-muted">
+        <form onSubmit={submitProjectRename} className="flex flex-col gap-2 px-2.5 py-2">
+          <label className="ui-field">
             Tên hiển thị
             <input
               ref={inputRef}
@@ -1205,11 +1225,15 @@ export function AgentContextMenu({
               aria-invalid={showProjectRenameProblem}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+              className="ui-input"
             />
           </label>
           {sessionRowNode !== null && (
-            <p className={showProjectRenameProblem ? 'text-danger' : 'text-2xs text-text-muted'}>
+            <p
+              className={
+                showProjectRenameProblem ? 'text-xs text-danger' : 'ui-meta whitespace-normal'
+              }
+            >
               {showProjectRenameProblem
                 ? projectRenameProblem
                 : sessionRowIsBoard
@@ -1221,6 +1245,7 @@ export function AgentContextMenu({
             <CompanyButton
               type="submit"
               size="sm"
+              variant="accent"
               disabled={draft.trim() === '' || projectRenameProblem !== null || pending !== null}
             >
               Lưu
@@ -1231,8 +1256,8 @@ export function AgentContextMenu({
           </div>
         </form>
       ) : mode === 'project-move' ? (
-        <div className="flex flex-col gap-2 px-3 py-2">
-          <p className="text-text-muted">Chuyển tới project hoặc nhóm</p>
+        <div className="flex flex-col gap-2 px-2.5 py-2">
+          <p className="ui-meta">Chuyển tới project hoặc nhóm</p>
           {(projectStore?.getSnapshot().nodes ?? [])
             .filter(
               (node) =>
@@ -1241,17 +1266,22 @@ export function AgentContextMenu({
                 canMoveProjectNode(projectStore?.getSnapshot().nodes ?? [], tree.node.id, node.id),
             )
             .map((node) => (
-              <CompanyButton key={node.id} size="sm" onClick={() => moveProjectNode(node.id)}>
-                {node.name}
-              </CompanyButton>
+              <button
+                key={node.id}
+                type="button"
+                className="ui-menu-item"
+                onClick={() => moveProjectNode(node.id)}
+              >
+                <span className="min-w-0 truncate">{node.name}</span>
+              </button>
             ))}
           <CompanyButton size="sm" onClick={() => setMode('menu')}>
             Quay lại
           </CompanyButton>
         </div>
       ) : mode === 'rename' ? (
-        <form onSubmit={submitRename} className="flex flex-col gap-2 px-3 py-2">
-          <label className="flex flex-col gap-1 text-text-muted">
+        <form onSubmit={submitRename} className="flex flex-col gap-2 px-2.5 py-2">
+          <label className="ui-field">
             Tên mới
             <input
               ref={inputRef}
@@ -1262,10 +1292,10 @@ export function AgentContextMenu({
               onKeyDown={(event) => {
                 if (event.key === 'Escape') setMode('menu');
               }}
-              className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+              className="ui-input"
             />
           </label>
-          <p id="agent-rename-hint" className="text-2xs text-text-muted">
+          <p id="agent-rename-hint" className="ui-meta whitespace-normal">
             {ruleHint}
           </p>
           {showProblem && (
@@ -1274,7 +1304,12 @@ export function AgentContextMenu({
             </p>
           )}
           <div className="flex gap-1">
-            <CompanyButton type="submit" size="sm" disabled={problem !== null || pending !== null}>
+            <CompanyButton
+              type="submit"
+              size="sm"
+              variant="accent"
+              disabled={problem !== null || pending !== null}
+            >
               Lưu
             </CompanyButton>
             <CompanyButton size="sm" onClick={() => setMode('menu')}>
@@ -1283,7 +1318,7 @@ export function AgentContextMenu({
           </div>
         </form>
       ) : confirm === null ? null : (
-        <div className="px-3 py-2">
+        <div className="px-2.5 py-2">
           <ConfirmAction
             message={confirm.message}
             confirmLabel={confirm.label}
@@ -1296,10 +1331,7 @@ export function AgentContextMenu({
       )}
 
       {notice !== null && (
-        <p
-          role="status"
-          className={`mt-1 px-3 py-1.5 ${notice.failed ? 'text-danger' : 'text-text-muted'}`}
-        >
+        <p role="status" className="ui-note mt-1" data-tone={notice.failed ? 'bad' : 'plain'}>
           {notice.text}
         </p>
       )}
@@ -1314,31 +1346,27 @@ function MenuItemButton({
   item: AgentMenuItem;
   onRun: (item: AgentMenuItem) => void;
 }) {
-  const tone = item.disabled
-    ? 'cursor-default text-text-muted'
-    : item.danger
-      ? 'text-danger hover:bg-hover focus-visible:bg-hover'
-      : 'text-text hover:bg-hover focus-visible:bg-hover';
   return (
     <>
-      {item.startsGroup && <div role="separator" className="my-1" />}
+      {item.startsGroup && <div role="separator" className="ui-menu-sep" />}
       <button
         type="button"
         role="menuitem"
         aria-disabled={item.disabled}
         title={item.title ?? undefined}
         onClick={() => onRun(item)}
-        className={`touch-target flex h-7 w-full items-center justify-between gap-3 px-3 text-left outline-none ${tone}`}
+        className="ui-menu-item justify-between"
+        data-danger={item.danger && !item.disabled}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2.5">
           <Icon
             name={item.icon}
-            className={`size-3.5 shrink-0 ${item.danger ? '' : 'text-text-muted'}`}
+            className={`size-4 shrink-0 ${item.danger ? '' : 'text-text-muted'}`}
           />
           <span className="truncate">{item.label}</span>
         </span>
         {item.hint !== null && (
-          <span className="shrink-0 text-2xs text-text-muted">{item.hint}</span>
+          <span className="shrink-0 text-xs text-text-muted">{item.hint}</span>
         )}
       </button>
     </>

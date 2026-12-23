@@ -222,7 +222,7 @@ function SettingRow({
           Lưu
         </CompanyButton>
         {hasOverride && (
-          <CompanyButton type="button" size="sm" className="company-btn-ghost" onClick={onClear}>
+          <CompanyButton type="button" size="sm" onClick={onClear}>
             Bỏ ghi đè
           </CompanyButton>
         )}

@@ -40,7 +40,7 @@ export function BusyNote({
         {view !== null && <span className="tabular-nums text-text-muted">{view.seconds} giây</span>}
         {view?.slow === true && <span className="text-warning">lâu hơn thường</span>}
         {view?.slow === true && onCancel && (
-          <button type="button" className="company-btn company-btn-ghost" onClick={onCancel}>
+          <button type="button" className="company-btn" onClick={onCancel}>
             Dừng chờ
           </button>
         )}

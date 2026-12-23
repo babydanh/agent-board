@@ -470,7 +470,7 @@ function RecentStoppedRow({
         />
         <span className="ui-trail gap-2">
           {code !== null && (
-            <span className="font-mono text-2xs text-text-muted" title={`Mã phiên ${code.full}`}>
+            <span className="font-mono text-xs text-text-muted" title={`Mã phiên ${code.full}`}>
               #{code.short}
             </span>
           )}

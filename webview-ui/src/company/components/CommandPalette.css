@@ -1,0 +1,47 @@
+/* The quick-find dialog sits high, under the eye; a phone gives it the whole screen. */
+.ui-scrim.cmdk {
+  align-items: flex-start;
+  padding-top: 12vh;
+}
+
+.cmdk > .ui-dialog {
+  --ui-dialog-width: 640px;
+
+  max-height: min(70vh, 560px);
+}
+
+.cmdk .ui-search {
+  flex: none;
+  margin: 10px 10px 2px;
+}
+
+.cmdk-keys {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px 10px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.cmdk-keys > kbd:not(:first-child) {
+  margin-left: 8px;
+}
+
+@media (max-width: 767px) {
+  .ui-scrim.cmdk {
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .cmdk > .ui-dialog {
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+  }
+
+  .cmdk-keys {
+    display: none;
+  }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { Chip } from '../company/components/ui.js';
 import { transport } from '../transport/index.js';
 import type { TransportState } from '../transport/types.js';
 
@@ -12,8 +13,8 @@ const STATE_LABELS: Partial<Record<TransportState, string>> = {
 /**
  * Standalone connection status badge. Renders nothing while connected (the happy
  * path, and always in VS Code where the transport is permanently connected), so
- * it is invisible unless the WebSocket drops in standalone mode. Modeled on
- * VersionIndicator's absolute-overlay + pixel-panel convention.
+ * it is invisible unless the WebSocket drops in standalone mode. It floats over the
+ * Board and wears the Board's own chip.
  */
 export function ConnectionIndicator() {
   const [state, setState] = useState<TransportState>(transport.state);
@@ -27,12 +28,18 @@ export function ConnectionIndicator() {
   if (state === 'connected') return null;
 
   const label = STATE_LABELS[state] ?? 'Mất kết nối';
-  const dotClass = state === 'connecting' ? 'bg-status-permission' : 'bg-status-error';
-
   return (
-    <div className="absolute mobile-safe-top left-1/2 -translate-x-1/2 z-20 pixel-panel py-6 px-12 flex items-center gap-8 text-sm">
-      <span className={`w-8 h-8 rounded-full inline-block shrink-0 ${dotClass} pixel-pulse`} />
-      {label}
+    <div
+      role="status"
+      className="company-ui mobile-safe-top absolute left-1/2 z-20 -translate-x-1/2"
+    >
+      <Chip tone={state === 'connecting' ? 'warn' : 'bad'}>
+        <span
+          aria-hidden="true"
+          className="company-breathe mr-1.5 inline-block size-2 rounded-full bg-current"
+        />
+        {label}
+      </Chip>
     </div>
   );
 }

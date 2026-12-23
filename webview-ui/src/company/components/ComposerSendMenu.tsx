@@ -128,7 +128,7 @@ export function ComposerSendMenu({
         title="Các cách giao khác"
         onClick={onTriggerClick}
         onKeyDown={onTriggerKeyDown}
-        className="company-btn company-btn-accent shrink-0 rounded-l-none border-l border-bg/25 px-1.5"
+        className="company-btn company-btn-accent shrink-0 ml-px rounded-l-none px-1.5"
       >
         <Icon name="chevron-down" className="size-3.5" />
       </button>

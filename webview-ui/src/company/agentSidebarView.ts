@@ -220,7 +220,7 @@ export function sidebarSessionEntries(groups: readonly AgentRoleGroup[]): {
   };
 }
 
-function sessionTone(status: string, questionPending: boolean): AgentTone {
+export function sessionTone(status: string, questionPending: boolean): AgentTone {
   if (questionPending || status === 'waiting_input') return 'needs';
   return TONE_BY_SESSION_STATUS[status] ?? 'idle';
 }

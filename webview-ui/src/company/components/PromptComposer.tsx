@@ -718,7 +718,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
                 aria-label="Bỏ ảnh này"
                 title="Bỏ ảnh này"
                 onClick={() => client.setDraftText(withoutImagePath(draft.text, preview.path))}
-                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-hairline bg-raised text-2xs text-text-muted hover:text-text"
+                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-raised text-xs text-text-muted hover:bg-hover hover:text-text"
               >
                 <Icon name="close" />
               </button>

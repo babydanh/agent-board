@@ -4,6 +4,9 @@
  * opened it.
  */
 
+import './ui.css';
+import './CommandPalette.css';
+
 import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -12,6 +15,10 @@ import {
   type PaletteMatch,
   rankPaletteItems,
 } from '../commandPalette.js';
+import type { IconName } from '../iconNames.js';
+import { AgentFace } from './AgentFace.js';
+import { Icon } from './Icon.js';
+import { RowWords } from './ui.js';
 
 export interface CommandPaletteProps {
   items: readonly PaletteItem[];
@@ -25,6 +32,21 @@ const PAGE_STEP = 5;
 
 function optionId(index: number): string {
   return `palette-opt-${index}`;
+}
+
+const GROUP_ICONS: Readonly<Record<'action' | 'task' | 'folder' | 'file', IconName>> = {
+  action: 'chevron-right',
+  task: 'list',
+  folder: 'folder',
+  file: 'file-text',
+};
+
+/** What leads a row: an agent wears its face, everything else an icon. */
+function rowLead({ target }: PaletteItem) {
+  if (target.kind === 'session') return <AgentFace id={target.sessionId} tone="idle" />;
+  if (target.kind === 'herdr') return <AgentFace id={target.paneId} tone="idle" />;
+  if (target.kind === 'sleeping') return <AgentFace id={target.paneId} tone="parked" />;
+  return <Icon name={GROUP_ICONS[target.kind]} />;
 }
 
 export function CommandPalette({ items, onRun, onClose }: CommandPaletteProps) {
@@ -96,51 +118,49 @@ export function CommandPalette({ items, onRun, onClose }: CommandPaletteProps) {
     query.trim() === '' ? 'Chưa có mục nào để tìm.' : `Không có kết quả cho “${query.trim()}”.`;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-center pt-[12vh] max-md:block max-md:pt-0">
+    <div className="ui-scrim cmdk">
       <button
         type="button"
         aria-label="Đóng tìm nhanh"
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-black/40"
+        className="ui-scrim-press"
       />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Tìm nhanh"
-        className="relative flex max-h-[min(70vh,560px)] w-[min(640px,92vw)] flex-col overflow-hidden rounded-(--company-radius-md) border border-hairline bg-panel max-md:h-full max-md:max-h-none max-md:w-full max-md:rounded-none max-md:border-0"
-      >
-        <input
-          ref={inputRef}
-          type="text"
-          role="combobox"
-          aria-label="Tìm nhanh"
-          aria-expanded
-          aria-controls={LISTBOX_ID}
-          aria-autocomplete="list"
-          aria-activedescendant={selected === undefined ? undefined : optionId(current)}
-          placeholder="Tìm phiên, agent, việc, thư mục, tệp hoặc lệnh…"
-          value={query}
-          autoFocus
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={handleKeyDown}
-          className="touch-target w-full border-b border-hairline bg-transparent px-3 text-xs text-text placeholder:text-text-muted"
-        />
+      <div role="dialog" aria-modal="true" aria-label="Tìm nhanh" className="ui-dialog">
+        <span className="ui-search">
+          <Icon name="search" />
+          <input
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-label="Tìm nhanh"
+            aria-expanded
+            aria-controls={LISTBOX_ID}
+            aria-autocomplete="list"
+            aria-activedescendant={selected === undefined ? undefined : optionId(current)}
+            placeholder="Tìm phiên, agent, việc, thư mục, tệp hoặc lệnh…"
+            value={query}
+            autoFocus
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={handleKeyDown}
+            className="ui-input"
+          />
+        </span>
         <div
           id={LISTBOX_ID}
           role="listbox"
           aria-label="Kết quả"
-          className="min-h-0 flex-1 overflow-y-auto py-1"
+          className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5"
         >
           {matches.length === 0 ? (
-            <p className="px-3 py-4 text-xs text-text-muted">{emptyText}</p>
+            <p className="px-3 py-4 text-sm text-text-muted">{emptyText}</p>
           ) : (
             matches.map((match, index) => (
               <Fragment key={match.item.id}>
                 {(index === 0 || matches[index - 1].item.group !== match.item.group) && (
-                  <div role="presentation" className="px-3 pt-2 pb-1 text-2xs text-text-muted">
+                  <div role="presentation" className="ui-meta px-2.5 pt-2.5 pb-1">
                     {PALETTE_GROUP_LABELS[match.item.group]}
                   </div>
                 )}
@@ -148,18 +168,24 @@ export function CommandPalette({ items, onRun, onClose }: CommandPaletteProps) {
                   id={optionId(index)}
                   role="option"
                   aria-selected={index === current}
+                  data-active={index === current}
                   onClick={() => onRun(match.item)}
-                  className={`touch-target mx-1 flex min-w-0 cursor-pointer flex-col justify-center rounded-(--company-radius-sm) px-3 py-1.5 ${index === current ? 'bg-hover' : ''}`}
+                  className="ui-menu-item"
                 >
-                  <span className="truncate text-xs text-text">{match.item.title}</span>
-                  <span className="truncate text-2xs text-text-muted">{match.item.subtitle}</span>
+                  <RowWords
+                    lead={rowLead(match.item)}
+                    name={match.item.title}
+                    meta={match.item.subtitle}
+                  />
                 </div>
               </Fragment>
             ))
           )}
         </div>
-        <p className="border-t border-hairline px-3 py-1.5 text-2xs text-text-muted">
-          ↑↓ chọn · Enter mở · Esc đóng
+        <p className="cmdk-keys">
+          <kbd className="ui-key">↑↓</kbd> chọn
+          <kbd className="ui-key">Enter</kbd> mở
+          <kbd className="ui-key">Esc</kbd> đóng
         </p>
       </div>
     </div>
