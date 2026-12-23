@@ -246,7 +246,8 @@ fn deploys(word: &str) -> bool {
 }
 
 /// Whether a word names a `.env*` or credentials file.
-fn names_secret(word: &str) -> bool {
+#[must_use]
+pub fn names_secret(word: &str) -> bool {
     word.split(['/', '\\', '=', ':', '@', ',']).any(|part| {
         let part = part.to_ascii_lowercase();
         let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
