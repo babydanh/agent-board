@@ -37,3 +37,8 @@
 .terminalScreen .xterm {
   padding: 6px 0 0 8px;
 }
+
+/* Black in xterm's own sheet, and wider than the screen it draws. */
+.terminalScreen .xterm .xterm-viewport {
+  background: none;
+}
