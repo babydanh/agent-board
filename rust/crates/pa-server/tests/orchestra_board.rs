@@ -101,6 +101,11 @@ async fn the_board_answers_through_the_address_of_the_app() {
     let taken = lab.http(&bearer).await;
     assert!(taken.starts_with("HTTP/1.1 400"), "{taken}");
 
+    // What the Board says about keeping an answer stays as it said it.
+    let link = lab.get("/share/unknown-link-0001x").await;
+    assert!(link.starts_with("HTTP/1.1 404"), "{link}");
+    assert!(link.contains("cache-control: no-store"), "{link}");
+
     stop.send(()).unwrap();
     running.await.unwrap();
 }

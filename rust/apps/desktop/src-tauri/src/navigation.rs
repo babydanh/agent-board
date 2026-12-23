@@ -19,6 +19,38 @@ pub fn grants(kind: PermissionKind, url: &Url, port: u16) -> bool {
     kind == PermissionKind::Microphone && allowed(url, port)
 }
 
+/// Whether a link the window will not follow opens in the user's browser: web addresses only, never a
+/// file or a program's own scheme.
+pub fn leaves(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
+/// Opens `url` in the user's browser. An address reaches the system percent-encoded, as one argument
+/// and past no shell.
+pub fn open_outside(url: &Url) {
+    if !leaves(url) {
+        return;
+    }
+    let opened = if cfg!(windows) {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url.as_str()])
+            .spawn()
+    } else {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(url.as_str())
+            .spawn()
+    };
+    // The address may hold a secret: never log it.
+    if let Err(error) = opened {
+        eprintln!("[Orchestra] cannot open the browser: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +109,22 @@ mod tests {
             PermissionKind::Other,
         ] {
             assert!(!grants(kind, &page, PAGE), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn only_web_addresses_leave_for_the_browser() {
+        let leave = |url: &str| leaves(&Url::parse(url).unwrap());
+        assert!(leave("https://github.com/a/b/issues/1"));
+        assert!(leave("http://127.0.0.1:4000/lavish"));
+        for kept in [
+            "file:///C:/Windows/win.ini",
+            "about:blank",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "blob:http://127.0.0.1:3198/x",
+        ] {
+            assert!(!leave(kept), "{kept}");
         }
     }
 

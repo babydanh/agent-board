@@ -52,4 +52,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(found, Ok(board));
     }
+
+    #[test]
+    fn the_installer_carries_what_the_app_and_its_engine_look_for() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let bundled: Vec<&str> = config["bundle"]["resources"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        for wanted in [
+            "board/webview/",
+            "board/orchestra/",
+            // Beside the engine's `dist` (`company/family.rs`): the backup of the git trees.
+            "fleet/git-guard.mjs",
+        ] {
+            assert!(bundled.contains(&wanted), "{wanted} in {bundled:?}");
+        }
+    }
 }

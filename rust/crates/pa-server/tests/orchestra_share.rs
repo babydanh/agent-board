@@ -5,8 +5,10 @@
 mod support;
 
 use futures_util::StreamExt;
+use pa_server::orchestra::BoardSettings;
 use serde_json::{Value, json};
 use support::{Lab, WAIT, Ws, ask, next, until};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -17,7 +19,10 @@ async fn request(ws: &mut Ws, id: &str, name: &str, params: Value) -> Value {
 
 /// A conductor that asks to run a command with a secret in it, and its link.
 async fn shared() -> (Lab, Ws, String) {
-    let lab = Lab::new().await;
+    link(Lab::new().await).await
+}
+
+async fn link(lab: Lab) -> (Lab, Ws, String) {
     let mut ws = lab.with_conductor().await;
     let text = "ASK git push https://me:hunter2@host.test/x";
     ask(
@@ -254,6 +259,29 @@ async fn removing_the_conductor_ends_a_link_nobody_looks_at() {
     })
     .await
     .expect("the port is free");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_link_of_an_app_with_a_board_opens_the_conductor_not_the_board() {
+    let lab = Lab::with(|config| {
+        config.share_dir = config.static_dir.with_file_name("conductors");
+        std::fs::create_dir_all(&config.share_dir).unwrap();
+        std::fs::write(config.share_dir.join("index.html"), "conductor").unwrap();
+        config.board = Some(BoardSettings {
+            engine: None,
+            port: 0,
+        });
+    })
+    .await;
+    let (lab, _ws, url) = link(lab).await;
+    let (port, _) = parts(&url);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let request = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut page = String::new();
+    stream.read_to_string(&mut page).await.unwrap();
+    assert!(page.ends_with("conductor"), "{page}");
     lab.end().await;
 }
 

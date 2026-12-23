@@ -42,6 +42,8 @@
     ],
     "resources": {
       "../../../../dist/webview/": "board/webview/",
+      "../../../../dist/orchestra/": "board/orchestra/",
+      "../../../../fleet/git-guard.mjs": "fleet/git-guard.mjs",
       "../../../../dist/company-omp-bridge.mjs": "board/company-omp-bridge.mjs",
       "../../../../dist/company-pty-host.js": "board/company-pty-host.js"
     }

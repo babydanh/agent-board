@@ -22,9 +22,10 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use pa_rpc::BoxFuture;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::agent_api::{self, AgentApi};
 use crate::auth::{self, HandshakeVerdict};
@@ -97,7 +98,12 @@ pub struct Extensions {
     pub agent: Option<Arc<AgentApi>>,
     /// `/api/voice/*`.
     pub voice: Option<Arc<VoiceRoutes>>,
+    /// `/api/library/proofs/:proofId`.
+    pub proofs: Option<ProofFiles>,
 }
+
+/// The file behind a proof id that a library search of this process handed out.
+pub type ProofFiles = Arc<dyn Fn(String) -> BoxFuture<Option<PathBuf>> + Send + Sync>;
 
 /// A listener every broadcast passes (the per-socket project tree triggers).
 pub type BroadcastObserver = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -522,14 +528,27 @@ async fn voice_capture(State(state): State<St>, headers: HeaderMap) -> Response 
     }
 }
 
-/// Proof files: a proof id comes from a library search of this process, which
-/// the Rust engine does not run yet, so every id is unknown.
-async fn library_proof(State(state): State<St>, headers: HeaderMap) -> Response {
-    if !bearer_ok(&state, &headers) {
+/// Proof files: a proof id comes from a library search of this process.
+async fn library_proof(
+    State(state): State<St>,
+    Path(proof_id): Path<String>,
+    request: Request,
+) -> Response {
+    if !bearer_ok(&state, request.headers()) {
         return json_response(
             StatusCode::UNAUTHORIZED,
             &json!({ "error": LIBRARY_ACCESS_DENIED_REASON }),
         );
+    }
+    let found = match &state.ext.proofs {
+        Some(find) => find(proof_id).await,
+        None => None,
+    };
+    if let Some(file) = found
+        && let Ok(response) = ServeFile::new(file).try_call(request).await
+        && response.status() != StatusCode::NOT_FOUND
+    {
+        return response.map(Body::new);
     }
     json_response(
         StatusCode::NOT_FOUND,

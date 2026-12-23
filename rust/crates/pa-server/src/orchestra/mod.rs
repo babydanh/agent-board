@@ -95,6 +95,8 @@ pub struct Config {
     pub home: PathBuf,
     /// The built page (`dist/orchestra`).
     pub static_dir: PathBuf,
+    /// The page behind a read-only link to one conductor; always `dist/orchestra`.
+    pub share_dir: PathBuf,
     /// The Claude Code program.
     pub claude: OsString,
     /// Arguments added to every Claude start; only the probes against a mock API use them.
@@ -129,6 +131,7 @@ impl Config {
             voice: pa_services::Settings::default(),
             port: 0,
             home,
+            share_dir: static_dir.clone(),
             static_dir,
             claude: OsString::from("claude"),
             extra_args: Vec::new(),
@@ -279,12 +282,16 @@ async fn guard(State(shared): State<Arc<Shared>>, request: Request, next: Next) 
         (header::CONTENT_SECURITY_POLICY, POLICY),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CACHE_CONTROL, "no-cache"),
     ] {
         response
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
     }
+    // The Board may say more ("no-store" on a link and its page).
+    response
+        .headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-cache"));
     response
 }
 

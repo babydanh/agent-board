@@ -40,8 +40,12 @@ export function lavishOfSession<T extends LavishFile>(
   });
 }
 
-/** A blank tab opened inside the click (so it is not blocked as a popup), pointed at Lavish once the port is forwarded. */
+/**
+ * A blank tab opened inside the click (so it is not blocked as a popup), pointed at Lavish once the port is forwarded.
+ * None in the desktop app: its window opens no tabs, and hands the finished address to the user's browser.
+ */
 export function openPendingTab() {
+  if ('isTauri' in window) return null;
   const tab = window.open('about:blank', '_blank');
   if (!tab) return null;
   tab.opener = null;

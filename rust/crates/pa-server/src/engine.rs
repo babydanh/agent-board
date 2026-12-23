@@ -15,11 +15,12 @@ use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
 use crate::agent_api::AgentApi;
 use crate::args::{self, BoardArgs, Parsed};
 use crate::auth;
+use crate::company::services::Services;
 use crate::discovery::{
     self, SERVER_JSON_DIR, SERVER_REGISTRY_PROTOCOL_VERSION, STANDALONE_TOKEN_FILE_NAME,
     ServerConfig, StandaloneAccess,
 };
-use crate::front_door::{Extensions, FrontDoor, FrontDoorConfig};
+use crate::front_door::{Extensions, FrontDoor, FrontDoorConfig, ProofFiles};
 use crate::ingress::PendingIngress;
 use crate::share::Shares;
 use crate::surface::{Surface, SurfaceIngress, SurfaceParts};
@@ -30,6 +31,8 @@ use crate::voice_routes::VoiceRoutes;
 const TERMINAL_DISABLED_BY_FLAG_REASON: &str = "Terminal disabled with --no-terminal.";
 /// How long open connections get to finish after a stop is asked.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+/// How long the library may look for a proof file.
+const PROOF_DEADLINE: Duration = Duration::from_secs(30);
 
 /// What one board run starts from.
 pub struct Launch {
@@ -130,9 +133,24 @@ fn surfaces(
         terminals: Some(terminals),
         shares: Some(shares),
         agent: Some(Arc::new(AgentApi::new(Arc::clone(company)))),
-        voice: Some(Arc::new(VoiceRoutes::new(services))),
+        voice: Some(Arc::new(VoiceRoutes::new(Arc::clone(&services)))),
+        proofs: Some(proof_files(services)),
     };
     (ext, surface)
+}
+
+/// Looks a proof id up in the library, which answers only a real path inside a project it searched.
+fn proof_files(services: Arc<Services>) -> ProofFiles {
+    Arc::new(move |id| {
+        let services = Arc::clone(&services);
+        Box::pin(async move {
+            let wanted = serde_json::json!({ "proofId": id });
+            let found = services
+                .call("library.resolveProof", wanted, PROOF_DEADLINE)
+                .await;
+            found.ok()?.as_str().map(PathBuf::from)
+        })
+    })
 }
 
 /// Runs one board until `stop` resolves; returns the process exit code.

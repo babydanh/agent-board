@@ -13,7 +13,8 @@ use futures_util::{SinkExt, StreamExt};
 use pa_server::egress::{COMPANY_PRIVATE_TYPES, NoCompanyView, TERMINAL_SESSION_TYPES};
 use pa_server::ingress::PendingIngress;
 use pa_server::{
-    FrontDoor, FrontDoorConfig, MAX_READ_ONLY_WS_SOCKETS, MAX_WS_MESSAGE_BYTES, MAX_WS_SOCKETS,
+    Extensions, FrontDoor, FrontDoorConfig, MAX_READ_ONLY_WS_SOCKETS, MAX_WS_MESSAGE_BYTES,
+    MAX_WS_SOCKETS, ProofFiles,
 };
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -29,14 +30,18 @@ const WAIT: Duration = Duration::from_secs(5);
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn door(static_dir: Option<PathBuf>) -> FrontDoor {
-    FrontDoor::new(FrontDoorConfig {
+    FrontDoor::new(door_config(static_dir))
+}
+
+fn door_config(static_dir: Option<PathBuf>) -> FrontDoorConfig {
+    FrontDoorConfig {
         token: TOKEN.to_owned(),
         bind_host: "127.0.0.1".to_owned(),
         allowed_hosts: vec!["proxy.example".to_owned()],
         static_dir,
         ingress: Arc::new(PendingIngress::new("Terminal pending.".to_owned())),
         view_source: Arc::new(NoCompanyView),
-    })
+    }
 }
 
 async fn serve(door: &FrontDoor) -> u16 {
@@ -436,6 +441,47 @@ async fn health_and_hooks() {
     )
     .await;
     assert_eq!(large.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// A front door whose library knows the proof `known`, a file at `path`.
+fn door_with_proof(path: PathBuf) -> FrontDoor {
+    let proofs: ProofFiles = Arc::new(move |id| {
+        let found = (id == "known").then(|| path.clone());
+        Box::pin(async move { found })
+    });
+    FrontDoor::with_extensions(
+        door_config(None),
+        Extensions {
+            proofs: Some(proofs),
+            ..Extensions::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn a_proof_the_library_found_is_sent_with_its_type() {
+    let file = std::env::temp_dir().join(format!("pa-proof-{}.png", std::process::id()));
+    std::fs::write(&file, "pixels").unwrap();
+    let door = door_with_proof(file.clone());
+    let auth = bearer();
+    let auth = [("authorization", auth.as_str())];
+    let known = "/api/library/proofs/known";
+    let sent = http(&door, "GET", known, &auth, vec![]).await;
+    assert_eq!(sent.status, StatusCode::OK);
+    assert_eq!(sent.content_type, "image/png");
+    assert_eq!(sent.body, "pixels");
+    let refused = http(&door, "GET", known, &[], vec![]).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let unknown = http(&door, "GET", "/api/library/proofs/other", &auth, vec![]).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    // Deleted after the search.
+    std::fs::remove_file(&file).unwrap();
+    let gone = http(&door, "GET", known, &auth, vec![]).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_str::<Value>(&gone.body).unwrap(),
+        json!({ "error": "Không tìm thấy tệp minh chứng." })
+    );
 }
 
 #[tokio::test]

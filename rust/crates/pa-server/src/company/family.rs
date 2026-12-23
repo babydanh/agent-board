@@ -311,6 +311,12 @@ impl Families {
     pub async fn start_local_guard(&self, dist_dir: &Path) {
         let package_root = dist_dir.parent().unwrap_or(dist_dir);
         let script = package_root.join("fleet").join("git-guard.mjs");
+        if !script.is_file() {
+            eprintln!(
+                "[Pixel Agents] No git guard: {} is missing.",
+                script.display()
+            );
+        }
         let params = json!({
             "scriptPath": script.to_string_lossy(),
             "roots": local_guard_roots(),

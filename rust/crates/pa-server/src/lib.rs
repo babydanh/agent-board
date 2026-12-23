@@ -20,5 +20,5 @@ pub mod voice_routes;
 
 pub use front_door::{
     BroadcastObserver, Extensions, FrontDoor, FrontDoorConfig, Hub, MAX_READ_ONLY_WS_SOCKETS,
-    MAX_WS_MESSAGE_BYTES, MAX_WS_SOCKETS,
+    MAX_WS_MESSAGE_BYTES, MAX_WS_SOCKETS, ProofFiles,
 };

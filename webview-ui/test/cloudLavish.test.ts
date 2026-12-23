@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { lavishOfSession } from '../src/company/fleet/cloudLavish.js';
+import { lavishOfSession, openPendingTab } from '../src/company/fleet/cloudLavish.js';
 
 const sessions = [
   { key: 'a', file: '/data/home/wt/backend-xep-san/.lavish/plan.html' },
@@ -45,12 +45,32 @@ describe('lavishOfSession', () => {
       { key: 'j', file: '/data/home/wt/chungkhoan-pha32-engine-old/.lavish/plan.html' },
     ];
     expect(lavishOfSession(files, 'pha32-engine')).toEqual([]);
-    expect(lavishOfSession(files, 'pha32-engine', '/data/home/wt/chungkhoan-pha32-engine').map((s) => s.key)).toEqual(['i']);
+    expect(
+      lavishOfSession(files, 'pha32-engine', '/data/home/wt/chungkhoan-pha32-engine').map(
+        (s) => s.key,
+      ),
+    ).toEqual(['i']);
   });
 
   it('ignores a cwd that is only a shared base folder, which would claim every file on the machine', () => {
-    expect(lavishOfSession(sessions, 'xep-san', '/data/home').map((s) => s.key)).toEqual(['a', 'b']);
+    expect(lavishOfSession(sessions, 'xep-san', '/data/home').map((s) => s.key)).toEqual([
+      'a',
+      'b',
+    ]);
     expect(lavishOfSession(sessions, 'zzz', '/data/home/wt/')).toEqual([]);
     expect(lavishOfSession(sessions, 'zzz', '/')).toEqual([]);
+  });
+});
+
+describe('openPendingTab', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens no tab in the desktop app, whose window sends an address to the browser but has no tabs', () => {
+    const open = vi.fn(() => ({ document: { body: {} } }));
+    vi.stubGlobal('window', { open });
+    expect(openPendingTab()).not.toBeNull();
+    vi.stubGlobal('window', { open, isTauri: true });
+    expect(openPendingTab()).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });

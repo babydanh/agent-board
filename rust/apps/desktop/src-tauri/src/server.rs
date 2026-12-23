@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use pa_server::orchestra::{self, Board, BoardSettings, Config, Engine, Running};
 use tauri::async_runtime::{self, Mutex};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager as _, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{
     DialogExt as _, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
 use tauri_plugin_notification::NotificationExt as _;
 
+use crate::navigation;
 use crate::page;
 use crate::waiting::{self, Notice};
 
@@ -192,6 +194,7 @@ async fn start(app: &AppHandle) -> Result<Running, String> {
         ]
     };
     let mut config = Config::new(home, dist.join("webview"));
+    config.share_dir = dist.join("orchestra");
     config.port = if installed { PORT } else { 0 };
     config.board = Some(BoardSettings {
         engine: Some(Engine {
@@ -273,7 +276,13 @@ fn window(app: &AppHandle, url: Url) -> tauri::Result<()> {
     };
     let mut config = config.clone();
     config.url = WebviewUrl::External(url);
-    WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    WebviewWindowBuilder::from_config(app, &config)?
+        // No second window: a link of the page opens in the user's browser.
+        .on_new_window(|url, _| {
+            navigation::open_outside(&url);
+            NewWindowResponse::Deny
+        })
+        .build()?;
     Ok(())
 }
 
