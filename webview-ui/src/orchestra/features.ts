@@ -73,16 +73,19 @@ export type FeatureName =
  */
 export const FEATURES: Record<FeatureName, FeatureSlots> = {
   // F1
-  changes: {},
+  changes: { jobTab: { label: 'Thay đổi', load: () => import('./changes/Tab.js') } },
 
   // F2
   usage: { titleBar: () => import('./usage/TitleBar.js') },
 
   // F3
-  engines: {},
+  engines: { createForm: () => import('./engines/CreateField.js') },
 
   // F4
-  accounts: {},
+  accounts: {
+    createForm: () => import('./accounts/CreateField.js'),
+    conductorTab: { label: 'Tài khoản', load: () => import('./accounts/Tab.js') },
+  },
 
   // F5
   terminal: {},
@@ -94,7 +97,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   history: {},
 
   // F8
-  machines: {},
+  machines: { conductorTab: { label: 'Cloud', load: () => import('./machines/Tab.js') } },
 
   // F9
   library: {},

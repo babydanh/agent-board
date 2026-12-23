@@ -1,0 +1,7 @@
+.accounts {
+  flex-wrap: wrap;
+}
+
+.accounts + p {
+  color: var(--dim);
+}

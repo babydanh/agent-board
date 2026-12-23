@@ -1,0 +1,428 @@
+//! What the feature knows: the plans the user has not answered yet and the work already given.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use pa_orchestra::contract::machines::{Machine, MachineState, Machines, Plan, Work, WorkState};
+use pa_orchestra::wire::{Engine, Orchestra};
+use pa_rpc::Registry;
+use serde_json::{Value, json};
+use tokio::process::Command;
+use tokio::sync::OnceCell;
+
+use crate::company::services::Services;
+use crate::orchestra::changes::git::run;
+use crate::orchestra::feature::Task;
+
+/// Longer than the service's own limit on one call to a machine.
+const CALL_TIMEOUT: Duration = Duration::from_secs(360);
+const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
+/// How long a plan the user reads stays good.
+const PLAN_LIFE: Duration = Duration::from_mins(5);
+const MAX_PLANS: usize = 20;
+/// Under the machine's limit with the lines this app puts before it.
+const MAX_TEXT_CHARS: usize = 18_000;
+const MAX_NAME_CHARS: usize = 100;
+/// `CREATE_NO_WINDOW` process creation flag (Win32).
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const UNREACHABLE: &str = "Không hỏi được InstaBox";
+const NO_MACHINES: &str = "Không thấy máy nào. Cần cài và đăng nhập InstaBox";
+const BAD_MACHINE: &str = "Tên máy không hợp lệ";
+const BAD_TEXT: &str = "Lời giao việc trống hoặc quá dài";
+const NOT_A_REPOSITORY: &str = "Dự án cần là kho git có nhánh và có origin";
+const ON_MAIN: &str = "Đang ở nhánh chính và có commit chưa đẩy: tạo nhánh riêng trước";
+const PLAN_GONE: &str = "Kế hoạch đã hết hạn, xem lại";
+const MOVED: &str = "Dự án đã đổi từ lúc xem, xem lại";
+const PUSH_FAILED: &str = "Không đẩy được nhánh lên origin";
+const ASLEEP: &str = "Máy đang ngủ";
+
+/// The fleet service of the Board, or a stand-in in tests.
+pub(super) trait Fleet: Send + Sync {
+    fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>>;
+}
+
+/// The real one, started at the first question.
+#[derive(Default)]
+pub(super) struct Service(Arc<OnceCell<Services>>);
+
+impl Fleet for Service {
+    fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {
+        let services = Arc::clone(&self.0);
+        Box::pin(async move {
+            let settings = pa_services::Settings::default();
+            let start = || Services::start("fleet", &settings, Registry::new());
+            let services = services.get_or_try_init(start).await;
+            let services = services.map_err(|_| UNREACHABLE.to_owned())?;
+            let params = json!({ "method": method, "args": args });
+            let answer = services.call("fleet.cloud", params, CALL_TIMEOUT).await;
+            // The service's sentences are written for the user.
+            answer.map_err(|error| error.to_string())
+        })
+    }
+}
+
+/// What a yes would send.
+struct Planned {
+    orchestra: String,
+    wire: Plan,
+    /// The repository's name, and where a push would go.
+    repo: String,
+    address: String,
+    head: String,
+    text: String,
+    at: Instant,
+}
+
+struct Given {
+    slug: String,
+    /// When the work was last noted: an older listing cannot say its session is gone.
+    at: f64,
+    work: Work,
+}
+
+pub(super) struct Cloud {
+    fleet: Box<dyn Fleet>,
+    plans: Mutex<HashMap<String, Planned>>,
+    /// By conductor.
+    given: Mutex<HashMap<String, Given>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Cloud {
+    pub(super) fn new(fleet: Box<dyn Fleet>) -> Self {
+        Self {
+            fleet,
+            plans: Mutex::default(),
+            given: Mutex::default(),
+        }
+    }
+
+    pub(super) async fn machines(&self) -> Machines {
+        let (machines, trouble) = match self.listing().await {
+            Ok(list) if list.is_empty() => (Vec::new(), Some(NO_MACHINES.to_owned())),
+            Ok(list) => (list.iter().map(machine).collect(), None),
+            Err(trouble) => (Vec::new(), Some(trouble)),
+        };
+        Machines { machines, trouble }
+    }
+
+    /// `readRunningTmux`: the one question that never wakes a machine.
+    async fn listing(&self) -> Result<Vec<Value>, String> {
+        let answer = self.fleet.call("readRunningTmux", json!([])).await?;
+        Ok(answer["machines"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// Reads the project; sends nothing.
+    pub(super) async fn plan(
+        &self,
+        orchestra: &Orchestra,
+        machine: &str,
+        text: &str,
+    ) -> Result<Plan, String> {
+        if !is_name(machine, "-") {
+            return Err(BAD_MACHINE.to_owned());
+        }
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+            return Err(BAD_TEXT.to_owned());
+        }
+        let project = Path::new(&orchestra.folder);
+        let state = Project::read(project).await?;
+        if state.is_main() && state.commits > 0 {
+            return Err(ON_MAIN.to_owned());
+        }
+        let plan_id = pa_os::system::random_uuid().map_err(|error| error.to_string())?;
+        let wire = Plan {
+            plan_id: plan_id.clone(),
+            machine: machine.to_owned(),
+            repo: shown(state.address.lines().next().unwrap_or_default()),
+            branch: state.branch,
+            commits: state.commits,
+            uncommitted: state.uncommitted,
+        };
+        let mut plans = lock(&self.plans);
+        plans.retain(|_, plan| plan.at.elapsed() < PLAN_LIFE);
+        if plans.len() >= MAX_PLANS {
+            plans.clear();
+        }
+        let planned = Planned {
+            orchestra: orchestra.id.clone(),
+            wire: wire.clone(),
+            repo: state.repo,
+            address: state.address,
+            head: state.head,
+            text: text.to_owned(),
+            at: Instant::now(),
+        };
+        plans.insert(plan_id, planned);
+        Ok(wire)
+    }
+
+    /// The conductor a plan is for.
+    pub(super) fn owner(&self, plan_id: &str) -> Result<String, String> {
+        let plans = lock(&self.plans);
+        let plan = plans.get(plan_id).ok_or(PLAN_GONE)?;
+        Ok(plan.orchestra.clone())
+    }
+
+    /// The user said yes: pushes the branch and gives the work, once.
+    pub(super) async fn give(&self, orchestra: &Orchestra, plan_id: &str) -> Result<(), String> {
+        let planned = lock(&self.plans).remove(plan_id);
+        let planned = planned.filter(|p| p.at.elapsed() < PLAN_LIFE && p.orchestra == orchestra.id);
+        let planned = planned.ok_or(PLAN_GONE)?;
+        let project = Path::new(&orchestra.folder);
+        let now = Project::read(project).await?;
+        if now.head != planned.head
+            || now.branch != planned.wire.branch
+            || now.address != planned.address
+        {
+            return Err(MOVED.to_owned());
+        }
+        let slug = slug(&orchestra.id);
+        self.note(&planned, &slug, WorkState::Sending, None);
+        let sent = self.send(orchestra, &planned, &slug, now.is_main()).await;
+        let (state, message) = match &sent {
+            Ok(()) => (WorkState::Running, None),
+            Err(why) => (WorkState::Failed, Some(why.clone())),
+        };
+        self.note(&planned, &slug, state, message);
+        sent
+    }
+
+    async fn send(
+        &self,
+        orchestra: &Orchestra,
+        planned: &Planned,
+        slug: &str,
+        main: bool,
+    ) -> Result<(), String> {
+        let Plan {
+            machine, branch, ..
+        } = &planned.wire;
+        let mut text = planned.text.clone();
+        // A machine starts from the remote's main: any other branch has to be there, and named.
+        if !main {
+            push(Path::new(&orchestra.folder), &planned.head, branch).await?;
+            text = format!(
+                "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: \
+                 git fetch origin {branch} && git merge --no-edit origin/{branch}\n\n{text}"
+            );
+        }
+        let engine = match orchestra.engine {
+            Some(Engine::Omp) => "omp",
+            _ => "claude",
+        };
+        let task = json!([machine, planned.repo, slug, text, engine]);
+        self.fleet.call("createTask", task).await.map(drop)
+    }
+
+    fn note(&self, planned: &Planned, slug: &str, state: WorkState, message: Option<String>) {
+        let work = Work {
+            machine: planned.wire.machine.clone(),
+            branch: planned.wire.branch.clone(),
+            state,
+            tail: Vec::new(),
+            question: None,
+            message,
+        };
+        let given = Given {
+            slug: slug.to_owned(),
+            at: now_ms(),
+            work,
+        };
+        lock(&self.given).insert(planned.orchestra.clone(), given);
+    }
+
+    pub(super) fn sending(&self) -> bool {
+        lock(&self.given)
+            .values()
+            .any(|given| given.work.state == WorkState::Sending)
+    }
+
+    /// Where the work of a conductor stands, asked without waking its machine.
+    pub(super) async fn work(&self, orchestra: &str) -> Option<Work> {
+        let (slug, at, mut work) = {
+            let given = lock(&self.given);
+            let given = given.get(orchestra)?;
+            (given.slug.clone(), given.at, given.work.clone())
+        };
+        if matches!(
+            work.state,
+            WorkState::Sending | WorkState::Failed | WorkState::Ended
+        ) {
+            return Some(work);
+        }
+        self.look(&slug, at, &mut work).await;
+        if let Some(given) = lock(&self.given).get_mut(orchestra)
+            && given.slug == slug
+        {
+            given.work = work.clone();
+        }
+        Some(work)
+    }
+
+    async fn look(&self, slug: &str, at: f64, work: &mut Work) {
+        let asked_before = work.question.take();
+        work.question = None;
+        work.message = None;
+        let found = self.listing().await.map(|list| {
+            list.into_iter()
+                .find(|entry| entry["agent_id"] == work.machine.as_str())
+        });
+        let awake = match found {
+            Ok(Some(entry)) if entry["received_at"].as_f64() > Some(0.0) => entry,
+            other => {
+                work.state = WorkState::Unknown;
+                work.message = Some(other.err().unwrap_or_else(|| ASLEEP.to_owned()));
+                return;
+            }
+        };
+        let there = awake["tmux"].as_array().into_iter().flatten();
+        if !there.into_iter().any(|session| session["name"] == slug) {
+            // The fleet keeps a listing for a while: one taken before the session knows nothing.
+            if awake["received_at"].as_f64() > Some(at) {
+                work.state = WorkState::Ended;
+            } else {
+                work.question = asked_before;
+            }
+            return;
+        }
+        let asking = json!([work.machine, [slug]]);
+        let asked = self.fleet.call("peekAsking", asking).await;
+        work.question = asked
+            .ok()
+            .and_then(|all| all[slug].as_str().map(str::to_owned));
+        work.state = if work.question.is_some() {
+            WorkState::Asking
+        } else {
+            WorkState::Running
+        };
+    }
+}
+
+/// One entry of the listing; a machine that is off has never reported.
+fn machine(entry: &Value) -> Machine {
+    let seen = entry["received_at"].as_f64().filter(|at| *at > 0.0);
+    let sessions = entry["tmux"].as_array().map_or(0, Vec::len);
+    Machine {
+        machine: entry["agent_id"].as_str().unwrap_or_default().to_owned(),
+        state: if seen.is_some() {
+            MachineState::Awake
+        } else {
+            MachineState::Asleep
+        },
+        #[expect(clippy::cast_possible_truncation, reason = "a time in milliseconds")]
+        seen_at: seen.map(|at| at as i64),
+        sessions: u32::try_from(sessions).unwrap_or(u32::MAX),
+    }
+}
+
+/// Letters, digits and `extra`, not starting with a dash: safe as an argument and in a command.
+fn is_name(text: &str, extra: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_NAME_CHARS
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+}
+
+/// The name of the work and of its session: unique enough for one conductor after the other.
+fn slug(orchestra: &str) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let seconds = now.map_or(0, |since| since.as_secs());
+    format!("orch-{orchestra}-{seconds}")
+}
+
+fn now_ms() -> f64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+}
+
+/// A remote's address as the user may read it: host and path, never a login or a query.
+pub(super) fn shown(address: &str) -> String {
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let rest = rest[..host_end]
+        .rfind('@')
+        .map_or(rest, |at| &rest[at + 1..]);
+    rest.trim_end_matches('/')
+        .trim_end_matches(".git")
+        .to_owned()
+}
+
+/// What a plan says about the project.
+struct Project {
+    repo: String,
+    /// Every address a push to origin goes to, one a line.
+    address: String,
+    branch: String,
+    head: String,
+    commits: u32,
+    uncommitted: u32,
+}
+
+impl Project {
+    fn is_main(&self) -> bool {
+        self.branch == "main" || self.branch == "master"
+    }
+
+    async fn read(dir: &Path) -> Result<Self, String> {
+        let line = async |args: &[&str]| {
+            let out = run(dir, args).await;
+            let out = out.map_err(|_| NOT_A_REPOSITORY.to_owned())?;
+            Ok::<_, String>(out.text.trim().to_owned())
+        };
+        let branch = line(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
+        let address = line(&["remote", "get-url", "--push", "--all", "origin"]).await?;
+        let url = address.lines().next().unwrap_or_default();
+        // Only the last part: an address may carry a token before it.
+        let last = url.trim_end_matches('/').rsplit(['/', '\\', ':']).next();
+        let repo = last.unwrap_or_default().trim_end_matches(".git").to_owned();
+        if !is_name(&repo, "._-") || !is_name(&branch, "._-/") {
+            return Err(NOT_A_REPOSITORY.to_owned());
+        }
+        let head = line(&["rev-parse", "HEAD"]).await?;
+        let ahead = line(&["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]).await?;
+        let dirty = run(dir, &["status", "--porcelain"]).await?;
+        Ok(Self {
+            repo,
+            address,
+            branch,
+            head,
+            commits: ahead.parse().unwrap_or(0),
+            uncommitted: u32::try_from(dirty.text.lines().count()).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+/// `git push origin <commit>:refs/heads/<branch>`, never forced, never asking at a terminal.
+async fn push(dir: &Path, head: &str, branch: &str) -> Result<(), String> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["push", "--quiet", "origin"])
+        .arg(format!("{head}:refs/heads/{branch}"))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let done = tokio::time::timeout(PUSH_TIMEOUT, command.status()).await;
+    match done {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        _ => Err(PUSH_FAILED.to_owned()),
+    }
+}

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pa_orchestra::service::{Config, Service, View};
+use pa_orchestra::service::{Config, OmpProgram, Service, View};
 use pa_orchestra::wire::{
     ChatBody, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
 };
@@ -31,6 +31,10 @@ fn config(root: &std::path::Path, idle: Duration) -> Config {
         claude: env!("CARGO_BIN_EXE_pa-fake-claude").into(),
         extra_args: vec!["--extra".to_owned()],
         idle,
+        omp: Some(OmpProgram {
+            program: env!("CARGO_BIN_EXE_pa-fake-claude").into(),
+            args: vec!["--prefix".to_owned()],
+        }),
     }
 }
 
@@ -174,6 +178,7 @@ async fn an_idle_process_leaves_and_the_next_message_resumes_the_conversation() 
     let settings: Value =
         serde_json::from_str(&value_after(&starts[0], "--settings").unwrap()).unwrap();
     assert!(settings["permissions"]["ask"].as_array().unwrap().len() > 10);
+    assert_eq!(settings["worktree"]["baseRef"], "head");
     assert!(starts[0].as_array().unwrap().contains(&"--extra".into()));
     lab.end().await;
 }
@@ -373,13 +378,14 @@ async fn a_choice_that_is_not_built_yet_is_refused_not_ignored() {
         account: account.map(str::to_owned),
         machine: machine.map(str::to_owned),
     };
-    for command in [
-        create(Some(Engine::Omp), None, None),
-        create(None, Some("work"), None),
-        create(None, None, Some("danh3")),
-    ] {
-        assert_eq!(lab.run(command).await, Err("Chưa có".to_owned()));
-    }
+    let unknown = create(None, Some("work"), None);
+    assert_eq!(
+        lab.run(unknown).await,
+        Err("Không thấy tài khoản này".to_owned())
+    );
+    let machine = create(None, None, Some("danh3"));
+    assert_eq!(lab.run(machine).await, Err("Chưa có".to_owned()));
+    assert_eq!(lab.service.orchestras().len(), 1);
     lab.run(create(Some(Engine::Claude), None, None))
         .await
         .unwrap();
@@ -508,5 +514,106 @@ async fn a_save_that_failed_is_tried_again() {
         assert!(tokio::time::Instant::now() < end, "never saved");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    lab.end().await;
+}
+
+/// A second conductor on `engine`; the lab's own helpers look at the first one only.
+async fn replace_conductor(lab: &mut Lab, engine: Engine) {
+    lab.run(Command::Remove {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    lab.run(Command::Create {
+        name: "Cáo".to_owned(),
+        folder: lab.project(),
+        engine: Some(engine),
+        account: None,
+        machine: None,
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conductor_on_omp_asks_and_resumes_like_one_on_claude() {
+    let mut lab = Lab::new(Duration::from_millis(300)).await;
+    replace_conductor(&mut lab, Engine::Omp).await;
+    let send = |text: &str| Command::Send {
+        id: "o2".to_owned(),
+        text: text.to_owned(),
+        job_id: None,
+    };
+    lab.run(send("ASK git push")).await.unwrap();
+    let asking = lab.until("the question", |o| o.ask.is_some()).await;
+    assert_eq!(asking.engine, Some(Engine::Omp));
+    let answer = Command::Answer {
+        id: "o2".to_owned(),
+        ask_id: asking.ask.unwrap().id,
+        values: vec!["allow".to_owned()],
+    };
+    lab.run(answer).await.unwrap();
+    lab.until("the reply", says("ASK git push")).await;
+    assert_eq!(lab.noted("answers.log")[0]["confirmed"], true);
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    lab.run(send("Nữa")).await.unwrap();
+    lab.until("the second reply", says("Nữa")).await;
+    let starts = lab.noted("argv.log");
+    assert_eq!(starts[0][0], "--prefix");
+    assert_eq!(value_after(&starts[0], "--resume"), None);
+    assert_eq!(
+        value_after(&starts[1], "--resume").as_deref(),
+        Some("omp-s1")
+    );
+    let gate = value_after(&starts[0], "-e").unwrap();
+    assert!(
+        std::fs::read_to_string(gate)
+            .unwrap()
+            .contains("orchestra:gate")
+    );
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conductor_uses_the_account_chosen_for_it_in_a_new_conversation() {
+    let mut lab = Lab::new(LONG).await;
+    let other = lab.root.join("claude-work");
+    std::fs::create_dir(&other).unwrap();
+    let list = serde_json::json!([
+        { "name": "Công ty", "dir": other },
+        { "name": "Mất", "dir": lab.root.join("gone") },
+    ]);
+    std::fs::write(
+        lab.root.join("home").join("orchestra-accounts.json"),
+        list.to_string(),
+    )
+    .unwrap();
+    let accounts = serde_json::to_value(lab.service.accounts(Engine::Claude)).unwrap();
+    assert_eq!(
+        accounts,
+        serde_json::json!([
+            { "id": "standard", "name": "Đang đăng nhập", "engine": "claude", "state": "unknown", "standard": true },
+            { "id": "Công ty", "name": "Công ty", "engine": "claude", "state": "unknown", "standard": false },
+            { "id": "Mất", "name": "Mất", "engine": "claude", "state": "signed_out", "standard": false },
+        ])
+    );
+    assert_eq!(lab.service.accounts(Engine::Omp).len(), 1);
+
+    lab.send("ECHO một").await;
+    lab.until("the first reply", says("một")).await;
+    assert!(lab.service.choose_account("o1", Some("lạ")).is_err());
+    lab.service.choose_account("o1", Some("Công ty")).unwrap();
+    let chosen = lab.until("the account", |o| o.account.is_some()).await;
+    assert_eq!(chosen.account.unwrap().name, "Công ty");
+    lab.send("ECHO hai").await;
+    lab.until("the second reply", says("hai")).await;
+    let configs = lab.noted("config.log");
+    assert_eq!(configs[1], other.to_str().unwrap());
+    assert_eq!(value_after(&lab.noted("argv.log")[1], "--resume"), None);
+
+    lab.send("ASK git push").await;
+    lab.until("the question", |o| o.ask.is_some()).await;
+    assert!(lab.service.choose_account("o1", None).is_err(), "it works");
     lab.end().await;
 }

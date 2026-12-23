@@ -9,9 +9,19 @@
 
 ## 2. Cloud lane A: conductors
 
-- [ ] 2.1 F1 worktree per job, changes tab
-- [ ] 2.2 F3 omp engine, F4 account per conductor
-- [ ] 2.3 F8 cloud machines
+- [x] 2.1 F1 worktree per job, changes tab
+
+  Done: Claude jobs run with the Agent tool's isolation "worktree" (proved with the real CLI
+  against the mock); merging a job branch into a working branch does not ask, into main/master it does.
+  "Thay đổi" tab: files and diff, secret files never shown. omp jobs share the project folder.
+- [x] 2.2 F3 omp engine, F4 account per conductor
+
+  Done: conductor on `omp --mode rpc-ui` behind a permission gate extension that fails
+  closed; accounts are the folders listed in `orchestra-accounts.json`, only names reach the page.
+- [x] 2.3 F8 cloud machines
+
+  Done: state read without waking a machine; plan, then one confirmation showing machine,
+  push address and branch before anything leaves. Tested with a fake fleet only. Details: handoff-a.md.
 
 ## 3. Cloud lane B: around the work
 

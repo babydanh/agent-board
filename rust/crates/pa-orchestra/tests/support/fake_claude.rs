@@ -15,6 +15,10 @@ fn main() {
         std::thread::sleep(Duration::from_secs(120));
         return;
     }
+    if args == ["--version"] {
+        println!("2.1.999 (Claude Code)");
+        return;
+    }
     // As omp: the content of a file is the answer to anything.
     if args.first().is_some_and(|a| a == "--answer-with") {
         note(&format!("{}.log", args[1]), &json!(args[2..]).to_string());
@@ -22,6 +26,11 @@ fn main() {
         return;
     }
     note("argv.log", &json!(args).to_string());
+    let config = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
+    note("config.log", &json!(config).to_string());
+    if args.windows(2).any(|pair| pair == ["--mode", "rpc-ui"]) {
+        return omp();
+    }
     let after = |flag: &str| {
         args.iter()
             .position(|a| a == flag)
@@ -91,6 +100,37 @@ fn main() {
             _ => panic!("unknown instruction {word}"),
         }
         emit(&json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" }));
+    }
+}
+
+/// As `omp --mode rpc-ui` with the gate loaded.
+fn omp() {
+    let ready = json!({ "type": "extension_ui_request", "id": "n", "method": "notify", "message": "orchestra:ready" });
+    emit(&ready);
+    let mut input = std::io::stdin().lock().lines();
+    while let Some(Ok(line)) = input.next() {
+        let command: Value = serde_json::from_str(&line).unwrap();
+        if command["type"] == "get_state" {
+            emit(
+                &json!({ "type": "response", "command": "get_state", "data": { "sessionId": "omp-s1" } }),
+            );
+        }
+        if command["type"] != "prompt" {
+            continue;
+        }
+        let text = command["message"].as_str().unwrap();
+        if let Some(wanted) = text.strip_prefix("ASK ") {
+            let call =
+                json!({ "tool": "bash", "id": "u1", "input": { "command": wanted } }).to_string();
+            emit(
+                &json!({ "type": "extension_ui_request", "id": "r1", "method": "confirm", "title": "orchestra:gate", "message": call }),
+            );
+            note("answers.log", &input.next().unwrap().unwrap());
+        }
+        emit(
+            &json!({ "type": "message_end", "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] } }),
+        );
+        emit(&json!({ "type": "agent_end" }));
     }
 }
 

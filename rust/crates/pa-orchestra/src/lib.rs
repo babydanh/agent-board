@@ -4,10 +4,13 @@
 //! [`conductor`] is the pure state machine; [`service`] runs its effects, keeps the state on disk
 //! and tells the clients.
 
+mod accounts;
 pub mod conductor;
 pub mod contract;
+mod git;
 mod job;
 mod lines;
+mod omp;
 pub mod permission;
 mod plan;
 mod process;
