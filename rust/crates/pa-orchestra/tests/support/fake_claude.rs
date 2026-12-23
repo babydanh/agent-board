@@ -15,6 +15,10 @@ fn main() {
         std::thread::sleep(Duration::from_secs(120));
         return;
     }
+    if args == ["--version"] {
+        println!("2.1.999 (Claude Code)");
+        return;
+    }
     // As omp: the content of a file is the answer to anything.
     if args.first().is_some_and(|a| a == "--answer-with") {
         note(&format!("{}.log", args[1]), &json!(args[2..]).to_string());

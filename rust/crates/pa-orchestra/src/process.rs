@@ -55,7 +55,9 @@ const SESSION_VARIABLES: [&str; 13] = [
 /// The omp program and the arguments that come before its own.
 #[derive(Debug, Clone)]
 pub struct OmpProgram {
+    /// The executable.
     pub program: OsString,
+    /// What comes before the arguments of this app.
     pub args: Vec<String>,
 }
 
@@ -314,7 +316,7 @@ async fn follow(
         let Some(translator) = omp else {
             return on_event(Event::Line(line));
         };
-        let turned = lock(translator).from_omp(line);
+        let turned = lock(translator).turn_in(line);
         for frame in turned.replies {
             let _ = own.send(frame);
         }
@@ -367,7 +369,7 @@ async fn write_lines(
             line = lines.recv() => {
                 let Some(line) = line else { return };
                 match omp {
-                    Some(translator) => lock(translator).to_omp(line),
+                    Some(translator) => lock(translator).turn_out(line),
                     None => Some(line),
                 }
             }

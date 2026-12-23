@@ -78,7 +78,7 @@ impl Translator {
     }
 
     /// A line of the state machine as omp's; `None` when there is nothing to write now.
-    pub fn to_omp(&mut self, line: String) -> Option<String> {
+    pub fn turn_out(&mut self, line: String) -> Option<String> {
         match self.gate {
             Gate::Awaited => {
                 self.held.push(line);
@@ -119,7 +119,7 @@ impl Translator {
     }
 
     /// Reads one line of omp's output.
-    pub fn from_omp(&mut self, frame: &[u8]) -> Turned {
+    pub fn turn_in(&mut self, frame: &[u8]) -> Turned {
         let mut turned = Turned::default();
         let Ok(frame) = serde_json::from_slice::<Value>(frame) else {
             return turned;
