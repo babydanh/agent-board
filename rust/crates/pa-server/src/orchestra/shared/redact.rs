@@ -1,0 +1,117 @@
+//! Hides what looks like a secret in text that leaves its origin: search results (F7), past
+//! conversations (F6) and the read-only link (F11). A guess by shape, not a promise.
+
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+const HIDDEN: &str = "[đã che]";
+
+/// Each pattern with what stays of a match; applied in this order.
+static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {
+    [
+        // A private key, also one that was cut off.
+        (
+            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
+            HIDDEN,
+        ),
+        // The password of a URL.
+        (r"(://[^/\s:@]+:)[^/\s@]+@", "${1}[đã che]@"),
+        // A value after a name that says it is secret.
+        (
+            r#"(?i)((?:[a-z0-9_]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d)(?:_[a-z0-9_]+)?|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:bearer|basic)\s+[^\s"',;]+|[^\s"',;&]+)"#,
+            "${1}[đã che]",
+        ),
+        (
+            r"(?i)\b(bearer\s+)[a-z0-9._~+/=-]{8,}",
+            "${1}[đã che]",
+        ),
+        // Shapes of well-known keys and tokens.
+        (
+            r"\b(?:sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})",
+            HIDDEN,
+        ),
+    ]
+    .map(|(pattern, keep)| (Regex::new(pattern).ok(), keep))
+    .into()
+});
+
+/// `text` with secret-looking parts replaced.
+pub(in crate::orchestra) fn redact(text: &str) -> String {
+    let mut shown = Cow::Borrowed(text);
+    for (rule, keep) in RULES.iter() {
+        // A rule that does not compile hides everything rather than nothing.
+        let Some(rule) = rule else {
+            return HIDDEN.to_owned();
+        };
+        if let Cow::Owned(next) = rule.replace_all(&shown, *keep) {
+            shown = Cow::Owned(next);
+        }
+    }
+    shown.into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact;
+
+    #[test]
+    fn secret_looking_text_is_hidden() {
+        // Built here so that no scanner takes these made-up values for real ones.
+        let cases = [
+            format!("key sk-{}", "a1".repeat(12)),
+            format!("sk-ant-api03-{}", "Zz_9".repeat(8)),
+            format!("ghp_{}", "b2".repeat(15)),
+            format!("github_pat_{}", "c3".repeat(15)),
+            format!("AKIA{}", "ABCD".repeat(4)),
+            format!("AIza{}", "d4".repeat(18)),
+            format!("gsk_{}", "e5".repeat(16)),
+            format!("xoxb-{}", "1f".repeat(10)),
+            format!("eyJ{0}.eyJ{0}.{0}", "g6".repeat(8)),
+        ];
+        for case in cases {
+            let secret = case.split(' ').next_back().unwrap();
+            let shown = redact(&format!("a {case} b"));
+            assert!(!shown.contains(secret), "{case} shown as {shown}");
+            assert!(shown.starts_with("a ") && shown.ends_with(" b"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_named_value_is_hidden_and_its_name_stays() {
+        for (text, secret) in [
+            ("Authorization: Bearer abc.def-ghi", "abc.def-ghi"),
+            ("password=hunter2 ok", "hunter2"),
+            ("\"api_key\": \"xyz123\"", "xyz123"),
+            ("export GROQ_API_KEY=abc123", "abc123"),
+            ("AWS_SECRET_ACCESS_KEY: q/w+e", "q/w+e"),
+            ("PGPASSWORD='p w' psql", "p w"),
+            ("https://me:topsecret@host/x", "topsecret"),
+            ("http://127.0.0.1:3198/?token=abcd-1234", "abcd-1234"),
+        ] {
+            let shown = redact(text);
+            assert!(!shown.contains(secret), "{text} shown as {shown}");
+        }
+    }
+
+    #[test]
+    fn a_private_key_block_is_hidden_even_when_cut_off() {
+        let block = format!("-----BEGIN RSA {} KEY-----\nMIIabc\n", "PRIVATE");
+        let whole = format!("x {block}-----END RSA PRIVATE KEY----- y");
+        assert_eq!(redact(&whole), "x [đã che] y");
+        assert_eq!(redact(&format!("x {block}")), "x [đã che]");
+    }
+
+    #[test]
+    fn ordinary_text_is_left_alone() {
+        for text in [
+            "Sửa lưu đội hình, thêm test cho token hết hạn",
+            "git commit -m 'fix: password reset page'",
+            "const key = items[0].id",
+            "max_tokens=4096",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+    }
+}

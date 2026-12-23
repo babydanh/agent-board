@@ -8,6 +8,7 @@
 mod client;
 pub mod feature;
 mod registry;
+mod shared;
 mod socket;
 
 mod accounts;

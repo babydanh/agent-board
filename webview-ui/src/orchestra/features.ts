@@ -91,7 +91,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   sessions: {},
 
   // F7
-  history: {},
+  history: { search: () => import('./history/Search.js') },
 
   // F8
   machines: {},
