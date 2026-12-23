@@ -16,6 +16,7 @@ import {
   ShellDrawer,
   ShellNotices,
   ShellPageView,
+  ShellRail,
   ShellSidebar,
 } from '../components/ShellParts.js';
 import { TerminalPreviewProvider } from '../components/TerminalPreview.js';
@@ -302,6 +303,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     className="absolute inset-0 z-20 cursor-default bg-black/40"
                   />
                 )}
+                {/* On the canvas the faces themselves are this row. */}
+                {sidebar === 'rail' && !onCanvas && <ShellRail shell={shell} />}
                 {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
                   <ShellSidebar client={client} shell={shell} presentation={sidebar} />
                 )}

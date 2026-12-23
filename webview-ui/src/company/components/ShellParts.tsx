@@ -29,6 +29,7 @@ import { pendingContract } from '../selection.js';
 import { ShareDialog } from '../share/ShareDialog.js';
 import { clampSidebarWidth } from '../sidebarPrefs.js';
 import { AgentContextMenu } from './AgentContextMenu.js';
+import { AgentRail } from './AgentRail.js';
 import { AgentSessionsPage } from './AgentSessionsPage.js';
 import { AgentSidebar, type AgentSidebarProps } from './AgentSidebar.js';
 import { AttentionBar } from './AttentionBar.js';
@@ -156,6 +157,25 @@ export function ShellNotices({ shell }: ShellPartProps) {
 }
 
 /** The Project tree beside the board. */
+/** The sessions as a narrow row of faces, where the list is folded away. */
+export function ShellRail({ shell }: Pick<ShellPartProps, 'shell'>) {
+  return (
+    <AgentRail
+      state={shell.state}
+      selectedSessionId={shell.selectedSessionId}
+      selectedPaneId={shell.selectedPaneId}
+      collapsedProjects={shell.collapsedProjects}
+      onExpand={shell.toggleSidebar}
+      onSelectSession={shell.selectSession}
+      onSelectWorkspaceSession={shell.selectWorkspaceSession}
+      onOpenHerdr={shell.openHerdr}
+      onOpenSleeping={shell.openSleeping}
+      onToggleProject={shell.toggleProject}
+      onMenu={shell.openMenu}
+    />
+  );
+}
+
 export function ShellSidebar({
   client,
   shell,

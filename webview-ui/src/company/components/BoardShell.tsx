@@ -12,7 +12,6 @@ import type { CSSProperties } from 'react';
 
 import type { CompanyClient } from '../companyClient.js';
 import { COMPANY_PAGE_TRANSITION_MS } from '../constants.js';
-import { AgentRail } from './AgentRail.js';
 import { BoardTopBar } from './BoardTopBar.js';
 import { Icon } from './Icon.js';
 import {
@@ -22,6 +21,7 @@ import {
   ShellDrawer,
   ShellNotices,
   ShellPageView,
+  ShellRail,
   ShellSidebar,
 } from './ShellParts.js';
 import { TerminalPreviewProvider } from './TerminalPreview.js';
@@ -47,22 +47,13 @@ export function BoardShell({ client }: BoardShellProps) {
     setShortcutsOpen,
     setRolesOpen,
     dismissSheet,
-    openMenu,
     mode,
     selectPage,
     toggleActiveLedgerPage,
     sidebarCollapsed,
     sidebar,
-    collapsedProjects,
     subject,
-    selectedSessionId,
-    selectedPaneId,
     toggleSidebar,
-    toggleProject,
-    selectSession,
-    openHerdr,
-    openSleeping,
-    selectWorkspaceSession,
     toggleFiles,
     boardAreaRef,
     navItems,
@@ -230,21 +221,7 @@ export function BoardShell({ client }: BoardShellProps) {
                       className={`${sidebar === 'sheet' ? 'fixed z-30' : 'absolute z-20'} inset-0 cursor-default bg-black/40`}
                     />
                   )}
-                  {sidebar === 'rail' && (
-                    <AgentRail
-                      state={state}
-                      selectedSessionId={selectedSessionId}
-                      selectedPaneId={selectedPaneId}
-                      collapsedProjects={collapsedProjects}
-                      onExpand={toggleSidebar}
-                      onSelectSession={selectSession}
-                      onSelectWorkspaceSession={selectWorkspaceSession}
-                      onOpenHerdr={openHerdr}
-                      onOpenSleeping={openSleeping}
-                      onToggleProject={toggleProject}
-                      onMenu={openMenu}
-                    />
-                  )}
+                  {sidebar === 'rail' && <ShellRail shell={shell} />}
                   {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
                     <ShellSidebar client={client} shell={shell} presentation={sidebar} />
                   )}
