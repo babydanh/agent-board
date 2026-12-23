@@ -20,6 +20,8 @@ const REFUSED: &str = "Windows không cho đổi";
 /// The value named [`NAME`] of a key of the user.
 trait Values: std::fmt::Debug + Send + Sync {
     fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>>;
+    /// `None` also for a value that is not text.
+    fn read_text(&self, key: &str) -> io::Result<Option<String>>;
     fn write(&self, key: &str, text: &str) -> io::Result<()>;
     /// One that is not there is as good as removed.
     fn remove(&self, key: &str) -> io::Result<()>;
@@ -31,18 +33,25 @@ struct AtSignIn<V> {
     program: PathBuf,
 }
 
+impl<V> AtSignIn<V> {
+    fn command(&self) -> String {
+        format!("\"{}\" {IN_TRAY}", self.program.display())
+    }
+}
+
 impl<V: Values> StartWithSystem for AtSignIn<V> {
     fn is_on(&self) -> Result<bool, String> {
-        let read = |key| self.values.read(key).map_err(refused);
+        let approved = self.values.read(APPROVED).map_err(refused)?;
         // An odd first byte: switched off in the Task Manager.
-        let off = read(APPROVED)?.is_some_and(|value| value.first().is_some_and(|b| b % 2 == 1));
-        Ok(!off && read(RUN)?.is_some())
+        let off = approved.is_some_and(|value| value.first().is_some_and(|b| b % 2 == 1));
+        // An entry of a copy that was moved or removed starts nothing.
+        let entry = self.values.read_text(RUN).map_err(refused)?;
+        Ok(!off && entry == Some(self.command()))
     }
 
     fn turn(&self, on: bool) -> Result<(), String> {
         let turned = if on {
-            let command = format!("\"{}\" {IN_TRAY}", self.program.display());
-            self.values.write(RUN, &command)
+            self.values.write(RUN, &self.command())
         } else {
             self.values.remove(RUN)
         };
@@ -75,6 +84,11 @@ impl Values for Registry {
     fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
         let value = CURRENT_USER.open(key).and_then(|key| key.get_value(NAME));
         Ok(found(value)?.map(|value| value.to_vec()))
+    }
+
+    fn read_text(&self, key: &str) -> io::Result<Option<String>> {
+        let value = CURRENT_USER.open(key).and_then(|key| key.get_value(NAME));
+        Ok(found(value)?.and_then(|value| String::try_from(value).ok()))
     }
 
     fn write(&self, key: &str, text: &str) -> io::Result<()> {
@@ -115,6 +129,10 @@ mod tests {
             Ok(self.0.lock().unwrap().get(key).cloned())
         }
 
+        fn read_text(&self, key: &str) -> io::Result<Option<String>> {
+            Ok(self.read(key)?.and_then(|v| String::from_utf8(v).ok()))
+        }
+
         fn write(&self, key: &str, text: &str) -> io::Result<()> {
             self.0.lock().unwrap().insert(key.to_owned(), text.into());
             Ok(())
@@ -146,6 +164,20 @@ mod tests {
         let command = start.values.read(RUN).unwrap().unwrap();
         let command = String::from_utf8(command).unwrap();
         assert_eq!(command, r#""C:\Users\An Bình\Orchestra.exe" --tray"#);
+    }
+
+    #[test]
+    fn an_entry_that_starts_something_else_is_off() {
+        let start = stand_in();
+        for command in [
+            r#""C:\Old\Orchestra.exe" --tray"#,
+            r#""C:\Users\An Bình\Orchestra.exe""#,
+        ] {
+            start.values.write(RUN, command).unwrap();
+            assert_eq!(start.is_on(), Ok(false), "{command}");
+        }
+        start.turn(true).unwrap();
+        assert_eq!(start.is_on(), Ok(true));
     }
 
     #[test]
