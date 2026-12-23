@@ -100,7 +100,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   library: { messageBox: () => import('./library/Commands.js') },
 
   // F10
-  voice: {},
+  voice: { messageBox: () => import('./voice/VoiceButton.js') },
 
   // F11
   share: {},

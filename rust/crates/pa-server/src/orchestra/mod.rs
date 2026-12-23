@@ -100,6 +100,8 @@ pub struct Config {
     pub claude_home: PathBuf,
     /// Where herdr is reached; `None` never looks for it.
     pub herdr: Option<HerdrSettings>,
+    /// Where speech is turned into text, and how its key is looked up.
+    pub voice: pa_services::Settings,
 }
 
 impl Config {
@@ -111,6 +113,7 @@ impl Config {
         Self {
             claude_home,
             herdr: Some(HerdrSettings::default()),
+            voice: pa_services::Settings::default(),
             port: 0,
             home,
             static_dir,
