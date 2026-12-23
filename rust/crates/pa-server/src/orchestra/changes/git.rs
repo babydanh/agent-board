@@ -18,6 +18,8 @@ const FAILED: &str = "Không đọc được thay đổi bằng git";
 /// What git printed, cut at [`MAX_OUTPUT`].
 pub(in crate::orchestra) struct Output {
     pub(in crate::orchestra) text: String,
+    /// There was more.
+    pub(in crate::orchestra) cut: bool,
 }
 
 /// `git -C dir args…`. Exit 1 counts as success: `diff --no-index` says "differs" with it.
@@ -43,15 +45,19 @@ pub(in crate::orchestra) async fn run(dir: &Path, args: &[&str]) -> Result<Outpu
         let mut child = command.spawn().ok()?;
         let mut bytes = Vec::new();
         let out = child.stdout.take()?;
-        out.take(MAX_OUTPUT).read_to_end(&mut bytes).await.ok()?;
+        out.take(MAX_OUTPUT + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .ok()?;
         // The pipe is closed now, so one with more to say ends too.
         let status = child.wait().await.ok()?;
-        let cut = bytes.len() as u64 == MAX_OUTPUT;
-        (cut || matches!(status.code(), Some(0 | 1))).then_some(bytes)
+        let cut = bytes.len() as u64 > MAX_OUTPUT;
+        (cut || matches!(status.code(), Some(0 | 1))).then_some((bytes, cut))
     };
-    let bytes = tokio::time::timeout(TIMEOUT, read).await.ok().flatten();
-    let bytes = bytes.ok_or(FAILED)?;
+    let read = tokio::time::timeout(TIMEOUT, read).await.ok().flatten();
+    let (bytes, cut) = read.ok_or(FAILED)?;
     Ok(Output {
         text: String::from_utf8_lossy(&bytes).into_owned(),
+        cut,
     })
 }

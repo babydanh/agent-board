@@ -90,11 +90,11 @@ impl Reader {
                 truncated: false,
             });
         };
-        let mut files = match &place.base {
+        let (mut files, cut) = match &place.base {
             Some(base) => place.files(base).await?,
-            None => Vec::new(),
+            None => (Vec::new(), false),
         };
-        let truncated = files.len() > MAX_FILES;
+        let truncated = cut || files.len() > MAX_FILES;
         files.truncate(MAX_FILES);
         Ok(Changes {
             base: place.base.map(|base| base.chars().take(SHORT).collect()),
@@ -109,7 +109,7 @@ impl Reader {
         let place = place.ok_or(NO_FILE)?;
         let base = place.base.clone().ok_or(NO_FILE)?;
         // Only a file of the list is read, so no path leads anywhere else.
-        let files = place.files(&base).await?;
+        let (files, _) = place.files(&base).await?;
         let file = files
             .iter()
             .find(|f| f.path == wanted.path)
@@ -119,7 +119,7 @@ impl Reader {
             return Err(SECRET.to_owned());
         }
         let out = place.diff(&base, file).await?;
-        data(parse::page(&out.text, wanted.after.as_deref()))
+        data(parse::page(&out, wanted.after.as_deref()))
     }
 }
 
@@ -148,20 +148,21 @@ impl Place {
         run(&self.dir, &args).await
     }
 
-    async fn files(&self, base: &str) -> Result<Vec<ChangedFile>, String> {
+    /// The changed files, and whether there are more.
+    async fn files(&self, base: &str) -> Result<(Vec<ChangedFile>, bool), String> {
         let states = self.compare(base, &["--name-status", "-z"], &[]).await?;
         let counts = self.compare(base, &["--numstat", "-z"], &[]).await?;
         let mut files = parse::files(&states.text, &counts.text);
+        let mut cut = states.cut || counts.cut;
         if self.worktree {
             let listed = run(
                 &self.dir,
                 &["ls-files", "--others", "--exclude-standard", "-z"],
             )
             .await?;
-            let new = listed.text.split_terminator('\0').take(MAX_UNTRACKED + 1);
-            for (at, path) in new.enumerate() {
-                let count = at < MAX_UNTRACKED && !names_secret(path);
-                let added = count
+            let mut new = listed.text.split_terminator('\0');
+            for path in new.by_ref().take(MAX_UNTRACKED) {
+                let added = (!names_secret(path))
                     .then(|| parse::lines_of(&self.dir.join(path)))
                     .flatten();
                 files.push(ChangedFile {
@@ -172,8 +173,9 @@ impl Place {
                     removed: added.map(|_| 0),
                 });
             }
+            cut |= listed.cut || new.next().is_some();
         }
-        Ok(files)
+        Ok((files, cut))
     }
 
     /// One file's diff; a file git does not track yet is compared with nothing.

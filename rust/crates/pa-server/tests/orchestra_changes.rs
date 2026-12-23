@@ -181,6 +181,46 @@ async fn a_merged_and_removed_worktree_still_shows_what_it_brought() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_list_or_a_diff_that_is_cut_says_so() {
+    let lab = Lab::new().await;
+    let tree = repository(&lab);
+    write(
+        &tree,
+        "a.txt",
+        &format!("{}\n", "x".repeat(99)).repeat(22_000),
+    );
+    for n in 0..99 {
+        write(&tree, &format!("new{n}.txt"), "x\n");
+    }
+    let (mut ws, job, _) = jobs(&lab).await;
+    let shown = open(&mut ws, "c", &job).await;
+    assert_eq!(shown["truncated"], false);
+    write(&tree, "one-hundred.txt", "x\n");
+    until(&mut ws, |m| {
+        m["data"]["files"]
+            .as_array()
+            .is_some_and(|f| f.len() == 101)
+    })
+    .await;
+    write(&tree, "one-too-many.txt", "x\n");
+    until(&mut ws, |m| m["data"]["truncated"] == true).await;
+
+    // Over the 2 MiB that are read of a diff: its last page tells.
+    let (mut after, mut told) = (None::<String>, Vec::new());
+    loop {
+        let reply = diff(&mut ws, &job, "a.txt", after.as_deref()).await;
+        told.push(reply["data"]["truncated"] == true);
+        after = reply["data"]["next"].as_str().map(str::to_owned);
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(told.pop(), Some(true));
+    assert!(!told.contains(&true));
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_long_diff_comes_in_pages() {
     let lab = Lab::new().await;
     let tree = repository(&lab);

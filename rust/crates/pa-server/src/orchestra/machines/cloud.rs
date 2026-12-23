@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pa_orchestra::contract::machines::{Machine, MachineState, Machines, Plan, Work, WorkState};
 use pa_orchestra::wire::{Engine, Orchestra};
+use pa_os::tree::{self, Spawned};
 use pa_rpc::Registry;
 use serde_json::{Value, json};
 use tokio::process::Command;
@@ -23,18 +23,16 @@ const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
 /// How long a plan the user reads stays good.
 const PLAN_LIFE: Duration = Duration::from_mins(5);
 const MAX_PLANS: usize = 20;
-/// Under the machine's limit with the lines this app puts before it.
+/// UTF-16 units, as the fleet counts. Under its limit with the lines this app puts before it.
 const MAX_TEXT_CHARS: usize = 18_000;
 const MAX_NAME_CHARS: usize = 100;
-/// `CREATE_NO_WINDOW` process creation flag (Win32).
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const UNREACHABLE: &str = "Không hỏi được InstaBox";
 const NO_MACHINES: &str = "Không thấy máy nào. Cần cài và đăng nhập InstaBox";
 const BAD_MACHINE: &str = "Tên máy không hợp lệ";
 const BAD_TEXT: &str = "Lời giao việc trống hoặc quá dài";
 const NOT_A_REPOSITORY: &str = "Dự án cần là kho git có nhánh và có origin";
+const MANY_ADDRESSES: &str = "Origin đẩy tới nhiều nơi, chỉ giao được khi có một nơi";
 const ON_MAIN: &str = "Đang ở nhánh chính và có commit chưa đẩy: tạo nhánh riêng trước";
 const PLAN_GONE: &str = "Kế hoạch đã hết hạn, xem lại";
 const MOVED: &str = "Dự án đã đổi từ lúc xem, xem lại";
@@ -131,7 +129,7 @@ impl Cloud {
             return Err(BAD_MACHINE.to_owned());
         }
         let text = text.trim();
-        if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+        if text.is_empty() || text.encode_utf16().count() > MAX_TEXT_CHARS {
             return Err(BAD_TEXT.to_owned());
         }
         let project = Path::new(&orchestra.folder);
@@ -143,7 +141,7 @@ impl Cloud {
         let wire = Plan {
             plan_id: plan_id.clone(),
             machine: machine.to_owned(),
-            repo: shown(state.address.lines().next().unwrap_or_default()),
+            repo: shown(&state.address),
             branch: state.branch,
             commits: state.commits,
             uncommitted: state.uncommitted,
@@ -210,7 +208,8 @@ impl Cloud {
         let mut text = planned.text.clone();
         // A machine starts from the remote's main: any other branch has to be there, and named.
         if !main {
-            push(Path::new(&orchestra.folder), &planned.head, branch).await?;
+            let project = Path::new(&orchestra.folder);
+            push(project, &planned.head, branch, PUSH_TIMEOUT).await?;
             text = format!(
                 "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: \
                  git fetch origin {branch} && git merge --no-edit origin/{branch}\n\n{text}"
@@ -241,10 +240,11 @@ impl Cloud {
         lock(&self.given).insert(planned.orchestra.clone(), given);
     }
 
-    pub(super) fn sending(&self) -> bool {
+    /// Whether given work may still run: only this app knows which conductor it belongs to.
+    pub(super) fn busy(&self) -> bool {
         lock(&self.given)
             .values()
-            .any(|given| given.work.state == WorkState::Sending)
+            .any(|given| !matches!(given.work.state, WorkState::Ended | WorkState::Failed))
     }
 
     /// Where the work of a conductor stands, asked without waking its machine.
@@ -363,7 +363,7 @@ pub(super) fn shown(address: &str) -> String {
 /// What a plan says about the project.
 struct Project {
     repo: String,
-    /// Every address a push to origin goes to, one a line.
+    /// The one address a push to origin goes to.
     address: String,
     branch: String,
     head: String,
@@ -373,7 +373,10 @@ struct Project {
 
 impl Project {
     fn is_main(&self) -> bool {
-        self.branch == "main" || self.branch == "master"
+        // Where file names ignore case, `Main` is `main`.
+        ["main", "master"]
+            .iter()
+            .any(|name| self.branch.eq_ignore_ascii_case(name))
     }
 
     async fn read(dir: &Path) -> Result<Self, String> {
@@ -384,9 +387,15 @@ impl Project {
         };
         let branch = line(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
         let address = line(&["remote", "get-url", "--push", "--all", "origin"]).await?;
-        let url = address.lines().next().unwrap_or_default();
+        // The user is shown one address, and git would push to all.
+        if address.lines().count() > 1 {
+            return Err(MANY_ADDRESSES.to_owned());
+        }
         // Only the last part: an address may carry a token before it.
-        let last = url.trim_end_matches('/').rsplit(['/', '\\', ':']).next();
+        let last = address
+            .trim_end_matches('/')
+            .rsplit(['/', '\\', ':'])
+            .next();
         let repo = last.unwrap_or_default().trim_end_matches(".git").to_owned();
         if !is_name(&repo, "._-") || !is_name(&branch, "._-/") {
             return Err(NOT_A_REPOSITORY.to_owned());
@@ -405,24 +414,47 @@ impl Project {
     }
 }
 
-/// `git push origin <commit>:refs/heads/<branch>`, never forced, never asking at a terminal.
-async fn push(dir: &Path, head: &str, branch: &str) -> Result<(), String> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(["push", "--quiet", "origin"])
-        .arg(format!("{head}:refs/heads/{branch}"))
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-    let done = tokio::time::timeout(PUSH_TIMEOUT, command.status()).await;
+/// Pushes one commit to one branch of origin. Past the limit it is stopped with all it started
+/// (a hook, a credential helper).
+pub(super) async fn push(
+    dir: &Path,
+    head: &str,
+    branch: &str,
+    limit: Duration,
+) -> Result<(), String> {
+    let spawned = tree::spawn_command(push_command(dir, head, branch));
+    let Spawned { mut child, tree } = spawned.map_err(|_| PUSH_FAILED.to_owned())?;
+    drop(child.stdin.take());
+    // Read away: a hook that writes to a full or closed pipe would never end, or fail the push.
+    if let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) {
+        tokio::spawn(async move { tokio::io::copy(&mut out, &mut tokio::io::sink()).await });
+        tokio::spawn(async move { tokio::io::copy(&mut err, &mut tokio::io::sink()).await });
+    }
+    let done = tokio::time::timeout(limit, child.wait()).await;
+    if done.is_ok() {
+        // What git leaves on purpose, a credential cache, stays.
+        tree.release();
+    } else {
+        tree.kill();
+    }
     match done {
         Ok(Ok(status)) if status.success() => Ok(()),
         _ => Err(PUSH_FAILED.to_owned()),
     }
+}
+
+/// `git push origin <commit>:refs/heads/<branch>`, never forced, never asking at a terminal, and
+/// nothing beside it whatever the user's settings add.
+pub(super) fn push_command(dir: &Path, head: &str, branch: &str) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["push", "--quiet", "--no-follow-tags"])
+        .args(["--recurse-submodules=no", "origin"])
+        .arg(format!("{head}:refs/heads/{branch}"))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    command
 }

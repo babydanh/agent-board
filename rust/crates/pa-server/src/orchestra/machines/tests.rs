@@ -2,12 +2,13 @@
 //! network.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pa_orchestra::contract::machines::{MachineState, WorkState};
 use pa_orchestra::wire::Orchestra;
 use serde_json::{Value, json};
 
-use super::cloud::{Cloud, Fleet};
+use super::cloud::{Cloud, Fleet, push, push_command};
 use crate::orchestra::feature::Task;
 
 fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -133,7 +134,8 @@ async fn nothing_leaves_before_the_yes_and_the_yes_sends_exactly_the_plan_once()
         ("danh3", "fix/roster")
     );
     // The whole address is shown, so the user sees where the commits would go.
-    assert!(plan.repo.ends_with("/sporto") && plan.repo.contains("pa-server-machines-"));
+    let repo = plan.repo.replace('\\', "/");
+    assert!(repo.ends_with("/sporto") && repo.contains("pa-server-machines-"));
     assert_eq!((plan.commits, plan.uncommitted), (1, 1));
     assert_eq!(fake.names(), Vec::<String>::new());
     assert_eq!(git(&origin, &["branch", "--list", "fix/roster"]), "");
@@ -183,6 +185,129 @@ async fn a_plan_is_refused_when_it_cannot_be_what_the_user_read() {
     git(&work, &["commit", "-qm", "on main", "--allow-empty"]);
     assert!(cloud.plan(&orchestra, "danh3", "x").await.is_err());
     assert_eq!(fake.names(), Vec::<String>::new());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_remote_that_pushes_to_several_places_is_refused() {
+    let (root, origin, orchestra) = project();
+    let (_, cloud) = cloud();
+    let other = root.join("other.git");
+    for address in [&origin, &other] {
+        git(
+            Path::new(&orchestra.folder),
+            &[
+                "remote",
+                "set-url",
+                "--add",
+                "--push",
+                "origin",
+                address.to_str().unwrap(),
+            ],
+        );
+    }
+    let refused = cloud.plan(&orchestra, "danh3", "x").await;
+    assert!(refused.unwrap_err().contains("nhiều nơi"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn commits_on_main_are_refused_however_its_name_is_written() {
+    let (root, _, orchestra) = project();
+    let (_, cloud) = cloud();
+    let work = Path::new(&orchestra.folder);
+    git(work, &["checkout", "-q", "main"]);
+    git(work, &["commit", "-qm", "on main", "--allow-empty"]);
+    // Where file names ignore case this is the same branch; elsewhere there is none.
+    git(work, &["symbolic-ref", "HEAD", "refs/heads/Main"]);
+    assert!(cloud.plan(&orchestra, "danh3", "x").await.is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn the_users_push_settings_add_nothing_to_what_was_confirmed() {
+    let (root, origin, orchestra) = project();
+    let (_, cloud) = cloud();
+    let work = Path::new(&orchestra.folder);
+    git(work, &["tag", "-am", "secret", "v-next"]);
+    git(work, &["config", "push.followTags", "true"]);
+    // Would push the submodules instead of the branch.
+    git(work, &["config", "push.recurseSubmodules", "only"]);
+    let plan = cloud.plan(&orchestra, "danh3", "x").await.unwrap();
+    cloud.give(&orchestra, &plan.plan_id).await.unwrap();
+    assert_ne!(git(&origin, &["branch", "--list", "fix/roster"]), "");
+    assert_eq!(git(&origin, &["tag", "--list"]), "");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_push_reads_the_project_whatever_repository_the_app_was_started_in() {
+    let command = push_command(Path::new("x"), "abc", "b");
+    for name in ["GIT_DIR", "GIT_WORK_TREE"] {
+        let mut all = command.as_std().get_envs();
+        assert!(
+            all.any(|(key, value)| key == name && value.is_none()),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_push_past_its_limit_leaves_nothing_running() {
+    let (root, _, orchestra) = project();
+    let work = Path::new(&orchestra.folder);
+    let beat = work.join("beat");
+    let hook = work.join(".git/hooks/pre-push");
+    // Bounded, so that a failure of this test ends too.
+    let text =
+        "#!/bin/sh\nn=0\nwhile [ $n -lt 150 ]; do echo x >> beat; n=$((n+1)); sleep 0.1; done\n";
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, text).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let pushed = push(work, "HEAD", "fix/roster", Duration::from_secs(4)).await;
+    assert!(pushed.is_err());
+    let size = || std::fs::metadata(&beat).map_or(0, |file| file.len());
+    assert!(size() > 0, "the hook ran");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let stopped = size();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(size(), stopped, "the hook still runs");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_text_is_counted_as_the_fleet_counts_it() {
+    let (root, _, orchestra) = project();
+    let (_, cloud) = cloud();
+    // Each is one character and two UTF-16 units.
+    for (count, fits) in [(9_000, true), (9_001, false)] {
+        let plan = cloud.plan(&orchestra, "danh3", &"😀".repeat(count)).await;
+        assert_eq!(plan.is_ok(), fits, "{count}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn given_work_keeps_the_feature_until_it_ended_or_failed() {
+    let (root, _, orchestra) = project();
+    let (fake, cloud) = cloud();
+    assert!(!cloud.busy());
+    let plan = cloud.plan(&orchestra, "danh3", "x").await.unwrap();
+    assert!(!cloud.busy(), "nothing given yet");
+    cloud.give(&orchestra, &plan.plan_id).await.unwrap();
+    assert!(cloud.busy(), "a page that reloads must find it again");
+    *held(&fake.listing) = listing(&json!([]), 0);
+    cloud.work("o1").await;
+    assert!(cloud.busy(), "asleep is not ended");
+    *held(&fake.listing) = listing(&json!([]), u64::MAX);
+    cloud.work("o1").await;
+    assert!(!cloud.busy());
+
+    let plan = cloud.plan(&orchestra, "danh3", "x").await.unwrap();
+    std::fs::rename(root.join("sporto.git"), root.join("away.git")).unwrap();
+    assert!(cloud.give(&orchestra, &plan.plan_id).await.is_err());
+    assert!(!cloud.busy(), "it failed");
     std::fs::remove_dir_all(root).unwrap();
 }
 

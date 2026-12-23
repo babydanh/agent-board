@@ -89,8 +89,8 @@ impl Feature for Machines {
         Box::pin(async move { self.feed(request, push).await })
     }
 
-    /// The answer of a machine that is being woken is still to come.
+    /// A page that opens again must find the work it gave.
     fn busy(&self) -> bool {
-        self.cloud.sending()
+        self.cloud.busy()
     }
 }

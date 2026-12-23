@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use pa_orchestra::contract::changes::{ChangedFile, DiffPage, FileState, Hunk};
 
+use super::git::Output;
+
 /// Untracked files longer than this are not counted.
 const MAX_COUNTED_BYTES: u64 = 1024 * 1024;
 const MAX_LINE_CHARS: usize = 2000;
@@ -93,8 +95,8 @@ pub(super) fn lines_of(path: &Path) -> Option<u32> {
 }
 
 /// The page of one file's diff that starts at piece `after`.
-pub(super) fn page(diff: &str, after: Option<&str>) -> DiffPage {
-    let (mut pieces, binary) = pieces(diff);
+pub(super) fn page(diff: &Output, after: Option<&str>) -> DiffPage {
+    let (mut pieces, binary) = pieces(&diff.text);
     let start = after.and_then(|after| after.parse().ok()).unwrap_or(0);
     let start = usize::min(start, pieces.len());
     let (mut end, mut bytes) = (start, 0);
@@ -105,6 +107,7 @@ pub(super) fn page(diff: &str, after: Option<&str>) -> DiffPage {
     let next = (end < pieces.len()).then(|| end.to_string());
     DiffPage {
         items: pieces.drain(start..end).map(|(hunk, _)| hunk).collect(),
+        truncated: (diff.cut && next.is_none()).then_some(true),
         next,
         binary: binary.then_some(true),
     }
