@@ -14,7 +14,7 @@ export function FolderTag({ identity, className = '' }: FolderTagProps) {
     <span
       title={identity.path}
       data-testid="folder-tag"
-      className={`inline-flex min-w-0 max-w-full shrink items-center gap-1 text-2xs text-text-muted ${className}`}
+      className={`inline-flex min-w-0 max-w-full shrink items-center gap-1 text-xs text-text-muted ${className}`}
     >
       <span
         aria-hidden="true"

@@ -3,6 +3,8 @@
  * is answered right here.
  */
 
+import '../components/kanban.css';
+
 import type { Orchestra } from '../../../../core/src/orchestra.js';
 import { Ask } from '../../orchestra/Ask.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
@@ -29,28 +31,27 @@ export function ConductorJobCard({ card, client, orchestras, open, onOpen }: Pro
     <div className="company-card" aria-current={open}>
       <button
         type="button"
-        className="flex w-full cursor-pointer items-start gap-2 p-2 text-left"
+        className="kb cursor-pointer"
         onClick={() =>
           onOpen(job === undefined ? { id: conductor.id } : { id: conductor.id, jobId: job.id })
         }
       >
-        <span className="flex h-5 shrink-0 items-center">
+        <span className="kb-face">
           <SessionFace
             mood={face.mood}
             hue={sessionFaceHue(conductor.id)}
             {...(conductor.machine === undefined ? {} : { variant: 'cloud' as const })}
           />
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-sm font-medium leading-[1.3] text-text">
-            {job?.title ?? conductor.name}
+        <span className="kb-words">
+          <span className="kb-title">{job?.title ?? conductor.name}</span>
+          <span className="kb-meta">
+            {job !== undefined && <span>{conductor.name}</span>}
+            <span className={job?.state === 'failed' ? 'text-danger' : undefined}>
+              {face.label}
+            </span>
           </span>
-          <span className="block truncate text-2xs text-text-muted">
-            {job === undefined ? face.label : `${conductor.name}, ${face.label}`}
-          </span>
-          {line !== undefined && (
-            <span className="line-clamp-2 break-words text-2xs text-text-muted">{line}</span>
-          )}
+          {line !== undefined && <span className="kb-text">{line}</span>}
         </span>
       </button>
       {ask !== undefined && (

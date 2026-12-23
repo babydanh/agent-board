@@ -54,11 +54,13 @@ import {
   workItemProgressLine,
   workItemsOf,
 } from '../workItemView.js';
+import { AgentFace } from './AgentFace.js';
 import { AssignWorkDialog } from './AssignWorkDialog.js';
 import { ClaudeRunLog } from './ClaudeRunLog.js';
 import { CompanyButton } from './CompanyButton.js';
 import { ConfirmAction } from './ConfirmAction.js';
 import { FolderTag } from './FolderTag.js';
+import { Chip, Empty, Note } from './ui.js';
 import { WorkItemReviewChips } from './WorkItemReviewChips.js';
 
 /** The commands a panel sends. Each one falls back to its own notice when the server gives none. */
@@ -170,7 +172,7 @@ export function WorkItemPanel({
   }, [actionRequest, client, id, onActionHandled, workspacePath]);
 
   if (item === undefined) {
-    return <p className="p-3 text-2xs text-text-muted">Việc này không còn trong công ty nữa.</p>;
+    return <Empty title="Việc này không còn trong công ty nữa" />;
   }
 
   const notice =
@@ -303,7 +305,7 @@ export function WorkItemPanel({
     <div
       data-testid="work-item-panel"
       data-status={status}
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-2"
+      className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-2 text-sm"
     >
       <NextStepBanner step={step} busy={busy} onAction={runStep} />
 
@@ -311,45 +313,52 @@ export function WorkItemPanel({
         const delivery = deliveryChip(item.delivery, now);
         if (delivery === null || item.delivery === undefined) return null;
         return (
-          <section aria-label="Giao hàng" data-testid="work-item-delivery-panel" className="px-2.5">
-            <h4 className="text-xs font-semibold text-text">Giao hàng</h4>
-            <p className="mt-1 text-xs text-text">
-              <span className="font-medium">{delivery.text}</span>
-              <span className="text-text-muted">
-                {' '}
-                · nhánh {item.delivery.branch}
-                {/* After a squash merge the branch's own commits stay unknown to main by hash; the content is there. */}
+          <section
+            aria-label="Giao hàng"
+            data-testid="work-item-delivery-panel"
+            className="ui-section"
+          >
+            <h4 className="ui-section-title">Giao hàng</h4>
+            <p className="font-medium text-text">{delivery.text}</p>
+            <dl className="ui-facts">
+              <dt>Nhánh</dt>
+              <dd className="font-mono">{item.delivery.branch}</dd>
+              <dt>Main</dt>
+              {/* After a squash merge the branch's own commits stay unknown to main by hash; the content is there. */}
+              <dd>
                 {item.delivery.inMain
-                  ? ' · nội dung đã có trong main'
-                  : ` · ${item.delivery.commitsAhead} commit chưa có trên main`}
-                {item.delivery.inStaging === null ? ' · repo không có staging' : ''}
-              </span>
-            </p>
-            <p className="mt-1 break-words text-xs text-text-muted">
-              Tiếp theo: {delivery.nextStep}
-            </p>
-            {delivery.stale !== null && (
-              <p className="mt-1 text-2xs text-warning">Lưu ý: {delivery.stale}.</p>
-            )}
+                  ? 'nội dung đã có trong main'
+                  : `${item.delivery.commitsAhead} commit chưa có trên main`}
+              </dd>
+              {item.delivery.inStaging === null && (
+                <>
+                  <dt>Staging</dt>
+                  <dd>repo không có staging</dd>
+                </>
+              )}
+              <dt>Tiếp theo</dt>
+              <dd>{delivery.nextStep}</dd>
+            </dl>
+            {delivery.stale !== null && <Note tone="warn">Lưu ý: {delivery.stale}.</Note>}
           </section>
         );
       })()}
       {item.cloud !== undefined && (
-        <section aria-label="Trên cloud" data-testid="work-item-cloud-panel" className="px-2.5">
-          <h4 className="text-xs font-semibold text-text">Trên cloud</h4>
-          <p className="mt-1 text-xs text-text">
+        <section aria-label="Trên cloud" data-testid="work-item-cloud-panel" className="ui-section">
+          <h4 className="ui-section-title">Trên cloud</h4>
+          <p className="flex flex-wrap items-center gap-2">
             <a href={item.cloud.url} target="_blank" rel="noreferrer" className="underline">
               Issue #{item.cloud.issue}
-            </a>{' '}
-            · {WORK_ITEM_CLOUD_LABELS[item.cloud.state]}
+            </a>
+            <Chip>{WORK_ITEM_CLOUD_LABELS[item.cloud.state]}</Chip>
           </p>
           {item.cloud.summary && (
-            <p className="mt-1 whitespace-pre-wrap break-words text-xs text-text-muted">
+            <p className="whitespace-pre-wrap break-words text-xs text-text-muted">
               {item.cloud.summary}
             </p>
           )}
           {item.cloud.reason && (
-            <p className="mt-1 whitespace-pre-wrap break-words text-2xs text-warning">
+            <p className="whitespace-pre-wrap break-words text-xs text-warning">
               {item.cloud.reason}
             </p>
           )}
@@ -358,7 +367,7 @@ export function WorkItemPanel({
               href={item.cloud.logUrl}
               target="_blank"
               rel="noreferrer"
-              className="mt-1 inline-block text-2xs text-text-muted underline hover:text-text"
+              className="self-start text-xs text-text-muted underline hover:text-text"
             >
               Xem log cloud
             </a>
@@ -367,11 +376,11 @@ export function WorkItemPanel({
       )}
 
       {item.result !== undefined && item.result.trim() !== '' && (
-        <section aria-label="Tóm tắt" className="px-2.5">
-          <h4 className="text-xs font-semibold text-text">Tóm tắt</h4>
+        <section aria-label="Tóm tắt" className="ui-section">
+          <h4 className="ui-section-title">Tóm tắt</h4>
           <pre
             data-testid="work-item-result"
-            className="company-work-result mt-1 max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-(--company-radius-sm) bg-well p-2 font-mono text-2xs text-text"
+            className="ui-code max-h-96 shrink-0 whitespace-pre-wrap break-words"
           >
             {/* Results saved before the board dropped colour codes still carry them. */}
             {withoutTerminalEscapes(item.result)}
@@ -380,8 +389,10 @@ export function WorkItemPanel({
       )}
 
       {item.claudeRun?.sessionId !== undefined && (
-        <details open className="px-2.5">
-          <summary className="cursor-pointer text-xs text-text">Nhật ký Claude</summary>
+        <details open>
+          <summary className="cursor-pointer text-sm font-semibold text-text">
+            Nhật ký Claude
+          </summary>
           <ClaudeRunLog
             client={client}
             state={state}
@@ -390,13 +401,20 @@ export function WorkItemPanel({
           />
         </details>
       )}
-      <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-2.5 text-2xs">
-        <dt className="text-text-muted">Trạng thái</dt>
-        <dd className="text-text">{statusWordVi(status)}</dd>
-        <dt className="text-text-muted">Ưu tiên</dt>
-        <dd className="text-text">{priorityLabel(item.priority)}</dd>
-        <dt className="text-text-muted">Giao cho</dt>
-        <dd className="flex min-w-0 items-center gap-2 text-text" data-testid="work-item-assignee">
+      <dl className="ui-facts">
+        <dt>Trạng thái</dt>
+        <dd className={status === 'failed' ? '!text-danger' : undefined}>{statusWordVi(status)}</dd>
+        <dt>Ưu tiên</dt>
+        <dd>{priorityLabel(item.priority)}</dd>
+        <dt>Giao cho</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-2" data-testid="work-item-assignee">
+          {hasLiveHolder(item.assignee) && (
+            <AgentFace
+              id={item.assignee.paneId ?? item.assignee.sessionId ?? holder}
+              tone={status === 'running' ? 'working' : status === 'done' ? 'done' : 'idle'}
+              size="sm"
+            />
+          )}
           <span className="min-w-0 truncate">{holder}</span>
           {hasLiveHolder(item.assignee) && (
             <button
@@ -409,49 +427,45 @@ export function WorkItemPanel({
             </button>
           )}
         </dd>
-        <dt className="text-text-muted">Thư mục</dt>
-        <dd className="min-w-0">
+        <dt>Thư mục</dt>
+        <dd>
           <FolderTag identity={folder} />
         </dd>
         {progress !== null && (
           <>
-            <dt className="text-text-muted">Tiến độ</dt>
-            <dd
-              data-testid="work-item-progress"
-              className="whitespace-pre-wrap break-words text-text"
-            >
+            <dt>Tiến độ</dt>
+            <dd data-testid="work-item-progress" className="whitespace-pre-wrap break-words">
               {progress}
             </dd>
           </>
         )}
-        <dt className="text-text-muted">Cập nhật</dt>
-        <dd className="text-text">{updated ?? '—'}</dd>
+        <dt>Cập nhật</dt>
+        <dd>{updated ?? 'chưa rõ'}</dd>
       </dl>
       {interrupted !== null && (
-        <p data-testid="work-item-interrupted" className="px-2.5 text-2xs text-warning">
+        <Note tone="warn" testId="work-item-interrupted">
           {interrupted}
-        </p>
+        </Note>
       )}
       <WorkItemReviewChips
         judge={judge}
         conflictText={conflictText(item.conflicts)}
         parked={parked}
-        className="px-2.5"
       />
 
-      <details open={status === 'queued'} className="px-2.5">
-        <summary className="cursor-pointer text-xs text-text">
+      <details open={status === 'queued'}>
+        <summary className="cursor-pointer text-sm text-text">
           <span className="text-text-muted">Giao: </span>
           {summaryLine(item.text, 110) ?? 'Nội dung việc'}
         </summary>
         <p
           data-testid="work-item-text"
-          className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary"
+          className="mt-1 whitespace-pre-wrap break-words text-text-secondary"
         >
           {item.text}
         </p>
         {acceptance !== null && (
-          <p className="mt-1 whitespace-pre-wrap break-words text-2xs text-text-secondary">
+          <p className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary">
             <span className="text-text-muted">Xong khi: </span>
             {acceptance}
           </p>
@@ -470,11 +484,11 @@ export function WorkItemPanel({
       )}
 
       {status !== 'queued' && waits.length > 0 && (
-        <section aria-label="Chờ việc" className="flex flex-col gap-1.5 px-2.5">
-          <p className="text-2xs text-text-muted">Chờ việc</p>
+        <section aria-label="Chờ việc" className="ui-section">
+          <p className="ui-section-title">Chờ việc</p>
           <ul className="flex flex-col gap-1">
             {waits.map((entry) => (
-              <li key={entry.id} className="min-w-0 break-words text-2xs text-text">
+              <li key={entry.id} className="min-w-0 break-words text-xs text-text">
                 {waitingOnLabel(entry)}
               </li>
             ))}
@@ -483,7 +497,7 @@ export function WorkItemPanel({
       )}
 
       {hasActions && (
-        <div role="group" aria-label="Thao tác" className="flex flex-wrap gap-1.5 px-2.5">
+        <div role="group" aria-label="Thao tác" className="flex flex-wrap gap-1.5">
           {canFinish && !inStep.has('finish') && (
             <CompanyButton
               variant="accent"
@@ -497,7 +511,7 @@ export function WorkItemPanel({
           {canFail && (
             <CompanyButton
               size="sm"
-              className="text-danger"
+              variant="danger"
               disabled={busy}
               onClick={() => setConfirming('failed')}
             >
@@ -507,7 +521,7 @@ export function WorkItemPanel({
           {canCancel && !inStep.has('remove') && (
             <CompanyButton
               size="sm"
-              className="text-danger"
+              variant="danger"
               disabled={busy}
               onClick={() => setConfirming('cancel')}
             >
@@ -555,7 +569,7 @@ export function WorkItemPanel({
         </div>
       )}
       {confirming !== null && (
-        <div className="mx-2.5 rounded-(--company-radius-sm) bg-well p-2">
+        <div className="rounded-xl bg-raised p-3">
           <ConfirmAction
             message={
               confirming === 'cancel'
@@ -587,13 +601,13 @@ export function WorkItemPanel({
         </div>
       )}
       {worktree === 'removed' && (
-        <p data-testid="work-item-worktree-removed" className="px-2.5 text-2xs text-text-muted">
+        <p data-testid="work-item-worktree-removed" className="text-xs text-text-muted">
           Worktree đã dọn
         </p>
       )}
 
       {canFollowUp && (
-        <form aria-label="Gửi tiếp" onSubmit={followUp} className="flex flex-col gap-1.5 px-2.5">
+        <form aria-label="Gửi tiếp" onSubmit={followUp} className="flex flex-col gap-1.5">
           <textarea
             ref={followUpRef}
             value={draft}
@@ -601,7 +615,7 @@ export function WorkItemPanel({
             rows={3}
             placeholder="Điều cần làm tiếp…"
             aria-label="Nội dung gửi tiếp"
-            className="company-work-field w-full rounded-(--company-radius-sm) bg-raised px-2 py-1.5 text-2xs text-text"
+            className="ui-input min-h-18"
           />
           <div className="flex justify-end">
             <CompanyButton type="submit" size="sm" disabled={busy || followUpText === ''}>
@@ -612,12 +626,8 @@ export function WorkItemPanel({
       )}
 
       {notice !== null && !reassigning && (
-        <div
-          role="alert"
-          data-testid="work-item-notice"
-          className="mx-2.5 flex flex-col items-start gap-1.5 rounded-(--company-radius-sm) bg-warning/12 px-2 py-1 text-2xs text-warning"
-        >
-          <span>{notice}</span>
+        <Note tone="bad" testId="work-item-notice">
+          <span className="w-full">{notice}</span>
           {/* A delete refused because of the worktree can still drop the card: the code stays on disk. */}
           {sent?.action === 'cancel' && /worktree/i.test(notice) && (
             <CompanyButton
@@ -629,11 +639,11 @@ export function WorkItemPanel({
               Gỡ khỏi bảng, giữ worktree
             </CompanyButton>
           )}
-        </div>
+        </Note>
       )}
 
-      <details className="px-2.5">
-        <summary className="cursor-pointer text-2xs text-text-muted">
+      <details>
+        <summary className="cursor-pointer text-xs text-text-muted">
           Lịch sử ({item.history.length})
         </summary>
         <ol className="mt-1.5 flex flex-col gap-1.5">
@@ -675,10 +685,10 @@ function hasLiveHolder(assignee: WorkItemAssignee): boolean {
 }
 
 const STEP_TONE: Record<NextStep['tone'], string> = {
-  wait: 'border-hairline text-text-secondary',
-  act: 'border-warning text-warning',
-  done: 'border-hairline text-status-success',
-  error: 'border-status-error text-status-error',
+  wait: 'plain',
+  act: 'warn',
+  done: 'good',
+  error: 'bad',
 };
 
 /** What the item asks for now, and the buttons that do it. */
@@ -695,21 +705,19 @@ function NextStepBanner({
     <section
       aria-label="Bước tiếp theo"
       data-testid="work-item-next-step"
-      className={`mx-2.5 rounded-(--company-radius-sm) border bg-well p-2 ${STEP_TONE[step.tone]}`}
+      className="ui-note shrink-0 flex-col !items-start"
+      data-tone={STEP_TONE[step.tone]}
     >
       <p className="text-sm font-semibold">{step.title}</p>
-      {step.detail !== undefined && (
-        <p className="mt-0.5 text-2xs text-text-secondary">{step.detail}</p>
-      )}
+      {step.detail !== undefined && <p className="text-text-secondary">{step.detail}</p>}
       {step.actions.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {step.actions.map((action, index) => (
             // Xoá never leads: red text on the accent fill could not be read.
             <CompanyButton
               key={action}
               size="sm"
-              variant={index === 0 && action !== 'remove' ? 'accent' : undefined}
-              className={action === 'remove' ? 'text-danger' : undefined}
+              variant={action === 'remove' ? 'danger' : index === 0 ? 'accent' : 'default'}
               disabled={busy}
               onClick={() => onAction(action)}
             >
@@ -725,7 +733,7 @@ function NextStepBanner({
 function HistoryRow({ event, now }: { event: WorkItemEvent; now: number }) {
   const when = relativeTimeVi(event.at, now);
   return (
-    <li className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 text-2xs">
+    <li className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 text-xs">
       <span className="text-text">{workItemEventLabelVi(event.kind)}</span>
       <span className="min-w-0 break-words text-text-muted">
         {event.message}
@@ -769,29 +777,27 @@ function DependencyEditor({ item, choices, items, busy, onSave }: DependencyEdit
   }
 
   return (
-    <section aria-label="Chờ việc" className="flex flex-col gap-1.5 px-2.5">
-      <p className="text-2xs text-text-muted">Chờ việc</p>
+    <section aria-label="Chờ việc" className="ui-section">
+      <p className="ui-section-title">Chờ việc</p>
       {choices.length === 0 ? (
-        <p className="text-2xs text-text-muted">Thư mục chưa có việc nào khác đang mở.</p>
+        <p className="text-xs text-text-muted">Thư mục chưa có việc nào khác đang mở.</p>
       ) : (
         <fieldset className="flex flex-col gap-1">
           <legend className="sr-only">Việc này chờ</legend>
           {choices.map((choice) => (
-            <label key={choice.id} className="flex min-w-0 items-start gap-1.5 text-2xs text-text">
+            <label key={choice.id} className="flex min-w-0 items-start gap-2 text-xs text-text">
               <input
                 type="checkbox"
                 checked={picked.includes(choice.id)}
                 onChange={(event) => toggle(choice.id, event.target.checked)}
-                className="mt-0.5 shrink-0"
+                className="mt-0.5 shrink-0 accent-accent"
               />
               <span className="min-w-0 break-words">{waitingOnLabel(choice)}</span>
             </label>
           ))}
         </fieldset>
       )}
-      {refusal !== null && (
-        <p className="text-2xs text-warning">{dependencyRefusalText(refusal)}</p>
-      )}
+      {refusal !== null && <p className="text-xs text-warning">{dependencyRefusalText(refusal)}</p>}
       <div className="flex justify-end">
         <CompanyButton size="sm" disabled={saveDisabled} onClick={() => onSave(picked)}>
           Lưu việc chờ

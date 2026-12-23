@@ -22,6 +22,7 @@ import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
 import { useCommandDialog } from '../useCommandDialog.js';
 import { conflictText } from '../workItemReviewView.js';
 import { blockerChip, blockerSentence } from '../workItemView.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
 import { FolderTag } from './FolderTag.js';
 import { WorkItemReviewChips } from './WorkItemReviewChips.js';
@@ -51,9 +52,7 @@ function ChildBlocker({ child }: { child: EpicChild }) {
       data-testid="squad-child-blocker"
       className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-text-muted"
     >
-      <span
-        className={`shrink-0 rounded-full bg-well px-1.5 ${chip.tone === 'danger' ? 'text-danger' : ''}`}
-      >
+      <span className={`shrink-0 ${chip.tone === 'danger' ? 'text-danger' : 'text-text'}`}>
         {chip.text}
       </span>
       <span className="line-clamp-2 break-words">{sentence}</span>
@@ -123,123 +122,128 @@ export function SquadRunCard({ card, index, selected, client, onOpen, onMenu }: 
       data-flight-key={`squad:${squadRunKey(card)}`}
       data-lane={card.lane}
       data-index={index}
-      className="company-card company-work-card flex w-full min-w-0 flex-col gap-1 p-2"
+      className="company-card kb"
     >
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-pressed={selected}
-        className="flex w-full min-w-0 cursor-pointer flex-col gap-1 text-left"
-      >
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-text-muted">
-          <span className="rounded-full bg-well px-1.5 text-text">Đội</span>
-          <span className="shrink-0">{squadStatusLabel(run.status)}</span>
+      {(run.status === 'planning' || run.status === 'working') && (
+        <span className="kb-face">
+          <AgentFace id={card.runId} tone="working" />
         </span>
-        <span className="line-clamp-2 break-normal text-sm font-medium leading-[1.3] text-text">
-          {head}
-        </span>
-      </button>
-      {card.folder !== null && <FolderTag identity={card.folder} />}
-      {progress.total > 0 && (
-        <div className="flex min-w-0 items-center gap-2 text-2xs tabular-nums text-text-muted">
-          <span
-            role="progressbar"
-            aria-label="Tiến độ đội"
-            aria-valuemin={0}
-            aria-valuemax={progress.total}
-            aria-valuenow={progress.done}
-            aria-valuetext={`${progress.label} xong`}
-            className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-well"
-          >
-            <span
-              className="block h-full rounded-full bg-accent transition-[width] duration-300 ease-out motion-reduce:transition-none"
-              style={{ width: `${Math.round(progress.fraction * 100)}%` }}
-            />
+      )}
+      <div className="kb-words">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-pressed={selected}
+          className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 text-left"
+        >
+          <span className="kb-title">{head}</span>
+          <span className="kb-meta">
+            <span>Đội</span>
+            <span className={run.status === 'failed' ? 'text-danger' : undefined}>
+              {squadStatusLabel(run.status)}
+            </span>
           </span>
-          <span className="shrink-0">{progress.label}</span>
-        </div>
-      )}
-      {children.length > 0 && (
-        <ul aria-label="Việc của đội" className="flex flex-col gap-1.5">
-          {children.map((child) => (
-            <li
-              key={child.id}
-              data-testid="squad-child"
-              className="flex min-w-0 flex-col gap-0.5 text-2xs"
+        </button>
+        {card.folder !== null && <FolderTag identity={card.folder} />}
+        {progress.total > 0 && (
+          <div className="flex min-w-0 items-center gap-2 text-xs tabular-nums text-text-muted">
+            <span
+              role="progressbar"
+              aria-label="Tiến độ đội"
+              aria-valuemin={0}
+              aria-valuemax={progress.total}
+              aria-valuenow={progress.done}
+              aria-valuetext={`${progress.label} xong`}
+              className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-well"
             >
-              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span className="shrink-0 tabular-nums text-text-muted">#{child.sequence}</span>
-                <span
-                  className={`shrink-0 rounded-full bg-well px-1.5 ${CHILD_STATUS_TONE[child.status]}`}
-                >
-                  {child.statusLabel}
-                </span>
-                {child.waits.map((wait, waitIndex) => (
-                  <span key={`${child.id}:${waitIndex}`} className="shrink-0 text-text-muted">
-                    {wait.text}
-                  </span>
-                ))}
-              </span>
-              {child.head !== '' && (
-                <span className="line-clamp-2 break-words text-text">{child.head}</span>
-              )}
-              <ChildBlocker child={child} />
-              <WorkItemReviewChips
-                judge={null}
-                conflictText={conflictText(child.conflicts)}
-                parked={child.parked}
+              <span
+                className="block h-full rounded-full bg-accent transition-[width] duration-300 ease-out motion-reduce:transition-none"
+                style={{ width: `${Math.round(progress.fraction * 100)}%` }}
               />
-            </li>
-          ))}
-        </ul>
-      )}
-      {run.status === 'planning' && (
-        <p className="text-2xs text-text-muted motion-safe:animate-pulse">
-          Đội trưởng đang xem xét…
-        </p>
-      )}
-      {note !== '' && <p className="line-clamp-3 break-words text-2xs text-text-muted">{note}</p>}
-      {proposal !== undefined && (
-        <ul className="flex flex-col gap-0.5">
-          {card.rows.map((row, rowIndex) => (
-            <li
-              key={`${proposal.id}:${rowIndex}`}
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-2 text-2xs"
+            </span>
+            <span className="shrink-0">{progress.label}</span>
+          </div>
+        )}
+        {children.length > 0 && (
+          <ul aria-label="Việc của đội" className="flex flex-col gap-1.5">
+            {children.map((child) => (
+              <li
+                key={child.id}
+                data-testid="squad-child"
+                className="flex min-w-0 flex-col gap-0.5 text-xs"
+              >
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="shrink-0 tabular-nums text-text-muted">#{child.sequence}</span>
+                  <span className={`shrink-0 ${CHILD_STATUS_TONE[child.status]}`}>
+                    {child.statusLabel}
+                  </span>
+                  {child.waits.map((wait, waitIndex) => (
+                    <span key={`${child.id}:${waitIndex}`} className="shrink-0 text-text-muted">
+                      {wait.text}
+                    </span>
+                  ))}
+                </span>
+                {child.head !== '' && (
+                  <span className="line-clamp-2 break-words text-text">{child.head}</span>
+                )}
+                <ChildBlocker child={child} />
+                <WorkItemReviewChips
+                  judge={null}
+                  conflictText={conflictText(child.conflicts)}
+                  parked={child.parked}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {run.status === 'planning' && (
+          <p className="kb-text motion-safe:animate-pulse">Đội trưởng đang xem xét…</p>
+        )}
+        {note !== '' && <p className="line-clamp-3 break-words text-xs text-text-muted">{note}</p>}
+        {proposal !== undefined && (
+          <ul className="flex flex-col gap-0.5">
+            {card.rows.map((row, rowIndex) => (
+              <li
+                key={`${proposal.id}:${rowIndex}`}
+                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-2 text-xs"
+              >
+                <span className="line-clamp-2 break-words text-text">{row.text}</span>
+                <span className="max-w-[9rem] truncate text-text-muted">{row.assignee}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {verdict !== null && !verdict.ok && (
+          <p className="text-xs text-warning">{verdict.reason}</p>
+        )}
+        {error !== null && <p className="line-clamp-3 break-words text-xs text-danger">{error}</p>}
+        {command.notice !== null && <p className="text-xs text-danger">{command.notice}</p>}
+        {proposal !== undefined && (
+          <div className="flex flex-wrap gap-1.5">
+            <CompanyButton
+              size="sm"
+              variant="accent"
+              disabled={busy || verdict === null || !verdict.ok}
+              onClick={approve}
             >
-              <span className="line-clamp-2 break-words text-text">{row.text}</span>
-              <span className="max-w-[9rem] truncate text-text-muted">{row.assignee}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {verdict !== null && !verdict.ok && <p className="text-2xs text-warning">{verdict.reason}</p>}
-      {error !== null && <p className="line-clamp-3 break-words text-2xs text-warning">{error}</p>}
-      {command.notice !== null && <p className="text-2xs text-warning">{command.notice}</p>}
-      {proposal !== undefined && (
-        <div className="flex flex-wrap gap-1.5">
-          <CompanyButton
-            size="sm"
-            variant="accent"
-            disabled={busy || verdict === null || !verdict.ok}
-            onClick={approve}
-          >
-            Duyệt
-          </CompanyButton>
-          <CompanyButton size="sm" disabled={busy} onClick={dismiss}>
-            Bỏ
-          </CompanyButton>
-          <CompanyButton size="sm" disabled={busy} onClick={onOpen}>
-            Sửa
-          </CompanyButton>
-        </div>
-      )}
-      {run.status === 'failed' && (
-        <div className="flex flex-wrap gap-1.5">
-          <CompanyButton size="sm" disabled={busy} onClick={retry}>
-            Thử lại
-          </CompanyButton>
-        </div>
-      )}
+              Duyệt
+            </CompanyButton>
+            <CompanyButton size="sm" disabled={busy} onClick={dismiss}>
+              Bỏ
+            </CompanyButton>
+            <CompanyButton size="sm" disabled={busy} onClick={onOpen}>
+              Sửa
+            </CompanyButton>
+          </div>
+        )}
+        {run.status === 'failed' && (
+          <div className="flex flex-wrap gap-1.5">
+            <CompanyButton size="sm" disabled={busy} onClick={retry}>
+              Thử lại
+            </CompanyButton>
+          </div>
+        )}
+      </div>
     </article>
   );
 }

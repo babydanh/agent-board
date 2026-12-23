@@ -35,19 +35,6 @@ export function companyRoleLabel(role: string): string {
   return ROLE_LABELS[role as CompanyRole] ?? role;
 }
 
-/**
- * The role's mark on a card or a rail strip: a company-edge class plus one
- * company-edge-* colour class from index.css. It draws a bar on the leading edge.
- */
-export const ROLE_EDGE_CLASS: Record<CompanyRole, string> = {
-  chat: 'company-edge company-edge-chat',
-  director: 'company-edge company-edge-director',
-  advisor: 'company-edge company-edge-advisor',
-  worker: 'company-edge company-edge-worker',
-  qa: 'company-edge company-edge-qa',
-  judge: 'company-edge company-edge-judge',
-};
-
 /** The profile the server has for a role, if it declared one. */
 export function roleProfile(state: CompanyViewState, role: CompanyRole): RoleProfile | null {
   return state.settings?.roleProfiles[role] ?? null;

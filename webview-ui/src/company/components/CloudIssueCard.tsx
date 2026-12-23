@@ -38,54 +38,53 @@ export function CloudIssueCard({
       data-lane="cloud"
       data-index={index}
       title={`${issue.title} · ${issue.repo ?? 'repo chưa rõ'}`}
-      className="company-card flex w-full flex-col gap-1 p-2 text-left"
+      className="company-card kb"
     >
-      <span className="flex min-w-0 items-center justify-between gap-2 text-2xs text-text-muted">
-        <span className="shrink-0 tabular-nums">Issue #{issue.issue}</span>
-        <span className="truncate">{cloudIssueLabel(issue, now)}</span>
-      </span>
-      <a
-        href={issue.url}
-        target="_blank"
-        rel="noreferrer"
-        className="line-clamp-2 break-normal text-sm font-medium leading-[1.3] text-text hover:underline"
-      >
-        {issue.title}
-      </a>
-      {issue.repo && <span className="truncate text-2xs text-text-muted">Repo: {issue.repo}</span>}
-      <span className="break-all text-2xs text-text-muted">git fetch origin {branch}</span>
-      {card.folder !== null && <FolderTag identity={card.folder} />}
-      {confirming ? (
-        <span className="flex flex-wrap items-center gap-1.5 text-2xs text-text-muted">
-          Đóng Issue trên GitHub? Nhánh {branch} vẫn giữ.
+      <div className="kb-words">
+        <a href={issue.url} target="_blank" rel="noreferrer" className="kb-title hover:underline">
+          {issue.title}
+        </a>
+        <span className="kb-meta">
+          <span className="tabular-nums">Issue #{issue.issue}</span>
+          <span>{cloudIssueLabel(issue, now)}</span>
+          {issue.repo && <span>{issue.repo}</span>}
+        </span>
+        <span className="break-all font-mono text-xs text-text-muted">
+          git fetch origin {branch}
+        </span>
+        {card.folder !== null && <FolderTag identity={card.folder} />}
+        {confirming ? (
+          <span className="flex flex-wrap items-center gap-1.5 text-xs text-text">
+            Đóng Issue trên GitHub? Nhánh {branch} vẫn giữ.
+            <CompanyButton
+              size="sm"
+              variant="danger"
+              data-testid="cloud-issue-close-confirm"
+              onClick={close}
+            >
+              Đóng
+            </CompanyButton>
+            <CompanyButton size="sm" onClick={() => setConfirming(false)}>
+              Thôi
+            </CompanyButton>
+          </span>
+        ) : (
           <CompanyButton
             size="sm"
-            className="text-danger"
-            data-testid="cloud-issue-close-confirm"
-            onClick={close}
+            className="self-start"
+            data-testid="cloud-issue-close"
+            disabled={command.pending}
+            onClick={() => setConfirming(true)}
           >
-            Đóng
+            {command.pending ? 'Đang đóng…' : 'Đóng Issue'}
           </CompanyButton>
-          <CompanyButton size="sm" onClick={() => setConfirming(false)}>
-            Thôi
-          </CompanyButton>
-        </span>
-      ) : (
-        <CompanyButton
-          size="sm"
-          className="self-start"
-          data-testid="cloud-issue-close"
-          disabled={command.pending}
-          onClick={() => setConfirming(true)}
-        >
-          {command.pending ? 'Đang đóng…' : 'Đóng Issue'}
-        </CompanyButton>
-      )}
-      {command.notice !== null && (
-        <span role="alert" className="text-2xs text-warning">
-          {command.notice}
-        </span>
-      )}
+        )}
+        {command.notice !== null && (
+          <span role="alert" className="text-xs text-danger">
+            {command.notice}
+          </span>
+        )}
+      </div>
     </article>
   );
 }

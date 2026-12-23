@@ -28,10 +28,13 @@
  * agent; hovering previews its terminal, and right-click opens its menu.
  */
 
+import './kanban.css';
+
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
+  type ReactNode,
   useRef,
   useState,
 } from 'react';
@@ -57,7 +60,7 @@ import {
   stepActiveLane,
   swipeStep,
 } from '../layoutMode.js';
-import { companyRoleLabel, ROLE_EDGE_CLASS } from '../roleProfiles.js';
+import { companyRoleLabel } from '../roleProfiles.js';
 import { type SquadRef, squadRunKey } from '../squadView.js';
 import { taskStatusLabel } from '../statusLabels.js';
 import type { PreviewTarget } from '../terminalPreview.js';
@@ -70,10 +73,13 @@ import { useNow } from '../useNow.js';
 import { queueOrder, workItemKey, type WorkItemRef } from '../workItemView.js';
 import { AgentFace } from './AgentFace.js';
 import { CloudIssueCard } from './CloudIssueCard.js';
+import { CompanyButton } from './CompanyButton.js';
 import { FolderTag } from './FolderTag.js';
 import { Icon } from './Icon.js';
 import { SquadRunCard } from './SquadRunCard.js';
-import { SquadSettingsSection } from './SquadSettingsSection.js';
+import { SquadSettingsButton } from './SquadSettingsSection.js';
+import type { DotTone } from './StatusDot.js';
+import { IconButton, Note } from './ui.js';
 import { WorkItemCard } from './WorkItemCard.js';
 
 /** Ready-made cards, each with its own key, by the lane they stand in. */
@@ -182,36 +188,41 @@ function PlanningCard({
       data-flight-key={`prompt:${prompt.promptId}`}
       data-lane="planned"
       data-index={index}
-      className={`company-card w-full p-2 text-left ${prompt.session === null ? 'cursor-default' : 'cursor-pointer'} ${ROLE_EDGE_CLASS.director}`}
+      className={`company-card kb ${prompt.session === null ? 'cursor-default' : 'cursor-pointer'}`}
     >
-      <span className="line-clamp-2 break-normal text-sm font-medium leading-[1.3] text-text">
-        {prompt.preview}
-      </span>
-      {folder !== null && <FolderTag identity={folder} className="mt-0.5" />}
-      <span className="mt-0.5 block truncate text-2xs text-text-muted">
-        Giám đốc đang lập kế hoạch
-        {prompt.session && (
-          <>
-            {' '}
-            &middot; <span className="font-mono">{prompt.session.code}</span> &middot;{' '}
-            {prompt.session.effectiveModel ?? prompt.session.requestedModel}
-          </>
-        )}
+      {prompt.session !== null && (
+        <span className="kb-face">
+          <AgentFace id={prompt.session.id} tone="working" />
+        </span>
+      )}
+      <span className="kb-words">
+        <span className="kb-title">{prompt.preview}</span>
+        <span className="kb-meta">
+          <span>Giám đốc đang lập kế hoạch</span>
+          {prompt.session && (
+            <>
+              <span className="font-mono">{prompt.session.code}</span>
+              <span>{prompt.session.effectiveModel ?? prompt.session.requestedModel}</span>
+            </>
+          )}
+        </span>
+        {folder !== null && <FolderTag identity={folder} />}
       </span>
     </button>
   );
 }
 
-function FlowStrip({ flow }: { flow: BoardFlow }) {
+function FlowStrip({ flow, settings }: { flow: BoardFlow; settings: ReactNode }) {
   const limit = flow.runningLimit === null ? '?' : String(flow.runningLimit);
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-2 text-xs"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pt-1.5 text-xs"
       data-testid="board-flow"
       title={`Xếp hàng ${flow.ready}, chờ bạn ${flow.awaitingAnswer}, xong ${flow.done}, thất bại ${flow.failed}`}
     >
       <span className="text-text-secondary">
-        <span className="font-semibold text-text">{flow.running}</span> / {limit} đang chạy
+        <span className="font-semibold tabular-nums text-text">{flow.running}</span> / {limit} đang
+        chạy
       </span>
       {flow.blocked > 0 && <span className="text-text-muted">{flow.blocked} bị chặn</span>}
       {flow.queuedBehindWip && (
@@ -219,6 +230,7 @@ function FlowStrip({ flow }: { flow: BoardFlow }) {
           Đủ số việc chạy cùng lúc, việc mới đang xếp hàng
         </span>
       )}
+      <span className="ml-auto flex">{settings}</span>
     </div>
   );
 }
@@ -229,25 +241,27 @@ function FlowStrip({ flow }: { flow: BoardFlow }) {
  * shows its contract and phase instead. Everything else reads from the tooltip.
  */
 function TaskMeta({ card }: { card: BoardCard }) {
+  const role = card.session ? <span>{companyRoleLabel(card.session.role)}</span> : null;
   if (!card.sentBack && card.reviewOwner === null && !card.waitReason) {
     return (
-      <span className="mt-0.5 block truncate text-2xs text-text-muted">
-        {card.contractCode} &middot; {card.phaseTitle}
+      <span className="kb-meta">
+        {role}
+        <span>{card.contractCode}</span>
+        <span>{card.phaseTitle}</span>
       </span>
     );
   }
   return (
-    <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs">
-      {card.sentBack && <span className="shrink-0 text-warning">trả lại</span>}
+    <span className="kb-meta">
+      {role}
+      {card.sentBack && <span className="text-warning">trả lại</span>}
       {card.reviewOwner !== null && (
-        <span
-          className={`shrink-0 ${card.reviewOwner === 'QA' ? 'text-status-active' : 'text-orchid'}`}
-        >
+        <span className={card.reviewOwner === 'QA' ? 'text-status-active' : 'text-orchid'}>
           chờ {card.reviewOwner}
         </span>
       )}
       {card.waitReason && (
-        <span className="min-w-0 truncate text-warning" data-testid={`wait-${card.code}`}>
+        <span className="text-warning" data-testid={`wait-${card.code}`}>
           {card.waitReason === 'blocked_by_dependencies'
             ? `${WAIT_REASON_LABELS[card.waitReason]} (${card.blockedByCodes.join(', ')})`
             : WAIT_REASON_LABELS[card.waitReason]}
@@ -256,6 +270,14 @@ function TaskMeta({ card }: { card: BoardCard }) {
     </span>
   );
 }
+
+/** The mood of a task holder's face, by the lane the task stands in. */
+const LANE_FACE_TONE: Partial<Record<CompanyLaneId, DotTone>> = {
+  running: 'working',
+  needs_input: 'needs',
+  done: 'done',
+  failed: 'error',
+};
 
 function TaskCard({
   card,
@@ -270,7 +292,6 @@ function TaskCard({
   onMenu: (request: AgentMenuRequest) => void;
   folder: FolderIdentity | null;
 }) {
-  const edge = card.session ? ROLE_EDGE_CLASS[card.session.role] : '';
   const actions = useTerminalPreview();
   const previewTarget: PreviewTarget | null = card.session
     ? { kind: 'session', sessionId: card.session.id }
@@ -293,13 +314,20 @@ function TaskCard({
       data-flight-key={`task:${card.taskId}`}
       data-lane={card.lane}
       data-index={index}
-      className={`company-card w-full cursor-pointer p-2 text-left ${edge} ${card.sentBack ? 'company-sent-back' : ''}`}
+      className="company-card kb cursor-pointer"
     >
-      <span className="line-clamp-2 break-normal text-sm font-medium leading-[1.3] text-text">
-        <span className="font-mono text-2xs text-text-muted">{card.code}</span> {card.title}
+      {card.session && (
+        <span className="kb-face">
+          <AgentFace id={card.session.id} tone={LANE_FACE_TONE[card.lane] ?? 'idle'} />
+        </span>
+      )}
+      <span className="kb-words">
+        <span className="kb-title">
+          <span className="font-mono font-medium text-text-muted">{card.code}</span> {card.title}
+        </span>
+        <TaskMeta card={card} />
+        {folder !== null && <FolderTag identity={folder} />}
       </span>
-      {folder !== null && <FolderTag identity={folder} />}
-      <TaskMeta card={card} />
     </button>
   );
 }
@@ -378,9 +406,9 @@ function AgentCard({
         data-flight-key={card.key}
         data-lane={card.lane}
         data-index={index}
-        className="company-card flex w-full cursor-pointer flex-col gap-1 p-2 text-left"
+        className="company-card kb cursor-pointer"
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="kb-face">
           <AgentFace
             id={
               subject.kind === 'herdr'
@@ -392,26 +420,26 @@ function AgentCard({
             tone={card.tone}
             cloud={subject.kind === 'cloud'}
           />
-          <span className="min-w-0 flex-1 truncate text-2xs text-text-muted">{card.project}</span>
-          {card.branch !== null && (
-            <span className="min-w-0 max-w-[45%] truncate rounded-full bg-panel px-1.5 text-2xs text-text-muted">
-              {card.branch}
+        </span>
+        <span className="kb-words">
+          <span className="kb-title">{card.title}</span>
+          <span className="kb-meta">
+            <span>{card.project}</span>
+            {card.branch !== null && <span className="font-mono">{card.branch}</span>}
+          </span>
+          {folder !== null && <FolderTag identity={folder} />}
+          {card.activity !== null && (
+            <span className="kb-text" data-tone={card.tone === 'error' ? 'bad' : undefined}>
+              {card.activity}
+            </span>
+          )}
+          {/* The change count sits over the right end of this line. */}
+          {(updated !== null || showChanges) && (
+            <span className="min-h-5 text-xs text-text-muted">
+              {updated === null ? '' : `cập nhật ${updated}`}
             </span>
           )}
         </span>
-        <span className="line-clamp-3 break-normal text-sm font-medium leading-[1.3] text-text">
-          {card.title}
-        </span>
-        {folder !== null && <FolderTag identity={folder} />}
-        {card.activity !== null && (
-          <span className="line-clamp-2 break-words text-2xs text-text-muted">{card.activity}</span>
-        )}
-        {/* The change count sits over the right end of this line. */}
-        {(updated !== null || showChanges) && (
-          <span className="min-h-5 text-2xs text-text-muted">
-            {updated === null ? '' : `cập nhật ${updated}`}
-          </span>
-        )}
       </button>
       {showChanges && (
         <button
@@ -420,7 +448,7 @@ function AgentCard({
           aria-label={`Xem diff: thêm ${changes.additions} dòng, bớt ${changes.deletions} dòng`}
           title={`Xem diff: ${changes.checkout}`}
           data-testid="agent-card-changes"
-          className="absolute right-1.5 bottom-1.5 rounded px-1.5 font-mono text-xs hover:bg-hover"
+          className="absolute right-2 bottom-2 cursor-pointer rounded-lg px-1.5 font-mono text-xs tabular-nums hover:bg-hover"
         >
           <span className="text-status-success">+{changes.additions}</span>{' '}
           <span className="text-status-error">−{changes.deletions}</span>
@@ -583,62 +611,46 @@ export function CompanyBoard({
         style={style}
       >
         <div className="company-lane-body flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex flex-col gap-0.5 px-2 pt-2 pb-1">
-            <h3
-              title={COMPANY_LANE_OWNERS[lane.id]}
-              className="flex items-baseline justify-between gap-2 text-sm font-semibold text-text"
-            >
-              <span className="min-w-0">
-                <Icon name={COMPANY_LANE_ICONS[lane.id]} className="text-[var(--lane-color)]" />{' '}
-                {lane.label}
-              </span>
-              <span className="flex shrink-0 items-baseline gap-2 text-xs font-normal text-text-muted">
-                {(lane.id === 'failed' || lane.id === 'done') &&
-                  lane.workItems.length > 0 &&
-                  (clearing === lane.id ? (
-                    <>
-                      <button
-                        type="button"
-                        className="text-danger hover:underline"
-                        onClick={() => void clearLane(lane)}
-                      >
-                        Xoá {lane.workItems.length} việc
-                      </button>
-                      <button
-                        type="button"
-                        className="hover:underline"
-                        onClick={() => setClearing(null)}
-                      >
-                        Thôi
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="hover:underline"
-                      onClick={() => setClearing(lane.id)}
-                    >
-                      Xoá hết
-                    </button>
-                  ))}
-                {count}
-              </span>
-            </h3>
+          <header className="flex flex-col gap-1 px-2 pt-1.5 pb-1">
+            <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
+              <h3
+                title={COMPANY_LANE_OWNERS[lane.id]}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold text-text"
+              >
+                <Icon name={COMPANY_LANE_ICONS[lane.id]} className="text-[var(--lane-color)]" />
+                <span className="truncate">{lane.label}</span>
+                <span className="ui-count">{count}</span>
+              </h3>
+              {(lane.id === 'failed' || lane.id === 'done') &&
+                lane.workItems.length > 0 &&
+                (clearing === lane.id ? (
+                  <span className="flex flex-wrap gap-1.5">
+                    <CompanyButton size="sm" variant="danger" onClick={() => void clearLane(lane)}>
+                      Xoá {lane.workItems.length} việc
+                    </CompanyButton>
+                    <CompanyButton size="sm" onClick={() => setClearing(null)}>
+                      Thôi
+                    </CompanyButton>
+                  </span>
+                ) : (
+                  <IconButton icon="trash" label="Xoá hết" onClick={() => setClearing(lane.id)} />
+                ))}
+            </div>
             {clearNotice?.lane === lane.id && (
-              <p role="status" className="text-2xs text-warning">
-                {clearNotice.text}{' '}
-                <button
-                  type="button"
-                  className="text-text-muted hover:underline"
-                  onClick={() => setClearNotice(null)}
-                >
+              <Note tone="warn">
+                <span className="min-w-0 flex-1">{clearNotice.text}</span>
+                <CompanyButton size="sm" onClick={() => setClearNotice(null)}>
                   Đóng
-                </button>
-              </p>
+                </CompanyButton>
+              </Note>
             )}
           </header>
-          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1">
-            {count === 0 && <p className="py-3 text-center text-xs text-text-muted">Trống</p>}
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-1.5">
+            {count === 0 && (
+              <p className="px-2 py-3 text-center text-xs text-text-muted">
+                Chưa có việc nào ở cột này.
+              </p>
+            )}
             {extra[lane.id]}
             {drafts.map((prompt, index) => (
               <PlanningCard
@@ -746,24 +758,27 @@ export function CompanyBoard({
       style={BOARD_MOTION_VARS}
       data-testid="company-board"
     >
-      <FlowStrip flow={flow} />
-      {squadFolder !== null && (
-        <div className="px-3 pb-1.5">
-          <SquadSettingsSection
-            client={client}
-            workspacePath={squadFolder.workspacePath}
-            settings={squadFolder.settings}
-            claudeStatus={squadFolder.claudeStatus}
-            claudeMcpServers={squadFolder.claudeMcpServers}
-          />
-        </div>
-      )}
+      <FlowStrip
+        flow={flow}
+        settings={
+          squadFolder === null ? null : (
+            <SquadSettingsButton
+              key={squadFolder.workspacePath}
+              client={client}
+              workspacePath={squadFolder.workspacePath}
+              settings={squadFolder.settings}
+              claudeStatus={squadFolder.claudeStatus}
+              claudeMcpServers={squadFolder.claudeMcpServers}
+            />
+          )
+        }
+      />
       {mode === 'phone' ? (
         <>
           <div
             role="group"
             aria-label="Chọn cột việc"
-            className="grid grid-flow-col auto-cols-fr gap-1 px-2 pt-1.5 pb-1"
+            className="ui-tabs mx-1.5 mt-1.5 grid auto-cols-fr grid-flow-col"
           >
             {views.map(({ lane, count }) => (
               <button
@@ -772,10 +787,10 @@ export function CompanyBoard({
                 aria-pressed={lane.id === shownLane}
                 aria-label={`${lane.label}, ${count} việc`}
                 onClick={() => setPickedLane(lane.id)}
-                className="touch-target flex min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[var(--company-radius-sm)] px-1 py-1 text-2xs text-text-muted hover:bg-hover aria-pressed:bg-selected aria-pressed:text-text"
+                className="ui-tab touch-target min-w-0 flex-col !gap-0.5 !px-0 py-1"
               >
                 <Icon name={COMPANY_LANE_ICONS[lane.id]} className="text-sm" />
-                <span className="font-semibold tabular-nums text-text">{count}</span>
+                <span className="text-2xs font-semibold tabular-nums">{count}</span>
               </button>
             ))}
           </div>

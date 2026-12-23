@@ -1,8 +1,9 @@
 /**
- * SquadSettingsSection: the folder's squad settings, in a section the squad drawer keeps closed
- * until it is opened. The server owns the values: a save sends the whole set, and the form takes
- * its values again from the snapshot the server sends back. Opening the section asks the server
- * once whether Claude Code is installed and signed in.
+ * SquadSettingsSection: the folder's squad settings, as a section the squad panel keeps closed
+ * until it is opened, or behind a button of the board as a dialog. The server owns the values: a
+ * save sends the whole set, and the form takes its values again from the snapshot the server
+ * sends back. Opening either one asks the server once whether Claude Code is installed and
+ * signed in.
  */
 
 import { useState } from 'react';
@@ -24,11 +25,12 @@ import {
 } from '../squadSettingsView.js';
 import { useCommandDialog } from '../useCommandDialog.js';
 import { CompanyButton } from './CompanyButton.js';
+import { DialogFrame, IconButton } from './ui.js';
 
 const SAVE_FALLBACK = 'Chưa lưu được cài đặt đội.';
 
-const FIELD_CLASS =
-  'rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted';
+const FIELD_CLASS = 'ui-input';
+const GRID_CLASS = 'grid grid-cols-1 gap-3 sm:grid-cols-2';
 
 const ENGINE_OPTIONS: readonly { value: SquadEngine; label: string }[] = [
   { value: 'omp', label: 'omp' },
@@ -52,38 +54,48 @@ export interface SquadSettingsSectionProps {
   claudeMcpServers: string[];
 }
 
-/** The squad settings, closed by default. The form re-mounts when the server's values change. */
-export function SquadSettingsSection({
-  client,
-  workspacePath,
-  settings,
-  claudeStatus,
-  claudeMcpServers,
-}: SquadSettingsSectionProps) {
+/** The form, once the server has sent the settings. It re-mounts when its values change. */
+function SquadSettingsBody({ settings, ...rest }: SquadSettingsSectionProps) {
+  if (settings === null) return <p className="text-xs text-text-muted">Đang tải cài đặt đội…</p>;
+  return <SquadSettingsForm key={JSON.stringify(settings)} settings={settings} {...rest} />;
+}
+
+/** The squad settings, closed by default. */
+export function SquadSettingsSection(props: SquadSettingsSectionProps) {
   return (
     <details
-      className="flex flex-col gap-2 text-xs"
+      className="flex flex-col text-sm"
       onToggle={(event) => {
         // Opening the section asks the server once. Closing it, or a re-render, asks nothing.
-        if (event.currentTarget.open) client.checkClaudeCode(workspacePath);
+        if (event.currentTarget.open) props.client.checkClaudeCode(props.workspacePath);
       }}
     >
-      <summary className="cursor-pointer text-2xs font-semibold text-text-muted">
-        Cài đặt đội
-      </summary>
-      {settings === null ? (
-        <p className="text-2xs text-text-muted">Đang tải cài đặt đội…</p>
-      ) : (
-        <SquadSettingsForm
-          key={JSON.stringify(settings)}
-          client={client}
-          workspacePath={workspacePath}
-          settings={settings}
-          claudeStatus={claudeStatus}
-          claudeMcpServers={claudeMcpServers}
-        />
-      )}
+      <summary className="mb-2 cursor-pointer text-sm font-semibold text-text">Cài đặt đội</summary>
+      <SquadSettingsBody {...props} />
     </details>
+  );
+}
+
+/** The same settings behind an icon button, in a dialog. */
+export function SquadSettingsButton(props: SquadSettingsSectionProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <IconButton
+        icon="settings"
+        label="Cài đặt đội"
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+          props.client.checkClaudeCode(props.workspacePath);
+        }}
+      />
+      {open && (
+        <DialogFrame title="Cài đặt đội" width={600} onClose={() => setOpen(false)}>
+          <SquadSettingsBody {...props} />
+        </DialogFrame>
+      )}
+    </>
   );
 }
 
@@ -129,60 +141,62 @@ function SquadSettingsForm({
         save();
       }}
     >
-      <NumberSetting
-        id="squad-setting-max-parallel"
-        label="Việc chạy song song"
-        hint={`Số việc chạy cùng lúc, từ ${parallel.min} đến ${parallel.max}.`}
-        value={draft.maxParallel}
-        min={parallel.min}
-        max={parallel.max}
-        step={1}
-        disabled={command.pending}
-        onChange={(value) => setDraft((current) => ({ ...current, maxParallel: value }))}
-      />
-      <NumberSetting
-        id="squad-setting-max-sessions"
-        label="Phiên đội tối đa"
-        hint={`Số phiên omp của đội được mở cùng lúc, từ ${sessions.min} đến ${sessions.max}.`}
-        value={draft.maxSquadSessions}
-        min={sessions.min}
-        max={sessions.max}
-        step={1}
-        disabled={command.pending}
-        onChange={(value) => setDraft((current) => ({ ...current, maxSquadSessions: value }))}
-      />
-      <NumberSetting
-        id="squad-setting-max-per-repo"
-        label="Mỗi repo chạy cùng lúc"
-        hint="Số việc tối đa chạy cùng lúc trong một repo, từ 1 đến 8."
-        value={draft.maxPerRepo}
-        min={perRepo.min}
-        max={perRepo.max}
-        step={1}
-        disabled={command.pending}
-        onChange={(value) => setDraft((current) => ({ ...current, maxPerRepo: value }))}
-      />
-      <NumberSetting
-        id="squad-setting-min-free-ram"
-        label="RAM trống tối thiểu (GB)"
-        hint="Dưới mức RAM trống này thì không mở thêm phiên. Bước 0,5 GB."
-        value={draft.minFreeRamGb}
-        min={0}
-        step={0.5}
-        disabled={command.pending}
-        onChange={(value) => setDraft((current) => ({ ...current, minFreeRamGb: value }))}
-      />
-      <NumberSetting
-        id="squad-setting-min-free-disk"
-        label="Ổ đĩa trống tối thiểu (GB)"
-        hint={`Dưới mức này thì chờ trước khi tạo worktree, từ ${disk.min} đến ${disk.max} GB.`}
-        value={draft.minFreeDiskGb}
-        min={disk.min}
-        max={disk.max}
-        step={0.5}
-        disabled={command.pending}
-        onChange={(value) => setDraft((current) => ({ ...current, minFreeDiskGb: value }))}
-      />
+      <div className={GRID_CLASS}>
+        <NumberSetting
+          id="squad-setting-max-parallel"
+          label="Việc chạy song song"
+          hint={`Số việc chạy cùng lúc, từ ${parallel.min} đến ${parallel.max}.`}
+          value={draft.maxParallel}
+          min={parallel.min}
+          max={parallel.max}
+          step={1}
+          disabled={command.pending}
+          onChange={(value) => setDraft((current) => ({ ...current, maxParallel: value }))}
+        />
+        <NumberSetting
+          id="squad-setting-max-sessions"
+          label="Phiên đội tối đa"
+          hint={`Số phiên omp của đội được mở cùng lúc, từ ${sessions.min} đến ${sessions.max}.`}
+          value={draft.maxSquadSessions}
+          min={sessions.min}
+          max={sessions.max}
+          step={1}
+          disabled={command.pending}
+          onChange={(value) => setDraft((current) => ({ ...current, maxSquadSessions: value }))}
+        />
+        <NumberSetting
+          id="squad-setting-max-per-repo"
+          label="Mỗi repo chạy cùng lúc"
+          hint="Số việc tối đa chạy cùng lúc trong một repo, từ 1 đến 8."
+          value={draft.maxPerRepo}
+          min={perRepo.min}
+          max={perRepo.max}
+          step={1}
+          disabled={command.pending}
+          onChange={(value) => setDraft((current) => ({ ...current, maxPerRepo: value }))}
+        />
+        <NumberSetting
+          id="squad-setting-min-free-ram"
+          label="RAM trống tối thiểu (GB)"
+          hint="Dưới mức RAM trống này thì không mở thêm phiên. Bước 0,5 GB."
+          value={draft.minFreeRamGb}
+          min={0}
+          step={0.5}
+          disabled={command.pending}
+          onChange={(value) => setDraft((current) => ({ ...current, minFreeRamGb: value }))}
+        />
+        <NumberSetting
+          id="squad-setting-min-free-disk"
+          label="Ổ đĩa trống tối thiểu (GB)"
+          hint={`Dưới mức này thì chờ trước khi tạo worktree, từ ${disk.min} đến ${disk.max} GB.`}
+          value={draft.minFreeDiskGb}
+          min={disk.min}
+          max={disk.max}
+          step={0.5}
+          disabled={command.pending}
+          onChange={(value) => setDraft((current) => ({ ...current, minFreeDiskGb: value }))}
+        />
+      </div>
       <ToggleSetting
         id="squad-setting-auto-judge"
         label="Tự chấm kết quả"
@@ -208,120 +222,124 @@ function SquadSettingsForm({
         onChange={(checked) => setDraft((current) => ({ ...current, compactSquad: checked }))}
       />
       <section aria-labelledby="squad-cli-heading" className="flex flex-col gap-3">
-        <p id="squad-cli-heading" className="text-2xs font-semibold text-text-muted">
+        <p id="squad-cli-heading" className="ui-section-title">
           CLI theo vai trò
         </p>
-        <p role="status" data-testid="claude-code-status" className="text-2xs text-text">
+        <p role="status" data-testid="claude-code-status" className="text-xs text-text-muted">
           {claudeStatusLabel(claudeStatus)}
         </p>
-        <SelectSetting
-          id="squad-setting-engine-leader"
-          label="CLI trưởng nhóm"
-          hint="agy dùng model mặc định và quyền trong cấu hình agy."
-          value={draft.engineLeader}
-          options={ENGINE_OPTIONS}
-          disabled={command.pending}
-          onChange={(value) =>
-            setDraft((current) => ({ ...current, engineLeader: squadEngineOf(value) }))
-          }
-        />
-        {draft.engineLeader === 'claude' ? (
-          <TextSetting
-            id="squad-setting-claude-leader"
-            label="Model của trưởng nhóm"
-            hint={`Tên model Claude, từ ${models.min} đến ${models.max} ký tự. Mặc định: opus.`}
-            value={draft.claudeModelLeader}
+        <div className={GRID_CLASS}>
+          <SelectSetting
+            id="squad-setting-engine-leader"
+            label="CLI trưởng nhóm"
+            hint="agy dùng model mặc định và quyền trong cấu hình agy."
+            value={draft.engineLeader}
+            options={ENGINE_OPTIONS}
             disabled={command.pending}
-            onChange={(value) => setDraft((current) => ({ ...current, claudeModelLeader: value }))}
+            onChange={(value) =>
+              setDraft((current) => ({ ...current, engineLeader: squadEngineOf(value) }))
+            }
           />
-        ) : null}
-        <SelectSetting
-          id="squad-setting-engine-judge"
-          label="CLI trọng tài"
-          hint="agy dùng model mặc định và quyền trong cấu hình agy."
-          value={draft.engineJudge}
-          options={ENGINE_OPTIONS}
-          disabled={command.pending}
-          onChange={(value) =>
-            setDraft((current) => ({ ...current, engineJudge: squadEngineOf(value) }))
-          }
-        />
-        {draft.engineJudge === 'claude' ? (
-          <TextSetting
-            id="squad-setting-claude-judge"
-            label="Model của trọng tài"
-            hint={`Tên model Claude, từ ${models.min} đến ${models.max} ký tự. Mặc định: sonnet.`}
-            value={draft.claudeModelJudge}
+          {draft.engineLeader === 'claude' ? (
+            <TextSetting
+              id="squad-setting-claude-leader"
+              label="Model của trưởng nhóm"
+              hint={`Tên model Claude, từ ${models.min} đến ${models.max} ký tự. Mặc định: opus.`}
+              value={draft.claudeModelLeader}
+              disabled={command.pending}
+              onChange={(value) =>
+                setDraft((current) => ({ ...current, claudeModelLeader: value }))
+              }
+            />
+          ) : null}
+          <SelectSetting
+            id="squad-setting-engine-judge"
+            label="CLI trọng tài"
+            hint="agy dùng model mặc định và quyền trong cấu hình agy."
+            value={draft.engineJudge}
+            options={ENGINE_OPTIONS}
             disabled={command.pending}
-            onChange={(value) => setDraft((current) => ({ ...current, claudeModelJudge: value }))}
+            onChange={(value) =>
+              setDraft((current) => ({ ...current, engineJudge: squadEngineOf(value) }))
+            }
           />
-        ) : null}
-        <SelectSetting
-          id="squad-setting-engine-worker"
-          label="CLI nhân viên (việc tự chọn)"
-          hint="agy dùng model và quyền trong cấu hình agy. Claude/agy chỉ chạy khi còn slot; hết slot thì mở phiên omp."
-          value={draft.engineWorker}
-          options={ENGINE_OPTIONS}
-          disabled={command.pending}
-          onChange={(value) =>
-            setDraft((current) => ({ ...current, engineWorker: squadEngineOf(value) }))
-          }
-        />
-        <NumberSetting
-          id="squad-setting-max-claude-runs"
-          label="Số lần Claude Code chạy cùng lúc"
-          hint={`Từ ${claudeRuns.min} đến ${claudeRuns.max} lần chạy.`}
-          value={draft.maxClaudeRuns}
-          min={claudeRuns.min}
-          max={claudeRuns.max}
-          step={1}
-          disabled={command.pending}
-          onChange={(value) => setDraft((current) => ({ ...current, maxClaudeRuns: value }))}
-        />
-        <NumberSetting
-          id="squad-setting-max-agy-runs"
-          label="Số lượt agy chạy cùng lúc"
-          hint={`Từ ${agyRuns.min} đến ${agyRuns.max} lượt chạy.`}
-          value={draft.maxAgyRuns}
-          min={agyRuns.min}
-          max={agyRuns.max}
-          step={1}
-          disabled={command.pending}
-          onChange={(value) => setDraft((current) => ({ ...current, maxAgyRuns: value }))}
-        />
-        <NumberSetting
-          id="squad-setting-claude-max-turns"
-          label="Số lượt tối đa mỗi lần chạy"
-          hint={`Từ ${turns.min} đến ${turns.max} lượt, truyền cho --max-turns.`}
-          value={draft.claudeMaxTurns}
-          min={turns.min}
-          max={turns.max}
-          step={1}
-          disabled={command.pending}
-          onChange={(value) => setDraft((current) => ({ ...current, claudeMaxTurns: value }))}
-        />
-        <NumberSetting
-          id="squad-setting-claude-max-budget"
-          label="Ngân sách mỗi lần chạy (USD)"
-          hint="Từ 0,1 đến 50 USD, truyền cho --max-budget-usd. Bước 0,1."
-          value={draft.claudeMaxBudgetUsd}
-          min={budget.min}
-          max={budget.max}
-          step={0.1}
-          disabled={command.pending}
-          onChange={(value) => setDraft((current) => ({ ...current, claudeMaxBudgetUsd: value }))}
-        />
-        <SelectSetting
-          id="squad-setting-claude-permission"
-          label="Chế độ quyền khi sửa"
-          hint="auto: classifier của Claude Code duyệt thao tác an toàn, chặn thao tác rủi ro. acceptEdits: chỉ tự duyệt sửa file; lệnh khác theo danh sách dưới."
-          value={draft.claudePermission}
-          options={PERMISSION_OPTIONS}
-          disabled={command.pending}
-          onChange={(value) =>
-            setDraft((current) => ({ ...current, claudePermission: permissionOf(value) }))
-          }
-        />
+          {draft.engineJudge === 'claude' ? (
+            <TextSetting
+              id="squad-setting-claude-judge"
+              label="Model của trọng tài"
+              hint={`Tên model Claude, từ ${models.min} đến ${models.max} ký tự. Mặc định: sonnet.`}
+              value={draft.claudeModelJudge}
+              disabled={command.pending}
+              onChange={(value) => setDraft((current) => ({ ...current, claudeModelJudge: value }))}
+            />
+          ) : null}
+          <SelectSetting
+            id="squad-setting-engine-worker"
+            label="CLI nhân viên (việc tự chọn)"
+            hint="agy dùng model và quyền trong cấu hình agy. Claude/agy chỉ chạy khi còn slot; hết slot thì mở phiên omp."
+            value={draft.engineWorker}
+            options={ENGINE_OPTIONS}
+            disabled={command.pending}
+            onChange={(value) =>
+              setDraft((current) => ({ ...current, engineWorker: squadEngineOf(value) }))
+            }
+          />
+          <NumberSetting
+            id="squad-setting-max-claude-runs"
+            label="Số lần Claude Code chạy cùng lúc"
+            hint={`Từ ${claudeRuns.min} đến ${claudeRuns.max} lần chạy.`}
+            value={draft.maxClaudeRuns}
+            min={claudeRuns.min}
+            max={claudeRuns.max}
+            step={1}
+            disabled={command.pending}
+            onChange={(value) => setDraft((current) => ({ ...current, maxClaudeRuns: value }))}
+          />
+          <NumberSetting
+            id="squad-setting-max-agy-runs"
+            label="Số lượt agy chạy cùng lúc"
+            hint={`Từ ${agyRuns.min} đến ${agyRuns.max} lượt chạy.`}
+            value={draft.maxAgyRuns}
+            min={agyRuns.min}
+            max={agyRuns.max}
+            step={1}
+            disabled={command.pending}
+            onChange={(value) => setDraft((current) => ({ ...current, maxAgyRuns: value }))}
+          />
+          <NumberSetting
+            id="squad-setting-claude-max-turns"
+            label="Số lượt tối đa mỗi lần chạy"
+            hint={`Từ ${turns.min} đến ${turns.max} lượt, truyền cho --max-turns.`}
+            value={draft.claudeMaxTurns}
+            min={turns.min}
+            max={turns.max}
+            step={1}
+            disabled={command.pending}
+            onChange={(value) => setDraft((current) => ({ ...current, claudeMaxTurns: value }))}
+          />
+          <NumberSetting
+            id="squad-setting-claude-max-budget"
+            label="Ngân sách mỗi lần chạy (USD)"
+            hint="Từ 0,1 đến 50 USD, truyền cho --max-budget-usd. Bước 0,1."
+            value={draft.claudeMaxBudgetUsd}
+            min={budget.min}
+            max={budget.max}
+            step={0.1}
+            disabled={command.pending}
+            onChange={(value) => setDraft((current) => ({ ...current, claudeMaxBudgetUsd: value }))}
+          />
+          <SelectSetting
+            id="squad-setting-claude-permission"
+            label="Chế độ quyền khi sửa"
+            hint="auto: classifier của Claude Code duyệt thao tác an toàn, chặn thao tác rủi ro. acceptEdits: chỉ tự duyệt sửa file; lệnh khác theo danh sách dưới."
+            value={draft.claudePermission}
+            options={PERMISSION_OPTIONS}
+            disabled={command.pending}
+            onChange={(value) =>
+              setDraft((current) => ({ ...current, claudePermission: permissionOf(value) }))
+            }
+          />
+        </div>
         <TextareaSetting
           id="squad-setting-claude-allowed-tools"
           label="Công cụ được tự chạy khi sửa"
@@ -345,14 +363,9 @@ function SquadSettingsForm({
           {reading.reason}
         </p>
       )}
-      {command.notice === null ? null : <p className="text-2xs text-warning">{command.notice}</p>}
-      <div className="flex flex-wrap gap-1.5">
-        <CompanyButton
-          type="submit"
-          size="sm"
-          variant="accent"
-          disabled={command.pending || !reading.ok}
-        >
+      {command.notice === null ? null : <p className="text-xs text-danger">{command.notice}</p>}
+      <div className="flex flex-wrap justify-end gap-1.5">
+        <CompanyButton type="submit" variant="accent" disabled={command.pending || !reading.ok}>
           Lưu cài đặt
         </CompanyButton>
       </div>
@@ -384,10 +397,8 @@ function NumberSetting({
   onChange,
 }: NumberSettingProps) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-text-muted">
-        {label}
-      </label>
+    <div className="ui-field" title={hint}>
+      <label htmlFor={id}>{label}</label>
       <input
         id={id}
         type="number"
@@ -401,7 +412,7 @@ function NumberSetting({
         onChange={(event) => onChange(event.target.value)}
         className={FIELD_CLASS}
       />
-      <p id={`${id}-hint`} className="text-2xs text-text-muted">
+      <p id={`${id}-hint`} className="sr-only">
         {hint}
       </p>
     </div>
@@ -428,10 +439,8 @@ function SelectSetting({
   onChange,
 }: SelectSettingProps) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-text-muted">
-        {label}
-      </label>
+    <div className="ui-field" title={hint}>
+      <label htmlFor={id}>{label}</label>
       <select
         id={id}
         value={value}
@@ -446,7 +455,7 @@ function SelectSetting({
           </option>
         ))}
       </select>
-      <p id={`${id}-hint`} className="text-2xs text-text-muted">
+      <p id={`${id}-hint`} className="sr-only">
         {hint}
       </p>
     </div>
@@ -464,10 +473,8 @@ interface TextSettingProps {
 
 function TextSetting({ id, label, hint, value, disabled, onChange }: TextSettingProps) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-text-muted">
-        {label}
-      </label>
+    <div className="ui-field" title={hint}>
+      <label htmlFor={id}>{label}</label>
       <input
         id={id}
         type="text"
@@ -479,7 +486,7 @@ function TextSetting({ id, label, hint, value, disabled, onChange }: TextSetting
         onChange={(event) => onChange(event.target.value)}
         className={FIELD_CLASS}
       />
-      <p id={`${id}-hint`} className="text-2xs text-text-muted">
+      <p id={`${id}-hint`} className="sr-only">
         {hint}
       </p>
     </div>
@@ -497,10 +504,8 @@ interface TextareaSettingProps {
 
 function TextareaSetting({ id, label, hint, value, disabled, onChange }: TextareaSettingProps) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-text-muted">
-        {label}
-      </label>
+    <div className="ui-field" title={hint}>
+      <label htmlFor={id}>{label}</label>
       <textarea
         id={id}
         rows={4}
@@ -510,9 +515,9 @@ function TextareaSetting({ id, label, hint, value, disabled, onChange }: Textare
         disabled={disabled}
         aria-describedby={`${id}-hint`}
         onChange={(event) => onChange(event.target.value)}
-        className={`${FIELD_CLASS} resize-y`}
+        className={`${FIELD_CLASS} font-mono`}
       />
-      <p id={`${id}-hint`} className="text-2xs text-text-muted">
+      <p id={`${id}-hint`} className="sr-only">
         {hint}
       </p>
     </div>
@@ -530,8 +535,11 @@ interface ToggleSettingProps {
 
 function ToggleSetting({ id, label, hint, checked, disabled, onChange }: ToggleSettingProps) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="flex items-center justify-between gap-2 text-text">
+    <div title={hint}>
+      <label
+        htmlFor={id}
+        className="flex min-h-8 items-center justify-between gap-2 text-sm text-text"
+      >
         {label}
         <input
           id={id}
@@ -540,10 +548,10 @@ function ToggleSetting({ id, label, hint, checked, disabled, onChange }: ToggleS
           disabled={disabled}
           aria-describedby={`${id}-hint`}
           onChange={(event) => onChange(event.target.checked)}
-          className="size-4 shrink-0"
+          className="size-4 shrink-0 accent-accent"
         />
       </label>
-      <p id={`${id}-hint`} className="text-2xs text-text-muted">
+      <p id={`${id}-hint`} className="sr-only">
         {hint}
       </p>
     </div>
@@ -574,18 +582,24 @@ function WorkerMcpSetting({ id, names, selected, disabled, onChange }: WorkerMcp
   }
 
   return (
-    <fieldset className="flex flex-col gap-1.5" disabled={disabled} aria-describedby={hintId}>
-      <legend className="text-2xs font-semibold text-text-muted">
-        Máy chủ MCP cho việc chạy Claude Code
-      </legend>
-      <p id={hintId} className="text-2xs text-text-muted">
+    <fieldset
+      className="flex min-w-0 flex-col gap-1.5"
+      disabled={disabled}
+      aria-describedby={hintId}
+      title="Chỉ máy chủ được chọn mới được nạp khi chạy việc. Mặc định: không máy chủ nào."
+    >
+      <legend className="ui-section-title mb-1">Máy chủ MCP cho việc chạy Claude Code</legend>
+      <p id={hintId} className="sr-only">
         Chỉ máy chủ được chọn mới được nạp khi chạy việc, không nạp máy chủ khác trong cấu hình. Máy
         chủ có token ghi thẳng trong cấu hình (headers, hoặc biến môi trường như TOKEN, KEY, SECRET)
         không hiện ở đây. Mặc định: không máy chủ nào.
       </p>
       {shown.length === 0 ? (
-        <p className="text-2xs text-text-muted">
-          Không tìm thấy máy chủ MCP nào trong cấu hình Claude Code trên máy này.
+        <p
+          className="text-xs text-text-muted"
+          title="Không tìm thấy máy chủ MCP nào trong cấu hình Claude Code trên máy này."
+        >
+          Không có máy chủ MCP nào
         </p>
       ) : (
         <div className="flex flex-wrap gap-1.5">
@@ -594,10 +608,10 @@ function WorkerMcpSetting({ id, names, selected, disabled, onChange }: WorkerMcp
               key={name}
               type="button"
               aria-pressed={selected.includes(name)}
-              className="company-toggle touch-target max-w-full truncate text-xs"
+              className="ui-chip touch-target"
               onClick={() => toggle(name)}
             >
-              {missing.includes(name) ? `${name} (không còn dùng được)` : name}
+              <span>{missing.includes(name) ? `${name} (không còn dùng được)` : name}</span>
             </button>
           ))}
         </div>

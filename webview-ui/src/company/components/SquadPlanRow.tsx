@@ -27,7 +27,7 @@ import {
 import { waitReasonText } from '../squadPlanLayers.js';
 import { PRIORITY_CHOICES, proposalRowDepsOptions, type SquadDraftRow } from '../squadView.js';
 import { assigneeLabel, AUTO_ASSIGNEE_LABEL, WORK_ITEM_ROLES } from '../workItemView.js';
-import { CompanyButton } from './CompanyButton.js';
+import { IconButton } from './ui.js';
 
 /** The fields one edit may set on a draft row; the rest of the row stays as it was. */
 export type SquadRowChange = Partial<Omit<SquadDraftRow, 'key' | 'dependsOn'>>;
@@ -49,11 +49,7 @@ export interface SquadPlanRowProps {
   onToggleWait: (dependency: SquadDependency) => void;
 }
 
-const FIELD_CLASS =
-  'min-w-0 max-w-full rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text disabled:text-text-muted';
-
-const TEXT_FIELD_CLASS =
-  'w-full min-w-0 rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted';
+const FIELD_CLASS = 'ui-input';
 
 /** One row of a proposal: its text, where it runs, how it is set up, and what it waits for. */
 export function SquadPlanRow({
@@ -83,7 +79,7 @@ export function SquadPlanRow({
   return (
     <li
       data-testid="squad-plan-row"
-      className="flex min-w-0 flex-col gap-1.5 rounded-(--company-radius-sm) bg-raised p-2"
+      className="flex min-w-0 flex-col gap-2 rounded-xl bg-raised p-2.5"
     >
       <textarea
         aria-label={`Nội dung dòng ${number}`}
@@ -91,95 +87,108 @@ export function SquadPlanRow({
         value={row.text}
         disabled={pending}
         onChange={(event) => onChange({ text: event.target.value })}
-        className="w-full min-w-0 resize-y rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
+        className={FIELD_CLASS}
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <select
-          aria-label={`Repo dòng ${number}`}
-          value={row.repo ?? ''}
-          disabled={pending}
-          onChange={(event) =>
-            onChange({ repo: event.target.value === '' ? null : event.target.value })
-          }
-          className={FIELD_CLASS}
-        >
-          <option value="">{ROOT_REPO_LABEL}</option>
-          {repos.map((path) => (
-            <option key={path} value={path} title={path}>
-              {repoChipLabel(path)}
-            </option>
-          ))}
-          {repoMissing && row.repo !== null ? (
-            <option value={row.repo} title={row.repo}>
-              {repoChipLabel(row.repo)} (không còn trong thư mục)
-            </option>
-          ) : null}
-        </select>
-        <select
-          aria-label={`Vai dòng ${number}`}
-          value={row.role ?? ''}
-          disabled={pending}
-          onChange={(event) =>
-            onChange({
-              role: event.target.value === '' ? null : (event.target.value as CompanyRole),
-            })
-          }
-          className={FIELD_CLASS}
-        >
-          <option value="">Không chọn vai</option>
-          {roles.map((choice) => (
-            <option key={choice} value={choice}>
-              {companyRoleLabel(choice)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={`Subagent dòng ${number}`}
-          value={row.agent}
-          disabled={pending}
-          onChange={(event) => onChange({ agent: event.target.value })}
-          className={FIELD_CLASS}
-        >
-          <option value="">{`Mặc định (${SQUAD_DEFAULT_AGENT})`}</option>
-          {agents.map((entry) => (
-            <option key={entry.name} value={entry.name} title={entry.description}>
-              {agentOptionLabel(entry)}
-            </option>
-          ))}
-          {agent.missing ? (
-            <option value={row.agent}>{row.agent} (không còn trong thư mục)</option>
-          ) : null}
-        </select>
-        {agent.readOnly ? (
-          <span className="shrink-0 rounded-full bg-well px-1.5 text-2xs text-text-muted">
-            {READ_ONLY_MARK}
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="ui-field">
+          Repo
+          <select
+            aria-label={`Repo dòng ${number}`}
+            value={row.repo ?? ''}
+            disabled={pending}
+            onChange={(event) =>
+              onChange({ repo: event.target.value === '' ? null : event.target.value })
+            }
+            className={FIELD_CLASS}
+          >
+            <option value="">{ROOT_REPO_LABEL}</option>
+            {repos.map((path) => (
+              <option key={path} value={path} title={path}>
+                {repoChipLabel(path)}
+              </option>
+            ))}
+            {repoMissing && row.repo !== null ? (
+              <option value={row.repo} title={row.repo}>
+                {repoChipLabel(row.repo)} (không còn trong thư mục)
+              </option>
+            ) : null}
+          </select>
+        </label>
+        <label className="ui-field">
+          Vai
+          <select
+            aria-label={`Vai dòng ${number}`}
+            value={row.role ?? ''}
+            disabled={pending}
+            onChange={(event) =>
+              onChange({
+                role: event.target.value === '' ? null : (event.target.value as CompanyRole),
+              })
+            }
+            className={FIELD_CLASS}
+          >
+            <option value="">Không chọn vai</option>
+            {roles.map((choice) => (
+              <option key={choice} value={choice}>
+                {companyRoleLabel(choice)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="ui-field">
+          <span className="flex items-baseline gap-2">
+            Subagent
+            {agent.readOnly ? <span className="text-warning">{READ_ONLY_MARK}</span> : null}
           </span>
-        ) : null}
-        <AssigneeSelect
-          label={`Giao dòng ${number}`}
-          assignee={row.assignee}
-          options={options}
-          state={state}
-          workspacePath={workspacePath}
-          disabled={pending}
-          onChange={(assignee) => onChange({ assignee })}
-        />
-        <select
-          aria-label={`Độ ưu tiên dòng ${number}`}
-          value={String(row.priority)}
-          disabled={pending}
-          onChange={(event) => onChange({ priority: Number(event.target.value) })}
-          className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text disabled:text-text-muted"
-        >
-          {PRIORITY_CHOICES.map((choice) => (
-            <option key={choice} value={String(choice)}>
-              {priorityLabel(choice)}
-            </option>
-          ))}
-        </select>
-        <CompanyButton size="sm" disabled={pending} onClick={onRemove}>
-          Bỏ dòng
-        </CompanyButton>
+          <select
+            aria-label={`Subagent dòng ${number}`}
+            value={row.agent}
+            disabled={pending}
+            onChange={(event) => onChange({ agent: event.target.value })}
+            className={FIELD_CLASS}
+          >
+            <option value="">{`Mặc định (${SQUAD_DEFAULT_AGENT})`}</option>
+            {agents.map((entry) => (
+              <option key={entry.name} value={entry.name} title={entry.description}>
+                {agentOptionLabel(entry)}
+              </option>
+            ))}
+            {agent.missing ? (
+              <option value={row.agent}>{row.agent} (không còn trong thư mục)</option>
+            ) : null}
+          </select>
+        </label>
+        <label className="ui-field">
+          Người nhận
+          <AssigneeSelect
+            label={`Giao dòng ${number}`}
+            assignee={row.assignee}
+            options={options}
+            state={state}
+            workspacePath={workspacePath}
+            disabled={pending}
+            onChange={(assignee) => onChange({ assignee })}
+          />
+        </label>
+        <label className="ui-field">
+          Ưu tiên
+          <select
+            aria-label={`Độ ưu tiên dòng ${number}`}
+            value={String(row.priority)}
+            disabled={pending}
+            onChange={(event) => onChange({ priority: Number(event.target.value) })}
+            className={FIELD_CLASS}
+          >
+            {PRIORITY_CHOICES.map((choice) => (
+              <option key={choice} value={String(choice)}>
+                {priorityLabel(choice)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="flex items-end justify-end">
+          <IconButton icon="trash" label="Bỏ dòng" disabled={pending} onClick={onRemove} />
+        </div>
       </div>
       <input
         type="text"
@@ -188,7 +197,7 @@ export function SquadPlanRow({
         value={row.areas}
         disabled={pending}
         onChange={(event) => onChange({ areas: event.target.value })}
-        className={TEXT_FIELD_CLASS}
+        className={FIELD_CLASS}
       />
       <input
         type="text"
@@ -197,16 +206,16 @@ export function SquadPlanRow({
         value={row.acceptance}
         disabled={pending}
         onChange={(event) => onChange({ acceptance: event.target.value })}
-        className={TEXT_FIELD_CLASS}
+        className={FIELD_CLASS}
       />
-      {reason !== null ? <p className="text-2xs text-text-muted">{reason}</p> : null}
+      {reason !== null ? <p className="text-xs text-text-muted">{reason}</p> : null}
       <div
         role="group"
         aria-label={`Chờ việc, dòng ${number}`}
         className="flex min-w-0 flex-wrap gap-1"
       >
         {waits.length === 0 ? (
-          <p className="text-2xs text-text-muted">Không có việc nào để chờ.</p>
+          <p className="text-xs text-text-muted">Không có việc nào để chờ.</p>
         ) : (
           waits.map((option) => (
             <button
@@ -215,9 +224,9 @@ export function SquadPlanRow({
               aria-pressed={option.selected}
               disabled={pending}
               onClick={() => onToggleWait(option.dependency)}
-              className={`touch-target max-w-full truncate rounded-(--company-radius-sm) px-2 py-1 text-left text-2xs disabled:cursor-default ${option.selected ? 'company-selected text-text' : 'bg-well text-text-muted hover:bg-hover'}`}
+              className={`ui-chip touch-target disabled:cursor-default ${option.selected ? '' : 'bg-well'}`}
             >
-              {option.label}
+              <span>{option.label}</span>
             </button>
           ))
         )}
@@ -271,7 +280,7 @@ function AssigneeSelect({
         const picked = options.find((option) => option.key === event.target.value);
         if (picked !== undefined) onChange(picked.assignee);
       }}
-      className="min-w-0 max-w-full rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text disabled:text-text-muted"
+      className={FIELD_CLASS}
     >
       {assignee === null && (
         <option value="" disabled>

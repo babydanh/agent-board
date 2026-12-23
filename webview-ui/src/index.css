@@ -393,9 +393,6 @@
   .company-fade-in {
     animation: company-fade-in 240ms ease-out both;
   }
-  .company-sent-back {
-    box-shadow: 0 0 0 2px var(--color-warning);
-  }
   /* The detail drawer has four presentations, chosen by data-presentation, which the
      board sets from its layout (layoutMode.ts). Docked (desktop) is a column beside the
      lanes at the width the reader dragged; overlay (tablet) floats over the board;
@@ -494,81 +491,6 @@
   .company-card[aria-pressed='true'] {
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;
-  }
-
-  /* A work item card wraps its text anywhere: a long line or a path never widens its lane. */
-  .company-work-card {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  /* A work item's result is the agent's own output, kept as written. It scrolls inside its
-     box, so a long result never pushes the actions out of reach. */
-  .company-work-result {
-    max-height: 50vh;
-    overflow: auto;
-  }
-
-  /* The follow-up field starts at a few lines and resizes only vertically. */
-  .company-work-field {
-    min-height: 4.5rem;
-    resize: vertical;
-  }
-
-  /* A selected row: a tonal fill with a 2px accent bar on its leading edge. The
-     bar is a pseudo-element (::after, so it paints over a role bar) and the row
-     keeps no border. */
-  .company-selected {
-    position: relative;
-    background: var(--color-selected);
-  }
-  .company-selected::after {
-    content: '';
-    position: absolute;
-    top: 4px;
-    bottom: 4px;
-    left: 0;
-    width: 2px;
-    border-radius: 2px;
-    background: var(--color-accent);
-  }
-
-  /* A role mark: a 2px bar on the leading edge in the role's colour, in place of
-     the old coloured left border. ROLE_EDGE_CLASS (roleProfiles.ts) names one
-     company-edge-* colour class below. */
-  .company-edge {
-    position: relative;
-  }
-  .company-edge::before {
-    content: '';
-    position: absolute;
-    top: 4px;
-    bottom: 4px;
-    left: 0;
-    width: 2px;
-    border-radius: 2px;
-    background: var(--edge-color, var(--color-idle));
-  }
-  .company-edge-chat {
-    --edge-color: var(--color-orchid);
-  }
-  .company-edge-director {
-    --edge-color: var(--color-accent-bright);
-  }
-  .company-edge-advisor {
-    --edge-color: var(--color-status-permission);
-  }
-  .company-edge-worker {
-    --edge-color: var(--color-status-active);
-  }
-  .company-edge-qa {
-    --edge-color: var(--color-status-success);
-  }
-  .company-edge-judge {
-    --edge-color: var(--color-warning);
-  }
-  .company-edge-pane {
-    --edge-color: var(--color-text-muted);
   }
 
   /* Buttons sit on a raised fill with no edge. Ghost buttons show no fill until

@@ -6,12 +6,12 @@
 
 import { type JudgeChip, PARKED_BADGE_TEXT, type ReviewChipTone } from '../workItemReviewView.js';
 
-/** The text colour of each judge tone, from the existing company tokens. */
-const TONE_CLASS: Readonly<Record<ReviewChipTone, string>> = {
-  muted: 'text-text-muted',
-  warning: 'text-warning',
-  danger: 'text-danger',
-  success: 'text-status-success',
+/** The kit's chip tone for each judge tone. */
+const CHIP_TONE: Readonly<Record<ReviewChipTone, string>> = {
+  muted: 'plain',
+  warning: 'warn',
+  danger: 'bad',
+  success: 'good',
 };
 
 export interface WorkItemReviewChipsProps {
@@ -37,27 +37,18 @@ export function WorkItemReviewChips({
       className={`flex min-w-0 flex-wrap items-center gap-1 ${className ?? ''}`}
     >
       {judge !== null && (
-        <span
-          data-testid="work-item-judge"
-          className={`max-w-full truncate rounded-full bg-well px-1.5 text-2xs ${TONE_CLASS[judge.tone]}`}
-        >
-          {judge.text}
+        <span data-testid="work-item-judge" className="ui-chip" data-tone={CHIP_TONE[judge.tone]}>
+          <span>{judge.text}</span>
         </span>
       )}
       {conflictText !== null && (
-        <span
-          data-testid="work-item-conflicts"
-          className="max-w-full truncate rounded-full bg-well px-1.5 text-2xs text-warning"
-        >
-          {conflictText}
+        <span data-testid="work-item-conflicts" className="ui-chip" data-tone="warn">
+          <span>{conflictText}</span>
         </span>
       )}
       {parked && (
-        <span
-          data-testid="work-item-parked"
-          className="shrink-0 rounded-full bg-well px-1.5 text-2xs text-text-muted"
-        >
-          {PARKED_BADGE_TEXT}
+        <span data-testid="work-item-parked" className="ui-chip">
+          <span>{PARKED_BADGE_TEXT}</span>
         </span>
       )}
     </span>
