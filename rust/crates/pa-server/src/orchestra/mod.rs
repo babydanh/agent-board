@@ -94,6 +94,8 @@ pub struct Config {
     pub idle: Duration,
     /// The omp program; `None` finds the installed one when a feature needs it.
     pub omp: Option<RunnerCommand>,
+    /// The shell of the terminals; `None` finds the user's when one is opened.
+    pub shell: Option<RunnerCommand>,
 }
 
 impl Config {
@@ -108,6 +110,7 @@ impl Config {
             extra_args: Vec::new(),
             idle: IDLE,
             omp: None,
+            shell: None,
         }
     }
 }

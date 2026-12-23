@@ -29,6 +29,8 @@ pub fn config(root: &std::path::Path) -> Config {
         claude: env!("CARGO_BIN_EXE_pa-server-fake-claude").into(),
         // Never the installed omp: that one asks the providers.
         omp: Some(fake_omp(root)),
+        // Never the user's: that one runs their profile and keeps a history.
+        shell: Some(plain_shell()),
         ..Config::new(root.join("home"), root.join("dist"))
     }
 }
@@ -39,6 +41,18 @@ fn fake_omp(root: &std::path::Path) -> RunnerCommand {
     RunnerCommand {
         file: env!("CARGO_BIN_EXE_pa-server-fake-claude").to_owned(),
         args: vec!["--answer-with".to_owned(), file],
+    }
+}
+
+fn plain_shell() -> RunnerCommand {
+    let (file, args) = if cfg!(windows) {
+        ("cmd.exe", ["/D", "/K"].as_slice())
+    } else {
+        ("/bin/sh", [].as_slice())
+    };
+    RunnerCommand {
+        file: file.to_owned(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
     }
 }
 
