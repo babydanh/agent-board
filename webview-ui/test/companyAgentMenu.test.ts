@@ -176,8 +176,12 @@ describe('herdr project session menu', () => {
   it('TC-SHARE-50 offers "Share session…" on a board omp session only while it has a run, and on every awake herdr pane', () => {
     const labels = (items: readonly AgentMenuItem[]) => items.map((entry) => entry.label);
     expect(labels(sessionMenuItems(BUSY_SESSION, null))).toContain('Share session…');
-    expect(labels(sessionMenuItems({ ...BUSY_SESSION, status: 'parked' }, null))).not.toContain('Share session…');
-    expect(labels(sessionMenuItems({ ...BUSY_SESSION, status: 'archived' }, null))).not.toContain('Share session…');
+    expect(labels(sessionMenuItems({ ...BUSY_SESSION, status: 'parked' }, null))).not.toContain(
+      'Share session…',
+    );
+    expect(labels(sessionMenuItems({ ...BUSY_SESSION, status: 'archived' }, null))).not.toContain(
+      'Share session…',
+    );
     const share = herdrMenuItems('/repo', null, null).find((entry) => entry.id === 'share');
     expect(share?.action).toEqual({ kind: 'share' });
     expect(labels(sleepingMenuItems(null))).not.toContain('Share session…');
@@ -185,35 +189,119 @@ describe('herdr project session menu', () => {
 
   it('TC-SHARE-51 a project-tree session node shares as cloud, board omp session or herdr pane, and a plain ledger session does not', () => {
     const share = (target: ProjectTreeNode) =>
-      projectNodeMenuItems(target, { hasCheckout: false, folderCount: 1, cloud: true }).some((entry) => entry.id === 'share');
-    expect(shareRequestForNode({ id: 'cloud:m1/fix', kind: 'session', name: 'fix', state: 'working' })).toEqual({ kind: 'cloud', machine: 'm1', session: 'fix', name: 'fix' });
-    expect(shareRequestForNode({ id: 'omp:a', kind: 'session', name: 'chat', sessionId: 'a', boardSessionId: 'board-1', agentKind: 'omp', state: 'working' })).toEqual({ kind: 'company', sessionId: 'board-1', name: 'chat' });
-    expect(shareRequestForNode({ id: 'pane', kind: 'session', name: 'pane', sessionId: 'w1:p2', herdrPaneId: 'w1:p2', agentKind: 'herdr', state: 'working' })).toEqual({ kind: 'herdr', paneId: 'w1:p2', name: 'pane' });
-    expect(shareRequestForNode({ id: 'omp:x', kind: 'session', name: 'ledger only', sessionId: 'x', agentKind: 'omp', state: 'working' })).toBeNull();
-    expect(share({ id: 'omp:a', kind: 'session', name: 'chat', sessionId: 'a', boardSessionId: 'board-1', agentKind: 'omp', state: 'working' })).toBe(true);
-    expect(share({ id: 'omp:x', kind: 'session', name: 'ledger only', sessionId: 'x', agentKind: 'omp', state: 'working' })).toBe(false);
+      projectNodeMenuItems(target, { hasCheckout: false, folderCount: 1, cloud: true }).some(
+        (entry) => entry.id === 'share',
+      );
+    expect(
+      shareRequestForNode({ id: 'cloud:m1/fix', kind: 'session', name: 'fix', state: 'working' }),
+    ).toEqual({ kind: 'cloud', machine: 'm1', session: 'fix', name: 'fix' });
+    expect(
+      shareRequestForNode({
+        id: 'omp:a',
+        kind: 'session',
+        name: 'chat',
+        sessionId: 'a',
+        boardSessionId: 'board-1',
+        agentKind: 'omp',
+        state: 'working',
+      }),
+    ).toEqual({ kind: 'company', sessionId: 'board-1', name: 'chat' });
+    expect(
+      shareRequestForNode({
+        id: 'pane',
+        kind: 'session',
+        name: 'pane',
+        sessionId: 'w1:p2',
+        herdrPaneId: 'w1:p2',
+        agentKind: 'herdr',
+        state: 'working',
+      }),
+    ).toEqual({ kind: 'herdr', paneId: 'w1:p2', name: 'pane' });
+    expect(
+      shareRequestForNode({
+        id: 'omp:x',
+        kind: 'session',
+        name: 'ledger only',
+        sessionId: 'x',
+        agentKind: 'omp',
+        state: 'working',
+      }),
+    ).toBeNull();
+    expect(
+      share({
+        id: 'omp:a',
+        kind: 'session',
+        name: 'chat',
+        sessionId: 'a',
+        boardSessionId: 'board-1',
+        agentKind: 'omp',
+        state: 'working',
+      }),
+    ).toBe(true);
+    expect(
+      share({
+        id: 'omp:x',
+        kind: 'session',
+        name: 'ledger only',
+        sessionId: 'x',
+        agentKind: 'omp',
+        state: 'working',
+      }),
+    ).toBe(false);
   });
 
   it('TC-SHARE-35 offers "Share session…" on a cloud session that is awake, never on a sleeping or a local one', () => {
-    const cloudSession = (state: string): ProjectTreeNode => ({ id: 'cloud:m1/fix-login', kind: 'session', name: 'fix-login', state });
+    const cloudSession = (state: string): ProjectTreeNode => ({
+      id: 'cloud:m1/fix-login',
+      kind: 'session',
+      name: 'fix-login',
+      state,
+    });
     const share = (target: ProjectTreeNode) =>
-      projectNodeMenuItems(target, { hasCheckout: false, folderCount: 1, cloud: true }).find((item) => item.id === 'share');
-    expect(share(cloudSession('working'))?.action).toEqual({ kind: 'projectNodeAction', action: 'share' });
+      projectNodeMenuItems(target, { hasCheckout: false, folderCount: 1, cloud: true }).find(
+        (item) => item.id === 'share',
+      );
+    expect(share(cloudSession('working'))?.action).toEqual({
+      kind: 'projectNodeAction',
+      action: 'share',
+    });
     expect(share(cloudSession('sleeping'))).toBeUndefined();
-    expect(share({ id: 'omp:abc', kind: 'session', name: 'local', sessionId: 'abc', agentKind: 'omp', state: 'working' })).toBeUndefined();
+    expect(
+      share({
+        id: 'omp:abc',
+        kind: 'session',
+        name: 'local',
+        sessionId: 'abc',
+        agentKind: 'omp',
+        state: 'working',
+      }),
+    ).toBeUndefined();
   });
 
   it('offers a Claude and an omp cloud session next to the local ones, only when the cloud page exists', () => {
     const folder: ProjectTreeNode = { id: 'f', kind: 'folder', name: 'f', path: 'V:/f' };
     const labels = (cloud: boolean) =>
-      projectNodeMenuItems(folder, { hasCheckout: false, folderCount: 1, cloud }).map((item) => item.label);
+      projectNodeMenuItems(folder, { hasCheckout: false, folderCount: 1, cloud }).map(
+        (item) => item.label,
+      );
     expect(labels(false).some((label) => label.includes('cloud'))).toBe(false);
-    expect(labels(true).filter((label) => label.includes('cloud'))).toEqual(['Phiên mới · Claude cloud', 'Phiên mới · omp cloud']);
+    expect(labels(true).filter((label) => label.includes('cloud'))).toEqual([
+      'Phiên mới · Claude cloud',
+      'Phiên mới · omp cloud',
+    ]);
     const items = projectNodeMenuItems(folder, { hasCheckout: false, folderCount: 1, cloud: true });
-    expect(items.find((item) => item.label === 'Phiên mới · omp cloud')?.action).toEqual({ kind: 'projectNodeAction', action: 'newCloudOmp' });
-    expect(items.find((item) => item.label === 'Phiên mới · Claude cloud')?.action).toEqual({ kind: 'projectNodeAction', action: 'newCloudClaude' });
+    expect(items.find((item) => item.label === 'Phiên mới · omp cloud')?.action).toEqual({
+      kind: 'projectNodeAction',
+      action: 'newCloudOmp',
+    });
+    expect(items.find((item) => item.label === 'Phiên mới · Claude cloud')?.action).toEqual({
+      kind: 'projectNodeAction',
+      action: 'newCloudClaude',
+    });
     // The board only opens omp, Claude and agy itself.
-    expect(items.filter((item) => /^Phiên mới · (Codex|pi|ThinkRail)$/.test(item.label))).toEqual([]);
+    expect(items.filter((item) => /^Phiên mới · (Codex|pi|ThinkRail)$/.test(item.label))).toEqual(
+      [],
+    );
   });
 
   it('offers pane deletion for sleeping and awake herdr sessions only', () => {
@@ -225,7 +313,9 @@ describe('herdr project session menu', () => {
       });
     }
 
-    expect(projectNodeMenuItems(node('omp', 'idle')).some((item) => item.label === 'Xoá phiên…')).toBe(false);
+    expect(
+      projectNodeMenuItems(node('omp', 'idle')).some((item) => item.label === 'Xoá phiên…'),
+    ).toBe(false);
   });
 });
 
@@ -331,10 +421,7 @@ describe('menu rules', () => {
     ['task without session', taskCardMenuItems({ code: 'T1', contractId: null }, null, null)],
     ['planning with session', planningMenuItems(true)],
     ['planning without session', planningMenuItems(false)],
-    [
-      'herdr',
-      herdrMenuItems('/repo', { maximized: false }, { folder: '/repo', privileged: true }),
-    ],
+    ['herdr', herdrMenuItems('/repo', { maximized: false }, { folder: '/repo', privileged: true })],
     [
       'project',
       projectMenuItems({
@@ -403,8 +490,12 @@ describe('herdrMenuItems', () => {
   });
 
   it('offers the cloud handoff only on an omp pane, whose session fast-handoff takes up', () => {
-    expect(herdrMenuItems('/repo', null, null, true).map((item) => item.label)).toContain('Đẩy lên cloud làm tiếp');
-    expect(herdrMenuItems('/repo', null, null, false).map((item) => item.label)).not.toContain('Đẩy lên cloud làm tiếp');
+    expect(herdrMenuItems('/repo', null, null, true).map((item) => item.label)).toContain(
+      'Đẩy lên cloud làm tiếp',
+    );
+    expect(herdrMenuItems('/repo', null, null, false).map((item) => item.label)).not.toContain(
+      'Đẩy lên cloud làm tiếp',
+    );
   });
 
   it('maps the info and screen items to the drawer tabs', () => {
@@ -575,7 +666,7 @@ describe('work item actions in the agent menu', () => {
       'copy-work-code',
       'copy-work-text',
     ]);
-});
+  });
 });
 
 describe('squad run actions in the agent menu', () => {

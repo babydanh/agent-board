@@ -13,16 +13,22 @@ const FOOTER = ['● Done.', '', '────────────', '❯ ',
 describe('permissionModeLabel', () => {
   it('TC-STARTLOG-01 names the mode Claude Code shows in its footer', () => {
     const screen = (footer: string) => [...FOOTER, footer].join('\n');
-    expect(permissionModeLabel(screen('  ⏵⏵ bypass permissions on (shift+tab to cycle)'))).toBe('Full quyền');
+    expect(permissionModeLabel(screen('  ⏵⏵ bypass permissions on (shift+tab to cycle)'))).toBe(
+      'Full quyền',
+    );
     expect(permissionModeLabel(screen('  ⏵⏵ auto mode on (shift+tab to cycle)'))).toBe('Auto');
-    expect(permissionModeLabel(screen('  ⏵⏵ accept edits on (shift+tab to cycle)'))).toBe('Tự nhận sửa');
+    expect(permissionModeLabel(screen('  ⏵⏵ accept edits on (shift+tab to cycle)'))).toBe(
+      'Tự nhận sửa',
+    );
     expect(permissionModeLabel(screen('  ⏸ plan mode on (shift+tab to cycle)'))).toBe('Plan');
   });
 
   it('TC-STARTLOG-02 is null in the default mode, on an empty screen, and for old scrollback', () => {
     expect(permissionModeLabel([...FOOTER, '  ? for shortcuts'].join('\n'))).toBeNull();
     expect(permissionModeLabel('')).toBeNull();
-    const old = ['⏵⏵ bypass permissions on', ...Array.from({ length: 10 }, () => 'line')].join('\n');
+    const old = ['⏵⏵ bypass permissions on', ...Array.from({ length: 10 }, () => 'line')].join(
+      '\n',
+    );
     expect(permissionModeLabel(old)).toBeNull();
   });
 });
@@ -44,15 +50,31 @@ describe('start steps', () => {
       sessionRequestSteps('/w', seen).map((step) => `${step.state}:${step.label.split(' ')[0]}`);
     expect(states([])).toEqual(['done:Đã', 'active:Tạo', 'todo:Mở']);
     expect(states(['worktree'])).toEqual(['done:Đã', 'active:Tạo', 'todo:Mở']);
-    expect(states(['worktree', 'setup'])).toEqual(['done:Đã', 'done:Tạo', 'active:Chạy', 'todo:Mở']);
-    expect(states(['worktree', 'setup', 'launch'])).toEqual(['done:Đã', 'done:Tạo', 'done:Chạy', 'active:Mở']);
+    expect(states(['worktree', 'setup'])).toEqual([
+      'done:Đã',
+      'done:Tạo',
+      'active:Chạy',
+      'todo:Mở',
+    ]);
+    expect(states(['worktree', 'setup', 'launch'])).toEqual([
+      'done:Đã',
+      'done:Tạo',
+      'done:Chạy',
+      'active:Mở',
+    ]);
     expect(states(['launch'])).toEqual(['done:Đã', 'done:Tạo', 'active:Mở']);
   });
 });
 
 describe('permission mode picker', () => {
   it('TC-STARTLOG-08 offers every mode, the default as null, each label once', () => {
-    expect(PERMISSION_MODE_CHOICES.map((choice) => choice.label)).toEqual([null, 'Tự nhận sửa', 'Plan', 'Auto', 'Full quyền']);
+    expect(PERMISSION_MODE_CHOICES.map((choice) => choice.label)).toEqual([
+      null,
+      'Tự nhận sửa',
+      'Plan',
+      'Auto',
+      'Full quyền',
+    ]);
   });
 
   it('TC-STARTLOG-09 presses Shift+Tab until the footer matches, and gives up after a full lap', () => {

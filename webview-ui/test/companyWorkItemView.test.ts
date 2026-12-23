@@ -149,7 +149,9 @@ describe('assigneeLabel', () => {
     expect(assigneeLabel({ kind: 'herdr', paneId: 'p1' }, state, ACTIVE)).toBe('Dev A');
     expect(assigneeLabel({ kind: 'herdr', paneId: 'p2' }, state, ACTIVE)).toBe('Tiêu đề');
     expect(assigneeLabel({ kind: 'herdr', paneId: 'p9' }, state, ACTIVE)).toBe(PANE_CLOSED_LABEL);
-    expect(assigneeLabel({ kind: 'herdr', paneId: 'p9' }, emptyCompanyState(), ACTIVE)).toBe('Agent herdr');
+    expect(assigneeLabel({ kind: 'herdr', paneId: 'p9' }, emptyCompanyState(), ACTIVE)).toBe(
+      'Agent herdr',
+    );
   });
 
   it('names an omp session by its name, then its code, then says it is gone', () => {
@@ -436,7 +438,13 @@ describe('buildBoardLanes and work items', () => {
   it('keeps an item in Đang làm while its own pane works its earlier turn, and in Sẵn sàng behind other work', () => {
     const worktree = { path: 'D:/work/app.worktrees/squad-a', branch: 'squad-a' };
     const agents = [
-      { paneId: 'p1', kind: 'omp', status: 'working', workspaceId: 'ws-1', cwd: 'D:\\work\\app.worktrees\\squad-a' },
+      {
+        paneId: 'p1',
+        kind: 'omp',
+        status: 'working',
+        workspaceId: 'ws-1',
+        cwd: 'D:\\work\\app.worktrees\\squad-a',
+      },
       { paneId: 'p2', kind: 'omp', status: 'working', workspaceId: 'ws-1', cwd: 'D:/work/app' },
     ] as const;
     const board = applyCompanyMessage(boardWithRoster('all'), {
@@ -447,24 +455,49 @@ describe('buildBoardLanes and work items', () => {
     }).state;
     const state = withWorkItems(board, ACTIVE, [
       item({ id: 'own', sequence: 1, worktree, blocker: { kind: 'agent' } }),
-      item({ id: 'other', sequence: 2, worktree, assignee: { kind: 'herdr', paneId: 'p2' }, blocker: { kind: 'agent' } }),
+      item({
+        id: 'other',
+        sequence: 2,
+        worktree,
+        assignee: { kind: 'herdr', paneId: 'p2' },
+        blocker: { kind: 'agent' },
+      }),
     ]);
     const lanes = buildBoardLanes(state);
 
-    expect(lanes.find((lane) => lane.id === 'running')?.workItems).toMatchObject([{ id: 'own', blocker: null }]);
-    expect(lanes.find((lane) => lane.id === 'ready')?.workItems.map((card) => card.id)).toEqual(['other']);
+    expect(lanes.find((lane) => lane.id === 'running')?.workItems).toMatchObject([
+      { id: 'own', blocker: null },
+    ]);
+    expect(lanes.find((lane) => lane.id === 'ready')?.workItems.map((card) => card.id)).toEqual([
+      'other',
+    ]);
   });
 });
 
 describe('workItemCardTarget', () => {
-  it('TC-FEAT-01: opens a live pane\'s screen, and the item panel once its herdr tab is closed', () => {
+  it("TC-FEAT-01: opens a live pane's screen, and the item panel once its herdr tab is closed", () => {
     const state = withWorkItems(boardWithRoster('all'), ACTIVE, [
       item({ id: 'live', sequence: 1, status: 'done', assignee: { kind: 'herdr', paneId: 'p1' } }),
-      item({ id: 'closed', sequence: 2, status: 'done', assignee: { kind: 'herdr', paneId: 'gone' } }),
+      item({
+        id: 'closed',
+        sequence: 2,
+        status: 'done',
+        assignee: { kind: 'herdr', paneId: 'gone' },
+      }),
     ]);
     const items = workItemsOf(state, ACTIVE).items;
 
-    expect(workItemCardTarget(state, items.find((entry) => entry.id === 'live'))).toEqual({ kind: 'herdr', paneId: 'p1' });
-    expect(workItemCardTarget(state, items.find((entry) => entry.id === 'closed'))).toEqual({ kind: 'panel' });
+    expect(
+      workItemCardTarget(
+        state,
+        items.find((entry) => entry.id === 'live'),
+      ),
+    ).toEqual({ kind: 'herdr', paneId: 'p1' });
+    expect(
+      workItemCardTarget(
+        state,
+        items.find((entry) => entry.id === 'closed'),
+      ),
+    ).toEqual({ kind: 'panel' });
   });
 });

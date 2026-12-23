@@ -32,7 +32,10 @@ describe('screen links', () => {
       { text: 'http://localhost:3197/x', href: 'http://localhost:3197/x' },
       { text: ').' },
     ]);
-    expect(splitLinks('go to https://a.dev/p, then')[1]).toEqual({ text: 'https://a.dev/p', href: 'https://a.dev/p' });
+    expect(splitLinks('go to https://a.dev/p, then')[1]).toEqual({
+      text: 'https://a.dev/p',
+      href: 'https://a.dev/p',
+    });
   });
 
   it('keeps a balanced bracket inside the link and returns text without links untouched', () => {
@@ -44,6 +47,8 @@ describe('screen links', () => {
   });
 
   it('does not link other schemes', () => {
-    expect(splitLinks('javascript:alert(1) file:///c:/x ftp://h/x')).toEqual([{ text: 'javascript:alert(1) file:///c:/x ftp://h/x' }]);
+    expect(splitLinks('javascript:alert(1) file:///c:/x ftp://h/x')).toEqual([
+      { text: 'javascript:alert(1) file:///c:/x ftp://h/x' },
+    ]);
   });
 });

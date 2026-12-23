@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { CompanyWorkItemsMessage, WorkItem } from '../../core/src/messages.js';
-import { assigneeKeyOf,AUTO_ASSIGNEE } from '../src/company/assigneeOptions.js';
+import { assigneeKeyOf, AUTO_ASSIGNEE } from '../src/company/assigneeOptions.js';
 import { workItemAssign, workItemCreate } from '../src/company/companyMessages.js';
 import { applyCompanyMessage, emptyCompanyState } from '../src/company/companyState.js';
 import {
@@ -125,9 +125,9 @@ describe('blockerSentence', () => {
     expect(blockerSentence({ kind: 'pool_full' })).toBe(
       'Đã hết phiên chạy của công ty, việc chờ có chỗ trống.',
     );
-    expect(blockerSentence({ kind: 'disk_full', detail: 'Ổ V: còn 8,3 GB, cần 10 GB để tạo worktree.' })).toBe(
-      'Ổ V: còn 8,3 GB, cần 10 GB để tạo worktree.',
-    );
+    expect(
+      blockerSentence({ kind: 'disk_full', detail: 'Ổ V: còn 8,3 GB, cần 10 GB để tạo worktree.' }),
+    ).toBe('Ổ V: còn 8,3 GB, cần 10 GB để tạo worktree.');
   });
 });
 

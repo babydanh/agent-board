@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type {
-  SquadSettings,
-  WorkItemAgyRun,
-  WorkItemClaudeRun,
-} from '../../core/src/messages.js';
+import type { SquadSettings, WorkItemAgyRun, WorkItemClaudeRun } from '../../core/src/messages.js';
 import {
   AGY_ASSIGNEE,
   AGY_OPTION,
@@ -127,9 +123,7 @@ describe('work item CLI run status', () => {
   };
 
   it('shows trimmed progress from either CLI only while an item is running', () => {
-    expect(workItemProgressLine({ status: 'running', claudeRun })).toBe(
-      'Đang sửa workItemView.ts',
-    );
+    expect(workItemProgressLine({ status: 'running', claudeRun })).toBe('Đang sửa workItemView.ts');
     expect(workItemProgressLine({ status: 'running', agyRun })).toBe('Đang sửa bằng agy');
     expect(workItemProgressLine({ status: 'queued', agyRun })).toBeNull();
     expect(workItemProgressLine({ status: 'review', claudeRun })).toBeNull();

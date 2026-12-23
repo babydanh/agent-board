@@ -80,11 +80,15 @@ describe('squadSettingsFromDraft', () => {
   });
 
   it('accepts the bounds of each count, and trims the text around a number', () => {
-    expect(squadSettingsFromDraft(draftWith({
-      maxParallel: ' 24 ',
-      maxSquadSessions: '24',
-      maxPerRepo: '8',
-    }))).toEqual({
+    expect(
+      squadSettingsFromDraft(
+        draftWith({
+          maxParallel: ' 24 ',
+          maxSquadSessions: '24',
+          maxPerRepo: '8',
+        }),
+      ),
+    ).toEqual({
       ok: true,
       settings: { ...SETTINGS, maxParallel: 24, maxSquadSessions: 24, maxPerRepo: 8 },
     });
@@ -184,7 +188,7 @@ describe('squadSettingsFromDraft', () => {
       ok: true,
       settings: { ...SETTINGS, autoJudge: false, autoApproveNext: true, compactSquad: false },
     });
-});
+  });
 });
 
 describe('squadSettingsSet', () => {

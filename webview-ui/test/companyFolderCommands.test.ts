@@ -65,11 +65,12 @@ function listedClient() {
 async function lastSent(sent: ClientMessage[], type: ClientMessage['type']): Promise<string> {
   await vi.waitFor(() => expect(sent.at(-1)?.type).toBe(type));
   const message = sent.at(-1);
-  if (message === undefined || !('requestId' in message) || typeof message.requestId !== 'string') throw new Error(`no ${type} was sent`);
+  if (message === undefined || !('requestId' in message) || typeof message.requestId !== 'string')
+    throw new Error(`no ${type} was sent`);
   return message.requestId;
 }
 
-describe('choosing a folder in Windows\' dialog', () => {
+describe("choosing a folder in Windows' dialog", () => {
   it('asks the server for the dialog and answers with the folder its verdict names', async () => {
     const { client, sent } = listedClient();
     const picking = pickFolder(client);
@@ -83,7 +84,11 @@ describe('choosing a folder in Windows\' dialog', () => {
   it('reads a verdict that names no folder as a cancelled dialog', async () => {
     const { client, sent } = listedClient();
     const picking = pickFolder(client);
-    client.accept({ type: 'companyCommandResult', requestId: await lastSent(sent, 'companyFolderPick'), ok: true });
+    client.accept({
+      type: 'companyCommandResult',
+      requestId: await lastSent(sent, 'companyFolderPick'),
+      ok: true,
+    });
     await expect(picking).resolves.toBeNull();
   });
 
@@ -97,7 +102,9 @@ describe('choosing a folder in Windows\' dialog', () => {
       errorCode: 'folder_pick_busy',
       message: 'Hộp chọn thư mục đang mở. Chọn xong hoặc đóng nó trước.',
     });
-    await expect(picking).resolves.toEqual({ notice: 'Hộp chọn thư mục đang mở. Chọn xong hoặc đóng nó trước.' });
+    await expect(picking).resolves.toEqual({
+      notice: 'Hộp chọn thư mục đang mở. Chọn xong hoặc đóng nó trước.',
+    });
 
     setConnected(false);
     await expect(pickFolder(client)).resolves.toMatchObject({ notice: expect.any(String) });
@@ -106,14 +113,23 @@ describe('choosing a folder in Windows\' dialog', () => {
   it('points the board at the folder chosen, and opens nothing when the dialog is cancelled', async () => {
     const { client, sent } = listedClient();
     const opening = openPickedFolder(client);
-    client.accept({ type: 'companyCommandResult', requestId: await lastSent(sent, 'companyFolderPick'), ok: true, workspacePath: KHAC });
+    client.accept({
+      type: 'companyCommandResult',
+      requestId: await lastSent(sent, 'companyFolderPick'),
+      ok: true,
+      workspacePath: KHAC,
+    });
     const openId = await lastSent(sent, 'companyWorkspaceOpen');
     expect(sent.at(-1)).toMatchObject({ type: 'companyWorkspaceOpen', path: KHAC });
     client.accept({ type: 'companyCommandResult', requestId: openId, ok: true });
     await expect(opening).resolves.toBe('opened');
 
     const cancelled = openPickedFolder(client);
-    client.accept({ type: 'companyCommandResult', requestId: await lastSent(sent, 'companyFolderPick'), ok: true });
+    client.accept({
+      type: 'companyCommandResult',
+      requestId: await lastSent(sent, 'companyFolderPick'),
+      ok: true,
+    });
     await expect(cancelled).resolves.toBe('cancelled');
     expect(sent.at(-1)?.type).toBe('companyFolderPick');
   });
@@ -121,7 +137,12 @@ describe('choosing a folder in Windows\' dialog', () => {
   it('shows why the board could not open the folder chosen', async () => {
     const { client, sent } = listedClient();
     const opening = openPickedFolder(client);
-    client.accept({ type: 'companyCommandResult', requestId: await lastSent(sent, 'companyFolderPick'), ok: true, workspacePath: KHAC });
+    client.accept({
+      type: 'companyCommandResult',
+      requestId: await lastSent(sent, 'companyFolderPick'),
+      ok: true,
+      workspacePath: KHAC,
+    });
     client.accept({
       type: 'companyCommandResult',
       requestId: await lastSent(sent, 'companyWorkspaceOpen'),
@@ -138,10 +159,7 @@ describe('folder commands wait for the folder list', () => {
     const { client, sent } = loadingClient();
     client.setDraftText('ship it');
 
-    const handles = [
-      client.newChatSession(),
-      client.resumeSession('D:/omp/sessions/a.jsonl'),
-    ];
+    const handles = [client.newChatSession(), client.resumeSession('D:/omp/sessions/a.jsonl')];
 
     for (const handle of handles) {
       expect(handle).toMatchObject({

@@ -202,10 +202,7 @@ describe('flyChangedCards', () => {
 describe('enterArrivingCards', () => {
   it('fades and rises in only the cards whose keys were not there before', () => {
     const log: Animated[] = [];
-    const cards = [
-      fakeCard('old', 'ready', 0, 0, 0, log),
-      fakeCard('new', 'ready', 1, 0, 40, log),
-    ];
+    const cards = [fakeCard('old', 'ready', 0, 0, 0, log), fakeCard('new', 'ready', 1, 0, 40, log)];
     enterArrivingCards(cards, new Map([['old', memory('ready', 0, 0, 0)]]), false);
     expect(log.map((entry) => entry.key)).toEqual(['new']);
     expect(log[0]?.options.duration).toBe(COMPANY_MOTION.enterMs);

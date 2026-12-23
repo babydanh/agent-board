@@ -151,10 +151,7 @@ export function question(overrides: Partial<Question> = {}): Question {
       {
         id: randomUUID(),
         question: 'Where should the state live?',
-        options: [
-          { label: 'JSON file', description: 'simple' },
-          { label: 'SQLite' },
-        ],
+        options: [{ label: 'JSON file', description: 'simple' }, { label: 'SQLite' }],
         recommended: 0,
       },
     ],

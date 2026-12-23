@@ -202,14 +202,11 @@ describe('proposal rows', () => {
   });
   it('groups compact run child items by every proposal id', () => {
     expect(
-      epicChildren(
-        { id: 'run-1', proposalIds: ['prop-old', 'prop-new'] },
-        [
-          workItem({ id: 'old', sequence: 1, squadRunId: 'prop-old' }),
-          workItem({ id: 'new', sequence: 2, squadRunId: 'prop-new' }),
-          workItem({ id: 'other', sequence: 3, squadRunId: 'other-proposal' }),
-        ],
-      ).map((child) => child.id),
+      epicChildren({ id: 'run-1', proposalIds: ['prop-old', 'prop-new'] }, [
+        workItem({ id: 'old', sequence: 1, squadRunId: 'prop-old' }),
+        workItem({ id: 'new', sequence: 2, squadRunId: 'prop-new' }),
+        workItem({ id: 'other', sequence: 3, squadRunId: 'other-proposal' }),
+      ]).map((child) => child.id),
     ).toEqual(['old', 'new']);
   });
 

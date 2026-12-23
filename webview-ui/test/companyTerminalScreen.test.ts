@@ -418,7 +418,9 @@ describe('screenFitPx', () => {
 
   it('sizes by the text, not by full-width divider rows or trailing spaces', () => {
     expect(screenFitPx([rule(200), row(20)], 600)).toBe(16);
-    expect(screenFitPx([[{ text: `${'x'.repeat(20)}${' '.repeat(180)}`, style: {} }]], 600)).toBe(16);
+    expect(screenFitPx([[{ text: `${'x'.repeat(20)}${' '.repeat(180)}`, style: {} }]], 600)).toBe(
+      16,
+    );
   });
 
   it('has no size before the frame is measured or when the screen is empty', () => {
@@ -429,12 +431,18 @@ describe('screenFitPx', () => {
 
 describe('clipRuleRows', () => {
   it('cuts a full-width divider to the frame and leaves rows with text whole', () => {
-    const rule: ScreenLine = [{ text: '─'.repeat(50), style: { fg: '#888' } }, { text: '─'.repeat(150), style: {} }];
+    const rule: ScreenLine = [
+      { text: '─'.repeat(50), style: { fg: '#888' } },
+      { text: '─'.repeat(150), style: {} },
+    ];
     const text: ScreenLine = [{ text: 'x'.repeat(120), style: {} }];
 
     const [clippedRule, keptText] = clipRuleRows([rule, text], 60);
 
-    expect(clippedRule).toEqual([{ text: '─'.repeat(50), style: { fg: '#888' } }, { text: '─'.repeat(10), style: {} }]);
+    expect(clippedRule).toEqual([
+      { text: '─'.repeat(50), style: { fg: '#888' } },
+      { text: '─'.repeat(10), style: {} },
+    ]);
     expect(keptText).toBe(text);
   });
 });
@@ -451,15 +459,28 @@ describe('rowBand: a tool box keeps one even background however narrow the scree
   });
 
   it('makes an all-padding row an empty band, so the box has no gap', () => {
-    expect(rowBand([{ text: ' '.repeat(80), style: box }])).toEqual({ segments: [], band: '#101014' });
+    expect(rowBand([{ text: ' '.repeat(80), style: box }])).toEqual({
+      segments: [],
+      band: '#101014',
+    });
   });
 
   it('leaves rows without coloured padding as they are: plain text, inverse, or a padding of two colours', () => {
-    const plain: ScreenLine = [{ text: 'π Read file', style: {} }, { text: '   ', style: {} }];
+    const plain: ScreenLine = [
+      { text: 'π Read file', style: {} },
+      { text: '   ', style: {} },
+    ];
     expect(rowBand(plain)).toEqual({ segments: plain });
-    const inverse: ScreenLine = [{ text: 'x', style: {} }, { text: '   ', style: { bg: '#fff', inverse: true } }];
+    const inverse: ScreenLine = [
+      { text: 'x', style: {} },
+      { text: '   ', style: { bg: '#fff', inverse: true } },
+    ];
     expect(rowBand(inverse)).toEqual({ segments: inverse });
-    const twoColours: ScreenLine = [{ text: 'a', style: {} }, { text: '  ', style: { bg: '#111' } }, { text: '  ', style: { bg: '#222' } }];
+    const twoColours: ScreenLine = [
+      { text: 'a', style: {} },
+      { text: '  ', style: { bg: '#111' } },
+      { text: '  ', style: { bg: '#222' } },
+    ];
     expect(rowBand(twoColours)).toEqual({ segments: twoColours.slice(0, 2), band: '#222' });
   });
 
@@ -482,7 +503,9 @@ describe('rowBand: a tool box keeps one even background however narrow the scree
 
   it('flags a labelled rule (a tool title or "Output") as one too, but not a tree line with text', () => {
     // Captured from an omp pane: the label sits near the start, the rule runs on to the right corner.
-    expect(rowBand([{ text: `╭─── • Đóng tab smoke · (122ms) ${'─'.repeat(160)}╮`, style: {} }]).rule).toBe(true);
+    expect(
+      rowBand([{ text: `╭─── • Đóng tab smoke · (122ms) ${'─'.repeat(160)}╮`, style: {} }]).rule,
+    ).toBe(true);
     expect(rowBand([{ text: `├─── Output ${'─'.repeat(184)}┤`, style: {} }]).rule).toBe(true);
     expect(rowBand([{ text: '├── src/app/page.tsx', style: {} }]).rule).toBeUndefined();
     expect(rowBand([{ text: '└─ 🗂 browser close smoke', style: {} }]).rule).toBeUndefined();

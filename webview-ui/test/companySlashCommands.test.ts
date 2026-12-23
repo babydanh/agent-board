@@ -125,7 +125,9 @@ describe("OMP's model-command replies", () => {
       'Model không xác định: nope. Hãy dùng ACP `session/setModel` để chọn qua bảng chọn, hoặc liệt kê model có sẵn bằng /model.',
     );
     expect(ompModelMessage('set', 'stealthy/bunnies')).toBe('Đã đặt model thành stealthy/bunnies.');
-    expect(ompModelMessage('switched', 'stealthy/bunnies')).toBe('Model chỉ dùng cho phiên này: stealthy/bunnies.');
+    expect(ompModelMessage('switched', 'stealthy/bunnies')).toBe(
+      'Model chỉ dùng cho phiên này: stealthy/bunnies.',
+    );
     expect(ompModelMessage('current', 'stealthy/bunnies')).toBe('Model hiện tại: stealthy/bunnies');
     expect(ompModelMessage('current', '')).toBe('Chưa chọn model nào.');
   });

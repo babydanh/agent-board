@@ -175,7 +175,11 @@ describe('companySessionLog reducer', () => {
           createdAt: '2026-10-24T11:30:00.000Z',
           updatedAt: '2026-10-24T11:30:00.000Z',
           history: [],
-          claudeRun: { mode: 'edit', startedAt: '2026-10-24T11:30:00.000Z', sessionId: 'claude-run-1' },
+          claudeRun: {
+            mode: 'edit',
+            startedAt: '2026-10-24T11:30:00.000Z',
+            sessionId: 'claude-run-1',
+          },
         },
       ],
       roles: [],
