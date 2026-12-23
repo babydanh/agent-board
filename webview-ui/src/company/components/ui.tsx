@@ -12,7 +12,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
+  useEffect,
   useId,
+  useRef,
 } from 'react';
 
 import type { IconName } from '../iconNames.js';
@@ -346,11 +349,48 @@ export function Meter({ label, share, tone }: { label: string; share: number; to
   );
 }
 
+const STOPS = 'button, input, select, textarea, summary, a[href], [tabindex="0"]';
+
+/** For a dialog whose owner minds no keys: takes the focus, keeps Tab inside, Escape closes it. */
+function useDialogKeys(scrim: RefObject<HTMLDivElement | null>, on: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!on) return;
+    const opener = document.activeElement;
+    const dialog = scrim.current?.querySelector('[role="dialog"]');
+    if (dialog && !dialog.contains(opener))
+      (
+        dialog.querySelector<HTMLElement>('textarea, input:not([type="radio"])') ??
+        dialog.querySelector<HTMLElement>(STOPS)
+      )?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [scrim, on]);
+  if (!on) return {};
+  return {
+    onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+      }
+      if (event.key !== 'Tab') return;
+      const stops = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>(`[role="dialog"] :is(${STOPS})`),
+      ).filter((stop) => !stop.matches(':disabled') && stop.offsetParent !== null);
+      const edge = event.shiftKey ? stops[0] : stops.at(-1);
+      if (document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+    },
+  };
+}
+
 /** The frame of a dialog. Its owner keeps focus and Escape, as it did. */
 export function DialogFrame({
   title,
   titleId,
   closeLabel = 'Đóng',
+  scrimLabel,
   closeRef,
   width,
   onClose,
@@ -362,6 +402,8 @@ export function DialogFrame({
   title: ReactNode;
   titleId?: string;
   closeLabel?: string;
+  /** The spoken name of the dimmed ground, when the dialog has its own. */
+  scrimLabel?: string;
   closeRef?: Ref<HTMLButtonElement>;
   /** In CSS pixels; a phone always gives it the whole width. */
   width?: number;
@@ -373,14 +415,18 @@ export function DialogFrame({
   ref?: Ref<HTMLDivElement>;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
   'data-testid'?: string;
+  /** For a dialog that takes the focus itself. */
+  tabIndex?: number;
 }) {
   const ownId = useId();
   const id = titleId ?? ownId;
+  const scrim = useRef<HTMLDivElement>(null);
+  const keeper = useDialogKeys(scrim, rest.onKeyDown === undefined, onClose);
   return (
-    <div className="ui-scrim">
+    <div ref={scrim} className="ui-scrim" {...keeper}>
       <button
         type="button"
-        aria-label={`${closeLabel} hộp thoại`}
+        aria-label={scrimLabel ?? `${closeLabel} hộp thoại`}
         tabIndex={-1}
         className="ui-scrim-press"
         onClick={onClose}

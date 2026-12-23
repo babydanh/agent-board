@@ -40,7 +40,7 @@ export function ModelPicker({ profile, catalog, onPick }: ModelPickerProps) {
 
   return (
     <div
-      className="flex flex-col gap-[6px] rounded-(--company-radius-md) border border-hairline bg-raised p-[8px] text-2xs"
+      className="flex flex-col gap-2 rounded-xl bg-raised p-2 text-xs"
       data-testid="model-picker"
     >
       <input
@@ -48,52 +48,53 @@ export function ModelPicker({ profile, catalog, onPick }: ModelPickerProps) {
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Tìm model (vd: opus, gpt, haiku)…"
-        className="rounded-(--company-radius-sm) bg-bg p-1 text-text"
+        className="ui-input"
       />
       <ul className="max-h-[260px] overflow-auto">
         {rows.map((entry) => (
           <li key={entry.id}>
             <button
               type="button"
+              aria-pressed={entry.id === modelId}
               onClick={() => {
                 setModelId(entry.id);
                 if (!entry.thinking.includes(thinking)) setThinking(entry.thinking.at(-1) ?? '');
               }}
-              className={
-                entry.id === modelId
-                  ? 'company-selected w-full cursor-pointer rounded-(--company-radius-sm) px-1 text-left text-text'
-                  : 'w-full cursor-pointer rounded-(--company-radius-sm) px-1 text-left text-text-muted hover:bg-hover hover:text-text'
-              }
+              className={`ui-menu-item font-mono text-xs break-all ${entry.id === modelId ? 'bg-selected text-accent-bright' : 'text-text-secondary'}`}
             >
               {entry.id}
             </button>
           </li>
         ))}
-        {rows.length === 0 && <li className="text-text-muted">Không có model nào khớp.</li>}
+        {rows.length === 0 && <li className="px-2.5 text-text-muted">Không có model nào khớp.</li>}
       </ul>
-      <label className="flex items-center gap-2 text-text-muted">
-        Mức suy nghĩ
-        <select
-          value={thinking}
-          onChange={(event) => setThinking(event.target.value)}
-          disabled={levels.length === 0}
-          className="rounded-(--company-radius-sm) bg-bg p-1 text-text"
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <label className="ui-field">
+          Mức suy nghĩ
+          <select
+            value={thinking}
+            onChange={(event) => setThinking(event.target.value)}
+            disabled={levels.length === 0}
+            className="ui-input"
+          >
+            {levels.length === 0 && (
+              <option value={thinking}>{thinking || 'model không có'}</option>
+            )}
+            {levels.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
+        </label>
+        <CompanyButton
+          variant="accent"
+          className="max-w-full break-all"
+          onClick={() => onPick(modelId, levels.length === 0 ? undefined : thinking)}
         >
-          {levels.length === 0 && <option value={thinking}>{thinking || 'model không có'}</option>}
-          {levels.map((level) => (
-            <option key={level} value={level}>
-              {level}
-            </option>
-          ))}
-        </select>
-      </label>
-      <CompanyButton
-        variant="accent"
-        size="sm"
-        onClick={() => onPick(modelId, levels.length === 0 ? undefined : thinking)}
-      >
-        Dùng {modelId}
-      </CompanyButton>
+          Dùng {modelId}
+        </CompanyButton>
+      </div>
     </div>
   );
 }

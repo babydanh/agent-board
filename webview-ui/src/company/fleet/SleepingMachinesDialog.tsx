@@ -1,8 +1,10 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { FleetMachineSnapshot } from '../../../../core/src/messages.js';
+import { AgentFace } from '../components/AgentFace.js';
 import { CompanyButton } from '../components/CompanyButton.js';
+import { DialogFrame, RowWords } from '../components/ui.js';
 import { fleetStore } from './fleetClient.js';
 import { lastSeenLabel } from './sleepingMachines.js';
 
@@ -22,6 +24,11 @@ export function SleepingMachinesDialog({
   busy: boolean;
   onClose: () => void;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closeRef.current?.focus();
+  }, []);
+
   function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -31,55 +38,41 @@ export function SleepingMachinesDialog({
 
   return createPortal(
     <div className="company-ui">
-      <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button
-          type="button"
-          aria-label="Đóng danh sách máy ngủ"
-          onClick={onClose}
-          className="absolute inset-0 cursor-default bg-black/40"
-        />
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="sleeping-machines-title"
-          onKeyDown={onKeyDown}
-          className="relative flex max-h-[80vh] w-[min(420px,92vw)] flex-col gap-3 overflow-hidden rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:w-full max-md:rounded-none"
-        >
-          <header className="flex items-center justify-between gap-2">
-            <h2 id="sleeping-machines-title" className="text-sm text-text">
-              Máy đang ngủ ({machines.length})
-            </h2>
-            <CompanyButton autoFocus type="button" size="sm" onClick={onClose}>
-              Đóng
-            </CompanyButton>
-          </header>
-          <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
-            {machines.map((machine) => (
-              <li
-                key={machine.agentId}
-                className="flex items-center gap-2 rounded bg-well px-2 py-1.5"
+      <DialogFrame
+        title={
+          <>
+            Máy đang ngủ<span className="ui-count ml-2">{machines.length}</span>
+          </>
+        }
+        titleId="sleeping-machines-title"
+        scrimLabel="Đóng danh sách máy ngủ"
+        closeRef={closeRef}
+        width={420}
+        onClose={onClose}
+        onKeyDown={onKeyDown}
+      >
+        <ul className="ui-list">
+          {machines.map((machine) => (
+            <li key={machine.agentId} className="ui-row">
+              <RowWords
+                lead={<AgentFace id={machine.agentId} tone="parked" cloud />}
+                name={<span className="font-mono">{machine.agentId}</span>}
+                meta={`Lần cuối thấy: ${lastSeenLabel(machine.receivedAt)}`}
+              />
+              <CompanyButton
+                type="button"
+                size="sm"
+                variant="accent"
+                disabled={busy}
+                title="Bật máy này (máy tính tiền khi chạy). Mất 1–2 phút."
+                onClick={() => fleetStore.wakeMachine(machine.agentId)}
               >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-text">{machine.agentId}</span>
-                  <span className="block text-2xs text-text-muted">
-                    Lần cuối thấy: {lastSeenLabel(machine.receivedAt)}
-                  </span>
-                </span>
-                <CompanyButton
-                  type="button"
-                  size="sm"
-                  variant="accent"
-                  disabled={busy}
-                  title="Bật máy này (máy tính tiền khi chạy). Mất 1–2 phút."
-                  onClick={() => fleetStore.wakeMachine(machine.agentId)}
-                >
-                  {wakingMachine === machine.agentId ? 'Đang bật…' : 'Đánh thức'}
-                </CompanyButton>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+                {wakingMachine === machine.agentId ? 'Đang bật…' : 'Đánh thức'}
+              </CompanyButton>
+            </li>
+          ))}
+        </ul>
+      </DialogFrame>
     </div>,
     document.body,
   );

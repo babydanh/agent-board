@@ -11,6 +11,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -20,15 +21,19 @@ import type { ProjectTreeNode } from '../../../../core/src/messages.js';
 import { failureNotice } from '../commandResults.js';
 import type { CompanyClient } from '../companyClient.js';
 import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, DialogFrame, Note, Section } from '../components/ui.js';
 import { useNow } from '../useNow.js';
 import { type ProjectStore, type ProjectWakeTarget, waitForProjectWake } from './projectStore.js';
 import {
   isEndedNode,
   sessionCode,
   sessionDisplayName,
+  sessionFaceHue,
+  sessionFaceMood,
   stoppedLabel,
   stoppedWakeKind,
 } from './projectTreeView.js';
+import { SessionFace } from './SessionFace.js';
 
 /** The server's limit on a wake prompt, in characters. */
 const WAKE_PROMPT_MAX_CHARS = 4000;
@@ -57,6 +62,7 @@ export function StoppedSessionDialog({
   const [opener] = useState<Element | null>(() => document.activeElement);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const wakeKind = stoppedWakeKind(node);
+  const formId = useId();
   const code = sessionCode(node);
   const label = stoppedLabel(node, now);
   const progress = node.progress;
@@ -117,155 +123,134 @@ export function StoppedSessionDialog({
     onClose();
   }
 
-  const header = [
-    isEndedNode(node) ? 'Đã tắt' : 'Ngủ đông',
-    node.engine === 'herdr' ? undefined : node.engine,
-    label,
-  ]
-    .filter(Boolean)
-    .join(' · ');
   const dialog = (
     // The company scale (spacing, text sizes) and reduced motion live on .company-ui.
     <div className="company-ui">
-      <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button
-          type="button"
-          aria-label="Đóng chi tiết phiên"
-          onClick={onClose}
-          className="absolute inset-0 cursor-default bg-black/40"
-        />
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="stopped-session-title"
-          data-testid="stopped-session-dialog"
-          onKeyDown={onKeyDown}
-          className="relative flex max-h-[90vh] w-[min(520px,94vw)] flex-col gap-3 overflow-y-auto rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:h-full max-md:max-h-none max-md:w-full max-md:rounded-none"
-        >
-          <header className="flex items-start gap-2">
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <p className="text-2xs text-text-muted">{header}</p>
-              <h2 id="stopped-session-title" className="break-words text-sm text-text">
-                {sessionDisplayName(node)}
-              </h2>
-              {node.path !== undefined && (
-                <p className="truncate text-2xs text-text-muted" title={node.path}>
-                  {node.path}
-                </p>
-              )}
-            </div>
-            <CompanyButton type="button" size="sm" aria-label="Đóng" onClick={onClose}>
-              ×
-            </CompanyButton>
-          </header>
-
-          {code !== null && (
-            <p className="flex flex-wrap items-center gap-2 text-2xs text-text-muted">
-              Mã phiên
-              <code
-                className="min-w-0 break-all rounded-(--company-radius-sm) bg-well px-1.5 py-0.5 font-mono text-text"
-                data-testid="stopped-session-code"
-              >
-                {code.full}
-              </code>
-              <CompanyButton type="button" size="sm" onClick={copyCode}>
-                {copied ? 'Đã chép' : 'Chép mã'}
-              </CompanyButton>
-            </p>
-          )}
-
-          {node.interrupted !== undefined && (
-            <p className="text-status-error">Bị ngắt: {node.interrupted}</p>
-          )}
-          {progress !== undefined && (
-            <p className="text-text-secondary">
-              Tiến độ {progress.done}/{progress.total}
-              {progress.current === undefined ? '' : ` · đang làm: ${progress.current}`}
-            </p>
-          )}
-          {progress?.blocked !== undefined && (
-            <p className="text-status-error">Kẹt: {progress.blocked}</p>
-          )}
-
-          <section aria-labelledby="stopped-session-reply" className="flex flex-col gap-1">
-            <h3 id="stopped-session-reply" className="text-2xs font-semibold text-text-muted">
-              Agent làm gì gần nhất
-            </h3>
-            <p
-              className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-(--company-radius-sm) bg-well p-2 text-text-secondary"
-              data-testid="stopped-session-reply"
-            >
-              {node.lastReply ?? 'Transcript chưa có câu trả lời nào của agent.'}
-            </p>
-          </section>
-
-          <section aria-labelledby="stopped-session-prompts" className="flex flex-col gap-1">
-            <h3 id="stopped-session-prompts" className="text-2xs font-semibold text-text-muted">
-              Prompt gần nhất
-            </h3>
-            {recent.length === 0 && node.request === undefined ? (
-              <p className="text-text-muted">Transcript chưa có prompt nào.</p>
-            ) : (
-              <ol className="flex flex-col gap-1" data-testid="stopped-session-prompts">
-                {recent.map((text, index) => (
-                  <li
-                    key={index}
-                    className="break-words rounded-(--company-radius-sm) bg-well px-2 py-1 text-text-secondary"
-                  >
-                    <span className="mr-1 text-text-muted">
-                      {index === 0 ? 'Mới nhất:' : `${index + 1}.`}
-                    </span>
-                    {text}
-                  </li>
-                ))}
-                {node.request !== undefined && (
-                  <li className="break-words rounded-(--company-radius-sm) bg-well px-2 py-1 text-text">
-                    <span className="mr-1 text-text-muted">Việc ban đầu:</span>
-                    {node.request}
-                  </li>
-                )}
-              </ol>
-            )}
-          </section>
-
-          {notice !== null && (
-            <p
-              role="alert"
-              className="rounded-(--company-radius-sm) bg-warning/12 px-2 py-1 text-2xs text-warning"
-            >
-              {notice}
-            </p>
-          )}
-
-          {wakeKind === null ? (
-            <p className="text-2xs text-text-muted">
-              Board chỉ đánh thức được pane herdr đang ngủ và phiên omp hoặc Claude đã tắt.
-            </p>
-          ) : (
-            <form onSubmit={(event) => void wake(event)} className="flex flex-col gap-2">
-              <textarea
-                ref={promptRef}
-                aria-label="Lời nhắc khi đánh thức"
-                rows={2}
-                value={draft}
-                maxLength={WAKE_PROMPT_MAX_CHARS}
-                disabled={pending}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="Lời nhắc khi đánh thức (không bắt buộc), ví dụ: làm tiếp việc dở"
-                className="min-h-16 resize-y rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text disabled:text-text-muted"
-              />
-              <div className="flex flex-wrap justify-end gap-1">
-                <CompanyButton type="button" size="sm" onClick={onClose}>
-                  Đóng
-                </CompanyButton>
-                <CompanyButton type="submit" size="sm" variant="accent" disabled={pending}>
+      <DialogFrame
+        title={
+          <span className="flex min-w-0 items-center gap-2" title={sessionDisplayName(node)}>
+            <SessionFace
+              mood={sessionFaceMood(node)}
+              hue={sessionFaceHue(node.sessionId ?? node.id)}
+            />
+            <span className="truncate">{sessionDisplayName(node)}</span>
+          </span>
+        }
+        titleId="stopped-session-title"
+        scrimLabel="Đóng chi tiết phiên"
+        data-testid="stopped-session-dialog"
+        onClose={onClose}
+        onKeyDown={onKeyDown}
+        {...(wakeKind === null
+          ? {}
+          : {
+              foot: (
+                <CompanyButton type="submit" form={formId} variant="accent" disabled={pending}>
                   {pending ? 'Đang đánh thức…' : 'Đánh thức'}
                 </CompanyButton>
-              </div>
-            </form>
-          )}
+              ),
+            })}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Chip>{isEndedNode(node) ? 'Đã tắt' : 'Ngủ đông'}</Chip>
+          {node.engine !== undefined && node.engine !== 'herdr' && <Chip>{node.engine}</Chip>}
+          {label !== '' && <span className="ui-meta">{label}</span>}
         </div>
-      </div>
+        {node.path !== undefined && (
+          <p className="shrink-0 truncate font-mono text-xs text-text-muted" title={node.path}>
+            {node.path}
+          </p>
+        )}
+
+        {code !== null && (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+            Mã phiên
+            <code
+              className="min-w-0 break-all rounded-lg bg-well px-2 py-0.5 font-mono text-text"
+              data-testid="stopped-session-code"
+            >
+              {code.full}
+            </code>
+            <CompanyButton type="button" size="sm" onClick={copyCode}>
+              {copied ? 'Đã chép' : 'Chép mã'}
+            </CompanyButton>
+          </p>
+        )}
+
+        {node.interrupted !== undefined && (
+          <p className="ui-note" data-tone="bad">
+            Bị ngắt: {node.interrupted}
+          </p>
+        )}
+        {progress !== undefined && (
+          <p className="text-xs text-text-secondary">
+            Tiến độ {progress.done}/{progress.total}
+            {progress.current === undefined ? '' : `, đang làm: ${progress.current}`}
+          </p>
+        )}
+        {progress?.blocked !== undefined && (
+          <p className="ui-note" data-tone="bad">
+            Kẹt: {progress.blocked}
+          </p>
+        )}
+
+        <Section title="Agent làm gì gần nhất">
+          <p
+            className="ui-code max-h-48 font-sans! whitespace-pre-wrap break-words"
+            data-testid="stopped-session-reply"
+          >
+            {node.lastReply ?? 'Transcript chưa có câu trả lời nào của agent.'}
+          </p>
+        </Section>
+
+        <Section title="Prompt gần nhất">
+          {recent.length === 0 && node.request === undefined ? (
+            <p className="text-xs text-text-muted">Transcript chưa có prompt nào.</p>
+          ) : (
+            <ol className="flex flex-col gap-1 text-xs" data-testid="stopped-session-prompts">
+              {recent.map((text, index) => (
+                <li
+                  key={index}
+                  className="break-words rounded-xl bg-well px-3 py-1.5 text-text-secondary"
+                >
+                  <span className="mr-1 text-text-muted">
+                    {index === 0 ? 'Mới nhất:' : `${index + 1}.`}
+                  </span>
+                  {text}
+                </li>
+              ))}
+              {node.request !== undefined && (
+                <li className="break-words rounded-xl bg-well px-3 py-1.5 text-text">
+                  <span className="mr-1 text-text-muted">Việc ban đầu:</span>
+                  {node.request}
+                </li>
+              )}
+            </ol>
+          )}
+        </Section>
+
+        {notice !== null && <Note tone="warn">{notice}</Note>}
+
+        {wakeKind === null ? (
+          <p className="text-xs text-text-muted">
+            Board chỉ đánh thức được pane herdr đang ngủ và phiên omp hoặc Claude đã tắt.
+          </p>
+        ) : (
+          <form id={formId} onSubmit={(event) => void wake(event)} className="flex flex-col">
+            <textarea
+              ref={promptRef}
+              aria-label="Lời nhắc khi đánh thức"
+              rows={2}
+              value={draft}
+              maxLength={WAKE_PROMPT_MAX_CHARS}
+              disabled={pending}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="Lời nhắc (không bắt buộc), ví dụ: làm tiếp việc dở"
+              className="ui-input"
+            />
+          </form>
+        )}
+      </DialogFrame>
     </div>
   );
 

@@ -4,11 +4,20 @@
  * closes the dialog; Ctrl/Cmd+Enter saves it.
  */
 
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import type { WorkItemAssignee } from '../../../../core/src/messages.js';
+import { assigneeKeyOf } from '../assigneeOptions.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
+import { DialogFrame, Note } from './ui.js';
 
 /** The longest role note the board keeps; the field stops at this length. */
 export const ROLE_DESCRIPTION_MAX_CHARS = 1000;
@@ -30,6 +39,7 @@ export interface RoleDescriptionDialogProps {
 
 export function RoleDescriptionDialog({
   label,
+  agent,
   initialDescription,
   pending = false,
   notice = null,
@@ -39,6 +49,7 @@ export function RoleDescriptionDialog({
   const [text, setText] = useState(initialDescription);
   const [opener] = useState<Element | null>(() => document.activeElement);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const formId = useId();
 
   useEffect(() => {
     textRef.current?.focus();
@@ -65,75 +76,67 @@ export function RoleDescriptionDialog({
 
   const dialog = (
     <div className="company-ui">
-      <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button
-          type="button"
-          aria-label="Đóng mô tả vai trò"
-          onClick={onClose}
-          className="absolute inset-0 cursor-default bg-black/40"
-        />
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="role-description-title"
-          tabIndex={-1}
-          onKeyDown={onKeyDown}
-          className="relative flex w-[min(420px,92vw)] flex-col gap-3 overflow-hidden rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:w-full max-md:rounded-none"
-        >
-          <h2 id="role-description-title" className="text-sm text-text">
-            Mô tả vai trò của {label}
-          </h2>
-          <p className="text-text-muted">Ghi rõ agent này làm gì, để bạn nhớ khi giao việc.</p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!pending) onSave(text.trim());
-            }}
-            className="flex flex-col gap-3"
-          >
-            <label className="flex flex-col gap-1 text-text-muted">
-              Mô tả
-              <textarea
-                ref={textRef}
-                value={text}
-                rows={5}
-                maxLength={ROLE_DESCRIPTION_MAX_CHARS}
+      <DialogFrame
+        title={`Mô tả vai trò của ${label}`}
+        titleId="role-description-title"
+        scrimLabel="Đóng mô tả vai trò"
+        width={420}
+        tabIndex={-1}
+        onClose={onClose}
+        onKeyDown={onKeyDown}
+        head={
+          <AgentFace id={agent.paneId ?? agent.sessionId ?? assigneeKeyOf(agent)} tone="idle" />
+        }
+        foot={
+          <>
+            {initialDescription === '' ? null : (
+              <CompanyButton
+                type="button"
+                variant="danger"
+                className="mr-auto"
                 disabled={pending}
-                onChange={(event) => setText(event.target.value)}
-                className="resize-y rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-              />
-            </label>
-            <p className="self-end text-2xs text-text-muted">
-              {text.length}/{ROLE_DESCRIPTION_MAX_CHARS}
-            </p>
-            {notice ? (
-              <p role="alert" className="text-danger">
-                {notice}
-              </p>
-            ) : null}
-            <div className="flex items-center justify-between gap-1">
-              {initialDescription === '' ? null : (
-                <CompanyButton
-                  type="button"
-                  size="sm"
-                  disabled={pending}
-                  onClick={() => onSave('')}
-                >
-                  Xoá mô tả
-                </CompanyButton>
-              )}
-              <div className="ml-auto flex gap-1">
-                <CompanyButton type="button" size="sm" onClick={onClose}>
-                  Huỷ
-                </CompanyButton>
-                <CompanyButton type="submit" size="sm" variant="accent" disabled={pending}>
-                  Lưu
-                </CompanyButton>
-              </div>
-            </div>
-          </form>
-        </div>
-      </div>
+                onClick={() => onSave('')}
+              >
+                Xoá mô tả
+              </CompanyButton>
+            )}
+            <CompanyButton type="button" onClick={onClose}>
+              Huỷ
+            </CompanyButton>
+            <CompanyButton type="submit" form={formId} variant="accent" disabled={pending}>
+              Lưu
+            </CompanyButton>
+          </>
+        }
+      >
+        <form
+          id={formId}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!pending) onSave(text.trim());
+          }}
+          className="flex flex-col gap-2"
+        >
+          <label className="ui-field">
+            Mô tả
+            <textarea
+              ref={textRef}
+              value={text}
+              rows={5}
+              maxLength={ROLE_DESCRIPTION_MAX_CHARS}
+              disabled={pending}
+              placeholder="Agent này làm gì?"
+              title="Ghi rõ agent này làm gì, để bạn nhớ khi giao việc."
+              onChange={(event) => setText(event.target.value)}
+              className="ui-input"
+            />
+          </label>
+          <p className="self-end text-2xs text-text-muted tabular-nums">
+            {text.length}/{ROLE_DESCRIPTION_MAX_CHARS}
+          </p>
+          {notice ? <Note tone="bad">{notice}</Note> : null}
+        </form>
+      </DialogFrame>
     </div>
   );
   return createPortal(dialog, document.body);

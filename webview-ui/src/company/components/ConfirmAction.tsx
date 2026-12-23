@@ -24,12 +24,12 @@ export function ConfirmAction({
   onCancel,
 }: ConfirmActionProps) {
   return (
-    <div role="group" aria-label="Xác nhận" className="flex flex-col gap-2">
+    <div role="group" aria-label="Xác nhận" className="flex min-w-0 flex-col gap-2 text-xs">
       <p className="text-text">{message}</p>
-      <div className="flex gap-1">
+      <div className="flex flex-wrap gap-1.5">
         <CompanyButton
           size="sm"
-          className={danger ? 'text-danger' : undefined}
+          variant={danger ? 'danger' : 'default'}
           disabled={disabled}
           onClick={onConfirm}
         >

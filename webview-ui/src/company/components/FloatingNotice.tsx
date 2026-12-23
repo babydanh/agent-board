@@ -6,7 +6,7 @@
 
 import type { ReactNode } from 'react';
 
-import { Icon } from './Icon.js';
+import { IconButton } from './ui.js';
 
 export interface FloatingNoticeProps {
   children: ReactNode;
@@ -21,20 +21,12 @@ export function FloatingNotice({ children, onClose, align, testId }: FloatingNot
     <div
       role="alert"
       data-testid={testId}
-      className={`absolute top-full z-40 mt-1 flex max-w-[min(20rem,calc(100vw-1rem))] items-start gap-2 rounded-(--company-radius-md) border border-hairline bg-raised py-1.5 pr-1 pl-2.5 text-2xs text-warning ${
+      className={`absolute top-full z-40 mt-1 flex w-max max-w-[min(20rem,calc(100vw-1rem))] items-center gap-2 rounded-xl bg-raised py-1 pr-1 pl-3 text-xs text-warning shadow-lg ring-1 ring-hairline ${
         align === 'left' ? 'left-0' : 'right-0'
       }`}
     >
       <span className="min-w-0 break-words">{children}</span>
-      <button
-        type="button"
-        aria-label="Đóng thông báo"
-        title="Đóng thông báo"
-        onClick={onClose}
-        className="company-icon-btn touch-target shrink-0 px-1.5 text-2xs"
-      >
-        <Icon name="close" />
-      </button>
+      <IconButton icon="close" label="Đóng thông báo" onClick={onClose} />
     </div>
   );
 }

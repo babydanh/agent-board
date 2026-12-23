@@ -1,11 +1,11 @@
-import './NewSessionDialog.css';
-
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AGENT_ENGINES, type ProjectSessionEngine } from '../../../../core/src/agentEngines.js';
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
 import { PetLoader } from '../components/PetLoader.js';
 import { StartLog } from '../components/StartLog.js';
+import { DialogFrame, Note } from '../components/ui.js';
 import { sessionRequestSteps } from '../herdrView.js';
 import { foldersUnder } from './projectNodeTargets.js';
 import { type ProjectStore, useProjectState } from './projectStore.js';
@@ -33,6 +33,7 @@ export function NewSessionDialog({
   onStarted,
 }: NewSessionDialogProps) {
   const state = useProjectState(store);
+  const formId = useId();
   const requested = state.nodes.find((node) => node.id === nodeId);
   // Opened on a Project or group: pick which of its folders the session runs in.
   const folderChoices = useMemo(
@@ -138,164 +139,182 @@ export function NewSessionDialog({
   }
 
   return (
-    <div
-      className="project-session-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <form
-        className="project-session-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="project-session-title"
-        onSubmit={submit}
+    // Above the board's own drawers and menus, which can open it.
+    <div className="relative z-[1000]">
+      <DialogFrame
+        title={
+          <>
+            Phiên mới
+            {folderNode?.name !== undefined && (
+              <span className="ui-count ml-2">{folderNode.name}</span>
+            )}
+          </>
+        }
+        titleId="project-session-title"
+        width={560}
+        onClose={onClose}
       >
-        <header className="project-session-dialog__header">
-          <h2 id="project-session-title">
-            Phiên mới{folderNode?.name === undefined ? '' : ` · ${folderNode.name}`}
-          </h2>
-          <button type="button" aria-label="Đóng" onClick={onClose}>
-            ×
-          </button>
-        </header>
-        {folderChoices.length > 1 && (
-          <label>
-            Thư mục
-            <select value={folderId} onChange={(event) => setFolderId(event.target.value)} required>
-              <option value="">Chọn thư mục</option>
-              {folderChoices.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {candidateRepos.length > 1 && (
-          <label>
-            Repo
-            <select value={repoId} onChange={(event) => setRepoId(event.target.value)} required>
-              <option value="">Chọn repo</option>
-              {candidateRepos.map((repo) => (
-                <option key={repo.id} value={repo.id}>
-                  {repo.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {!reposKnown && target?.kind === 'folder' && (
-          <p className="project-session-dialog__path">Đang đọc các repo trong thư mục…</p>
-        )}
-        <div className="project-session-dialog__engines" role="group" aria-label="Chọn công cụ">
-          {ENGINES.map((choice) => {
-            const needsRepo = choice.id !== 'omp' && plainFolder;
-            return (
-              <button
-                key={choice.id}
-                type="button"
-                aria-pressed={chosenEngine === choice.id}
-                disabled={blocked || needsRepo}
-                title={
-                  needsRepo
-                    ? 'Thư mục này không phải repo git: CLI bên herdr cần repo.'
-                    : choice.hint
-                }
-                onClick={() => start(choice.id)}
-              >
-                {choice.label}
-              </button>
-            );
-          })}
-        </div>
-        <details>
-          <summary>Tuỳ chọn thêm</summary>
-          <div className="project-session-dialog__more">
+        <form id={formId} onSubmit={submit} className="flex flex-col gap-3">
+          <textarea
+            aria-label="Prompt đầu (không bắt buộc)"
+            placeholder="Việc cần làm (không bắt buộc)"
+            value={initialPrompt}
+            onChange={(event) => setInitialPrompt(event.target.value)}
+            rows={5}
+            className="ui-input text-base"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            {folderChoices.length > 1 && (
+              <label className={PICK_CLASS}>
+                Thư mục
+                <select
+                  value={folderId}
+                  onChange={(event) => setFolderId(event.target.value)}
+                  required
+                  className={SELECT_CLASS}
+                >
+                  <option value="">Chọn thư mục</option>
+                  {folderChoices.map((folder) => (
+                    <option key={folder.id} value={folder.id}>
+                      {folder.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {candidateRepos.length > 1 && (
+              <label className={PICK_CLASS}>
+                Repo
+                <select
+                  value={repoId}
+                  onChange={(event) => setRepoId(event.target.value)}
+                  required
+                  className={SELECT_CLASS}
+                >
+                  <option value="">Chọn repo</option>
+                  {candidateRepos.map((repo) => (
+                    <option key={repo.id} value={repo.id}>
+                      {repo.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {!plainFolder && (
-              <fieldset>
-                <legend>Thư mục làm việc</legend>
-                <label>
-                  <input
-                    type="radio"
-                    name="project-session-worktree"
-                    checked={worktree === 'separate'}
-                    onChange={() => setWorktree('separate')}
-                  />{' '}
-                  Worktree riêng (mặc định)
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="project-session-worktree"
-                    checked={worktree === 'shared'}
-                    onChange={() => setWorktree('shared')}
-                  />{' '}
-                  Dùng chung thư mục này
-                </label>
+              <fieldset className="flex min-w-0 flex-wrap gap-1.5">
+                <legend className="sr-only">Thư mục làm việc</legend>
+                {WORKDIRS.map((choice) => (
+                  <label
+                    key={choice.id}
+                    title={choice.name}
+                    className={`${PICK_CLASS} has-checked:bg-selected has-checked:text-accent-bright`}
+                  >
+                    <input
+                      type="radio"
+                      name="project-session-worktree"
+                      aria-label={choice.name}
+                      checked={worktree === choice.id}
+                      onChange={() => setWorktree(choice.id)}
+                      className="sr-only"
+                    />
+                    {choice.label}
+                  </label>
+                ))}
               </fieldset>
             )}
-            <label>
-              Tên việc
-              <input
-                value={taskName}
-                placeholder={shownTaskName}
-                onChange={(event) => setTaskName(event.target.value)}
-                maxLength={120}
-              />
-            </label>
-            {workdir === 'separate' && (
-              <p className="project-session-dialog__path">
-                Worktree sẽ tạo: <code>{worktreePath}</code>
-              </p>
-            )}
-            <label>
-              Prompt đầu (không bắt buộc)
-              <textarea
-                value={initialPrompt}
-                onChange={(event) => setInitialPrompt(event.target.value)}
-                rows={3}
-              />
-            </label>
           </div>
-        </details>
-        {plainFolder && (
-          <p className="project-session-dialog__path">
-            Thư mục này không phải repo git: phiên omp chạy ngay trong <code>{target?.path}</code>.
-          </p>
-        )}
-        {reason && (
-          <p role="alert" className="project-session-dialog__error">
-            {reason}
-          </p>
-        )}
-        {pending && (
-          <>
-            <PetLoader text="Đang mở phiên…" />
-            <StartLog
-              steps={sessionRequestSteps(
-                workdir === 'separate' ? worktreePath : null,
-                requestId === null ? [] : (state.progress[requestId] ?? []),
+          {!reposKnown && target?.kind === 'folder' && (
+            <Note>Đang đọc các repo trong thư mục…</Note>
+          )}
+          {plainFolder && (
+            <Note>
+              Không phải repo git, phiên omp chạy ngay trong{' '}
+              <code className="font-mono break-all">{target?.path}</code>
+            </Note>
+          )}
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Chọn công cụ">
+            {ENGINES.map((choice) => {
+              const needsRepo = choice.id !== 'omp' && plainFolder;
+              return (
+                <CompanyButton
+                  key={choice.id}
+                  type="button"
+                  variant={chosenEngine === choice.id ? 'accent' : 'default'}
+                  aria-pressed={chosenEngine === choice.id}
+                  disabled={blocked || needsRepo}
+                  title={
+                    needsRepo
+                      ? 'Thư mục này không phải repo git: CLI bên herdr cần repo.'
+                      : choice.hint
+                  }
+                  onClick={() => start(choice.id)}
+                  className="min-h-11"
+                >
+                  {choice.label}
+                </CompanyButton>
+              );
+            })}
+          </div>
+          <details>
+            <summary className="cursor-pointer py-1 text-xs text-text-muted hover:text-text">
+              Tuỳ chọn thêm
+            </summary>
+            <div className="flex flex-col gap-2 pt-2">
+              <label className="ui-field">
+                Tên việc
+                <input
+                  value={taskName}
+                  placeholder={shownTaskName}
+                  onChange={(event) => setTaskName(event.target.value)}
+                  maxLength={120}
+                  className="ui-input"
+                />
+              </label>
+              {workdir === 'separate' && (
+                <p className="text-xs break-all text-text-muted">
+                  Worktree sẽ tạo: <code className="font-mono">{worktreePath}</code>
+                </p>
               )}
-              bones={false}
-            />
-          </>
-        )}
-        {earlierStart && (
-          <p role="status">
-            Phiên bấm mở lúc trước vẫn đang khởi động, chờ nó xong rồi hãy mở phiên khác.
-          </p>
-        )}
-        {opened !== undefined && (
-          <p role="status">
-            Đã mở phiên tại <code>{opened.checkout}</code>
-          </p>
-        )}
-      </form>
+            </div>
+          </details>
+          {reason && <Note tone="bad">{reason}</Note>}
+          {pending && (
+            <>
+              <PetLoader text="Đang mở phiên…" />
+              <StartLog
+                steps={sessionRequestSteps(
+                  workdir === 'separate' ? worktreePath : null,
+                  requestId === null ? [] : (state.progress[requestId] ?? []),
+                )}
+                bones={false}
+              />
+            </>
+          )}
+          {earlierStart && (
+            <Note tone="warn">
+              Phiên bấm mở lúc trước vẫn đang khởi động, chờ nó xong rồi hãy mở phiên khác.
+            </Note>
+          )}
+          {opened !== undefined && (
+            <Note tone="good">
+              Đã mở phiên tại <code className="font-mono break-all">{opened.checkout}</code>
+            </Note>
+          )}
+        </form>
+      </DialogFrame>
     </div>
   );
 }
+
+const PICK_CLASS =
+  'ui-chip min-h-8 max-md:min-h-11 pointer-coarse:min-h-11 has-focus-visible:outline-2 has-focus-visible:outline-accent';
+const SELECT_CLASS =
+  'min-w-0 max-w-44 cursor-pointer truncate bg-transparent text-text outline-none';
+
+const WORKDIRS = [
+  { id: 'separate', label: 'Worktree riêng', name: 'Worktree riêng (mặc định)' },
+  { id: 'shared', label: 'Dùng chung', name: 'Dùng chung thư mục này' },
+] as const;
 
 // Opened from the board: omp, Claude Code and agy only. Other CLIs still show up in the session list.
 const ENGINES: readonly {

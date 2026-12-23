@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 import type {
   ProjectPrepareScript,
@@ -6,6 +6,8 @@ import type {
   ProjectSettingsMessage,
   ProjectSettingsValues,
 } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, DialogFrame, Note, Section } from '../components/ui.js';
 import type { ProjectStore } from './projectStore.js';
 import { useProjectState } from './projectStore.js';
 
@@ -105,54 +107,30 @@ export function LayeredSettingsDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center">
-      <button
-        type="button"
-        aria-label="Đóng cài đặt theo tầng"
-        onClick={onClose}
-        className="absolute inset-0 cursor-default bg-black/40"
-      />
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="project-settings-title"
-        className="relative flex max-h-[90vh] w-[min(680px,94vw)] flex-col gap-3 overflow-hidden rounded-(--company-radius-md) border border-hairline bg-panel p-3 text-text max-md:h-full max-md:max-h-none max-md:w-full max-md:rounded-none"
-      >
-        <header className="flex items-center justify-between gap-2">
-          <h2 id="project-settings-title" className="text-sm font-semibold">
-            Cài đặt theo tầng
-          </h2>
-          <button
-            type="button"
-            className="company-icon-btn touch-target"
-            aria-label="Đóng"
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </header>
-        <label className="flex items-center gap-2 text-xs text-text-muted">
-          Đang sửa
-          <select
-            className="rounded-(--company-radius-sm) border border-hairline bg-well px-2 py-1.5 text-text"
-            value={scope}
-            onChange={(event) => setScope(event.target.value as SettingsScope)}
-          >
-            <option value="project">Project</option>
-            {folderAvailable && <option value="folder">Thư mục</option>}
-          </select>
-        </label>
-        {error && (
-          <p role="alert" className="text-xs text-status-danger">
-            {error}
-          </p>
-        )}
-        {settings === null ? (
-          <p role="status" className="text-xs text-text-muted">
-            Đang tải cài đặt…
-          </p>
-        ) : (
-          <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+    <DialogFrame
+      title="Cài đặt theo tầng"
+      titleId="project-settings-title"
+      scrimLabel="Đóng cài đặt theo tầng"
+      width={680}
+      onClose={onClose}
+    >
+      <label className="ui-field max-w-60">
+        Đang sửa
+        <select
+          className="ui-input"
+          value={scope}
+          onChange={(event) => setScope(event.target.value as SettingsScope)}
+        >
+          <option value="project">Project</option>
+          {folderAvailable && <option value="folder">Thư mục</option>}
+        </select>
+      </label>
+      {error && <Note tone="bad">{error}</Note>}
+      {settings === null ? (
+        <Note>Đang tải cài đặt…</Note>
+      ) : (
+        <>
+          <div className="ui-list">
             {FIELDS.map((definition) => (
               <SettingRow
                 key={definition.field}
@@ -167,33 +145,27 @@ export function LayeredSettingsDialog({
                 onClear={() => clear(definition.field)}
               />
             ))}
-            {globalOmpRoleModels.length > 0 && (
-              <section className="flex flex-col gap-1 rounded-(--company-radius-sm) bg-raised p-2 text-xs">
-                <h3 className="font-semibold">Model OMP toàn cục · chỉ đọc</h3>
-                {globalOmpRoleModels.map((entry) => (
-                  <p key={entry.role} className="text-text-muted">
-                    {entry.role}:{' '}
-                    <code className="font-mono text-text">
-                      {entry.model}
-                      {entry.thinking ? ` · ${entry.thinking}` : ''}
-                    </code>
-                  </p>
-                ))}
-              </section>
-            )}
           </div>
-        )}
-        <footer className="flex justify-end border-t border-hairline pt-2">
-          <button
-            type="button"
-            className="rounded-(--company-radius-sm) border border-hairline bg-raised px-3 py-1.5 text-xs"
-            onClick={onClose}
-          >
-            Đóng
-          </button>
-        </footer>
-      </section>
-    </div>
+          {globalOmpRoleModels.length > 0 && (
+            <Section title="Model OMP toàn cục" aside="chỉ đọc">
+              <dl className="ui-facts">
+                {globalOmpRoleModels.map((entry) => (
+                  <Fragment key={entry.role}>
+                    <dt>{entry.role}</dt>
+                    <dd>
+                      <code className="font-mono">
+                        {entry.model}
+                        {entry.thinking ? ` ${entry.thinking}` : ''}
+                      </code>
+                    </dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </Section>
+          )}
+        </>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -223,34 +195,36 @@ function SettingRow({
   const stateLabel = hasOverride
     ? 'đang ghi đè'
     : source === undefined
-      ? 'không tầng nào đặt'
+      ? null
       : `kế thừa từ ${SOURCE_LABELS[source]}`;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(160px,1fr)_auto] items-center gap-2 rounded-(--company-radius-sm) border border-hairline bg-raised p-2 max-sm:grid-cols-1">
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-raised max-sm:grid-cols-1">
       <div className="min-w-0">
-        <div className="text-xs font-medium">{definition.label}</div>
-        <div className="text-2xs text-text-muted">
-          Hiệu lực: {formatValue(definition, effective)} · {stateLabel}
+        <div className="ui-name">{definition.label}</div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="ui-meta">Hiệu lực: {formatValue(definition, effective)}</span>
+          {hasOverride ? (
+            <Chip tone="accent">{stateLabel}</Chip>
+          ) : (
+            stateLabel !== null && <span className="ui-meta">{stateLabel}</span>
+          )}
         </div>
       </div>
       <SettingInput definition={definition} value={shownDraft} onChange={onDraft} />
       <div className="flex items-center justify-end gap-1">
-        <button
+        <CompanyButton
           type="button"
-          className="rounded-(--company-radius-sm) border border-hairline bg-panel px-2 py-1 text-2xs"
+          size="sm"
           disabled={shownDraft === undefined}
+          title={shownDraft === undefined ? 'Chưa có giá trị để lưu' : undefined}
           onClick={() => shownDraft !== undefined && onSave(shownDraft)}
         >
           Lưu
-        </button>
+        </CompanyButton>
         {hasOverride && (
-          <button
-            type="button"
-            className="rounded-(--company-radius-sm) border border-hairline bg-panel px-2 py-1 text-2xs"
-            onClick={onClear}
-          >
+          <CompanyButton type="button" size="sm" className="company-btn-ghost" onClick={onClear}>
             Bỏ ghi đè
-          </button>
+          </CompanyButton>
         )}
       </div>
     </div>
@@ -266,11 +240,11 @@ function SettingInput({
   value: EditorValue | undefined;
   onChange(value: EditorValue): void;
 }) {
-  const fieldClass =
-    'min-w-0 rounded-(--company-radius-sm) border border-hairline bg-well px-2 py-1.5 text-xs text-text';
+  const fieldClass = 'ui-input';
   if (definition.type === 'engine') {
     return (
       <select
+        aria-label={definition.label}
         className={fieldClass}
         value={typeof value === 'string' ? value : ''}
         onChange={(event) => onChange(event.target.value)}
@@ -287,6 +261,7 @@ function SettingInput({
   if (definition.type === 'number') {
     return (
       <input
+        aria-label={definition.label}
         className={fieldClass}
         type="number"
         min={definition.min}
@@ -335,6 +310,7 @@ function SettingInput({
   }
   return (
     <input
+      aria-label={definition.label}
       className={fieldClass}
       value={typeof value === 'string' ? value : ''}
       maxLength={64}

@@ -18,6 +18,8 @@ import { createPortal } from 'react-dom';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
 import { CompanyButton } from '../components/CompanyButton.js';
+import { Icon } from '../components/Icon.js';
+import { DialogFrame, Note, RowWords } from '../components/ui.js';
 import { useNow } from '../useNow.js';
 import { fetchStoppedPage, type ProjectStore } from './projectStore.js';
 import { UnfinishedMark } from './ProjectTree.js';
@@ -133,35 +135,24 @@ export function StoppedHistoryDialog({ store, onOpen, onClose }: StoppedHistoryD
   const searching = query !== '';
   const dialog = (
     <div className="company-ui">
-      <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button
-          type="button"
-          aria-label="Đóng danh sách phiên đã tắt"
-          onClick={onClose}
-          className="absolute inset-0 cursor-default bg-black/40"
-        />
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="stopped-history-title"
-          data-testid="stopped-history-dialog"
-          onKeyDown={onKeyDown}
-          className="relative flex max-h-[90vh] min-h-[50vh] w-[min(620px,94vw)] flex-col gap-2 rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:h-full max-md:max-h-none max-md:w-full max-md:rounded-none"
-        >
-          <header className="flex items-center gap-2">
-            <h2 id="stopped-history-title" className="min-w-0 flex-1 text-sm text-text">
-              Vừa ngủ / tắt
-              <span
-                className="ml-2 text-2xs font-normal text-text-muted"
-                data-testid="stopped-history-count"
-              >
-                {history.items.length}/{history.total} phiên
-              </span>
-            </h2>
-            <CompanyButton type="button" size="sm" aria-label="Đóng" onClick={onClose}>
-              ×
-            </CompanyButton>
-          </header>
+      <DialogFrame
+        title={
+          <>
+            Vừa ngủ / tắt
+            <span className="ui-count ml-2" data-testid="stopped-history-count">
+              {history.items.length}/{history.total} phiên
+            </span>
+          </>
+        }
+        titleId="stopped-history-title"
+        scrimLabel="Đóng danh sách phiên đã tắt"
+        width={620}
+        data-testid="stopped-history-dialog"
+        onClose={onClose}
+        onKeyDown={onKeyDown}
+      >
+        <span className="ui-search flex-none!">
+          <Icon name="search" />
           <input
             ref={searchBox}
             type="search"
@@ -170,46 +161,43 @@ export function StoppedHistoryDialog({ store, onOpen, onClose }: StoppedHistoryD
             onChange={(event) => setText(event.target.value)}
             maxLength={200}
             placeholder="Tìm theo thư mục, tên, mã phiên…"
-            className="rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text"
+            className="ui-input"
           />
-          <ul
-            ref={list}
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-            data-testid="stopped-history-list"
-          >
-            {history.items.map((node) => (
-              <StoppedHistoryRow key={node.id} node={node} now={now} onOpen={onOpen} />
-            ))}
-            {!loading && error === null && history.items.length === 0 && (
-              <li className="px-2 py-6 text-center text-text-muted">
-                {searching ? 'Không có phiên nào khớp.' : 'Chưa có phiên nào đã tắt.'}
-              </li>
-            )}
-            <li ref={sentinel} aria-hidden="true" className="h-px shrink-0" />
-          </ul>
-          {error !== null && (
-            <p
-              role="alert"
-              className="flex items-center gap-2 rounded-(--company-radius-sm) bg-warning/12 px-2 py-1 text-2xs text-warning"
-            >
-              <span className="min-w-0 flex-1">{error}</span>
-              <CompanyButton type="button" size="sm" onClick={() => void load(history.nextCursor)}>
-                Thử lại
-              </CompanyButton>
-            </p>
+        </span>
+        <ul
+          ref={list}
+          className="ui-list min-h-[40dvh] flex-1 overflow-y-auto"
+          data-testid="stopped-history-list"
+        >
+          {history.items.map((node) => (
+            <StoppedHistoryRow key={node.id} node={node} now={now} onOpen={onOpen} />
+          ))}
+          {!loading && error === null && history.items.length === 0 && (
+            <li className="px-2 py-6 text-center text-xs text-text-muted">
+              {searching ? 'Không có phiên nào khớp.' : 'Chưa có phiên nào đã tắt.'}
+            </li>
           )}
-          <div className="flex items-center justify-between gap-2 text-2xs text-text-muted">
-            <span>
-              {loading ? 'Đang tải…' : history.nextCursor === undefined ? 'Đã hết danh sách.' : ''}
-            </span>
-            {history.nextCursor !== undefined && !loading && error === null && (
-              <CompanyButton type="button" size="sm" onClick={() => void load(history.nextCursor)}>
-                Tải thêm
-              </CompanyButton>
-            )}
-          </div>
+          <li ref={sentinel} aria-hidden="true" className="h-px shrink-0" />
+        </ul>
+        {error !== null && (
+          <Note tone="bad">
+            <span className="min-w-0 flex-1">{error}</span>
+            <CompanyButton type="button" size="sm" onClick={() => void load(history.nextCursor)}>
+              Thử lại
+            </CompanyButton>
+          </Note>
+        )}
+        <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-text-muted">
+          <span>
+            {loading ? 'Đang tải…' : history.nextCursor === undefined ? 'Đã hết danh sách.' : ''}
+          </span>
+          {history.nextCursor !== undefined && !loading && error === null && (
+            <CompanyButton type="button" size="sm" onClick={() => void load(history.nextCursor)}>
+              Tải thêm
+            </CompanyButton>
+          )}
         </div>
-      </div>
+      </DialogFrame>
     </div>
   );
 
@@ -233,31 +221,27 @@ function StoppedHistoryRow({
         type="button"
         data-testid="stopped-history-row"
         onClick={() => onOpen(node)}
-        className="touch-target flex w-full min-w-0 items-center gap-2 rounded px-2 text-left hover:bg-hover"
+        className="ui-row"
       >
-        <SessionFace
-          mood={sessionFaceMood(node)}
-          hue={sessionFaceHue(node.sessionId ?? node.id)}
-          size="sm"
+        <RowWords
+          lead={
+            <SessionFace
+              mood={sessionFaceMood(node)}
+              hue={sessionFaceHue(node.sessionId ?? node.id)}
+            />
+          }
+          name={sessionDisplayName(node)}
+          meta={folder === undefined ? undefined : <span title={node.path}>{folder}</span>}
         />
-        <span className="min-w-0 flex-1 leading-snug">
-          <span className="block truncate text-text">{sessionDisplayName(node)}</span>
-          {folder !== undefined && (
-            <span className="block truncate text-2xs text-text-muted" title={node.path}>
-              📁 {folder}
+        <span className="ui-trail gap-2! text-xs text-text-muted tabular-nums">
+          {code !== null && (
+            <span className="font-mono max-sm:hidden" title={`Mã phiên ${code.full}`}>
+              #{code.short}
             </span>
           )}
+          <UnfinishedMark node={node} count />
+          <span>{stoppedLabel(node, now)}</span>
         </span>
-        {code !== null && (
-          <span
-            className="shrink-0 font-mono text-2xs text-text-muted"
-            title={`Mã phiên ${code.full}`}
-          >
-            #{code.short}
-          </span>
-        )}
-        <UnfinishedMark node={node} count />
-        <span className="shrink-0 text-2xs text-text-muted">{stoppedLabel(node, now)}</span>
       </button>
     </li>
   );

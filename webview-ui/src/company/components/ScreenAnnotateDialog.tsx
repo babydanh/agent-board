@@ -14,6 +14,7 @@ import {
   ANNOTATE_MARK_COLOR,
   ANNOTATE_OUTLINE_COLOR,
 } from '../../constants.js';
+import { CompanyButton } from './CompanyButton.js';
 
 type Tool = 'rect' | 'arrow' | 'number' | 'text' | 'cover';
 
@@ -130,44 +131,38 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
       aria-label="Đánh dấu ảnh chụp"
       className="company-ui fixed inset-0 z-[60] flex flex-col bg-black/85"
     >
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-sm text-text">
-        {TOOLS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            title={item.hint}
-            aria-label={item.hint}
-            aria-pressed={tool === item.id}
-            onClick={() => setTool(item.id)}
-            className={`touch-target min-w-9 rounded-(--company-radius-sm) px-2 py-1 text-base ${tool === item.id ? 'bg-selected text-text' : 'bg-raised text-text-secondary hover:bg-hover'}`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-text">
+        <div className="ui-tabs">
+          {TOOLS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              title={item.hint}
+              aria-label={item.hint}
+              aria-pressed={tool === item.id}
+              onClick={() => setTool(item.id)}
+              className="ui-tab min-w-9 text-base"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           title="Hoàn tác (Ctrl+Z)"
           onClick={() => setMarks((current) => current.slice(0, -1))}
           disabled={marks.length === 0}
-          className="touch-target rounded-(--company-radius-sm) bg-raised px-2 py-1 text-text-secondary hover:bg-hover disabled:opacity-40"
+          className="ui-icon"
         >
           ↶
         </button>
         <span className="flex-1" />
-        <button
-          type="button"
-          onClick={onCancel}
-          className="touch-target rounded-(--company-radius-sm) bg-raised px-3 py-1 text-text-secondary hover:bg-hover"
-        >
+        <CompanyButton type="button" onClick={onCancel}>
           Huỷ
-        </button>
-        <button
-          type="button"
-          onClick={finish}
-          className="touch-target rounded-(--company-radius-sm) bg-accent px-3 py-1 text-white"
-        >
+        </CompanyButton>
+        <CompanyButton type="button" variant="accent" onClick={finish}>
           Xong ↵
-        </button>
+        </CompanyButton>
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center p-3">
         {picture === null ? (
@@ -181,7 +176,7 @@ export function ScreenAnnotateDialog({ image, onDone, onCancel }: ScreenAnnotate
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={() => setDraft(null)}
-            className="max-h-full max-w-full cursor-crosshair touch-none rounded-(--company-radius-sm) shadow-lg"
+            className="max-h-full max-w-full cursor-crosshair touch-none rounded-xl shadow-lg"
           />
         )}
       </div>

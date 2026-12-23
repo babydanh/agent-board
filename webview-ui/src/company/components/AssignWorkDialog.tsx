@@ -11,6 +11,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -45,7 +46,9 @@ import {
   WORK_ITEM_AREAS_MAX,
   WORK_ITEM_ROLES,
 } from '../workItemView.js';
+import { AgentFace } from './AgentFace.js';
 import { CompanyButton } from './CompanyButton.js';
+import { DialogFrame, Note, RowWords } from './ui.js';
 
 /** What new work carries beyond its assignee and text. */
 export interface AssignScheduling {
@@ -126,6 +129,7 @@ export function AssignWorkDialog({
   const [opener] = useState<Element | null>(() => document.activeElement);
   const dialogRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const formId = useId();
 
   const trimmed = text.trim();
   const picked =
@@ -214,269 +218,237 @@ export function AssignWorkDialog({
   const hasAgents = herdrRows.length + sessionRows.length > 0;
 
   const renderRow = (option: AssigneeOption) => {
-    const selected = option.key === selectedKey;
+    const { paneId, sessionId } = option.assignee;
     return (
       <button
         key={option.key}
         type="button"
-        aria-pressed={selected}
+        aria-pressed={option.key === selectedKey}
         disabled={pending}
         onClick={() => setSelectedKey(option.key)}
-        className={`touch-target flex min-w-0 items-center justify-between gap-2 rounded-(--company-radius-sm) px-2 py-1.5 text-left text-xs disabled:cursor-default ${selected ? 'company-selected text-text' : 'text-text-muted hover:bg-hover'}`}
+        className="ui-row shrink-0 disabled:cursor-default"
       >
-        <span className="min-w-0 truncate text-text">{option.label}</span>
-        {option.detail === undefined ? null : (
-          <span className="min-w-0 truncate text-2xs text-text-muted">{option.detail}</span>
-        )}
+        <RowWords
+          lead={<AgentFace id={paneId ?? sessionId ?? option.key} tone="idle" />}
+          name={option.label}
+          meta={option.detail}
+        />
       </button>
     );
   };
 
   const dialog = (
     <div className="company-ui">
-      <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button
-          type="button"
-          aria-label="Đóng hộp thoại giao việc"
-          onClick={onClose}
-          className="absolute inset-0 cursor-default bg-black/40"
-        />
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="assign-work-title"
-          tabIndex={-1}
-          onKeyDown={onKeyDown}
-          className="relative flex max-h-[88vh] w-[min(420px,92vw)] flex-col gap-3 overflow-hidden rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:w-full max-md:rounded-none"
-        >
-          <h2 id="assign-work-title" className="text-sm text-text">
-            {title}
-          </h2>
-          <form onSubmit={onFormSubmit} className="flex min-h-0 flex-col gap-3">
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-              {textEditable ? (
-                <label className="flex flex-col gap-1 text-text-muted">
-                  Nội dung việc
-                  <textarea
-                    ref={textRef}
-                    value={text}
-                    rows={4}
-                    disabled={pending}
-                    onChange={(event) => setText(event.target.value)}
-                    className="resize-y rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-                  />
-                </label>
-              ) : (
-                <div className="flex flex-col gap-1 text-text-muted">
-                  Nội dung việc
-                  <p className="max-h-40 overflow-y-auto rounded-(--company-radius-sm) bg-well px-2 py-1.5 whitespace-pre-wrap break-words text-text">
-                    {text}
-                  </p>
-                </div>
-              )}
-              {fixedAssignee === undefined ? (
-                <div className="flex shrink-0 flex-col gap-1">
-                  <p id="assign-work-picker" className="text-text-muted">
-                    Giao cho
-                  </p>
-                  <div
-                    role="group"
-                    aria-labelledby="assign-work-picker"
-                    className="flex max-h-56 flex-col gap-2 overflow-y-auto"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      {renderRow(AUTO_OPTION)}
-                      {renderRow(CLAUDE_OPTION)}
-                      {renderRow(AGY_OPTION)}
-                    </div>
-                    {hasAgents ? null : <p className="px-2 text-text-muted">{NO_AGENT_TEXT}</p>}
-                    {groups.map((group) => (
-                      <div key={group.heading} className="flex flex-col gap-0.5">
-                        <p className="px-2 text-2xs text-text-muted">{group.heading}</p>
-                        {group.rows.map(renderRow)}
-                      </div>
-                    ))}
-                    <div className="flex flex-col gap-0.5">{newRows.map(renderRow)}</div>
+      <DialogFrame
+        ref={dialogRef}
+        title={title}
+        titleId="assign-work-title"
+        scrimLabel="Đóng hộp thoại giao việc"
+        tabIndex={-1}
+        onClose={onClose}
+        onKeyDown={onKeyDown}
+        foot={
+          <>
+            <CompanyButton type="button" onClick={onClose}>
+              Huỷ
+            </CompanyButton>
+            <CompanyButton type="submit" form={formId} variant="accent" disabled={!canSubmit}>
+              {submitLabel}
+            </CompanyButton>
+          </>
+        }
+      >
+        <form id={formId} onSubmit={onFormSubmit} className="flex flex-col gap-3.5">
+          {textEditable ? (
+            <label className="ui-field">
+              Nội dung việc
+              <textarea
+                ref={textRef}
+                value={text}
+                rows={5}
+                disabled={pending}
+                onChange={(event) => setText(event.target.value)}
+                className="ui-input"
+              />
+            </label>
+          ) : (
+            <div className="ui-field">
+              Nội dung việc
+              <p className="ui-code max-h-40 font-sans! text-sm whitespace-pre-wrap break-words text-text!">
+                {text}
+              </p>
+            </div>
+          )}
+          {fixedAssignee === undefined ? (
+            <div className="ui-field">
+              <p id="assign-work-picker">Giao cho</p>
+              <div
+                role="group"
+                aria-labelledby="assign-work-picker"
+                className="ui-list max-h-64 overflow-y-auto p-0.5"
+              >
+                {renderRow(AUTO_OPTION)}
+                {renderRow(CLAUDE_OPTION)}
+                {renderRow(AGY_OPTION)}
+                {hasAgents ? null : <p className="px-2 text-text-muted">{NO_AGENT_TEXT}</p>}
+                {groups.map((group) => (
+                  <div key={group.heading} className="ui-list">
+                    <p className="px-2 pt-1">{group.heading}</p>
+                    {group.rows.map(renderRow)}
                   </div>
-                </div>
-              ) : null}
-              <div className="flex flex-col gap-3">
-                <label className="flex flex-col gap-1 text-text-muted">
-                  Repo
-                  <select
-                    value={repo}
-                    disabled={pending}
-                    onChange={(event) => setRepo(event.target.value)}
-                    className="rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-                  >
-                    <option value="">Thư mục gốc</option>
-                    {repos.map((path) => (
-                      <option key={path} value={path} title={path}>
-                        {repoShortName(path)}
-                      </option>
-                    ))}
-                    {repoMissing ? (
-                      <option value={repo} title={repo}>
-                        {repoShortName(repo)} (không còn trong thư mục)
-                      </option>
-                    ) : null}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 text-text-muted">
-                  Vai
-                  <select
-                    value={role}
-                    disabled={pending}
-                    onChange={(event) => setRole(event.target.value as CompanyRole | '')}
-                    className="rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-                  >
-                    <option value="">Không chọn</option>
-                    {WORK_ITEM_ROLES.map((choice) => (
-                      <option key={choice} value={choice}>
-                        {companyRoleLabel(choice)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 text-text-muted">
-                  Vùng code
-                  <input
-                    type="text"
-                    value={areasText}
-                    disabled={pending}
-                    placeholder="vd: auth, billing"
-                    onChange={(event) => setAreasText(event.target.value)}
-                    className="rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-                  />
-                </label>
-                <p className="text-2xs text-text-muted">
-                  Cách nhau bằng dấu phẩy, tối đa {WORK_ITEM_AREAS_MAX} vùng.
-                </p>
-                <label className="flex flex-col gap-1 text-text-muted">
-                  Subagent omp
-                  <select
-                    value={agentName}
-                    disabled={pending}
-                    onChange={(event) => setAgentName(event.target.value)}
-                    className="rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-                  >
-                    <option value="">Mặc định</option>
-                    {agents.map((agent) => (
-                      <option key={agent.name} value={agent.name}>
-                        {agent.name}
-                      </option>
-                    ))}
-                    {agentMissing ? (
-                      <option value={agentName}>{agentName} (không còn trong thư mục)</option>
-                    ) : null}
-                  </select>
-                </label>
-                <p className="text-2xs text-text-muted">
-                  {agentMissing
-                    ? 'Subagent này không còn trong thư mục.'
-                    : chosenAgent?.description || 'Không chọn thì dùng subagent mặc định.'}
-                </p>
+                ))}
+                {newRows.map(renderRow)}
               </div>
-              {scheduling === undefined ? null : (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <p id="assign-work-priority" className="text-text-muted">
-                      Độ ưu tiên
-                    </p>
-                    <div
-                      role="group"
-                      aria-labelledby="assign-work-priority"
-                      className="flex flex-wrap gap-1.5"
-                    >
-                      {PRIORITY_CHOICES.map((choice) => {
-                        const selected = priority === choice;
-                        return (
-                          <button
-                            key={choice}
-                            type="button"
-                            aria-pressed={selected}
-                            disabled={pending}
-                            onClick={() => setPriority(choice)}
-                            className={`touch-target min-w-12 rounded-(--company-radius-sm) px-2 py-1 text-xs disabled:cursor-default ${selected ? 'company-selected text-text' : 'bg-well text-text-muted hover:bg-hover'}`}
-                          >
-                            {priorityLabel(choice)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-2xs text-text-muted">P0 làm trước. Mặc định P2.</p>
-                  </div>
-                  <label className="flex flex-col gap-1 text-text-muted">
-                    Xong khi…
-                    <textarea
-                      value={acceptance}
-                      rows={2}
+            </div>
+          ) : null}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="ui-field">
+              Repo
+              <select
+                value={repo}
+                disabled={pending}
+                onChange={(event) => setRepo(event.target.value)}
+                className="ui-input"
+              >
+                <option value="">Thư mục gốc</option>
+                {repos.map((path) => (
+                  <option key={path} value={path} title={path}>
+                    {repoShortName(path)}
+                  </option>
+                ))}
+                {repoMissing ? (
+                  <option value={repo} title={repo}>
+                    {repoShortName(repo)} (không còn trong thư mục)
+                  </option>
+                ) : null}
+              </select>
+            </label>
+            <label className="ui-field">
+              Vai
+              <select
+                value={role}
+                disabled={pending}
+                onChange={(event) => setRole(event.target.value as CompanyRole | '')}
+                className="ui-input"
+              >
+                <option value="">Không chọn</option>
+                {WORK_ITEM_ROLES.map((choice) => (
+                  <option key={choice} value={choice}>
+                    {companyRoleLabel(choice)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ui-field">
+              Vùng code
+              <input
+                type="text"
+                value={areasText}
+                disabled={pending}
+                placeholder="vd: auth, billing"
+                title={`Cách nhau bằng dấu phẩy, tối đa ${WORK_ITEM_AREAS_MAX} vùng.`}
+                onChange={(event) => setAreasText(event.target.value)}
+                className="ui-input"
+              />
+            </label>
+            <label className="ui-field">
+              Subagent omp
+              <select
+                value={agentName}
+                disabled={pending}
+                title={chosenAgent?.description || 'Không chọn thì dùng subagent mặc định.'}
+                onChange={(event) => setAgentName(event.target.value)}
+                className="ui-input"
+              >
+                <option value="">Mặc định</option>
+                {agents.map((agent) => (
+                  <option key={agent.name} value={agent.name}>
+                    {agent.name}
+                  </option>
+                ))}
+                {agentMissing ? (
+                  <option value={agentName}>{agentName} (không còn trong thư mục)</option>
+                ) : null}
+              </select>
+            </label>
+          </div>
+          {agentMissing ? <Note tone="warn">Subagent này không còn trong thư mục.</Note> : null}
+          {scheduling === undefined ? null : (
+            <>
+              <div className="ui-field">
+                <p id="assign-work-priority">Độ ưu tiên</p>
+                <div
+                  role="group"
+                  aria-labelledby="assign-work-priority"
+                  title="P0 làm trước. Mặc định P2."
+                  className="ui-tabs self-start"
+                >
+                  {PRIORITY_CHOICES.map((choice) => (
+                    <button
+                      key={choice}
+                      type="button"
+                      aria-pressed={priority === choice}
                       disabled={pending}
-                      placeholder="Không bắt buộc"
-                      onChange={(event) => setAcceptance(event.target.value)}
-                      className="resize-y rounded-(--company-radius-sm) bg-well px-2 py-1.5 text-xs text-text disabled:text-text-muted"
-                    />
-                  </label>
-                  {acceptanceTooLong ? (
-                    <p role="alert" className="text-danger">
-                      Xong khi dài quá {WORK_ITEM_ACCEPTANCE_MAX_CHARS} ký tự.
-                    </p>
-                  ) : null}
-                  <div className="flex min-h-0 flex-col gap-1">
-                    <p id="assign-work-waits" className="text-text-muted">
-                      Chờ việc…
-                    </p>
-                    <div
-                      role="group"
-                      aria-labelledby="assign-work-waits"
-                      className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto"
+                      onClick={() => setPriority(choice)}
+                      className="ui-tab min-w-12 disabled:cursor-default"
                     >
-                      {waitItems.length === 0 ? (
-                        <p className="px-2 text-text-muted">Chưa có việc nào đang mở để chờ.</p>
-                      ) : null}
-                      {waitItems.map((item) => {
-                        const selected = dependsOn.includes(item.id);
-                        const full = !selected && dependsOn.length >= WORK_ITEM_DEPENDS_MAX;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            aria-pressed={selected}
-                            disabled={pending || full}
-                            onClick={() => toggleWait(item.id)}
-                            className={`touch-target max-w-full truncate rounded-(--company-radius-sm) px-2 py-1 text-left text-2xs disabled:cursor-default ${selected ? 'company-selected text-text' : 'bg-well text-text-muted hover:bg-hover'}`}
-                          >
-                            {waitItemLabel(item)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {dependsOn.length >= WORK_ITEM_DEPENDS_MAX ? (
-                      <p className="text-2xs text-text-muted">
-                        Chờ tối đa {WORK_ITEM_DEPENDS_MAX} việc.
-                      </p>
-                    ) : null}
-                  </div>
-                </>
-              )}
-              {notice ? (
-                <p role="alert" className="text-danger">
-                  {notice}
-                </p>
+                      {priorityLabel(choice)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="ui-field">
+                Xong khi…
+                <textarea
+                  value={acceptance}
+                  rows={2}
+                  disabled={pending}
+                  placeholder="Không bắt buộc"
+                  aria-invalid={acceptanceTooLong}
+                  onChange={(event) => setAcceptance(event.target.value)}
+                  className="ui-input"
+                />
+              </label>
+              {acceptanceTooLong ? (
+                <Note tone="bad">Xong khi dài quá {WORK_ITEM_ACCEPTANCE_MAX_CHARS} ký tự.</Note>
               ) : null}
-            </div>
-            <div className="flex justify-end gap-1">
-              <CompanyButton type="button" size="sm" onClick={onClose}>
-                Huỷ
-              </CompanyButton>
-              <CompanyButton type="submit" size="sm" variant="accent" disabled={!canSubmit}>
-                {submitLabel}
-              </CompanyButton>
-            </div>
-          </form>
-        </div>
-      </div>
+              <div className="ui-field">
+                <p id="assign-work-waits">Chờ việc…</p>
+                <div
+                  role="group"
+                  aria-labelledby="assign-work-waits"
+                  className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto p-0.5"
+                >
+                  {waitItems.length === 0 ? (
+                    <p className="text-text-muted">Chưa có việc nào đang mở để chờ.</p>
+                  ) : null}
+                  {waitItems.map((item) => {
+                    const selected = dependsOn.includes(item.id);
+                    const full = !selected && dependsOn.length >= WORK_ITEM_DEPENDS_MAX;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={pending || full}
+                        title={full ? `Chờ tối đa ${WORK_ITEM_DEPENDS_MAX} việc.` : undefined}
+                        onClick={() => toggleWait(item.id)}
+                        className="ui-chip min-h-7 disabled:cursor-default disabled:opacity-50"
+                      >
+                        <span>{waitItemLabel(item)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {dependsOn.length >= WORK_ITEM_DEPENDS_MAX ? (
+                  <p className="text-text-muted">Chờ tối đa {WORK_ITEM_DEPENDS_MAX} việc.</p>
+                ) : null}
+              </div>
+            </>
+          )}
+          {notice ? <Note tone="bad">{notice}</Note> : null}
+        </form>
+      </DialogFrame>
     </div>
   );
   return createPortal(dialog, document.body);

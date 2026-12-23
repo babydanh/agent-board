@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes } from 'react';
 
-export type CompanyButtonVariant = 'default' | 'accent';
+export type CompanyButtonVariant = 'default' | 'accent' | 'danger';
 export type CompanyButtonSize = 'sm' | 'md';
 
 export interface CompanyButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -11,6 +11,7 @@ export interface CompanyButtonProps extends ButtonHTMLAttributes<HTMLButtonEleme
 const VARIANT_CLASS: Record<CompanyButtonVariant, string> = {
   default: '',
   accent: 'company-btn-accent',
+  danger: 'text-danger',
 };
 
 const SIZE_CLASS: Record<CompanyButtonSize, string> = {

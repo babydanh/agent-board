@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -17,6 +18,7 @@ import { failureNotice } from '../commandResults.js';
 import type { CompanyClient } from '../companyClient.js';
 import { defaultFolderName, folderNameError } from '../folderName.js';
 import { CompanyButton } from './CompanyButton.js';
+import { DialogFrame, Note } from './ui.js';
 
 export interface FolderNameDialogProps {
   client: CompanyClient;
@@ -36,6 +38,7 @@ export function FolderNameDialog({ client, path, currentName, onClose }: FolderN
   const [notice, setNotice] = useState<string | null>(null);
   const [opener] = useState<Element | null>(() => document.activeElement);
   const inputRef = useRef<HTMLInputElement>(null);
+  const formId = useId();
   const problem = name.trim() === '' ? null : folderNameError(name.trim());
 
   useEffect(() => {
@@ -75,68 +78,53 @@ export function FolderNameDialog({ client, path, currentName, onClose }: FolderN
   const dialog = (
     // The company scale (spacing, text sizes) and reduced motion live on .company-ui.
     <div className="company-ui">
-      <div className="fixed inset-0 z-40 flex items-center justify-center">
-        <button
-          type="button"
-          aria-label="Đóng đổi tên"
-          onClick={onClose}
-          className="absolute inset-0 cursor-default bg-black/40"
-        />
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="folder-name-title"
-          onKeyDown={onKeyDown}
-          className="relative flex w-[min(360px,92vw)] flex-col gap-3 overflow-hidden rounded-(--company-radius-md) bg-panel p-3 text-xs text-text max-md:w-full max-md:rounded-none"
-        >
-          <header className="flex flex-col gap-0.5">
-            <h2 id="folder-name-title" className="text-sm text-text">
-              Đổi tên thư mục
-            </h2>
-            <p className="truncate text-2xs text-text-muted" title={path}>
-              {path}
-            </p>
-          </header>
-          <form onSubmit={save} className="flex flex-col gap-2">
-            <label className="flex flex-col gap-1 text-text-muted">
-              Tên hiển thị
-              <input
-                ref={inputRef}
-                aria-describedby="folder-name-hint"
-                aria-invalid={problem !== null}
-                value={name}
-                disabled={pending}
-                onChange={(event) => setName(event.target.value)}
-                className="touch-target rounded-(--company-radius-sm) bg-well px-2 py-1 text-xs text-text disabled:text-text-muted"
-              />
-            </label>
-            <p
-              id="folder-name-hint"
-              className={`text-2xs ${problem === null ? 'text-text-muted' : 'text-danger'}`}
+      <DialogFrame
+        title="Đổi tên thư mục"
+        titleId="folder-name-title"
+        scrimLabel="Đóng đổi tên"
+        width={360}
+        onClose={onClose}
+        onKeyDown={onKeyDown}
+        foot={
+          <>
+            <CompanyButton type="button" onClick={onClose}>
+              Hủy
+            </CompanyButton>
+            <CompanyButton
+              type="submit"
+              form={formId}
+              variant="accent"
+              disabled={pending || problem !== null}
             >
-              {problem ?? CLEAR_HINT}
-            </p>
-            {notice !== null && (
-              <p role="alert" className="text-danger">
-                {notice}
-              </p>
-            )}
-            <div className="flex justify-end gap-1">
-              <CompanyButton type="button" size="sm" onClick={onClose}>
-                Hủy
-              </CompanyButton>
-              <CompanyButton
-                type="submit"
-                size="sm"
-                variant="accent"
-                disabled={pending || problem !== null}
-              >
-                Lưu
-              </CompanyButton>
-            </div>
-          </form>
-        </div>
-      </div>
+              Lưu
+            </CompanyButton>
+          </>
+        }
+      >
+        <p className="truncate font-mono text-xs text-text-muted" title={path}>
+          {path}
+        </p>
+        <form id={formId} onSubmit={save} className="flex flex-col gap-2">
+          <label className="ui-field">
+            Tên hiển thị
+            <input
+              ref={inputRef}
+              aria-describedby="folder-name-hint"
+              aria-invalid={problem !== null}
+              value={name}
+              disabled={pending}
+              placeholder={defaultFolderName(path)}
+              title={CLEAR_HINT}
+              onChange={(event) => setName(event.target.value)}
+              className="ui-input"
+            />
+          </label>
+          <p id="folder-name-hint" className={problem === null ? 'sr-only' : 'text-xs text-danger'}>
+            {problem ?? CLEAR_HINT}
+          </p>
+          {notice !== null && <Note tone="bad">{notice}</Note>}
+        </form>
+      </DialogFrame>
     </div>
   );
 
