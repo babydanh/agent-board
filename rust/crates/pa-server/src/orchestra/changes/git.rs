@@ -16,12 +16,12 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FAILED: &str = "Không đọc được thay đổi bằng git";
 
 /// What git printed, cut at [`MAX_OUTPUT`].
-pub(super) struct Output {
-    pub(super) text: String,
+pub(in crate::orchestra) struct Output {
+    pub(in crate::orchestra) text: String,
 }
 
 /// `git -C dir args…`. Exit 1 counts as success: `diff --no-index` says "differs" with it.
-pub(super) async fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
+pub(in crate::orchestra) async fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new("git");
     command
         // Reading must not take locks a running job needs, nor start anything the repository's

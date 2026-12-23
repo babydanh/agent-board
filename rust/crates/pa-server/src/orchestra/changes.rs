@@ -1,6 +1,6 @@
 //! F1: what a job changed in its own worktree, read with git while somebody looks.
 
-mod git;
+pub(super) mod git;
 mod parse;
 
 use std::path::{Path, PathBuf};
