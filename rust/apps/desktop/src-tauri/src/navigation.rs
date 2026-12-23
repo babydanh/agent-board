@@ -13,8 +13,8 @@ pub fn allowed(url: &Url, port: u16) -> bool {
 }
 
 /// Whether the page at `url` gets what it asks the web view for: the microphone, for the message box,
-/// and only for the page this app serves. Without an answer WebView2 would ask the user in a prompt
-/// of its own, for a camera or a location too.
+/// and only for the page this app serves. Without an answer the web view would ask the user in a
+/// prompt of its own, for a camera or a location too.
 pub fn grants(kind: PermissionKind, url: &Url, port: u16) -> bool {
     kind == PermissionKind::Microphone && allowed(url, port)
 }

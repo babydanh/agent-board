@@ -145,8 +145,8 @@ async fn a_session_opened_again_after_the_take_over_is_refused_at_the_first_mess
 
     age(&claude_file(&lab, ONE), Duration::from_hours(1));
     ask(&mut ws, "s3", &send).await;
-    let sent = until(&mut ws, |m| m["commandId"] == "s3").await;
-    assert_eq!(sent["type"], "ack", "{sent}");
+    let taken = until(&mut ws, |m| m["commandId"] == "s3").await;
+    assert_eq!(taken["type"], "ack", "{taken}");
     lab.end().await;
 }
 
