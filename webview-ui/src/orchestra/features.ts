@@ -85,7 +85,9 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   accounts: {},
 
   // F5
-  terminal: {},
+  terminal: {
+    conductorTab: { label: 'Terminal', load: () => import('./terminal/TerminalTab.js') },
+  },
 
   // F6
   sessions: {},

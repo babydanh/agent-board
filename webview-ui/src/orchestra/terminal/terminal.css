@@ -1,0 +1,39 @@
+/* A shell needs more columns than a conversation. */
+.stage:has(.terminal) {
+  --sheet: min(760px, 100%);
+}
+
+.terminal {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminalBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 2px 12px 2px 18px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.terminalScreen {
+  /* xterm measures the width inside the border. */
+  box-sizing: content-box;
+  flex: 1;
+  min-height: 0;
+  margin: 0 12px 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--stage);
+}
+
+.terminalScreen .xterm {
+  padding: 6px 0 0 8px;
+}
