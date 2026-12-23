@@ -1,6 +1,7 @@
-//! The Orchestra desktop app: serves the page and its socket in this process
-//! ([`pa_server::orchestra`]) and shows them in a window. One instance, tray menu. Closing the
-//! window drops its web view and frees its memory; the conductors keep working.
+//! The Orchestra desktop app: serves the page and the conductors' socket in this process
+//! ([`pa_server::orchestra`]) and shows them in a window. The Board is a process of its own: the one
+//! that already runs, else the engine beside this program. One instance, tray menu. Closing the
+//! window drops its web view and frees its memory; the conductors and the Board keep working.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]

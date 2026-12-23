@@ -24,6 +24,7 @@ allure-results/
 allure-report/
 
 # Build artifacts
+rust/apps/desktop/src-tauri/binaries/
 *.vsix
 *.map
 

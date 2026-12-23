@@ -12,6 +12,7 @@ mod shared;
 mod socket;
 
 mod accounts;
+mod board;
 mod changes;
 mod desktop;
 mod engines;
@@ -19,6 +20,7 @@ mod history;
 mod library;
 mod machines;
 mod omp;
+mod relay;
 mod sessions;
 mod share;
 mod terminal;
@@ -46,8 +48,9 @@ use pa_services::herdr::HerdrSettings;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
+pub use self::board::{Board, BoardSettings, Engine, Target};
 pub use self::desktop::StartWithSystem;
 use self::feature::{Context, Spec};
 use self::registry::Registry;
@@ -74,12 +77,14 @@ const FEATURES: [Spec; 12] = [
 /// Open sockets at once.
 pub const MAX_SOCKETS: usize = 16;
 const FILE_NAME: &str = "orchestra.json";
+/// The page of the canvas in `dist/webview`; the folder's `index.html` is the Board as it was.
+const CANVAS: &str = "canvas.html";
 /// How long open requests get to finish after a shutdown is asked.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// How long an idle Claude process stays, so a quick follow-up does not wait for a new start.
 const IDLE: Duration = Duration::from_mins(1);
 /// No inline script; inline style attributes place the nodes of the canvas.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// What the server starts from.
 #[derive(Debug, Clone)]
@@ -106,6 +111,8 @@ pub struct Config {
     pub claude_home: PathBuf,
     /// Where herdr is reached; `None` never looks for it.
     pub herdr: Option<HerdrSettings>,
+    /// The Board behind the page: with one, `static_dir` is `dist/webview` and its canvas the page.
+    pub board: Option<BoardSettings>,
     /// Where speech is turned into text, and how its key is looked up.
     pub voice: pa_services::Settings,
 }
@@ -129,6 +136,7 @@ impl Config {
             omp: None,
             shell: None,
             start_with_system: None,
+            board: None,
         }
     }
 }
@@ -143,6 +151,7 @@ pub struct Running {
     server: JoinHandle<io::Result<()>>,
     service: Arc<Service>,
     features: Arc<Registry>,
+    board: Option<Arc<Board>>,
 }
 
 struct Shared {
@@ -151,6 +160,7 @@ struct Shared {
     seats: Arc<Semaphore>,
     service: Arc<Service>,
     features: Arc<Registry>,
+    board: Option<Arc<Board>>,
     stop: watch::Receiver<bool>,
 }
 
@@ -176,7 +186,15 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         })),
     })
     .await?;
-    let static_files = ServeDir::new(&config.static_dir);
+    let board = config
+        .board
+        .clone()
+        .map(|settings| Arc::new(Board::new(config.home.clone(), settings)));
+    let mut pages = Router::new().fallback_service(ServeDir::new(&config.static_dir));
+    if board.is_some() {
+        let canvas = ServeFile::new(config.static_dir.join(CANVAS));
+        pages = relay::routes().route_service("/", canvas).merge(pages);
+    }
     let features = Arc::new(Registry::new(
         FEATURES.into(),
         Context {
@@ -191,12 +209,13 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         seats: Arc::new(Semaphore::new(MAX_SOCKETS)),
         service: Arc::clone(&service),
         features: Arc::clone(&features),
+        board: board.clone(),
         stop: stopped.clone(),
     });
     let router = Router::new()
         .route("/api/health", get(health))
         .route("/ws/orchestra", get(socket::route))
-        .fallback_service(static_files)
+        .merge(pages)
         .layer(middleware::from_fn_with_state(Arc::clone(&shared), guard))
         .with_state(shared);
     let server = axum::serve(listener, router).with_graceful_shutdown(asked(stopped));
@@ -207,6 +226,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         server: tokio::spawn(server.into_future()),
         service,
         features,
+        board,
     })
 }
 
@@ -215,6 +235,12 @@ impl Running {
     #[must_use]
     pub fn service(&self) -> &Arc<Service> {
         &self.service
+    }
+
+    /// The Board behind the page, if the app has one. [`Self::shutdown`] leaves it running.
+    #[must_use]
+    pub fn board(&self) -> Option<&Arc<Board>> {
+        self.board.as_ref()
     }
 
     /// Ends the sockets, the features and the Claude processes, saves, and frees the port.

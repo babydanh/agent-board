@@ -1,27 +1,41 @@
-//! Where the built page is: bundled in an installed app; in a debug build, also the repository's
-//! `dist/orchestra`.
+//! Where the parts of the Board are: bundled in an installed app; in a debug build, also the
+//! repository's `dist`.
 
 use std::path::{Path, PathBuf};
 
-/// The page inside the resource folder (`tauri.conf.json`).
-const BUNDLED: &str = "page";
+/// The Board's `dist` inside the resource folder (`tauri.conf.json`).
+const BUNDLED: &str = "board";
+/// The page that opens; its folder is the page's.
+const PAGE: &str = "webview/canvas.html";
+/// The engine's program, beside the app's own (`tauri.bundle.json`; cargo puts both in one folder).
+const ENGINE: &str = if cfg!(windows) {
+    "pixel-agents.exe"
+} else {
+    "pixel-agents"
+};
 /// The build machine's path, so a release build never uses it.
 #[cfg(debug_assertions)]
-const REPOSITORY: Option<&str> = Some(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../../dist/orchestra"
-));
+const REPOSITORY: Option<&str> = Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../dist"));
 #[cfg(not(debug_assertions))]
 const REPOSITORY: Option<&str> = None;
 
-/// The folder that holds the page's `index.html`.
+/// The Board's `dist` folder.
 pub fn find(resources: Option<&Path>) -> Result<PathBuf, String> {
     let bundled = resources.map(|dir| dir.join(BUNDLED));
     [bundled, REPOSITORY.map(PathBuf::from)]
         .into_iter()
         .flatten()
-        .find(|dir| dir.join("index.html").is_file())
+        .find(|dir| dir.join(PAGE).is_file())
         .ok_or_else(|| "Bản cài này thiếu giao diện. Hãy cài lại app.".to_owned())
+}
+
+/// The Board engine's program.
+pub fn engine() -> Result<PathBuf, String> {
+    std::env::current_exe()
+        .map(|app| app.with_file_name(ENGINE))
+        .ok()
+        .filter(|program| program.is_file())
+        .ok_or_else(|| "Bản cài này thiếu Board. Hãy cài lại app.".to_owned())
 }
 
 #[cfg(test)]
@@ -31,11 +45,11 @@ mod tests {
     #[test]
     fn the_bundled_page_comes_first() {
         let root = std::env::temp_dir().join(format!("orchestra-page-{}", std::process::id()));
-        let page = root.join(BUNDLED);
-        std::fs::create_dir_all(&page).unwrap();
-        std::fs::write(page.join("index.html"), "").unwrap();
+        let board = root.join(BUNDLED);
+        std::fs::create_dir_all(board.join("webview")).unwrap();
+        std::fs::write(board.join(PAGE), "").unwrap();
         let found = find(Some(&root));
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(found, Ok(page));
+        assert_eq!(found, Ok(board));
     }
 }

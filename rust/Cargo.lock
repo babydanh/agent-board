@@ -2720,6 +2720,8 @@ dependencies = [
  "base64 0.23.1",
  "futures-util",
  "getrandom 0.3.4",
+ "hyper",
+ "hyper-util",
  "pa-domain",
  "pa-orchestra",
  "pa-os",
@@ -2735,6 +2737,7 @@ dependencies = [
  "tower",
  "tower-http",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

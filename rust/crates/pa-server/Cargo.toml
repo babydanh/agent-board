@@ -13,6 +13,9 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 base64.workspace = true
 # UUID v4 tokens and socket ids from the OS CSPRNG (as Node's crypto.randomUUID).
 getrandom.workspace = true
+# The relay to the Board (orchestra/relay.rs): the http1 client axum's own hyper already brings.
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 pa-domain = { path = "../pa-domain" }
 pa-orchestra = { path = "../pa-orchestra" }
 pa-os = { path = "../pa-os" }
@@ -29,6 +32,10 @@ tokio = { workspace = true, features = ["fs", "macros", "net", "process", "rt-mu
 tower-http = { version = "0.6.11", default-features = false, features = ["fs"] }
 # WHATWG URL parsing, the same rules as Node's URL for Origin, Host and ?token=.
 url = "2.5.9"
+
+[target.'cfg(windows)'.dependencies]
+# The Board engine is started without a console window.
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 # The stand-in for the claude command line, for tests/orchestra.rs. Never installed.
 [[bin]]

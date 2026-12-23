@@ -41,7 +41,9 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../../../dist/orchestra/": "page/"
+      "../../../../dist/webview/": "board/webview/",
+      "../../../../dist/company-omp-bridge.mjs": "board/company-omp-bridge.mjs",
+      "../../../../dist/company-pty-host.js": "board/company-pty-host.js"
     }
   },
   "mainBinaryName": "Orchestra"

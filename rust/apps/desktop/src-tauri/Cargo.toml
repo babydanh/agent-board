@@ -1,7 +1,7 @@
 [package]
 name = "pa-desktop"
 version = "0.1.0"
-description = "Orchestra desktop app: the lean server and its page in one process."
+description = "Orchestra desktop app: the canvas of the Board, its conductors, and the Board engine beside it."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -17,7 +17,7 @@ tauri = { version = "2.13.1", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-single-instance = "2.5.5"
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 # Start with Windows: one value of the user's own Run key, safe calls only.

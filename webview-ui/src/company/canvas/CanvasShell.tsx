@@ -336,14 +336,15 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     </>
                   ) : (
                     <>
-                      {orchestras.some((entry) => entry.jobs.length > 0) && (
-                        <ConductorKanban
-                          client={conductorClient}
-                          orchestras={orchestras}
-                          target={conductor}
-                          onOpen={openConductor}
-                        />
-                      )}
+                      {activePage === 'board' &&
+                        orchestras.some((entry) => entry.jobs.length > 0) && (
+                          <ConductorKanban
+                            client={conductorClient}
+                            orchestras={orchestras}
+                            target={conductor}
+                            onOpen={openConductor}
+                          />
+                        )}
                       <ShellBoard client={client} shell={shell} />
                       <div className="cv-dock cv-dock--below">
                         <ShellComposer client={client} shell={shell} />

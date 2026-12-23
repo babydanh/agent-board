@@ -4,10 +4,12 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use pa_server::orchestra::{self, Config, Running};
+use pa_server::orchestra::{self, Board, BoardSettings, Config, Engine, Running};
 use tauri::async_runtime::{self, Mutex};
 use tauri::{AppHandle, Manager as _, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
+use tauri_plugin_dialog::{
+    DialogExt as _, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 use tauri_plugin_notification::NotificationExt as _;
 
 use crate::page;
@@ -17,6 +19,11 @@ use crate::waiting::{self, Notice};
 const MAIN_WINDOW: &str = "main";
 /// Kept across starts: the page's remembered choices belong to its address.
 const PORT: u16 = 3198;
+/// The Board's usual port. Holding it also keeps a Board started by hand from being a second one.
+const BOARD_PORT: u16 = 3197;
+/// The installed app. A build under another name is a trial: it takes free ports, so it never meets
+/// the user's own.
+const INSTALLED: &str = "com.pixel-agents.orchestra";
 
 /// Holding the lock is having the only start, restart or quit in flight.
 #[derive(Default)]
@@ -54,7 +61,7 @@ pub fn start_in_tray(app: &AppHandle) {
     });
 }
 
-/// Tray "Khởi động lại": ends every conductor's process and starts afresh.
+/// Tray "Khởi động lại": ends every conductor's process and starts afresh. The Board goes on.
 /// A click while another start is in flight does nothing.
 pub fn restart(app: &AppHandle) {
     let app = app.clone();
@@ -71,19 +78,65 @@ pub fn restart(app: &AppHandle) {
     });
 }
 
-/// Tray "Thoát": saves, ends every conductor's process, then exits.
+/// Tray "Thoát". The Board's agents end with it, so when this app started the Board the user is asked
+/// first; a Board somebody else started just goes on.
 pub fn quit(app: &AppHandle) {
     let app = app.clone();
     async_runtime::spawn(async move {
-        let server = app.state::<Server>();
-        let mut running = server.running.lock().await;
-        if let Some(old) = running.take() {
-            old.shutdown().await;
-        }
-        // Never released: `exit` only asks the event loop, and nothing may start until it obeys.
-        std::mem::forget(running);
-        app.exit(0);
+        let board = {
+            let server = app.state::<Server>();
+            let running = server.running.lock().await;
+            running.as_ref().and_then(|server| server.board().cloned())
+        };
+        let end_board = match board {
+            Some(board) if board.is_ours().await => match ask(&app).await {
+                Some(end) => end.then_some(board),
+                None => return,
+            },
+            _ => None,
+        };
+        end(&app, end_board).await;
     });
+}
+
+/// Whether the agents are to stop too; `None` when the user stays.
+async fn ask(app: &AppHandle) -> Option<bool> {
+    const GO_ON: &str = "Để agent chạy tiếp";
+    const STOP: &str = "Dừng hết";
+    let (tell, told) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message("Dừng luôn các agent của Board? Phiên bị dừng mở lại được sau.")
+        .title("Thoát Orchestra")
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            GO_ON.to_owned(),
+            STOP.to_owned(),
+            "Huỷ".to_owned(),
+        ))
+        .show_with_result(|result| {
+            let _ = tell.send(result);
+        });
+    match told.await.ok()? {
+        MessageDialogResult::Yes => Some(false),
+        MessageDialogResult::No => Some(true),
+        MessageDialogResult::Custom(label) if label == GO_ON => Some(false),
+        MessageDialogResult::Custom(label) if label == STOP => Some(true),
+        _ => None,
+    }
+}
+
+/// Saves, ends every conductor's process and `board`, then exits.
+async fn end(app: &AppHandle, board: Option<Arc<Board>>) {
+    let server = app.state::<Server>();
+    let mut running = server.running.lock().await;
+    if let Some(old) = running.take() {
+        old.shutdown().await;
+    }
+    if let Some(board) = board {
+        board.stop().await;
+    }
+    // Never released: `exit` only asks the event loop, and nothing may start until it obeys.
+    std::mem::forget(running);
+    app.exit(0);
 }
 
 /// The server, started when none runs.
@@ -103,6 +156,11 @@ async fn ready<'a>(
 
 async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), String> {
     let server = ready(app, running).await?;
+    if let Some(board) = server.board().cloned() {
+        // The page asks for it too; asked now it is ready sooner, and a failure is said once.
+        let app = app.clone();
+        async_runtime::spawn(async move { report(&app, board.target().await.map(drop)) });
+    }
     // The address carries the token: never log it.
     let url: Url = server
         .token_url
@@ -112,10 +170,19 @@ async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), Stri
 }
 
 async fn start(app: &AppHandle) -> Result<Running, String> {
-    let page = page::find(app.path().resource_dir().ok().as_deref())?;
+    let dist = page::find(app.path().resource_dir().ok().as_deref())?;
     let home = std::env::home_dir().ok_or("Không tìm thấy thư mục home.")?;
-    let mut config = Config::new(home, page);
-    config.port = PORT;
+    let mut config = Config::new(home, dist.join("webview"));
+    let installed = app.config().identifier == INSTALLED;
+    config.port = if installed { PORT } else { 0 };
+    config.board = Some(BoardSettings {
+        engine: Some(Engine {
+            program: page::engine()?,
+            dist,
+            args: Vec::new(),
+        }),
+        port: if installed { BOARD_PORT } else { 0 },
+    });
     #[cfg(windows)]
     {
         config.start_with_system = crate::autostart::at_sign_in();
