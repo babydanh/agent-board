@@ -10,9 +10,16 @@
 }
 
 .elsePop em {
+  margin-left: 6px;
   color: var(--ask);
   font-style: normal;
   font-size: 12px;
+}
+
+.elsePop small {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
 
 .elsePop form,
@@ -26,6 +33,17 @@
 }
 
 .elsePop form label {
-  color: var(--dim);
-  font-size: 13px;
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+@media (max-width: 767px) {
+  .elsePop {
+    top: 8%;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    border-radius: 18px 18px 0 0;
+  }
 }

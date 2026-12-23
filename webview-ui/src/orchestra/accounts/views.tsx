@@ -58,7 +58,8 @@ export function AccountList({ accounts, trouble, current, busy, onChoose }: List
             disabled={busy}
             onClick={() => onChoose(account.id)}
           >
-            {label(account)}
+            {account.name}
+            {STATE[account.state] && <small>{STATE[account.state]}</small>}
           </button>
         ))}
       </div>

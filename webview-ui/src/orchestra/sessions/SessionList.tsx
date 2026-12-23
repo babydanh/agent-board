@@ -24,8 +24,10 @@ function Session({ session: s, onRead, onTake }: { session: OrchestraSession } &
         </p>
         <p>
           <small title={s.folder}>
-            {folderOf(s.folder)} · {s.engine === 'omp' ? 'omp' : 'Claude Code'}
-            {s.source === 'herdr' && ' · herdr'} · {when(s.updatedAt)}
+            <span>{folderOf(s.folder)}</span>
+            <span>{s.engine === 'omp' ? 'omp' : 'Claude Code'}</span>
+            {s.source === 'herdr' && <span>herdr</span>}
+            <span>{when(s.updatedAt)}</span>
           </small>
           {s.live && <em> đang chạy</em>}
         </p>

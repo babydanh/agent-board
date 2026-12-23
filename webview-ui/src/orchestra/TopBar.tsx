@@ -40,15 +40,19 @@ interface Props {
 export function TopBar({ orchestra, count, view, onView }: Props) {
   const readOnly = useOrchestra((s) => s.readOnly);
   const active = orchestra?.state === 'running' || orchestra?.state === 'asking';
-  const text = orchestra
-    ? `${folderName(orchestra.folder)} · ${info(orchestra)}`
-    : `${count} nhạc trưởng`;
   return (
     <header className="bar">
       <h1>{orchestra ? orchestra.name : count ? 'Tất cả' : 'Orchestra'}</h1>
       {count > 0 && (
         <span className="info" aria-live="polite" title={orchestra?.folder}>
-          {text}
+          {orchestra ? (
+            <>
+              <span>{folderName(orchestra.folder)}</span>
+              <span>{info(orchestra)}</span>
+            </>
+          ) : (
+            `${count} nhạc trưởng`
+          )}
         </span>
       )}
       {orchestra && active && !readOnly && <StopButton key={orchestra.id} orchestra={orchestra} />}

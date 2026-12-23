@@ -9,15 +9,12 @@
   place-items: center;
   width: 34px;
   height: 34px;
-  padding: 0;
-  border: 0;
   border-radius: 9px;
-  background: none;
   color: var(--dim);
 }
 
 .mic:hover {
-  background: var(--up);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -39,18 +36,29 @@
   right: 0;
   bottom: calc(100% + 6px);
   width: min(320px, 100%);
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--node);
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--up);
+  box-shadow: 0 0 0 1px var(--line);
   text-align: left;
 }
 
 .micPop p {
   margin: 0 0 8px;
-  font-size: 13px;
 }
 
 .micPop .b {
   margin-right: 6px;
+  background: var(--hover);
+}
+
+.micPop .b.p {
+  background: var(--accent);
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .mic {
+    width: 44px;
+    height: 44px;
+  }
 }

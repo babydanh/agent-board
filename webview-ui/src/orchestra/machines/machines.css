@@ -1,5 +1,16 @@
 .pane textarea {
   height: auto;
-  padding: 8px 11px;
   resize: vertical;
+}
+
+.pane .work {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--up);
+  color: var(--soft);
+}
+
+.pane .work b {
+  color: var(--text);
+  font-weight: 600;
 }

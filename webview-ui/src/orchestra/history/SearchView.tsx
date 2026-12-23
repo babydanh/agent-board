@@ -30,7 +30,7 @@ function Hit({ hit, onOpen, onRead }: { hit: OrchestraHit } & SearchViewProps) {
       <div>
         <p>
           <small>{KIND_WORD[hit.kind]}</small> <b>{hit.title}</b>
-          {hit.at !== undefined && <small> · {when(hit.at)}</small>}
+          {hit.at !== undefined && <small>{when(hit.at)}</small>}
         </p>
         <p>{hit.snippet}</p>
       </div>

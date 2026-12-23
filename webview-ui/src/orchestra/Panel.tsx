@@ -16,6 +16,7 @@ import type {
   OrchestraLogLine,
 } from '../../../core/src/orchestra.js';
 import { Ask } from './Ask.js';
+import { Avatar } from './Avatar.js';
 import { LOOKS } from './constants.js';
 import { type PanelTarget, useClient, useCommand, useOrchestra } from './hooks.js';
 import { Icon } from './Icon.js';
@@ -250,7 +251,7 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
         <p>Xoá {o.name}? Tệp dự án vẫn còn.</p>
         <button
           type="button"
-          className="b"
+          className="b d"
           disabled={command.busy}
           onClick={() => void command.run({ type: 'remove', id: o.id })}
         >
@@ -265,6 +266,7 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
   }
   return (
     <>
+      <Avatar look={o.look} />
       <h2 title={o.folder}>{o.name}</h2>
       {!readOnly && (
         <>
@@ -313,7 +315,14 @@ export function Panel({ orchestra: o, job, onOpen, onClose, actions }: PanelProp
       aria-label={job ? 'Chi tiết việc' : `Trò chuyện với ${o.name}`}
     >
       <header>
-        {job ? <h2>{job.title}</h2> : <ConductorTitle key={o.id} orchestra={o} />}
+        {job ? (
+          <>
+            <Avatar look={o.look} />
+            <h2>{job.title}</h2>
+          </>
+        ) : (
+          <ConductorTitle key={o.id} orchestra={o} />
+        )}
         {actions}
         <button type="button" className="x" ref={close} aria-label="Đóng" onClick={onClose}>
           <Icon name="close" />

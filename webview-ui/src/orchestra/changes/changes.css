@@ -1,13 +1,13 @@
 .changes p {
   margin: 6px 0;
-  font: 14px/1.55 var(--sans);
+  font: 13px/1.5 var(--words);
   color: var(--dim);
 }
 
 .changes .back {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  justify-content: flex-start;
+  max-width: 100%;
+  white-space: normal;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -22,9 +22,8 @@
   display: flex;
   gap: 8px;
   width: 100%;
-  padding: 5px 4px;
-  border: 0;
-  background: none;
+  padding: 5px 8px;
+  border-radius: 10px;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -55,5 +54,5 @@
 .changes .diff {
   margin: 8px 0;
   overflow: auto;
-  font: 12px/1.5 var(--mono);
+  font: 12px/1.55 var(--mono);
 }

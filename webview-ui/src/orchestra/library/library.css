@@ -6,16 +6,15 @@
   right: 0;
   max-height: min(260px, 40vh);
   overflow: auto;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--node);
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--up);
+  box-shadow: 0 0 0 1px var(--line);
   text-align: left;
 }
 
 .commands p {
   margin: 4px 8px;
-  font-size: 13px;
 }
 
 .commands ul {
@@ -30,17 +29,18 @@
   align-items: baseline;
   gap: 0 8px;
   width: 100%;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
+  padding: 5px 10px;
+  border-radius: 9px;
   text-align: left;
-  font-size: 13px;
 }
 
 .commands button:hover,
 .commands button:focus-visible {
-  background: var(--up);
+  background: var(--hover);
+}
+
+.commands b {
+  font-weight: 600;
 }
 
 .commands small {
@@ -50,6 +50,7 @@
 .commands span {
   width: 100%;
   color: var(--dim);
+  font-size: 12px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
