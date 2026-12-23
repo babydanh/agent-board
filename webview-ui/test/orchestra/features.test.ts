@@ -40,6 +40,21 @@ describe('a request of a feature', () => {
   });
 });
 
+describe('a slow request', () => {
+  it('waits as long as the connection lasts', async () => {
+    vi.useFakeTimers();
+    const { client, last } = connect([]);
+    let result: unknown;
+    void client.request('desktop.pickFolder', {}).then((value) => (result = value));
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(result).toBeUndefined();
+    last().drop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result).toMatchObject({ ok: false });
+    vi.useRealTimers();
+  });
+});
+
 describe('a topic', () => {
   it('pushes until it is closed', () => {
     const { client, last } = connect([]);

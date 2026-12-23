@@ -2,8 +2,10 @@
 
 ## 1. Seams (home machine, first)
 
-- [ ] 1.1 Contract types and samples for F1-F12. Files: `core/src/orchestra.ts`, `contract/orchestra/*`.
+- [x] 1.1 Contract types and samples for F1-F12. Files: `core/src/orchestra.ts`, `contract/orchestra/*`.
+      Done: `cargo test -p pa-orchestra -p pa-server` exit 0, `npx vitest run` exit 0 (1892 tests), `npx tsc -b` exit 0.
 - [ ] 1.2 Server seam and page seam, with one feature (F2) through them as the proof. Tiêu chí: `cargo test -p pa-orchestra -p pa-server`, tsc, eslint, vitest exit 0.
+      Done (Linux): `cargo fmt --check`, `cargo clippy -p pa-orchestra -p pa-server --all-targets -- -D warnings`, `cargo test -p pa-orchestra -p pa-server`, `npx tsc -b`, `npx eslint .`, `npx vitest run`, `npm run build:webview` all exit 0. Reviewer: no P0/P1, 5 P2 fixed. Not run on Windows.
 
 ## 2. Cloud lane A: conductors
 

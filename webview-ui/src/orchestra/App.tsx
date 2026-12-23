@@ -5,7 +5,7 @@ import { Avatar } from './Avatar.js';
 import { Canvas, Overview } from './Canvas.js';
 import { LOOKS } from './constants.js';
 import { CreateForm } from './CreateForm.js';
-import { type PanelTarget, useOrchestra } from './hooks.js';
+import { GoContext, type PanelTarget, useOrchestra } from './hooks.js';
 import { Icon } from './Icon.js';
 import { Kanban } from './Kanban.js';
 import { MessageForm } from './MessageForm.js';
@@ -115,6 +115,17 @@ export function App() {
     },
     [leave],
   );
+  const openPanel = panel.open;
+  /** For the features: the conductor becomes the current one and its panel opens. */
+  const go = useCallback(
+    (target: PanelTarget) => {
+      setSearching(false);
+      setCreating(false);
+      pick(target.id);
+      openPanel(target);
+    },
+    [pick, openPanel],
+  );
   const endCreate = useCallback(() => {
     setCreating(false);
     addButton.current?.focus();
@@ -149,91 +160,89 @@ export function App() {
   }, [creating, searching, readOnly, endCreate, close]);
 
   return (
-    <div className="app" data-look={(current?.look ?? 0) % LOOKS}>
-      <TopBar
-        orchestra={showAll ? null : (current ?? null)}
-        count={orchestras.length}
-        view={view}
-        onView={showAll ? setAllView : setOneView}
-      />
-      <Rail
-        orchestras={orchestras}
-        current={showAll ? null : (current?.id ?? '')}
-        addRef={addButton}
-        onPick={pick}
-        onAll={() => {
-          setAll(true);
-          leave();
-        }}
-        onAdd={readOnly ? undefined : () => setCreating(true)}
-      />
-      <main className="stage" ref={stage}>
-        {current && view === 'kanban' && (
-          <Kanban
-            orchestras={showAll ? orchestras : [current]}
-            all={showAll}
-            selected={panel.target}
-            onOpen={panel.open}
-          />
-        )}
-        {showAll && view === 'canvas' && <Overview orchestras={orchestras} onPick={pick} />}
-        {current && !showAll && view === 'canvas' && (
-          <Canvas
-            key={current.id}
-            orchestra={current}
-            selected={panel.target}
-            onOpen={panel.open}
-          />
-        )}
-        {showAll && !readOnly && <Slot name="allView" props={{ orchestras }} />}
-        {current && (
-          <MessageForm
-            className="dock"
-            hidden={showAll}
-            orchestra={current}
-            placeholder={`Giao việc cho ${current.name}`}
-            before={
-              <button
-                type="button"
-                className="sayAv"
-                aria-label={`Xem trò chuyện với ${current.name}`}
-                onClick={() => panel.open({ id: current.id })}
-              >
-                <Avatar look={current.look} />
+    <GoContext value={go}>
+      <div className="app" data-look={(current?.look ?? 0) % LOOKS}>
+        <TopBar
+          orchestra={showAll ? null : (current ?? null)}
+          count={orchestras.length}
+          view={view}
+          onView={showAll ? setAllView : setOneView}
+        />
+        <Rail
+          orchestras={orchestras}
+          current={showAll ? null : (current?.id ?? '')}
+          addRef={addButton}
+          onPick={pick}
+          onAll={() => {
+            setAll(true);
+            leave();
+          }}
+          onAdd={readOnly ? undefined : () => setCreating(true)}
+        />
+        <main className="stage" ref={stage}>
+          {current && view === 'kanban' && (
+            <Kanban
+              orchestras={showAll ? orchestras : [current]}
+              all={showAll}
+              selected={panel.target}
+              onOpen={panel.open}
+            />
+          )}
+          {showAll && view === 'canvas' && <Overview orchestras={orchestras} onPick={pick} />}
+          {current && !showAll && view === 'canvas' && (
+            <Canvas
+              key={current.id}
+              orchestra={current}
+              selected={panel.target}
+              onOpen={panel.open}
+            />
+          )}
+          {showAll && !readOnly && <Slot name="allView" props={{ orchestras }} />}
+          {current && (
+            <MessageForm
+              className="dock"
+              hidden={showAll}
+              orchestra={current}
+              placeholder={`Giao việc cho ${current.name}`}
+              before={
+                <button
+                  type="button"
+                  className="sayAv"
+                  aria-label={`Xem trò chuyện với ${current.name}`}
+                  onClick={() => panel.open({ id: current.id })}
+                >
+                  <Avatar look={current.look} />
+                </button>
+              }
+            >
+              <button type="submit" className="go" aria-label="Giao việc">
+                <Icon name="send" />
               </button>
-            }
-          >
-            <button type="submit" className="go" aria-label="Giao việc">
-              <Icon name="send" />
-            </button>
-          </MessageForm>
-        )}
-        {ready && !readOnly && (creating || !current) && (
-          <CreateForm
-            first={!current}
-            onCreated={(before) => {
-              setKnown(before);
-              setCreating(false);
-            }}
-            onClose={endCreate}
-          />
-        )}
-        {panel.shown && <Panel {...panel.shown} onOpen={panel.open} onClose={close} />}
-        {searching && (
-          <Slot
-            name="search"
-            props={{
-              onClose: () => setSearching(false),
-              onOpen: (target) => {
-                setSearching(false);
-                pick(target.id);
-                panel.open(target);
-              },
-            }}
-          />
-        )}
-        <Connection />
-      </main>
-    </div>
+            </MessageForm>
+          )}
+          {ready && !readOnly && (creating || !current) && (
+            <CreateForm
+              first={!current}
+              onCreated={(before) => {
+                setKnown(before);
+                setCreating(false);
+              }}
+              onClose={endCreate}
+            />
+          )}
+          {panel.shown && <Panel {...panel.shown} onOpen={panel.open} onClose={close} />}
+          {searching && (
+            <Slot
+              name="search"
+              props={{
+                onClose: () => setSearching(false),
+                onOpen: go,
+              }}
+            />
+          )}
+          <Connection />
+        </main>
+      </div>
+    </GoContext>
   );
 }

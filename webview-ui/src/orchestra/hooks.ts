@@ -34,6 +34,10 @@ export function useCommand() {
 
 export type PanelTarget = { id: string; jobId?: string };
 
+/** Shows a conductor, or one of its jobs, from anywhere in the page. */
+export const GoContext = createContext<(target: PanelTarget) => void>(() => {});
+export const useGo = () => useContext(GoContext);
+
 function watchVisibility(changed: () => void): () => void {
   document.addEventListener('visibilitychange', changed);
   return () => document.removeEventListener('visibilitychange', changed);

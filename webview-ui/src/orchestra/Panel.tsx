@@ -177,7 +177,7 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose'>) {
         </div>
       )}
       {Body ? (
-        <Part>
+        <Part key={tab}>
           <Body orchestra={o} job={job!} />
         </Part>
       ) : (

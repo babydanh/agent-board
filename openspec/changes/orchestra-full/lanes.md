@@ -30,11 +30,11 @@ These services read the REAL user home, not `Config.home` (except `LedgerSetting
 
 - `usage.limits [force]` of the service `usage`; the only source is `omp usage --json --redact`. It asks back `usage.command` for `{file, args, cwd}`. Cache 60 s, also when forced; 20 s limit; no timer of its own.
 - `usedFraction` is 0..1, `resetAt` is ISO text; a window may have no share: unknown, never 0 or 100.
-- `company::omp::omp_command` also wants the Board's bridge and PTY files; `orchestra/usage.rs` shows how to find omp without them.
+- `company::omp::omp_command` also wants the Board's bridge and PTY files; `orchestra/omp.rs` `command(config)` finds omp without them.
 
 ### F3 engines
 
-- `R/pa-domain/src/company/native_launch.rs:302` `resolve_native_launch` finds omp (`OMP_CLI_ENTRY`, else the package `@oh-my-pi/pi-coding-agent` beside the app or in `%APPDATA%/npm`, run by Bun). `orchestra/usage.rs` `omp_command` wraps it: share that function.
+- `R/pa-domain/src/company/native_launch.rs:302` `resolve_native_launch` finds omp (`OMP_CLI_ENTRY`, else the package `@oh-my-pi/pi-coding-agent` beside the app or in `%APPDATA%/npm`, run by Bun). `orchestra/omp.rs` `command(config)` wraps it: share that function.
 - Print mode, pure: `R/pa-domain/src/company/leader/omp.rs`: `leader_args` (:31; it passes `--no-tools`, a conductor must not), `leader_text_from_output` (:68), `LiveReader::on_chunk` (:195). Lines: `message_update.assistantMessageEvent.{type: thinking_delta|text_delta, delta}`, `agent_end.messages[]`.
 - With questions and permissions: `R/pa-os/src/omp_bridge/mod.rs`: `OmpBridge::bind(BridgeConfig, Arc<dyn RpcHandler>, mpsc::Sender<Delivery>)` (:444), `send_prompt`, `abort`, `answer_question`, `cancel_question`, `dispose`. Needs omp under a PTY with the extension `server/src/company/ompBridgeExtension.ts` (built to `dist/company-omp-bridge.mjs`, NOT in today's installer: package it through 5.4 or say in `engines.list` that omp cannot ask).
 - Bridge events by `k`: `session`, `text`, `tool`, `usage`, `quiescent{idle}` (turn over), `insight{todo?, planMode, subagents[]}`, `error`. RPC `authorize_tool`, `authorize_subagent`, `publish_question`: `R/pa-os/src/omp_bridge/parse.rs:161-368`, `server/src/company/ompBridge.ts:352`. Role `"chat"` gates nothing: do not use it.
@@ -95,7 +95,7 @@ These services read the REAL user home, not `Config.home` (except `LedgerSetting
 - `R/pa-server/src/share.rs` shares herdr panes and terminals only, and hides nothing: a conductor needs its own small server here. Copy its rules: 20 links, 8 viewers, 1 minute to 7 days, ended by revoke, time or restart; close codes 4404, 4410, 4429.
 - `auth::redact_token_query` (auth.rs:94) for logs; `redact_secrets` as in F7; `auth::is_allowed_ws_origin` (:68).
 - No tunnel code exists. The app listens on 127.0.0.1 and refuses other Host names, so a link works on this machine or through a proxy the user set up (Tailscale Serve): say which in the panel.
-- NEVER reuse the app's token or its router: the token runs commands as the user. The feature binds its own listener with its own `Router`, serves the same built page (`Config.static_dir`) and answers `/ws/orchestra` read-only: first `{"type":"snapshot","orchestras":[one],"readOnly":true}`, then updates; every command is `refused`. The page already hides its controls when `readOnly`.
+- NEVER reuse the app's token or its router: the token runs commands as the user. The feature binds its own listener with its own `Router`, serves the same built page (`Config.static_dir`) and answers `/ws/orchestra` read-only: first `{"type":"snapshot","orchestras":[one],"readOnly":true}`, then updates; every command is `refused`. The page hides its own controls when `readOnly` (see "How a lane plugs in").
 
 ### F12 desktop
 
@@ -107,3 +107,69 @@ These services read the REAL user home, not `Config.home` (except `LedgerSetting
 ### Helpers the page may import from the Board's page
 
 No Tailwind, store or xterm behind them: `P/clipboard.ts:11`, `P/base64.ts:12`, `P/terminalKeys.ts:19`, `P/promptImages.ts`, `P/longPress.ts:44`, `webview-ui/src/transport/reconnectBackoff.ts:8`. Avoid `webview-ui/src/transport/index.ts` (connects to the Board on import) and `webview-ui/src/components/ui` (Tailwind).
+
+## How a lane plugs in
+
+Built by task 1.2; F2 usage is the working example on both sides.
+
+### Server (`rust/crates/pa-server/src/orchestra/`)
+
+1. Your file `<feature>.rs` already exists: set `build: Some(build)` in its `SPEC` and implement `feature::Feature`. `socket.rs`, `client.rs`, `registry.rs` and `feature.rs` need no edit, and `mod.rs` only for a new `Config` field (step 4). A larger feature puts more files in `<feature>/`.
+2. `call(request)` answers `<feature>.<verb>` with `data(value)`, `Ok(Value::Null)` (a bare yes) or `Err("short Vietnamese")`. `open(request, push)` feeds a topic (`<feature>` or `<feature>.<topic>`): first push is the whole state; it is dropped at its next `await` when closed. Params: `request.params::<T>()`, types in `pa_orchestra::contract::<feature>`.
+3. Already done for you: built on first use; one client's requests to one feature in order; answers over 256 KB refused (page your lists); uploads bounded at 16 MB and handed over as `request.upload`; shut down with the server and when the last client leaves, unless `busy()` (override it while you hold something running).
+4. `build` must start nothing. `Context` gives `config` (home, static dir, programs) and `service` (the conductors). A new program or endpoint is a `Config` field with its default in `Config::new`; `tests/support/orchestra.rs` builds on `Config::new`, so only a fake adds a line there. A feature that panics is answered with a refusal and keeps running.
+5. Tests: `tests/orchestra_<feature>.rs` with `#[path = "support/orchestra.rs"] mod support;` (see `orchestra_usage.rs`).
+
+### Page (`webview-ui/src/orchestra/`)
+
+1. Your folder `<feature>/` and your one line in `features.ts`, under your F-number. Keep the comment line above it: it stops merge conflicts.
+2. Places: `titleBar`, `createForm`, `conductorTab {label, load}`, `jobTab {label, load}`, `messageBox`, `allView`, `search` (Ctrl K, draw your own window). Props are typed in `features.ts`. Each `load` is a dynamic import of a module with a default export; a part that fails to load or draw is left out.
+3. `useGo()({ id, jobId? })` shows a conductor or a job from any part (`sessions.take` replies with the id). `createForm`: fields named `engine`, `account` or `machine` go into the `create` command; `setFolder` fills the folder. `messageBox` renders inside the form: buttons are `type="button"`.
+4. Server: `useClient().request('<feature>.<verb>', params)` (no time limit: only a lost connection ends the wait), `useTopic(topic, params, wanted)` (closed while the window is hidden), `useClient().upload(bytes)` then name it in `params.upload`.
+5. Read-only link: the page renders no message form, create form, stop, add, rename, remove, answer buttons, title-bar, all-view, tabs or search. A feature adds no check of its own for these; a `messageBox` part never shows because the form does not.
+6. Own css file, imported by the part; colours from the variables of `orchestra.css`. A `.tsx` exports only components (eslint): helpers go in a `.ts`.
+7. Tests: `webview-ui/test/orchestra/<feature>.test.ts`, with `support.ts` (`connect`, `FakeSocket`); `renderToStaticMarkup` of the view component, no DOM.
+
+### Files of each feature
+
+| Feature | Server | Contract (done) | Page |
+| --- | --- | --- | --- |
+| F1 changes | `orchestra/changes.rs` | `pa-orchestra/src/contract/changes.rs` | `changes/` |
+| F2 usage (done) | `orchestra/usage.rs`, `orchestra/omp.rs` | `contract/usage.rs` | `usage/` |
+| F3 engines | `orchestra/engines.rs` | `contract/engines.rs` | `engines/` |
+| F4 accounts | `orchestra/accounts.rs` | `contract/accounts.rs` | `accounts/` |
+| F5 terminal | `orchestra/terminal.rs` | `contract/terminal.rs` | `terminal/` |
+| F6 sessions | `orchestra/sessions.rs` | `contract/sessions.rs` | `sessions/` |
+| F7 history | `orchestra/history.rs` | `contract/history.rs` | `history/` |
+| F8 machines | `orchestra/machines.rs` | `contract/machines.rs` | `machines/` |
+| F9 library | `orchestra/library.rs` | `contract/library.rs` | `library/` |
+| F10 voice | `orchestra/voice.rs` | `contract/voice.rs` | `voice/` |
+| F11 share | `orchestra/share.rs` | `contract/share.rs` | `share/` |
+| F12 desktop | `orchestra/desktop.rs`, `rust/apps/desktop/src-tauri` | `contract/desktop.rs` | `desktop/` |
+
+F1, F3 and F4 also change how a conductor runs (`rust/crates/pa-orchestra`): that crate belongs to lane A.
+
+### Tests
+
+Linux (the cloud machines). `rustc` must be the toolchain's own binary: `/usr/local/bin/rustc` is a shell script that drops variables with a hyphen, and then `env!("CARGO_BIN_EXE_pa-fake-claude")` does not compile.
+
+```sh
+export RUSTUP_HOME=... CARGO_HOME=... CARGO_TARGET_DIR=... CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+export PATH=$RUSTUP_HOME/toolchains/1.100-x86_64-unknown-linux-gnu/bin:$PATH
+cd rust && cargo test -p pa-orchestra -p pa-server   # never --workspace: pa-desktop needs webkit
+cargo clippy -p pa-orchestra -p pa-server --all-targets -- -D warnings && cargo fmt --check
+cd ../webview-ui && npx vitest run test/orchestra && npx tsc -b && npx eslint . && cd .. && npm run build:webview
+```
+
+Windows (PowerShell, at home):
+
+```powershell
+cd rust; cargo test -p pa-orchestra -p pa-server; cargo clippy -p pa-orchestra -p pa-server --all-targets -- -D warnings; cargo fmt --check
+cd ..\webview-ui; npx vitest run test/orchestra; npx tsc -b; npx eslint .; cd ..; npm run build:webview
+```
+
+`pa-desktop` builds only at home (`cargo test -p pa-desktop`).
+
+### Choices made here
+
+- Usage is read only while its details are open, so an idle app runs nothing (spec "Idle app"). The title-bar button shows the lowest share left once it has been read.

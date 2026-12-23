@@ -24,15 +24,12 @@ pub struct Lab {
 }
 
 pub fn config(root: &std::path::Path) -> Config {
+    // A new field of `Config` needs a line here only when a test must replace what it names.
     Config {
-        port: 0,
-        home: root.join("home"),
-        static_dir: root.join("dist"),
         claude: env!("CARGO_BIN_EXE_pa-server-fake-claude").into(),
-        extra_args: Vec::new(),
-        idle: Duration::from_mins(1),
         // Never the installed omp: that one asks the providers.
         omp: Some(fake_omp(root)),
+        ..Config::new(root.join("home"), root.join("dist"))
     }
 }
 

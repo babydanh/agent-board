@@ -48,6 +48,7 @@ impl Feature for Fake {
                 }
                 "fake.count" => data(request.upload.unwrap_or_default().len()),
                 "fake.much" => data("x".repeat(MAX_DATA_BYTES)),
+                "fake.panic" => panic!("a feature with a bug"),
                 _ => Err(UNKNOWN_COMMAND.to_owned()),
             }
         })
@@ -58,6 +59,7 @@ impl Feature for Fake {
             self.0.feeds.fetch_add(1, Ordering::SeqCst);
             let _feeding = Feeding(Arc::clone(&self.0));
             push.send(json!({ "first": true })).await?;
+            assert!(request.name != "fake.panic", "a feed with a bug");
             if request.name == "fake.short" {
                 return Err("Hết rồi".to_owned());
             }
@@ -353,5 +355,20 @@ async fn too_much_data_is_refused_not_sent() {
     let mut client = lab.client();
     say(&mut client, "1", &frame("fake.much", &json!({})));
     assert_eq!(next(&mut client).await["type"], "refused");
+    lab.end().await;
+}
+
+#[tokio::test]
+async fn a_feature_that_panics_refuses_and_goes_on() {
+    let lab = Lab::new().await;
+    let mut client = lab.client();
+    say(&mut client, "1", &frame("fake.panic", &json!({})));
+    assert_eq!(next(&mut client).await["type"], "refused");
+    say(&mut client, "2", &frame("fake.say", &json!("still here")));
+    assert_eq!(next(&mut client).await["data"], "still here");
+    let open = json!({ "type": "open", "topic": "fake.panic", "params": {} });
+    say(&mut client, "t", &open);
+    assert_eq!(next(&mut client).await["type"], "push");
+    assert_eq!(next(&mut client).await["type"], "closed");
     lab.end().await;
 }

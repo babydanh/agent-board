@@ -12,7 +12,6 @@ import {
   FRAME_MAX_BYTES,
   LOG_MAX_LINES,
   NOT_SENT,
-  REQUEST_TIMEOUT_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   TOO_LONG,
@@ -222,7 +221,8 @@ export class OrchestraClient {
     return this.transmit(command, ACK_TIMEOUT_MS);
   }
 
-  private transmit(command: object, timeoutMs: number): Promise<CommandResult> {
+  /** Without `timeoutMs`, waits for as long as the connection lasts. */
+  private transmit(command: object, timeoutMs?: number): Promise<CommandResult> {
     const { socket } = this;
     if (socket?.readyState !== WebSocket.OPEN) {
       return Promise.resolve({ ok: false, message: NOT_SENT });
@@ -234,10 +234,8 @@ export class OrchestraClient {
     }
     socket.send(frame);
     return new Promise((resolve) => {
-      const timer = setTimeout(
-        () => this.settle(commandId, { ok: false, message: NOT_SENT }),
-        timeoutMs,
-      );
+      const late = () => this.settle(commandId, { ok: false, message: NOT_SENT });
+      const timer = timeoutMs === undefined ? undefined : setTimeout(late, timeoutMs);
       this.waiting.set(commandId, (result) => {
         clearTimeout(timer);
         resolve(result);
@@ -245,12 +243,15 @@ export class OrchestraClient {
     });
   }
 
-  /** A request of a feature. Sent once, like a command. */
+  /**
+   * A request of a feature. Sent once, like a command; a folder dialog or a cloud machine may
+   * take minutes, so only a lost connection ends the wait.
+   */
   async request<K extends keyof OrchestraRequests>(
     type: K,
     params: OrchestraRequests[K]['params'],
   ): Promise<Result<OrchestraRequests[K]['reply']>> {
-    const result = await this.transmit({ type, params }, REQUEST_TIMEOUT_MS);
+    const result = await this.transmit({ type, params });
     if (!result.ok) return result;
     return { ok: true, data: (result.data ?? null) as OrchestraRequests[K]['reply'] };
   }

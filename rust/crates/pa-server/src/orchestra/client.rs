@@ -2,7 +2,9 @@
 //! the bytes it is sending.
 
 use std::collections::{HashMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::task::Poll;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -13,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 
 use super::asked;
-use super::feature::{Answer, Feature, Push, Request, UNKNOWN_COMMAND};
+use super::feature::{Answer, Feature, Push, Request, Task, UNKNOWN_COMMAND};
 use super::registry::Registry;
 
 /// Messages of features that wait for a client that reads slowly.
@@ -28,6 +30,7 @@ const BUSY: &str = "Đang bận, thử lại sau";
 const TOO_MANY_TOPICS: &str = "Đang mở quá nhiều thứ";
 const TOO_LARGE: &str = "Tệp quá lớn";
 const NO_UPLOAD: &str = "Chưa nhận được tệp";
+const BROKE: &str = "Phần này vừa gặp lỗi, thử lại nhé";
 
 pub(super) struct Client {
     number: u64,
@@ -219,15 +222,25 @@ async fn work(
     out: mpsc::Sender<ServerMessage>,
 ) {
     while let Some((command_id, request)) = requests.recv().await {
-        let answer = Arc::clone(&feature).call(request).await;
+        let answer = caught(Arc::clone(&feature).call(request)).await;
         // A client that left does not hear it; the work is done all the same.
         let _ = out.send(answered(command_id, answer)).await;
     }
 }
 
+/// A feature's work, with a panic in it turned into an error: the client still gets its answer
+/// and the next request is served.
+async fn caught<T>(mut task: Task<Result<T, String>>) -> Result<T, String> {
+    std::future::poll_fn(move |cx| {
+        let polled = catch_unwind(AssertUnwindSafe(|| task.as_mut().poll(cx)));
+        polled.unwrap_or_else(|_| Poll::Ready(Err(BROKE.to_owned())))
+    })
+    .await
+}
+
 async fn feed(feature: Arc<dyn Feature>, request: Request, push: Push) {
     let Push { open, out } = push.clone();
-    let message = feature.open(request, push).await.err();
+    let message = caught(feature.open(request, push)).await.err();
     let _ = out.send(ServerMessage::Closed { open, message }).await;
 }
 
