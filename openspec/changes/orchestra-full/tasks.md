@@ -21,8 +21,10 @@
 
 ## 4. Home lane C: Windows
 
-- [ ] 4.1 F5 terminal
-- [ ] 4.2 F12 folder picker, notification, start with Windows, pasted images
+- [x] 4.1 F5 terminal
+      Done: `cargo test -p pa-orchestra -p pa-server -p pa-desktop` exit 0 (379), `npx vitest run` exit 0 (1912), a real PowerShell typed into from headless Edge at 1440, 768 and 375.
+- [x] 4.2 F12 folder picker, notification, start with Windows, pasted images
+      Done: same checks; fmt, clippy, tsc, eslint, build:webview exit 0; reviewers: no P0/P1, P2 fixed (the folder dialog holding other requests only told on the page). Not seen for real: the dialog, a notification, a start with Windows, the built app.
 
 ## 5. Together
 
