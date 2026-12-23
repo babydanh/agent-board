@@ -31,7 +31,7 @@ export function MachineList({ machines, chosen, onChoose }: ListProps) {
   return (
     <>
       {machines.trouble && <p>{machines.trouble}</p>}
-      <div className="btns machines">
+      <div className="btns">
         {machines.machines.map((m) => (
           <button
             key={m.machine}

@@ -1,4 +1,5 @@
 import type { OrchestraHit } from '../../../../core/src/orchestra.js';
+import { Icon } from '../Icon.js';
 
 const KIND_WORD = { chat: 'Trò chuyện', job: 'Việc', session: 'Phiên', activity: 'Hoạt động' };
 
@@ -26,11 +27,13 @@ export interface SearchViewProps {
 function Hit({ hit, onOpen, onRead }: { hit: OrchestraHit } & SearchViewProps) {
   return (
     <li>
-      <p>
-        <small>{KIND_WORD[hit.kind]}</small> <b>{hit.title}</b>
-        {hit.at !== undefined && <small> · {when(hit.at)}</small>}
-      </p>
-      <p>{hit.snippet}</p>
+      <div>
+        <p>
+          <small>{KIND_WORD[hit.kind]}</small> <b>{hit.title}</b>
+          {hit.at !== undefined && <small> · {when(hit.at)}</small>}
+        </p>
+        <p>{hit.snippet}</p>
+      </div>
       {hit.id && (
         <button type="button" className="b" onClick={() => onOpen(hit)}>
           Mở
@@ -50,7 +53,7 @@ export function SearchView(props: SearchViewProps) {
   const { query, hits, next, error, onQuery, onMore, onClose } = props;
   return (
     <>
-      <div className="findTop">
+      <header>
         <input
           className="fi"
           type="search"
@@ -63,10 +66,10 @@ export function SearchView(props: SearchViewProps) {
           value={query}
           onChange={(event) => onQuery(event.target.value)}
         />
-        <button type="button" className="b" onClick={onClose}>
-          Đóng
+        <button type="button" className="x" aria-label="Đóng" onClick={onClose}>
+          <Icon name="close" />
         </button>
-      </div>
+      </header>
       {error && (
         <p className="err" role="alert">
           {error}

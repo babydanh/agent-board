@@ -18,16 +18,18 @@ interface Props {
 function Session({ session: s, onRead, onTake }: { session: OrchestraSession } & Props) {
   return (
     <li>
-      <p>
-        <b>{s.title}</b>
-      </p>
-      <p>
-        <small title={s.folder}>
-          {folderOf(s.folder)} · {s.engine === 'omp' ? 'omp' : 'Claude Code'}
-          {s.source === 'herdr' && ' · herdr'} · {when(s.updatedAt)}
-        </small>
-        {s.live && <em> đang chạy</em>}
-      </p>
+      <div>
+        <p>
+          <b>{s.title}</b>
+        </p>
+        <p>
+          <small title={s.folder}>
+            {folderOf(s.folder)} · {s.engine === 'omp' ? 'omp' : 'Claude Code'}
+            {s.source === 'herdr' && ' · herdr'} · {when(s.updatedAt)}
+          </small>
+          {s.live && <em> đang chạy</em>}
+        </p>
+      </div>
       <button type="button" className="b" onClick={() => onRead(s)}>
         Xem
       </button>

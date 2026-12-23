@@ -3,6 +3,7 @@ import './usage.css';
 import { type KeyboardEvent, useState } from 'react';
 
 import { useClient, useTopic } from '../hooks.js';
+import { Icon } from '../Icon.js';
 import { lowestLeft, share } from './left.js';
 import { UsageDetails } from './UsageDetails.js';
 
@@ -28,8 +29,15 @@ export default function TitleBar() {
 
   return (
     <div className="usage" onKeyDown={escape}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Hạn mức{summary}
+      <button
+        type="button"
+        className="quiet"
+        aria-label={`Hạn mức${summary}`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="gauge" />
+        <span>Hạn mức{summary}</span>
       </button>
       {open && (
         <div className="usagePop" role="group" aria-label="Hạn mức còn lại">

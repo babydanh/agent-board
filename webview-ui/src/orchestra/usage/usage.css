@@ -1,10 +1,11 @@
 .usage {
-  position: relative;
+  margin-left: auto;
 }
 
-.usage > button {
-  white-space: nowrap;
-  color: var(--dim);
+@media (max-width: 700px) {
+  .usage {
+    margin-left: 0;
+  }
 }
 
 .usagePop {
@@ -30,6 +31,10 @@
 .usagePop li small {
   color: var(--dim);
   font-weight: 400;
+}
+
+.usagePop .b {
+  margin-top: 8px;
 }
 
 .usagePop h3 em {

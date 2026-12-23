@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { draftKey, type OrchestraClient } from '../../src/orchestra/client.js';
-import { FolderButton } from '../../src/orchestra/desktop/CreateForm.js';
+import { FolderButton } from '../../src/orchestra/desktop/Folder.js';
 import { savesOf, type SaveState, takeImages } from '../../src/orchestra/desktop/images.js';
 import { StartSwitch } from '../../src/orchestra/desktop/StartSwitch.js';
 import { FEATURES } from '../../src/orchestra/features.js';
@@ -138,7 +138,7 @@ describe('images in the message box', () => {
 
 describe('the parts of the desktop', () => {
   it('take their places', () => {
-    expect(Object.keys(FEATURES.desktop).sort()).toEqual(['allView', 'createForm', 'messageBox']);
+    expect(Object.keys(FEATURES.desktop).sort()).toEqual(['allView', 'folder', 'messageBox']);
   });
 
   it('offer the folder dialog as a button that sends nothing', () => {

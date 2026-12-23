@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useRef } from 'react';
 
+import { Icon } from '../Icon.js';
+
 export type MicState = 'idle' | 'consent' | 'recording' | 'writing';
 
 interface Props {
@@ -8,15 +10,6 @@ interface Props {
   onPress: () => void;
   onAgree: () => void;
   onCancel: () => void;
-}
-
-function MicIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-    </svg>
-  );
 }
 
 /** The microphone and what it has to say. */
@@ -63,7 +56,7 @@ export function MicView({ state, note, onPress, onAgree, onCancel }: Props) {
         disabled={state === 'writing'}
         onClick={onPress}
       >
-        <MicIcon />
+        <Icon name="mic" />
       </button>
     </>
   );

@@ -4,6 +4,7 @@ import type { Orchestra } from '../../../core/src/orchestra.js';
 import { draftKey } from './client.js';
 import { SIGN_IN } from './constants.js';
 import { useClient, useOrchestra } from './hooks.js';
+import { Icon } from './Icon.js';
 import { Slot } from './slots.js';
 
 interface Props {
@@ -12,13 +13,13 @@ interface Props {
   placeholder: string;
   className?: string;
   hidden?: boolean;
-  /** The send button's face. */
-  children: ReactNode;
+  /** What the send button says to a screen reader. */
+  send: string;
   before?: ReactNode;
 }
 
 export function MessageForm(props: Props) {
-  const { orchestra, jobId, placeholder, className = '', hidden, children, before } = props;
+  const { orchestra, jobId, placeholder, className = '', hidden, send, before } = props;
   const client = useClient();
   const draft = useOrchestra((s) => s.drafts[draftKey(orchestra.id, jobId)]);
   const readOnly = useOrchestra((s) => s.readOnly);
@@ -56,7 +57,9 @@ export function MessageForm(props: Props) {
             setText: (text) => client.setDraft(orchestra.id, jobId, text),
           }}
         />
-        {children}
+        <button type="submit" className="go" aria-label={send}>
+          <Icon name="send" />
+        </button>
       </form>
     </div>
   );

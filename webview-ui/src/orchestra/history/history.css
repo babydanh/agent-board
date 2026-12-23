@@ -1,62 +1,8 @@
 .find {
-  position: absolute;
   z-index: 30;
   top: 8px;
   left: 50%;
   transform: translateX(-50%);
   width: min(560px, calc(100% - 16px));
   max-height: calc(100% - 16px);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--node);
-  box-shadow: 0 12px 40px #0009;
-}
-
-.findTop {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.findTop .fi {
-  flex: 1;
-  min-width: 0;
-}
-
-.findTop h2 {
-  margin: 0;
-  font-size: 14px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.find ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow: auto;
-  min-height: 0;
-}
-
-.find li {
-  padding: 8px 2px;
-  border-top: 1px solid var(--line);
-}
-
-.find li p {
-  margin: 0 0 4px;
-  overflow-wrap: anywhere;
-}
-
-.find small {
-  color: var(--dim);
-}
-
-.find li .b {
-  margin-right: 6px;
 }

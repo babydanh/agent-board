@@ -187,11 +187,8 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose'>) {
             orchestra={o}
             jobId={job?.id}
             placeholder={job ? 'Nhắn riêng việc này' : `Nhắn ${o.name}`}
-          >
-            <button type="submit" className="b">
-              Gửi
-            </button>
-          </MessageForm>
+            send="Gửi"
+          />
         </>
       )}
     </>

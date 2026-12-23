@@ -38,7 +38,7 @@ export default function Tab({ orchestra }: ConductorProps) {
   };
 
   return (
-    <div className="log cloud">
+    <div className="pane">
       {work.data && <WorkLine work={work.data} />}
       <MachineList machines={machines.data} chosen={chosen} onChoose={setChosen} />
       {plan ? (

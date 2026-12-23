@@ -1,6 +1,15 @@
 .changes p {
   margin: 6px 0;
+  font: 14px/1.55 var(--sans);
   color: var(--dim);
+}
+
+.changes .back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .changes .files {

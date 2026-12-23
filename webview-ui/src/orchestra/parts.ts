@@ -17,6 +17,7 @@ function parts<K extends PlainSlot>(slot: K): ComponentType<PropsOf<K>>[] {
 export const PARTS: { [K in PlainSlot]: ComponentType<PropsOf<K>>[] } = {
   titleBar: parts('titleBar'),
   createForm: parts('createForm'),
+  folder: parts('folder'),
   messageBox: parts('messageBox'),
   allView: parts('allView'),
   search: parts('search'),

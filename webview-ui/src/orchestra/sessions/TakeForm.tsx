@@ -52,12 +52,14 @@ export function TakeForm({ session, onCancel }: Props) {
           {state.error}
         </p>
       )}
-      <button type="submit" className="b p" disabled={state.busy}>
-        Tiếp tục
-      </button>
-      <button type="button" className="b" onClick={onCancel}>
-        Thôi
-      </button>
+      <div className="btns">
+        <button type="submit" className="b p" disabled={state.busy}>
+          Tiếp tục
+        </button>
+        <button type="button" className="b" onClick={onCancel}>
+          Thôi
+        </button>
+      </div>
     </form>
   );
 }

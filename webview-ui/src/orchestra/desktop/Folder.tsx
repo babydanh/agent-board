@@ -1,7 +1,10 @@
+import './desktop.css';
+
 import { useEffect, useRef, useState } from 'react';
 
 import type { CreateFormProps } from '../features.js';
 import { useClient } from '../hooks.js';
+import { Icon } from '../Icon.js';
 import { useDesktop } from './useDesktop.js';
 
 interface ButtonProps {
@@ -13,8 +16,15 @@ interface ButtonProps {
 export function FolderButton({ busy, error, onPick }: ButtonProps) {
   return (
     <>
-      <button type="button" className="b" disabled={busy} onClick={onPick}>
-        {busy ? 'Đang chọn…' : 'Chọn thư mục…'}
+      <button
+        type="button"
+        className="b pickFolder"
+        title="Chọn thư mục"
+        aria-label="Chọn thư mục"
+        disabled={busy}
+        onClick={onPick}
+      >
+        <Icon name="folder" />
       </button>
       {error && (
         <p className="err" role="alert">
@@ -26,7 +36,7 @@ export function FolderButton({ busy, error, onPick }: ButtonProps) {
 }
 
 /** The folder dialog of Windows, beside typing the path. */
-export default function CreateForm({ setFolder }: CreateFormProps) {
+export default function Folder({ setFolder }: CreateFormProps) {
   const client = useClient();
   const [desktop] = useDesktop();
   const [state, setState] = useState({ busy: false, error: '' });

@@ -3,6 +3,7 @@ import './history.css';
 import { useEffect, useState } from 'react';
 
 import type { SearchProps } from '../features.js';
+import { Icon } from '../Icon.js';
 import { PastLines } from './PastLines.js';
 import { SearchView } from './SearchView.js';
 import { useReading, useSearch } from './useSearch.js';
@@ -21,15 +22,18 @@ export default function Search({ onClose, onOpen }: SearchProps) {
   }, [from]);
 
   return (
-    <div className="find" role="dialog" aria-label="Tìm">
+    <div className="pop find" role="dialog" aria-label="Tìm">
       {reading ? (
         <>
-          <div className="findTop">
-            <button type="button" className="b" autoFocus onClick={back}>
-              ‹ Lại
+          <header>
+            <button type="button" className="x" aria-label="Lại" autoFocus onClick={back}>
+              <Icon name="back" />
             </button>
             <h2>{reading.title}</h2>
-          </div>
+            <button type="button" className="x" aria-label="Đóng" onClick={onClose}>
+              <Icon name="close" />
+            </button>
+          </header>
           {reading.error && (
             <p className="err" role="alert">
               {reading.error}

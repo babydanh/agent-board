@@ -42,12 +42,14 @@ function On({ share, busy, copied, onEnd, onCopy }: Props & { share: OrchestraSh
         {share.endsAt !== undefined && `Hết hạn ${when(share.endsAt)} · `}
         {share.viewers} người đang xem
       </p>
-      <button type="button" className="b" onClick={() => onCopy(share.url!)}>
-        {copied ? 'Đã chép' : 'Chép link'}
-      </button>
-      <button type="button" className="b" disabled={busy} onClick={onEnd}>
-        Tắt link
-      </button>
+      <div className="btns">
+        <button type="button" className="b p" onClick={() => onCopy(share.url!)}>
+          {copied ? 'Đã chép' : 'Chép link'}
+        </button>
+        <button type="button" className="b" disabled={busy} onClick={onEnd}>
+          Tắt link
+        </button>
+      </div>
     </>
   );
 }
@@ -60,7 +62,7 @@ function Off({ busy, onStart }: Props) {
   return (
     <form onSubmit={submit}>
       <label>
-        Sống trong
+        Hết hạn sau
         <select className="fi" name="minutes" defaultValue={60}>
           {TIMES.map((time) => (
             <option key={time.minutes} value={time.minutes}>
@@ -79,11 +81,11 @@ function Off({ busy, onStart }: Props) {
 export function ShareView(props: Props) {
   const { share, error } = props;
   return (
-    <div className="shareTab">
+    <div className="pane">
       <p>
-        Ai có link đều chỉ xem được nhạc trưởng này. Chỗ giống mã bí mật được che, không chắc hết.
+        Ai có link đều xem được nhạc trưởng này, chỉ xem. Mã bí mật được che, nhưng không chắc hết.
       </p>
-      <p>Link mở trên máy này, hoặc qua proxy bạn tự đặt (như Tailscale Serve).</p>
+      <p>Link mở trên máy này, hoặc qua proxy bạn tự đặt.</p>
       {error && (
         <p className="err" role="alert">
           {error}

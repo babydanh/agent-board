@@ -1,5 +1,3 @@
-import './accounts.css';
-
 import { useState } from 'react';
 
 import type { ConductorProps } from '../features.js';
@@ -22,7 +20,7 @@ export default function Tab({ orchestra }: ConductorProps) {
     setBusy(false);
   };
   return (
-    <div className="log">
+    <div className="pane">
       {list ? (
         <AccountList {...list} current={current} busy={busy} onChoose={(id) => void choose(id)} />
       ) : (
