@@ -161,7 +161,7 @@ impl Handle {
     }
 }
 
-/// Other programs' handles that must not reach an omp started here.
+/// Other programs' handles that must not reach an omp started here, nor a terminal.
 const BOARD_VARIABLES: [&str; 2] = ["HERDR_", "PIXEL_AGENTS_RPC"];
 
 async fn run(
@@ -257,14 +257,24 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
                 command.args(["--resume", session]);
             }
             for (name, _) in std::env::vars_os() {
-                let board = |name: &str| BOARD_VARIABLES.iter().any(|v| name.starts_with(v));
-                if name.to_str().is_some_and(board) {
+                if name.to_str().is_some_and(is_board_variable) {
                     command.env_remove(name);
                 }
             }
             Ok(command)
         }
     }
+}
+
+fn is_board_variable(name: &str) -> bool {
+    BOARD_VARIABLES.iter().any(|known| name.starts_with(known))
+}
+
+/// Whether a variable ties a program started here to the Claude Code session or the Board that
+/// this app may have been started from.
+#[must_use]
+pub fn is_parents_variable(name: &str) -> bool {
+    is_session_variable(name) || is_board_variable(name)
 }
 
 fn is_session_variable(name: &str) -> bool {

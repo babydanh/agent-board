@@ -11,6 +11,7 @@ use std::time::Duration;
 use pa_domain::company::native_launch::RunnerCommand;
 use pa_orchestra::contract::terminal::{Input, List, Named, Push as Shown, Resize, Start};
 use pa_orchestra::contract::terminal::{Terminal, Terminals as Listed};
+use pa_orchestra::is_parents_variable;
 use pa_orchestra::service::Service;
 use serde_json::Value;
 use tokio::sync::{OnceCell, oneshot};
@@ -36,24 +37,6 @@ const NO_FOLDER: &str = "Không thấy thư mục dự án";
 const GONE: &str = "Terminal này đã đóng";
 const TOO_MANY: &str = "Đang mở quá nhiều terminal";
 const UNAVAILABLE: &str = "Chưa mở được terminal";
-
-/// What a Claude Code session sets for its children: `claude` typed here must not think it belongs
-/// to the session this app may have been started from. The list of `pa_orchestra::process`.
-const SESSION_VARIABLES: [&str; 13] = [
-    "CLAUDECODE",
-    "CLAUDE_PID",
-    "CLAUDE_EFFORT",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_SSE_PORT",
-    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE",
-    "CLAUDE_CODE_SESSION_",
-    "CLAUDE_CODE_PARENT_",
-    "CLAUDE_CODE_CHILD_",
-    "CLAUDE_CODE_MESSAGING_",
-    "CLAUDE_CODE_STARTER_",
-    "CLAUDE_CODE_REMOTE",
-];
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     Arc::new(Shells {
@@ -272,14 +255,11 @@ fn pieces(mut text: &str) -> Vec<&str> {
     pieces
 }
 
-/// The variables of a parent session, emptied: a terminal takes the app's whole environment and can
-/// only be given other values. Claude Code reads an empty one as not set.
+/// The variables of a parent session and of the Board, emptied: a terminal takes the app's whole
+/// environment and can only be given other values. Claude Code reads an empty one as not set.
 fn blanked(names: impl Iterator<Item = String>) -> Vec<(String, String)> {
-    let matches = |name: &str, known: &str| {
-        name == known || (known.ends_with('_') && name.starts_with(known))
-    };
     names
-        .filter(|name| SESSION_VARIABLES.iter().any(|known| matches(name, known)))
+        .filter(|name| is_parents_variable(name))
         .map(|name| (name, String::new()))
         .collect()
 }
@@ -341,17 +321,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_variables_of_a_parent_session_are_emptied() {
+    fn only_the_variables_of_a_parent_session_and_of_the_board_are_emptied() {
         let names = [
             "CLAUDECODE",
             "CLAUDE_CODE_SESSION_ID",
+            "HERDR_PANE_ID",
+            "PIXEL_AGENTS_RPC",
+            "PIXEL_AGENTS_RPC_TOKEN",
             "CLAUDE_CONFIG_DIR",
             "CLAUDE_CODE_GIT_BASH_PATH",
+            "PIXEL_AGENTS_INSTABOX",
             "PATH",
         ];
         let emptied = blanked(names.into_iter().map(str::to_owned));
         let names: Vec<&str> = emptied.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]);
+        assert_eq!(
+            names,
+            [
+                "CLAUDECODE",
+                "CLAUDE_CODE_SESSION_ID",
+                "HERDR_PANE_ID",
+                "PIXEL_AGENTS_RPC",
+                "PIXEL_AGENTS_RPC_TOKEN",
+            ]
+        );
         assert!(emptied.iter().all(|(_, value)| value.is_empty()));
     }
 
