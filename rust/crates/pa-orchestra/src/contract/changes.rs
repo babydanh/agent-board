@@ -68,4 +68,6 @@ pub struct DiffPage {
     pub next: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
 }

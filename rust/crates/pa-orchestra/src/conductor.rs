@@ -9,10 +9,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub use crate::accounts::Chosen;
 use crate::job::{self, Entry, clip};
 use crate::question::{self, Answered, Pending};
-use crate::wire::{ChatBody, ChatItem, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState};
-use crate::{permission, plan};
+use crate::wire::{
+    Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState,
+};
+use crate::{omp, permission, plan};
 
 const MAX_JOBS: usize = 40;
 /// Background commands remembered at once.
@@ -31,6 +34,7 @@ const CLOSE_GRACE_MS: i64 = 15_000;
 const SIGNED_OUT: &str = "Claude Code chưa đăng nhập";
 const ENDED_EARLY: &str = "Claude Code dừng giữa chừng";
 const TURN_FAILED: &str = "Lượt này gặp lỗi";
+const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
 const NO_JOB: &str = "Không thấy việc này";
 const TOO_MANY: &str = "Đang chờ quá nhiều tin, thử lại sau";
@@ -77,6 +81,10 @@ pub struct Saved {
     next: u64,
     jobs: Vec<Job>,
     chat: Vec<ChatItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine: Option<Engine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<Chosen>,
 }
 
 #[derive(Debug)]
@@ -120,9 +128,24 @@ pub struct Conductor {
     queued: Vec<String>,
     version: u64,
     saved_version: u64,
+    /// The repository of the project and its branch, as [`Conductor::see_repository`] last told.
+    repository: Option<(String, Option<String>)>,
+    /// Calls that start a subagent in its own worktree.
+    isolated: HashSet<String>,
+    /// The branches of those subagents.
+    job_branches: HashSet<String>,
+    /// `None`: Claude Code.
+    engine: Option<Engine>,
+    account: Option<Chosen>,
 }
 
 impl Conductor {
+    /// What is checked out where the project is, as the runner sees it just before a line that
+    /// needs to know; `root` is the repository's top folder.
+    pub fn see_repository(&mut self, root: &str, branch: Option<&str>) {
+        self.repository = Some((root.to_owned(), branch.map(str::to_owned)));
+    }
+
     /// A conductor that has said nothing yet.
     #[must_use]
     pub fn new(id: &str, name: &str, folder: &str, look: u32) -> Self {
@@ -135,6 +158,8 @@ impl Conductor {
             next: 1,
             jobs: Vec::new(),
             chat: Vec::new(),
+            engine: None,
+            account: None,
         })
     }
 
@@ -173,6 +198,11 @@ impl Conductor {
             queued: Vec::new(),
             version: 1,
             saved_version: 1,
+            repository: None,
+            isolated: HashSet::new(),
+            job_branches: HashSet::new(),
+            engine: saved.engine,
+            account: saved.account,
         }
     }
 
@@ -188,7 +218,58 @@ impl Conductor {
             next: self.next,
             jobs: self.jobs.iter().map(|job| job.wire.clone()).collect(),
             chat: self.chat.iter().cloned().collect(),
+            engine: self.engine,
+            account: self.account.clone(),
         }
+    }
+
+    /// The program that conducts.
+    #[must_use]
+    pub fn engine(&self) -> Engine {
+        self.engine.unwrap_or(Engine::Claude)
+    }
+
+    /// Set once, before the first message.
+    pub fn set_engine(&mut self, engine: Engine) {
+        self.engine = (engine != Engine::Claude).then_some(engine);
+        self.changed();
+    }
+
+    /// The config folder of the chosen account.
+    #[must_use]
+    pub fn account_dir(&self) -> Option<&str> {
+        self.account.as_ref().map(|account| account.dir.as_str())
+    }
+
+    /// The account for the messages from now on. A conversation lives in its account's folder,
+    /// so another account starts a new one.
+    ///
+    /// # Errors
+    /// The conductor works, or a command it started still runs: a change would kill it.
+    pub fn choose_account(&mut self, account: Option<Chosen>) -> Result<Vec<Effect>, &'static str> {
+        let commands = self
+            .process
+            .as_ref()
+            .is_some_and(|p| !p.commands.is_empty());
+        if self.is_active() || commands {
+            return Err(BUSY);
+        }
+        if self.account == account {
+            return Ok(Vec::new());
+        }
+        self.account = account;
+        self.session = None;
+        self.error = None;
+        self.signed_out = false;
+        self.changed();
+        // An idle process still runs with the old one.
+        let process = self.process.take();
+        Ok(process
+            .map(|p| Effect::Kill {
+                generation: p.generation,
+            })
+            .into_iter()
+            .collect())
     }
 
     /// The conductor's id.
@@ -255,8 +336,11 @@ impl Conductor {
             look: self.look,
             state: self.state(),
             error: self.error.clone(),
-            engine: None,
-            account: None,
+            engine: self.engine,
+            account: self.account.as_ref().map(|one| Account {
+                id: one.name.clone(),
+                name: one.name.clone(),
+            }),
             machine: None,
             ask: self.ask_of(None),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
@@ -544,6 +628,13 @@ impl Conductor {
         let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
         self.end_all(JobState::Failed, now);
         self.changed();
+        // omp refuses to start on a session it has no file for.
+        if self.engine() == Engine::Omp
+            && detail.contains("Session \"")
+            && detail.contains("not found")
+        {
+            self.session = None;
+        }
         if interrupted {
             let detail = detail.trim();
             let gap = if detail.is_empty() { "" } else { ": " };
@@ -674,6 +765,19 @@ impl Conductor {
         job.task = task.map(str::to_owned);
         job.tool_use = event["tool_use_id"].as_str().map(str::to_owned);
         job.background = event["is_backgrounded"] != false;
+        if job
+            .tool_use
+            .as_ref()
+            .is_some_and(|id| self.isolated.contains(id))
+        {
+            let root = self.repository.as_ref().map(|(root, _)| root);
+            let root = root.unwrap_or(&self.folder);
+            if let Some((folder, branch)) = task.and_then(|task| worktree(root, task)) {
+                self.job_branches.insert(branch.clone());
+                job.wire.folder = Some(folder);
+                job.wire.branch = Some(branch);
+            }
+        }
         job.start(now);
         let job_id = job.wire.id.clone();
         self.drop_old_jobs();
@@ -730,6 +834,12 @@ impl Conductor {
         for block in Self::blocks(event) {
             if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
                 self.on_words(text, now);
+            }
+            if block["input"]["isolation"] == "worktree"
+                && let Some(id) = block["id"].as_str()
+                && self.isolated.len() < MAX_OWNERS
+            {
+                self.isolated.insert(id.to_owned());
             }
         }
     }
@@ -838,7 +948,7 @@ impl Conductor {
         if request["subtype"] != "can_use_tool" {
             return self.write(question::unsupported(request_id));
         }
-        if !permission::needs_user(request) {
+        if !permission::needs_user(request) || self.merges_own_job(request) {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);
@@ -853,6 +963,24 @@ impl Conductor {
         self.asks.push_back(pending);
         self.settle_ask(job.as_deref());
         Vec::new()
+    }
+
+    /// A merge of a job's branch into the working branch of the project; into `main` or
+    /// `master`, or where the branch is not known, the user decides.
+    fn merges_own_job(&self, request: &Value) -> bool {
+        let Some((root, Some(branch))) = &self.repository else {
+            return false;
+        };
+        // Where file names ignore case, `Main` is `main`.
+        if ["main", "master"]
+            .iter()
+            .any(|name| branch.eq_ignore_ascii_case(name))
+        {
+            return false;
+        }
+        permission::merges_job(request, &[root, &self.folder], |name| {
+            self.job_branches.contains(name)
+        })
     }
 
     /// The job of the subagent that asks: by its agent id, else by the tool use seen before.
@@ -896,6 +1024,21 @@ impl Conductor {
             return self.close(now);
         }
         self.fail(reason, now);
+        // omp without the gate takes no message: the next one gets a new process.
+        if event["startup_failure_reason"] == omp::NO_GATE {
+            return self.close(now);
+        }
         Vec::new()
     }
+}
+
+/// Where Claude Code puts the worktree of a subagent, and the branch it makes for it.
+fn worktree(root: &str, task: &str) -> Option<(String, String)> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    task.chars().all(plain).then(|| {
+        (
+            format!("{root}/.claude/worktrees/agent-{task}"),
+            format!("worktree-agent-{task}"),
+        )
+    })
 }

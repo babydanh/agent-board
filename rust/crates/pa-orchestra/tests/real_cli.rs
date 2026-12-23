@@ -4,9 +4,10 @@
 //! empty folder; it refuses to run otherwise, so it never reaches the real API or a login.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::path::Path;
 use std::time::Duration;
 
-use pa_orchestra::service::{Config, Service, View};
+use pa_orchestra::service::{Config, OmpProgram, Service, View};
 use pa_orchestra::wire::{
     ChatBody, Command, JobState, LogLine, Orchestra, OrchestraState, ServerMessage,
 };
@@ -83,6 +84,7 @@ async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
         claude: "claude".into(),
         extra_args: sources.to_vec(),
         idle: Duration::from_secs(2),
+        omp: None,
     });
     let service = service.await.unwrap();
     let (mut view, mut log) = (service.view(), Vec::new());
@@ -161,6 +163,167 @@ async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
             && matches!(last, Some(ChatBody::Text { text }) if text == "Vẫn nhớ.")
     };
     until(&service, &mut view, &mut log, said).await;
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the claude command line and the mock API"]
+async fn a_job_in_a_worktree_is_merged_back_without_a_question() {
+    assert!(
+        std::env::var("ANTHROPIC_BASE_URL")
+            .unwrap_or_default()
+            .starts_with("http://127.0.0.1:")
+            && std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
+        "only against the mock, with a config of its own"
+    );
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-tree-{id}"));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    for args in [
+        vec!["init", "-q", "-b", "feat"],
+        vec!["config", "user.name", "t"],
+        vec!["config", "user.email", "t@t"],
+        vec!["commit", "-q", "--allow-empty", "-m", "start"],
+    ] {
+        let git = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .args(args)
+            .status();
+        assert!(git.unwrap().success());
+    }
+    let sources = ["--setting-sources", "project"].map(str::to_owned);
+    let service = Service::start(Config {
+        file: root.join("orchestra.json"),
+        claude: "claude".into(),
+        extra_args: sources.to_vec(),
+        idle: Duration::from_mins(1),
+        omp: None,
+    });
+    let service = service.await.unwrap();
+    let (mut view, mut log) = (service.view(), Vec::new());
+    let folder = project.to_string_lossy().into_owned();
+    let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
+    service
+        .run(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+
+    let bash = |command: String| json!([["Bash", { "command": command, "description": "d" }]]);
+    let inner = json!([
+        bash("echo x > made.txt && git add made.txt && git commit -qm made".to_owned()),
+        ["ok"]
+    ]);
+    let agent = json!({ "description": "Viết", "prompt": script(&inner), "subagent_type": "general-purpose", "isolation": "worktree" });
+    service
+        .run(send(script(&json!([[["Agent", agent]], ["Xong."]]))))
+        .await
+        .unwrap();
+    let done = until(&service, &mut view, &mut log, |o| {
+        o.state == OrchestraState::Idle && o.jobs.iter().any(|job| job.state == JobState::Done)
+    })
+    .await;
+    let branch = done.jobs[0].branch.clone().unwrap();
+    assert!(
+        Path::new(done.jobs[0].folder.as_deref().unwrap())
+            .join("made.txt")
+            .is_file()
+    );
+    assert!(!project.join("made.txt").exists(), "not merged yet");
+
+    let merge = format!("git -C \"{folder}\" merge --no-edit {branch}");
+    service
+        .run(send(script(&json!([bash(merge), ["Đã gộp."]]))))
+        .await
+        .unwrap();
+    until(&service, &mut view, &mut log, |o| {
+        assert!(o.ask.is_none(), "{o:#?}");
+        o.state == OrchestraState::Idle
+            && matches!(o.chat.last().map(|item| &item.body), Some(ChatBody::Text { text }) if text == "Đã gộp.")
+    })
+    .await;
+    assert!(project.join("made.txt").is_file(), "merged");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the omp command line and the mock API"]
+async fn an_omp_subagents_push_asks_and_the_answer_reaches_it() {
+    let local = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
+    let home = std::env::var("HOME").unwrap_or_default();
+    assert!(
+        local.starts_with("http://127.0.0.1:") && home.contains("omp-probe-home"),
+        "only against the mock, with a home of its own"
+    );
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-omp-{id}"));
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    // On Windows `omp` is a script, which no program starts by its name: bun runs its entry then.
+    let omp = match std::env::var("OMP_CLI_ENTRY") {
+        Ok(entry) => OmpProgram {
+            program: "bun".into(),
+            args: vec![entry],
+        },
+        Err(_) => OmpProgram {
+            program: "omp".into(),
+            args: Vec::new(),
+        },
+    };
+    let service = Service::start(Config {
+        file: root.join("orchestra.json"),
+        claude: "claude".into(),
+        extra_args: Vec::new(),
+        idle: Duration::from_mins(1),
+        omp: Some(omp),
+    });
+    let service = service.await.unwrap();
+    let (mut view, mut log) = (service.view(), Vec::new());
+    let folder = root.join("project").to_string_lossy().into_owned();
+    let create = json!({ "type": "create", "name": "Cáo", "folder": folder, "engine": "omp" });
+    service
+        .run(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+
+    let inner = json!([
+        [["bash", { "command": "git push", "i": "push" }]],
+        ["ok"]
+    ]);
+    let task = json!({ "agent": "task", "context": "c", "i": "x",
+        "tasks": [{ "name": "Push", "task": script(&inner), "description": "Đưa lên" }] });
+    service
+        .run(send(script(&json!([
+            [["task", task]],
+            ["Chờ."],
+            ["Xong."]
+        ]))))
+        .await
+        .unwrap();
+    let asking = until(&service, &mut view, &mut log, |o| {
+        o.jobs.iter().any(|job| job.ask.is_some())
+    })
+    .await;
+    let ask = asking.jobs[0].ask.clone().unwrap();
+    assert!(ask.detail.unwrap_or_default().contains("git push"));
+    // Longer than the 30 s omp gives an extension by default.
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    let waiting = service.orchestra("o1").unwrap();
+    assert!(waiting.jobs[0].ask.is_some(), "{waiting:#?}");
+    assert_eq!(asking.jobs[0].title, "Đưa lên");
+    let deny = Command::Answer {
+        id: "o1".to_owned(),
+        ask_id: ask.id,
+        values: vec!["deny".to_owned()],
+    };
+    service.run(deny).await.unwrap();
+    let done = until(&service, &mut view, &mut log, |o| {
+        o.state == OrchestraState::Idle && o.jobs.iter().all(|job| job.state == JobState::Done)
+    })
+    .await;
+    assert_eq!(done.jobs.len(), 1);
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }

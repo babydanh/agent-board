@@ -20,7 +20,8 @@
             "state": "signed_out",
             "standard": false
           }
-        ]
+        ],
+        "trouble": "Không đọc được orchestra-accounts.json"
       }
     },
     "accounts.choose": {

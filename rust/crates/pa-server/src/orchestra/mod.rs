@@ -41,7 +41,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use pa_domain::company::native_launch::RunnerCommand;
-use pa_orchestra::service::{Config as ServiceConfig, Service};
+use pa_orchestra::service::{Config as ServiceConfig, OmpProgram, Service};
 use pa_services::herdr::HerdrSettings;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
@@ -166,6 +166,10 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         claude: config.claude.clone(),
         extra_args: config.extra_args.clone(),
         idle: config.idle,
+        omp: omp::command(&config).map(|omp| OmpProgram {
+            program: omp.file.into(),
+            args: omp.args,
+        }),
     })
     .await?;
     let static_files = ServeDir::new(&config.static_dir);

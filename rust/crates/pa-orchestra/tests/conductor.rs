@@ -1,8 +1,8 @@
 //! The state machine against the recorded streams and the races a user can cause.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pa_orchestra::conductor::{Conductor, Effect, Saved};
-use pa_orchestra::wire::{ChatBody, JobState, LogKind, Orchestra, OrchestraState};
+use pa_orchestra::conductor::{Chosen, Conductor, Effect, Saved};
+use pa_orchestra::wire::{ChatBody, Engine, JobState, LogKind, Orchestra, OrchestraState};
 use serde_json::{Value, json};
 
 const STREAM: &str = include_str!("../../../../contract/orchestra/claude-stream.jsonl");
@@ -780,4 +780,171 @@ fn a_new_plan_leaves_no_edge_to_a_dropped_job() {
     let jobs = c.view().jobs;
     assert_eq!((jobs.len(), jobs[0].title.as_str()), (2, "B"));
     assert_eq!(jobs[0].after, Vec::<String>::new());
+}
+
+/// The main agent's call that starts subagent `n`, with its own worktree when `isolated`.
+fn agent_call(n: &str, isolated: bool) -> Value {
+    let mut input = json!({ "description": "Sửa", "prompt": "…" });
+    if isolated {
+        input["isolation"] = json!("worktree");
+    }
+    json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_use", "id": format!("tool{n}"), "name": "Agent", "input": input }] } })
+}
+
+#[test]
+fn a_job_in_its_own_worktree_names_its_folder_and_branch() {
+    let (mut c, generation) = running();
+    c.see_repository("C:/work/sporto", Some("feat/x"));
+    for (n, isolated) in [("1", true), ("2", false)] {
+        feed(&mut c, generation, &agent_call(n, isolated), 3);
+        feed(&mut c, generation, &started(n, "Sửa"), 4);
+    }
+    let jobs = c.view().jobs;
+    assert_eq!(
+        (jobs[0].folder.as_deref(), jobs[0].branch.as_deref()),
+        (
+            Some("C:/work/sporto/.claude/worktrees/agent-task1"),
+            Some("worktree-agent-task1")
+        )
+    );
+    assert_eq!((&jobs[1].folder, &jobs[1].branch), (&None, &None));
+}
+
+/// A conductor with one isolated job, and `branch` checked out in its project.
+fn with_a_worktree_job(branch: Option<&str>) -> (Conductor, u64) {
+    let (mut c, generation) = running();
+    c.see_repository("C:/work/sporto", branch);
+    feed(&mut c, generation, &agent_call("1", true), 3);
+    feed(&mut c, generation, &started("1", "Sửa"), 4);
+    (c, generation)
+}
+
+/// A `git merge` as the CLI asks about it: because of the app's own `ask` rule.
+fn merge_request(command: &str) -> Value {
+    let mut event = permission("r1", command, None);
+    event["request"]["decision_reason_type"] = json!("rule");
+    event["request"]["decision_reason_rule_source"] = json!("flagSettings");
+    event
+}
+
+#[test]
+fn merging_a_jobs_branch_into_the_working_branch_does_not_ask() {
+    for command in [
+        "git -C \"C:/work/sporto\" merge --no-edit worktree-agent-task1",
+        "git -C C:/work/sporto merge --no-ff --no-edit worktree-agent-task1",
+        "git -C 'C:\\work\\sporto' merge worktree-agent-task1",
+    ] {
+        let (mut c, generation) = with_a_worktree_job(Some("feat/x"));
+        let effects = feed(&mut c, generation, &merge_request(command), 5);
+        assert_eq!(
+            response(&effects)["response"]["behavior"],
+            "allow",
+            "{command}"
+        );
+        assert!(c.view().jobs[0].ask.is_none() && c.view().ask.is_none());
+    }
+}
+
+#[test]
+fn any_other_merge_still_asks() {
+    let good = "git -C C:/work/sporto merge worktree-agent-task1";
+    for (branch, command) in [
+        (Some("main"), good),
+        (Some("master"), good),
+        // The same branch where file names ignore case.
+        (Some("Main"), good),
+        (Some("MASTER"), good),
+        (None, good),
+        // Not said where it merges into.
+        (Some("feat/x"), "git merge worktree-agent-task1"),
+        (
+            Some("feat/x"),
+            "git -C C:/elsewhere merge worktree-agent-task1",
+        ),
+        // Bash drops these backslashes: this is another folder.
+        (
+            Some("feat/x"),
+            r"git -C C:\work\sporto merge worktree-agent-task1",
+        ),
+        // Not a branch of one of its jobs.
+        (Some("feat/x"), "git -C C:/work/sporto merge origin/feat"),
+        (
+            Some("feat/x"),
+            "git -C C:/work/sporto merge worktree-agent-task9",
+        ),
+        // More than the merge.
+        (
+            Some("feat/x"),
+            "git -C C:/work/sporto merge worktree-agent-task1 && git push",
+        ),
+        (
+            Some("feat/x"),
+            "git -C C:/work/sporto merge worktree-agent-task1; rm -rf .",
+        ),
+        (
+            Some("feat/x"),
+            "git -C C:/work/sporto merge -s ours worktree-agent-task1",
+        ),
+        (
+            Some("feat/x"),
+            "git -C C:/work/sporto merge worktree-agent-task1 main",
+        ),
+    ] {
+        let (mut c, generation) = with_a_worktree_job(branch);
+        let effects = feed(&mut c, generation, &merge_request(command), 5);
+        assert_eq!(effects, [], "{branch:?} {command}");
+        let view = c.view();
+        assert!(
+            view.ask.is_some() || view.jobs[0].ask.is_some(),
+            "{branch:?} {command}"
+        );
+    }
+}
+
+#[test]
+fn powershell_keeps_the_backslashes_of_a_bare_path() {
+    let (mut c, generation) = with_a_worktree_job(Some("feat/x"));
+    let mut event = merge_request(r"git -C C:\work\sporto merge worktree-agent-task1");
+    event["request"]["tool_name"] = json!("PowerShell");
+    let effects = feed(&mut c, generation, &event, 5);
+    assert_eq!(response(&effects)["response"]["behavior"], "allow");
+}
+
+#[test]
+fn the_account_stays_while_a_background_command_runs() {
+    let (mut c, g) = running();
+    let command = json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "is_backgrounded": true });
+    feed(&mut c, g, &command, 3);
+    feed(&mut c, g, &result(), 4);
+    let other = || {
+        Some(Chosen {
+            name: "work".to_owned(),
+            dir: "C:/work-login".to_owned(),
+        })
+    };
+    assert!(c.choose_account(other()).is_err(), "it would be killed");
+    let ended = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed" });
+    feed(&mut c, g, &ended, 5);
+    assert_eq!(
+        c.choose_account(other()),
+        Ok(vec![Effect::Kill { generation: g }])
+    );
+}
+
+#[test]
+fn an_omp_session_that_is_gone_is_not_resumed_again() {
+    let mut c = conductor();
+    c.set_engine(Engine::Omp);
+    let effects = c.send("Chào", None, 1).unwrap();
+    let Effect::Spawn { generation, .. } = effects[0] else {
+        panic!("{effects:?}")
+    };
+    feed(&mut c, generation, &init("s1"), 2);
+    c.exited(generation, "Error: Session \"s1\" not found.", 3);
+    let effects = c.send("Lại", None, 4).unwrap();
+    assert!(
+        matches!(effects[0], Effect::Spawn { resume: None, .. }),
+        "{effects:?}"
+    );
 }
