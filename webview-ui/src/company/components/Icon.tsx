@@ -296,6 +296,14 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <line x1="7" y1="14" x2="17" y2="14" />
     </>
   ),
+  wrap: (
+    <>
+      <line x1="3" y1="6" x2="21" y2="6" />
+      <path d="M3 12h15a3 3 0 0 1 0 6h-5" />
+      <polyline points="16 16 13 18 16 20" />
+      <line x1="3" y1="18" x2="8" y2="18" />
+    </>
+  ),
   users: (
     <>
       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />

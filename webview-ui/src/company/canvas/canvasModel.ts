@@ -44,6 +44,12 @@ import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.j
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
 
+/** The chosen Project, or null once it is gone from the tree: a deleted one must not empty the canvas. */
+export const shownProject = (
+  id: string | null,
+  nodes: readonly Pick<ProjectTreeNode, 'id'>[],
+): string | null => (nodes.some((node) => node.id === id) ? id : null);
+
 /** The group of agents whose folder no Project holds. */
 export const OTHER_GROUP_ID = 'canvas:other';
 const OTHER_GROUP_NAME = 'Ngoài dự án';
@@ -294,15 +300,16 @@ export const CONDUCTOR_FACE: Readonly<
   error: { mood: 'error', label: 'lỗi' },
   signed_out: { mood: 'error', label: 'chưa đăng nhập' },
 };
-const JOB_FACE: Readonly<Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>> =
-  {
-    wait: { mood: 'idle', label: 'chờ lượt' },
-    run: { mood: 'work', label: 'đang chạy' },
-    ask: { mood: 'waiting', label: 'chờ bạn' },
-    done: { mood: 'done', label: 'xong' },
-    failed: { mood: 'error', label: 'lỗi' },
-    stopped: { mood: 'sleep', label: 'đã dừng' },
-  };
+export const JOB_FACE: Readonly<
+  Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>
+> = {
+  wait: { mood: 'idle', label: 'chờ lượt' },
+  run: { mood: 'work', label: 'đang chạy' },
+  ask: { mood: 'waiting', label: 'chờ bạn' },
+  done: { mood: 'done', label: 'xong' },
+  failed: { mood: 'error', label: 'lỗi' },
+  stopped: { mood: 'sleep', label: 'đã dừng' },
+};
 
 /** The faces' ids of a conductor and of its job. */
 export const conductorFaceId = (id: string, jobId?: string): string =>

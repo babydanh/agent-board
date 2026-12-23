@@ -1,3 +1,4 @@
+import '../../orchestra/fonts.css';
 import '../../index.css';
 import '@xterm/xterm/css/xterm.css';
 

@@ -128,19 +128,18 @@ export function ComposerSendMenu({
         title="Các cách giao khác"
         onClick={onTriggerClick}
         onKeyDown={onTriggerKeyDown}
-        className="company-btn shrink-0 rounded-l-none px-2"
+        className="company-btn company-btn-accent shrink-0 rounded-l-none border-l border-bg/25 px-1.5"
       >
         <Icon name="chevron-down" className="size-3.5" />
       </button>
       {open && (
-        <div className="absolute right-0 max-md:right-auto max-md:left-0 bottom-full z-50 mb-1 flex w-max min-w-[240px] max-w-[min(320px,calc(100vw-16px))] flex-col rounded-(--company-radius-md) border border-hairline bg-raised py-1 text-xs text-text">
-          <p className="px-3 pt-1 pb-1.5 text-2xs font-semibold text-text-muted">Giao cho…</p>
+        <div className="ui-menu absolute right-0 bottom-full z-50 mb-2 w-max max-w-[min(320px,calc(100vw-16px))]">
           <div
             ref={menuRef}
             role="menu"
             aria-label="Giao cho"
             onKeyDown={onMenuKeyDown}
-            className="flex flex-col"
+            className="flex flex-col gap-px"
           >
             {entries.map((entry) => (
               <SendMenuItem key={entry.id} entry={entry} onRun={runEntry} />
@@ -167,22 +166,17 @@ function SendMenuItem({
       type="button"
       role="menuitem"
       aria-disabled={off}
-      title={entry.disabledReason ?? undefined}
+      title={entry.description}
       onClick={() => onRun(entry)}
-      className={`touch-target flex w-full items-start gap-2.5 px-3 py-1.5 text-left outline-none ${
-        off ? 'cursor-default text-text-muted' : 'text-text hover:bg-hover focus-visible:bg-hover'
-      }`}
+      className="ui-menu-item"
     >
-      <Icon name={entry.icon} className="mt-0.5 size-3.5 shrink-0 text-text-muted" />
+      <Icon name={entry.icon} className="size-4 shrink-0 text-text-muted" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-center justify-between gap-3">
-          <span className="truncate font-semibold">{entry.label}</span>
-          {shortcut !== null && (
-            <span className="shrink-0 text-2xs text-text-muted">{shortcut}</span>
-          )}
+          <span className="truncate font-medium">{entry.label}</span>
+          {shortcut !== null && <kbd className="ui-key">{shortcut}</kbd>}
         </span>
-        <span className="text-2xs text-text-muted">{entry.description}</span>
-        {off ? <span className="text-2xs text-text-muted">{entry.disabledReason}</span> : null}
+        {off && <span className="text-xs text-text-muted">{entry.disabledReason}</span>}
       </span>
     </button>
   );

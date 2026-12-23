@@ -31,6 +31,7 @@
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactElement,
   useRef,
   useState,
 } from 'react';
@@ -67,13 +68,16 @@ import { useFlightLayout } from '../useFlightLayout.js';
 import { useLayoutMode } from '../useLayoutMode.js';
 import { useNow } from '../useNow.js';
 import { queueOrder, workItemKey, type WorkItemRef } from '../workItemView.js';
+import { AgentFace } from './AgentFace.js';
 import { CloudIssueCard } from './CloudIssueCard.js';
 import { FolderTag } from './FolderTag.js';
 import { Icon } from './Icon.js';
 import { SquadRunCard } from './SquadRunCard.js';
 import { SquadSettingsSection } from './SquadSettingsSection.js';
-import { StatusDot } from './StatusDot.js';
 import { WorkItemCard } from './WorkItemCard.js';
+
+/** Ready-made cards, each with its own key, by the lane they stand in. */
+export type LaneExtra = Partial<Record<CompanyLaneId, readonly ReactElement[]>>;
 
 export interface CompanyBoardProps {
   lanes: readonly BoardLane[];
@@ -107,6 +111,8 @@ export interface CompanyBoardProps {
   onOpenChanges: (checkout: string) => void;
   /** The folder a card's id belongs to, shown as a tag in all mode; null outside it. */
   identityOf: (id: string) => FolderIdentity | null;
+  /** Cards of other parts of the app (the conductors' jobs) that belong in these lanes. */
+  extra?: LaneExtra;
   /** The folder whose squad settings the board's top shows; null when no folder is active. */
   squadFolder: {
     workspacePath: string;
@@ -200,24 +206,17 @@ function FlowStrip({ flow }: { flow: BoardFlow }) {
   const limit = flow.runningLimit === null ? '?' : String(flow.runningLimit);
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 text-2xs"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-2 text-xs"
       data-testid="board-flow"
+      title={`Xếp hàng ${flow.ready}, chờ bạn ${flow.awaitingAnswer}, xong ${flow.done}, thất bại ${flow.failed}`}
     >
-      <span className="text-text">
-        đang chạy <span className="text-accent-bright">{flow.running}</span> / {limit}
+      <span className="text-text-secondary">
+        <span className="font-semibold text-text">{flow.running}</span> / {limit} đang chạy
       </span>
-      <span className="text-text-muted">xếp hàng {flow.ready}</span>
-      <span className="text-text-muted">bị chặn {flow.blocked}</span>
-      <span className={flow.awaitingAnswer > 0 ? 'text-warning' : 'text-text-muted'}>
-        chờ bạn {flow.awaitingAnswer}
-      </span>
-      <span className="text-text-muted">xong {flow.done}</span>
-      <span className={flow.failed > 0 ? 'text-warning' : 'text-text-muted'}>
-        thất bại {flow.failed}
-      </span>
+      {flow.blocked > 0 && <span className="text-text-muted">{flow.blocked} bị chặn</span>}
       {flow.queuedBehindWip && (
         <span className="text-warning" data-testid="flow-queued-behind-wip">
-          đang xếp hàng vì cột đang chạy đã đầy
+          Đủ số việc chạy cùng lúc, việc mới đang xếp hàng
         </span>
       )}
     </div>
@@ -382,9 +381,17 @@ function AgentCard({
         className="company-card flex w-full cursor-pointer flex-col gap-1 p-2 text-left"
       >
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="flex shrink-0">
-            <StatusDot tone={card.tone} />
-          </span>
+          <AgentFace
+            id={
+              subject.kind === 'herdr'
+                ? subject.paneId
+                : subject.kind === 'session'
+                  ? subject.sessionId
+                  : card.key
+            }
+            tone={card.tone}
+            cloud={subject.kind === 'cloud'}
+          />
           <span className="min-w-0 flex-1 truncate text-2xs text-text-muted">{card.project}</span>
           {card.branch !== null && (
             <span className="min-w-0 max-w-[45%] truncate rounded-full bg-panel px-1.5 text-2xs text-text-muted">
@@ -471,6 +478,7 @@ export function CompanyBoard({
   changesFor,
   onOpenChanges,
   identityOf,
+  extra = {},
   squadFolder,
 }: CompanyBoardProps) {
   const boardRef = useRef<HTMLDivElement>(null);
@@ -517,7 +525,8 @@ export function CompanyBoard({
       lane.workItems.length +
       lane.squads.length +
       lane.agents.length +
-      lane.cloudIssues.length;
+      lane.cloudIssues.length +
+      (extra[lane.id]?.length ?? 0);
     return { lane, drafts, count };
   });
   const shownLane =
@@ -575,7 +584,10 @@ export function CompanyBoard({
       >
         <div className="company-lane-body flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex flex-col gap-0.5 px-2 pt-2 pb-1">
-            <h3 className="flex items-baseline justify-between gap-2 text-sm font-semibold text-text">
+            <h3
+              title={COMPANY_LANE_OWNERS[lane.id]}
+              className="flex items-baseline justify-between gap-2 text-sm font-semibold text-text"
+            >
               <span className="min-w-0">
                 <Icon name={COMPANY_LANE_ICONS[lane.id]} className="text-[var(--lane-color)]" />{' '}
                 {lane.label}
@@ -612,7 +624,6 @@ export function CompanyBoard({
                 {count}
               </span>
             </h3>
-            <p className="truncate text-xs text-status-active">{COMPANY_LANE_OWNERS[lane.id]}</p>
             {clearNotice?.lane === lane.id && (
               <p role="status" className="text-2xs text-warning">
                 {clearNotice.text}{' '}
@@ -627,9 +638,8 @@ export function CompanyBoard({
             )}
           </header>
           <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1">
-            {count === 0 && (
-              <p className="px-1 text-xs text-text-muted">Chưa có việc nào ở cột này.</p>
-            )}
+            {count === 0 && <p className="py-3 text-center text-xs text-text-muted">Trống</p>}
+            {extra[lane.id]}
             {drafts.map((prompt, index) => (
               <PlanningCard
                 key={prompt.promptId}

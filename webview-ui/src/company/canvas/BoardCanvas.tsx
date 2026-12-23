@@ -45,6 +45,8 @@ import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 const DOCK_SPACE = 116;
 /** The top line and the message box: what of the window's height is not canvas. */
 const FRAME_HEIGHT = 44 + DOCK_SPACE;
+/** Fitting never shrinks the text below its own size: a crowded canvas is panned instead. */
+const READING_ZOOM = 1;
 /** Kept between an opened face and the edge of the window. */
 const REVEAL_MARGIN = 48;
 const REST_STEP = 34;
@@ -66,6 +68,8 @@ export interface BoardCanvasProps {
   /** Asks for the view that lists every piece of work. */
   onAllWork: () => void;
   unfolded: ReadonlySet<string>;
+  /** The only project shown, or null for all. */
+  project: string | null;
   onMenu: (request: AgentMenuRequest) => void;
 }
 
@@ -308,13 +312,14 @@ export function BoardCanvas(props: BoardCanvasProps) {
     const timer = window.setTimeout(() => onCamera(held ? { x, y, k, narrow } : null), 300);
     return () => window.clearTimeout(timer);
   }, [x, y, k, held, narrow, onCamera]);
-  // One column and many columns share no places: the picture starts again.
-  const shownNarrow = useRef(narrow);
+  // One column and many share no places, nor do one project and all: the picture starts again.
+  const place = `${narrow}:${props.project ?? ''}`;
+  const shownPlace = useRef(place);
   useEffect(() => {
-    if (shownNarrow.current === narrow) return;
-    shownNarrow.current = narrow;
+    if (shownPlace.current === place) return;
+    shownPlace.current = place;
     move({ type: 'refit' });
-  }, [narrow]);
+  }, [place]);
 
   // An agent chosen here or anywhere else is brought into sight, once per choice, without a jump
   // when it already is.
@@ -341,6 +346,33 @@ export function BoardCanvas(props: BoardCanvasProps) {
     width: box.width,
     height: box.height,
   });
+  const drawItem = ({ item, depth }: { item: CanvasItem; depth: number }) => {
+    const box = layout.items.get(item.key);
+    if (box === undefined) return null;
+    if (item.kind === 'work')
+      return (
+        <WorkCard
+          key={item.key}
+          work={item.work}
+          menu={menus.get(item.work) ?? workMenu(item.work)}
+          box={box}
+          onOpen={openWork}
+          onMenu={props.onMenu}
+        />
+      );
+    const size = sizeOf(item, depth);
+    return (
+      <FaceCard
+        key={item.key}
+        face={item.face}
+        menu={menus.get(item.face) ?? null}
+        size={size === 'work' ? 'sub' : size}
+        box={box}
+        onOpen={openFace}
+        onMenu={props.onMenu}
+      />
+    );
+  };
   return (
     <div className="board-canvas" data-testid="board-canvas">
       <Surface
@@ -349,6 +381,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         box={{ width: layout.width, height: layout.height }}
         reserved={DOCK_SPACE}
         list={narrow}
+        floor={READING_ZOOM}
       >
         {groups.map((group) => {
           const box = layout.groups.get(group.id);
@@ -374,6 +407,27 @@ export function BoardCanvas(props: BoardCanvasProps) {
                   onMenu={props.onMenu}
                 />
               </div>
+              {/* The world's own places, seen from this corner of it: a project's agents are read, and
+                  reached with Tab, inside their project. */}
+              <div className="cv-family" style={{ left: -box.x, top: -box.y }}>
+                <svg className="cv-edges" aria-hidden="true">
+                  {layout.edges
+                    .filter((edge) => layout.groupOf.get(edge.to) === group.id)
+                    .map((edge) => {
+                      const child = hues.get(edge.to);
+                      return (
+                        <path
+                          key={edge.to}
+                          d={edge.path}
+                          data-live={child?.mood === 'work'}
+                          style={{ '--face-hue': child?.hue ?? 0 } as CSSProperties}
+                          className={child === undefined ? 'cv-edge' : 'cv-edge cv-edge--face'}
+                        />
+                      );
+                    })}
+                </svg>
+                {flat(group.items).map(drawItem)}
+              </div>
               {group.resting.length + group.moreWork > 0 && (
                 <RestingStrip
                   group={group}
@@ -383,47 +437,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 />
               )}
             </section>
-          );
-        })}
-        <svg className="cv-edges" aria-hidden="true">
-          {layout.edges.map((edge) => {
-            const child = hues.get(edge.to);
-            return (
-              <path
-                key={edge.to}
-                d={edge.path}
-                data-live={child?.mood === 'work'}
-                style={{ '--face-hue': child?.hue ?? 0 } as CSSProperties}
-                className={child === undefined ? 'cv-edge' : 'cv-edge cv-edge--face'}
-              />
-            );
-          })}
-        </svg>
-        {items.map(({ item, depth }) => {
-          const box = layout.items.get(item.key);
-          if (box === undefined) return null;
-          if (item.kind === 'work')
-            return (
-              <WorkCard
-                key={item.key}
-                work={item.work}
-                menu={menus.get(item.work) ?? workMenu(item.work)}
-                box={box}
-                onOpen={openWork}
-                onMenu={props.onMenu}
-              />
-            );
-          const size = sizeOf(item, depth);
-          return (
-            <FaceCard
-              key={item.key}
-              face={item.face}
-              menu={menus.get(item.face) ?? null}
-              size={size === 'work' ? 'sub' : size}
-              box={box}
-              onOpen={openFace}
-              onMenu={props.onMenu}
-            />
           );
         })}
       </Surface>

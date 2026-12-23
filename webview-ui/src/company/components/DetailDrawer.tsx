@@ -41,7 +41,6 @@ import {
   drawerWidthForKey,
   drawerWidthLimit,
   effectiveDrawerWidth,
-  rememberedOrChatWidth,
 } from '../drawerPrefs.js';
 import { CloudDrawerPanel } from '../fleet/CloudDrawerPanel.js';
 import { HERDR_TONE_LABELS, type HerdrDrawerTab, herdrToneFor } from '../herdrView.js';
@@ -53,7 +52,6 @@ import {
   type OpenedSubject,
   pendingContract,
 } from '../selection.js';
-import { terminalPolicy } from '../sessionActions.js';
 import { findSquadRun, squadRunKey, squadStatusLabel } from '../squadView.js';
 import { contractStatusLabel, sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { useViewportWidth } from '../useLayoutMode.js';
@@ -62,12 +60,12 @@ import { WrapLinesContext } from '../wrapLines.js';
 import { AttemptRow } from './AttemptRow.js';
 import { ContractPanel } from './ContractPanel.js';
 import { HerdrPanel } from './HerdrPanel.js';
-import { Icon } from './Icon.js';
 import { QuestionPanel } from './QuestionPanel.js';
 import { SessionBody } from './SessionBody.js';
 import { SleepingPanel } from './SleepingPanel.js';
 import { SquadRunPanel } from './SquadRunPanel.js';
 import { TaskReport } from './TaskReport.js';
+import { Chip, IconButton } from './ui.js';
 import { WorkItemPanel } from './WorkItemPanel.js';
 import { WorkspaceFileBrowser } from './WorkspaceFileBrowser.js';
 
@@ -141,22 +139,7 @@ export function DetailDrawer({
 
   if (retained === null) return null;
   const heading = headingFor(rest.state, retained, rest.lanes);
-  const liveSessionId =
-    retained.kind === 'session'
-      ? retained.sessionId
-      : retained.kind === 'task'
-        ? (rest.state.tasks[retained.taskId]?.sessionId ?? null)
-        : null;
-  // A live terminal, a board chat or a herdr agent's screen, is where the work shows: it opens wide.
-  const liveScreen =
-    retained.kind === 'herdr' ||
-    retained.kind === 'cloud' ||
-    (liveSessionId !== null &&
-      terminalPolicy(rest.state.sessions[liveSessionId]?.status ?? '').attach);
-  const width = effectiveDrawerWidth(
-    rememberedOrChatWidth(prefs.width, liveScreen, boardWidth),
-    boardWidth,
-  );
+  const width = effectiveDrawerWidth(prefs.width, boardWidth);
   const limit = drawerWidthLimit(boardWidth);
   const presentation = drawerPresentation(mode, prefs.maximized);
   const wrapToggleShown =
@@ -209,7 +192,7 @@ export function DetailDrawer({
       data-maximized={prefs.maximized}
       data-presentation={presentation}
       style={style}
-      className={`company-drawer z-30 flex min-w-0 flex-col border-l border-hairline bg-panel ${open ? 'company-drawer-in' : 'pointer-events-none translate-x-full'}`}
+      className={`company-drawer z-30 flex min-w-0 flex-col bg-panel ${open ? 'company-drawer-in' : 'pointer-events-none translate-x-full'}`}
     >
       {presentation === 'docked' && (
         <div
@@ -234,55 +217,65 @@ export function DetailDrawer({
           onPrefsChange((current) => ({ ...current, maximized: !current.maximized }))
         }
         {...(headerTriggers ?? {})}
-        className="flex select-none items-center gap-2 px-3 py-1.5"
+        className="flex min-h-12 shrink-0 select-none items-center gap-1 py-2 pr-2 pl-4"
       >
         {presentation === 'fullscreen' && (
-          <button
-            type="button"
+          <IconButton
+            icon="chevron-left"
+            label="Quay lại danh sách"
+            className="-ml-2"
             onClick={onClose}
             onDoubleClick={(event) => event.stopPropagation()}
-            aria-label="Quay lại danh sách"
-            className="company-btn company-btn-ghost touch-target shrink-0 px-2 text-sm"
-          >
-            <Icon name="chevron-left" className="mr-1" />
-            Quay lại
-          </button>
+          />
         )}
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h2 className="min-w-0 truncate text-[15px] font-semibold leading-snug text-text">
-            {heading.title}
-          </h2>
-          {heading.status && (
-            <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-2xs text-text-muted">
-              {heading.status}
-            </span>
-          )}
+          <h2 className="ui-dialog-title flex-none shrink">{heading.title}</h2>
+          {heading.status && <Chip>{heading.status}</Chip>}
         </div>
+        {menuSubject !== null && (
+          <IconButton
+            icon="more"
+            label="Thao tác khác"
+            onClick={(event) =>
+              rest.onMenu({
+                subject: menuSubject,
+                anchor: { x: event.clientX, y: event.clientY },
+                returnFocus: event.currentTarget,
+              })
+            }
+            onDoubleClick={(event) => event.stopPropagation()}
+          />
+        )}
         {wrapToggleShown && (
-          <button
-            type="button"
+          <IconButton
+            icon="wrap"
+            label="Không ngắt dòng"
+            title="Không ngắt dòng: giữ nguyên dòng dài, cuộn ngang"
             aria-pressed={!prefs.wrapLines}
-            title="Giữ nguyên chiều rộng dòng và cuộn ngang khi dòng dài"
             onClick={() =>
               onPrefsChange((current) => ({ ...current, wrapLines: !current.wrapLines }))
             }
             onDoubleClick={(event) => event.stopPropagation()}
-            className="company-toggle touch-target shrink-0"
-          >
-            Không ngắt dòng
-          </button>
+          />
         )}
         {presentation !== 'fullscreen' && (
-          <button
-            type="button"
-            onClick={onClose}
-            onDoubleClick={(event) => event.stopPropagation()}
-            aria-label="Đóng chi tiết"
-            title="Đóng"
-            className="company-btn company-btn-ghost touch-target shrink-0 px-1.5 text-sm"
-          >
-            <Icon name="close" />
-          </button>
+          <>
+            <IconButton
+              icon={prefs.maximized ? 'minimize' : 'maximize'}
+              label={prefs.maximized ? 'Thu nhỏ' : 'Phóng to'}
+              onClick={() =>
+                onPrefsChange((current) => ({ ...current, maximized: !current.maximized }))
+              }
+              onDoubleClick={(event) => event.stopPropagation()}
+            />
+            <IconButton
+              icon="close"
+              label="Đóng chi tiết"
+              title="Đóng"
+              onClick={onClose}
+              onDoubleClick={(event) => event.stopPropagation()}
+            />
+          </>
         )}
       </header>
       <WrapLinesContext.Provider value={prefs.wrapLines}>

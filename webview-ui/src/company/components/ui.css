@@ -1,0 +1,631 @@
+/*
+ * The Board's one visual language, the canvas's own: tone instead of lines, soft corners, one amber
+ * for what is chosen, and very few words. Every page, panel, dialog and menu is built from these
+ * parts (ui.tsx). Colours, sizes and corners are the tokens of .company-ui (index.css).
+ */
+@layer components {
+  /* A page: a quiet head, then groups standing on the ground as projects do on the canvas. */
+  .ui-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--color-bg);
+    color: var(--color-text);
+  }
+  .ui-page-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: 100%;
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 4px 24px 32px;
+  }
+  .ui-page-body[data-wide='true'] {
+    max-width: none;
+  }
+  .ui-page-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-height: 56px;
+    padding: 10px 24px;
+    background: var(--color-bg);
+  }
+  .ui-title {
+    min-width: 0;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    line-height: 1.3;
+  }
+  .ui-page-actions {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  /* A group: what a project is on the canvas. */
+  .ui-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 14px 16px 16px;
+    border-radius: 18px;
+    background: var(--color-panel);
+  }
+  .ui-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+  }
+  .ui-group-title {
+    display: flex;
+    flex: 1;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    font-size: var(--text-base);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .ui-count {
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Inside a panel a section needs no ground of its own. */
+  .ui-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ui-section-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    font-weight: 650;
+  }
+
+  /* Tabs and small choices: words on a dark track, the chosen one raised. */
+  .ui-tabs {
+    display: flex;
+    flex-shrink: 0;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    overflow-x: auto;
+    border-radius: 12px;
+    background: var(--color-well);
+  }
+  .ui-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 12px;
+    cursor: pointer;
+    border-radius: 9px;
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .ui-tab:hover {
+    color: var(--color-text);
+  }
+  .ui-tab:is([aria-selected='true'], [aria-pressed='true']) {
+    background: var(--color-raised);
+    color: var(--color-text);
+    font-weight: 600;
+  }
+  .ui-tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* A row of a list: a face or an icon, a name, a muted line, then what can be done. */
+  .ui-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ui-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 12px;
+    text-align: left;
+    transition: background-color 120ms ease;
+  }
+  :is(button, a, summary).ui-row,
+  .ui-row-press {
+    cursor: pointer;
+  }
+  .ui-row:is(button, a, summary, :has(> .ui-row-press)):hover {
+    background: var(--color-raised);
+  }
+  .ui-row[data-selected='true'],
+  .ui-row[aria-pressed='true'],
+  .ui-row[aria-current='true'] {
+    background: var(--color-raised);
+    box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  }
+  .ui-row-press {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    text-align: left;
+  }
+  .ui-lead {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    color: var(--color-text-muted);
+  }
+  .ui-words {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .ui-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 18px;
+  }
+  .ui-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    line-height: 16px;
+  }
+  .ui-trail {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* A chip: one fact. Its tone is its only decoration. */
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 22px;
+    padding: 0 8px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--color-raised);
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .ui-chip > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ui-chip[data-tone='accent'] {
+    background: var(--color-selected);
+    color: var(--color-accent-bright);
+  }
+  .ui-chip[data-tone='good'] {
+    color: var(--color-status-success);
+  }
+  .ui-chip[data-tone='info'] {
+    color: var(--color-status-active);
+  }
+  .ui-chip[data-tone='warn'] {
+    background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+    color: var(--color-warning);
+  }
+  .ui-chip[data-tone='bad'] {
+    background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+    color: var(--color-danger);
+  }
+  :is(button, label).ui-chip {
+    cursor: pointer;
+  }
+  :is(button, label).ui-chip:hover {
+    background: var(--color-hover);
+  }
+  .ui-chip[aria-pressed='true'] {
+    background: var(--color-selected);
+    color: var(--color-accent-bright);
+  }
+
+  /* An icon alone. */
+  .ui-icon {
+    display: inline-grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    cursor: pointer;
+    border-radius: 9px;
+    color: var(--color-text-muted);
+    font-size: 15px;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .ui-icon:hover:not(:disabled) {
+    background: var(--color-hover);
+    color: var(--color-text);
+  }
+  .ui-icon[aria-pressed='true'] {
+    background: var(--color-selected);
+    color: var(--color-accent-bright);
+  }
+  .ui-icon:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  /* Fields */
+  .ui-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: 500;
+  }
+  .ui-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: var(--color-well);
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    transition: box-shadow 120ms ease;
+  }
+  .ui-input:hover:not(:disabled) {
+    box-shadow: inset 0 0 0 1px var(--color-border);
+  }
+  .ui-input:focus {
+    outline: none;
+    box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  }
+  .ui-input:disabled {
+    opacity: 0.5;
+  }
+  .ui-input[aria-invalid='true'] {
+    box-shadow: inset 0 0 0 1.5px var(--color-danger);
+  }
+  textarea.ui-input {
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .ui-input option,
+  .ui-chip option {
+    background: var(--color-raised);
+    color: var(--color-text);
+  }
+  .ui-search {
+    position: relative;
+    display: flex;
+    flex: 0 1 280px;
+    align-items: center;
+    min-width: 140px;
+  }
+  .ui-search > svg {
+    position: absolute;
+    left: 10px;
+    color: var(--color-text-muted);
+    pointer-events: none;
+  }
+  .ui-search > .ui-input {
+    padding-left: 32px;
+  }
+  .ui-search > .ui-input::-webkit-search-cancel-button {
+    filter: grayscale(1) invert(0.7);
+  }
+
+  /* One line that says what happened. */
+  .ui-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: var(--color-raised);
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .ui-note[data-tone='warn'] {
+    background: color-mix(in srgb, var(--color-warning) 11%, transparent);
+    color: var(--color-warning);
+  }
+  .ui-note[data-tone='bad'] {
+    background: color-mix(in srgb, var(--color-danger) 11%, transparent);
+    color: var(--color-danger);
+  }
+  .ui-note[data-tone='good'] {
+    background: color-mix(in srgb, var(--color-status-success) 10%, transparent);
+    color: var(--color-status-success);
+  }
+
+  /* Nothing here yet: a sleeping agent says so. */
+  .ui-empty {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 140px;
+    padding: 24px;
+    text-align: center;
+  }
+  .ui-empty-face {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    margin-bottom: 4px;
+  }
+  .ui-empty-face > .session-face {
+    scale: 2.6;
+  }
+  .ui-empty-title {
+    color: var(--color-text);
+    font-size: var(--text-base);
+    font-weight: 600;
+  }
+  .ui-empty-hint {
+    max-width: 44ch;
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+
+  /* Facts: a word on the left, its value on the right. */
+  .ui-facts {
+    display: grid;
+    grid-template-columns: minmax(72px, max-content) minmax(0, 1fr);
+    gap: 6px 14px;
+    font-size: var(--text-xs);
+    line-height: 18px;
+  }
+  .ui-facts > dt {
+    color: var(--color-text-muted);
+  }
+  .ui-facts > dd {
+    min-width: 0;
+    color: var(--color-text);
+    overflow-wrap: anywhere;
+  }
+
+  .ui-meter {
+    height: 6px;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--color-well);
+  }
+  .ui-meter > * {
+    height: 100%;
+    border-radius: 3px;
+    background: var(--color-accent);
+  }
+
+  /* What a program printed. */
+  .ui-code {
+    min-width: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    border-radius: 12px;
+    background: var(--color-well);
+    color: var(--color-text-secondary);
+    font-family: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font-size: var(--text-xs);
+    line-height: 1.55;
+  }
+
+  /* Dialogs and menus float: one step lighter than what they cover, with a hairline. */
+  .ui-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .ui-scrim-press {
+    position: absolute;
+    inset: 0;
+    cursor: default;
+    background: rgb(0 0 0 / 55%);
+  }
+  .ui-dialog {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(var(--ui-dialog-width, 520px), 100%);
+    max-height: min(86vh, 820px);
+    overflow: hidden;
+    border-radius: 18px;
+    background: var(--color-panel);
+    box-shadow: 0 0 0 1px var(--color-hairline);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    animation: company-fade-in 140ms ease-out both;
+  }
+  .ui-dialog-head {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+    padding: 10px 12px 6px 18px;
+  }
+  .ui-dialog-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .ui-dialog-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    padding: 6px 18px 16px;
+    overflow-y: auto;
+  }
+  .ui-dialog-foot {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 18px 16px;
+  }
+  .ui-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 200px;
+    padding: 5px;
+    border-radius: 14px;
+    background: var(--color-raised);
+    box-shadow: 0 0 0 1px var(--color-hairline);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+  }
+  .ui-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 32px;
+    padding: 4px 10px;
+    cursor: pointer;
+    border-radius: 9px;
+    text-align: left;
+  }
+  .ui-menu-item:is(:hover, :focus-visible, [data-active='true']):not(
+      :disabled,
+      [aria-disabled='true']
+    ) {
+    outline: none;
+    background: var(--color-hover);
+  }
+  .ui-menu-item:is(:disabled, [aria-disabled='true']) {
+    cursor: default;
+    color: var(--color-text-muted);
+  }
+  .ui-menu-item[data-danger='true'] {
+    color: var(--color-danger);
+  }
+  .ui-menu-sep {
+    height: 1px;
+    margin: 4px 8px;
+    background: var(--color-hairline);
+  }
+
+  /* The key a shortcut is pressed with. */
+  .ui-key {
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--color-well);
+    color: var(--color-text-secondary);
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+}
+
+/* A field's own edge lights up; the Board's focus ring (unlayered) would double it. */
+.company-ui .ui-input:focus-visible {
+  outline: none;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .company-ui :is(.ui-tab, .ui-icon, .ui-row, .ui-menu-item, button.ui-chip, .ui-input) {
+    min-height: 44px;
+  }
+  .company-ui .ui-icon {
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .ui-page-head {
+    padding: 8px 14px;
+  }
+  .ui-page-body {
+    padding: 4px 10px 24px;
+  }
+  .ui-group {
+    padding: 10px 10px 12px;
+    border-radius: 16px;
+  }
+  .ui-scrim {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .ui-dialog {
+    width: 100%;
+    max-height: 92dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 18px 18px 0 0;
+  }
+}

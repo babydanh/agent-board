@@ -93,13 +93,17 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
             key={item.page}
             type="button"
             title={item.label}
-            aria-label={item.label}
+            aria-label={
+              item.page === 'guard' && redGuardCount > 0
+                ? `${item.label}, ${redGuardCount} rủi ro đỏ`
+                : item.label
+            }
             aria-current={activePage === item.page ? 'page' : undefined}
             onClick={() => selectPage(item.page)}
           >
             <Icon name={PAGE_ICONS[item.page] ?? item.icon} />
             {item.page === 'guard' && redGuardCount > 0 && (
-              <span className="cv-badge" aria-label={`${redGuardCount} rủi ro đỏ`}>
+              <span className="cv-badge" aria-hidden="true">
                 {redGuardCount}
               </span>
             )}

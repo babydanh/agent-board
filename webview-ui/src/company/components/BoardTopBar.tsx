@@ -16,6 +16,7 @@ import { matchShortcut, type ShortcutId, shortcutKeysLabel, SHORTCUTS } from '..
 import { ChatNewButton } from './ChatNewButton.js';
 import { Icon } from './Icon.js';
 import { StatusPill } from './StatusPill.js';
+import { IconButton } from './ui.js';
 
 export interface BoardTopBarProps {
   client: CompanyClient;
@@ -89,23 +90,19 @@ function ToolsMenu({ items, isMac }: { items: readonly ToolsMenuItem[]; isMac: b
 
   return (
     <div ref={rootRef} className="relative shrink-0">
-      <button
-        type="button"
-        aria-label="Công cụ khác"
-        title="Công cụ khác"
+      <IconButton
+        icon="more"
+        label="Công cụ khác"
         aria-expanded={open}
         aria-controls={menuId}
         onClick={() => setOpen((current) => !current)}
-        className="company-icon-btn touch-target shrink-0 px-2 text-sm"
-      >
-        <Icon name="more" />
-      </button>
+      />
       {open && (
         <div
           id={menuId}
           role="group"
           aria-label="Công cụ khác"
-          className="absolute right-0 top-full z-40 mt-1 flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-(--company-radius-md) bg-raised p-1 text-2xs"
+          className="ui-menu absolute top-full right-0 z-40 mt-1 w-60"
         >
           {items.map((item) => {
             const hint = item.shortcut === undefined ? null : shortcutHint(item.shortcut, isMac);
@@ -118,11 +115,12 @@ function ToolsMenu({ items, isMac }: { items: readonly ToolsMenuItem[]; isMac: b
                   setOpen(false);
                   item.onSelect();
                 }}
-                className="touch-target flex w-full cursor-pointer items-center gap-2 rounded-(--company-radius-sm) px-2 py-1.5 text-left text-text hover:bg-hover aria-pressed:bg-selected"
+                className="ui-menu-item"
               >
-                <Icon name={item.icon} className="shrink-0" />
+                <Icon name={item.icon} className="text-text-muted" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                {hint !== null && <span className="shrink-0 text-text-muted">{hint}</span>}
+                {hint !== null && <kbd className="ui-key">{hint}</kbd>}
+                {item.pressed === true && <Icon name="check" className="text-accent-bright" />}
               </button>
             );
           })}
@@ -202,47 +200,20 @@ export function BoardTopBar({
     },
   ];
 
-  if (inHeader) {
-    return (
-      <div className="flex shrink-0 items-center gap-2">
-        <ChatNewButton client={client} compact={false} />
-        <StatusPill client={client} state={state} />
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          aria-label={searchLabel}
-          title={searchLabel}
-          className="company-icon-btn touch-target shrink-0 gap-1.5 px-2 text-2xs"
-        >
-          <Icon name="search" />
-          <span>Tìm…</span>
-        </button>
-        <ToolsMenu items={tools} isMac={isMac} />
-      </div>
-    );
-  }
-
-  return (
-    <header
-      className={
-        phone ? 'flex items-center gap-1.5 px-2 py-1.5' : 'flex items-center gap-3 px-3 py-2'
-      }
-    >
-      <h1 className={phone ? 'sr-only' : 'shrink-0 text-base text-text'}>Agent Board</h1>
-      {!phone && <div className="min-w-0 flex-1" />}
+  const controls = (
+    <>
       <ChatNewButton client={client} compact={phone} />
       <StatusPill client={client} state={state} />
-      <button
-        type="button"
-        onClick={onOpenPalette}
-        aria-label={searchLabel}
-        title={searchLabel}
-        className="company-icon-btn touch-target shrink-0 gap-1.5 px-2 text-2xs"
-      >
-        <Icon name="search" />
-        {!phone && <span>Tìm…</span>}
-      </button>
+      <IconButton icon="search" label={searchLabel} onClick={onOpenPalette} />
       <ToolsMenu items={tools} isMac={isMac} />
+    </>
+  );
+  if (inHeader) return <div className="flex shrink-0 items-center gap-1">{controls}</div>;
+  return (
+    <header className="flex min-h-12 items-center gap-1 px-3">
+      <h1 className={phone ? 'sr-only' : 'ui-title shrink-0'}>Agent Board</h1>
+      <div className="min-w-0 flex-1" />
+      {controls}
     </header>
   );
 }

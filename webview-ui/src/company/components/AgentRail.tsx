@@ -1,11 +1,11 @@
 /**
  * AgentRail: the collapsed sidebar, drawn from the same project tree. Each project
- * opens with a short marker: its name cut to a few characters, a coloured tick,
- * and the full name in the tooltip. Clicking the marker folds or opens the
- * project. An open project lists one badge per agent, the ones that wait on the
+ * opens with a short marker: its name cut to a few characters, the full name in
+ * the tooltip. Clicking the marker folds or opens the
+ * project. An open project lists one face per agent, the ones that wait on the
  * user first, and one "+N" badge for its parked sessions; a folded project shows a
  * single summary. A badge's tooltip carries its name, status and summary. A repo's
- * hibernated sessions follow its agents as dimmed moon badges.
+ * hibernated sessions follow its agents as sleeping faces.
  */
 import { useRef } from 'react';
 
@@ -14,8 +14,6 @@ import {
   activityCounts,
   agentTooltip,
   herdrTooltip,
-  paneShortCode,
-  sessionShortCode,
   type SleepingRow,
   sleepingTooltip,
 } from '../agentSidebarView.js';
@@ -29,18 +27,19 @@ import {
 } from '../agentTree.js';
 import type { CompanyViewState } from '../companyState.js';
 import { COMPANY_RAIL_WIDTH_PX } from '../constants.js';
-import { ROLE_EDGE_CLASS } from '../roleProfiles.js';
 import type { PreviewTarget } from '../terminalPreview.js';
 import { previewTriggers, useTerminalPreview } from '../terminalPreviewActions.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
 import { useFlightLayout } from '../useFlightLayout.js';
 import { useNow } from '../useNow.js';
 import { ActivityStack } from './ActivityCounts.js';
-import { Icon } from './Icon.js';
-import { type DotTone, StatusDot } from './StatusDot.js';
+import { AgentFace } from './AgentFace.js';
+import type { DotTone } from './StatusDot.js';
+import { IconButton } from './ui.js';
 
-/** Herdr panes have no role; their badges take a neutral edge. */
-const PANE_EDGE_CLASS = 'company-edge company-edge-pane';
+/** One agent of the rail: its face, on the tone of what is chosen while its drawer is open. */
+const RAIL_BADGE_CLASS =
+  'touch-target flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[12px] hover:bg-hover aria-pressed:bg-selected';
 
 export interface AgentRailProps {
   state: CompanyViewState;
@@ -90,15 +89,13 @@ export function AgentRail({
       className="flex h-full shrink-0 flex-col items-center bg-panel"
       style={{ width: `${COMPANY_RAIL_WIDTH_PX}px` }}
     >
-      <button
-        type="button"
-        onClick={onExpand}
-        aria-label="Mở rộng đàn agent"
+      <IconButton
+        icon="chevron-right"
+        label="Mở rộng đàn agent"
         title="Mở rộng đàn agent (Ctrl+B)"
-        className="company-icon-btn touch-target flex h-9 w-9 shrink-0 items-center justify-center text-2xs"
-      >
-        <Icon name="chevron-right" />
-      </button>
+        className="mt-1"
+        onClick={onExpand}
+      />
       <ActivityStack counts={counts} />
       <div
         ref={listRef}
@@ -187,11 +184,11 @@ function RailEntryView({
         <div
           data-testid={`rail-summary-${entry.project.key}`}
           title={`${entry.project.name}: ${projectAgentTotal(entry.project.counts)} agent`}
-          className="flex h-8 w-[84px] shrink-0 flex-col items-center justify-center rounded-(--company-radius-sm) bg-raised text-2xs text-text-muted"
+          className="flex h-7 w-11 shrink-0 items-center justify-center gap-1 rounded-[9px] bg-raised text-2xs font-semibold text-text-secondary"
         >
-          <span>{projectAgentTotal(entry.project.counts)} agent</span>
+          <span>{projectAgentTotal(entry.project.counts)}</span>
           {entry.project.counts.needs > 0 && (
-            <span className="text-warning">{entry.project.counts.needs} chờ bạn</span>
+            <span className="text-warning">{entry.project.counts.needs}?</span>
           )}
         </div>
       );
@@ -199,12 +196,10 @@ function RailEntryView({
       return (
         <RailBadge
           testId={`rail-session-${entry.row.code}`}
+          faceId={entry.row.sessionId}
           flightKey={`session:${entry.row.sessionId}`}
           index={index}
-          label={sessionShortCode(entry.row.code)}
-          sub={entry.row.label}
           tone={entry.row.tone}
-          edgeClass={ROLE_EDGE_CLASS[entry.row.role]}
           title={agentTooltip(entry.row)}
           preview={{ kind: 'session', sessionId: entry.row.sessionId }}
           selected={entry.row.sessionId === selectedSessionId}
@@ -217,12 +212,10 @@ function RailEntryView({
       return (
         <RailBadge
           testId={`rail-folder-session-${entry.row.code}`}
+          faceId={entry.row.sessionId}
           flightKey={`session:${entry.row.sessionId}`}
           index={index}
-          label={sessionShortCode(entry.row.code)}
-          sub={entry.row.label}
           tone={entry.row.tone}
-          edgeClass={ROLE_EDGE_CLASS[entry.row.role]}
           title={agentTooltip(entry.row)}
           selected={false}
           onClick={() => onSelectWorkspaceSession(entry.path, entry.row.sessionId)}
@@ -234,12 +227,10 @@ function RailEntryView({
       return (
         <RailBadge
           testId={`rail-pane-${entry.row.paneId}`}
+          faceId={entry.row.paneId}
           flightKey={`pane:${entry.row.paneId}`}
           index={index}
-          label={`${entry.row.kind} ${paneShortCode(entry.row.paneId)}`}
-          sub={entry.row.label}
           tone={entry.row.tone}
-          edgeClass={PANE_EDGE_CLASS}
           title={herdrTooltip(entry.row)}
           preview={{ kind: 'herdr', paneId: entry.row.paneId }}
           selected={entry.row.paneId === selectedPaneId}
@@ -266,9 +257,9 @@ function RailEntryView({
           aria-label={`${entry.count} agent đã tạm trữ`}
           title={`${entry.count} agent tạm trữ · mở rộng để xem`}
           data-testid="rail-parked"
-          className="touch-target flex h-8 w-[84px] shrink-0 cursor-pointer items-center justify-center rounded-(--company-radius-sm) bg-raised text-2xs text-text-muted hover:bg-hover hover:text-text"
+          className="touch-target flex h-7 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[9px] bg-raised text-2xs text-text-muted hover:bg-hover hover:text-text"
         >
-          +{entry.count} tạm trữ
+          +{entry.count}
         </button>
       );
     case 'break':
@@ -301,28 +292,19 @@ function ProjectMarker({
       data-flight-key={`project:${project.key}`}
       data-lane="rail"
       data-index={index}
-      className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--company-radius-sm) px-1.5 pt-1 text-left hover:bg-hover"
+      className="touch-target w-full min-w-0 cursor-pointer truncate rounded-[8px] px-1 py-0.5 text-center text-2xs text-text-muted hover:bg-hover hover:text-text"
     >
-      <span
-        aria-hidden="true"
-        className="h-3 w-[3px] shrink-0 rounded-full"
-        style={{ backgroundColor: `var(--company-project-${project.tone})` }}
-      />
-      <span className="min-w-0 flex-1 truncate text-xs leading-4 text-text-muted">
-        {shortProjectName(project.name)}
-      </span>
+      {shortProjectName(project.name)}
     </button>
   );
 }
 
 function RailBadge({
   testId,
+  faceId,
   flightKey,
   index,
-  label,
-  sub,
   tone,
-  edgeClass,
   title,
   selected,
   onClick,
@@ -331,14 +313,12 @@ function RailBadge({
   preview,
 }: {
   testId: string;
+  /** What its face is coloured by. */
+  faceId: string;
   /** The key the board's motion follows this badge by. */
   flightKey: string;
   index: number;
-  label: string;
-  /** The status word under the code, so the rail reads without hovering. */
-  sub: string;
   tone: DotTone;
-  edgeClass: string;
   title: string;
   selected: boolean;
   onClick: () => void;
@@ -367,13 +347,9 @@ function RailBadge({
       data-flight-key={flightKey}
       data-lane="rail"
       data-index={index}
-      className={`relative flex h-11 w-[84px] shrink-0 cursor-pointer flex-col items-start justify-center rounded-(--company-radius-sm) pl-2 pr-4 text-left hover:bg-hover ${edgeClass} ${selected ? 'company-selected' : ''}`}
+      className={RAIL_BADGE_CLASS}
     >
-      <span className="w-full truncate font-mono text-xs text-text">{label}</span>
-      <span className="w-full truncate text-xs text-text-muted">{sub}</span>
-      <span className="absolute right-1.5 top-1.5 flex h-3 w-3 items-center justify-center">
-        <StatusDot tone={tone} />
-      </span>
+      <AgentFace id={faceId} tone={tone} size="lg" />
     </button>
   );
 }
@@ -416,12 +392,9 @@ function RailSleepingBadge({
       data-flight-key={`sleeping:${row.paneId}`}
       data-lane="rail"
       data-index={index}
-      className={`relative flex h-11 w-[84px] shrink-0 cursor-pointer flex-col items-start justify-center rounded-(--company-radius-sm) pl-2 pr-4 text-left hover:bg-hover ${PANE_EDGE_CLASS} ${selected ? 'company-selected' : ''}`}
+      className={RAIL_BADGE_CLASS}
     >
-      <span className="w-full truncate font-mono text-xs text-text">
-        <Icon name="moon" /> {paneShortCode(row.paneId)}
-      </span>
-      <span className="w-full truncate text-xs text-text-muted">{row.name}</span>
+      <AgentFace id={row.paneId} tone="parked" size="lg" />
     </button>
   );
 }

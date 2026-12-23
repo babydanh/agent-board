@@ -68,32 +68,32 @@ export function StatusPill({ client, state }: { client: CompanyClient; state: Co
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="company-status-pill"
+        aria-label={view.summary}
+        title={view.summary}
         onClick={() => setOpen((current) => !current)}
-        className={`company-toggle touch-target flex min-w-0 max-w-full items-center gap-1.5 ${
+        className={`ui-icon w-auto min-w-0 max-w-full gap-1.5 px-2.5 text-xs ${
           attention ? 'text-warning' : ''
         }`}
       >
         <span
           aria-hidden="true"
-          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+          className={`inline-block h-2 w-2 shrink-0 rounded-full ${
             attention ? 'bg-warning' : 'bg-status-success'
           }`}
         />
-        <span className="min-w-0 truncate">{view.summary}</span>
+        {/* All well is a green dot; words are for what is not. */}
+        {attention && <span className="min-w-0 truncate max-md:hidden">{view.summary}</span>}
       </button>
       {open && (
         <div
           id="company-status-pill"
           role="dialog"
           aria-label="Trạng thái công ty"
-          className="absolute right-0 top-full z-40 mt-1 w-72 max-w-[calc(100vw-1rem)] rounded-(--company-radius-md) border border-hairline bg-panel p-3 text-2xs"
+          className="ui-menu absolute top-full right-0 z-40 mt-1 w-72 max-w-[calc(100vw-1rem)] p-3 text-xs"
         >
           <StatusRows rows={view.rows} />
-          <section
-            aria-label={BROWSER_SECTION_TITLE}
-            className="mt-3 border-t border-hairline pt-2"
-          >
-            <h3 className="mb-1.5 text-text-muted">{BROWSER_SECTION_TITLE}</h3>
+          <section aria-label={BROWSER_SECTION_TITLE} className="mt-3">
+            <h3 className="mb-1.5 font-semibold text-text-secondary">{BROWSER_SECTION_TITLE}</h3>
             <StatusRows rows={view.browsers.rows} />
             {view.browsers.reapable && (
               <CompanyButton

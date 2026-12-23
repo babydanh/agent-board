@@ -575,10 +575,16 @@
      hovered; the accent button is the one filled call to action in a flow. */
   .company-btn {
     cursor: pointer;
-    border-radius: var(--company-radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 30px;
+    border-radius: 10px;
     background: var(--color-raised);
-    padding: 4px 10px;
+    padding: 4px 12px;
     font-size: var(--text-sm);
+    font-weight: 550;
     color: var(--color-text);
     transition:
       background-color 120ms ease,
@@ -595,8 +601,13 @@
     opacity: 0.45;
   }
   .company-btn-md {
+    min-height: 34px;
     padding: 6px 14px;
-    font-size: var(--text-base);
+  }
+  .company-btn-sm {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: var(--text-xs);
   }
   .company-btn-ghost {
     background: transparent;
@@ -606,11 +617,11 @@
     background: var(--color-hover);
     color: var(--color-text);
   }
-  .company-btn-accent {
+  :is(.company-btn-accent, .company-btn-primary) {
     background: var(--color-accent);
     color: var(--color-bg);
   }
-  .company-btn-accent:hover:not(:disabled) {
+  :is(.company-btn-accent, .company-btn-primary):hover:not(:disabled) {
     background: var(--color-accent-bright);
   }
 }

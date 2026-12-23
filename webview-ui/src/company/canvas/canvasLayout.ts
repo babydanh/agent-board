@@ -37,10 +37,12 @@ export interface CanvasLayout {
   height: number;
   groups: Map<string, Box>;
   items: Map<string, Box>;
+  /** The group each item stands in. */
+  groupOf: Map<string, string>;
   edges: CanvasEdge[];
 }
 
-const HEIGHTS = { lead: 84, face: 68, sub: 52, work: 44 } as const;
+const HEIGHTS = { lead: 88, face: 76, sub: 56, work: 48 } as const;
 
 /** Below this width the canvas is one column. */
 export const NARROW_STAGE = 640;
@@ -181,6 +183,7 @@ export function layoutCanvas(
   ).reduce((best, next) => (zoom(next) > zoom(best) ? next : best));
   const boxes = new Map<string, Box>();
   const items = new Map<string, Box>();
+  const groupOf = new Map<string, string>();
   const edges: CanvasEdge[] = [];
   for (const { value, x, y, width, height } of world.placed) {
     boxes.set(value.id, { x, y, width, height });
@@ -188,8 +191,10 @@ export function layoutCanvas(
       const left = x + GROUP_PAD + family.x;
       const top = y + GROUP_HEAD + family.y;
       const middles = new Map(family.value.map(({ key, middle }) => [key, middle]));
-      for (const { key, box } of family.value)
+      for (const { key, box } of family.value) {
         items.set(key, { ...box, x: left + box.x, y: top + box.y });
+        groupOf.set(key, value.id);
+      }
       for (const { key, parent } of family.value)
         if (parent !== undefined)
           edges.push({
@@ -204,6 +209,7 @@ export function layoutCanvas(
     height: Math.max(1, world.height),
     groups: boxes,
     items,
+    groupOf,
     edges,
   };
 }

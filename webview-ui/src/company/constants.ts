@@ -101,7 +101,7 @@ export const COMPANY_SIDEBAR_MAX_WIDTH_PX = 480;
 export const COMPANY_SIDEBAR_DEFAULT_WIDTH_PX = 300;
 
 /** The collapsed agent rail's width: an 84px badge (code over status word) per agent, with a margin either side. */
-export const COMPANY_RAIL_WIDTH_PX = 96;
+export const COMPANY_RAIL_WIDTH_PX = 64;
 
 /** Herdr screen lines requested per read. */
 export const HERDR_SCREEN_LINES = 200;

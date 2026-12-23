@@ -25,6 +25,8 @@
  *    ScreenAnnotateDialog), and a final "gửi đi" sends (`voiceCommands.ts`).
  */
 
+import './composer.css';
+
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -49,6 +51,7 @@ import {
   companyRoute,
   planComposerCommand,
   resumeListView,
+  sendTargetChip,
   sendTargetLabel,
   sleepingSendTarget,
   sleepingTargetLabel,
@@ -57,6 +60,7 @@ import {
   wakeWithLine,
 } from '../composerRouting.js';
 import { sendMenuEntries, type SendMenuEntryId } from '../composerSendMenu.js';
+import { shortModelName } from '../drawerView.js';
 import { showsAllFolders } from '../folderIdentity.js';
 import { focusFolder, FOLDER_LIST_LOADING_MESSAGE, folderListLoading } from '../folderView.js';
 import { imageFiles, withoutImagePath } from '../promptImages.js';
@@ -76,6 +80,7 @@ import { CAPTURE_DELAY_SECONDS, captureScreen, useVoiceInput } from '../useVoice
 import { readVoiceCommands } from '../voiceCommands.js';
 import { workItemsOf } from '../workItemView.js';
 import { composerFolderChoices, folderLabelFor } from '../workspaces.js';
+import { AgentFace } from './AgentFace.js';
 import { ComposerSendMenu } from './ComposerSendMenu.js';
 import { Icon } from './Icon.js';
 import { OmpSessionPicker } from './OmpSessionPicker.js';
@@ -262,6 +267,19 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
           'current',
           modelEntry === null ? selectedModel : `${modelEntry.provider}/${modelEntry.model}`,
         );
+
+  const targetLabel =
+    cloudTarget !== undefined
+      ? `Gửi vào cloud: ${cloudTarget.label}`
+      : sleepingTarget === null
+        ? sendTargetLabel(selectedSession, herdrTarget)
+        : sleepingTargetLabel(sleepingTarget);
+  const chip = sendTargetChip(
+    cloudTarget?.label ?? null,
+    sleepingTarget,
+    herdrTarget,
+    selectedSession,
+  );
 
   const rows: readonly CompletionRow[] = useMemo(() => {
     // OMP completes a command name only while the first token is being typed.
@@ -639,27 +657,24 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
   }
 
   return (
-    <section
-      className="bg-bg px-2 pt-1 pb-[max(4px,env(safe-area-inset-bottom))]"
-      data-testid="prompt-composer"
-    >
+    <section className="cp" data-testid="prompt-composer">
       {rows.length > 0 && (
-        <ul
-          className="mb-1 max-h-40 overflow-auto rounded-[var(--company-radius-md)] border border-hairline bg-raised"
-          data-testid="prompt-completions"
-        >
+        <ul className="cp-suggest" data-testid="prompt-completions">
           {rows.map((row, index) => (
             <li key={row.insert}>
               <button
                 type="button"
                 onClick={() => accept(row)}
-                className={`block w-full cursor-pointer px-2 py-1 text-left text-2xs ${
-                  index === active ? 'company-selected text-text' : 'text-text-muted hover:bg-hover'
-                }`}
+                className="ui-menu-item"
+                data-active={index === active}
               >
-                <span className="text-text">/{row.command.name}</span>
-                {row.command.inlineHint && <span> {row.command.inlineHint}</span>}
-                <span> &mdash; {row.command.description}</span>
+                <span className="font-semibold">/{row.command.name}</span>
+                {row.command.inlineHint && (
+                  <span className="text-text-muted">{row.command.inlineHint}</span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-right text-xs text-text-muted">
+                  {row.command.description}
+                </span>
               </button>
             </li>
           ))}
@@ -680,9 +695,9 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
         onPointerUp={endResize}
         onPointerCancel={endResize}
         onKeyDown={nudgeResize}
-        className="max-md:hidden flex h-1.5 cursor-row-resize touch-none items-center justify-center focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+        className="cp-grip"
       >
-        <span aria-hidden="true" className="h-0.5 w-8 rounded-full bg-border" />
+        <span aria-hidden="true" />
       </div>
       {images.previews.length > 0 && (
         <ul
@@ -696,7 +711,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
                 src={preview.url}
                 alt={preview.path}
                 title={preview.path}
-                className="h-16 w-16 rounded-[var(--company-radius-sm)] border border-hairline object-cover"
+                className="h-14 w-14 rounded-[10px] object-cover"
               />
               <button
                 type="button"
@@ -705,7 +720,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
                 onClick={() => client.setDraftText(withoutImagePath(draft.text, preview.path))}
                 className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-hairline bg-raised text-2xs text-text-muted hover:text-text"
               >
-                ✕
+                <Icon name="close" />
               </button>
             </li>
           ))}
@@ -735,12 +750,61 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             images.attach(dropped);
           }}
           rows={1}
-          placeholder="Nhập tin nhắn · / để gõ lệnh · dán hoặc kéo ảnh vào đây"
+          placeholder={chip.live ? `Nhắn ${chip.name}` : 'Nhắn hoặc gõ /'}
           aria-label="Tin nhắn"
           data-testid="prompt-input"
-          className="block w-full resize-none rounded-[var(--company-radius-md)] border border-border bg-raised px-3 pt-2 pb-10 text-sm leading-5 text-text"
+          className="cp-text border border-border"
         />
-        <div className="absolute right-1.5 bottom-1.5 flex items-center gap-0.5">
+        <div className="cp-bar">
+          <span
+            className="ui-chip cp-target"
+            data-live={chip.live}
+            data-testid="prompt-target"
+            title={targetLabel}
+            aria-label={targetLabel}
+          >
+            {chip.live && (
+              <AgentFace id={chip.id} tone={chip.asleep ? 'parked' : 'idle'} cloud={chip.cloud} />
+            )}
+            <span>{chip.name}</span>
+          </span>
+          {pickerFolders.length > 0 && focus !== null && (
+            <span className="ui-chip cp-folder">
+              <Icon name="folder" />
+              <select
+                aria-label="Thư mục nhận việc mới"
+                title={`Thư mục nhận việc mới: ${folderLabelFor(state.workspaces, focus)}`}
+                value={focus}
+                onChange={(event) => pickFolder(event.target.value)}
+                data-testid="prompt-folder"
+              >
+                {pickerFolders.map((entry) => (
+                  <option key={entry.path} value={entry.path}>
+                    {entry.label}
+                  </option>
+                ))}
+              </select>
+            </span>
+          )}
+          {selectedModel !== null && (
+            <span
+              className="ui-chip cp-model"
+              data-testid="prompt-model"
+              title={modelLabel}
+              aria-label={modelLabel}
+            >
+              <span>{shortModelName(modelEntry?.model ?? selectedModel)}</span>
+            </span>
+          )}
+          <span className="min-w-0 flex-1" />
+          <span
+            tabIndex={0}
+            title={COMPOSER_HINTS}
+            aria-label={COMPOSER_HINTS}
+            className="ui-icon cp-help"
+          >
+            <Icon name="keyboard" />
+          </span>
           <input
             ref={fileRef}
             type="file"
@@ -759,7 +823,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             aria-label="Đính kèm ảnh"
             title="Đính kèm ảnh (hoặc dán Ctrl+V, kéo thả vào ô)"
             data-testid="prompt-attach-image"
-            className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
+            className="ui-icon"
           >
             {images.saving > 0 ? '…' : <Icon name="paperclip" />}
           </button>
@@ -775,7 +839,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
                 : 'Nói thay gõ (Ctrl+Shift+Space) · "chụp màn" để chụp · "gửi đi" để gửi'
             }
             data-testid="prompt-voice"
-            className={`shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm hover:bg-hover ${voice.state === 'recording' ? 'text-status-error' : 'text-text-muted hover:text-text'}`}
+            className={voice.state === 'recording' ? 'ui-chip cp-recording' : 'ui-icon'}
           >
             {voice.state === 'recording' ? (
               <span className="flex items-center gap-1.5">
@@ -823,7 +887,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
             aria-label="Chụp màn hình và đánh dấu"
             title={`Chụp cả màn hình sau ${CAPTURE_DELAY_SECONDS} giây (chuyển sang cửa sổ cần chụp), rồi khoanh, đánh số, che kín chỗ riêng tư trước khi gắn vào prompt`}
             data-testid="prompt-capture"
-            className="shrink-0 rounded-[var(--company-radius-sm)] px-1.5 py-1 text-sm text-text-muted hover:bg-hover hover:text-text"
+            className="ui-icon"
           >
             {capture !== null && 'left' in capture ? capture.left : <Icon name="camera" />}
           </button>
@@ -836,64 +900,23 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
           />
         </div>
       </div>
-      <p className="mt-0.5 flex min-w-0 items-center gap-2 text-2xs text-text-muted">
-        <span className="min-w-0 truncate" data-testid="prompt-target">
-          {cloudTarget !== undefined
-            ? `Gửi vào cloud: ${cloudTarget.label} · gõ ở đây (không trễ), Enter gửi cả đoạn`
-            : sleepingTarget === null
-              ? sendTargetLabel(selectedSession, herdrTarget)
-              : sleepingTargetLabel(sleepingTarget)}
-        </span>
-        {pickerFolders.length > 0 && focus !== null && (
-          <select
-            aria-label="Thư mục nhận việc mới"
-            title={`Thư mục nhận việc mới: ${folderLabelFor(state.workspaces, focus)}`}
-            value={focus}
-            onChange={(event) => pickFolder(event.target.value)}
-            data-testid="prompt-folder"
-            className="min-w-0 max-w-[160px] shrink cursor-pointer truncate rounded-(--company-radius-sm) bg-transparent px-1 text-2xs text-text-muted hover:bg-hover"
-          >
-            {pickerFolders.map((entry) => (
-              <option key={entry.path} value={entry.path} className="bg-raised text-text">
-                {entry.label}
-              </option>
-            ))}
-          </select>
-        )}
-        <span className="min-w-0 truncate" title={modelLabel}>
-          {modelLabel}
-        </span>
-        <span
-          tabIndex={0}
-          title={COMPOSER_HINTS}
-          aria-label={COMPOSER_HINTS}
-          className="ml-auto shrink-0 cursor-help rounded-full bg-raised px-1.5"
-        >
-          ?
-        </span>
-      </p>
       {notice !== null && (
-        <p className="mt-1 text-2xs text-warning" data-testid="prompt-notice">
+        <p className="cp-line text-warning" data-testid="prompt-notice">
           {notice}
         </p>
       )}
       {newSessionWaits && (
-        <p className="mt-1 text-2xs text-text-muted" data-testid="prompt-folder-loading">
+        <p className="cp-line text-text-muted" data-testid="prompt-folder-loading">
           {FOLDER_LIST_LOADING_MESSAGE}
         </p>
       )}
       {error !== null && (
-        <p className="mt-1 text-2xs text-warning" data-testid="prompt-error">
+        <p className="cp-line text-warning" data-testid="prompt-error">
           {error}
         </p>
       )}
       {blocker !== null && draft.text.trim().length > 0 && (
-        <p className="mt-1 text-2xs text-text-muted">{blocker}</p>
-      )}
-      {!squadTeam.ok && draft.text.trim().length > 0 && (
-        <p className="mt-1 text-2xs text-text-muted" data-testid="prompt-squad-reason">
-          {squadTeam.reason}
-        </p>
+        <p className="cp-line text-text-muted">{blocker}</p>
       )}
       {assignOpen && focus !== null && (
         <CreateWorkDialog
@@ -912,11 +935,7 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
         />
       )}
       {capture !== null && 'left' in capture && (
-        <p
-          role="status"
-          className="mt-1 text-2xs text-text-muted"
-          data-testid="prompt-capture-countdown"
-        >
+        <p role="status" className="cp-line text-text-muted" data-testid="prompt-capture-countdown">
           Chụp sau {capture.left} giây: chuyển sang cửa sổ cần chụp.
         </p>
       )}

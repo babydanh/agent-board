@@ -5,10 +5,11 @@
 
 import './canvas.css';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
+import type { LaneExtra } from '../components/CompanyBoard.js';
 import {
   ShellBoard,
   ShellComposer,
@@ -25,6 +26,7 @@ import { cloudNodeId } from '../fleet/cloudNodes.js';
 import { aimAtFolder } from '../folderPick.js';
 import { focusFolder } from '../folderView.js';
 import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.js';
+import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
 import { BoardCanvas } from './BoardCanvas.js';
 import {
   buildCanvas,
@@ -33,10 +35,14 @@ import {
   type CanvasWork,
   conductorFaceId,
   facesIn,
+  shownProject,
 } from './canvasModel.js';
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
-import { ConductorKanban, ConductorPane } from './ConductorPane.js';
+import { sameCanvasState } from './canvasSame.js';
+import { conductorCards } from './conductorCards.js';
+import { ConductorJobCard } from './ConductorJobCard.js';
+import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
 
 const AWAKE_CHECK_MS = 60_000;
@@ -100,17 +106,21 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
+  // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
+  const [drawn, setDrawn] = useState(state);
+  if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
   // One panel at a time: what the Board opens takes the place of the conductors' pane.
   if (conductor !== null && subject !== null) setConductor(null);
 
   const nodes = useMemo(() => withoutDismissed(treeNodes, readDismissed()), [treeNodes]);
+  const project = shownProject(selectedProjectId, treeNodes);
   const unfolded = useMemo(() => new Set(prefs.unfolded), [prefs.unfolded]);
   const sessionId =
     opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : selectedSessionId;
   const groups = useMemo(
     () =>
       buildCanvas({
-        state,
+        state: drawn,
         nodes,
         conductors: orchestras,
         conductorOpen:
@@ -120,19 +130,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         unfolded,
         awake,
         selection: { sessionId, paneId: selectedPaneId },
-        onlyProject: selectedProjectId,
+        onlyProject: project,
       }),
-    [
-      state,
-      nodes,
-      orchestras,
-      conductor,
-      unfolded,
-      awake,
-      sessionId,
-      selectedPaneId,
-      selectedProjectId,
-    ],
+    [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId, project],
   );
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
@@ -226,153 +226,178 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const nextWaiting =
     waiting[(waiting.findIndex((face) => face.selected) + 1) % Math.max(1, waiting.length)];
 
+  const jobCards = useMemo(() => {
+    const open =
+      conductor === null || conductor === 'all'
+        ? null
+        : conductorFaceId(conductor.id, conductor.jobId);
+    const lanes: Record<string, ReactElement[]> = {};
+    for (const card of conductorCards(orchestras))
+      (lanes[card.lane] ??= []).push(
+        <ConductorJobCard
+          key={card.key}
+          card={card}
+          client={conductorClient}
+          orchestras={orchestras}
+          open={open === conductorFaceId(card.conductor.id, card.job?.id)}
+          onOpen={openConductor}
+        />,
+      );
+    return lanes satisfies LaneExtra;
+  }, [orchestras, conductor, conductorClient, openConductor]);
+
+  const faces = useMemo(() => faceIds(treeNodes), [treeNodes]);
   const boardPage = activePage === 'board' || activePage === 'ledger';
   const onCanvas = activePage === 'board' && prefs.view === 'canvas';
   return (
-    <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
-      <CanvasRail
-        shell={shell}
-        view={prefs.view}
-        onView={(view) => setPrefs((old) => ({ ...old, view }))}
-        conductors={
-          available
-            ? {
-                open: conductor !== null,
-                onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
-              }
-            : null
-        }
-      />
-      <div className="cv-main">
-        {boardPage ? (
-          <>
-            <header className="cv-top">
-              <select
-                className="cv-project"
-                aria-label="Dự án"
-                value={selectedProjectId ?? ''}
-                onChange={(event) => chooseProject(event.target.value)}
-              >
-                <option value="">Tất cả dự án</option>
-                {treeNodes
-                  .filter((node) => node.kind === 'project')
-                  .map((node) => (
-                    <option key={node.id} value={node.id}>
-                      {node.name}
-                    </option>
-                  ))}
-              </select>
-              <span className="cv-count">{working} đang chạy</span>
-              {nextWaiting !== undefined && (
-                <button type="button" className="cv-next" onClick={() => openFace(nextWaiting)}>
-                  {waiting.length} chờ bạn
-                </button>
-              )}
-              <span className="min-w-0 flex-1" />
-              <BoardTopBar
-                state={state}
-                client={client}
-                sidebarCollapsed={sidebarCollapsed}
-                mode={mode}
-                onToggleSidebar={toggleSidebar}
-                filesOpen={opened?.kind === 'files'}
-                onToggleFiles={shell.toggleFiles}
-                ledgerAvailable={shell.ledgerAvailable}
-                ledgerOpen={shell.ledgerShown}
-                onToggleLedger={shell.toggleActiveLedgerPage}
-                isMac={IS_MAC}
-                onOpenPalette={() => shell.setPaletteOpen(true)}
-                onOpenShortcuts={() => shell.setShortcutsOpen(true)}
-                onOpenRoles={() => shell.setRolesOpen(true)}
-                onOpenUsage={() => shell.selectPage('usage')}
-                inHeader
-              />
-            </header>
-            <ShellNotices client={client} shell={shell} />
-            <TerminalPreviewProvider
-              client={client}
-              state={state}
-              drawerSubject={subject}
-              boardAreaRef={boardAreaRef}
-            >
-              <div ref={boardAreaRef} className="relative flex min-h-0 flex-1 overflow-hidden">
-                {(sidebar === 'overlay' || sidebar === 'sheet') && (
+    <FaceIdsContext value={faces}>
+      <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
+        <CanvasRail
+          shell={shell}
+          view={prefs.view}
+          onView={(view) => setPrefs((old) => ({ ...old, view }))}
+          conductors={
+            available
+              ? {
+                  open: conductor !== null,
+                  onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
+                }
+              : null
+          }
+        />
+        <div className="cv-main">
+          {boardPage ? (
+            <>
+              <header className="cv-top">
+                <select
+                  className="cv-project"
+                  aria-label="Dự án"
+                  value={project ?? ''}
+                  onChange={(event) => chooseProject(event.target.value)}
+                >
+                  <option value="">Tất cả dự án</option>
+                  {treeNodes
+                    .filter((node) => node.kind === 'project')
+                    .map((node) => (
+                      <option key={node.id} value={node.id}>
+                        {node.name}
+                      </option>
+                    ))}
+                </select>
+                <span className="cv-count">{working} đang chạy</span>
+                {nextWaiting !== undefined && (
                   <button
                     type="button"
-                    aria-label="Đóng danh sách phiên"
-                    onClick={sidebar === 'sheet' ? dismissSheet : toggleSidebar}
-                    className="absolute inset-0 z-20 cursor-default bg-black/40"
-                  />
+                    className="cv-next"
+                    aria-label={`${waiting.length} chờ bạn, mở phiên kế tiếp`}
+                    onClick={() => openFace(nextWaiting)}
+                  >
+                    {waiting.length} <span>chờ bạn</span>
+                  </button>
                 )}
-                {/* On the canvas the faces themselves are this row. */}
-                {sidebar === 'rail' && !onCanvas && <ShellRail shell={shell} />}
-                {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
-                  <ShellSidebar client={client} shell={shell} presentation={sidebar} />
-                )}
-                <div className="relative flex min-w-0 flex-1 flex-col">
-                  {onCanvas ? (
-                    <>
-                      <BoardCanvas
-                        groups={groups}
-                        state={state}
-                        nodes={treeNodes}
-                        cloud={fleetAvailable}
-                        targetPath={focusFolder(state)}
-                        camera={prefs.camera}
-                        onCamera={keepCamera}
-                        onFace={openFace}
-                        onWork={openWork}
-                        onGroup={aimAt}
-                        onFold={fold}
-                        onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
-                        unfolded={unfolded}
-                        onMenu={shell.openMenu}
-                      />
-                      {/* A conductor's panel has its own box: one box at a time. */}
-                      {(conductor === null || conductor === 'all') && (
-                        <div className="cv-dock">
+                <span className="min-w-0 flex-1" />
+                <BoardTopBar
+                  state={state}
+                  client={client}
+                  sidebarCollapsed={sidebarCollapsed}
+                  mode={mode}
+                  onToggleSidebar={toggleSidebar}
+                  filesOpen={opened?.kind === 'files'}
+                  onToggleFiles={shell.toggleFiles}
+                  ledgerAvailable={shell.ledgerAvailable}
+                  ledgerOpen={shell.ledgerShown}
+                  onToggleLedger={shell.toggleActiveLedgerPage}
+                  isMac={IS_MAC}
+                  onOpenPalette={() => shell.setPaletteOpen(true)}
+                  onOpenShortcuts={() => shell.setShortcutsOpen(true)}
+                  onOpenRoles={() => shell.setRolesOpen(true)}
+                  onOpenUsage={() => shell.selectPage('usage')}
+                  inHeader
+                />
+              </header>
+              {/* Who asks is on the canvas, in its lane, and in the count above. */}
+              <ShellNotices
+                client={client}
+                shell={shell}
+                asks={waiting.length < shell.pendingQuestions.length}
+              />
+              <TerminalPreviewProvider
+                client={client}
+                state={state}
+                drawerSubject={subject}
+                boardAreaRef={boardAreaRef}
+              >
+                <div ref={boardAreaRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+                  {(sidebar === 'overlay' || sidebar === 'sheet') && (
+                    <button
+                      type="button"
+                      aria-label="Đóng danh sách phiên"
+                      onClick={sidebar === 'sheet' ? dismissSheet : toggleSidebar}
+                      className="absolute inset-0 z-20 cursor-default bg-black/40"
+                    />
+                  )}
+                  {/* On the canvas the faces themselves are this row. */}
+                  {sidebar === 'rail' && !onCanvas && <ShellRail shell={shell} />}
+                  {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
+                    <ShellSidebar client={client} shell={shell} presentation={sidebar} />
+                  )}
+                  <div className="relative flex min-w-0 flex-1 flex-col">
+                    {onCanvas ? (
+                      <>
+                        <BoardCanvas
+                          groups={groups}
+                          project={project}
+                          state={drawn}
+                          nodes={treeNodes}
+                          cloud={fleetAvailable}
+                          targetPath={focusFolder(state)}
+                          camera={prefs.camera}
+                          onCamera={keepCamera}
+                          onFace={openFace}
+                          onWork={openWork}
+                          onGroup={aimAt}
+                          onFold={fold}
+                          onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
+                          unfolded={unfolded}
+                          onMenu={shell.openMenu}
+                        />
+                        {/* A conductor's panel has its own box: one box at a time. */}
+                        {(conductor === null || conductor === 'all') && (
+                          <div className="cv-dock">
+                            <ShellComposer client={client} shell={shell} />
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <ShellBoard client={client} shell={shell} extra={jobCards} />
+                        <div className="cv-dock cv-dock--below">
                           <ShellComposer client={client} shell={shell} />
                         </div>
-                      )}
-                    </>
+                      </>
+                    )}
+                  </div>
+                  {conductor === null ? (
+                    <ShellDrawer client={client} shell={shell} />
                   ) : (
-                    <>
-                      {activePage === 'board' &&
-                        orchestras.some((entry) => entry.jobs.length > 0) && (
-                          <ConductorKanban
-                            client={conductorClient}
-                            orchestras={orchestras}
-                            target={conductor}
-                            onOpen={openConductor}
-                          />
-                        )}
-                      <ShellBoard client={client} shell={shell} />
-                      <div className="cv-dock cv-dock--below">
-                        <ShellComposer client={client} shell={shell} />
-                      </div>
-                    </>
+                    <ConductorPane
+                      client={conductorClient}
+                      orchestras={orchestras}
+                      target={conductor}
+                      folder={focusFolder(state)}
+                      onOpen={openConductor}
+                      onClose={() => setConductor(null)}
+                    />
                   )}
                 </div>
-                {conductor === null ? (
-                  <ShellDrawer client={client} shell={shell} />
-                ) : (
-                  <ConductorPane
-                    client={conductorClient}
-                    orchestras={orchestras}
-                    target={conductor}
-                    folder={focusFolder(state)}
-                    onOpen={openConductor}
-                    onClose={() => setConductor(null)}
-                  />
-                )}
-              </div>
-            </TerminalPreviewProvider>
-          </>
-        ) : (
-          <ShellPageView client={client} shell={shell} />
-        )}
+              </TerminalPreviewProvider>
+            </>
+          ) : (
+            <ShellPageView client={client} shell={shell} />
+          )}
+        </div>
+        <ShellDialogs client={client} shell={shell} />
       </div>
-      <ShellDialogs client={client} shell={shell} />
-    </div>
+    </FaceIdsContext>
   );
 }

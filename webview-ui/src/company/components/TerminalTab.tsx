@@ -15,6 +15,7 @@ import { terminalPolicy } from '../sessionActions.js';
 import { textWrapClass, WrapLinesContext } from '../wrapLines.js';
 import { CompanyButton } from './CompanyButton.js';
 import { TerminalConsole, type TerminalJump } from './TerminalConsole.js';
+import { Empty, Note } from './ui.js';
 
 export interface TerminalTabProps {
   client: CompanyClient;
@@ -56,16 +57,16 @@ export function TerminalTab({ client, state, sessionId, jump }: TerminalTabProps
 
   if (session === undefined || !policy.attach) {
     return (
-      <div className="flex flex-col gap-2 p-2">
-        <p className="text-2xs text-text-muted">
-          {policy.message ?? 'Phiên đó không còn thuộc công ty nữa.'}
-        </p>
+      <Empty title={policy.message ?? 'Phiên này không còn nữa'}>
         {policy.resume && (
-          <CompanyButton size="sm" onClick={() => client.controlSession(sessionId, 'resume')}>
+          <CompanyButton
+            variant="accent"
+            onClick={() => client.controlSession(sessionId, 'resume')}
+          >
             Mở lại
           </CompanyButton>
         )}
-      </div>
+      </Empty>
     );
   }
 
@@ -73,7 +74,7 @@ export function TerminalTab({ client, state, sessionId, jump }: TerminalTabProps
   return (
     <div className="flex h-full min-h-0 flex-col">
       {jump !== null && missedSeq === jump.seq && <JumpMissNote output={jump.output} />}
-      <div className="min-h-0 flex-1 p-2">
+      <div className="min-h-0 flex-1 px-2 pb-2">
         <TerminalConsole
           sessionId={sessionId}
           attached={terminal?.attached ?? false}
@@ -95,15 +96,11 @@ export function TerminalTab({ client, state, sessionId, jump }: TerminalTabProps
 function JumpMissNote({ output }: { output: string | null }) {
   const wrap = useContext(WrapLinesContext);
   return (
-    <div className="min-w-0 shrink-0 px-2 py-2 text-2xs text-text-muted">
-      <p>Lệnh này không còn trong bộ đệm terminal.</p>
-      {output ? (
-        <pre className={`mt-1 max-h-40 overflow-auto font-mono ${textWrapClass(wrap)}`}>
-          {output}
-        </pre>
-      ) : (
-        <p className="mt-1">Nhật ký không có kết quả của lệnh này.</p>
-      )}
+    <div className="flex min-w-0 shrink-0 flex-col gap-2 px-3 pb-2">
+      <Note>
+        {output ? 'Terminal đã trôi qua lệnh này' : 'Lệnh này không còn trong terminal và nhật ký'}
+      </Note>
+      {output && <pre className={`ui-code max-h-40 ${textWrapClass(wrap)}`}>{output}</pre>}
     </div>
   );
 }

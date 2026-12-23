@@ -1,0 +1,143 @@
+/* The message box: one calm field, and under it chips for where the message goes. */
+.cp {
+  min-width: 0;
+  padding: 0 8px max(8px, env(safe-area-inset-bottom));
+}
+.cp-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 10px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.cp-grip > span {
+  width: 28px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-hover);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+:is(.cp:hover, .cp-grip:focus-visible) .cp-grip > span,
+.cp-grip:focus-visible > span {
+  opacity: 1;
+}
+.company-ui .cp-text {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  resize: none;
+  border-radius: 12px;
+  background: var(--color-well);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 21px;
+}
+.company-ui .cp-text:focus-visible {
+  outline: none;
+  border-color: var(--color-text-muted);
+}
+.cp-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cp-bar .ui-chip {
+  min-height: 28px;
+}
+.cp-target {
+  flex: 0 1 auto;
+  max-width: 200px;
+}
+.cp-target[data-live='true'] {
+  color: var(--color-text);
+}
+.cp-target[data-live='false'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+  color: var(--color-text-muted);
+}
+.cp-folder {
+  flex: 0 1 auto;
+  max-width: 150px;
+  color: var(--color-text-muted);
+}
+.cp-folder > svg {
+  flex-shrink: 0;
+}
+.cp-folder > select {
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
+}
+.cp-folder option {
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+.cp-model {
+  flex: 0 2 auto;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+.cp-help {
+  cursor: help;
+}
+.cp-recording {
+  color: var(--color-warning);
+}
+.cp-line {
+  padding: 6px 6px 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.cp-line.text-warning {
+  color: var(--color-warning);
+}
+.cp-suggest {
+  max-height: 220px;
+  margin: 6px 0 4px;
+  overflow: auto;
+}
+
+@media (max-width: 767px) {
+  .cp-grip {
+    display: none;
+  }
+  .cp {
+    padding-top: 8px;
+  }
+  /* Where it goes on one line, what to do with it on the next. */
+  .cp-bar {
+    flex-wrap: wrap;
+  }
+  .cp-bar > .ui-chip {
+    flex: 1 1 calc(50% - 4px);
+    max-width: none;
+  }
+  .cp-bar > .cp-recording {
+    flex: 0 0 auto;
+  }
+  .cp-model,
+  .cp-help {
+    display: none;
+  }
+}
+@container (max-width: 560px) {
+  .cp-model,
+  .cp-help {
+    display: none;
+  }
+  .cp-target {
+    max-width: 130px;
+  }
+  .cp-folder {
+    max-width: 110px;
+  }
+}

@@ -8,6 +8,7 @@ import {
   planComposerCommand,
   resumeListView,
   resumeRowTitle,
+  sendTargetChip,
   sendTargetLabel,
   sleepingSendTarget,
   sleepingTargetLabel,
@@ -86,6 +87,27 @@ describe('Ctrl/Cmd+Shift+Enter and the company button go to the Company workflow
     for (const target of [null, IDLE_WORKER, chat]) {
       expect(companyRoute(target).mode).toBe('company');
     }
+  });
+});
+
+describe('the chip in the box names where a plain send goes', () => {
+  const herdr = { kind: 'omp', paneId: 'wD:p1' };
+  it('is short, and follows the same order as the send itself', () => {
+    const asleep = { paneId: 'wD:p2', title: 'Sửa giỏ hàng' };
+    expect(sendTargetChip('Máy 1', asleep, herdr, IDLE_WORKER)).toMatchObject({
+      name: 'Máy 1',
+      cloud: true,
+    });
+    expect(sendTargetChip(null, asleep, herdr, IDLE_WORKER)).toMatchObject({
+      name: 'Sửa giỏ hàng',
+      asleep: true,
+    });
+    expect(sendTargetChip(null, null, herdr, IDLE_WORKER).name).toBe('omp');
+    expect(sendTargetChip(null, null, null, IDLE_WORKER).name).toBe('Worker two');
+  });
+
+  it('is not live while a send would go nowhere', () => {
+    expect(sendTargetChip(null, null, null, null).live).toBe(false);
   });
 });
 
@@ -234,18 +256,22 @@ describe('a saved session row', () => {
 });
 
 describe('TC-FEAT-01: a sleeping session picked on the board takes the composer line as its wake prompt', () => {
-  const sleeping = [{
-    paneId: 'zz:13ad3c46fac4c0e4',
-    title: 'df490920-498d-4f6f-a082-92307c3ffac5',
-    sessionFile: 'C:/sessions/df490920.jsonl',
-    sleptAt: '2026-10-25T08:12:18.000Z',
-  }];
+  const sleeping = [
+    {
+      paneId: 'zz:13ad3c46fac4c0e4',
+      title: 'df490920-498d-4f6f-a082-92307c3ffac5',
+      sessionFile: 'C:/sessions/df490920.jsonl',
+      sleptAt: '2026-10-25T08:12:18.000Z',
+    },
+  ];
 
   it('targets the picked sleeping session, never one a live agent still holds', () => {
     expect(sleepingSendTarget('zz:13ad3c46fac4c0e4', null, sleeping)).toBe(sleeping[0]);
     expect(sleepingSendTarget('wA:p14', null, sleeping)).toBeNull();
     expect(sleepingSendTarget(null, null, sleeping)).toBeNull();
-    const live = { paneId: 'zz:13ad3c46fac4c0e4', kind: 'claude' } as unknown as Parameters<typeof sleepingSendTarget>[1];
+    const live = { paneId: 'zz:13ad3c46fac4c0e4', kind: 'claude' } as unknown as Parameters<
+      typeof sleepingSendTarget
+    >[1];
     expect(sleepingSendTarget('zz:13ad3c46fac4c0e4', live, sleeping)).toBeNull();
     expect(sleepingTargetLabel(sleeping[0]!)).toContain('đang ngủ — gửi là đánh thức');
   });
@@ -258,7 +284,10 @@ describe('TC-FEAT-01: a sleeping session picked on the board takes the composer 
         return { ok: true as const, requestId: 'r1' };
       },
     };
-    expect(wakeWithLine(client, 'zz:13ad3c46fac4c0e4', '  sửa tiếp bug login \n')).toEqual({ ok: true, requestId: 'r1' });
+    expect(wakeWithLine(client, 'zz:13ad3c46fac4c0e4', '  sửa tiếp bug login \n')).toEqual({
+      ok: true,
+      requestId: 'r1',
+    });
     expect(wakeWithLine(client, 'zz:13ad3c46fac4c0e4', '   ')).toBeNull();
     expect(calls).toEqual([['zz:13ad3c46fac4c0e4', 'sửa tiếp bug login']]);
   });

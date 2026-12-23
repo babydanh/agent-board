@@ -19,6 +19,7 @@ import { SessionActivityTab } from './SessionLog.js';
 import { SessionTasksTab } from './SessionTasksTab.js';
 import type { TerminalJump } from './TerminalConsole.js';
 import { TerminalTab } from './TerminalTab.js';
+import { Empty, Note, Tabs } from './ui.js';
 
 /** The drawer tab in use for one session: the reader's pick, or a request from the shared selection. */
 interface TabChoice {
@@ -85,7 +86,7 @@ export function SessionBody({
 
   const session = state.sessions[sessionId];
   if (session === undefined) {
-    return <p className="p-2 text-2xs text-text-muted">Phiên đó không còn thuộc công ty nữa.</p>;
+    return <Empty title="Phiên này không còn nữa" />;
   }
 
   const tab = choice.tab ?? defaultDrawerTab(session.status, rememberedTab);
@@ -107,42 +108,30 @@ export function SessionBody({
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="session-body">
       {pending.length > 0 && (
-        <div
-          role="status"
-          className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-(--company-radius-md) bg-warning/12 p-2 text-2xs"
-        >
-          <span className="min-w-0 truncate text-text">
-            {pending.length === 1
-              ? `Đang chờ bạn trả lời: ${pending[0].title}`
-              : `Đang chờ bạn trả lời ${pending.length} câu hỏi`}
-          </span>
-          <button
-            type="button"
-            onClick={() => onOpenQuestion(pending[0].id)}
-            className="shrink-0 cursor-pointer text-accent-bright"
-          >
-            Trả lời
-          </button>
+        <div className="shrink-0 px-3 pb-2">
+          <Note tone="accent">
+            <span className="min-w-0 flex-1 truncate">
+              {pending.length === 1 ? pending[0].title : `${pending.length} câu hỏi chờ bạn`}
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenQuestion(pending[0].id)}
+              className="company-btn company-btn-accent shrink-0"
+            >
+              Trả lời
+            </button>
+          </Note>
         </div>
       )}
 
-      <nav aria-label="Phần của phiên" className="flex flex-wrap gap-1 px-2 pt-2">
-        {SESSION_DRAWER_TABS.map((entry) => (
-          <button
-            key={entry}
-            type="button"
-            onClick={() => pickTab(entry)}
-            aria-current={tab === entry}
-            className={`relative cursor-pointer px-2 py-1.5 text-2xs ${
-              tab === entry
-                ? 'text-text after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent'
-                : 'text-text-muted hover:text-text'
-            }`}
-          >
-            {DRAWER_TAB_LABELS[entry]}
-          </button>
-        ))}
-      </nav>
+      <div className="shrink-0 px-3 pb-2">
+        <Tabs
+          label="Phần của phiên"
+          items={SESSION_DRAWER_TABS.map((id) => ({ id, label: DRAWER_TAB_LABELS[id] }))}
+          active={tab}
+          onPick={pickTab}
+        />
+      </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {tab === 'activity' && (

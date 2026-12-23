@@ -24,7 +24,8 @@ export type CameraAction =
   | { type: 'resize'; size: Size }
   | { type: 'refit' }
   /** `list` is the phone's single column, shown from its top at reading size. */
-  | { type: 'fit'; box: Size; reserved: number; list: boolean }
+  /** `floor` is the smallest zoom a fit may choose: what is larger starts at its corner and is panned. */
+  | { type: 'fit'; box: Size; reserved: number; list: boolean; floor?: number }
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'zoom'; factor: number; at?: Point; ease: boolean };
 
@@ -40,7 +41,7 @@ export const START: Camera = {
   round: 0,
 };
 
-function fit(state: Camera, box: Size, reserved: number, list: boolean): Camera {
+function fit(state: Camera, box: Size, reserved: number, list: boolean, floor = 0): Camera {
   const { size, far } = state;
   if (state.held || size.width === 0) return state;
   const shown = { ...state, ease: state.settled, settled: true };
@@ -48,12 +49,13 @@ function fit(state: Camera, box: Size, reserved: number, list: boolean): Camera 
     const k = Math.max(0.8, Math.min(1, (size.width - LIST_MARGIN) / NODE_WIDTH));
     return { ...shown, k, x: (size.width - box.width * k) / 2, y: LIST_TOP };
   }
-  const zoom = fitZoom(box, size, reserved);
+  const zoom = Math.max(floor, fitZoom(box, size, reserved));
   // Big titles change the heights, so the caller lays out and fits again. Auto-fit never
   // switches back by itself: the two layouts could take turns for ever.
   if (!far && zoom < FAR_BELOW) return { ...state, far: true };
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
-  const x = (size.width - box.width * k) / 2;
+  const middle = (size.width - box.width * k) / 2;
+  const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;
   const y = Math.max(LIST_MARGIN, (size.height - reserved - box.height * k) / 2);
   return { ...shown, k, x, y };
 }
@@ -68,7 +70,7 @@ export function camera(state: Camera, action: CameraAction): Camera {
     case 'refit':
       return { ...state, held: false, far: false, round: state.round + 1 };
     case 'fit':
-      return fit(state, action.box, action.reserved, action.list);
+      return fit(state, action.box, action.reserved, action.list, action.floor);
     case 'pan':
       return {
         ...state,

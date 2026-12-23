@@ -5,7 +5,7 @@
  * and a herdr pane read the same way on the board.
  */
 export const TERMINAL_THEME = {
-  background: '#1e1e2e',
+  background: '#09090c',
   foreground: '#cdd6f4',
   cursor: '#cdd6f4',
   selectionBackground: '#45475a',

@@ -81,6 +81,36 @@ export function sleepingTargetLabel(session: Pick<HerdrSleepingSession, 'title'>
   return `Gửi tới: ${session.title} (đang ngủ — gửi là đánh thức kèm lời nhắn)`;
 }
 
+/** Where the next plain send goes, short enough for a chip: a name, and the face it is known by. */
+export interface SendTargetChip {
+  id: string;
+  name: string;
+  /** False while a send would go nowhere. */
+  live: boolean;
+  asleep: boolean;
+  cloud: boolean;
+}
+
+export function sendTargetChip(
+  cloud: string | null,
+  sleeping: Pick<HerdrSleepingSession, 'title' | 'paneId'> | null,
+  herdr: Pick<HerdrAgent, 'kind' | 'paneId' | 'title'> | null,
+  session: Pick<CompanySessionSummary, 'id' | 'name' | 'code'> | null,
+): SendTargetChip {
+  const chip = { live: true, asleep: false, cloud: false };
+  if (cloud !== null) return { ...chip, id: cloud, name: cloud, cloud: true };
+  if (sleeping !== null)
+    return {
+      ...chip,
+      id: sleeping.paneId,
+      name: sleeping.title?.trim() || sleeping.paneId,
+      asleep: true,
+    };
+  if (herdr !== null) return { ...chip, id: herdr.paneId, name: herdr.title?.trim() || herdr.kind };
+  if (session !== null) return { ...chip, id: session.id, name: session.name || session.code };
+  return { ...chip, id: '', name: 'Chọn phiên', live: false };
+}
+
 /** Wakes a sleeping session with the typed line as its first prompt. Blank text wakes nothing. */
 export function wakeWithLine(
   client: Pick<CompanyClient, 'herdrWake'>,

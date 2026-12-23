@@ -13,7 +13,6 @@ import type { OrchestraClient } from '../../orchestra/client.js';
 import { CreateForm } from '../../orchestra/CreateForm.js';
 import { ClientContext, FaceContext, GoContext } from '../../orchestra/hooks.js';
 import { Icon } from '../../orchestra/Icon.js';
-import { Kanban } from '../../orchestra/Kanban.js';
 import { Panel } from '../../orchestra/Panel.js';
 import { Slot } from '../../orchestra/slots.js';
 import { StopButton } from '../../orchestra/TopBar.js';
@@ -29,7 +28,8 @@ interface Props {
   onOpen: (target: ConductorTarget) => void;
 }
 
-function Frame({
+/** The room Orchestra's own parts need around them. */
+export function Frame({
   client,
   orchestras,
   onOpen,
@@ -55,16 +55,6 @@ function Frame({
         </FaceContext>
       </GoContext>
     </ClientContext>
-  );
-}
-
-/** The jobs of all conductors in columns, for the kanban view. */
-export function ConductorKanban({ target, ...props }: Props & { target: ConductorTarget | null }) {
-  const selected = target === null || target === 'all' ? undefined : target;
-  return (
-    <Frame {...props} className="cv-conductor-kanban">
-      <Kanban orchestras={[...props.orchestras]} all selected={selected} onOpen={props.onOpen} />
-    </Frame>
   );
 }
 

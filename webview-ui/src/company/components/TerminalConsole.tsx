@@ -192,15 +192,10 @@ export function TerminalConsole({
   }, [frames, jump, onJumpMissed]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col rounded-(--company-radius-md) bg-well p-3">
-      <div className="flex items-center justify-between pb-2 text-xs">
-        <span className="text-text-muted">
-          {sessionId.slice(0, 8)} &middot; kỳ {runEpoch}
-        </span>
-        <span className={closedReason ? 'text-warning' : 'text-text-muted'}>
-          {closedReason ? `đã kết thúc: ${closedReason}` : 'đang chạy'}
-        </span>
-      </div>
+    <div className="flex h-full min-h-0 flex-col rounded-[14px] bg-well p-3">
+      {closedReason !== null && (
+        <p className="pb-2 text-xs text-warning">Đã kết thúc: {closedReason}</p>
+      )}
       <div
         ref={containerRef}
         className="min-h-0 min-w-0 flex-1 overflow-hidden"

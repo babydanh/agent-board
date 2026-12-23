@@ -7,6 +7,7 @@ import { SessionHoverCard } from '../projects/SessionHoverCard.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
 import type { Box } from './canvasLayout.js';
 import type { CanvasFace, CanvasWork } from './canvasModel.js';
+import { sameValue } from './canvasSame.js';
 
 const at = (box: Box): CSSProperties => ({
   left: box.x,
@@ -97,7 +98,7 @@ export const FaceCard = memo(function FaceCard({
       <HoverCard face={face} anchor={hover.anchor} />
     </>
   );
-});
+}, sameValue);
 
 /** An agent at rest: its little face in the strip at the foot of its project. */
 export const RestingFace = memo(function RestingFace({ face, menu, onOpen, onMenu }: FaceProps) {
@@ -125,7 +126,7 @@ export const RestingFace = memo(function RestingFace({ face, menu, onOpen, onMen
       <HoverCard face={face} anchor={hover.anchor} />
     </>
   );
-});
+}, sameValue);
 
 export const WorkCard = memo(function WorkCard({
   work,
@@ -156,4 +157,4 @@ export const WorkCard = memo(function WorkCard({
       <span className="cv-state">{work.stateLabel}</span>
     </button>
   );
-});
+}, sameValue);

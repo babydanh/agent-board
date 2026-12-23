@@ -35,7 +35,7 @@ import { AgentSidebar, type AgentSidebarProps } from './AgentSidebar.js';
 import { AttentionBar } from './AttentionBar.js';
 import { BusyNote } from './BusyNote.js';
 import { CommandPalette } from './CommandPalette.js';
-import { CompanyBoard } from './CompanyBoard.js';
+import { CompanyBoard, type LaneExtra } from './CompanyBoard.js';
 import { DetailDrawer } from './DetailDrawer.js';
 import { OpenSpecPage } from './OpenSpecPage.js';
 import { PromptComposer } from './PromptComposer.js';
@@ -63,7 +63,8 @@ function snapshotNoticeText(state: CompanyViewState): string {
 }
 
 /** What the board says on top of itself: stale snapshot, a running command, why a click opened nothing, what waits on you. */
-export function ShellNotices({ shell }: ShellPartProps) {
+/** `asks: false` leaves out what waits on the user, where the page already shows it. */
+export function ShellNotices({ shell, asks = true }: ShellPartProps & { asks?: boolean }) {
   const {
     projectBusy,
     state,
@@ -147,7 +148,7 @@ export function ShellNotices({ shell }: ShellPartProps) {
       )}
       <AttentionBar
         contract={pendingContract(state)}
-        questions={pendingQuestions}
+        questions={asks ? pendingQuestions : []}
         identityOf={(id) => folderIdentityOf(state, id)}
         onOpenContract={() => openContract(null)}
         onOpenQuestion={(questionId) => setOpened({ kind: 'question', questionId })}
@@ -297,7 +298,7 @@ export function ShellSidebar({
 }
 
 /** The lanes, or Cây git in their place. */
-export function ShellBoard({ client, shell }: ShellPartProps) {
+export function ShellBoard({ client, shell, extra }: ShellPartProps & { extra?: LaneExtra }) {
   const {
     projects,
     paneCheckout,
@@ -359,6 +360,7 @@ export function ShellBoard({ client, shell }: ShellPartProps) {
       )}
       squadFolder={squadFolder}
       planning={planningPrompts(state)}
+      {...(extra === undefined ? {} : { extra })}
       onSelectSession={selectSession}
       onSelectTask={selectTask}
       onOpenHerdr={openHerdr}
