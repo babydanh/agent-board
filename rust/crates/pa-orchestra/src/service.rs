@@ -16,6 +16,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::conductor::{Conductor, Effect};
+use crate::git;
 use crate::process::{Event, Handle, Launch};
 use crate::store::{Content, Store};
 use crate::wire::{Command, Engine, Orchestra, ServerMessage};
@@ -354,13 +355,26 @@ impl Service {
     }
 
     fn on_event(self: &Arc<Self>, id: &str, generation: u64, event: &Event<'_>) {
+        let seen = match event {
+            Event::Line(line) if asks_about_git(line) => self.repository_of(id),
+            _ => None,
+        };
         // Refused only when the conductor is gone or the app closes: nothing is left to tell.
         let _ = self.with(id, |conductor, now| {
+            if let Some((root, branch)) = &seen {
+                conductor.see_repository(root, branch.as_deref());
+            }
             Ok(match event {
                 Event::Line(line) => conductor.line(generation, line, now),
                 Event::Exited(words) => conductor.exited(generation, words, now),
             })
         });
+    }
+
+    /// Read outside the lock: two or three small files.
+    fn repository_of(&self, id: &str) -> Option<(String, Option<String>)> {
+        let folder = lock(&self.state).find(id)?.folder().to_owned();
+        git::repository(Path::new(&folder))
     }
 
     /// A process that does not read its stdin: killed, and told as a crash.
@@ -438,6 +452,12 @@ impl Service {
         *lock(&self.lock) = None;
         self.ring();
     }
+}
+
+/// The lines whose outcome depends on what is checked out: a subagent starts, or asks.
+fn asks_about_git(line: &[u8]) -> bool {
+    let has = |wanted: &[u8]| line.windows(wanted.len()).any(|part| part == wanted);
+    has(b"\"task_started\"") || has(b"\"can_use_tool\"")
 }
 
 /// Lets time pass for the conductors while any has a process; sleeps for good otherwise.

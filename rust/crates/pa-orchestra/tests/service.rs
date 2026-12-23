@@ -174,6 +174,7 @@ async fn an_idle_process_leaves_and_the_next_message_resumes_the_conversation() 
     let settings: Value =
         serde_json::from_str(&value_after(&starts[0], "--settings").unwrap()).unwrap();
     assert!(settings["permissions"]["ask"].as_array().unwrap().len() > 10);
+    assert_eq!(settings["worktree"]["baseRef"], "head");
     assert!(starts[0].as_array().unwrap().contains(&"--extra".into()));
     lab.end().await;
 }

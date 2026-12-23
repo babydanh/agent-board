@@ -120,9 +120,21 @@ pub struct Conductor {
     queued: Vec<String>,
     version: u64,
     saved_version: u64,
+    /// The repository of the project and its branch, as [`Conductor::see_repository`] last told.
+    repository: Option<(String, Option<String>)>,
+    /// Calls that start a subagent in its own worktree.
+    isolated: HashSet<String>,
+    /// The branches of those subagents.
+    job_branches: HashSet<String>,
 }
 
 impl Conductor {
+    /// What is checked out where the project is, as the runner sees it just before a line that
+    /// needs to know; `root` is the repository's top folder.
+    pub fn see_repository(&mut self, root: &str, branch: Option<&str>) {
+        self.repository = Some((root.to_owned(), branch.map(str::to_owned)));
+    }
+
     /// A conductor that has said nothing yet.
     #[must_use]
     pub fn new(id: &str, name: &str, folder: &str, look: u32) -> Self {
@@ -173,6 +185,9 @@ impl Conductor {
             queued: Vec::new(),
             version: 1,
             saved_version: 1,
+            repository: None,
+            isolated: HashSet::new(),
+            job_branches: HashSet::new(),
         }
     }
 
@@ -674,6 +689,19 @@ impl Conductor {
         job.task = task.map(str::to_owned);
         job.tool_use = event["tool_use_id"].as_str().map(str::to_owned);
         job.background = event["is_backgrounded"] != false;
+        if job
+            .tool_use
+            .as_ref()
+            .is_some_and(|id| self.isolated.contains(id))
+        {
+            let root = self.repository.as_ref().map(|(root, _)| root);
+            let root = root.unwrap_or(&self.folder);
+            if let Some((folder, branch)) = task.and_then(|task| worktree(root, task)) {
+                self.job_branches.insert(branch.clone());
+                job.wire.folder = Some(folder);
+                job.wire.branch = Some(branch);
+            }
+        }
         job.start(now);
         let job_id = job.wire.id.clone();
         self.drop_old_jobs();
@@ -730,6 +758,12 @@ impl Conductor {
         for block in Self::blocks(event) {
             if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
                 self.on_words(text, now);
+            }
+            if block["input"]["isolation"] == "worktree"
+                && let Some(id) = block["id"].as_str()
+                && self.isolated.len() < MAX_OWNERS
+            {
+                self.isolated.insert(id.to_owned());
             }
         }
     }
@@ -838,7 +872,7 @@ impl Conductor {
         if request["subtype"] != "can_use_tool" {
             return self.write(question::unsupported(request_id));
         }
-        if !permission::needs_user(request) {
+        if !permission::needs_user(request) || self.merges_own_job(request) {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);
@@ -853,6 +887,20 @@ impl Conductor {
         self.asks.push_back(pending);
         self.settle_ask(job.as_deref());
         Vec::new()
+    }
+
+    /// A merge of a job's branch into the working branch of the project; into `main` or
+    /// `master`, or where the branch is not known, the user decides.
+    fn merges_own_job(&self, request: &Value) -> bool {
+        let Some((root, Some(branch))) = &self.repository else {
+            return false;
+        };
+        if ["main", "master"].contains(&branch.as_str()) {
+            return false;
+        }
+        permission::merges_job(request, &[root, &self.folder], |name| {
+            self.job_branches.contains(name)
+        })
     }
 
     /// The job of the subagent that asks: by its agent id, else by the tool use seen before.
@@ -898,4 +946,15 @@ impl Conductor {
         self.fail(reason, now);
         Vec::new()
     }
+}
+
+/// Where Claude Code puts the worktree of a subagent, and the branch it makes for it.
+fn worktree(root: &str, task: &str) -> Option<(String, String)> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    task.chars().all(plain).then(|| {
+        (
+            format!("{root}/.claude/worktrees/agent-{task}"),
+            format!("worktree-agent-{task}"),
+        )
+    })
 }

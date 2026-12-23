@@ -6,6 +6,7 @@
 
 pub mod conductor;
 pub mod contract;
+mod git;
 mod job;
 mod lines;
 pub mod permission;

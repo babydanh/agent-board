@@ -190,7 +190,12 @@ fn is_session_variable(name: &str) -> bool {
 /// The command line. The permission mode is always given: the user's settings may default to one
 /// that never asks. The user's settings and hooks stay on.
 fn arguments(resume: Option<&str>) -> io::Result<Vec<String>> {
-    let settings = json!({ "permissions": { "ask": permission::ask_rules() } }).to_string();
+    let settings = json!({
+        "permissions": { "ask": permission::ask_rules() },
+        // A subagent's worktree starts from what is checked out, not from the remote's main.
+        "worktree": { "baseRef": "head" },
+    })
+    .to_string();
     let (flag, session) = match resume {
         Some(session) => ("--resume", session.to_owned()),
         None => ("--session-id", pa_os::system::random_uuid()?),
