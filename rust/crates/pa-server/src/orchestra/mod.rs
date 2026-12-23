@@ -8,6 +8,7 @@
 mod client;
 pub mod feature;
 mod registry;
+mod shared;
 mod socket;
 
 mod accounts;
@@ -41,6 +42,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use pa_domain::company::native_launch::RunnerCommand;
 use pa_orchestra::service::{Config as ServiceConfig, Service};
+use pa_services::herdr::HerdrSettings;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
@@ -99,13 +101,24 @@ pub struct Config {
     pub shell: Option<RunnerCommand>,
     /// Starts the app with the system; only the desktop app has it.
     pub start_with_system: Option<Arc<dyn StartWithSystem>>,
+    /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` of the home.
+    pub claude_home: PathBuf,
+    /// Where herdr is reached; `None` never looks for it.
+    pub herdr: Option<HerdrSettings>,
+    /// Where speech is turned into text, and how its key is looked up.
+    pub voice: pa_services::Settings,
 }
 
 impl Config {
     /// A free port and the `claude` on PATH.
     #[must_use]
     pub fn new(home: PathBuf, static_dir: PathBuf) -> Self {
+        let claude_home = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map_or_else(|| home.join(".claude"), PathBuf::from);
         Self {
+            claude_home,
+            herdr: Some(HerdrSettings::default()),
+            voice: pa_services::Settings::default(),
             port: 0,
             home,
             static_dir,

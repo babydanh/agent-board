@@ -90,22 +90,22 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   },
 
   // F6
-  sessions: {},
+  sessions: { allView: () => import('./sessions/Sessions.js') },
 
   // F7
-  history: {},
+  history: { search: () => import('./history/Search.js') },
 
   // F8
   machines: {},
 
   // F9
-  library: {},
+  library: { messageBox: () => import('./library/Commands.js') },
 
   // F10
-  voice: {},
+  voice: { messageBox: () => import('./voice/VoiceButton.js') },
 
   // F11
-  share: {},
+  share: { conductorTab: { label: 'Chia sẻ', load: () => import('./share/ShareTab.js') } },
 
   // F12
   desktop: {

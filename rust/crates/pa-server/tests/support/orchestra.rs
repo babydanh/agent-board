@@ -31,6 +31,16 @@ pub fn config(root: &std::path::Path) -> Config {
         omp: Some(fake_omp(root)),
         // Never the user's: that one runs their profile and keeps a history.
         shell: Some(plain_shell()),
+        // Never the real `CLAUDE_CONFIG_DIR`: it holds the user's sessions.
+        claude_home: root.join("home").join(".claude"),
+        // Never the user's herdr.
+        herdr: None,
+        // Never the real service, and never the key the user keeps in the registry.
+        voice: pa_services::Settings {
+            groq_url: "http://127.0.0.1:1/never".to_owned(),
+            reg: root.join("no-reg.exe"),
+            ..pa_services::Settings::default()
+        },
         ..Config::new(root.join("home"), root.join("dist"))
     }
 }
@@ -58,6 +68,11 @@ fn plain_shell() -> RunnerCommand {
 
 impl Lab {
     pub async fn new() -> Self {
+        Self::with(|_| {}).await
+    }
+
+    /// A lab whose server starts from a changed `Config`.
+    pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
         let id = pa_os::system::random_uuid().unwrap();
         let root = std::env::temp_dir().join(format!("pa-server-orchestra-{id}"));
         std::fs::create_dir_all(root.join("dist").join("assets")).unwrap();
@@ -65,7 +80,9 @@ impl Lab {
         std::fs::write(root.join("dist").join("index.html"), "<!doctype html>page").unwrap();
         std::fs::write(root.join("dist").join("assets").join("a.js"), "let a").unwrap();
         std::fs::write(root.join("secret.txt"), "secret").unwrap();
-        let server = serve(config(&root)).await.unwrap();
+        let mut wanted = config(&root);
+        change(&mut wanted);
+        let server = serve(wanted).await.unwrap();
         Self { root, server }
     }
 

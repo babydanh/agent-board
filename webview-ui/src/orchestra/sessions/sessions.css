@@ -1,0 +1,75 @@
+.elseOpen {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+}
+
+.elsePop {
+  position: absolute;
+  z-index: 25;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: min(460px, calc(100% - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--node);
+  box-shadow: 0 12px 40px #0009;
+}
+
+.elsePop header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.elsePop h2 {
+  margin: 0;
+  font-size: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.elsePop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  min-height: 0;
+}
+
+.elsePop li {
+  padding: 8px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.elsePop li p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.elsePop small {
+  color: var(--dim);
+}
+
+.elsePop em {
+  color: var(--ask);
+  font-style: normal;
+  font-size: 13px;
+}
+
+.elsePop li .b,
+.elsePop form .b {
+  margin-right: 6px;
+}
+
+.elsePop form label {
+  display: block;
+  margin-bottom: 8px;
+}
