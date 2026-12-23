@@ -1037,7 +1037,7 @@ function DiffPanel({
       </pre>
       <p className="ui-meta" title="Shift+click để chọn một đoạn trong cùng tệp">
         {selection === null ? (
-          'Chọn dòng để nhận xét'
+          'Chọn dòng để nhận xét, Shift+click chọn một đoạn'
         ) : (
           <span className="font-mono">
             {selection.file}:{selection.line}

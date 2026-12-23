@@ -291,6 +291,23 @@ function sessionFace(
   };
 }
 
+/**
+ * Whether a question has no waiting face of its own among `faces`: then only the notice on top can
+ * say it. A count would not do, since a blocked pane or a conductor waits as well.
+ */
+export function asksOutOfSight(
+  questions: readonly { sessionId: string }[],
+  faces: readonly Pick<CanvasFace, 'mood' | 'subject'>[],
+): boolean {
+  const seen = new Set<string | undefined>();
+  for (const { mood, subject } of faces) {
+    if (mood !== 'waiting') continue;
+    if (subject.kind === 'session') seen.add(subject.sessionId);
+    if (subject.kind === 'node') seen.add(subject.node.boardSessionId ?? subject.node.sessionId);
+  }
+  return questions.some((question) => !seen.has(question.sessionId));
+}
+
 export const CONDUCTOR_FACE: Readonly<
   Record<Orchestra['state'], { mood: SessionFaceMood; label: string }>
 > = {

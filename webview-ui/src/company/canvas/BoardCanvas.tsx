@@ -180,13 +180,18 @@ function GroupHead({
           className="cv-tool"
           aria-label={`Thao tác với ${group.name}`}
           title="Phiên mới, thư mục, cài đặt"
-          onClick={(event) =>
+          onClick={(event) => {
+            // A key press has no pointer position: the menu opens at the button.
+            const box = event.currentTarget.getBoundingClientRect();
             onMenu({
               subject,
-              anchor: { x: event.clientX, y: event.clientY },
+              anchor:
+                event.detail === 0
+                  ? { x: box.left, y: box.bottom }
+                  : { x: event.clientX, y: event.clientY },
               returnFocus: event.currentTarget,
-            })
-          }
+            });
+          }}
         >
           <Icon name="plus" />
         </button>

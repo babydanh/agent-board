@@ -240,13 +240,18 @@ export function DetailDrawer({
           <IconButton
             icon="more"
             label="Thao tác khác"
-            onClick={(event) =>
+            onClick={(event) => {
+              // A key press has no pointer position: the menu opens at the button.
+              const box = event.currentTarget.getBoundingClientRect();
               rest.onMenu({
                 subject: menuSubject,
-                anchor: { x: event.clientX, y: event.clientY },
+                anchor:
+                  event.detail === 0
+                    ? { x: box.left, y: box.bottom }
+                    : { x: event.clientX, y: event.clientY },
                 returnFocus: event.currentTarget,
-              })
-            }
+              });
+            }}
             onDoubleClick={(event) => event.stopPropagation()}
           />
         )}

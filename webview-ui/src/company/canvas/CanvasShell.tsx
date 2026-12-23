@@ -29,6 +29,7 @@ import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.j
 import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
 import { BoardCanvas } from './BoardCanvas.js';
 import {
+  asksOutOfSight,
   buildCanvas,
   type CanvasFace,
   type CanvasGroup,
@@ -319,7 +320,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               <ShellNotices
                 client={client}
                 shell={shell}
-                asks={waiting.length < shell.pendingQuestions.length}
+                asks={!onCanvas || asksOutOfSight(shell.pendingQuestions, waiting)}
               />
               <TerminalPreviewProvider
                 client={client}

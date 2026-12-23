@@ -368,7 +368,11 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
    */
   const sendSquad = () => {
     if (focus === null || blocker !== null || busy || squadRequest !== null) return;
-    if (!squadTeam.ok) return;
+    // Ctrl+Alt+Enter has no menu open to show why, so say it under the box.
+    if (!squadTeam.ok) {
+      setNotice(squadTeam.reason);
+      return;
+    }
     const text = draft.text;
     const handle = client.startSquad(focus, text);
     if (!handle.ok) {
@@ -900,6 +904,10 @@ export function PromptComposer({ client, projectFolders, cloudTarget }: PromptCo
           />
         </div>
       </div>
+      {/* A sleeping or cloud target is said in words: a touch screen has no tooltip. */}
+      {chip.live && (chip.asleep || chip.cloud) && (
+        <p className="cp-line text-text-muted">{targetLabel}</p>
+      )}
       {notice !== null && (
         <p className="cp-line text-warning" data-testid="prompt-notice">
           {notice}

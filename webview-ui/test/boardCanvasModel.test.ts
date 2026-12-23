@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { HerdrAgent, ProjectTreeNode, WorkItem } from '../../core/src/messages.js';
 import type { Orchestra } from '../../core/src/orchestra.js';
 import {
+  asksOutOfSight,
   buildCanvas,
   type CanvasInput,
   type CanvasItem,
@@ -385,3 +386,30 @@ function emptyWork() {
     claudeMcpServers: [],
   } as unknown as ReturnType<typeof emptyCompanyState>['workItems'][string];
 }
+
+describe('asksOutOfSight', () => {
+  const face = (sessionId: string, mood: 'waiting' | 'work') =>
+    ({ mood, subject: { kind: 'session', sessionId } }) as Parameters<
+      typeof asksOutOfSight
+    >[1][number];
+  const blockedPane = {
+    mood: 'waiting',
+    subject: { kind: 'herdr', paneId: 'p1' },
+  } as Parameters<typeof asksOutOfSight>[1][number];
+
+  it('a waiting face of somebody else does not stand for a question', () => {
+    expect(asksOutOfSight([{ sessionId: 'b' }], [blockedPane, face('a', 'waiting')])).toBe(true);
+  });
+
+  it('a question whose own face waits in sight needs no second notice', () => {
+    expect(asksOutOfSight([{ sessionId: 'a' }], [face('a', 'waiting'), blockedPane])).toBe(false);
+  });
+
+  it('counts the face of a tree node by the session it holds', () => {
+    const held = {
+      mood: 'waiting',
+      subject: { kind: 'node', node: { id: 'n', kind: 'session', name: 'n', boardSessionId: 'a' } },
+    } as Parameters<typeof asksOutOfSight>[1][number];
+    expect(asksOutOfSight([{ sessionId: 'a' }], [held])).toBe(false);
+  });
+});

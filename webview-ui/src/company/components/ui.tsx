@@ -422,6 +422,11 @@ export function DialogFrame({
   const id = titleId ?? ownId;
   const scrim = useRef<HTMLDivElement>(null);
   const keeper = useDialogKeys(scrim, rest.onKeyDown === undefined, onClose);
+  // A button that turns disabled drops the focus on the page, out of reach of Escape and Tab.
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    scrim.current?.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+  });
   return (
     <div ref={scrim} className="ui-scrim" {...keeper}>
       <button
@@ -436,6 +441,8 @@ export function DialogFrame({
         aria-modal="true"
         aria-labelledby={id}
         className="ui-dialog"
+        // A press on its words keeps the focus in the dialog.
+        tabIndex={-1}
         style={(width === undefined ? {} : { '--ui-dialog-width': `${width}px` }) as CSSProperties}
         {...rest}
       >
