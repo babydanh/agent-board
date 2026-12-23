@@ -32,7 +32,6 @@ async function save(client: OrchestraClient, file: File): Promise<Result<string>
 }
 
 const IDLE: SaveState = { saving: false, error: '' };
-const PICKING = 'Đóng hộp chọn thư mục rồi dán lại';
 const SENDING = 'Đang gửi tin, dán lại sau';
 
 /**
@@ -43,8 +42,6 @@ class Saves {
   private readonly states = new Map<string, SaveState>();
   private readonly waiting = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
-  /** The server answers one request at a time, and the folder dialog may stay open for long. */
-  picking = false;
   private last: Promise<void> = Promise.resolve();
 
   private readonly client: OrchestraClient;
@@ -71,7 +68,6 @@ class Saves {
   keep(to: Receiver, files: File[]): void {
     const key = draftKey(to.id, to.jobId);
     if (files.length === 0) return this.put(key, { ...this.state(key), error: IMAGE_TYPE_NOTICE });
-    if (this.picking) return this.put(key, { ...this.state(key), error: PICKING });
     if (this.client.getState().drafts[key]?.busy) return this.put(key, { ...IDLE, error: SENDING });
     const before = this.state(key);
     this.waiting.set(key, (this.waiting.get(key) ?? 0) + 1);

@@ -1,5 +1,5 @@
-//! One client's use of the features: its requests in order per feature, the topics it has open, and
-//! the bytes it is sending.
+//! One client's use of the features: its requests in order per feature (the folder dialog on its
+//! own), the topics it has open, and the bytes it is sending.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,6 +26,9 @@ const MAX_TOPICS: usize = 32;
 /// Unused uploads of one client; the oldest make place.
 const MAX_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
 
+/// Open for as long as the user looks for a folder, so nothing may wait behind it.
+const FOLDER_DIALOG: &str = "desktop.pickFolder";
+
 const BUSY: &str = "Đang bận, thử lại sau";
 const TOO_MANY_TOPICS: &str = "Đang mở quá nhiều thứ";
 const TOO_LARGE: &str = "Tệp quá lớn";
@@ -37,6 +40,7 @@ pub(super) struct Client {
     registry: Arc<Registry>,
     out: mpsc::Sender<ServerMessage>,
     inbox: mpsc::Receiver<ServerMessage>,
+    /// By feature, and [`FOLDER_DIALOG`].
     queues: HashMap<&'static str, mpsc::Sender<(String, Request)>>,
     workers: JoinSet<()>,
     topics: HashMap<String, AbortHandle>,
@@ -110,7 +114,12 @@ impl Client {
         let request: contract::Request = read(frame)?;
         let (name, feature) = self.registry.feature(&request.name, self.number)?;
         let upload = self.take_upload(&request.params)?;
-        let queue = self.queues.entry(name).or_insert_with(|| {
+        let line = if request.name == FOLDER_DIALOG {
+            FOLDER_DIALOG
+        } else {
+            name
+        };
+        let queue = self.queues.entry(line).or_insert_with(|| {
             let (queue, requests) = mpsc::channel(MAX_QUEUED);
             self.workers
                 .spawn(work(feature, requests, self.out.clone()));
@@ -215,7 +224,7 @@ fn read<T: serde::de::DeserializeOwned>(frame: Value) -> Result<T, String> {
     serde_json::from_value(frame).map_err(|_| UNKNOWN_COMMAND.to_owned())
 }
 
-/// One client's requests to one feature, in order.
+/// One queue of a client's requests to a feature, in order.
 async fn work(
     feature: Arc<dyn Feature>,
     mut requests: mpsc::Receiver<(String, Request)>,

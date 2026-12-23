@@ -417,10 +417,7 @@ async fn a_session_taken_over_is_checked_before_its_first_start_only() {
         job_id: None,
     };
 
-    assert_eq!(
-        lab.run(send("ECHO một")).await,
-        Err("đang chạy".to_owned())
-    );
+    assert_eq!(lab.run(send("ECHO một")).await, Err("đang chạy".to_owned()));
     let left = lab.until("untouched", |_| true).await;
     assert_eq!((left.chat.len(), left.state), (0, OrchestraState::Idle));
     assert!(lab.noted("argv.log").is_empty(), "nothing started");

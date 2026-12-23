@@ -37,11 +37,11 @@ impl Feature for Fake {
     fn call(self: Arc<Self>, request: Request) -> Task<Answer> {
         Box::pin(async move {
             match request.name.as_str() {
-                "fake.say" => {
+                "fake.say" | "desktop.saveImage" => {
                     self.0.said.lock().unwrap().push(request.params.clone());
                     Ok(request.params)
                 }
-                "fake.wait" => {
+                "fake.wait" | "desktop.pickFolder" => {
                     self.0.go.notified().await;
                     self.0.said.lock().unwrap().push(json!("waited"));
                     Ok(Value::Null)
@@ -123,6 +123,10 @@ impl Lab {
             name: "fake",
             build: Some(build),
         };
+        let desktop = Spec {
+            name: "desktop",
+            build: Some(build),
+        };
         let later = Spec {
             name: "later",
             build: None,
@@ -130,7 +134,7 @@ impl Lab {
         Self {
             home,
             notes,
-            registry: Arc::new(Registry::new(vec![fake, later], context)),
+            registry: Arc::new(Registry::new(vec![fake, desktop, later], context)),
             service,
             stop: watch::channel(false).0,
         }
@@ -235,6 +239,22 @@ async fn requests_of_one_client_run_in_order_and_do_not_hold_up_another() {
     assert_eq!(next(&mut one).await["commandId"], "2");
     let said = lab.notes.said.lock().unwrap().clone();
     assert_eq!(said, [json!("other"), json!("waited"), json!("after")]);
+    lab.end().await;
+}
+
+#[tokio::test]
+async fn an_open_folder_dialog_does_not_hold_up_the_rest_of_the_desktop() {
+    let lab = Lab::new().await;
+    let mut client = lab.client();
+    say(&mut client, "1", &frame("desktop.pickFolder", &json!({})));
+    say(
+        &mut client,
+        "2",
+        &frame("desktop.saveImage", &json!("image")),
+    );
+    assert_eq!(next(&mut client).await["commandId"], "2");
+    lab.notes.go.notify_one();
+    assert_eq!(next(&mut client).await["commandId"], "1");
     lab.end().await;
 }
 

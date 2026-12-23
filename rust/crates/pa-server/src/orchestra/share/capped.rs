@@ -170,7 +170,11 @@ mod tests {
     #[tokio::test]
     async fn a_connection_that_is_written_to_stays() {
         let at = link().await;
-        let mut slow = ask(at, "GET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+        let mut slow = ask(
+            at,
+            "GET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert_eq!(read(&mut slow).await.matches("word").count(), 4);
     }
 }
