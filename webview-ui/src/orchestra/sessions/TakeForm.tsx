@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import type { OrchestraSession } from '../../../../core/src/orchestra.js';
 import { useClient, useGo } from '../hooks.js';
@@ -14,6 +14,13 @@ export function TakeForm({ session, onCancel }: Props) {
   const client = useClient();
   const go = useGo();
   const [state, setState] = useState({ busy: false, error: '' });
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
@@ -21,6 +28,8 @@ export function TakeForm({ session, onCancel }: Props) {
     setState({ busy: true, error: '' });
     const { sessionId } = session;
     const result = await client.request('sessions.take', { sessionId, name });
+    // "Thôi" was pressed meanwhile: the page stays where it is.
+    if (!here.current) return;
     if (result.ok) return go({ id: result.data.id });
     setState({ busy: false, error: result.message });
   };

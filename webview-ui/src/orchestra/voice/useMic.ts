@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useClient } from '../hooks.js';
 import type { MicState } from './MicView.js';
@@ -49,6 +49,7 @@ export function useMic(onWords: (words: string) => void) {
   /** A second press while the first is still under way opens nothing. */
   const busy = useRef(false);
   const gone = useRef(false);
+  const opening = useRef(false);
   const hear = useRef(onWords);
   useEffect(() => {
     hear.current = onWords;
@@ -102,14 +103,21 @@ export function useMic(onWords: (words: string) => void) {
   return {
     state,
     note,
+    /** Ends a recording that is running; what was said is still written down. */
+    halt: useCallback(() => recorder.current?.stop(), []),
     press: () => void press(),
     agree: () => {
+      // The button is pressed twice before the box is gone.
+      if (opening.current) return;
+      opening.current = true;
+      // The box goes at once: nothing in it may still be pressed while the browser asks.
+      setState('writing');
       try {
         localStorage.setItem(AGREED, '1');
       } catch {
         // Storage is off: asked again next time.
       }
-      void start();
+      void start().finally(() => (opening.current = false));
     },
     cancel: () => stop(),
   };

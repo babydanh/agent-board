@@ -1,6 +1,6 @@
 import './history.css';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { SearchProps } from '../features.js';
 import { PastLines } from './PastLines.js';
@@ -12,12 +12,13 @@ export default function Search({ onClose, onOpen }: SearchProps) {
   const search = useSearch();
   const { reading, read, older, back } = useReading();
   // The keyboard goes back to where it was.
+  // Read before the window renders: its own field takes the focus before any effect runs.
+  const [from] = useState(() => document.activeElement);
   useEffect(() => {
-    const from = document.activeElement;
     return () => {
       if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
     };
-  }, []);
+  }, [from]);
 
   return (
     <div className="find" role="dialog" aria-label="Tìm">

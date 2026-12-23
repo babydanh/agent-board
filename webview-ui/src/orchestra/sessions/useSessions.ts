@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { OrchestraPastLine, OrchestraSession } from '../../../../core/src/orchestra.js';
 import { useClient } from '../hooks.js';
@@ -21,9 +21,14 @@ export function useSessions() {
   const client = useClient();
   const [listed, setListed] = useState<Listed>({ error: '' });
   const [reading, setReading] = useState<Reading>();
+  /** Only the answer to the newest question of each kind is shown. */
+  const listAsked = useRef(0);
+  const readAsked = useRef(0);
 
   const list = async (after?: string, have: OrchestraSession[] = []) => {
+    const mine = ++listAsked.current;
     const result = await client.request('sessions.list', { after });
+    if (mine !== listAsked.current) return;
     if (!result.ok) return setListed({ sessions: have, next: after, error: result.message });
     const { items, next } = result.data;
     setListed({ sessions: [...have, ...items], next, error: '' });
@@ -34,7 +39,9 @@ export function useSessions() {
     have: OrchestraPastLine[] = [],
   ) => {
     const { sessionId } = session;
+    const mine = ++readAsked.current;
     const result = await client.request('sessions.read', { sessionId, after });
+    if (mine !== readAsked.current) return;
     if (!result.ok) {
       return setReading({ session, lines: have, next: after, error: result.message });
     }
@@ -53,6 +60,9 @@ export function useSessions() {
     more: () => void list(listed.next, listed.sessions),
     read: (session: OrchestraSession) => void read(session),
     older: () => void read(reading!.session, reading!.next, reading!.lines),
-    back: () => setReading(undefined),
+    back: () => {
+      readAsked.current += 1;
+      setReading(undefined);
+    },
   };
 }

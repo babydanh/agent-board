@@ -1,6 +1,6 @@
 import './sessions.css';
 
-import { type KeyboardEvent, useState } from 'react';
+import { type KeyboardEvent, useRef, useState } from 'react';
 
 import type { OrchestraSession } from '../../../../core/src/orchestra.js';
 import { PastLines } from '../history/PastLines.js';
@@ -24,7 +24,14 @@ function Window({ onClose }: { onClose: () => void }) {
   return (
     <div className="elsePop" role="dialog" aria-label="Phiên khác" onKeyDown={escape}>
       <header>
-        <button type="button" className="b" autoFocus onClick={inside ? leave : onClose}>
+        {/* A new button at each step: it takes the focus the step's own button had. */}
+        <button
+          key={taking ? 'take' : reading ? 'read' : 'list'}
+          type="button"
+          className="b"
+          autoFocus
+          onClick={inside ? leave : onClose}
+        >
           {inside ? '‹ Lại' : 'Đóng'}
         </button>
         <h2>{reading?.session.title ?? 'Phiên khác'}</h2>
@@ -54,12 +61,17 @@ function Window({ onClose }: { onClose: () => void }) {
 /** One button in the view of all conductors. Nothing is read before it is pressed. */
 export default function Sessions() {
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    opener.current?.focus();
+    setOpen(false);
+  };
   return (
     <>
-      <button type="button" className="b elseOpen" onClick={() => setOpen(true)}>
+      <button ref={opener} type="button" className="b elseOpen" onClick={() => setOpen(true)}>
         Phiên khác
       </button>
-      {open && <Window onClose={() => setOpen(false)} />}
+      {open && <Window onClose={close} />}
     </>
   );
 }

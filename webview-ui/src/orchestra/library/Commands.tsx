@@ -11,6 +11,8 @@ import { wanted } from './wanted.js';
 const TYPING_MS = 150;
 
 interface Found {
+  /** The conductor whose folder was asked. */
+  id: string;
   query: string;
   items: OrchestraLibraryItem[];
   error: string;
@@ -28,8 +30,8 @@ function useCommands(id: string, query: string | null) {
       if (stale) return;
       setFound(
         result.ok
-          ? { query, items: result.data.items, error: '' }
-          : { query, items: [], error: result.message },
+          ? { id, query, items: result.data.items, error: '' }
+          : { id, query, items: [], error: result.message },
       );
     };
     const timer = setTimeout(() => void ask(), TYPING_MS);
@@ -38,7 +40,7 @@ function useCommands(id: string, query: string | null) {
       clearTimeout(timer);
     };
   }, [client, id, query]);
-  return query === null ? undefined : found;
+  return query === null || found?.id !== id ? undefined : found;
 }
 
 /** A list above the message box while a command is being typed. */
