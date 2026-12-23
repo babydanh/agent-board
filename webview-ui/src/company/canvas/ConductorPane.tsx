@@ -166,7 +166,8 @@ export function ConductorPane({
           onClose={onClose}
           actions={
             (conductor.state === 'running' || conductor.state === 'asking') && (
-              <StopButton key={conductor.id} orchestra={conductor} />
+              // Its own key: the panel's title, a sibling in the header, is keyed by the conductor's id.
+              <StopButton key={`stop-${conductor.id}`} orchestra={conductor} />
             )
           }
         />

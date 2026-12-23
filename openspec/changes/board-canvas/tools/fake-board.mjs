@@ -508,6 +508,15 @@ const CONDUCTOR_REPLIES = {
   },
   'terminal.list': { terminals: [{ terminalId: 't1', title: 'web' }] },
   'sessions.list': { items: [] },
+  'library.list': {
+    items: ['ponytail', 'code-nav'].map((name, at) => ({
+      itemId: name,
+      kind: 'skill',
+      name,
+      description: at ? 'Tìm mã trước khi sửa' : 'Làm ít nhất có thể',
+      source: 'user',
+    })),
+  },
 };
 const boardSockets = new WebSocketServer({ noServer: true }).on('connection', (socket) => {
   socket.on('message', (raw) =>

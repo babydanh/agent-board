@@ -184,7 +184,7 @@ function RailEntryView({
         <div
           data-testid={`rail-summary-${entry.project.key}`}
           title={`${entry.project.name}: ${projectAgentTotal(entry.project.counts)} agent`}
-          className="flex h-7 w-11 shrink-0 items-center justify-center gap-1 rounded-[9px] bg-raised text-2xs font-semibold text-text-secondary"
+          className="flex h-7 w-11 shrink-0 items-center justify-center gap-1 rounded-[9px] bg-raised text-xs font-semibold text-text-secondary"
         >
           <span>{projectAgentTotal(entry.project.counts)}</span>
           {entry.project.counts.needs > 0 && (
@@ -257,7 +257,7 @@ function RailEntryView({
           aria-label={`${entry.count} agent đã tạm trữ`}
           title={`${entry.count} agent tạm trữ · mở rộng để xem`}
           data-testid="rail-parked"
-          className="touch-target flex h-7 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[9px] bg-raised text-2xs text-text-muted hover:bg-hover hover:text-text"
+          className="touch-target flex h-7 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[9px] bg-raised text-xs text-text-muted hover:bg-hover hover:text-text"
         >
           +{entry.count}
         </button>

@@ -6,7 +6,7 @@
 - [x] 1.4 Conductors on the canvas and their panel. Criterion: screenshots, no style of Orchestra outside its scope.
 - [x] 2.1 Inventory of every function with place and state. Criterion: `openspec validate board-canvas --strict`.
 - [x] 3.1 The app finds or starts the Board and relays its routes. Criterion: `cargo test -p pa-server --test orchestra_board`, `cargo test -p pa-cli --test orchestra_board`.
-- [ ] 3.2 The built app on a temporary home with two projects: every rail entry and a session panel, no page error.
-- [ ] 4.1 Keyboard, screen reader names, reduced motion, 375 to 1440 wide without overflow.
+- [x] 3.2 The app's server with the built page on a temporary home with two projects: every rail entry and a session panel, no page error, no console error. Criterion: `tools/e2e-board.mjs` on `cargo test -p pa-cli --test canvas_e2e --no-run`, exit 0. Headless Edge: the desktop window itself is not covered.
+- [x] 4.1 Keyboard, spoken names, reduced motion, 375 to 1440 wide without overflow, no text under 12px. Criterion: `tools/sweep.mjs` on the made-up Board, 0 findings. A screen reader itself was not used.
 - [ ] 5.1 Reviews by react-reviewer and security-reviewer; P0 to P2 fixed.
-- [ ] 6.1 (later phases) Restyle what `inventory.md` marks "Thành phần cũ trong khung mới".
+- [x] 6.1 Every function that `inventory.md` listed as old is redrawn.
