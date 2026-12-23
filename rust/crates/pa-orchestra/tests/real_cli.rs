@@ -261,15 +261,23 @@ async fn an_omp_subagents_push_asks_and_the_answer_reaches_it() {
     let id = pa_os::system::random_uuid().unwrap();
     let root = std::env::temp_dir().join(format!("pa-orchestra-omp-{id}"));
     std::fs::create_dir_all(root.join("project")).unwrap();
+    // On Windows `omp` is a script, which no program starts by its name: bun runs its entry then.
+    let omp = match std::env::var("OMP_CLI_ENTRY") {
+        Ok(entry) => OmpProgram {
+            program: "bun".into(),
+            args: vec![entry],
+        },
+        Err(_) => OmpProgram {
+            program: "omp".into(),
+            args: Vec::new(),
+        },
+    };
     let service = Service::start(Config {
         file: root.join("orchestra.json"),
         claude: "claude".into(),
         extra_args: Vec::new(),
         idle: Duration::from_mins(1),
-        omp: Some(OmpProgram {
-            program: "omp".into(),
-            args: Vec::new(),
-        }),
+        omp: Some(omp),
     });
     let service = service.await.unwrap();
     let (mut view, mut log) = (service.view(), Vec::new());
