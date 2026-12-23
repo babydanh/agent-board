@@ -1,0 +1,233 @@
+//! The lean server of the Orchestra app: its page, one WebSocket (`/ws/orchestra`, types in
+//! `core/src/orchestra.ts`) and `/api/health`, on 127.0.0.1 only. A service of the Board runs here only
+//! once a client uses the feature that needs it ([`feature`], one file per feature).
+//!
+//! [`serve`] is a library call for the desktop app and the command line alike: no global state, no
+//! process exit; [`Running::shutdown`] ends the sockets and every Claude process.
+
+mod client;
+pub mod feature;
+mod registry;
+mod socket;
+
+mod accounts;
+mod changes;
+mod desktop;
+mod engines;
+mod history;
+mod library;
+mod machines;
+mod sessions;
+mod share;
+mod terminal;
+mod usage;
+mod voice;
+
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::io;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use pa_domain::company::native_launch::RunnerCommand;
+use pa_orchestra::service::{Config as ServiceConfig, Service};
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, watch};
+use tokio::task::JoinHandle;
+use tower_http::services::ServeDir;
+
+use self::feature::{Context, Spec};
+use self::registry::Registry;
+use crate::auth;
+use crate::discovery::{SERVER_JSON_DIR, random_uuid};
+
+/// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
+const FEATURES: [Spec; 12] = [
+    accounts::SPEC,
+    changes::SPEC,
+    desktop::SPEC,
+    engines::SPEC,
+    history::SPEC,
+    library::SPEC,
+    machines::SPEC,
+    sessions::SPEC,
+    share::SPEC,
+    terminal::SPEC,
+    usage::SPEC,
+    voice::SPEC,
+];
+
+/// Open sockets at once.
+pub const MAX_SOCKETS: usize = 16;
+const FILE_NAME: &str = "orchestra.json";
+/// How long open requests get to finish after a shutdown is asked.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+/// How long an idle Claude process stays, so a quick follow-up does not wait for a new start.
+const IDLE: Duration = Duration::from_mins(1);
+/// No inline script; inline style attributes place the nodes of the canvas.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// What the server starts from.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// The port on 127.0.0.1; 0 takes a free one.
+    pub port: u16,
+    /// The home whose `.pixel-agents/orchestra.json` is used.
+    pub home: PathBuf,
+    /// The built page (`dist/orchestra`).
+    pub static_dir: PathBuf,
+    /// The Claude Code program.
+    pub claude: OsString,
+    /// Arguments added to every Claude start; only the probes against a mock API use them.
+    pub extra_args: Vec<String>,
+    /// How long a Claude process may sit idle.
+    pub idle: Duration,
+    /// The omp program; `None` finds the installed one when a feature needs it.
+    pub omp: Option<RunnerCommand>,
+}
+
+impl Config {
+    /// A free port and the `claude` on PATH.
+    #[must_use]
+    pub fn new(home: PathBuf, static_dir: PathBuf) -> Self {
+        Self {
+            port: 0,
+            home,
+            static_dir,
+            claude: OsString::from("claude"),
+            extra_args: Vec::new(),
+            idle: IDLE,
+            omp: None,
+        }
+    }
+}
+
+/// A running server.
+pub struct Running {
+    /// The port it listens on.
+    pub port: u16,
+    /// The page's address with its token: whoever has it can run commands as the user.
+    pub token_url: String,
+    stop: watch::Sender<bool>,
+    server: JoinHandle<io::Result<()>>,
+    service: Arc<Service>,
+    features: Arc<Registry>,
+}
+
+struct Shared {
+    token: String,
+    hosts: BTreeSet<String>,
+    seats: Arc<Semaphore>,
+    service: Arc<Service>,
+    features: Arc<Registry>,
+    stop: watch::Receiver<bool>,
+}
+
+/// Starts the server.
+///
+/// # Errors
+/// The port is taken, or the saved conductors cannot be read.
+pub async fn serve(config: Config) -> io::Result<Running> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).await?;
+    let port = listener.local_addr()?.port();
+    let token = random_uuid()?;
+    let service = Service::start(ServiceConfig {
+        file: config.home.join(SERVER_JSON_DIR).join(FILE_NAME),
+        claude: config.claude.clone(),
+        extra_args: config.extra_args.clone(),
+        idle: config.idle,
+    })
+    .await?;
+    let static_files = ServeDir::new(&config.static_dir);
+    let features = Arc::new(Registry::new(
+        FEATURES.into(),
+        Context {
+            config,
+            service: Arc::clone(&service),
+        },
+    ));
+    let (stop, stopped) = watch::channel(false);
+    let shared = Arc::new(Shared {
+        token: token.clone(),
+        hosts: auth::privileged_hostnames("127.0.0.1", &[]),
+        seats: Arc::new(Semaphore::new(MAX_SOCKETS)),
+        service: Arc::clone(&service),
+        features: Arc::clone(&features),
+        stop: stopped.clone(),
+    });
+    let router = Router::new()
+        .route("/api/health", get(health))
+        .route("/ws/orchestra", get(socket::route))
+        .fallback_service(static_files)
+        .layer(middleware::from_fn_with_state(Arc::clone(&shared), guard))
+        .with_state(shared);
+    let server = axum::serve(listener, router).with_graceful_shutdown(asked(stopped));
+    Ok(Running {
+        port,
+        token_url: format!("http://127.0.0.1:{port}/?token={token}"),
+        stop,
+        server: tokio::spawn(server.into_future()),
+        service,
+        features,
+    })
+}
+
+impl Running {
+    /// Ends the sockets, the features and the Claude processes, saves, and frees the port.
+    pub async fn shutdown(mut self) {
+        let _ = self.stop.send(true);
+        self.features.shutdown().await;
+        self.service.shutdown().await;
+        if tokio::time::timeout(SHUTDOWN_GRACE, &mut self.server)
+            .await
+            .is_err()
+        {
+            self.server.abort();
+            let _ = self.server.await;
+        }
+    }
+}
+
+/// Resolves when the shutdown is asked, or its handle is gone.
+async fn asked(mut stop: watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stop| *stop).await;
+}
+
+fn text<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+/// Every answer: only under a loopback name (DNS rebinding), with the page's policy.
+async fn guard(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
+    let host = auth::normalize_hostname(text(request.headers(), &header::HOST));
+    let mut response = if host.is_some_and(|name| shared.hosts.contains(&name)) {
+        next.run(request).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
+    };
+    for (name, value) in [
+        (header::CONTENT_SECURITY_POLICY, POLICY),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CACHE_CONTROL, "no-cache"),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+async fn health() -> Response {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    (json, r#"{"status":"ok"}"#).into_response()
+}

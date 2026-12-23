@@ -15,6 +15,12 @@ fn main() {
         std::thread::sleep(Duration::from_secs(120));
         return;
     }
+    // As omp: the content of a file is the answer to anything.
+    if args.first().is_some_and(|a| a == "--answer-with") {
+        note(&format!("{}.log", args[1]), &json!(args[2..]).to_string());
+        println!("{}", std::fs::read_to_string(&args[1]).unwrap());
+        return;
+    }
     note("argv.log", &json!(args).to_string());
     let after = |flag: &str| {
         args.iter()
