@@ -207,5 +207,6 @@ try {
 console.log('page errors', errors.length, errors.slice(0, 12).join('\n'));
 app.kill();
 api.kill();
-if (engine) process.kill(engine);
+const note = path.join(board, 'orchestra-board.json');
+if (fs.existsSync(note)) process.kill(JSON.parse(fs.readFileSync(note, 'utf8')).pid);
 process.exit(code);

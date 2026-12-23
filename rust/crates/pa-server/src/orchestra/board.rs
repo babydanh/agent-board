@@ -33,6 +33,14 @@ const HEALTH_WITHIN: Duration = Duration::from_secs(3);
 /// More than the health answer ever is.
 const HEALTH_BYTES: u64 = 4096;
 const STOP_WITHIN: Duration = Duration::from_secs(5);
+/// How long a taken port may still turn out to be a Board that is starting.
+const PORT_WITHIN: Duration = Duration::from_secs(10);
+/// What a clock may be off by between a process's start and the time a Board wrote down.
+const CLOCK_SLACK_MS: u64 = 5000;
+
+/// One start at a time in this process: after a restart of the app's server the old one may still
+/// be starting the Board.
+static STARTING: Mutex<()> = Mutex::const_new(());
 /// Read by the engine for the folder that holds `webview` and the omp bridge; nothing runs the file.
 const CLI_JS_ENV: &str = "PIXEL_AGENTS_CLI_JS";
 
@@ -116,6 +124,18 @@ impl Board {
         Ok(known.insert(target).clone())
     }
 
+    /// The Board that runs already, never one started for the asker.
+    pub(super) async fn running(&self) -> Option<Target> {
+        let mut known = self.known.lock().await;
+        if let Some(target) = known.as_ref()
+            && pid_alive(target.pid)
+        {
+            return Some(target.clone());
+        }
+        let target = self.find().await.ok()??;
+        Some(known.insert(target).clone())
+    }
+
     /// Forgets a Board that no longer takes connections, so the next [`Self::target`] looks again.
     pub(super) async fn forget(&self, gone: &Target) {
         let mut known = self.known.lock().await;
@@ -132,9 +152,8 @@ impl Board {
     /// # Errors
     /// One runs but does not answer: starting another would put two on the same files.
     pub async fn find(&self) -> Result<Option<Target>, String> {
-        let mut entries = discovery::read_and_prune_registry(&self.home, &pid_alive);
-        entries.extend(self.pointer());
-        entries.retain(|entry| entry.serves_spa);
+        let mut entries = self.entries();
+        entries.retain(|entry| entry.serves_spa && wrote_it(entry));
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.started_at));
         let Some(newest) = entries.first() else {
             return Ok(None);
@@ -153,41 +172,52 @@ impl Board {
         Err(silent)
     }
 
-    /// Whether the live Board is the engine this app started, now or in an earlier run.
-    pub async fn is_ours(&self) -> bool {
-        self.ours().await.is_some()
+    fn entries(&self) -> Vec<ServerConfig> {
+        let mut entries = discovery::read_and_prune_registry(&self.home, &pid_alive);
+        entries.extend(self.pointer());
+        entries
+    }
+
+    /// Whether an engine this app started, now or in an earlier run, is still alive; it may hang.
+    #[must_use]
+    pub fn is_ours(&self) -> bool {
+        self.ours().is_some()
     }
 
     /// Ends the engine this app started, and with it the agents it runs; leaves any other Board alone.
-    pub async fn stop(&self) {
+    ///
+    /// # Errors
+    /// Why it still runs, for the user.
+    pub async fn stop(&self) -> Result<(), String> {
         let mut known = self.known.lock().await;
-        let Some((target, start_time_ms)) = self.ours().await else {
-            return;
+        let Some(Note { pid, start_time_ms }) = self.ours() else {
+            return Ok(());
         };
-        let pid = target.pid;
+        let entries = self.entries();
         let process = SignalTarget::Process { pid, start_time_ms };
-        if let Err(error) = NativeOs.signal(process, Signal::Terminate) {
-            eprintln!("[Orchestra] cannot stop the Board: {error}");
-            return;
-        }
+        NativeOs
+            .signal(process, Signal::Terminate)
+            .map_err(|error| format!("Không dừng được Board (PID {pid}): {error}"))?;
         let gone = async {
             while pid_alive(pid) {
                 sleep(LOOK_EVERY).await;
             }
         };
-        if timeout(STOP_WITHIN, gone).await.is_ok() {
-            discovery::remove_discovery(&self.home, &target.config);
-            let _ = fs::remove_file(self.dir().join(NOTE));
+        timeout(STOP_WITHIN, gone)
+            .await
+            .map_err(|_| format!("Board (PID {pid}) chưa dừng."))?;
+        for entry in entries.iter().filter(|entry| entry.pid == pid) {
+            discovery::remove_discovery(&self.home, entry);
         }
+        let _ = fs::remove_file(self.dir().join(NOTE));
         *known = None;
+        Ok(())
     }
 
-    async fn ours(&self) -> Option<(Target, u64)> {
+    fn ours(&self) -> Option<Note> {
         let note = fs::read(self.dir().join(NOTE)).ok()?;
         let note: Note = serde_json::from_slice(&note).ok()?;
-        let target = self.find().await.ok()??;
-        let same = target.pid == note.pid && start_time(note.pid) == Some(note.start_time_ms);
-        same.then_some((target, note.start_time_ms))
+        (start_time(note.pid) == Some(note.start_time_ms)).then_some(note)
     }
 
     fn dir(&self) -> PathBuf {
@@ -206,6 +236,10 @@ impl Board {
     async fn start(&self) -> Result<Target, String> {
         let engine = self.settings.engine.as_ref();
         let engine = engine.ok_or("Chưa có Board nào đang chạy.")?;
+        let _starting = STARTING.lock().await;
+        if let Some(target) = self.starting().await? {
+            return Ok(target);
+        }
         let log = self.dir().join(LOG);
         let mut child = self
             .spawn(engine, &log)
@@ -215,6 +249,10 @@ impl Board {
         loop {
             // Whoever answers will do: another Board may have been started in the meantime.
             if let Ok(Some(target)) = self.find().await {
+                if child.id() != Some(target.pid) {
+                    let _ = child.kill().await;
+                    let _ = fs::remove_file(self.dir().join(NOTE));
+                }
                 return Ok(target);
             }
             if !matches!(child.try_wait(), Ok(None)) {
@@ -228,10 +266,35 @@ impl Board {
         }
     }
 
+    /// A Board writes its address down only some time after its process and its port are there.
+    async fn starting(&self) -> Result<Option<Target>, String> {
+        let begun = Instant::now();
+        loop {
+            if let Some(target) = self.find().await? {
+                return Ok(Some(target));
+            }
+            let ours = self.is_ours();
+            let taken = self.settings.port != 0 && free(self.settings.port).is_none();
+            let wait = if ours { START_WITHIN } else { PORT_WITHIN };
+            if !(ours || taken) {
+                return Ok(None);
+            }
+            if begun.elapsed() > wait {
+                return if ours {
+                    Err("Board khởi động quá lâu.".to_owned())
+                } else {
+                    Ok(None)
+                };
+            }
+            sleep(LOOK_EVERY).await;
+        }
+    }
+
     /// Without a console of its own and tied to nothing here, so it goes on when the app is gone.
     fn spawn(&self, engine: &Engine, log: &Path) -> io::Result<Child> {
         fs::create_dir_all(self.dir())?;
-        let out = File::create(log)?;
+        // Only its errors: it prints a line for every message of a page, for as long as it lives.
+        let errors = File::create(log)?;
         let mut command = Command::new(&engine.program);
         command
             .args(["--engine", "rust", "--hide-token"])
@@ -240,8 +303,8 @@ impl Board {
             .env(HOME_ENV, &self.home)
             .current_dir(&self.home)
             .stdin(Stdio::null())
-            .stdout(out.try_clone()?)
-            .stderr(out);
+            .stdout(Stdio::null())
+            .stderr(errors);
         if let Some(port) = free(self.settings.port) {
             command.args(["--port", &port.to_string()]);
         }
@@ -265,6 +328,12 @@ impl Board {
             eprintln!("[Orchestra] cannot note the Board that was started");
         }
     }
+}
+
+/// Whether the process with its pid is the one that wrote the entry, not a later one: after a crash or
+/// a restart of the computer the file is still there and the number may be anybody's.
+fn wrote_it(entry: &ServerConfig) -> bool {
+    start_time(entry.pid).is_some_and(|start| start <= entry.started_at + CLOCK_SLACK_MS)
 }
 
 fn start_time(pid: u32) -> Option<u64> {

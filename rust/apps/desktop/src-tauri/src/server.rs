@@ -89,7 +89,7 @@ pub fn quit(app: &AppHandle) {
             running.as_ref().and_then(|server| server.board().cloned())
         };
         let end_board = match board {
-            Some(board) if board.is_ours().await => match ask(&app).await {
+            Some(board) if board.is_ours() => match ask(&app).await {
                 Some(end) => end.then_some(board),
                 None => return,
             },
@@ -131,8 +131,15 @@ async fn end(app: &AppHandle, board: Option<Arc<Board>>) {
     if let Some(old) = running.take() {
         old.shutdown().await;
     }
-    if let Some(board) = board {
-        board.stop().await;
+    if let Some(board) = board
+        && let Err(message) = board.stop().await
+    {
+        // Its agents go on: the user asked for the opposite and has to know.
+        app.dialog()
+            .message(message)
+            .title("Thoát Orchestra")
+            .kind(MessageDialogKind::Error)
+            .blocking_show();
     }
     // Never released: `exit` only asks the event loop, and nothing may start until it obeys.
     std::mem::forget(running);
@@ -178,7 +185,11 @@ async fn start(app: &AppHandle) -> Result<Running, String> {
     } else {
         // Nor the user's own folder, nor the browsers of the whole computer.
         let folder = home.to_string_lossy().into_owned();
-        vec!["--no-browser-reaper".to_owned(), "--workspace".to_owned(), folder]
+        vec![
+            "--no-browser-reaper".to_owned(),
+            "--workspace".to_owned(),
+            folder,
+        ]
     };
     let mut config = Config::new(home, dist.join("webview"));
     config.port = if installed { PORT } else { 0 };

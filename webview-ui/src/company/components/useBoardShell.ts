@@ -572,8 +572,11 @@ export function useBoardShell(client: CompanyClient, sidebarStartsClosed = false
   // The sidebar's and the drawer's shapes are remembered across reloads, so each
   // is written whenever it changes. A refused store only means it is not remembered.
   useEffect(() => {
-    writeSidebarPrefs(browserStorage(), prefs);
-  }, [prefs]);
+    const storage = browserStorage();
+    // The list the canvas starts closed is no choice of the user: the saved one stays.
+    const { collapsed } = sidebarStartsClosed ? readSidebarPrefs(storage) : prefs;
+    writeSidebarPrefs(storage, { ...prefs, collapsed });
+  }, [prefs, sidebarStartsClosed]);
   useEffect(() => {
     writeDrawerPrefs(browserStorage(), drawerPrefs);
   }, [drawerPrefs]);

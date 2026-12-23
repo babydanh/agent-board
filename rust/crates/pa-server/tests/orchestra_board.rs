@@ -122,6 +122,30 @@ async fn a_board_started_again_is_found_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_live_board_that_does_not_answer_gets_no_second_one() {
     let lab = app(Some("no-such-engine")).await;
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+    silent_board(&lab, u64::try_from(now).unwrap());
+    let found = lab.server.board().unwrap().find().await;
+    assert!(found.unwrap_err().contains("không trả lời"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_left_by_a_board_whose_pid_is_now_another_process_is_no_board() {
+    let lab = app(None).await;
+    silent_board(&lab, 1);
+    assert!(lab.server.board().unwrap().find().await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_link_starts_no_board_and_tells_nothing() {
+    let lab = app(Some("no-such-engine")).await;
+    let request = "GET /share/x HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    let answer = lab.http(request).await;
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(answer.ends_with("Không mở được liên kết."), "{answer}");
+}
+
+/// The files of a Board with this test's own pid, at an address where nothing listens.
+fn silent_board(lab: &Lab, started_at: u64) {
     let servers = lab.root.join("home/.pixel-agents/servers");
     std::fs::create_dir_all(&servers).unwrap();
     let closed = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -129,13 +153,11 @@ async fn a_live_board_that_does_not_answer_gets_no_second_one() {
     drop(closed);
     let pid = std::process::id();
     let entry = json!({
-        "port": port, "pid": pid, "token": "tok-0123456789abcdef", "startedAt": 1,
+        "port": port, "pid": pid, "token": "tok-0123456789abcdef", "startedAt": started_at,
         "servesSpa": true, "protocol": 1,
     });
     let file = servers.join(format!("{pid}-{port}.json"));
     std::fs::write(file, entry.to_string()).unwrap();
-    let found = lab.server.board().unwrap().find().await;
-    assert!(found.unwrap_err().contains("không trả lời"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

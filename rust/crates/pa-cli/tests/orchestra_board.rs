@@ -37,21 +37,36 @@ async fn one_engine_serves_every_app_and_only_the_one_started_here_is_ended() {
     assert_eq!(one.pid, two.unwrap().pid);
     assert_ne!(one.pid, std::process::id());
 
+    // Its address is not written down yet, as while it starts: it is waited for, not doubled.
+    let files = home.join(".pixel-agents");
+    let hidden = home.join("hidden");
+    std::fs::rename(files.join("servers"), &hidden).unwrap();
+    std::fs::rename(files.join("server.json"), home.join("server.json")).unwrap();
+    let late = board(&home);
+    let back = async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        let _ = std::fs::remove_dir_all(files.join("servers"));
+        std::fs::rename(&hidden, files.join("servers")).unwrap();
+        std::fs::rename(home.join("server.json"), files.join("server.json")).unwrap();
+    };
+    let (found, ()) = tokio::join!(late.target(), back);
+    assert_eq!(found.unwrap().pid, one.pid);
+
     // The app was closed and opened again: the same engine, still known as the app's own.
     let again = board(&home);
     assert_eq!(again.target().await.unwrap().pid, one.pid);
-    assert!(again.is_ours().await);
+    assert!(again.is_ours());
 
     // A Board somebody else started is never ended.
     let note = home.join(".pixel-agents").join("orchestra-board.json");
     let kept = std::fs::read(&note).unwrap();
     std::fs::remove_file(&note).unwrap();
-    assert!(!again.is_ours().await);
-    again.stop().await;
+    assert!(!again.is_ours());
+    again.stop().await.unwrap();
     assert_eq!(first.find().await.unwrap().unwrap().pid, one.pid);
 
     std::fs::write(&note, kept).unwrap();
-    again.stop().await;
+    again.stop().await.unwrap();
     assert!(first.find().await.unwrap().is_none());
     let _ = std::fs::remove_dir_all(home);
 }

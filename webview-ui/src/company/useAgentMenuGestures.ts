@@ -32,6 +32,7 @@ export interface AgentMenuGestures<T extends MenuTarget> extends AgentMenuTrigge
   onPointerMove: (event: ReactPointerEvent<T>) => void;
   onPointerUp: () => void;
   onPointerCancel: () => void;
+  onLostPointerCapture: () => void;
 }
 
 /** Where a press began, and the element it began on. */
@@ -88,5 +89,7 @@ export function useAgentMenuGestures<T extends MenuTarget>(
     onPointerMove: press.move,
     onPointerUp: press.end,
     onPointerCancel: press.end,
+    // The canvas takes the pointer when a press turns into a drag.
+    onLostPointerCapture: press.end,
   };
 }

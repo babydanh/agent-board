@@ -7,6 +7,7 @@
 
 import { failureNotice } from './commandResults.js';
 import type { CompanyClient } from './companyClient.js';
+import { focusFolder, type FolderFocusInput } from './folderView.js';
 
 const PICK_FALLBACK = 'Không mở được hộp chọn thư mục.';
 const OPEN_FALLBACK = 'Chưa mở được thư mục này trên bảng.';
@@ -34,4 +35,19 @@ export async function openPickedFolder(client: CompanyClient): Promise<FolderOpe
     OPEN_FALLBACK,
   );
   return refused === null ? 'opened' : { notice: refused };
+}
+/**
+ * Sends new work to a folder while the board goes on showing every folder. One that is not open yet
+ * is opened first: a message to it would go to the active folder instead.
+ */
+export function aimAtFolder(
+  client: Pick<CompanyClient, 'openWorkspace' | 'setFocusFolder' | 'setViewMode'>,
+  state: FolderFocusInput,
+  path: string,
+): void {
+  if (focusFolder(state) === path) return;
+  if (state.workspaces?.find((entry) => entry.path === path)?.open === false)
+    client.openWorkspace(path);
+  else client.setFocusFolder(path);
+  client.setViewMode('all');
 }

@@ -22,6 +22,8 @@ import {
 import { TerminalPreviewProvider } from '../components/TerminalPreview.js';
 import { IS_MAC, useBoardShell } from '../components/useBoardShell.js';
 import { cloudNodeId } from '../fleet/cloudNodes.js';
+import { aimAtFolder } from '../folderPick.js';
+import { focusFolder } from '../folderView.js';
 import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.js';
 import { BoardCanvas } from './BoardCanvas.js';
 import {
@@ -99,7 +101,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
   // One panel at a time: what the Board opens takes the place of the conductors' pane.
-  if (conductor !== null && opened !== null) setConductor(null);
+  if (conductor !== null && subject !== null) setConductor(null);
 
   const nodes = useMemo(() => withoutDismissed(treeNodes, readDismissed()), [treeNodes]);
   const unfolded = useMemo(() => new Set(prefs.unfolded), [prefs.unfolded]);
@@ -192,7 +194,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     (group: CanvasGroup) => {
       latest.current.closeDrawer();
       setConductor(null);
-      if (group.folderPath !== null) client.setFocusFolder(group.folderPath);
+      if (group.folderPath !== null) aimAtFolder(client, client.getState(), group.folderPath);
     },
     [client],
   );
@@ -215,8 +217,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     setSelectedProjectId(id === '' ? null : id);
     const node = treeNodes.find((entry) => entry.id === id);
     if (id === '' || node?.path === undefined) return client.setViewMode('all');
-    client.setFocusFolder(node.path);
-    client.setViewMode('folder');
+    client.openWorkspace(node.path);
   };
   const working = groups.reduce((sum, group) => sum + group.working, 0);
   const waiting = groups
@@ -316,7 +317,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                         state={state}
                         nodes={treeNodes}
                         cloud={fleetAvailable}
-                        targetPath={state.focusPath}
+                        targetPath={focusFolder(state)}
                         camera={prefs.camera}
                         onCamera={keepCamera}
                         onFace={openFace}
@@ -359,7 +360,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     client={conductorClient}
                     orchestras={orchestras}
                     target={conductor}
-                    folder={state.focusPath}
+                    folder={focusFolder(state)}
                     onOpen={openConductor}
                     onClose={() => setConductor(null)}
                   />

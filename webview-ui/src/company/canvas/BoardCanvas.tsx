@@ -35,6 +35,7 @@ import {
   type CanvasGroup,
   type CanvasItem,
   type CanvasWork,
+  facesIn,
   menuSubjectOf,
 } from './canvasModel.js';
 import type { CanvasPrefs } from './canvasPrefs.js';
@@ -193,10 +194,12 @@ function GroupHead({
 function RestingStrip({
   group,
   width,
+  menus,
   props,
 }: {
   group: CanvasGroup;
   width: number;
+  menus: Menus;
   props: BoardCanvasProps;
 }) {
   const forWork = group.moreWork > 0 ? 80 : 0;
@@ -210,7 +213,7 @@ function RestingStrip({
         <RestingFace
           key={face.id}
           face={face}
-          menu={faceMenu(face, props)}
+          menu={menus.get(face) ?? null}
           onOpen={props.onFace}
           onMenu={props.onMenu}
         />
@@ -234,7 +237,12 @@ function RestingStrip({
   );
 }
 
-function faceMenu(face: CanvasFace, { state, nodes, cloud }: BoardCanvasProps) {
+type Menus = ReadonlyMap<CanvasFace | CanvasWork, AgentMenuSubject | null>;
+
+function faceMenu(
+  face: CanvasFace,
+  { state, nodes, cloud }: Pick<BoardCanvasProps, 'state' | 'nodes' | 'cloud'>,
+) {
   const { subject } = face;
   if (subject.kind === 'conductor' || subject.kind === 'job') return null;
   return menuSubjectOf(subject, state, nodes, cloud);
@@ -265,6 +273,18 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ),
     [items],
   );
+
+  // Kept while the picture moves, or every card would be drawn again at each step.
+  const { state, nodes, cloud } = props;
+  const menus = useMemo<Menus>(() => {
+    const faces = groups.flatMap((group) => [...group.resting, ...facesIn(group.items)]);
+    return new Map<CanvasFace | CanvasWork, AgentMenuSubject | null>([
+      ...faces.map((face) => [face, faceMenu(face, { state, nodes, cloud })] as const),
+      ...items.flatMap(({ item }) =>
+        item.kind === 'work' ? [[item.work, workMenu(item.work)] as const] : [],
+      ),
+    ]);
+  }, [groups, items, state, nodes, cloud]);
 
   // From here on the picture is the user's: the panel this opens must not shrink it.
   const { onFace, onWork } = props;
@@ -297,21 +317,23 @@ export function BoardCanvas(props: BoardCanvasProps) {
   }, [narrow]);
 
   // An agent chosen here or anywhere else is brought into sight, once per choice, without a jump
-  // when it already is. The panel beside the canvas then no longer moves the picture.
+  // when it already is.
   const chosen = items.find(({ item }) => item.kind === 'face' && item.face.selected)?.item.key;
   const chosenBox = chosen === undefined ? undefined : layout.items.get(chosen);
   const { width, height } = camera.size;
+  // Before the first fit the camera is nowhere yet.
+  const placed = camera.settled || held;
   useEffect(() => {
-    if (chosenBox === undefined || width === 0) return;
+    if (chosenBox === undefined || width === 0 || !placed) return;
     const shift = (start: number, length: number, room: number) => {
       if (start < REVEAL_MARGIN) return REVEAL_MARGIN - start;
       return Math.min(0, Math.max(REVEAL_MARGIN - start, room - REVEAL_MARGIN - start - length));
     };
     const dx = shift(x + chosenBox.x * k, chosenBox.width * k, width);
     const dy = shift(y + chosenBox.y * k, chosenBox.height * k, height - DOCK_SPACE);
-    move({ type: 'pan', dx, dy });
+    if (dx !== 0 || dy !== 0) move({ type: 'pan', dx, dy });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new choice or a new window size moves the picture
-  }, [chosen, width, height]);
+  }, [chosen, width, height, placed]);
 
   const groupAt = (box: Box): CSSProperties => ({
     left: box.x,
@@ -356,6 +378,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 <RestingStrip
                   group={group}
                   width={box.width}
+                  menus={menus}
                   props={{ ...props, onFace: openFace }}
                 />
               )}
@@ -384,7 +407,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
               <WorkCard
                 key={item.key}
                 work={item.work}
-                menu={workMenu(item.work)}
+                menu={menus.get(item.work) ?? workMenu(item.work)}
                 box={box}
                 onOpen={openWork}
                 onMenu={props.onMenu}
@@ -395,7 +418,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
             <FaceCard
               key={item.key}
               face={item.face}
-              menu={faceMenu(item.face, props)}
+              menu={menus.get(item.face) ?? null}
               size={size === 'work' ? 'sub' : size}
               box={box}
               onOpen={openFace}

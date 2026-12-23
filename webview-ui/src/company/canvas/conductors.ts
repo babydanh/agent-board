@@ -8,6 +8,10 @@ import { serverToken } from '../../transport/serverToken.js';
 /** What the conductors' pane shows: all of them, one of them, or one job. */
 export type ConductorTarget = 'all' | PanelTarget;
 
+/** How often a server that may only be starting is asked again, and the first wait (ms). */
+const PROBES = 5;
+const PROBE_WAIT_MS = 1000;
+
 const NOBODY: readonly Orchestra[] = [];
 
 function socketUrl(): string {
@@ -25,16 +29,26 @@ export function useConductors() {
   const client = useMemo(() => new OrchestraClient(() => new WebSocket(socketUrl())), []);
   const [available, setAvailable] = useState(false);
   useEffect(() => {
-    const probe = new WebSocket(socketUrl());
-    let mounted = true;
-    probe.onopen = () => {
-      probe.close();
-      if (!mounted) return;
-      setAvailable(true);
-      client.connect();
+    let probe: WebSocket;
+    let timer = 0;
+    const ask = (round: number) => {
+      probe = new WebSocket(socketUrl());
+      probe.onopen = () => {
+        probe.onclose = null;
+        probe.close();
+        setAvailable(true);
+        client.connect();
+      };
+      probe.onclose = () => {
+        if (round < PROBES)
+          timer = window.setTimeout(() => ask(round + 1), PROBE_WAIT_MS * 2 ** (round - 1));
+      };
     };
+    ask(1);
     return () => {
-      mounted = false;
+      window.clearTimeout(timer);
+      probe.onopen = null;
+      probe.onclose = null;
       probe.close();
     };
   }, [client]);

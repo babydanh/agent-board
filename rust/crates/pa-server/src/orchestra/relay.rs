@@ -76,9 +76,14 @@ async fn relay(shared: &Arc<Shared>, request: Request, access: Access) -> Respon
 }
 
 /// A Board that was started again has another port: one more look before giving up.
-async fn connect(board: &Board) -> Result<(Target, TcpStream), String> {
+async fn connect(board: &Board, access: Access) -> Result<(Target, TcpStream), String> {
     for _ in 0..2 {
-        let target = board.target().await?;
+        // Whoever has no token starts nothing, and a Board just started has no links to show.
+        let target = if access == Access::None {
+            board.running().await.ok_or("Không mở được liên kết.")?
+        } else {
+            board.target().await?
+        };
         if let Ok(stream) = TcpStream::connect(&target.authority).await {
             return Ok((target, stream));
         }
@@ -93,7 +98,7 @@ async fn pass(
     mut request: Request,
     access: Access,
 ) -> Result<Response, String> {
-    let (target, stream) = connect(board).await?;
+    let (target, stream) = connect(board, access).await?;
     let gone = |_| "Mất kết nối với Board.".to_owned();
     let stream = TokioIo::new(stream);
     let (mut sender, connection) = http1::handshake::<_, Body>(stream).await.map_err(gone)?;
