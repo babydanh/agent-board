@@ -163,8 +163,14 @@ async fn close(mut socket: WebSocket, code: u16) {
         code,
         reason: "".into(),
     };
-    let sent = socket.send(Message::Close(Some(frame)));
-    let _ = tokio::time::timeout(SEND_TIMEOUT, sent).await;
+    // Until the viewer closes too: a socket dropped with something unread resets the connection,
+    // and the viewer would never see the code.
+    let said = async {
+        if socket.send(Message::Close(Some(frame))).await.is_ok() {
+            while let Some(Ok(_)) = socket.recv().await {}
+        }
+    };
+    let _ = tokio::time::timeout(SEND_TIMEOUT, said).await;
 }
 
 async fn send(socket: &mut WebSocket, message: &ServerMessage) -> bool {
