@@ -71,6 +71,7 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <line x1="6" y1="6" x2="18" y2="18" />
     </>
   ),
+  'arrow-up': <path d="M12 19V5M5 12l7-7 7 7" />,
   'chevron-left': <polyline points="15 18 9 12 15 6" />,
   'chevron-right': <polyline points="9 18 15 12 9 6" />,
   'chevron-down': <polyline points="6 9 12 15 18 9" />,

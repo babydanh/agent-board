@@ -3,10 +3,12 @@
  * Collapsed by default so the cards get the room; it reads the same maps the tree draws with.
  */
 
+import { AgentFace } from '../components/AgentFace.js';
 import { Icon } from '../components/Icon.js';
+import type { DotTone } from '../components/StatusDot.js';
 import { type NodeTone, TONE_LABEL } from './ledgerHealth.js';
 import type { ManagerDot } from './ledgerManagers.js';
-import { DOT_CLASS, TONE_BADGE, TONE_ICON } from './ledgerTreeStyle.js';
+import { TONE_BADGE, TONE_ICON } from './ledgerTreeStyle.js';
 
 const TONE_MEANING: Readonly<Record<NodeTone, string>> = {
   ok: 'không có việc cần làm',
@@ -27,17 +29,24 @@ const DOT_MEANING: Readonly<Record<ManagerDot, string>> = {
 
 const DOTS: readonly ManagerDot[] = ['waiting', 'active', 'idle', 'ended'];
 
+const DOT_TONE: Readonly<Record<ManagerDot, DotTone>> = {
+  waiting: 'needs',
+  active: 'working',
+  idle: 'idle',
+  ended: 'parked',
+};
+
 export function LedgerLegend() {
   return (
-    <details className="rounded-(--company-radius-md) bg-panel px-3 py-2">
-      <summary className="cursor-pointer text-xs text-text-secondary">Chú giải</summary>
+    <details className="min-w-0 flex-1 rounded-xl bg-panel px-3 open:basis-full open:pb-3">
+      <summary className="ledger-summary">Chú giải</summary>
       <div className="mt-3 grid gap-4 text-xs text-text-secondary md:grid-cols-3">
         <section aria-label="Trạng thái của thẻ" className="flex flex-col gap-1.5">
-          <h4 className="text-2xs text-text-muted">Trạng thái của thẻ</h4>
+          <h4 className="ui-section-title">Trạng thái của thẻ</h4>
           {TONES.map((tone) => (
             <p key={tone} className="flex items-start gap-2">
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs ${TONE_BADGE[tone]}`}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-xs ${TONE_BADGE[tone]}`}
               >
                 <Icon name={TONE_ICON[tone]} />
                 {TONE_LABEL[tone]}
@@ -47,7 +56,7 @@ export function LedgerLegend() {
           ))}
         </section>
         <section aria-label="Đường nối" className="flex flex-col gap-1.5">
-          <h4 className="text-2xs text-text-muted">Đường nối</h4>
+          <h4 className="ui-section-title">Đường nối</h4>
           <p className="flex items-center gap-2">
             <svg aria-hidden="true" focusable="false" width="28" height="10" className="shrink-0">
               <line x1="0" y1="5" x2="28" y2="5" stroke="var(--color-text-muted)" strokeWidth={2} />
@@ -73,13 +82,10 @@ export function LedgerLegend() {
           <p>Bấm nhãn đỏ để xem tệp đụng nhau.</p>
         </section>
         <section aria-label="Phiên và pane đang quản lý" className="flex flex-col gap-1.5">
-          <h4 className="text-2xs text-text-muted">Ai đang quản lý</h4>
+          <h4 className="ui-section-title">Ai đang quản lý</h4>
           {DOTS.map((dot) => (
             <p key={dot} className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={`size-2 shrink-0 rounded-full ${DOT_CLASS[dot]}`}
-              />
+              <AgentFace id="legend" tone={DOT_TONE[dot]} size="sm" />
               <span>{DOT_MEANING[dot]}</span>
             </p>
           ))}

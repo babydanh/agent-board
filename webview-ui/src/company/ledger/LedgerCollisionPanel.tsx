@@ -1,6 +1,9 @@
 import { useState } from 'react';
 
 import type { LedgerView } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Icon } from '../components/Icon.js';
+import { Chip } from '../components/ui.js';
 import { ledgerStore } from './ledgerClient.js';
 import { LedgerFileHistory } from './LedgerFileHistory.js';
 import { actionPlan, type CollisionHunk, type RepoInsight } from './ledgerInsights.js';
@@ -19,13 +22,13 @@ export function LedgerCollisionPanel({
   if (insight.matrix.rows.length === 0) return null;
   const selected = insight.matrix.rows.find((row) => row.file === selectedFile) ?? null;
   return (
-    <section
-      aria-label="Ma trận chạm nhau"
-      className="flex flex-col gap-2 border-t border-hairline pt-3"
-    >
-      <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold text-text">Chạm nhau</h3>
-        <p className="text-xs text-text-muted">⚔ đụng thật · ≈ tự gộp được</p>
+    <section aria-label="Ma trận chạm nhau" className="ui-section">
+      <header className="flex flex-wrap items-center gap-2">
+        <h3 className="ui-section-title flex-1">Chạm nhau</h3>
+        <Chip tone="bad">
+          <Icon name="alert-triangle" /> đụng thật
+        </Chip>
+        <Chip>≈ tự gộp được</Chip>
       </header>
       <div className="overflow-x-auto">
         <table className="border-separate border-spacing-1 text-left">
@@ -50,7 +53,8 @@ export function LedgerCollisionPanel({
                     type="button"
                     onClick={() => setSelectedFile(row.file)}
                     aria-pressed={selectedFile === row.file}
-                    className="max-w-64 truncate font-mono text-xs text-text hover:text-accent"
+                    title={row.file}
+                    className="max-w-64 cursor-pointer truncate font-mono text-xs text-text hover:text-accent aria-pressed:text-accent-bright"
                   >
                     {row.file}
                   </button>
@@ -60,9 +64,15 @@ export function LedgerCollisionPanel({
                   return (
                     <td
                       key={column.path}
-                      className={`h-7 min-w-8 rounded text-center text-sm ${touch === 'conflict' ? 'bg-status-error text-text' : touch === 'auto' ? 'bg-raised text-warning' : 'bg-well text-text-muted'}`}
+                      className={`h-7 min-w-8 rounded-md text-center text-sm ${touch === 'conflict' ? 'bg-danger/25 text-danger' : touch === 'auto' ? 'bg-raised text-text-secondary' : 'bg-well text-text-muted'}`}
                     >
-                      {touch === 'conflict' ? '⚔' : touch === 'auto' ? '≈' : ''}
+                      {touch === 'conflict' ? (
+                        <Icon name="alert-triangle" className="mx-auto" />
+                      ) : touch === 'auto' ? (
+                        '≈'
+                      ) : (
+                        ''
+                      )}
                     </td>
                   );
                 })}
@@ -124,7 +134,7 @@ function SelectedFile({
     setRequestIds(sessions.map((sessionId) => ledgerStore.sendMessage(sessionId, plan.message)));
   }
   return (
-    <article className="flex flex-col gap-2 rounded bg-well p-2">
+    <article className="flex flex-col gap-2 rounded-xl bg-raised p-3">
       <h4 className="break-all font-mono text-sm font-medium text-text">{file}</h4>
       {hunks.length > 0 ? (
         <div className="flex flex-col gap-2">
@@ -137,8 +147,8 @@ function SelectedFile({
           Các nhánh sửa file ở những vị trí khác nhau; Git có thể tự gộp.
         </p>
       )}
-      <h4 className="text-sm font-semibold text-text">Gợi ý xử lý</h4>
-      <ol className="list-inside list-decimal text-sm text-text-secondary">
+      <h4 className="ui-section-title">Gợi ý xử lý</h4>
+      <ol className="list-inside list-decimal text-xs text-text-secondary">
         <li>
           {insight.mergeOrder.find((step) => conflictPaths.includes(pathKey(step.path)))?.reason ??
             insight.mergeOrder[0]?.reason ??
@@ -149,13 +159,9 @@ function SelectedFile({
       </ol>
       {related !== undefined && (
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void assign()}
-            className="company-btn company-btn-sm company-btn-primary"
-          >
+          <CompanyButton type="button" size="sm" variant="accent" onClick={() => void assign()}>
             {sessions.length > 0 ? 'Giao agent xử lý' : 'Chép lệnh xử lý'}
-          </button>
+          </CompanyButton>
           {sessions.length > 0 && <SendStatus ledger={ledger} requestIds={requestIds} />}
         </div>
       )}
@@ -166,24 +172,27 @@ function SelectedFile({
 
 function Hunk({ hunk }: { hunk: CollisionHunk }) {
   return (
-    <div className="rounded border border-hairline p-2">
+    <div>
       <p className="mb-1 text-xs text-text-muted">
         Dòng {hunk.line}
-        {hunk.symbol === null ? '' : ` · ${hunk.symbol}`}
+        {hunk.symbol !== null && <span className="ml-2 font-mono">{hunk.symbol}</span>}
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
-        <HunkSide label={`ours · ${hunk.aLabel}`} value={hunk.ours} />
-        <HunkSide label={`theirs · ${hunk.bLabel}`} value={hunk.theirs} />
+        <HunkSide side="ours" label={hunk.aLabel} value={hunk.ours} />
+        <HunkSide side="theirs" label={hunk.bLabel} value={hunk.theirs} />
       </div>
     </div>
   );
 }
 
-function HunkSide({ label, value }: { label: string; value: string }) {
+function HunkSide({ side, label, value }: { side: string; label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <h5 className="mb-1 truncate text-xs font-medium text-text-muted">{label}</h5>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-raised p-2 font-mono text-xs text-text">
+      <h5 className="mb-1 truncate text-xs text-text-secondary">
+        <span className="mr-1.5 text-text-muted">{side}</span>
+        {label}
+      </h5>
+      <pre className="ui-code max-h-48 whitespace-pre-wrap">
         {value.split('\n').map((line, index) => (
           <span
             key={index}

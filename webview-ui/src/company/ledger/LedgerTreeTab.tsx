@@ -18,7 +18,12 @@ import {
 
 import { AGENT_ENGINES } from '../../../../core/src/agentEngines.js';
 import type { LedgerView } from '../../../../core/src/messages.js';
+import { AgentFace } from '../components/AgentFace.js';
+import { CompanyButton } from '../components/CompanyButton.js';
 import { Icon } from '../components/Icon.js';
+import type { DotTone } from '../components/StatusDot.js';
+import { Empty } from '../components/ui.js';
+import type { IconName } from '../iconNames.js';
 import { formatRelativeTime } from './ledgerFormat.js';
 import type { NodeTone } from './ledgerHealth.js';
 import { LedgerLegend } from './LedgerLegend.js';
@@ -27,6 +32,7 @@ import {
   type ManagerAction,
   type ManagerAgentKind,
   type ManagerChip,
+  type ManagerDot,
   type PaneInput,
 } from './ledgerManagers.js';
 import type { BoardSessionIndex } from './ledgerMapping.js';
@@ -46,19 +52,14 @@ import {
   TRUNK_GUTTER,
 } from './ledgerTreeLayout.js';
 import { buildRepoTree, type RepoTree, type TreeNode } from './ledgerTreeModel.js';
-import { DOT_CLASS, TONE_BAR, TONE_FILL, TONE_STROKE, TONE_TEXT } from './ledgerTreeStyle.js';
+import { TONE_FILL, TONE_STROKE, TONE_TEXT } from './ledgerTreeStyle.js';
 
 const ALL_CLEAR = '✓';
-const AGENT_KIND_CLASS: Readonly<Record<ManagerAgentKind, string>> = {
-  omp: 'bg-accent/12 text-text',
-  sub: 'bg-warning/12 text-warning',
-  claude: 'bg-status-active/12 text-status-active',
-  agy: 'bg-status-waiting/12 text-status-waiting',
-  codex: 'bg-accent/12 text-text',
-  pi: 'bg-status-active/12 text-status-active',
-  thinkrail: 'bg-status-waiting/12 text-status-waiting',
-  herdr: 'bg-raised text-text-muted',
-  board: 'bg-selected text-text',
+const DOT_TONE: Readonly<Record<ManagerDot, DotTone>> = {
+  waiting: 'needs',
+  active: 'working',
+  idle: 'idle',
+  ended: 'parked',
 };
 
 export interface LedgerTreeTabProps {
@@ -73,6 +74,13 @@ export interface LedgerTreeTabProps {
   /** Phone layout: drops the conflict labels, which would not fit beside the cards. */
   phone: boolean;
 }
+
+const REASON_ICON: Readonly<Record<string, IconName>> = {
+  conflict: 'alert-triangle',
+  behind: 'refresh',
+  unpushed: 'arrow-up',
+  dirty: 'pencil',
+};
 
 function isBranchSelected(
   selection: LedgerSelection | null,
@@ -122,7 +130,7 @@ export function LedgerTreeTab(props: LedgerTreeTabProps) {
   );
 
   if (view.repos.length === 0) {
-    return <p className="text-sm text-text-muted">Chưa có repo nào được quét.</p>;
+    return <Empty title="Chưa có repo nào được quét." />;
   }
 
   const toggleFolded = (repo: string) => {
@@ -151,27 +159,29 @@ export function LedgerTreeTab(props: LedgerTreeTabProps) {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <LedgerLegend />
-      <label className="flex items-center gap-2 text-2xs text-text-muted">
-        Công cụ
-        <select
-          aria-label="Lọc theo công cụ"
-          value={agentKind}
-          onChange={(event) => setAgentKind(event.target.value as ManagerAgentKind | 'all')}
-          className="rounded bg-well px-2 py-1 text-text"
-        >
-          <option value="all">Tất cả</option>
-          {AGENT_ENGINES.map((engine) => (
-            <option key={engine.id} value={engine.id}>
-              {engine.label}
-            </option>
-          ))}
-          <option value="sub">sub</option>
-          <option value="herdr">herdr</option>
-          <option value="board">board</option>
-        </select>
-      </label>
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start gap-2">
+        <label className="flex items-center gap-2 text-xs text-text-muted">
+          Công cụ
+          <select
+            aria-label="Lọc theo công cụ"
+            value={agentKind}
+            onChange={(event) => setAgentKind(event.target.value as ManagerAgentKind | 'all')}
+            className="ui-input !w-auto"
+          >
+            <option value="all">Tất cả</option>
+            {AGENT_ENGINES.map((engine) => (
+              <option key={engine.id} value={engine.id}>
+                {engine.label}
+              </option>
+            ))}
+            <option value="sub">sub</option>
+            <option value="herdr">herdr</option>
+            <option value="board">board</option>
+          </select>
+        </label>
+        <LedgerLegend />
+      </div>
       {trees.map((tree) => (
         <RepoTreeSection
           key={tree.repo}
@@ -230,17 +240,14 @@ function RepoTreeSection({
   const toneById = new Map(tree.nodes.map((node) => [node.id, node.health.tone] as const));
 
   return (
-    <section
-      aria-label={`Cây của ${tree.name}`}
-      className="rounded-(--company-radius-md) bg-panel p-3"
-    >
-      <header className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="text-sm text-text">{tree.name}</h3>
-        <p className="text-2xs text-text-muted">{tree.summary}</p>
+    <section aria-label={`Cây của ${tree.name}`} className="ui-group">
+      <header className="ui-group-head flex-wrap">
+        <h3 className="ui-group-title">{tree.name}</h3>
+        <p className="text-xs text-text-muted">{tree.summary}</p>
       </header>
       <div
         ref={containerRef}
-        className="relative flex flex-col gap-3"
+        className="relative flex flex-col gap-1.5"
         style={{ paddingLeft: TRUNK_GUTTER, paddingRight: gutter }}
       >
         <TreeLines shape={shape} toneById={toneById} />
@@ -265,7 +272,7 @@ function RepoTreeSection({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => onSelect({ kind: 'conflict', repo: tree.repo, ref: run.edge.ref })}
-                className={`absolute -translate-y-1/2 rounded-(--company-radius-sm) px-1.5 py-0.5 text-2xs whitespace-nowrap text-danger hover:bg-danger/25 ${selected ? 'bg-danger/25' : 'bg-danger/15'}`}
+                className={`absolute -translate-y-1/2 cursor-pointer rounded-lg px-1.5 py-0.5 text-xs whitespace-nowrap text-danger hover:bg-danger/25 ${selected ? 'bg-danger/25' : 'bg-danger/15'}`}
                 style={{ left: run.labelAt.x, top: run.labelAt.y }}
               >
                 {`${run.edge.files} tệp xung đột`}
@@ -274,16 +281,17 @@ function RepoTreeSection({
           })}
       </div>
       {tree.foldedCount > 0 && (
-        <button
+        <CompanyButton
           type="button"
+          size="sm"
           aria-expanded={expanded}
           onClick={onToggleFolded}
-          className="company-toggle touch-target mt-3 text-2xs"
+          className="self-start"
         >
           {expanded
             ? `Ẩn ${tree.foldedCount} nhánh đã gộp`
             : `Hiện ${tree.foldedCount} nhánh đã gộp`}
-        </button>
+        </CompanyButton>
       )}
     </section>
   );
@@ -371,39 +379,37 @@ function TreeCard({
   const firstConflict = health.reasons.findIndex((reason) => reason.key === 'conflict');
 
   return (
-    <article
-      data-tree-node={node.id}
-      className={`relative rounded-(--company-radius-md) p-3 ${selected ? 'bg-selected' : 'bg-raised'}`}
-      style={{ boxShadow: `inset 3px 0 0 ${TONE_BAR[health.tone]}` }}
-    >
+    <article data-tree-node={node.id} data-selected={selected} className="ledger-card">
       {worktree !== null && (
         <button
           type="button"
           aria-pressed={selected}
           aria-label={`Chi tiết nhánh ${title}`}
           onClick={() => onSelect({ kind: 'branch', repo, path: worktree.path })}
-          className="absolute inset-0 rounded-(--company-radius-md) hover:bg-hover/40"
+          className="ledger-card-press"
         />
       )}
-      <div className="pointer-events-none relative flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Icon name="git-branch" className="text-text-muted" />
-          <h4 className="min-w-0 flex-1 truncate text-sm text-text" title={title}>
+      <div className="pointer-events-none relative flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
+          <Icon name="git-branch" className={TONE_TEXT[health.tone]} />
+          <h4 className="ui-name max-w-[60%] shrink-0 font-mono" title={title}>
             {title}
           </h4>
-        </div>
-        <p className="truncate text-xs text-text-muted" title={subtitle}>
-          {subtitle}
+          <p className="ui-meta min-w-0 flex-1" title={subtitle}>
+            {subtitle}
+          </p>
           {worktree !== null && worktree.lastCommitAt !== null && (
-            <span> · {formatRelativeTime(worktree.lastCommitAt, generatedAt)}</span>
+            <span className="ui-count shrink-0">
+              {formatRelativeTime(worktree.lastCommitAt, generatedAt)}
+            </span>
           )}
-        </p>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {worktree === null ? (
-            <span className="text-sm text-text-muted">Không có việc để làm trên máy này.</span>
+            <span className="text-xs text-text-muted">Không có việc để làm trên máy này.</span>
           ) : health.reasons.length === 0 ? (
             <span
-              className={`flex items-center gap-1 text-sm ${TONE_TEXT.ok}`}
+              className={`flex items-center gap-1 text-xs ${TONE_TEXT.ok}`}
               title="Không có việc cần làm"
             >
               {ALL_CLEAR}
@@ -412,15 +418,15 @@ function TreeCard({
             health.reasons.map((item, index) => {
               const label =
                 item.key === 'conflict'
-                  ? `⚔ ${conflictCount}`
+                  ? conflictCount
                   : item.key === 'behind'
-                    ? `↻ ${worktree.behind}`
+                    ? worktree.behind
                     : item.key === 'unpushed'
-                      ? `⬆ ${worktree.unpushed ?? worktree.ahead}`
+                      ? (worktree.unpushed ?? worktree.ahead)
                       : item.key === 'dirty'
-                        ? `✎ ${worktree.dirtyCount}`
+                        ? worktree.dirtyCount
                         : item.key === 'merged'
-                          ? '✓'
+                          ? ''
                           : null;
               if (label === null || (item.key === 'conflict' && index !== firstConflict))
                 return null;
@@ -443,8 +449,9 @@ function TreeCard({
                           .join('\n')
                       : item.text
                   }
-                  className={`rounded-full bg-panel px-2 py-0.5 text-xs ${TONE_TEXT[item.tone]}`}
+                  className={`ui-chip !bg-panel tabular-nums ${TONE_TEXT[item.tone]}`}
                 >
+                  <Icon name={REASON_ICON[item.key] ?? 'check'} />
                   {label}
                 </span>
               );
@@ -466,19 +473,25 @@ function ManagerChipButton({
   chip: ManagerChip;
   onOpen: (action: ManagerAction) => void;
 }) {
+  const { action } = chip;
+  const faceId =
+    action.kind === 'board'
+      ? action.boardKey
+      : action.kind === 'session'
+        ? action.sessionId
+        : action.paneId;
   return (
     <button
       type="button"
       aria-label={`${chip.label}: ${chip.state}`}
+      title={`${chip.label}: ${chip.state}`}
       onClick={() => onOpen(chip.action)}
-      className="pointer-events-auto touch-target flex items-center gap-1 rounded-full bg-panel px-2 py-0.5 text-left text-xs text-text hover:bg-hover"
+      className="ui-chip pointer-events-auto !bg-panel text-left"
     >
-      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT_CLASS[chip.dot]}`} />
-      <span className="max-w-36 truncate">{chip.label}</span>
-      <span className={`rounded px-1 text-2xs ${AGENT_KIND_CLASS[chip.agentKind]}`}>
-        {chip.agentKind}
-      </span>
-      <span className="text-xs text-text-muted">{chip.age ?? chip.state}</span>
+      <AgentFace id={faceId} tone={DOT_TONE[chip.dot]} size="sm" />
+      <span className="max-w-36 truncate text-text">{chip.label}</span>
+      <span className="text-text-muted">{chip.agentKind}</span>
+      <span className="text-text-muted">{chip.age ?? chip.state}</span>
     </button>
   );
 }

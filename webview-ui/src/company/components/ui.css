@@ -614,7 +614,7 @@
   .ui-page-head {
     padding: 8px 14px;
   }
-  .ui-page-actions:not(:has(> :only-child)) {
+  .ui-page-actions:has(select) {
     flex-basis: 100%;
     justify-content: flex-start;
   }

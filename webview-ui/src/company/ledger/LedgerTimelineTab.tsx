@@ -8,8 +8,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { LedgerTimeline } from '../../../../core/src/messages.js';
 import { Icon } from '../components/Icon.js';
+import { Choices, Empty, Note } from '../components/ui.js';
 import { useElementWidth } from '../useElementWidth.js';
 import { ledgerStore } from './ledgerClient.js';
+import { LedgerFace } from './LedgerFace.js';
 import { categoryLabel, LEDGER_CATEGORIES, LEDGER_WINDOWS, windowLabel } from './ledgerFormat.js';
 import type { LedgerSelection } from './ledgerSelection.js';
 import type { LedgerState } from './ledgerStore.js';
@@ -68,27 +70,18 @@ export function LedgerTimelineTab({ ledger, selection, onSelect }: LedgerTimelin
 
   return (
     <div className="flex flex-col gap-2">
-      <div role="group" aria-label="Khoảng thời gian" className="flex flex-wrap gap-1.5">
-        {LEDGER_WINDOWS.map((minutes) => (
-          <button
-            key={minutes}
-            type="button"
-            aria-pressed={minutes === windowMinutes}
-            onClick={() => ledgerStore.requestTimeline(minutes)}
-            className="company-toggle touch-target"
-          >
-            {windowLabel(minutes)}
-          </button>
-        ))}
+      <div className="flex">
+        <Choices
+          label="Khoảng thời gian"
+          items={LEDGER_WINDOWS.map((minutes) => ({ id: minutes, label: windowLabel(minutes) }))}
+          active={windowMinutes}
+          onPick={(minutes) => ledgerStore.requestTimeline(minutes)}
+        />
       </div>
-      {ledger.timelineError !== null && (
-        <p role="alert" className="text-2xs text-danger">
-          {ledger.timelineError}
-        </p>
-      )}
-      <div ref={ref} className="overflow-x-auto rounded-(--company-radius-md) bg-panel p-2.5">
+      {ledger.timelineError !== null && <Note tone="bad">{ledger.timelineError}</Note>}
+      <div ref={ref} className="overflow-x-auto rounded-[18px] bg-panel p-2.5">
         {timeline === null ? (
-          <p className="text-sm text-text-muted">Đang tải dòng thời gian…</p>
+          <p className="text-xs text-text-muted">Đang tải dòng thời gian…</p>
         ) : (
           <TimelineCanvas
             timeline={timeline}
@@ -123,7 +116,7 @@ function TimelineCanvas({
   onSelect,
 }: TimelineCanvasProps) {
   if (layout.lanes.length === 0) {
-    return <p className="text-sm text-text-muted">Không có hoạt động trong khoảng này.</p>;
+    return <Empty title="Không có hoạt động trong khoảng này." />;
   }
 
   const hoverLane =
@@ -199,10 +192,11 @@ function TimelineCanvas({
                 width: LABEL_WIDTH - 8,
               }}
             >
+              <LedgerFace sessionId={lane.sessionId} tone={lane.spamming ? 'needs' : 'idle'} />
               <span className="truncate">{lane.agentName}</span>
               {lane.spamming && (
                 <span
-                  className="flex shrink-0 items-center gap-0.5 text-2xs text-danger"
+                  className="flex shrink-0 items-center gap-0.5 text-xs text-danger"
                   title={lane.spamReason ?? undefined}
                 >
                   <Icon name="alert-triangle" />
@@ -257,7 +251,7 @@ function TimelineCanvas({
       {layout.ticks.map((tick) => (
         <span
           key={tick.index}
-          className="absolute text-2xs text-text-muted"
+          className="absolute text-xs text-text-muted"
           style={{ left: LABEL_WIDTH + tick.x, top: layout.height + 2 }}
         >
           {tick.label}
@@ -266,7 +260,7 @@ function TimelineCanvas({
       {hover !== null && hoverLane !== undefined && hoverDetail !== null && (
         <div
           role="tooltip"
-          className="pointer-events-none absolute z-10 rounded-(--company-radius-sm) bg-hover p-2 text-2xs text-text"
+          className="pointer-events-none absolute z-10 rounded-xl bg-hover p-2.5 text-xs text-text shadow-lg"
           style={{
             left: Math.max(0, Math.min(hover.x + 10, LABEL_WIDTH + layout.width - TOOLTIP_WIDTH)),
             top: hover.y + 12,
@@ -274,7 +268,8 @@ function TimelineCanvas({
           }}
         >
           <p className="text-text">
-            {hoverLane.agentName} · {hoverDetail.range}
+            {hoverLane.agentName}
+            <span className="ml-2 text-text-muted">{hoverDetail.range}</span>
           </p>
           {LEDGER_CATEGORIES.map((category) =>
             hoverDetail.counts[category] > 0 ? (
@@ -301,7 +296,11 @@ function TimelineCanvas({
 
 function Legend() {
   return (
-    <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
+    <div
+      className="flex flex-wrap items-center gap-3 text-xs text-text-muted"
+      title="Mỗi chấm là một khoảng thời gian; chấm càng lớn, càng nhiều sự kiện."
+      aria-description="Mỗi chấm là một khoảng thời gian; chấm càng lớn, càng nhiều sự kiện."
+    >
       {LEDGER_CATEGORIES.map((category) => (
         <span key={category} className="flex items-center gap-1">
           <span
@@ -330,7 +329,6 @@ function Legend() {
         <span aria-hidden="true" className="size-2 rounded-full bg-danger/14" />
         spam
       </span>
-      <span>Mỗi chấm là một khoảng thời gian; chấm càng lớn, càng nhiều sự kiện.</span>
     </div>
   );
 }

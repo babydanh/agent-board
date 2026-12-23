@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { Icon } from '../components/Icon.js';
+import { Chip, Group, IconButton } from '../components/ui.js';
 import { ledgerStore } from './ledgerClient.js';
+import { LedgerFace } from './LedgerFace.js';
 import { formatLedgerStamp } from './ledgerFormat.js';
 import type { LedgerState } from './ledgerStore.js';
 
@@ -30,14 +33,15 @@ export function LedgerCoordinationTab({ ledger }: { ledger: LedgerState }) {
     (message) => session === '' || message.fromSession === session || message.toSession === session,
   );
   return (
-    <div className="flex flex-col gap-4">
-      <section className="rounded-lg border border-border p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold text-text">Tin nhắn giữa agent</h3>
-          <label className="text-xs text-text-muted">
-            Lọc phiên
+    <div className="flex flex-col gap-3">
+      <Group
+        title="Tin nhắn giữa agent"
+        actions={
+          <>
             <select
-              className="ml-2 rounded border border-border bg-panel px-2 py-1"
+              aria-label="Lọc phiên"
+              title="Lọc phiên"
+              className="ui-input !w-auto max-w-[50%]"
               value={session}
               onChange={(event) => setSession(event.target.value)}
             >
@@ -48,77 +52,90 @@ export function LedgerCoordinationTab({ ledger }: { ledger: LedgerState }) {
                 </option>
               ))}
             </select>
-          </label>
-          <button
-            type="button"
-            className="company-btn company-btn-sm company-btn-ghost"
-            onClick={() => ledgerStore.requestCoordination()}
-          >
-            Làm mới
-          </button>
-        </div>
+            <IconButton
+              icon="refresh"
+              label="Làm mới"
+              onClick={() => ledgerStore.requestCoordination()}
+            />
+          </>
+        }
+      >
         {filtered.length === 0 ? (
-          <p className="mt-3 text-sm text-text-muted">Chưa có tin nhắn trong 7 ngày gần đây.</p>
+          <p className="text-xs text-text-muted">Chưa có tin nhắn trong 7 ngày gần đây.</p>
         ) : (
-          <ul className="mt-3 flex flex-col gap-2">
+          <ul className="ui-list !gap-2">
             {filtered.map((message) => (
-              <li key={message.id} className="rounded bg-raised p-2 text-sm">
-                <div className="flex flex-wrap gap-x-2 text-xs text-text-muted">
-                  <time>{formatLedgerStamp(message.ts)}</time>
-                  <span>
+              <li key={message.id} className="rounded-xl bg-raised p-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {message.fromSession === null || message.fromSession === 'user' ? (
+                    <Icon name="users" className="text-text-muted" />
+                  ) : (
+                    <LedgerFace sessionId={message.fromSession} />
+                  )}
+                  <span className="min-w-0 break-words text-text-secondary">
                     {sessionLabel(message.fromSession, message.fromKind, message.fromCwd)} →{' '}
                     {sessionLabel(message.toSession, message.toKind, message.toCwd)}
                   </span>
-                  <span>{message.delivered ? 'Đã giao' : 'Chưa giao'}</span>
+                  <Chip tone={message.delivered ? 'good' : 'warn'}>
+                    {message.delivered ? 'Đã giao' : 'Chưa giao'}
+                  </Chip>
+                  <time className="ui-count ml-auto">{formatLedgerStamp(message.ts)}</time>
                 </div>
-                <p className="mt-1 whitespace-pre-wrap break-words text-text">{message.content}</p>
+                <p className="mt-1 text-sm break-words whitespace-pre-wrap text-text">
+                  {message.content}
+                </p>
               </li>
             ))}
           </ul>
         )}
-      </section>
-      <section className="rounded-lg border border-border p-3">
-        <h3 className="text-sm font-semibold text-text">File bàn giao</h3>
+      </Group>
+      <Group title="File bàn giao">
         {(ledger.coordination?.handoffs.length ?? 0) === 0 ? (
-          <p className="mt-3 text-sm text-text-muted">
+          <p className="text-xs text-text-muted">
             Không tìm thấy file bàn giao trong các worktree đang theo dõi.
           </p>
         ) : (
-          <ul className="mt-3 flex flex-col gap-2">
+          <ul className="ui-list !gap-2">
             {ledger.coordination!.handoffs.map((handoff) => (
               <li
                 key={`${handoff.worktree}:${handoff.path}`}
-                className="rounded bg-raised p-2 text-sm"
+                className="flex flex-col gap-1 rounded-xl bg-raised p-2.5"
               >
-                <div className="flex flex-wrap justify-between gap-2">
-                  <strong>{handoff.worktree}</strong>
-                  <time className="text-xs text-text-muted">
-                    {formatLedgerStamp(handoff.modifiedAt)}
-                  </time>
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="ui-name min-w-0">{handoff.worktree}</strong>
+                  <Chip>
+                    <span className="font-mono">{handoff.branch ?? 'Không rõ nhánh'}</span>
+                  </Chip>
+                  <time className="ui-count ml-auto">{formatLedgerStamp(handoff.modifiedAt)}</time>
                 </div>
-                <div className="text-xs text-text-muted">
-                  {handoff.branch ?? 'Không rõ nhánh'} · {handoff.path}
-                </div>
-                {handoff.goal && (
-                  <p className="mt-2">
-                    <b>Mục tiêu:</b> {handoff.goal}
-                  </p>
-                )}
-                {handoff.status && (
-                  <p>
-                    <b>Trạng thái:</b> {handoff.status}
-                  </p>
-                )}
-                {handoff.openQuestions && (
-                  <p>
-                    <b>Câu hỏi còn mở:</b> {handoff.openQuestions}
-                  </p>
+                <div className="font-mono text-xs break-all text-text-muted">{handoff.path}</div>
+                {(handoff.goal || handoff.status || handoff.openQuestions) && (
+                  <dl className="ui-facts">
+                    {handoff.goal && (
+                      <>
+                        <dt>Mục tiêu</dt>
+                        <dd>{handoff.goal}</dd>
+                      </>
+                    )}
+                    {handoff.status && (
+                      <>
+                        <dt>Trạng thái</dt>
+                        <dd>{handoff.status}</dd>
+                      </>
+                    )}
+                    {handoff.openQuestions && (
+                      <>
+                        <dt>Câu hỏi còn mở</dt>
+                        <dd>{handoff.openQuestions}</dd>
+                      </>
+                    )}
+                  </dl>
                 )}
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Group>
     </div>
   );
 }

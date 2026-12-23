@@ -4,14 +4,17 @@
  * the detail and the side panels as full-screen sheets instead of a side column.
  */
 
+import './ledger.css';
+
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import { Icon } from '../components/Icon.js';
+import { Chip, IconButton, Note, Tabs } from '../components/ui.js';
 import type { FolderFocusInput } from '../folderView.js';
 import { useLayoutMode } from '../useLayoutMode.js';
 import { ledgerStore } from './ledgerClient.js';
 import { LedgerCoordinationTab } from './LedgerCoordinationTab.js';
 import { LedgerDetailPanel } from './LedgerDetailPanel.js';
+import { LedgerFaces } from './LedgerFace.js';
 import { databaseLabel, formatClock, parseLedgerTimestamp } from './ledgerFormat.js';
 import { type PaneInput } from './ledgerManagers.js';
 import type { BoardSessionIndex } from './ledgerMapping.js';
@@ -138,173 +141,153 @@ export function LedgerView({
   }
 
   return (
-    <section aria-label="Cây git" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <h2 className="flex items-center gap-1.5 text-sm text-text">
-          <Icon name="git-branch" /> Cây git
-        </h2>
-        {view !== null && (
-          <span
-            className={`rounded-full bg-raised px-2 py-0.5 text-2xs ${view.database.state === 'ok' ? 'text-text-muted' : 'text-danger'}`}
-          >
-            {databaseLabel(view.database)}
-          </span>
-        )}
-        {generatedMs !== null && (
-          <span className="text-2xs text-text-muted">Cập nhật lúc {formatClock(generatedMs)}</span>
-        )}
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => ledgerStore.requestView()}
-          className="company-btn company-btn-md company-btn-ghost touch-target"
-        >
-          <Icon name="refresh" /> Làm mới
-        </button>
-        {phone && view !== null && (
-          <button
-            type="button"
-            aria-pressed={infoOpen}
-            onClick={() => {
-              setSelection(null);
-              setInfoOpen((open) => !open);
-            }}
-            className="company-toggle touch-target"
-          >
-            Thông tin
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Đóng cây git"
-          className="company-icon-btn touch-target"
-        >
-          <Icon name="close" />
-        </button>
-        {view !== null && view.database.state !== 'ok' && view.database.error !== undefined && (
-          <p role="alert" className="w-full text-2xs text-danger">
-            {view.database.error}
-          </p>
-        )}
-      </header>
-
-      {view === null ? (
-        <p className="px-3 text-sm text-text-muted">{bodyMessage(ledger)}</p>
-      ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {folders.length > 0 && (
-              <div role="group" aria-label="Thư mục" className="flex flex-wrap gap-1 px-3 pb-2">
-                <ScopeChip
-                  label="Trong Project"
-                  title="Mọi thư mục trong cây Project"
-                  active={activeScope === 'project'}
-                  onClick={() => chooseScope('project')}
-                />
-                {folders.map((folder) => (
-                  <ScopeChip
-                    key={folder.path}
-                    label={folder.name}
-                    title={folder.path}
-                    active={activeScope === folder.path}
-                    onClick={() => chooseScope(folder.path)}
-                  />
-                ))}
-                <ScopeChip
-                  label="Cả máy"
-                  title="Mọi repo trên máy, kể cả repo ngoài Project"
-                  active={activeScope === 'all'}
-                  onClick={() => chooseScope('all')}
-                />
-              </div>
-            )}
-            <div
-              role="tablist"
-              aria-label="Chế độ xem"
-              className="flex flex-wrap gap-1.5 px-3 pb-2"
-            >
-              {TABS.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === item}
-                  onClick={() => setTab(item)}
-                  className="company-toggle touch-target"
-                >
-                  {TAB_LABELS[item]}
-                </button>
-              ))}
-            </div>
-            <div role="tabpanel" className="min-h-0 flex-1 overflow-auto px-3 pb-3">
-              {tab === 'overview' ? (
-                <LedgerOverviewTab
-                  view={view}
-                  ledger={ledger}
-                  boardSessions={boardSessions}
-                  onSelect={choose}
-                  onCompare={onCompare}
-                />
-              ) : tab === 'graph' ? (
-                <LedgerTreeTab
-                  view={view}
-                  selection={selection}
-                  onSelect={choose}
-                  boardSessions={boardSessions}
-                  panes={panes}
-                  onOpenBoardSession={onOpenBoardSession}
-                  onOpenHerdr={onOpenHerdr}
-                  onOpenSleeping={onOpenSleeping}
-                  phone={phone}
-                />
-              ) : tab === 'timeline' ? (
-                <LedgerTimelineTab ledger={ledger} selection={selection} onSelect={choose} />
-              ) : tab === 'coordination' ? (
-                <LedgerCoordinationTab ledger={ledger} />
-              ) : (
-                <LedgerToolUsageTab ledger={ledger} />
-              )}
-            </div>
-          </div>
-          {!phone && (
-            <aside
-              aria-label="Chi tiết và bối cảnh"
-              className="flex w-80 shrink-0 flex-col gap-2 overflow-y-auto p-2.5"
-            >
-              {resolved !== null && (
-                <LedgerDetailPanel
-                  ledger={ledger}
-                  view={view}
-                  resolved={resolved}
-                  boardSessions={boardSessions}
-                  onOpenBoardSession={onOpenBoardSession}
-                  onClose={() => setSelection(null)}
-                />
-              )}
-              <LedgerSidePanels view={view} />
-            </aside>
+    <LedgerFaces boardSessions={boardSessions}>
+      <section aria-label="Cây git" className="ui-page overflow-hidden">
+        <header className="ui-page-head !px-3 md:!px-4">
+          <h2 className="ui-title">Cây git</h2>
+          {view !== null && view.database.state !== 'ok' && (
+            <Chip tone="bad">{databaseLabel(view.database)}</Chip>
           )}
-        </div>
-      )}
+          {generatedMs !== null && view !== null && (
+            <span className="ui-count" title={databaseLabel(view.database)}>
+              Cập nhật lúc {formatClock(generatedMs)}
+            </span>
+          )}
+          <div className="ui-page-actions">
+            <IconButton icon="refresh" label="Làm mới" onClick={() => ledgerStore.requestView()} />
+            {phone && view !== null && (
+              <IconButton
+                icon="info"
+                label="Thông tin"
+                aria-pressed={infoOpen}
+                onClick={() => {
+                  setSelection(null);
+                  setInfoOpen((open) => !open);
+                }}
+              />
+            )}
+            <IconButton icon="close" label="Đóng cây git" onClick={onClose} />
+          </div>
+          {view !== null && view.database.state !== 'ok' && view.database.error !== undefined && (
+            <p role="alert" className="w-full text-xs text-danger">
+              {view.database.error}
+            </p>
+          )}
+        </header>
 
-      {phone && view !== null && infoOpen && (
-        <LedgerSheet label="Thông tin" onClose={() => setInfoOpen(false)}>
-          <LedgerSidePanels view={view} />
-        </LedgerSheet>
-      )}
-      {phone && view !== null && resolved !== null && (
-        <LedgerSheet label="Chi tiết" onClose={() => setSelection(null)}>
-          <LedgerDetailPanel
-            ledger={ledger}
-            view={view}
-            resolved={resolved}
-            boardSessions={boardSessions}
-            onOpenBoardSession={onOpenBoardSession}
-          />
-        </LedgerSheet>
-      )}
-    </section>
+        {view === null ? (
+          <div className="px-3 md:px-4">
+            <Note tone={ledger.viewError !== null ? 'bad' : 'plain'}>{bodyMessage(ledger)}</Note>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex flex-col items-start gap-2 px-3 pb-2 md:px-4">
+                <Tabs
+                  label="Chế độ xem"
+                  items={TABS.map((item) => ({ id: item, label: TAB_LABELS[item] }))}
+                  active={tab}
+                  onPick={setTab}
+                />
+                {folders.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label="Thư mục"
+                    className="flex max-w-full gap-1 overflow-x-auto md:flex-wrap"
+                  >
+                    <ScopeChip
+                      label="Trong Project"
+                      title="Mọi thư mục trong cây Project"
+                      active={activeScope === 'project'}
+                      onClick={() => chooseScope('project')}
+                    />
+                    {folders.map((folder) => (
+                      <ScopeChip
+                        key={folder.path}
+                        label={folder.name}
+                        title={folder.path}
+                        active={activeScope === folder.path}
+                        onClick={() => chooseScope(folder.path)}
+                      />
+                    ))}
+                    <ScopeChip
+                      label="Cả máy"
+                      title="Mọi repo trên máy, kể cả repo ngoài Project"
+                      active={activeScope === 'all'}
+                      onClick={() => chooseScope('all')}
+                    />
+                  </div>
+                )}
+              </div>
+              <div role="tabpanel" className="min-h-0 flex-1 overflow-auto px-3 pb-3 md:px-4">
+                {tab === 'overview' ? (
+                  <LedgerOverviewTab
+                    view={view}
+                    ledger={ledger}
+                    boardSessions={boardSessions}
+                    onSelect={choose}
+                    onCompare={onCompare}
+                  />
+                ) : tab === 'graph' ? (
+                  <LedgerTreeTab
+                    view={view}
+                    selection={selection}
+                    onSelect={choose}
+                    boardSessions={boardSessions}
+                    panes={panes}
+                    onOpenBoardSession={onOpenBoardSession}
+                    onOpenHerdr={onOpenHerdr}
+                    onOpenSleeping={onOpenSleeping}
+                    phone={phone}
+                  />
+                ) : tab === 'timeline' ? (
+                  <LedgerTimelineTab ledger={ledger} selection={selection} onSelect={choose} />
+                ) : tab === 'coordination' ? (
+                  <LedgerCoordinationTab ledger={ledger} />
+                ) : (
+                  <LedgerToolUsageTab ledger={ledger} />
+                )}
+              </div>
+            </div>
+            {!phone && (
+              <aside
+                aria-label="Chi tiết và bối cảnh"
+                className="flex w-80 shrink-0 flex-col gap-2 overflow-y-auto pr-3 pb-3"
+              >
+                {resolved !== null && (
+                  <LedgerDetailPanel
+                    ledger={ledger}
+                    view={view}
+                    resolved={resolved}
+                    boardSessions={boardSessions}
+                    onOpenBoardSession={onOpenBoardSession}
+                    onClose={() => setSelection(null)}
+                  />
+                )}
+                <LedgerSidePanels view={view} />
+              </aside>
+            )}
+          </div>
+        )}
+
+        {phone && view !== null && infoOpen && (
+          <LedgerSheet label="Thông tin" onClose={() => setInfoOpen(false)}>
+            <LedgerSidePanels view={view} />
+          </LedgerSheet>
+        )}
+        {phone && view !== null && resolved !== null && (
+          <LedgerSheet label="Chi tiết" onClose={() => setSelection(null)}>
+            <LedgerDetailPanel
+              ledger={ledger}
+              view={view}
+              resolved={resolved}
+              boardSessions={boardSessions}
+              onOpenBoardSession={onOpenBoardSession}
+            />
+          </LedgerSheet>
+        )}
+      </section>
+    </LedgerFaces>
   );
 }
 
@@ -330,17 +313,10 @@ function LedgerSheet({
       role="dialog"
       aria-modal="true"
       aria-label={label}
-      className="fixed inset-0 z-40 flex flex-col bg-panel"
+      className="fixed inset-0 z-40 flex flex-col bg-bg"
     >
       <div className="flex justify-end px-3 pt-2">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Đóng"
-          className="company-icon-btn touch-target"
-        >
-          <Icon name="close" />
-        </button>
+        <IconButton icon="close" label="Đóng" onClick={onClose} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">{children}</div>
     </div>
@@ -364,9 +340,9 @@ function ScopeChip({
       aria-pressed={active}
       title={title}
       onClick={onClick}
-      className={`touch-target rounded-full px-2.5 py-0.5 text-xs ${active ? 'bg-selected text-text' : 'bg-well text-text-secondary hover:bg-hover'}`}
+      className="ui-chip shrink-0"
     >
-      {label}
+      <span>{label}</span>
     </button>
   );
 }

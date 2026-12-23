@@ -11,8 +11,11 @@ import type {
   LedgerView,
   LedgerWorktree,
 } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
 import { Icon } from '../components/Icon.js';
+import { Chip, IconButton, Note, RowWords, Section } from '../components/ui.js';
 import { ledgerStore } from './ledgerClient.js';
+import { LedgerFace } from './LedgerFace.js';
 import {
   aheadLabel,
   behindLabel,
@@ -48,21 +51,18 @@ export function LedgerDetailPanel({
   onClose,
 }: LedgerDetailPanelProps) {
   return (
-    <section
-      aria-label="Chi tiết"
-      className="flex flex-col gap-2 rounded-(--company-radius-md) bg-panel p-2.5"
-    >
-      <header className="flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate text-sm text-text">{titleOf(resolved)}</h2>
+    <section aria-label="Chi tiết" className="ui-group">
+      <header className="ui-group-head">
+        {resolved.kind === 'session' && (
+          <LedgerFace sessionId={resolved.session.sessionId} session={resolved.session} />
+        )}
+        <h2 className="ui-group-title">
+          <span className="min-w-0 truncate" title={titleOf(resolved)}>
+            {titleOf(resolved)}
+          </span>
+        </h2>
         {onClose !== undefined && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng chi tiết"
-            className="company-icon-btn touch-target"
-          >
-            <Icon name="close" />
-          </button>
+          <IconButton icon="close" label="Đóng chi tiết" onClick={onClose} />
         )}
       </header>
       {resolved.kind === 'branch' && (
@@ -113,39 +113,42 @@ function BranchDetail({
 
   return (
     <>
-      <p className="truncate font-mono text-2xs text-text-muted" title={worktree.path}>
+      <p className="truncate font-mono text-xs text-text-muted" title={worktree.path}>
         {worktree.path}
       </p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-2xs">
-        <dt className="text-text-muted">Nhánh</dt>
-        <dd className="truncate text-text">
-          {worktree.branch ?? 'chưa có nhánh'} · {worktree.head.slice(0, 8)}
+      <dl className="ui-facts">
+        <dt>Nhánh</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="min-w-0 font-mono break-all">{worktree.branch ?? 'chưa có nhánh'}</span>
+          <span className="font-mono text-text-muted">{worktree.head.slice(0, 8)}</span>
         </dd>
-        <dt className="text-text-muted">So với main</dt>
-        <dd className="text-text">
-          {worktree.isMain
-            ? 'checkout chính'
-            : `${aheadLabel(worktree.ahead)} · ${behindLabel(worktree.behind)}`}
-          {worktree.merged && ' · đã gộp'}
-          {!worktree.hasUpstream && ' · chưa có upstream'}
+        <dt>So với main</dt>
+        <dd className="flex flex-wrap items-center gap-1">
+          {worktree.isMain ? (
+            'checkout chính'
+          ) : (
+            <>
+              <Chip>{aheadLabel(worktree.ahead)}</Chip>
+              <Chip>{behindLabel(worktree.behind)}</Chip>
+            </>
+          )}
+          {worktree.merged && <Chip tone="good">đã gộp</Chip>}
+          {!worktree.hasUpstream && <Chip>chưa có upstream</Chip>}
         </dd>
-        <dt className="text-text-muted">Thay đổi</dt>
-        <dd className="text-text">{dirtyLabel(worktree.dirtyCount)}</dd>
-        <dt className="text-text-muted">Commit cuối</dt>
-        <dd className="text-text">
-          {worktree.lastCommitSubject || '—'} ·{' '}
-          {formatRelativeTime(worktree.lastCommitAt, view.generatedAt)}
+        <dt>Thay đổi</dt>
+        <dd>{dirtyLabel(worktree.dirtyCount)}</dd>
+        <dt>Commit cuối</dt>
+        <dd>
+          {worktree.lastCommitSubject || '—'}{' '}
+          <span className="text-text-muted">
+            {formatRelativeTime(worktree.lastCommitAt, view.generatedAt)}
+          </span>
         </dd>
       </dl>
-      {worktree.gitError !== undefined && (
-        <p role="alert" className="text-2xs text-danger">
-          {worktree.gitError}
-        </p>
-      )}
+      {worktree.gitError !== undefined && <Note tone="bad">{worktree.gitError}</Note>}
       {worktree.dirtyFiles.length > 0 && (
-        <section className="flex flex-col gap-1">
-          <h3 className="text-2xs text-text-muted">Tệp đã sửa · bấm để xem thay đổi</h3>
-          <ul className="flex flex-col gap-0.5">
+        <Section title="Tệp đã sửa">
+          <ul className="ui-list" title="Bấm một tệp để xem thay đổi">
             {worktree.dirtyFiles.map((file) => {
               const picked = diff !== null && diff.path === file.path;
               return (
@@ -153,12 +156,11 @@ function BranchDetail({
                   <button
                     type="button"
                     aria-pressed={picked}
+                    title={file.path}
                     onClick={() => ledgerStore.requestFileDiff(worktree.path, file.path)}
-                    className={`flex w-full items-center gap-2 rounded-(--company-radius-sm) px-1 py-0.5 text-left text-xs text-text hover:bg-hover ${picked ? 'bg-selected' : ''}`}
+                    className="ui-row min-h-7 py-0.5 font-mono text-xs"
                   >
-                    <span className="w-6 shrink-0 font-mono text-2xs text-text-muted">
-                      {file.status}
-                    </span>
+                    <span className="w-6 shrink-0 text-text-muted">{file.status}</span>
                     <span className="truncate">{file.path}</span>
                   </button>
                 </li>
@@ -166,31 +168,32 @@ function BranchDetail({
             })}
           </ul>
           {hiddenDirty > 0 && (
-            <p className="text-2xs text-text-muted">… còn {hiddenDirty} tệp khác.</p>
+            <p className="text-xs text-text-muted">… còn {hiddenDirty} tệp khác.</p>
           )}
           {diff !== null && <DiffView diff={diff} />}
-        </section>
+        </Section>
       )}
-      <section className="flex flex-col gap-1">
-        <h3 className="text-2xs text-text-muted">Phiên làm việc ({sessions.length})</h3>
+      <Section title="Phiên làm việc" aside={sessions.length}>
         {sessions.length === 0 ? (
-          <p className="text-2xs text-text-muted">Chưa có phiên nào trên nhánh này.</p>
+          <p className="text-xs text-text-muted">Chưa có phiên nào trên nhánh này.</p>
         ) : (
-          <ul className="flex flex-col gap-1">
+          <ul className="ui-list">
             {sessions.map((session) => (
-              <li key={session.sessionId} className="text-xs text-text">
-                {sessionTitle(session)}{' '}
-                <span className="text-2xs text-text-muted">{presenceLabel(session)}</span>
-                {session.lastIntent !== null && (
-                  <span className="block truncate text-2xs text-text-muted">
-                    {session.lastIntent}
-                  </span>
-                )}
+              <li key={session.sessionId} className="ui-row">
+                <RowWords
+                  lead={<LedgerFace sessionId={session.sessionId} session={session} />}
+                  name={sessionTitle(session)}
+                  meta={
+                    session.lastIntent === null
+                      ? presenceLabel(session)
+                      : `${presenceLabel(session)}, ${session.lastIntent}`
+                  }
+                />
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Section>
       <LedgerMessageForm key={worktree.path} targets={targets} sends={ledger.sends} />
     </>
   );
@@ -199,29 +202,21 @@ function BranchDetail({
 function DiffView({ diff }: { diff: LedgerDiffView }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="truncate font-mono text-2xs text-text-muted" title={diff.path}>
+      <p className="truncate font-mono text-xs text-text-muted" title={diff.path}>
         {diff.path}
       </p>
-      {diff.status === 'loading' && (
-        <p role="status" className="text-2xs text-text-muted">
-          Đang tải thay đổi…
-        </p>
-      )}
+      {diff.status === 'loading' && <Note>Đang tải thay đổi…</Note>}
       {diff.status === 'failed' && (
-        <p role="alert" className="text-2xs text-danger">
-          {diff.reason ?? 'Không đọc được thay đổi.'}
-        </p>
+        <Note tone="bad">{diff.reason ?? 'Không đọc được thay đổi.'}</Note>
       )}
       {diff.status === 'done' && diff.diff.trim() === '' && (
-        <p className="text-2xs text-text-muted">Không có thay đổi so với HEAD.</p>
+        <p className="text-xs text-text-muted">Không có thay đổi so với HEAD.</p>
       )}
       {diff.status === 'done' && diff.diff.trim() !== '' && (
-        <pre className="max-h-64 overflow-auto whitespace-pre rounded-(--company-radius-sm) bg-well p-2 font-mono text-2xs text-text">
-          {diff.diff}
-        </pre>
+        <pre className="ui-code max-h-64 whitespace-pre">{diff.diff}</pre>
       )}
       {diff.status === 'done' && diff.truncated && (
-        <p className="text-2xs text-warning">Diff bị cắt ngắn.</p>
+        <p className="text-xs text-text-muted">Diff bị cắt ngắn.</p>
       )}
     </div>
   );
@@ -232,23 +227,20 @@ function ConflictDetail({ resolved, view }: { resolved: ConflictSelection; view:
   const complete = scan.complete;
   return (
     <>
-      <p className="text-2xs text-text-muted">
-        {scanLabel(scan)}
-        {scan.startedAt !== null &&
-          ` · quét lúc ${formatRelativeTime(scan.startedAt, view.generatedAt)}`}
+      <p className="flex flex-wrap items-center gap-1.5 text-xs text-text-muted">
+        <Chip>{scanLabel(scan)}</Chip>
+        {scan.startedAt !== null && (
+          <span>quét lúc {formatRelativeTime(scan.startedAt, view.generatedAt)}</span>
+        )}
       </p>
       {!complete && (
-        <p role="status" className="text-2xs text-warning">
+        <Note tone="warn">
           Quét chưa hoàn tất: danh sách có thể chưa đầy đủ, không được coi là sạch.
-        </p>
+        </Note>
       )}
-      {scan.error !== null && (
-        <p role="alert" className="text-2xs text-danger">
-          {scan.error}
-        </p>
-      )}
+      {scan.error !== null && <Note tone="bad">{scan.error}</Note>}
       {conflicts.length === 0 ? (
-        <p className="text-2xs text-text-muted">
+        <p className="text-xs text-text-muted">
           {complete ? 'Không có tệp xung đột.' : 'Chưa thấy tệp xung đột trong phần đã quét.'}
         </p>
       ) : (
@@ -262,10 +254,12 @@ function ConflictDetail({ resolved, view }: { resolved: ConflictSelection; view:
         ))
       )}
       {auto.length > 0 && (
-        <p className="text-2xs text-text-muted">Tự gộp được: {auto.join(', ')}</p>
+        <p className="text-xs break-words text-text-muted">Tự gộp được: {auto.join(', ')}</p>
       )}
       {scan.pending.length > 0 && (
-        <p className="text-2xs text-text-muted">Đang chờ quét: {scan.pending.join(', ')}</p>
+        <p className="text-xs break-words text-text-muted">
+          Đang chờ quét: {scan.pending.join(', ')}
+        </p>
       )}
     </>
   );
@@ -281,7 +275,7 @@ function ConflictFile({
   rightLabel: string;
 }) {
   return (
-    <section className="flex flex-col gap-1">
+    <section className="ui-section">
       <h3 className="truncate font-mono text-xs text-text" title={conflict.file}>
         {conflict.file}
       </h3>
@@ -303,9 +297,9 @@ function HunkView({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-2xs text-text-muted">
+      <p className="text-xs text-text-muted">
         Dòng {hunk.line}
-        {hunk.symbol === '' ? '' : ` · ${hunk.symbol}`}
+        {hunk.symbol !== '' && <span className="ml-2 font-mono">{hunk.symbol}</span>}
       </p>
       <HunkSide label={leftLabel} lines={hunk.ours} />
       <HunkSide label={rightLabel} lines={hunk.theirs} />
@@ -316,10 +310,8 @@ function HunkView({
 function HunkSide({ label, lines }: { label: string; lines: string[] }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <p className="text-2xs text-text-secondary">{label}</p>
-      <pre className="overflow-x-auto whitespace-pre rounded-(--company-radius-sm) bg-well p-1 font-mono text-2xs text-text">
-        {lines.join('\n')}
-      </pre>
+      <p className="text-xs text-text-secondary">{label}</p>
+      <pre className="ui-code whitespace-pre">{lines.join('\n')}</pre>
     </div>
   );
 }
@@ -339,45 +331,43 @@ function SessionDetail({
 }) {
   return (
     <>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-2xs">
-        <dt className="text-text-muted">Trạng thái</dt>
-        <dd className="text-text">
-          {presenceLabel(session)} · {session.state}
+      <dl className="ui-facts">
+        <dt>Trạng thái</dt>
+        <dd className="flex flex-wrap gap-1">
+          <Chip>{presenceLabel(session)}</Chip>
+          <Chip>{session.state}</Chip>
         </dd>
-        <dt className="text-text-muted">Repo</dt>
-        <dd className="truncate text-text">
-          {session.repo ?? 'không rõ'}
-          {session.branch !== null && ` · ${session.branch}`}
+        <dt>Repo</dt>
+        <dd className="flex min-w-0 flex-wrap gap-1.5">
+          <span>{session.repo ?? 'không rõ'}</span>
+          {session.branch !== null && <span className="font-mono">{session.branch}</span>}
         </dd>
-        <dt className="text-text-muted">Thư mục</dt>
-        <dd className="truncate font-mono text-text" title={session.cwd}>
+        <dt>Thư mục</dt>
+        <dd className="truncate font-mono" title={session.cwd}>
           {session.cwd}
         </dd>
-        <dt className="text-text-muted">Gọi công cụ</dt>
-        <dd className="text-text">
-          {session.calls5m} lần / 5 phút · {session.calls30m} lần / 30 phút
+        <dt>Gọi công cụ</dt>
+        <dd>
+          {session.calls5m} lần / 5 phút, {session.calls30m} lần / 30 phút
         </dd>
-        <dt className="text-text-muted">Gọi gần nhất</dt>
-        <dd className="text-text">{formatRelativeTime(session.lastCallAt, view.generatedAt)}</dd>
-        <dt className="text-text-muted">Việc gần nhất</dt>
-        <dd className="text-text">{session.lastIntent ?? '—'}</dd>
+        <dt>Gọi gần nhất</dt>
+        <dd>{formatRelativeTime(session.lastCallAt, view.generatedAt)}</dd>
+        <dt>Việc gần nhất</dt>
+        <dd>{session.lastIntent ?? '—'}</dd>
       </dl>
       {session.spamming && (
-        <p
-          role="status"
-          className="rounded-(--company-radius-sm) bg-danger/14 p-1.5 text-2xs text-danger"
-        >
+        <p role="status" className="ui-note" data-tone="bad">
           Phiên này đang spam: {session.spamReason ?? 'vượt ngưỡng gọi.'}
         </p>
       )}
       {boardKey !== null && (
-        <button
+        <CompanyButton
           type="button"
           onClick={() => onOpenBoardSession(boardKey)}
-          className="company-btn company-btn-md company-btn-ghost touch-target self-start"
+          className="self-start"
         >
           <Icon name="external" /> Mở trong ngăn kéo
-        </button>
+        </CompanyButton>
       )}
       <LedgerMessageForm
         key={session.sessionId}

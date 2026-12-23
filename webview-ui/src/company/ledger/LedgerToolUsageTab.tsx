@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import type { LedgerToolUsageRow } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, Group } from '../components/ui.js';
 import { ledgerStore } from './ledgerClient.js';
 import { formatLedgerStamp } from './ledgerFormat.js';
 import type { LedgerState } from './ledgerStore.js';
@@ -31,44 +33,36 @@ export function LedgerToolUsageTab({ ledger }: { ledger: LedgerState }) {
     [usage, cli, kind],
   );
   return (
-    <div className="flex flex-col gap-4">
-      <section className="rounded-lg border border-border p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h3 className="text-sm font-semibold text-text">Thống kê tool</h3>
-          <button
+    <div className="flex flex-col gap-3">
+      <Group
+        title="Thống kê tool"
+        actions={
+          <CompanyButton
             type="button"
-            className="company-btn company-btn-sm company-btn-ghost"
+            size="sm"
             disabled={ledger.latest.toolUsage !== null}
+            title={ledger.latest.toolUsage !== null ? 'Đang làm mới…' : undefined}
             onClick={() => ledgerStore.requestToolUsage(true)}
           >
             Làm mới thống kê
-          </button>
-          {(ledger.latest.toolUsage !== null || usage?.running) && (
-            <span role="status" className="text-xs text-text-muted">
-              Đang làm mới…
-            </span>
-          )}
-        </div>
+          </CompanyButton>
+        }
+      >
+        {(ledger.latest.toolUsage !== null || usage?.running) && (
+          <p role="status" className="text-xs text-text-muted">
+            Đang làm mới…
+          </p>
+        )}
         {usage?.reason && (
-          <p role={usage.ok ? 'status' : 'alert'} className="mt-2 text-sm text-danger">
+          <p role={usage.ok ? 'status' : 'alert'} className="text-xs text-danger">
             {usage.reason}
           </p>
         )}
-        {usage?.generatedAt && (
-          <p className="mt-2 text-xs text-text-muted">
-            Sinh lúc {formatLedgerStamp(usage.generatedAt)} · {usage.days} ngày
-          </p>
-        )}
-        {usage && (
-          <p className="mt-1 text-xs text-text-muted">
-            Transcript: {CLIS.map((name) => `${name} ${usage.transcripts[name] ?? 0}`).join(' · ')}
-          </p>
-        )}
-        <div className="mt-3 flex gap-2">
-          <label className="text-xs text-text-muted">
-            CLI{' '}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+          <label className="flex items-center gap-1.5">
+            CLI
             <select
-              className="ml-1 rounded border border-border bg-panel px-2 py-1"
+              className="ui-input !w-auto"
               value={cli}
               onChange={(event) => setCli(event.target.value)}
             >
@@ -78,10 +72,10 @@ export function LedgerToolUsageTab({ ledger }: { ledger: LedgerState }) {
               ))}
             </select>
           </label>
-          <label className="text-xs text-text-muted">
-            Loại{' '}
+          <label className="flex items-center gap-1.5">
+            Loại
             <select
-              className="ml-1 rounded border border-border bg-panel px-2 py-1"
+              className="ui-input !w-auto"
               value={kind}
               onChange={(event) => setKind(event.target.value)}
             >
@@ -91,14 +85,29 @@ export function LedgerToolUsageTab({ ledger }: { ledger: LedgerState }) {
               ))}
             </select>
           </label>
+          {usage?.generatedAt && (
+            <span className="ml-auto">
+              Sinh lúc {formatLedgerStamp(usage.generatedAt)}, {usage.days} ngày
+            </span>
+          )}
         </div>
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
+        {usage && (
+          <div className="flex flex-wrap items-center gap-1 text-xs text-text-muted">
+            Transcript
+            {CLIS.map((name) => (
+              <Chip key={name}>
+                {name} {usage.transcripts[name] ?? 0}
+              </Chip>
+            ))}
+          </div>
+        )}
+        <div className="overflow-x-auto">
+          <table className="ledger-table">
             <thead>
-              <tr className="text-text-muted">
+              <tr>
                 {['CLI / loại', 'Tên', 'Lượt gọi', 'Lỗi', '% lỗi', 'Phiên', 'Lần cuối'].map(
-                  (label) => (
-                    <th key={label} className="border-b border-border px-2 py-1">
+                  (label, index) => (
+                    <th key={label} className={index >= 2 ? 'ledger-num' : undefined}>
                       {label}
                     </th>
                   ),
@@ -123,26 +132,26 @@ export function LedgerToolUsageTab({ ledger }: { ledger: LedgerState }) {
             </tbody>
           </table>
         </div>
-      </section>
+      </Group>
       <LedgerTokenUsageSection usage={usage?.tokenUsage} />
-      <section className="rounded-lg border border-border p-3">
-        <h3 className="text-sm font-semibold text-text">Skill đã cài mà không ai dùng</h3>
-        <div className="mt-2 flex flex-col gap-2">
+      <Group title="Skill đã cài mà không ai dùng">
+        <div className="ui-list">
           {['omp', 'claude'].map((name) => {
             const skills = usage?.unusedSkills[name] ?? [];
             return (
-              <details key={name} className="rounded bg-raised p-2">
-                <summary className="cursor-pointer text-sm">
-                  {name}: {skills.length}
+              <details key={name} className="rounded-xl bg-raised px-3">
+                <summary className="ledger-summary">
+                  {name}
+                  <span className="ui-count">{skills.length}</span>
                 </summary>
-                <p className="mt-2 break-words text-xs text-text-muted">
+                <p className="pb-2 text-xs break-words text-text-muted">
                   {skills.join(', ') || 'Không có'}
                 </p>
               </details>
             );
           })}
         </div>
-      </section>
+      </Group>
       <LedgerNameOnlySection
         candidates={usage?.nameOnlyCandidates ?? []}
         days={usage?.days ?? null}
@@ -163,24 +172,24 @@ function UsageRow({
   const resultCount = row.ok + row.err;
   return (
     <>
-      <tr className="cursor-pointer hover:bg-raised" onClick={onToggle}>
-        <td className="border-b border-border px-2 py-1">
+      <tr data-press="true" onClick={onToggle}>
+        <td className="text-text-muted">
           {row.cli} / {row.kind}
         </td>
-        <td className="border-b border-border px-2 py-1">{row.name}</td>
-        <td className="border-b border-border px-2 py-1">{row.calls}</td>
-        <td className="border-b border-border px-2 py-1">{row.err}</td>
-        <td className="border-b border-border px-2 py-1">
+        <td className="font-mono">{row.name}</td>
+        <td className="ledger-num">{row.calls}</td>
+        <td className={`ledger-num ${row.err > 0 ? 'text-danger' : ''}`}>{row.err}</td>
+        <td className="ledger-num">
           {resultCount
             ? `${((row.err / resultCount) * 100).toFixed(1)}% (${row.err}/${resultCount})`
             : '—'}
         </td>
-        <td className="border-b border-border px-2 py-1">{row.sessions}</td>
-        <td className="border-b border-border px-2 py-1">{formatLedgerStamp(row.last)}</td>
+        <td className="ledger-num">{row.sessions}</td>
+        <td className="ledger-num">{formatLedgerStamp(row.last)}</td>
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={7} className="bg-raised px-2 py-2">
+          <td colSpan={7} className="whitespace-normal">
             <strong>Lỗi thường gặp:</strong>{' '}
             {row.topErrors.length ? (
               <ul>

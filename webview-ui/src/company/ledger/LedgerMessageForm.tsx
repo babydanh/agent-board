@@ -6,6 +6,7 @@
 
 import { useState } from 'react';
 
+import { CompanyButton } from '../components/CompanyButton.js';
 import { Icon } from '../components/Icon.js';
 import { ledgerStore } from './ledgerClient.js';
 import { LEDGER_MESSAGE_MAX_LENGTH, ledgerMessageProblem } from './ledgerFormat.js';
@@ -27,7 +28,7 @@ export function LedgerMessageForm({ targets, sends }: LedgerMessageFormProps) {
   const [requestId, setRequestId] = useState<string | null>(null);
 
   if (targets.length === 0) {
-    return <p className="text-2xs text-text-muted">Không có phiên nào để nhắn tin.</p>;
+    return <p className="text-xs text-text-muted">Không có phiên nào để nhắn tin.</p>;
   }
 
   const target = targets.some((item) => item.sessionId === chosen)
@@ -53,12 +54,12 @@ export function LedgerMessageForm({ targets, sends }: LedgerMessageFormProps) {
         send();
       }}
     >
-      <label className="flex flex-col gap-1 text-2xs text-text-muted">
+      <label className="ui-field">
         Gửi tới
         <select
           value={target}
           onChange={(event) => setChosen(event.target.value)}
-          className="rounded-(--company-radius-sm) bg-raised px-1 py-0.5 text-sm text-text"
+          className="ui-input"
         >
           {targets.map((item) => (
             <option key={item.sessionId} value={item.sessionId}>
@@ -67,28 +68,24 @@ export function LedgerMessageForm({ targets, sends }: LedgerMessageFormProps) {
           ))}
         </select>
       </label>
-      <label className="flex flex-col gap-1 text-2xs text-text-muted">
+      <label className="ui-field">
         Nhắn tin
         <textarea
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={3}
-          className="w-full rounded-(--company-radius-sm) bg-raised p-1 text-sm text-text"
+          className="ui-input"
         />
       </label>
-      <div className="flex items-center justify-between gap-2 text-2xs text-text-muted">
-        <span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="ui-count">
           {[...text].length}/{LEDGER_MESSAGE_MAX_LENGTH}
         </span>
-        <button
-          type="submit"
-          disabled={blocked}
-          className="company-btn company-btn-md company-btn-accent touch-target"
-        >
+        <CompanyButton type="submit" variant="accent" disabled={blocked}>
           <Icon name="send" /> Gửi
-        </button>
+        </CompanyButton>
       </div>
-      {text !== '' && problem !== null && <p className="text-2xs text-warning">{problem}</p>}
+      {text !== '' && problem !== null && <p className="text-xs text-text-muted">{problem}</p>}
       {result !== null && <SendResult result={result} />}
     </form>
   );
@@ -97,20 +94,20 @@ export function LedgerMessageForm({ targets, sends }: LedgerMessageFormProps) {
 function SendResult({ result }: { result: LedgerSendView }) {
   if (result.status === 'sending') {
     return (
-      <p role="status" className="text-2xs text-text-muted">
+      <p role="status" className="text-xs text-text-muted">
         Đang gửi…
       </p>
     );
   }
   if (result.status === 'delivered') {
     return (
-      <p role="status" className="text-2xs text-status-success">
+      <p role="status" className="text-xs text-status-success">
         Đã gửi tới {result.delivered.length} phiên.
       </p>
     );
   }
   return (
-    <p role="alert" className="text-2xs text-danger">
+    <p role="alert" className="text-xs text-danger">
       {result.reason ?? 'Không gửi được tin nhắn.'}
     </p>
   );

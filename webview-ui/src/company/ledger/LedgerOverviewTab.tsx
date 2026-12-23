@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LedgerView } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Icon } from '../components/Icon.js';
+import { Chip, Empty, IconButton, Note, RowWords, SearchBox, Section } from '../components/ui.js';
+import type { IconName } from '../iconNames.js';
 import { ledgerStore } from './ledgerClient.js';
 import { LedgerCollisionPanel } from './LedgerCollisionPanel.js';
+import { LedgerFace } from './LedgerFace.js';
 import { parseLedgerTimestamp } from './ledgerFormat.js';
 import {
   type ActionKind,
@@ -19,10 +24,10 @@ import type { LedgerState } from './ledgerStore.js';
 
 const STATUS_GROUPS = [
   { status: 'trunk', label: 'Chính' },
-  { status: 'collide', label: '⚔ Xung đột' },
-  { status: 'rebase', label: '↻ Cần rebase' },
+  { status: 'collide', label: 'Xung đột' },
+  { status: 'rebase', label: 'Cần rebase' },
   { status: 'working', label: 'Đang làm' },
-  { status: 'ready', label: '✓ Gộp được' },
+  { status: 'ready', label: 'Gộp được' },
   { status: 'merged', label: 'Đã gộp' },
 ] as const;
 
@@ -34,14 +39,14 @@ const STATUS_DOT: Readonly<Record<BranchRow['status'], string>> = {
   merged: 'bg-text-muted',
   trunk: 'bg-status-success',
 };
-const ACTION_ICON: Readonly<Record<ActionKind, string>> = {
-  resolve: '⚔',
-  rebase: '↻',
-  push: '⬆',
-  merge: '⇢',
-  train: '⇢',
-  clean: '🧹',
-  notify: '⚑',
+const ACTION_ICON: Readonly<Record<ActionKind, IconName>> = {
+  resolve: 'alert-triangle',
+  rebase: 'refresh',
+  push: 'arrow-up',
+  merge: 'git-branch',
+  train: 'git-branch',
+  clean: 'trash',
+  notify: 'flag',
 };
 
 export interface LedgerOverviewTabProps {
@@ -113,25 +118,23 @@ export function LedgerOverviewTab({
     });
   }
 
-  if (insights.length === 0)
-    return <p className="text-sm text-text-muted">Chưa có repo nào được quét.</p>;
+  if (insights.length === 0) return <Empty title="Chưa có repo nào được quét." />;
 
   return (
-    <div ref={rootRef} className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label="Tìm nhánh hoặc file"
+    <div ref={rootRef} className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <SearchBox
+          label="Tìm nhánh hoặc file"
           title="j/k rồi Enter để mở nhánh"
+          placeholder="Nhánh, file…"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="🔍 Nhánh, file…"
-          className="min-w-40 flex-1 rounded bg-well px-2 py-1 text-sm text-text"
+          onValue={setQuery}
         />
         <select
           aria-label="Lọc theo công cụ"
           value={tool}
           onChange={(event) => setTool(event.target.value)}
-          className="rounded bg-well px-2 py-1 text-sm text-text"
+          className="ui-input !w-auto"
         >
           <option value="all">Mọi tool</option>
           <option value="omp">omp</option>
@@ -228,137 +231,146 @@ function RepoOverview({
         .includes(searchable),
   );
   const sc = insight.chips;
+  const chips = [
+    { kind: 'collide', icon: 'alert-triangle', count: sc.collide, title: 'File sẽ đụng' },
+    { kind: 'rebase', icon: 'refresh', count: sc.rebase, title: 'Cần rebase' },
+    { kind: 'unpushed', icon: 'arrow-up', count: sc.unpushed, title: 'Chưa đẩy' },
+    { kind: 'dirty', icon: 'pencil', count: sc.dirty, title: 'Sửa chưa commit' },
+    { kind: 'cleanable', icon: 'trash', count: sc.cleanable, title: 'Dọn được' },
+  ] as const;
   return (
-    <section
-      aria-label={`Tổng quan ${insight.name}`}
-      className="flex flex-col gap-3 rounded-(--company-radius-md) bg-panel p-3"
-    >
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-text">{insight.name}</h2>
-        <div className="flex flex-wrap gap-1.5">
-          <Chip
-            label={`⚔ ${sc.collide}`}
-            active={filter === 'collide'}
-            onClick={() => onFilter('collide')}
-          />
-          <Chip
-            label={`↻ ${sc.rebase}`}
-            active={filter === 'rebase'}
-            onClick={() => onFilter('rebase')}
-          />
-          <Chip
-            label={`⬆ ${sc.unpushed}`}
-            active={filter === 'unpushed'}
-            onClick={() => onFilter('unpushed')}
-          />
-          <Chip
-            label={`✎ ${sc.dirty}`}
-            active={filter === 'dirty'}
-            onClick={() => onFilter('dirty')}
-          />
-          <Chip
-            label={`🧹 ${sc.cleanable}`}
-            active={filter === 'cleanable'}
-            onClick={() => onFilter('cleanable')}
-          />
+    <section aria-label={`Tổng quan ${insight.name}`} className="ui-group">
+      <header className="ui-group-head flex-wrap">
+        <h2 className="ui-group-title">
+          <span className="min-w-0 truncate">{insight.name}</span>
+        </h2>
+        <div className="flex flex-wrap gap-1">
+          {chips.map((chip) => (
+            <button
+              key={chip.kind}
+              type="button"
+              aria-pressed={filter === chip.kind}
+              title={chip.title}
+              onClick={() => onFilter(chip.kind)}
+              className={`ui-chip tabular-nums ${
+                chip.count === 0
+                  ? '!text-text-muted'
+                  : chip.kind === 'collide'
+                    ? '!text-danger'
+                    : ''
+              }`}
+            >
+              <Icon name={chip.icon} />
+              {chip.count}
+            </button>
+          ))}
         </div>
       </header>
-      {!insight.scanComplete && (
-        <p role="status" className="rounded bg-raised px-2 py-1 text-sm text-warning">
-          Chưa quét xong: chưa biết có đụng không.
-        </p>
-      )}
+      {!insight.scanComplete && <Note tone="warn">Chưa quét xong: chưa biết có đụng không.</Note>}
       {todos.length > 0 && (
-        <section aria-label="Việc nên làm" className="flex flex-col gap-1.5">
-          <h3 className="text-sm font-semibold text-text">Việc nên làm</h3>
-          {todos.map((todo) => (
-            <TodoRow
-              key={todo.id}
-              todo={todo}
-              insight={insight}
-              ledger={ledger}
-              view={view}
-              expanded={expandedTodos.has(todo.id)}
-              onToggle={() => onToggleTodo(todo.id)}
-            />
-          ))}
-        </section>
+        <Section title="Việc nên làm">
+          <div className="ui-list">
+            {todos.map((todo) => (
+              <TodoRow
+                key={todo.id}
+                todo={todo}
+                insight={insight}
+                ledger={ledger}
+                view={view}
+                expanded={expandedTodos.has(todo.id)}
+                onToggle={() => onToggleTodo(todo.id)}
+              />
+            ))}
+          </div>
+        </Section>
       )}
-      <section aria-label="Nhánh" className="flex flex-col gap-1">
-        <h3 className="text-sm font-semibold text-text">Nhánh</h3>
-        {STATUS_GROUPS.map((group) => {
-          const grouped = rows.filter((row) => row.status === group.status);
-          if (grouped.length === 0) return null;
-          const folded = group.status === 'merged' && mergedCollapsed;
-          return (
-            <div key={group.status}>
-              <button
-                type="button"
-                onClick={group.status === 'merged' ? onToggleMerged : undefined}
-                className="py-1 text-xs font-medium text-text-muted"
-              >
-                {group.label} · {grouped.length}
-                {group.status === 'merged' ? ` ${folded ? '›' : '⌄'}` : ''}
-              </button>
-              {!folded &&
-                grouped.map((row) => (
-                  <BranchLine
-                    key={row.path}
-                    row={row}
-                    view={view}
-                    boardSessions={boardSessions}
-                    onSelect={onSelect}
-                    onCompare={onCompare}
-                  />
-                ))}
-            </div>
-          );
-        })}
-        {rows.length === 0 && (
-          <p className="text-sm text-text-muted">Không có nhánh khớp bộ lọc.</p>
-        )}
-      </section>
+      <Section title="Nhánh">
+        <div className="ui-list">
+          {STATUS_GROUPS.map((group) => {
+            const grouped = rows.filter((row) => row.status === group.status);
+            if (grouped.length === 0) return null;
+            const folded = group.status === 'merged' && mergedCollapsed;
+            return (
+              <div key={group.status} className="ui-list">
+                {group.status === 'merged' ? (
+                  <button
+                    type="button"
+                    aria-expanded={!folded}
+                    onClick={onToggleMerged}
+                    className="ledger-summary flex items-center gap-1.5 px-2 text-left"
+                  >
+                    {group.label}
+                    <span className="ui-count">{grouped.length}</span>
+                    <Icon name={folded ? 'chevron-right' : 'chevron-down'} />
+                  </button>
+                ) : (
+                  <p className="flex items-center gap-1.5 px-2 pt-1 text-xs text-text-secondary">
+                    {group.label}
+                    <span className="ui-count">{grouped.length}</span>
+                  </p>
+                )}
+                {!folded &&
+                  grouped.map((row) => (
+                    <BranchLine
+                      key={row.path}
+                      row={row}
+                      view={view}
+                      boardSessions={boardSessions}
+                      onSelect={onSelect}
+                      onCompare={onCompare}
+                    />
+                  ))}
+              </div>
+            );
+          })}
+          {rows.length === 0 && (
+            <p className="text-xs text-text-muted">Không có nhánh khớp bộ lọc.</p>
+          )}
+        </div>
+      </Section>
       {insight.mergeBlocks.length > 0 && (
-        <section
-          aria-label="Merge-lane bị chặn"
-          className="rounded border border-hairline bg-raised p-2"
-        >
-          <h3 className="text-sm font-semibold text-status-error">Merge-lane bị chặn</h3>
+        <section aria-label="Merge-lane bị chặn" className="ui-section rounded-xl bg-danger/10 p-3">
+          <h3 className="ui-section-title !text-danger">Merge-lane bị chặn</h3>
           {insight.mergeBlocks.map((block) => (
-            <p key={`${block.branch}-${block.at}`} className="text-sm text-text-secondary">
-              {block.branch} · {block.files.join(', ')}{' '}
-              <span className="text-xs text-text-muted">{block.briefPath}</span>
+            <p key={`${block.branch}-${block.at}`} className="text-xs break-words">
+              <span className="font-mono text-text">{block.branch}</span>{' '}
+              <span className="text-text-secondary">{block.files.join(', ')}</span>{' '}
+              <span className="font-mono text-text-muted">{block.briefPath}</span>
             </p>
           ))}
         </section>
       )}
       {/* Merge order, files edited in two places and the collision grid: there when asked for. */}
-      <details className="text-sm">
-        <summary className="cursor-pointer text-xs text-text-muted">
+      <details>
+        <summary className="ledger-summary">
           Chi tiết
-          {insight.matrix.rows.length > 0 ? ` · ${insight.matrix.rows.length} file chạm nhau` : ''}
+          {insight.matrix.rows.length > 0 && (
+            <span className="ui-chip">{insight.matrix.rows.length} file chạm nhau</span>
+          )}
         </summary>
         <div className="mt-2 flex flex-col gap-3">
           {insight.mergeOrder.length > 0 && (
-            <section aria-label="Gợi ý thứ tự gộp">
-              <h3 className="mb-1 text-sm font-semibold text-text">Thứ tự gộp</h3>
-              <ol className="list-inside list-decimal text-sm text-text-secondary">
+            <section aria-label="Gợi ý thứ tự gộp" className="ui-section">
+              <h3 className="ui-section-title">Thứ tự gộp</h3>
+              <ol className="list-inside list-decimal text-xs text-text-muted">
                 {insight.mergeOrder.map((step) => (
                   <li key={step.path}>
-                    <span className="font-medium text-text">{step.label}</span> — {step.reason}
+                    <span className="font-mono text-text">{step.label}</span> {step.reason}
                   </li>
                 ))}
               </ol>
             </section>
           )}
           {insight.liveEdits.length > 0 && (
-            <section aria-label="Đang sửa cùng file">
-              <h3 className="mb-1 text-sm font-semibold text-text">Đang sửa cùng file</h3>
-              <ul className="flex flex-col gap-1 text-sm text-text-secondary">
+            <section aria-label="Đang sửa cùng file" className="ui-section">
+              <h3 className="ui-section-title">Đang sửa cùng file</h3>
+              <ul className="ui-list text-xs">
                 {insight.liveEdits.map((item) => (
-                  <li key={item.file}>
-                    <span className="font-mono text-text">{item.file}</span> ·{' '}
-                    {item.checkouts.map((checkout) => checkout.label).join(' · ')}
+                  <li key={item.file} className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono break-all text-text">{item.file}</span>
+                    {item.checkouts.map((checkout) => (
+                      <Chip key={checkout.label}>{checkout.label}</Chip>
+                    ))}
                   </li>
                 ))}
               </ul>
@@ -368,19 +380,6 @@ function RepoOverview({
         </div>
       </details>
     </section>
-  );
-}
-
-function Chip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`rounded-full px-2 py-1 text-xs ${active ? 'bg-selected text-text' : 'bg-well text-text-secondary hover:bg-hover'}`}
-    >
-      {label}
-    </button>
   );
 }
 
@@ -444,43 +443,40 @@ function TodoRow({
         ? 'Đã giao'
         : null;
   const copyStatus = copied === null ? null : `Đã chép lệnh cho ${copied} nhánh không có agent`;
-  const status = [sendStatus, copyStatus].filter((part) => part !== null).join(' · ') || null;
+  const status = [sendStatus, copyStatus].filter((part) => part !== null).join(', ') || null;
   return (
-    <article className="grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-2 rounded bg-well px-2 py-1.5">
-      <span aria-hidden="true" className="text-base">
-        {ACTION_ICON[todo.kind]}
-      </span>
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-text">{todo.title}</p>
-        <p className="truncate text-xs text-text-secondary">{todo.detail}</p>
-        {status !== null && (
-          <p role="status" className="text-xs text-text-muted">
-            {status}
-          </p>
-        )}
-        {expanded && (
-          <p className="break-words text-xs text-text-muted">
-            {todo.branches.join(', ')}
-            {todo.files.length > 0 ? ` · ${todo.files.join(', ')}` : ''}
-          </p>
-        )}
+    <article className="flex flex-col">
+      <div className="ui-row flex-wrap">
+        <span aria-hidden="true" className="ui-lead">
+          <Icon name={ACTION_ICON[todo.kind]} />
+        </span>
+        <span className="flex min-w-40 flex-1 flex-col" title={`${todo.title}\n${todo.detail}`}>
+          <RowWords name={todo.title} meta={todo.detail} />
+        </span>
+        <span className="ui-trail ml-auto">
+          <IconButton
+            icon={expanded ? 'chevron-up' : 'chevron-down'}
+            label="Chi tiết"
+            aria-expanded={expanded}
+            onClick={onToggle}
+          />
+          <CompanyButton size="sm" onClick={() => void act()}>
+            {active ? 'Giao agent' : 'Chép lệnh'}
+          </CompanyButton>
+        </span>
       </div>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={onToggle}
-          className="company-btn company-btn-sm company-btn-ghost"
-        >
-          Chi tiết
-        </button>
-        <button
-          type="button"
-          onClick={() => void act()}
-          className="company-btn company-btn-sm company-btn-primary"
-        >
-          {active ? 'Giao agent' : 'Chép lệnh'}
-        </button>
-      </div>
+      {status !== null && (
+        <p role="status" className="pl-11 text-xs text-text-muted">
+          {status}
+        </p>
+      )}
+      {expanded && (
+        <div className="pr-2 pb-1 pl-11 text-xs break-words text-text-muted">
+          <p className="text-text-secondary">{todo.detail}</p>
+          <p className="font-mono">{todo.branches.join(', ')}</p>
+          {todo.files.length > 0 && <p className="font-mono">{todo.files.join(', ')}</p>}
+        </div>
+      )}
     </article>
   );
 }
@@ -505,20 +501,23 @@ function BranchLine({
   const behindWidth = `${Math.min(50, (row.behind / max) * 50)}%`;
   const aheadWidth = `${Math.min(50, (row.ahead / max) * 50)}%`;
   return (
-    <div className="flex items-center gap-1">
+    <div className="ui-row !py-0.5">
       <button
         type="button"
         data-ledger-branch-row="true"
         onClick={() => onSelect({ kind: 'branch', repo: row.repo, path: row.path })}
-        className="grid min-w-0 flex-1 grid-cols-[8px_minmax(100px,1fr)_minmax(100px,180px)_auto_minmax(80px,1fr)] items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+        className="ui-row-press min-h-11 rounded-lg md:min-h-9"
       >
-        <span className={`h-2 w-2 rounded-full ${STATUS_DOT[row.status]}`} />
-        <span className="truncate text-sm font-medium text-text" title={row.name}>
+        <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[row.status]}`} />
+        <span className="ui-name min-w-0 flex-1 font-mono" title={row.name}>
           {row.name}
         </span>
-        <span className="flex items-center gap-1 text-xs text-text-muted">
+        <span
+          className="flex shrink-0 items-center gap-1 text-xs text-text-muted tabular-nums"
+          title="Sau main / trước main"
+        >
           <span>{row.behind}</span>
-          <span className="relative h-2 flex-1 overflow-hidden rounded bg-well">
+          <span className="relative hidden h-1.5 w-20 overflow-hidden rounded bg-well md:block">
             <span
               className="absolute inset-y-0 right-1/2 bg-status-error"
               style={{ width: behindWidth }}
@@ -529,49 +528,56 @@ function BranchLine({
             />
             <span className="absolute inset-y-0 left-1/2 w-px bg-text-muted" />
           </span>
+          <span className="md:hidden">/</span>
           <span>{row.ahead}</span>
         </span>
-        <span className="flex gap-2 whitespace-nowrap text-xs">
+        <span className="flex shrink-0 gap-2 text-xs whitespace-nowrap tabular-nums">
           {row.collideFiles > 0 && (
-            <span className="text-status-error" title={`${row.collideFiles} file sẽ đụng`}>
-              ⚔ {row.collideFiles}
+            <span
+              className="flex items-center gap-1 text-danger"
+              title={`${row.collideFiles} file sẽ đụng`}
+            >
+              <Icon name="alert-triangle" />
+              {row.collideFiles}
             </span>
           )}
           {row.unpushed > 0 && (
-            <span className="text-warning" title={`${row.unpushed} commit chưa đẩy`}>
-              ⬆ {row.unpushed}
+            <span className="flex items-center gap-1" title={`${row.unpushed} commit chưa đẩy`}>
+              <Icon name="arrow-up" />
+              {row.unpushed}
             </span>
           )}
           {row.dirty > 0 && (
-            <span className="text-text-secondary" title={`${row.dirty} file sửa chưa commit`}>
-              ✎ {row.dirty}
+            <span className="flex items-center gap-1" title={`${row.dirty} file sửa chưa commit`}>
+              <Icon name="pencil" />
+              {row.dirty}
             </span>
           )}
         </span>
-        <span className="flex justify-end gap-1 overflow-hidden">
+        <span className="flex max-w-[40%] shrink-0 justify-end gap-1 overflow-hidden">
           {sessions.map((session) => {
             const key = boardSessionFor(session.sessionId, boardSessions);
             return (
               <span
                 key={session.sessionId}
-                className="truncate rounded-full bg-raised px-2 py-0.5 text-xs text-text-secondary"
-                title={`${session.agentName}${key === null ? '' : ` · ${boardSessions[key]?.label ?? ''}`}`}
+                className="ui-chip"
+                title={`${session.agentName}${key === null ? '' : `, ${boardSessions[key]?.label ?? ''}`}`}
               >
-                {session.agentName || session.agentKind}
+                <LedgerFace sessionId={session.sessionId} session={session} />
+                <span className="sr-only md:not-sr-only">
+                  {session.agentName || session.agentKind}
+                </span>
               </span>
             );
           })}
         </span>
       </button>
-      <button
-        type="button"
-        aria-label={`So sánh nhánh ${row.name}`}
+      <IconButton
+        icon="diff"
+        label={`So sánh nhánh ${row.name}`}
         title="So sánh nhánh"
         onClick={() => onCompare(row.repo, row.branch ?? row.name)}
-        className="shrink-0 rounded px-2 py-1 text-sm text-text-secondary hover:bg-hover"
-      >
-        ⇄
-      </button>
+      />
     </div>
   );
 }
