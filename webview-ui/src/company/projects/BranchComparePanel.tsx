@@ -7,6 +7,7 @@ import type {
 } from '../../../../core/src/messages.js';
 import { relativeTimeVi } from '../agentSidebarView.js';
 import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, Empty, Group, Note, RowWords } from '../components/ui.js';
 import { ledgerStore } from '../ledger/ledgerClient.js';
 import { useNow } from '../useNow.js';
 import {
@@ -18,6 +19,8 @@ import {
 import { ProjectDiffLine } from './ProjectDiffLine.js';
 import { numberDiffLines } from './projectDiffLines.js';
 import { type ProjectStore, useProjectState } from './projectStore.js';
+import { sessionFaceHue, sessionFaceMood } from './projectTreeView.js';
+import { SessionFace } from './SessionFace.js';
 
 interface BranchComparePanelProps {
   store: ProjectStore;
@@ -26,8 +29,6 @@ interface BranchComparePanelProps {
   initialBranchA: string;
   nodes: readonly ProjectTreeNode[];
 }
-
-const FIELD_CLASS = 'rounded border border-hairline bg-well px-2 py-1 text-text';
 
 export function BranchComparePanel({
   store,
@@ -73,15 +74,15 @@ export function BranchComparePanel({
 
   return (
     <section
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto rounded border border-hairline bg-well p-3"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto"
       aria-label="So sánh nhánh"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-xs text-text-secondary">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="ui-field max-w-full">
           Nhánh A
           <select
             aria-label="Nhánh A"
-            className={`ml-2 text-sm ${FIELD_CLASS}`}
+            className="ui-input font-mono"
             value={branchA}
             onChange={(event) => setBranchA(event.target.value)}
           >
@@ -98,7 +99,8 @@ export function BranchComparePanel({
         <button
           type="button"
           aria-label="Đổi chỗ hai nhánh"
-          className="rounded px-2 py-1 text-sm text-text-secondary hover:bg-hover"
+          title="Đổi chỗ hai nhánh"
+          className="ui-icon"
           onClick={() => {
             setBranchA(branchB);
             setBranchB(branchA);
@@ -106,11 +108,11 @@ export function BranchComparePanel({
         >
           ⇄
         </button>
-        <label className="text-xs text-text-secondary">
+        <label className="ui-field max-w-full">
           Nhánh B
           <select
             aria-label="Nhánh B"
-            className={`ml-2 text-sm ${FIELD_CLASS}`}
+            className="ui-input font-mono"
             value={branchB}
             onChange={(event) => setBranchB(event.target.value)}
           >
@@ -125,7 +127,6 @@ export function BranchComparePanel({
           </select>
         </label>
         <CompanyButton
-          size="sm"
           variant="accent"
           disabled={pending || !repo?.path || !branchA || !branchB || branchA === branchB}
           onClick={compare}
@@ -133,19 +134,9 @@ export function BranchComparePanel({
           {pending ? 'Đang so sánh…' : 'So sánh'}
         </CompanyButton>
       </div>
-      {!result && !pending && !failure && (
-        <p className="text-sm text-text-muted">Chọn hai nhánh trong cùng repo rồi bấm So sánh.</p>
-      )}
-      {failure && (
-        <p role="alert" className="text-sm text-status-error">
-          {failure}
-        </p>
-      )}
-      {result?.reason && (
-        <p role="alert" className="text-sm text-status-error">
-          {result.reason}
-        </p>
-      )}
+      {!result && !pending && !failure && <Empty title="Chọn hai nhánh để so sánh" />}
+      {failure && <Note tone="bad">{failure}</Note>}
+      {result?.reason && <Note tone="bad">{result.reason}</Note>}
       {result && !result.reason && (
         <CompareResult
           result={result}
@@ -228,100 +219,112 @@ function CompareResult({
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         <CommitList
-          label={`Chỉ có ở A (${result.onlyA.length})`}
+          label="Chỉ có ở A"
           commits={result.onlyA}
           branch={result.branchA}
           onOpen={openCommit}
         />
         <CommitList
-          label={`Chỉ có ở B (${result.onlyB.length})`}
+          label="Chỉ có ở B"
           commits={result.onlyB}
           branch={result.branchB}
           onOpen={openCommit}
         />
       </div>
       <div className="grid gap-3 md:grid-cols-2">
-        <DirtyFiles label={`Chưa commit · ${result.branchA}`} side={result.a} />
-        <DirtyFiles label={`Chưa commit · ${result.branchB}`} side={result.b} />
+        <DirtyFiles branch={result.branchA} side={result.a} />
+        <DirtyFiles branch={result.branchB} side={result.b} />
       </div>
-      <details className="rounded border border-hairline p-2">
-        <summary className="cursor-pointer text-sm font-medium">
+      <details className="ui-group">
+        <summary className="ui-group-title min-h-7">
           File cả hai cùng sửa ({files.both.length})
         </summary>
         <ul className="mt-2 flex flex-col gap-1">
-          {files.both.map((file) => (
-            <li key={file} className="font-mono text-xs">
-              {result.files.find((item) => item.path === file)?.conflict ? '⚔ đụng' : '≈ tự gộp'} ·{' '}
-              {file}
-            </li>
-          ))}
+          {files.both.map((file) => {
+            const clash = result.files.find((item) => item.path === file)?.conflict;
+            return (
+              <li key={file} className="flex min-w-0 items-center gap-2">
+                <Chip tone={clash ? 'bad' : 'good'}>{clash ? 'đụng' : 'tự gộp'}</Chip>
+                <span className="min-w-0 font-mono text-xs break-all">{file}</span>
+              </li>
+            );
+          })}
         </ul>
-        <p className="mt-2 text-xs text-text-muted">
-          Chỉ A: {files.onlyA.join(', ') || 'không có'} · Chỉ B:{' '}
-          {files.onlyB.join(', ') || 'không có'}
+        <p className="mt-2 text-xs break-words text-text-muted">
+          Chỉ A: {files.onlyA.join(', ') || 'không có'}
+        </p>
+        <p className="text-xs break-words text-text-muted">
+          Chỉ B: {files.onlyB.join(', ') || 'không có'}
         </p>
       </details>
-      <section className="rounded border border-hairline p-3" aria-label="Gộp thử">
+      <section className="ui-group" aria-label="Gộp thử">
         <h3
-          className={`font-semibold ${result.mergeClean ? 'text-status-success' : 'text-status-error'}`}
+          className={`ui-group-title ${result.mergeClean ? 'text-status-success' : 'text-danger'}`}
         >
           {result.mergeClean ? 'Gộp thử sạch' : `Gộp thử: đụng ${result.conflicts.length} tệp`}
         </h3>
         {!result.mergeClean &&
           result.conflicts.map((conflict) => (
-            <div key={conflict.file} className="mt-2 border-t border-hairline pt-2">
+            <div key={conflict.file} className="min-w-0">
               <button
                 type="button"
-                className="font-mono text-sm text-text hover:text-accent"
+                className="ui-row font-mono text-xs"
+                aria-expanded={expandedConflict === conflict.file}
                 onClick={() =>
                   setExpandedConflict(expandedConflict === conflict.file ? null : conflict.file)
                 }
               >
-                {conflict.file} {expandedConflict === conflict.file ? '⌄' : '›'}
+                <span className="min-w-0 flex-1 break-all">{conflict.file}</span>
+                <span aria-hidden="true">{expandedConflict === conflict.file ? '⌄' : '›'}</span>
               </button>
               {expandedConflict === conflict.file &&
                 conflict.hunks.map((hunk, index) => (
                   <div key={`${hunk.line}-${index}`} className="mt-2">
                     <p className="text-xs text-text-muted">Dòng {hunk.line}</p>
                     <div className="grid gap-2 md:grid-cols-2">
-                      <pre className="overflow-auto rounded bg-raised p-2 text-xs text-status-success">
-                        A · {hunk.ours}
-                      </pre>
-                      <pre className="overflow-auto rounded bg-raised p-2 text-xs text-status-error">
-                        B · {hunk.theirs}
-                      </pre>
+                      <pre className="ui-code bg-status-success/10!">A: {hunk.ours}</pre>
+                      <pre className="ui-code bg-danger/10!">B: {hunk.theirs}</pre>
                     </div>
                   </div>
                 ))}
             </div>
           ))}
-        <p className="mt-3 text-xs text-text-secondary">
+        <Note>
           Gộp trước {mergeFirst}, sau đó rebase {rebaseBranch}, giữ ý hai bên, chạy test rồi
           merge-lane.
-        </p>
-        {result.conflicts.length > 0 &&
-          (sessions.length > 0 ? (
-            sessions.map((session) => (
-              <CompanyButton
-                key={session.sessionId}
-                size="sm"
-                className="mt-2"
-                onClick={() => {
-                  if (session.sessionId) ledgerStore.sendMessage(session.sessionId, message);
-                }}
-              >
-                Giao agent · {session.title || session.sessionId}
+        </Note>
+        {result.conflicts.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {sessions.length > 0 ? (
+              sessions.map((session) => (
+                <CompanyButton
+                  key={session.sessionId}
+                  className="max-w-full"
+                  onClick={() => {
+                    if (session.sessionId) ledgerStore.sendMessage(session.sessionId, message);
+                  }}
+                >
+                  <SessionFace
+                    mood={sessionFaceMood(session)}
+                    hue={sessionFaceHue(session.sessionId ?? session.id)}
+                    size="sm"
+                  />
+                  <span className="min-w-0 truncate">
+                    Giao agent {session.title || session.sessionId}
+                  </span>
+                </CompanyButton>
+              ))
+            ) : (
+              <CompanyButton onClick={() => void copy()}>
+                {copied ? 'Đã chép lệnh' : 'Chép lệnh'}
               </CompanyButton>
-            ))
-          ) : (
-            <CompanyButton size="sm" className="mt-2" onClick={() => void copy()}>
-              {copied ? 'Đã chép lệnh' : 'Chép lệnh'}
-            </CompanyButton>
-          ))}
+            )}
+          </div>
+        )}
       </section>
-      <section className="rounded border border-hairline p-3" aria-label="Diff A và B">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold">Diff A ⇄ B</h3>
+      <section className="ui-group" aria-label="Diff A và B">
+        <div className="ui-group-head">
+          <h3 className="ui-group-title">Diff A ⇄ B</h3>
           <CompanyButton size="sm" onClick={onDiff}>
             Xem diff
           </CompanyButton>
@@ -344,15 +347,20 @@ function SideSummary({
   const now = useNow();
   const age = side.lastCommitAt === null ? null : relativeTimeVi(side.lastCommitAt, now);
   return (
-    <section className="rounded border border-hairline bg-panel p-3">
-      <h3 className="font-semibold">
-        {label} · {side.branch} {newer && <span className="text-warning">★ mới hơn</span>}
-      </h3>
-      <p className="mt-1 text-xs text-text-secondary">
-        {age ?? 'Chưa có commit'} · <code>{side.head.slice(0, 8)}</code>
+    <Group
+      title={
+        <>
+          {label} <span className="font-mono text-sm">{side.branch}</span>
+        </>
+      }
+      actions={newer ? <Chip tone="accent">★ mới hơn</Chip> : undefined}
+    >
+      {side.lastCommitSubject && <p className="text-sm break-words">{side.lastCommitSubject}</p>}
+      <p className="flex gap-2 text-xs text-text-muted">
+        <code>{side.head.slice(0, 8)}</code>
+        <span>{age ?? 'Chưa có commit'}</span>
       </p>
-      {side.lastCommitSubject && <p className="mt-1 text-sm">{side.lastCommitSubject}</p>}
-    </section>
+    </Group>
   );
 }
 
@@ -369,51 +377,62 @@ function CommitList({
 }) {
   const now = useNow();
   return (
-    <section className="rounded border border-hairline bg-panel p-3">
-      <h3 className="font-semibold">{label}</h3>
+    <Group title={label} count={commits.length}>
       {commits.length === 0 ? (
-        <p className="mt-1 text-xs text-text-muted">Không có commit riêng.</p>
+        <p className="text-xs text-text-muted">Không có commit riêng.</p>
       ) : (
-        <ul className="mt-2 flex flex-col gap-1">
+        <ul className="ui-list">
           {commits.map((commit) => (
             <li key={commit.sha}>
               <button
                 type="button"
-                className="text-left hover:text-accent"
+                className="ui-row"
+                title={commit.subject}
                 onClick={() => onOpen(commit.sha, branch)}
               >
-                <code className="text-xs text-text-muted">{commit.sha.slice(0, 8)}</code> ·{' '}
-                {commit.subject}
-                <span className="block text-xs text-text-muted">
-                  {commit.author} · {relativeTimeVi(commit.at, now) ?? commit.at}
-                </span>
+                <RowWords
+                  name={commit.subject}
+                  meta={
+                    <>
+                      <code>{commit.sha.slice(0, 8)}</code>
+                      <span className="mx-2">{commit.author}</span>
+                      {relativeTimeVi(commit.at, now) ?? commit.at}
+                    </>
+                  }
+                />
               </button>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Group>
   );
 }
 
-function DirtyFiles({ label, side }: { label: string; side: ProjectBranchCompareMessage['a'] }) {
+function DirtyFiles({ branch, side }: { branch: string; side: ProjectBranchCompareMessage['a'] }) {
   return (
-    <section className="rounded border border-hairline bg-panel p-3">
-      <h3 className="font-semibold">{label}</h3>
+    <Group
+      title={
+        <>
+          Chưa commit <span className="font-mono text-sm">{branch}</span>
+        </>
+      }
+    >
       {side.checkout === undefined ? (
-        <p className="mt-1 text-xs text-text-muted">Không có worktree.</p>
+        <p className="text-xs text-text-muted">Không có worktree.</p>
       ) : side.dirtyFiles.length === 0 ? (
-        <p className="mt-1 text-xs text-text-muted">Sạch.</p>
+        <p className="text-xs text-text-muted">Sạch.</p>
       ) : (
-        <ul className="mt-1 flex flex-col gap-1">
+        <ul className="flex flex-col gap-1">
           {side.dirtyFiles.map((file) => (
-            <li key={file.path} className="font-mono text-xs">
-              {file.status} · {file.path}
+            <li key={file.path} className="flex min-w-0 items-center gap-2">
+              <Chip>{file.status}</Chip>
+              <span className="min-w-0 font-mono text-xs break-all">{file.path}</span>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Group>
   );
 }
 
@@ -434,16 +453,20 @@ function DiffResult({ diff }: { diff: ProjectDiffMessage | null }) {
             file.hunks.map((hunk) => `${hunk.header}\n${hunk.content}`).join('\n'),
           );
           return (
-            <details key={file.path} className="rounded border border-hairline bg-panel p-2">
-              <summary className="cursor-pointer font-mono text-xs">{file.path}</summary>
-              <div className="mt-2 overflow-auto bg-bg-dark font-mono text-xs leading-5">
-                {lines.map((line, index) => (
-                  <ProjectDiffLine
-                    key={`${index}-${line.oldLine}-${line.newLine}`}
-                    line={line}
-                    filePath={file.path}
-                  />
-                ))}
+            <details key={file.path} className="rounded-xl bg-panel px-3 py-2">
+              <summary className="min-h-7 cursor-pointer content-center font-mono text-xs break-all">
+                {file.path}
+              </summary>
+              <div className="mt-2 overflow-auto rounded-xl bg-well py-1 font-mono text-xs leading-5">
+                <div className="w-max min-w-full">
+                  {lines.map((line, index) => (
+                    <ProjectDiffLine
+                      key={`${index}-${line.oldLine}-${line.newLine}`}
+                      line={line}
+                      filePath={file.path}
+                    />
+                  ))}
+                </div>
               </div>
             </details>
           );

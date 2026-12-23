@@ -3,6 +3,8 @@ import type {
   LedgerOpenSpecFileName,
 } from '../../../../core/src/messages.js';
 import type { LedgerOpenSpecFileView } from '../ledger/ledgerStore.js';
+import { CompanyButton } from './CompanyButton.js';
+import { Chip, Empty, IconButton, Meter, Note } from './ui.js';
 
 export interface OpenSpecPageProps {
   readonly changes: readonly LedgerOpenSpecChange[] | null;
@@ -44,82 +46,72 @@ export function OpenSpecPage({
   onCloseFile,
 }: OpenSpecPageProps) {
   return (
-    <main
-      className="company-shell-page flex min-h-0 flex-1 flex-col overflow-hidden"
-      aria-label="OpenSpec"
-    >
-      <header className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold text-text">OpenSpec</h1>
-          <p className="text-xs text-text-muted">
-            Changes và tiến độ theo từng repo, worktree, nhánh đang theo dõi.
-          </p>
+    <main className="company-shell-page ui-page" aria-label="OpenSpec">
+      <header className="ui-page-head">
+        <h1 className="ui-title" title="Changes và tiến độ theo từng repo, worktree, nhánh.">
+          OpenSpec
+        </h1>
+        {changes !== null && <span className="ui-count">{changes.length}</span>}
+        <div className="ui-page-actions">
+          <CompanyButton onClick={onRefresh} disabled={loading}>
+            {loading ? 'Đang làm mới…' : 'Làm mới'}
+          </CompanyButton>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          className="company-btn company-btn-md company-btn-ghost touch-target shrink-0 disabled:opacity-50"
-        >
-          {loading ? 'Đang làm mới…' : 'Làm mới'}
-        </button>
       </header>
-      {error !== null && (
-        <p role="alert" className="border-b border-hairline px-4 py-2 text-xs text-danger">
-          {error}
-        </p>
-      )}
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-        {loading && changes === null && (
-          <p className="text-sm text-text-muted">Đang đọc OpenSpec của các worktree…</p>
-        )}
+      <div className="ui-page-body">
+        {error !== null && <Note tone="bad">{error}</Note>}
+        {loading && changes === null && <Note>Đang đọc OpenSpec của các worktree…</Note>}
         {error === null && !loading && (changes === null || changes.length === 0) && (
-          <p className="text-sm text-text-muted">
-            Không tìm thấy OpenSpec changes trong các worktree đang theo dõi.
-          </p>
+          <Empty title="Không tìm thấy OpenSpec changes" />
         )}
         {changes !== null && changes.length > 0 && (
-          <ul aria-label="Danh sách OpenSpec changes" className="space-y-2">
+          <ul aria-label="Danh sách OpenSpec changes" className="flex flex-col gap-3">
             {changes.map((change) => (
-              <li
-                key={`${change.worktree}/${change.id}`}
-                className="space-y-3 rounded border border-hairline bg-panel px-3 py-3"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="break-words text-sm font-semibold text-text">{change.id}</h2>
-                    <p className="text-xs text-text-secondary">
-                      {change.repoName} · {change.worktreeName} · {change.branch ?? 'Chưa rõ nhánh'}
-                    </p>
-                    <p
-                      className="break-all font-mono text-[11px] text-text-muted"
-                      title={change.worktree}
-                    >
-                      {change.worktree}
-                    </p>
-                  </div>
-                  <span className="shrink-0 rounded border border-hairline px-2 py-1 text-xs text-text-secondary">
+              <li key={`${change.worktree}/${change.id}`} className="ui-group">
+                <div className="ui-group-head flex-wrap">
+                  <h2 className="ui-group-title break-all">{change.id}</h2>
+                  {change.totalTasks > 0 && (
+                    <span className="ui-count" title="Tasks đã xong">
+                      {change.completedTasks}/{change.totalTasks} tasks
+                    </span>
+                  )}
+                  <Chip>
                     {change.progressPercent === null
-                      ? 'Tiến độ —'
+                      ? 'Chưa rõ tiến độ'
                       : `Tiến độ ${change.progressPercent}%`}
-                    {change.totalTasks > 0
-                      ? ` · ${change.completedTasks}/${change.totalTasks} tasks`
-                      : ''}
+                  </Chip>
+                </div>
+                {change.progressPercent !== null && (
+                  <div className="flex">
+                    <Meter
+                      label={`Tiến độ ${change.id}`}
+                      share={change.progressPercent / 100}
+                      {...(change.progressPercent >= 100 ? { tone: 'good' as const } : {})}
+                    />
+                  </div>
+                )}
+                <p className="text-xs leading-relaxed text-text-secondary">{change.summary}</p>
+                <div className="flex flex-wrap items-center gap-2" title={change.worktree}>
+                  <Chip>{change.repoName}</Chip>
+                  <Chip>{change.worktreeName}</Chip>
+                  <Chip>
+                    <span className="font-mono">{change.branch ?? 'Chưa rõ nhánh'}</span>
+                  </Chip>
+                  <span className="min-w-0 flex-1 basis-40 truncate font-mono text-xs text-text-muted">
+                    {change.worktree}
                   </span>
                 </div>
-                <p className="text-xs leading-relaxed text-text-secondary">{change.summary}</p>
                 <div className="flex flex-wrap gap-2">
                   {OPEN_SPEC_FILES.filter(({ file: fileName }) =>
                     hasOpenSpecFile(change, fileName),
                   ).map(({ file: fileName, label }) => (
-                    <button
+                    <CompanyButton
                       key={fileName}
-                      type="button"
+                      size="sm"
                       onClick={() => onOpenFile(change, fileName)}
-                      className="company-btn company-btn-sm company-btn-ghost touch-target"
                     >
                       {label}
-                    </button>
+                    </CompanyButton>
                   ))}
                 </div>
               </li>
@@ -127,35 +119,22 @@ export function OpenSpecPage({
           </ul>
         )}
         {file !== null && (
-          <section
-            aria-label={`Tệp ${file.changeId}/${file.file}`}
-            className="overflow-hidden rounded border border-hairline bg-panel"
-          >
-            <header className="flex items-center justify-between gap-3 border-b border-hairline px-3 py-2">
+          <section aria-label={`Tệp ${file.changeId}/${file.file}`} className="ui-group">
+            <header className="ui-group-head">
               <h2
-                className="min-w-0 truncate font-mono text-xs text-text"
+                className="min-w-0 flex-1 truncate font-mono text-xs text-text"
                 title={`${file.worktree}/openspec/changes/${file.changeId}/${file.file}`}
               >
-                {file.worktree} · {file.changeId}/{file.file}
+                {file.changeId}/{file.file}
               </h2>
-              <button
-                type="button"
-                onClick={onCloseFile}
-                className="company-btn company-btn-sm company-btn-ghost touch-target shrink-0"
-              >
-                Đóng
-              </button>
+              <IconButton icon="close" label="Đóng" onClick={onCloseFile} />
             </header>
-            {file.status === 'loading' && (
-              <p className="p-3 text-xs text-text-muted">Đang mở tệp…</p>
-            )}
+            {file.status === 'loading' && <p className="text-xs text-text-muted">Đang mở tệp…</p>}
             {file.status === 'failed' && (
-              <p role="alert" className="p-3 text-xs text-danger">
-                {file.reason ?? 'Không đọc được tệp OpenSpec.'}
-              </p>
+              <Note tone="bad">{file.reason ?? 'Không đọc được tệp OpenSpec.'}</Note>
             )}
             {file.status === 'done' && (
-              <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs text-text-secondary">
+              <pre className="ui-code max-h-[55vh] break-words whitespace-pre-wrap">
                 {file.content}
               </pre>
             )}

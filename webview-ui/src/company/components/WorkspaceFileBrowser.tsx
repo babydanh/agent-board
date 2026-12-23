@@ -20,6 +20,8 @@ import type { CompanyClient } from '../companyClient.js';
 import { COMPANY_ARTIFACT_PAGE_BYTES } from '../constants.js';
 import { useCompanyState } from '../useCompanyState.js';
 import { CompanyButton } from './CompanyButton.js';
+import { Icon } from './Icon.js';
+import { Chip, IconButton, Note, RowWords } from './ui.js';
 
 export interface WorkspaceFileBrowserProps {
   client: CompanyClient;
@@ -42,23 +44,22 @@ function Breadcrumbs({ path, onNavigate }: { path: string; onNavigate: (next: st
   }, [path]);
 
   return (
-    <nav
-      aria-label="Đường dẫn không gian làm việc"
-      className="flex flex-wrap items-center gap-1 text-2xs"
-    >
+    <nav aria-label="Đường dẫn không gian làm việc" className="flex flex-wrap items-center gap-1">
       <button
         type="button"
-        className="cursor-pointer text-accent-bright"
+        className="ui-chip"
+        aria-label="gốc không gian làm việc"
+        title="gốc không gian làm việc"
         onClick={() => onNavigate('')}
       >
-        gốc không gian làm việc
+        Gốc
       </button>
       {crumbs.map((crumb) => (
-        <span key={crumb.path} className="flex items-center gap-1">
+        <span key={crumb.path} className="flex min-w-0 items-center gap-1">
           <span className="text-text-muted">/</span>
           <button
             type="button"
-            className="cursor-pointer text-accent-bright"
+            className="ui-chip font-mono"
             onClick={() => onNavigate(crumb.path)}
           >
             {crumb.label}
@@ -94,44 +95,43 @@ export function WorkspaceFileBrowser({
   }, [client, artifactId]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="workspace-browser">
-      <header className="p-2">
-        <p className="truncate text-2xs text-text-muted" title={workspacePath}>
+    <div className="flex h-full min-h-0 flex-col gap-2 p-2" data-testid="workspace-browser">
+      <header className="flex flex-col gap-1">
+        <p className="truncate font-mono text-xs text-text-muted" title={workspacePath}>
           {workspacePath || 'không có không gian làm việc'}
         </p>
         <Breadcrumbs path={path} onNavigate={setPath} />
       </header>
 
       {artifact && artifactText && (
-        <section className="p-2" aria-label="Tệp đính kèm">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-text-muted">Tệp đính kèm</h3>
-            <CompanyButton size="sm" onClick={onClearArtifact}>
-              Đóng
-            </CompanyButton>
+        <section className="ui-section" aria-label="Tệp đính kèm">
+          <div className="ui-group-head">
+            <h3 className="ui-group-title text-sm">Tệp đính kèm</h3>
+            <IconButton icon="close" label="Đóng" onClick={onClearArtifact} />
           </div>
-          <p className="text-2xs text-text-muted">
-            {artifact.contentType} &middot; đang giữ {artifact.pages.length} trang,{' '}
-            {artifact.totalBytes} byte
-            {!artifact.eof && ' (vẫn đang tải)'}
-            {artifactText.clipped && ' (đang hiển thị các trang đầu)'}
+          <p className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+            <Chip>{artifact.contentType}</Chip>
+            <span>
+              đang giữ {artifact.pages.length} trang, {artifact.totalBytes} byte
+              {!artifact.eof && ' (vẫn đang tải)'}
+              {artifactText.clipped && ' (đang hiển thị các trang đầu)'}
+            </span>
           </p>
-          <pre className="mt-1 max-h-64 overflow-auto rounded-(--company-radius-md) bg-well p-2 text-2xs whitespace-pre-wrap text-text">
-            {artifactText.text}
-          </pre>
+          <pre className="ui-code max-h-64 whitespace-pre-wrap">{artifactText.text}</pre>
         </section>
       )}
 
-      <ul className="flex-1 overflow-auto">
-        {!listing && <li className="p-2 text-2xs text-text-muted">Đang tải...</li>}
+      <ul className="ui-list min-h-0 flex-1 overflow-auto">
+        {!listing && <li className="p-2 text-xs text-text-muted">Đang tải...</li>}
         {listing?.entries.length === 0 && (
-          <li className="p-2 text-2xs text-text-muted">Thư mục này trống.</li>
+          <li className="p-2 text-xs text-text-muted">Thư mục này trống.</li>
         )}
         {listing?.entries.map((entry) => (
           <li key={entry.path}>
             <button
               type="button"
-              className="flex w-full cursor-pointer items-baseline justify-between gap-2 rounded-(--company-radius-sm) px-2 py-1 text-left text-sm text-text hover:bg-hover"
+              className="ui-row"
+              data-selected={entry.path === openFile}
               onClick={() => {
                 if (entry.kind === 'directory') {
                   setPath(entry.path);
@@ -141,11 +141,19 @@ export function WorkspaceFileBrowser({
                 }
               }}
             >
-              <span>
-                {entry.kind === 'directory' ? '[thư mục]' : '[tệp]'} {entry.name}
-              </span>
+              <RowWords
+                lead={
+                  <>
+                    <Icon name={entry.kind === 'directory' ? 'folder' : 'file-text'} />
+                    <span className="sr-only">
+                      {entry.kind === 'directory' ? 'Thư mục' : 'Tệp'}
+                    </span>
+                  </>
+                }
+                name={entry.name}
+              />
               {entry.sizeBytes !== undefined && (
-                <span className="text-2xs text-text-muted">{entry.sizeBytes} byte</span>
+                <span className="ui-count shrink-0">{entry.sizeBytes} byte</span>
               )}
             </button>
           </li>
@@ -153,40 +161,39 @@ export function WorkspaceFileBrowser({
       </ul>
 
       {openFile !== null && (
-        <section className="p-2" aria-label={`Tệp ${openFile}`}>
-          <div className="flex items-center justify-between">
-            <h3 className="truncate text-xs text-text">{openFile}</h3>
+        <section className="ui-section min-w-0" aria-label={`Tệp ${openFile}`}>
+          <h3 className="truncate font-mono text-xs text-text" title={openFile}>
+            {openFile}
+          </h3>
+          {!content && <p className="text-xs text-text-muted">Đang tải...</p>}
+          {described?.kind === 'binary' && (
+            <Note>
+              Tệp nhị phân: {described.byteLength} byte
+              {described.mediaType ? ` (${described.mediaType})` : ''}.
+              {described.nextOffset !== null && ' Tải thêm bên dưới.'}
+            </Note>
+          )}
+          {described?.kind === 'text' && (
+            <>
+              <p className="text-xs text-text-muted tabular-nums">
+                đang hiển thị {described.byteLength} trong tổng số {described.totalBytes} byte
+              </p>
+              <pre className="ui-code max-h-64 whitespace-pre-wrap">{described.text}</pre>
+            </>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            {described?.nextOffset !== null && described?.nextOffset !== undefined && (
+              <CompanyButton
+                size="sm"
+                onClick={() => client.readFile(openFile, described.nextOffset ?? 0)}
+              >
+                Tải thêm
+              </CompanyButton>
+            )}
             <CompanyButton size="sm" onClick={() => setOpenFile(null)}>
               Đóng
             </CompanyButton>
           </div>
-          {!content && <p className="text-2xs text-text-muted">Đang tải...</p>}
-          {described?.kind === 'binary' && (
-            <p className="text-2xs text-text-muted">
-              Tệp nhị phân: {described.byteLength} byte
-              {described.mediaType ? ` (${described.mediaType})` : ''}.
-              {described.nextOffset !== null && ' Tải thêm bên dưới.'}
-            </p>
-          )}
-          {described?.kind === 'text' && (
-            <>
-              <p className="text-2xs text-text-muted">
-                đang hiển thị {described.byteLength} trong tổng số {described.totalBytes} byte
-              </p>
-              <pre className="mt-1 max-h-64 overflow-auto rounded-(--company-radius-md) bg-well p-2 text-2xs whitespace-pre-wrap text-text">
-                {described.text}
-              </pre>
-            </>
-          )}
-          {described?.nextOffset !== null && described?.nextOffset !== undefined && (
-            <CompanyButton
-              size="sm"
-              className="mt-1"
-              onClick={() => client.readFile(openFile, described.nextOffset ?? 0)}
-            >
-              Tải thêm
-            </CompanyButton>
-          )}
         </section>
       )}
     </div>

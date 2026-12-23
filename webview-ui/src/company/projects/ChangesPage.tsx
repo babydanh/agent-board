@@ -2,10 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { ProjectDiffFile, ProjectTreeNode } from '../../../../core/src/messages.js';
 import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, Choices, Empty, IconButton, Note, RowWords } from '../components/ui.js';
 import { BranchComparePanel } from './BranchComparePanel.js';
 import { ProjectDiffLine } from './ProjectDiffLine.js';
 import { numberDiffLines } from './projectDiffLines.js';
 import { type ProjectStore, useProjectState } from './projectStore.js';
+import { sessionFaceHue, sessionFaceMood } from './projectTreeView.js';
+import { SessionFace } from './SessionFace.js';
+
+const VIEWS = [
+  { id: 'diff', label: 'Diff' },
+  { id: 'merge', label: 'Thử gộp' },
+  { id: 'compare', label: 'So sánh' },
+] as const;
 
 export interface ChangesPageProps {
   store: ProjectStore;
@@ -14,8 +23,6 @@ export interface ChangesPageProps {
   initialTab?: 'diff' | 'merge' | 'compare';
   initialBranchA?: string;
 }
-
-const FIELD_CLASS = 'rounded border border-border bg-well px-2 py-1 text-text';
 
 export function ChangesPage({
   store,
@@ -34,6 +41,8 @@ export function ChangesPage({
   const [receiver, setReceiver] = useState('');
   const [branchB, setBranchB] = useState('');
   const [picked, setPicked] = useState(initialCheckout);
+  // A phone shows the file list or one file's diff, never both.
+  const [reading, setReading] = useState(false);
   useEffect(() => setPicked(initialCheckout), [initialCheckout]);
 
   const nodes = state.nodes;
@@ -125,25 +134,22 @@ export function ChangesPage({
     setCommentLine(null);
   };
 
-  const tabClass = (active: boolean) =>
-    `rounded px-3 py-1.5 text-sm ${active ? 'bg-selected text-text' : 'text-text-secondary hover:bg-hover'}`;
+  const receiverNode = sessions.find((session) => session.sessionId === receiver);
 
   return (
-    <main
-      className="company-ui flex h-full min-h-0 flex-col gap-3 bg-panel p-4 text-text"
-      aria-label="Thay đổi"
-    >
-      <header className="flex items-center justify-between gap-3 border-b border-hairline pb-3">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold">Thay đổi</h1>
+    <main className="company-ui ui-page h-full min-h-0" aria-label="Thay đổi">
+      <header className="ui-page-head">
+        <h1 className="ui-title">Thay đổi</h1>
+        <div className="ui-page-actions">
           <select
             aria-label="Worktree"
-            className={`mt-1 max-w-full text-xs ${FIELD_CLASS}`}
+            className="ui-input w-auto max-w-full basis-full md:max-w-sm md:basis-auto"
             value={checkout?.path ?? ''}
             onChange={(event) => {
               setPicked(event.target.value);
               setSelectedPath('');
               setCommentLine(null);
+              setReading(false);
             }}
           >
             {checkouts.length === 0 && <option value="">Đang tải worktree…</option>}
@@ -151,176 +157,194 @@ export function ChangesPage({
               <option
                 key={node.id}
                 value={node.path}
-              >{`${node.dirty ? '● ' : ''}${repoName(node)} · ${node.branch ?? node.name}${node.dirty ? ` (+${node.additions ?? 0} −${node.deletions ?? 0})` : ''}`}</option>
+              >{`${node.dirty ? '● ' : ''}${repoName(node)} / ${node.branch ?? node.name}${node.dirty ? ` (+${node.additions ?? 0} −${node.deletions ?? 0})` : ''}`}</option>
             ))}
           </select>
+          <nav aria-label="Chế độ xem">
+            <Choices label="Chế độ xem" items={VIEWS} active={tab} onPick={setTab} />
+          </nav>
+          <IconButton icon="close" label="Đóng" onClick={onClose} />
         </div>
-        <CompanyButton size="sm" onClick={onClose}>
-          Đóng
-        </CompanyButton>
       </header>
-      <nav className="flex gap-2" aria-label="Chế độ xem">
-        <button className={tabClass(tab === 'diff')} onClick={() => setTab('diff')}>
-          Diff
-        </button>
-        <button className={tabClass(tab === 'merge')} onClick={() => setTab('merge')}>
-          Thử gộp
-        </button>
-        <button className={tabClass(tab === 'compare')} onClick={() => setTab('compare')}>
-          So sánh
-        </button>
-      </nav>
-      {tab === 'diff' ? (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="text-sm text-text-secondary">
-              Phạm vi{' '}
+      <div className="ui-page-body min-h-0 flex-1 gap-3! pb-3!" data-wide="true">
+        {tab === 'diff' ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
               <select
-                className={FIELD_CLASS}
+                aria-label="Phạm vi"
+                className="ui-input w-auto max-w-full"
                 value={scope}
-                onChange={(event) => setScope(event.target.value as typeof scope)}
+                onChange={(event) => {
+                  setScope(event.target.value as typeof scope);
+                  setReading(false);
+                }}
               >
                 <option value="uncommitted">Chưa commit</option>
                 <option value="branch">Cả nhánh so với main</option>
                 <option value="commit">Theo commit</option>
               </select>
-            </label>
-            {scope === 'commit' && (
-              <input
-                aria-label="SHA commit"
-                className={`min-w-48 font-mono text-sm ${FIELD_CLASS}`}
-                value={sha}
-                onChange={(event) => setSha(event.target.value)}
-                placeholder="SHA commit"
-              />
-            )}
-            {sending && <span className="text-xs text-text-muted">Đang tải…</span>}
-            {activeDiff?.truncated && (
-              <span role="status" className="text-xs text-warning">
-                Đã cắt bớt: {activeDiff.reason ?? 'diff vượt giới hạn.'}
-              </span>
-            )}
-          </div>
-          <div className="grid min-h-0 flex-1 grid-cols-[minmax(220px,30%)_1fr] overflow-hidden rounded border border-hairline">
-            <aside
-              className="min-h-0 overflow-auto border-r border-hairline bg-well"
-              aria-label="Tệp đã thay đổi"
-            >
-              {activeDiff?.files.map((file) => (
-                <FileRow
-                  key={file.path}
-                  file={file}
-                  selected={file.path === (selected?.path ?? selectedPath)}
-                  onClick={() => {
-                    setSelectedPath(file.path);
-                    setCommentLine(null);
-                  }}
-                />
-              ))}
-              {activeDiff?.files.length === 0 && (
-                <p className="p-4 text-sm text-text-muted">Không có thay đổi.</p>
-              )}
-            </aside>
-            <section
-              className="min-h-0 overflow-auto bg-bg-dark font-mono text-xs leading-5"
-              aria-label="Diff"
-            >
-              {selected === undefined ? (
-                <p className="p-4 text-text-muted">Chọn tệp để xem diff.</p>
-              ) : (
-                <>
-                  <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-hairline bg-panel px-3 py-2 font-sans text-sm">
-                    <span className="min-w-0 truncate">
-                      {selected.oldPath ? `${selected.oldPath} → ` : ''}
-                      {selected.path}
-                    </span>
-                    <span className="text-status-success">+{selected.additions}</span>
-                    <span className="text-status-error">−{selected.deletions}</span>
-                    {selected.author && (
-                      <span className="truncate text-text-muted">{selected.author}</span>
-                    )}
-                  </div>
-                  {selected.status === 'binary' ? (
-                    <p className="p-3 text-text-muted">Tệp nhị phân</p>
-                  ) : (
-                    lines.map((line, index) => (
-                      <ProjectDiffLine
-                        key={`${index}-${line.oldLine}-${line.newLine}`}
-                        line={line}
-                        filePath={selected.path}
-                        onComment={setCommentLine}
-                      />
-                    ))
-                  )}
-                </>
-              )}
-            </section>
-          </div>
-          {commentLine !== null && selected && (
-            <form
-              className="flex flex-wrap items-end gap-2 border-t border-hairline pt-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                submitComment();
-              }}
-            >
-              <label className="text-xs text-text-secondary">
-                Gửi tới phiên
-                <select
-                  className={`mt-1 block text-sm ${FIELD_CLASS}`}
-                  value={receiver}
-                  onChange={(event) => setReceiver(event.target.value)}
-                >
-                  {sessions.map((session) => (
-                    <option key={session.sessionId} value={session.sessionId}>
-                      {session.title || session.sessionId}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="min-w-64 flex-1 text-xs text-text-secondary">
-                Nhận xét dòng {commentLine}
+              {scope === 'commit' && (
                 <input
-                  autoFocus
-                  className={`mt-1 block w-full text-sm ${FIELD_CLASS}`}
-                  value={comment}
-                  maxLength={4000}
-                  onChange={(event) => setComment(event.target.value)}
+                  aria-label="SHA commit"
+                  className="ui-input w-auto min-w-48 flex-1 font-mono md:max-w-xs"
+                  value={sha}
+                  onChange={(event) => setSha(event.target.value)}
+                  placeholder="SHA commit"
                 />
-              </label>
-              <CompanyButton
-                type="submit"
-                size="sm"
-                variant="accent"
-                disabled={!receiver || !comment.trim()}
+              )}
+              {sending && <span className="text-xs text-text-muted">Đang tải…</span>}
+              {activeDiff?.truncated && (
+                <Note tone="warn">Đã cắt bớt: {activeDiff.reason ?? 'diff vượt giới hạn.'}</Note>
+              )}
+            </div>
+            <div className="flex min-h-0 flex-1 gap-3">
+              <aside
+                className={`ui-list min-h-0 w-full overflow-auto md:w-[min(300px,34%)] md:shrink-0 ${reading ? 'max-md:hidden' : ''}`}
+                aria-label="Tệp đã thay đổi"
               >
-                Gửi
-              </CompanyButton>
-              <CompanyButton type="button" size="sm" onClick={() => setCommentLine(null)}>
-                Huỷ
-              </CompanyButton>
-            </form>
-          )}
-        </>
-      ) : tab === 'merge' ? (
-        <MergePanel
-          store={store}
-          checkout={checkout}
-          branches={branches}
-          branchB={branchB}
-          setBranchB={setBranchB}
-          nodes={nodes}
-        />
-      ) : (
-        <BranchComparePanel
-          store={store}
-          checkout={checkout}
-          branches={[...(checkout === undefined ? [] : [checkout]), ...branches]}
-          initialBranchA={initialBranchA}
-          nodes={nodes}
-        />
-      )}
+                {activeDiff?.files.map((file) => (
+                  <FileRow
+                    key={file.path}
+                    file={file}
+                    selected={file.path === (selected?.path ?? selectedPath)}
+                    onClick={() => {
+                      setSelectedPath(file.path);
+                      setCommentLine(null);
+                      setReading(true);
+                    }}
+                  />
+                ))}
+                {activeDiff?.files.length === 0 && <Empty title="Không có thay đổi" />}
+              </aside>
+              <section
+                className={`min-h-0 min-w-0 flex-1 overflow-auto rounded-[18px] bg-well font-mono text-xs leading-5 ${reading ? '' : 'max-md:hidden'}`}
+                aria-label="Diff"
+              >
+                {selected === undefined ? (
+                  <p className="p-4 font-sans text-text-muted">Chọn tệp để xem diff.</p>
+                ) : (
+                  <>
+                    <div className="sticky top-0 left-0 z-10 flex min-h-11 items-center gap-2 bg-well px-3 py-1.5 font-sans text-sm">
+                      <IconButton
+                        className="md:hidden"
+                        icon="chevron-left"
+                        label="Danh sách tệp"
+                        onClick={() => setReading(false)}
+                      />
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-xs"
+                        title={selected.path}
+                      >
+                        {selected.oldPath ? `${selected.oldPath} → ` : ''}
+                        {selected.path}
+                      </span>
+                      {selected.author && (
+                        <span className="min-w-0 truncate text-xs text-text-muted">
+                          {selected.author}
+                        </span>
+                      )}
+                      <LineCounts file={selected} />
+                    </div>
+                    {selected.status === 'binary' ? (
+                      <p className="p-3 font-sans text-text-muted">Tệp nhị phân</p>
+                    ) : (
+                      <div className="w-max min-w-full pb-2">
+                        {lines.map((line, index) => (
+                          <ProjectDiffLine
+                            key={`${index}-${line.oldLine}-${line.newLine}`}
+                            line={line}
+                            filePath={selected.path}
+                            onComment={setCommentLine}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            </div>
+            {commentLine !== null && selected && (
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitComment();
+                }}
+              >
+                <label className="ui-field max-w-full">
+                  Gửi tới phiên
+                  <span className="flex items-center gap-2">
+                    {receiverNode !== undefined && (
+                      <SessionFace
+                        mood={sessionFaceMood(receiverNode)}
+                        hue={sessionFaceHue(receiverNode.sessionId ?? receiverNode.id)}
+                      />
+                    )}
+                    <select
+                      className="ui-input max-w-64"
+                      value={receiver}
+                      onChange={(event) => setReceiver(event.target.value)}
+                    >
+                      {sessions.map((session) => (
+                        <option key={session.sessionId} value={session.sessionId}>
+                          {session.title || session.sessionId}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                </label>
+                <label className="ui-field min-w-[min(16rem,100%)] flex-1">
+                  Nhận xét dòng {commentLine}
+                  <input
+                    autoFocus
+                    className="ui-input"
+                    value={comment}
+                    maxLength={4000}
+                    onChange={(event) => setComment(event.target.value)}
+                  />
+                </label>
+                <CompanyButton
+                  type="submit"
+                  variant="accent"
+                  disabled={!receiver || !comment.trim()}
+                >
+                  Gửi
+                </CompanyButton>
+                <CompanyButton type="button" onClick={() => setCommentLine(null)}>
+                  Huỷ
+                </CompanyButton>
+              </form>
+            )}
+          </>
+        ) : tab === 'merge' ? (
+          <MergePanel
+            store={store}
+            checkout={checkout}
+            branches={branches}
+            branchB={branchB}
+            setBranchB={setBranchB}
+            nodes={nodes}
+          />
+        ) : (
+          <BranchComparePanel
+            store={store}
+            checkout={checkout}
+            branches={[...(checkout === undefined ? [] : [checkout]), ...branches]}
+            initialBranchA={initialBranchA}
+            nodes={nodes}
+          />
+        )}
+      </div>
     </main>
+  );
+}
+
+function LineCounts({ file }: { file: ProjectDiffFile }) {
+  return (
+    <span className="flex shrink-0 gap-1.5 text-xs tabular-nums">
+      <span className="text-status-success">+{file.additions}</span>
+      <span className="text-danger">−{file.deletions}</span>
+    </span>
   );
 }
 
@@ -337,17 +361,26 @@ function FileRow({
   const folder = file.path.slice(0, file.path.length - name.length);
   return (
     <button
+      type="button"
       onClick={onClick}
       title={file.path}
-      className={`block w-full border-b border-hairline px-3 py-2 text-left ${selected ? 'bg-selected' : 'hover:bg-hover'}`}
+      className="ui-row shrink-0"
+      data-selected={selected}
     >
-      <span className="block truncate text-sm text-text">{name}</span>
-      {folder !== '' && <span className="block truncate text-2xs text-text-muted">{folder}</span>}
-      <span className="text-xs text-text-secondary">
-        <span className="text-status-success">+{file.additions}</span>{' '}
-        <span className="text-status-error">−{file.deletions}</span>
-        {file.status !== 'modified' && ` · ${file.status}`}
-        {file.author && ` · ${file.author}`}
+      <RowWords
+        name={name}
+        meta={
+          folder === '' && !file.author ? null : (
+            <>
+              {folder}
+              {file.author && <span className="ml-2">{file.author}</span>}
+            </>
+          )
+        }
+      />
+      <span className="ui-trail">
+        {file.status !== 'modified' && <Chip>{file.status}</Chip>}
+        <LineCounts file={file} />
       </span>
     </button>
   );
@@ -379,16 +412,19 @@ function MergePanel({
   const result = answer?.type === 'projectMergePreviewResult' ? answer : undefined;
   const running = requestId !== null && state.pending[requestId] !== undefined;
   const repo = nodes.find((node) => node.id === checkout?.parentId);
+  const failed =
+    result !== undefined &&
+    result.reason !== undefined &&
+    result.reason !== '' &&
+    result.conflicts.length === 0 &&
+    !result.clean;
   return (
-    <section className="flex flex-col gap-3 rounded border border-hairline bg-well p-4">
-      <p className="text-sm text-text-secondary">
-        Chỉ xét phần đã commit; thay đổi chưa commit không được tính.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-sm text-text-secondary">
+    <section className="ui-group min-h-0 overflow-auto">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="ui-field max-w-full">
           Nhánh hiện tại
           <select
-            className={`ml-2 ${FIELD_CLASS}`}
+            className="ui-input font-mono"
             value={branchA}
             onChange={(event) => setBranchA(event.target.value)}
           >
@@ -402,13 +438,13 @@ function MergePanel({
               ))}
           </select>
         </label>
-        <span aria-hidden="true" className="text-text-muted">
+        <span aria-hidden="true" className="flex min-h-9 items-center text-text-muted">
           →
         </span>
-        <label className="text-sm text-text-secondary">
+        <label className="ui-field max-w-full">
           Nhánh kia
           <select
-            className={`ml-2 ${FIELD_CLASS}`}
+            className="ui-input font-mono"
             value={branchB}
             onChange={(event) => setBranchB(event.target.value)}
           >
@@ -421,7 +457,6 @@ function MergePanel({
           </select>
         </label>
         <CompanyButton
-          size="sm"
           variant="accent"
           disabled={running || !repo?.path || !branchA || !branchB || branchA === branchB}
           onClick={() => {
@@ -430,21 +465,23 @@ function MergePanel({
         >
           {running ? 'Đang thử…' : 'Thử gộp'}
         </CompanyButton>
+        <span className="flex min-h-9 items-center">
+          <Chip title="Chỉ xét phần đã commit; thay đổi chưa commit không được tính.">
+            Chỉ phần đã commit
+          </Chip>
+        </span>
       </div>
       {result !== undefined && (
-        <div role="status" className="text-sm">
-          {result.reason !== undefined &&
-          result.reason !== '' &&
-          result.conflicts.length === 0 &&
-          !result.clean ? (
-            <p className="text-status-error">{result.reason}</p>
-          ) : (
-            <p className={result.clean ? 'text-status-success' : 'text-status-error'}>
-              {result.clean ? 'Không có xung đột' : `Có xung đột ở ${result.conflicts.length} tệp`}
-            </p>
-          )}
+        <div role="status" className="ui-note" data-tone={result.clean ? 'good' : 'bad'}>
+          <p className="w-full">
+            {failed
+              ? result.reason
+              : result.clean
+                ? 'Không có xung đột'
+                : `Có xung đột ở ${result.conflicts.length} tệp`}
+          </p>
           {result.conflicts.map((file) => (
-            <p key={file} className="font-mono text-xs">
+            <p key={file} className="w-full font-mono text-text">
               {file}
             </p>
           ))}

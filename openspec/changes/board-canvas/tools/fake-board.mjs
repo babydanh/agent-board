@@ -239,6 +239,22 @@ PROJECTS.forEach((name, p) => {
       });
   }
 });
+for (const [name, branch, additions, deletions] of [
+  ['web', 'main', 0, 0],
+  ['web.keo-tha', 'feat/keo-tha', 148, 36],
+  ['web.in-phieu', 'feat/in-phieu', 22, 4],
+])
+  nodes.push({
+    id: `c-${name}`,
+    parentId: 'f0',
+    kind: 'checkout',
+    name,
+    path: `V:/work/${name}`,
+    branch,
+    dirty: additions > 0,
+    additions,
+    deletions,
+  });
 const item = (sequence, text, status, assignee, extra = {}) => ({
   id: `wi${sequence}`,
   text,

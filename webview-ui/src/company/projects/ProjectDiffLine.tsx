@@ -16,10 +16,10 @@ const SYNTAX_CLASS: Readonly<Record<SyntaxKind, string>> = {
   punctuation: 'text-syntax-punctuation',
 };
 const LINE_CLASS: Readonly<Record<NumberedDiffLine['kind'], string>> = {
-  addition: 'bg-status-success/15',
-  deletion: 'bg-status-error/15',
+  addition: 'bg-status-success/10',
+  deletion: 'bg-danger/10',
   context: '',
-  meta: 'bg-raised text-text-muted',
+  meta: 'bg-panel text-text-muted',
 };
 const MARK_CLASS: Readonly<Record<NumberedDiffLine['kind'], string>> = {
   addition: 'text-status-success',
@@ -46,8 +46,8 @@ export function ProjectDiffLine({
   );
   const numberClass = 'w-9 text-right text-text-muted hover:text-text disabled:invisible';
   return (
-    <div className={`flex whitespace-pre ${LINE_CLASS[line.kind]}`}>
-      <span className="flex shrink-0 gap-1 border-r border-hairline pr-2">
+    <div className={`flex min-w-max whitespace-pre ${LINE_CLASS[line.kind]}`}>
+      <span className="flex shrink-0 gap-1 pr-2 tabular-nums">
         {onComment === undefined ? (
           <>
             <span className={numberClass}>{line.oldLine ?? ''}</span>
@@ -56,6 +56,8 @@ export function ProjectDiffLine({
         ) : (
           <>
             <button
+              type="button"
+              title={`Nhận xét dòng ${line.oldLine ?? ''}`}
               disabled={line.oldLine === null}
               className={numberClass}
               onClick={() => onComment(line.oldLine)}
@@ -63,6 +65,8 @@ export function ProjectDiffLine({
               {line.oldLine ?? ''}
             </button>
             <button
+              type="button"
+              title={`Nhận xét dòng ${line.newLine ?? ''}`}
               disabled={line.newLine === null}
               className={numberClass}
               onClick={() => onComment(line.newLine)}

@@ -167,6 +167,18 @@
     text-align: left;
     transition: background-color 120ms ease;
   }
+  /* A title that folds its group open: a flex summary has no triangle of its own. */
+  summary.ui-group-title {
+    cursor: pointer;
+  }
+  summary.ui-group-title::after {
+    content: '›';
+    margin-left: auto;
+    color: var(--color-text-muted);
+  }
+  [open] > summary.ui-group-title::after {
+    transform: rotate(90deg);
+  }
   :is(button, a, summary).ui-row,
   .ui-row-press {
     cursor: pointer;
