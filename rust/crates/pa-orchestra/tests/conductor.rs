@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pa_orchestra::conductor::{Conductor, Effect, Saved};
-use pa_orchestra::wire::{ChatBody, JobState, LogKind, Orchestra, OrchestraState};
+use pa_orchestra::wire::{ChatBody, Engine, JobState, LogKind, Orchestra, OrchestraState};
 use serde_json::{Value, json};
 
 const STREAM: &str = include_str!("../../../../contract/orchestra/claude-stream.jsonl");
@@ -892,4 +892,21 @@ fn any_other_merge_still_asks() {
             "{branch:?} {command}"
         );
     }
+}
+
+#[test]
+fn an_omp_session_that_is_gone_is_not_resumed_again() {
+    let mut c = conductor();
+    c.set_engine(Engine::Omp);
+    let effects = c.send("Chào", None, 1).unwrap();
+    let Effect::Spawn { generation, .. } = effects[0] else {
+        panic!("{effects:?}")
+    };
+    feed(&mut c, generation, &init("s1"), 2);
+    c.exited(generation, "Error: Session \"s1\" not found.", 3);
+    let effects = c.send("Lại", None, 4).unwrap();
+    assert!(
+        matches!(effects[0], Effect::Spawn { resume: None, .. }),
+        "{effects:?}"
+    );
 }

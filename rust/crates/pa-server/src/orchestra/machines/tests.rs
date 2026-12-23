@@ -129,13 +129,11 @@ async fn nothing_leaves_before_the_yes_and_the_yes_sends_exactly_the_plan_once()
         .await
         .unwrap();
     assert_eq!(
-        (
-            plan.machine.as_str(),
-            plan.repo.as_str(),
-            plan.branch.as_str()
-        ),
-        ("danh3", "sporto", "fix/roster")
+        (plan.machine.as_str(), plan.branch.as_str()),
+        ("danh3", "fix/roster")
     );
+    // The whole address is shown, so the user sees where the commits would go.
+    assert!(plan.repo.ends_with("/sporto") && plan.repo.contains("pa-server-machines-"));
     assert_eq!((plan.commits, plan.uncommitted), (1, 1));
     assert_eq!(fake.names(), Vec::<String>::new());
     assert_eq!(git(&origin, &["branch", "--list", "fix/roster"]), "");
@@ -211,7 +209,44 @@ async fn given_work_is_followed_until_its_session_is_gone() {
         (WorkState::Asking, Some("Chạy tiếp?".to_owned()))
     );
     *held(&fake.listing) = listing(&json!([]), 7);
+    assert_eq!(
+        state(cloud.work("o1").await).0,
+        WorkState::Asking,
+        "an older listing"
+    );
+    *held(&fake.listing) = listing(&json!([]), u64::MAX);
     assert_eq!(state(cloud.work("o1").await), (WorkState::Ended, None));
     assert!(!fake.names().contains(&"wakeMachine".to_owned()));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_remote_that_changed_since_the_plan_gets_nothing() {
+    let (root, _, orchestra) = project();
+    let (fake, cloud) = cloud();
+    let plan = cloud.plan(&orchestra, "danh3", "x").await.unwrap();
+    let other = root.join("other/sporto.git");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "--bare"]);
+    let work = Path::new(&orchestra.folder);
+    git(
+        work,
+        &["config", "remote.origin.pushurl", other.to_str().unwrap()],
+    );
+    assert!(cloud.give(&orchestra, &plan.plan_id).await.is_err());
+    assert_eq!(git(&other, &["branch", "--list"]), "");
+    assert_eq!(fake.names(), Vec::<String>::new());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_address_is_shown_without_its_login() {
+    for (address, shown) in [
+        ("https://tok:x@github.com/o/r.git", "github.com/o/r"),
+        ("git@github.com:o/r.git", "github.com:o/r"),
+        ("ssh://git@host:22/o/r", "host:22/o/r"),
+        ("https://host/o/r.git?token=x", "host/o/r"),
+    ] {
+        assert_eq!(super::cloud::shown(address), shown, "{address}");
+    }
 }

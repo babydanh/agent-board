@@ -143,7 +143,8 @@ fn only_the_app_asks(request: &Value) -> bool {
 /// Whether a `can_use_tool` request must be answered by the user.
 #[must_use]
 pub fn needs_user(request: &Value) -> bool {
-    if request["requires_user_interaction"] == true {
+    // 'always_ask': a tool of omp the rules below cannot judge.
+    if request["requires_user_interaction"] == true || request["always_ask"] == true {
         return true;
     }
     if !only_the_app_asks(request) {

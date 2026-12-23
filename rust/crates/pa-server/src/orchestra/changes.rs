@@ -180,7 +180,8 @@ impl Place {
     async fn diff(&self, base: &str, file: &ChangedFile) -> Result<git::Output, String> {
         let mut paths = vec![file.path.as_str()];
         paths.extend(file.from.as_deref());
-        let tracked = self.compare(base, &["-U3"], &paths).await?;
+        let mut tracked = self.compare(base, &["-U3"], &paths).await?;
+        tracked.text = parse::without_secrets(&tracked.text);
         if !tracked.text.is_empty() || !self.worktree {
             return Ok(tracked);
         }

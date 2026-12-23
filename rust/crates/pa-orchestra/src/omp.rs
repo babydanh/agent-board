@@ -61,6 +61,9 @@ pub struct Translator {
     dialogs: HashMap<String, Dialog>,
     /// The title of each subagent a `task` call names.
     titles: HashMap<String, String>,
+    /// The session omp has no file for yet: it writes one when the model first answers.
+    unsaved: Option<Value>,
+    running: bool,
 }
 
 impl Translator {
@@ -134,23 +137,57 @@ impl Translator {
                 let id = frame["payload"]["id"].clone();
                 on_message(&frame["payload"]["event"], &id, &mut turned);
             }
-            Some("message_end") => on_message(&frame, &Value::Null, &mut turned),
+            Some("message_end") => {
+                if frame["message"]["role"] == "assistant"
+                    && let Some(session) = self.unsaved.take()
+                {
+                    turned.events.push(init(&session));
+                }
+                on_message(&frame, &Value::Null, &mut turned);
+            }
             Some("tool_execution_start") if frame["toolName"] == "task" => {
                 self.remember_titles(&frame["args"]);
             }
-            Some("agent_end") => turned.events.push(result(None)),
+            Some("agent_start") => self.running = true,
+            // Not the end while omp has more to do by itself: a retry, a compaction, a job's news.
+            Some("agent_end") if frame["isTerminal"] != false => {
+                self.running = false;
+                turned.events.push(result(None));
+            }
             Some("prompt_result") if frame["status"] == "error" => {
                 let message = frame["error"]["message"].as_str().unwrap_or("omp");
                 turned.events.push(result(Some(message)));
+            }
+            Some("response") if frame["command"] == "prompt" && frame["success"] == false => {
+                let message = frame["error"].as_str().unwrap_or("omp");
+                turned.events.push(result(Some(message)));
+            }
+            // A command omp answered itself: no turn will follow.
+            Some("response") if frame["command"] == "prompt" => {
+                self.answered(&frame["data"], &mut turned);
+            }
+            Some("prompt_result") => self.answered(&frame, &mut turned),
+            Some("command_output") => {
+                let text = json!({ "type": "text", "text": frame["text"] });
+                turned
+                    .events
+                    .push(json!({ "type": "assistant", "parent_tool_use_id": null,
+                    "message": { "content": [text] } }));
             }
             _ => {}
         }
         turned
     }
 
+    fn answered(&self, data: &Value, turned: &mut Turned) {
+        if data["agentInvoked"] == false && !self.running {
+            turned.events.push(result(None));
+        }
+    }
+
     fn on_state(&mut self, data: &Value, turned: &mut Turned) {
-        let init = json!({ "type": "system", "subtype": "init", "session_id": data["sessionId"] });
-        turned.events.push(init);
+        self.unsaved = Some(data["sessionId"].clone());
+        turned.events.push(init(&Value::Null));
         // The gate reports before omp answers anything, so by now it never will.
         if matches!(self.gate, Gate::Awaited) {
             self.gate = Gate::Missing;
@@ -176,10 +213,14 @@ impl Translator {
                 let Ok(call) = serde_json::from_str::<Value>(call) else {
                     return turned.replies.push(cancel(id));
                 };
-                let (name, input) = as_claude(call["tool"].as_str().unwrap_or(""), &call["input"]);
+                let tool = call["tool"].as_str().unwrap_or("");
+                let (name, input) = as_claude(tool, &call["input"]);
                 self.dialogs.insert(id.to_owned(), Dialog::Gate);
                 let mut request = json!({ "subtype": "can_use_tool", "tool_name": name,
                     "input": input, "tool_use_id": call["id"] });
+                if !runs_unasked(tool, &call["input"]) {
+                    request["always_ask"] = json!(true);
+                }
                 if !call["agent"].is_null() {
                     request["agent_id"] = call["agent"].clone();
                 }
@@ -300,21 +341,74 @@ fn on_message(frame: &Value, parent: &Value, turned: &mut Turned) {
     );
 }
 
+fn init(session: &Value) -> Value {
+    json!({ "type": "system", "subtype": "init", "session_id": session })
+}
+
+/// Tools that only read, edit files or keep the conductor's own notes. Commands are judged by
+/// the command rules; anything else, a tool of a later omp included, asks.
+const UNASKED: [&str; 22] = [
+    "read",
+    "grep",
+    "glob",
+    "find",
+    "write",
+    "edit",
+    "ast_grep",
+    "ast_edit",
+    "todo",
+    "task",
+    "think",
+    "recall",
+    "reflect",
+    "retain",
+    "wait",
+    "yield",
+    "checkpoint",
+    "rewind",
+    "context_notes",
+    "new_context",
+    "goal",
+    "web_search",
+];
+
+fn runs_unasked(tool: &str, input: &Value) -> bool {
+    match tool {
+        "bash" => true,
+        "lsp" => input["action"] != "request",
+        "github" => input["op"].as_str().is_some_and(|op| {
+            op.starts_with("search_") || matches!(op, "repo_view" | "file_read" | "run_watch")
+        }),
+        // omp writes through addresses too: into a running shell, or to run a tool.
+        "write" | "edit" | "ast_edit" => {
+            !texts(input).any(|text| text.contains("://") && !text.starts_with("local://"))
+        }
+        _ => tool.starts_with("mcp__") || UNASKED.contains(&tool),
+    }
+}
+
+/// The paths a call names.
+fn texts(input: &Value) -> impl Iterator<Item = &str> {
+    let one = std::iter::once(&input["path"]).chain(list(&input["paths"]));
+    let renamed = list(&input["edits"]).map(|edit| &edit["rename"]);
+    one.chain(renamed).filter_map(Value::as_str)
+}
+
 /// A tool call in Claude Code's words, so one set of rules reads both. What names a secret file
 /// is put where the rules look.
 fn as_claude(tool: &str, input: &Value) -> (String, Value) {
     let mut input = input.clone();
     if matches!(tool, "bash" | "eval" | "ssh") {
-        if input["command"].is_null() && input.is_object() {
+        // What `eval` runs is its code, whatever else the model sends with it.
+        if tool == "eval" && input.is_object() {
             input["command"] = input["code"].clone();
         }
         return ("Bash".to_owned(), input);
     }
-    let texts = [&input["path"], &input["input"]].into_iter();
-    let secret = texts
-        .chain(list(&input["paths"]))
-        .filter_map(Value::as_str)
-        .flat_map(|text| text.split(|c: char| c.is_whitespace() || "[]#\"'".contains(c)))
+    let secret = texts(&input)
+        .chain(input["input"].as_str())
+        // omp takes several paths in one text.
+        .flat_map(|text| text.split(|c: char| c.is_whitespace() || "[]#\"';,{}".contains(c)))
         .find(|word| permission::names_secret(word))
         .map(str::to_owned);
     if let (Some(secret), Some(input)) = (secret, input.as_object_mut()) {

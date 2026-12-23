@@ -624,6 +624,13 @@ impl Conductor {
         let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
         self.end_all(JobState::Failed, now);
         self.changed();
+        // omp refuses to start on a session it has no file for.
+        if self.engine() == Engine::Omp
+            && detail.contains("Session \"")
+            && detail.contains("not found")
+        {
+            self.session = None;
+        }
         if interrupted {
             let detail = detail.trim();
             let gap = if detail.is_empty() { "" } else { ": " };

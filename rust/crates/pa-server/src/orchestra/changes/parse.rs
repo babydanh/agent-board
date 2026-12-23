@@ -148,3 +148,33 @@ fn hunk(header: &str) -> Hunk {
         lines: Vec::new(),
     }
 }
+
+/// A diff without the files that hold secrets: a chosen path also matches what is under it.
+pub(super) fn without_secrets(diff: &str) -> String {
+    let mut keep = true;
+    let mut shown = String::new();
+    for line in diff.split_inclusive('\n') {
+        if let Some(header) = line.strip_prefix("diff --git ") {
+            let mut names = header.split([' ', '"']);
+            keep = !names.any(|name| super::names_secret(name.trim_end()));
+        }
+        if keep {
+            shown.push_str(line);
+        }
+    }
+    shown
+}
+
+#[cfg(test)]
+mod secret_tests {
+    #[test]
+    fn a_secret_file_beside_the_chosen_one_is_left_out_of_a_diff() {
+        let text = "diff --git a/config/app.yml b/config/app.yml\n+a: 1\n\
+                    diff --git a/config/.env b/config/.env\n+KEY=1\n";
+        let shown = super::without_secrets(text);
+        assert_eq!(
+            shown,
+            "diff --git a/config/app.yml b/config/app.yml\n+a: 1\n"
+        );
+    }
+}

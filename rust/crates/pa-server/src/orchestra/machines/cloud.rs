@@ -70,6 +70,9 @@ impl Fleet for Service {
 struct Planned {
     orchestra: String,
     wire: Plan,
+    /// The repository's name, and where a push would go.
+    repo: String,
+    address: String,
     head: String,
     text: String,
     at: Instant,
@@ -77,6 +80,8 @@ struct Planned {
 
 struct Given {
     slug: String,
+    /// When the work was last noted: an older listing cannot say its session is gone.
+    at: f64,
     work: Work,
 }
 
@@ -138,7 +143,7 @@ impl Cloud {
         let wire = Plan {
             plan_id: plan_id.clone(),
             machine: machine.to_owned(),
-            repo: state.repo,
+            repo: shown(state.address.lines().next().unwrap_or_default()),
             branch: state.branch,
             commits: state.commits,
             uncommitted: state.uncommitted,
@@ -151,6 +156,8 @@ impl Cloud {
         let planned = Planned {
             orchestra: orchestra.id.clone(),
             wire: wire.clone(),
+            repo: state.repo,
+            address: state.address,
             head: state.head,
             text: text.to_owned(),
             at: Instant::now(),
@@ -173,7 +180,10 @@ impl Cloud {
         let planned = planned.ok_or(PLAN_GONE)?;
         let project = Path::new(&orchestra.folder);
         let now = Project::read(project).await?;
-        if now.head != planned.head || now.branch != planned.wire.branch {
+        if now.head != planned.head
+            || now.branch != planned.wire.branch
+            || now.address != planned.address
+        {
             return Err(MOVED.to_owned());
         }
         let slug = slug(&orchestra.id);
@@ -195,10 +205,7 @@ impl Cloud {
         main: bool,
     ) -> Result<(), String> {
         let Plan {
-            machine,
-            repo,
-            branch,
-            ..
+            machine, branch, ..
         } = &planned.wire;
         let mut text = planned.text.clone();
         // A machine starts from the remote's main: any other branch has to be there, and named.
@@ -213,7 +220,7 @@ impl Cloud {
             Some(Engine::Omp) => "omp",
             _ => "claude",
         };
-        let task = json!([machine, repo, slug, text, engine]);
+        let task = json!([machine, planned.repo, slug, text, engine]);
         self.fleet.call("createTask", task).await.map(drop)
     }
 
@@ -228,6 +235,7 @@ impl Cloud {
         };
         let given = Given {
             slug: slug.to_owned(),
+            at: now_ms(),
             work,
         };
         lock(&self.given).insert(planned.orchestra.clone(), given);
@@ -241,10 +249,10 @@ impl Cloud {
 
     /// Where the work of a conductor stands, asked without waking its machine.
     pub(super) async fn work(&self, orchestra: &str) -> Option<Work> {
-        let (slug, mut work) = {
+        let (slug, at, mut work) = {
             let given = lock(&self.given);
             let given = given.get(orchestra)?;
-            (given.slug.clone(), given.work.clone())
+            (given.slug.clone(), given.at, given.work.clone())
         };
         if matches!(
             work.state,
@@ -252,7 +260,7 @@ impl Cloud {
         ) {
             return Some(work);
         }
-        self.look(&slug, &mut work).await;
+        self.look(&slug, at, &mut work).await;
         if let Some(given) = lock(&self.given).get_mut(orchestra)
             && given.slug == slug
         {
@@ -261,7 +269,8 @@ impl Cloud {
         Some(work)
     }
 
-    async fn look(&self, slug: &str, work: &mut Work) {
+    async fn look(&self, slug: &str, at: f64, work: &mut Work) {
+        let asked_before = work.question.take();
         work.question = None;
         work.message = None;
         let found = self.listing().await.map(|list| {
@@ -278,7 +287,12 @@ impl Cloud {
         };
         let there = awake["tmux"].as_array().into_iter().flatten();
         if !there.into_iter().any(|session| session["name"] == slug) {
-            work.state = WorkState::Ended;
+            // The fleet keeps a listing for a while: one taken before the session knows nothing.
+            if awake["received_at"].as_f64() > Some(at) {
+                work.state = WorkState::Ended;
+            } else {
+                work.question = asked_before;
+            }
             return;
         }
         let asking = json!([work.machine, [slug]]);
@@ -328,9 +342,29 @@ fn slug(orchestra: &str) -> String {
     format!("orch-{orchestra}-{seconds}")
 }
 
+fn now_ms() -> f64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+}
+
+/// A remote's address as the user may read it: host and path, never a login or a query.
+pub(super) fn shown(address: &str) -> String {
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let rest = rest[..host_end]
+        .rfind('@')
+        .map_or(rest, |at| &rest[at + 1..]);
+    rest.trim_end_matches('/')
+        .trim_end_matches(".git")
+        .to_owned()
+}
+
 /// What a plan says about the project.
 struct Project {
     repo: String,
+    /// Every address a push to origin goes to, one a line.
+    address: String,
     branch: String,
     head: String,
     commits: u32,
@@ -349,7 +383,8 @@ impl Project {
             Ok::<_, String>(out.text.trim().to_owned())
         };
         let branch = line(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
-        let url = line(&["remote", "get-url", "origin"]).await?;
+        let address = line(&["remote", "get-url", "--push", "--all", "origin"]).await?;
+        let url = address.lines().next().unwrap_or_default();
         // Only the last part: an address may carry a token before it.
         let last = url.trim_end_matches('/').rsplit(['/', '\\', ':']).next();
         let repo = last.unwrap_or_default().trim_end_matches(".git").to_owned();
@@ -361,6 +396,7 @@ impl Project {
         let dirty = run(dir, &["status", "--porcelain"]).await?;
         Ok(Self {
             repo,
+            address,
             branch,
             head,
             commits: ahead.parse().unwrap_or(0),

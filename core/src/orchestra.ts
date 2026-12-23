@@ -277,6 +277,7 @@ export interface OrchestraMachinePlan {
   /** Names exactly this plan in 'machines.give'; ends after a few minutes and after one use. */
   planId: string;
   machine: string;
+  /** Where a push goes: host and path of origin, without a login. */
   repo: string;
   branch: string;
   /** Commits that are not in the remote repository yet and would be pushed. */

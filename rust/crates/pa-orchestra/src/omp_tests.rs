@@ -53,10 +53,17 @@ fn nothing_is_said_to_omp_before_the_gate_is_there() {
         [json!({ "type": "prompt", "message": "Chào", "streamingBehavior": "followUp" })]
     );
     let turned = from(&mut t, &state());
+    assert_eq!(turned.events[0]["subtype"], "init");
     assert_eq!(
-        turned.events,
-        [json!({ "type": "system", "subtype": "init", "session_id": "s1" })]
+        turned.events[0]["session_id"],
+        Value::Null,
+        "nothing to resume yet"
     );
+    let answer =
+        json!({ "type": "message_end", "message": { "role": "assistant", "content": [] } });
+    let turned = from(&mut t, &answer);
+    assert_eq!(turned.events[0]["session_id"], "s1");
+    assert_eq!(from(&mut t, &answer).events.len(), 1, "said once");
     assert!(t.turn_out(said("Nữa")).is_some());
 }
 
@@ -108,12 +115,14 @@ fn a_tool_call_asks_as_claude_does_and_the_answer_goes_back() {
                 &json!({ "title": "orchestra:gate", "message": message }),
             ),
         );
+        let mut request = json!({ "subtype": "can_use_tool", "tool_name": name,
+            "input": wanted, "tool_use_id": "u1" });
+        if tool == "eval" {
+            request["always_ask"] = json!(true);
+        }
         assert_eq!(
             turned.events,
-            [
-                json!({ "type": "control_request", "request_id": "r1", "request": {
-                "subtype": "can_use_tool", "tool_name": name, "input": wanted, "tool_use_id": "u1" } })
-            ]
+            [json!({ "type": "control_request", "request_id": "r1", "request": request })]
         );
         let allow = crate::question::allow("r1", &wanted);
         assert_eq!(
@@ -267,4 +276,92 @@ fn a_turn_ends_with_a_result_that_tells_an_error() {
         (&events[0]["is_error"], &events[0]["result"]),
         (&json!(true), &json!("No API key"))
     );
+}
+
+/// Whether the call `tool(input)` of an omp conductor would stop for the user.
+fn asks(tool: &str, input: &Value) -> bool {
+    let call = json!({ "tool": tool, "id": "c1", "input": input }).to_string();
+    let extra = json!({ "title": "orchestra:gate", "message": call });
+    let turned = from(&mut ready(), &ui("confirm", &extra));
+    permission::needs_user(&turned.events[0]["request"])
+}
+
+#[test]
+fn only_reading_and_editing_tools_run_unasked() {
+    for (tool, input) in [
+        ("read", json!({ "path": "src/a.rs" })),
+        ("write", json!({ "path": "src/a.rs", "content": "x" })),
+        (
+            "write",
+            json!({ "path": "local://plan.md", "content": "x" }),
+        ),
+        ("bash", json!({ "command": "cargo test" })),
+        ("lsp", json!({ "action": "diagnostics" })),
+        ("github", json!({ "op": "repo_view" })),
+        ("task", json!({ "tasks": [] })),
+    ] {
+        assert!(!asks(tool, &input), "{tool} {input}");
+    }
+    for (tool, input) in [
+        ("eval", json!({ "code": "!git push" })),
+        (
+            "eval",
+            json!({ "code": "os.system(\"git push\")", "command": "ls" }),
+        ),
+        ("ssh", json!({ "host": "h", "command": "ls" })),
+        ("debug", json!({ "action": "evaluate", "expression": "x" })),
+        ("browser", json!({ "action": "run" })),
+        ("github", json!({ "op": "pr_push", "forceWithLease": true })),
+        ("github", json!({ "op": "pr_create" })),
+        ("lsp", json!({ "action": "request" })),
+        ("a_tool_of_tomorrow", json!({})),
+        (
+            "write",
+            json!({ "path": "proc://s", "content": "git push\n" }),
+        ),
+        ("write", json!({ "path": "xd://browser", "content": "{}" })),
+        ("grep", json!({ "pattern": "KEY", "path": "src;.env" })),
+        ("read", json!({ "path": "{src,.env}" })),
+        (
+            "edit",
+            json!({ "path": "a", "edits": [{ "rename": ".env" }] }),
+        ),
+    ] {
+        assert!(asks(tool, &input), "{tool} {input}");
+    }
+}
+
+#[test]
+fn a_turn_omp_goes_on_with_by_itself_is_not_over() {
+    let mut t = ready();
+    let turned = from(&mut t, &json!({ "type": "agent_end", "isTerminal": false }));
+    assert_eq!(turned.events, Vec::<Value>::new());
+    let turned = from(&mut t, &json!({ "type": "agent_end" }));
+    assert_eq!(turned.events[0]["type"], "result");
+}
+
+#[test]
+fn a_command_omp_answers_itself_ends_the_turn() {
+    let answered = json!({ "type": "response", "command": "prompt", "success": true,
+        "data": { "agentInvoked": false } });
+    let failed = json!({ "type": "response", "command": "prompt", "success": false,
+        "error": "hỏng" });
+    let late = json!({ "type": "prompt_result", "status": "ok", "agentInvoked": false });
+    for (frame, error) in [(&answered, false), (&failed, true), (&late, false)] {
+        let turned = from(&mut ready(), frame);
+        assert_eq!(turned.events[0]["type"], "result", "{frame}");
+        assert_eq!(turned.events[0]["is_error"], error, "{frame}");
+    }
+    let turned = from(
+        &mut ready(),
+        &json!({ "type": "command_output", "text": "Model: x" }),
+    );
+    assert_eq!(
+        turned.events[0]["message"]["content"][0]["text"],
+        "Model: x"
+    );
+    // A command sent while a turn runs does not end that turn.
+    let mut t = ready();
+    from(&mut t, &json!({ "type": "agent_start" }));
+    assert_eq!(from(&mut t, &answered).events, Vec::<Value>::new());
 }

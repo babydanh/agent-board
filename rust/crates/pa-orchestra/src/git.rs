@@ -22,7 +22,9 @@ fn branch(root: &Path) -> Option<String> {
         root.join(link.strip_prefix("gitdir:")?.trim())
     };
     let head = fs::read_to_string(git.join("HEAD")).ok()?;
+    // `.invalid`: what HEAD says in a reftable repository, whose branch is kept elsewhere.
     let name = head.strip_prefix("ref: refs/heads/")?.trim();
+    let name = (name != ".invalid").then_some(name)?;
     Some(name.to_owned())
 }
 
@@ -53,5 +55,15 @@ mod tests {
         assert_eq!(repository(&root.join("sub")), on("feat/x"));
         assert_eq!(repository(&linked).map(|(_, branch)| branch), Some(None));
         assert!(fs::remove_dir_all(&root).is_ok());
+    }
+
+    #[test]
+    fn a_reftable_repository_does_not_tell_its_branch_here() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let root = std::env::temp_dir().join(format!("pa-orchestra-reftable-{id}"));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(repository(&root).unwrap().1, None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
