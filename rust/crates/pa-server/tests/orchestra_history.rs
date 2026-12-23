@@ -116,3 +116,24 @@ async fn older_conversations_of_a_conductors_project_are_found_too() {
     assert!(!read.to_string().contains("hunter2"), "{read}");
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_conversations_under_a_listed_account_are_found_too() {
+    let (lab, mut ws) = talked("xin chào").await;
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = lab.account().join(format!("projects/p/{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let line = json!({ "type": "user", "cwd": lab.root.join("project"),
+                       "message": { "role": "user", "content": "đổi màu nút" } });
+    std::fs::write(file, format!("{line}\n")).unwrap();
+
+    let query = json!({ "query": "màu nút" });
+    let found = request(&mut ws, "f", "history.search", query).await;
+    let items = found["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{found}");
+    assert_eq!(items[0]["hitId"], format!("s:{id}"));
+    let hit = json!({ "hitId": items[0]["hitId"] });
+    let read = request(&mut ws, "r", "history.read", hit).await;
+    assert_eq!(read["data"]["items"][0]["text"], "đổi màu nút", "{read}");
+    lab.end().await;
+}

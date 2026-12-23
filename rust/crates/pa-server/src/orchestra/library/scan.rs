@@ -22,7 +22,7 @@ pub(super) struct Entry {
 /// Where one set of entries comes from.
 struct Origin {
     source: Source,
-    /// In every item id, so that `library.read` finds the project again.
+    /// In every item id, so that `library.read` finds the folder again.
     tag: String,
     /// A project's files must stay inside it: a repository must not make the app show others.
     inside: Option<PathBuf>,
@@ -38,8 +38,8 @@ impl Origin {
     }
 }
 
-/// The project's entries first, then the user's; each by name.
-pub(super) fn entries(claude_home: &Path, project: Option<(String, PathBuf)>) -> Vec<Entry> {
+/// The project's entries first, then the user's; each by name. `user` is a tag and a config folder.
+pub(super) fn entries(user: (String, PathBuf), project: Option<(String, PathBuf)>) -> Vec<Entry> {
     let mut found = Vec::new();
     if let Some((id, folder)) = project
         && let Ok(inside) = folder.canonicalize()
@@ -53,10 +53,10 @@ pub(super) fn entries(claude_home: &Path, project: Option<(String, PathBuf)>) ->
     }
     let origin = Origin {
         source: Source::User,
-        tag: "user".to_owned(),
+        tag: user.0,
         inside: None,
     };
-    collect(claude_home, &origin, &mut found);
+    collect(&user.1, &origin, &mut found);
     found.sort_by(|a, b| {
         let key = |e: &Entry| (e.item.source != Source::Project, e.item.name.clone());
         key(a).cmp(&key(b))
@@ -64,9 +64,16 @@ pub(super) fn entries(claude_home: &Path, project: Option<(String, PathBuf)>) ->
     found
 }
 
-/// The conductor a project item's id names.
+/// The tag of what the account of a conductor has.
+pub(super) fn account_tag(conductor: &str) -> String {
+    format!("account:{conductor}")
+}
+
+/// The conductor an item's id names.
 pub(super) fn conductor_of(item_id: &str) -> Option<&str> {
-    item_id.strip_prefix("project:")?.split(':').next()
+    let (tag, rest) = item_id.split_once(':')?;
+    let named = matches!(tag, "project" | "account");
+    rest.split(':').next().filter(|_| named)
 }
 
 fn collect(base: &Path, origin: &Origin, found: &mut Vec<Entry>) {

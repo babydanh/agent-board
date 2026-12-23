@@ -28,7 +28,7 @@ pub struct Chosen {
 }
 
 /// What the file lists; nothing when there is no file.
-fn listed(file: &Path) -> Result<Vec<Chosen>, &'static str> {
+pub(crate) fn listed(file: &Path) -> Result<Vec<Chosen>, &'static str> {
     let bytes = match fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

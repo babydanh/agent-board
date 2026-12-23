@@ -3,14 +3,16 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pa_domain::company::pool::parse_iso_millis;
 use pa_domain::company::session_log::is_session_log_id;
+use pa_orchestra::conductor::Chosen;
 use pa_orchestra::contract::{PastKind, PastLine};
 use serde_json::Value;
 
 use super::files::{self, Found};
+use crate::orchestra::shared::redact::redact;
 
 /// What of a tool's input says what the call was about.
 const SUBJECT_KEYS: [&str; 6] = [
@@ -23,18 +25,40 @@ const SUBJECT_KEYS: [&str; 6] = [
 ];
 const TITLE_CHARS: usize = 80;
 
+/// A config folder of Claude Code.
+pub(in crate::orchestra) struct Home {
+    pub(in crate::orchestra) dir: PathBuf,
+    /// Whose it is; `None`: the standard one.
+    pub(in crate::orchestra) account: Option<Chosen>,
+}
+
 /// One session file that holds a conversation.
 pub(in crate::orchestra) struct Session {
     pub(in crate::orchestra) id: String,
     pub(in crate::orchestra) folder: String,
+    /// Without what looks like a secret.
     pub(in crate::orchestra) title: String,
     pub(in crate::orchestra) file: Found,
+    /// The account whose folder it is in.
+    pub(in crate::orchestra) account: Option<Chosen>,
 }
 
-/// The newest sessions under `claude_home`.
-pub(in crate::orchestra) fn sessions(claude_home: &Path) -> Vec<Session> {
-    let found = files::newest(&claude_home.join("projects"));
-    found.into_iter().filter_map(session).collect()
+/// The newest sessions under each of `homes`, newest first; of copies the newest.
+pub(in crate::orchestra) fn sessions(homes: &[Home]) -> Vec<Session> {
+    let of_home = |home: &Home| {
+        let found = files::newest(&home.dir.join("projects"));
+        let account = home.account.clone();
+        let sessions = found.into_iter().filter_map(session);
+        sessions.map(move |found| Session {
+            account: account.clone(),
+            ..found
+        })
+    };
+    let mut all: Vec<Session> = homes.iter().flat_map(of_home).collect();
+    all.sort_by_key(|session| std::cmp::Reverse(session.file.modified));
+    let mut seen = HashSet::new();
+    all.retain(|session| seen.insert(session.id.clone()));
+    all
 }
 
 fn session(file: Found) -> Option<Session> {
@@ -54,14 +78,15 @@ fn session(file: Found) -> Option<Session> {
         folder,
         title: title(&first.text),
         file,
+        account: None,
     })
 }
 
-/// The first line of what was asked.
+/// The first line of what was asked, redacted first: a secret cut short no longer looks like one.
 pub(super) fn title(text: &str) -> String {
     let line = text.lines().find(|line| !line.trim().is_empty());
     let line = line.unwrap_or_default().trim();
-    line.chars().take(TITLE_CHARS).collect()
+    redact(line).chars().take(TITLE_CHARS).collect()
 }
 
 /// The conversation of a session file, in reading order.

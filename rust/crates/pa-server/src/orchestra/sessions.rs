@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pa_orchestra::conductor::Chosen;
 use pa_orchestra::contract::PastLine;
 use pa_orchestra::contract::sessions::{List, Read, Session, Source, Take, Taken};
 use pa_orchestra::wire::Engine;
@@ -54,6 +55,8 @@ struct Sessions {
 struct Listed {
     session: Session,
     at: Place,
+    /// The account whose folder it is in; `None` is the standard one.
+    account: Option<Chosen>,
     /// It may run although nothing says so.
     doubt: bool,
 }
@@ -80,30 +83,57 @@ fn millis(time: SystemTime) -> i64 {
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// Where Claude Code keeps its sessions: its standard folder and those of the listed accounts, each
+/// once. Reads the disk.
+pub(super) fn homes(context: &Context) -> Vec<claude::Home> {
+    let standard = claude::Home {
+        dir: context.config.claude_home.clone(),
+        account: None,
+    };
+    let listed = context.service.claude_accounts().into_iter();
+    let listed = listed.map(|account| claude::Home {
+        dir: PathBuf::from(&account.dir),
+        account: Some(account),
+    });
+    let mut seen = HashSet::new();
+    std::iter::once(standard)
+        .chain(listed)
+        .filter(|home| seen.insert(home.dir.canonicalize().unwrap_or(home.dir.clone())))
+        .collect()
+}
+
 /// The sessions on disk, without the app's own.
-fn on_disk(home: &Path, claude_home: &Path) -> Vec<Listed> {
-    let running = claude::running(claude_home, process::alive());
+fn on_disk(home: &Path, homes: &[claude::Home]) -> Vec<Listed> {
+    let alive = process::alive();
+    let running = homes.iter().map(|home| claude::running(&home.dir, &alive));
+    let running: Vec<claude::Running> = running.collect();
+    let runs = |id: &str| running.iter().any(|r| r.ids.contains(id));
+    let doubt = running.iter().any(|r| r.doubt);
     let fresh = |time: SystemTime| time.elapsed().is_ok_and(|age| age < LIVE_AGE);
     let own = own(home);
     let listed = |found: claude::Session, engine, at: fn(PathBuf) -> Place| Listed {
         session: Session {
-            live: running.ids.contains(&found.id) || fresh(found.file.modified),
+            live: runs(&found.id) || fresh(found.file.modified),
             updated_at: millis(found.file.modified),
             engine,
-            title: redact(&found.title),
+            title: found.title,
             folder: found.folder,
             source: Source::Terminal,
             session_id: found.id,
         },
         at: at(found.file.path),
-        doubt: engine == Engine::Claude && running.doubt,
+        account: found.account,
+        doubt: engine == Engine::Claude && doubt,
     };
-    let claude = claude::sessions(claude_home)
+    let claude = claude::sessions(homes)
         .into_iter()
         .filter(|found| !own.contains(&found.id))
         .map(|found| listed(found, Engine::Claude, Place::Claude));
+    // omp's files are named `<time>_<id>`.
+    let id = |name: &str| Some(name.split_once('_')?.1.to_owned());
     let omp = omp::sessions(home)
         .into_iter()
+        .filter(|found| !id(&found.id).is_some_and(|id| own.contains(&id)))
         .map(|found| listed(found, Engine::Omp, Place::Omp));
     claude.chain(omp).collect()
 }
@@ -128,6 +158,7 @@ fn join(mut listed: Vec<Listed>, agents: Vec<herdr::Agent>) -> Vec<Listed> {
                 live: true,
             },
             at: Place::Pane(agent.pane),
+            account: None,
             doubt: false,
         });
     }
@@ -138,8 +169,9 @@ fn join(mut listed: Vec<Listed>, agents: Vec<herdr::Agent>) -> Vec<Listed> {
 impl Sessions {
     async fn all(&self) -> Result<Vec<Listed>, String> {
         let config = &self.context.config;
-        let (home, claude_home) = (config.home.clone(), config.claude_home.clone());
-        let disk = tokio::task::spawn_blocking(move || on_disk(&home, &claude_home));
+        let context = Arc::clone(&self.context);
+        let disk = move || on_disk(&context.config.home, &homes(&context));
+        let disk = tokio::task::spawn_blocking(disk);
         let agents = self.herdr.agents(config.herdr.as_ref());
         let (disk, agents) = tokio::join!(disk, agents);
         Ok(join(disk.map_err(|error| error.to_string())?, agents))
@@ -191,9 +223,11 @@ impl Sessions {
             return Err(ONLY_CLAUDE.to_owned());
         }
         let service = &self.context.service;
-        let id = service
-            .adopt(&wanted.name, found.folder, &found.session_id)
-            .await?;
+        let (name, folder, session) = (&wanted.name, found.folder, &found.session_id);
+        let id = match listed.account {
+            Some(account) => service.adopt_with(account, name, folder, session).await?,
+            None => service.adopt(name, folder, session).await?,
+        };
         data(Taken { id })
     }
 }

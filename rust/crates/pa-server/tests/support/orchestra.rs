@@ -104,6 +104,17 @@ impl Lab {
         self.dial(self.token(), &[]).await.unwrap()
     }
 
+    /// Lists the account "Công ty"; its config folder.
+    pub fn account(&self) -> PathBuf {
+        let dir = self.root.join("claude-work");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = self.root.join("home/.pixel-agents/orchestra-accounts.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let list = json!([{ "name": "Công ty", "dir": dir }]);
+        std::fs::write(file, list.to_string()).unwrap();
+        dir
+    }
+
     /// A socket past its snapshot, with one conductor.
     pub async fn with_conductor(&self) -> Ws {
         let mut ws = self.connect().await;

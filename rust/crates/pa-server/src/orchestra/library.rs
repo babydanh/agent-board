@@ -34,10 +34,13 @@ struct Library {
 impl Library {
     /// The entries of the user and, with a conductor, of its project.
     async fn scan(&self, id: Option<&str>) -> Result<Vec<scan::Entry>, String> {
-        let claude_home = self.context.config.claude_home.clone();
-        let conductor = id.and_then(|id| self.context.service.orchestra(id));
+        let Context { config, service } = &*self.context;
+        // The folder the conductor's program reads: that of its account, when it has one.
+        let account = id.and_then(|id| Some((scan::account_tag(id), service.account_folder(id)?)));
+        let user = account.unwrap_or_else(|| ("user".to_owned(), config.claude_home.clone()));
+        let conductor = id.and_then(|id| service.orchestra(id));
         let project = conductor.map(|o| (o.id, PathBuf::from(o.folder)));
-        let scanned = tokio::task::spawn_blocking(move || scan::entries(&claude_home, project));
+        let scanned = tokio::task::spawn_blocking(move || scan::entries(user, project));
         scanned.await.map_err(|error| error.to_string())
     }
 

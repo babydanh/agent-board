@@ -11,7 +11,7 @@ use pa_orchestra::contract::{PastKind, PastLine};
 use pa_orchestra::wire::{ChatBody, Orchestra};
 
 use super::feature::{Answer, Context, Feature, Request, Spec, Task, UNKNOWN_COMMAND, data};
-use super::sessions::claude;
+use super::sessions::{claude, homes};
 use super::shared::paging::{page, page_back};
 
 pub(super) const SPEC: Spec = Spec {
@@ -48,10 +48,10 @@ impl History {
         let mut hits = search::conductors(&self.context.service.orchestras(), &needle);
         hits.retain(|hit| takes(hit.kind));
         if takes(HitKind::Session) {
-            let claude_home = self.context.config.claude_home.clone();
-            let orchestras = self.context.service.orchestras();
+            let context = Arc::clone(&self.context);
             let needle = needle.clone();
-            let older = move || older::search(&claude_home, &orchestras, &needle);
+            let older =
+                move || older::search(&homes(&context), &context.service.orchestras(), &needle);
             hits.extend(tokio::task::spawn_blocking(older).await.unwrap_or_default());
         }
         if takes(HitKind::Activity) {
@@ -73,10 +73,9 @@ impl History {
     }
 
     async fn session(&self, id: String) -> Result<Vec<PastLine>, String> {
-        let claude_home = self.context.config.claude_home.clone();
-        let orchestras = self.context.service.orchestras();
+        let context = Arc::clone(&self.context);
         let read = move || {
-            let file = older::file(&claude_home, &orchestras, &id)?;
+            let file = older::file(&homes(&context), &context.service.orchestras(), &id)?;
             Some(claude::conversation(&file))
         };
         let lines = tokio::task::spawn_blocking(read).await;

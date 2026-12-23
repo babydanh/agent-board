@@ -88,6 +88,36 @@ async fn the_project_and_the_user_offer_their_skills_and_prompts() {
     lab.end().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conductor_on_an_account_is_offered_what_that_account_has() {
+    let (lab, mut ws) = lab().await;
+    lab.account();
+    put(&lab, "claude-work/commands/bill.md", "Lập hoá đơn");
+    let choose = json!({ "id": "o1", "account": "Công ty" });
+    let chosen = request(&mut ws, "c", "accounts.choose", choose).await;
+    assert_ne!(chosen["type"], "refused", "{chosen}");
+
+    let all = request(&mut ws, "a", "library.list", json!({ "id": "o1" })).await;
+    let pair = |name: &str, source: &str| (name.to_owned(), source.to_owned());
+    assert_eq!(
+        names(&all),
+        [
+            pair("deploy", "project"),
+            pair("fix", "project"),
+            pair("bill", "user"),
+        ],
+        "{all}"
+    );
+    let item = json!({ "itemId": all["data"]["items"][2]["itemId"] });
+    let read = request(&mut ws, "r", "library.read", item).await;
+    assert_eq!(read["data"]["text"], "Lập hoá đơn", "{read}");
+
+    let standard = request(&mut ws, "n", "library.list", json!({})).await;
+    let ours = [pair("ship", "user"), pair("vn:review", "user")];
+    assert_eq!(names(&standard), ours);
+    lab.end().await;
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_cannot_point_at_a_file_outside_it() {

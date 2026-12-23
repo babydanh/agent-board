@@ -7,8 +7,7 @@ use pa_orchestra::contract::history::{Hit, HitKind};
 use pa_orchestra::wire::Orchestra;
 
 use super::search::snippet;
-use crate::orchestra::sessions::claude;
-use crate::orchestra::shared::redact::redact;
+use crate::orchestra::sessions::claude::{self, Home};
 
 /// Newest sessions of those projects that are searched.
 const MAX_SESSIONS: usize = 40;
@@ -19,7 +18,7 @@ struct Ours {
     session: claude::Session,
 }
 
-fn ours(claude_home: &Path, orchestras: &[Orchestra]) -> Vec<Ours> {
+fn ours(homes: &[Home], orchestras: &[Orchestra]) -> Vec<Ours> {
     let folder = |text: &str| Path::new(text).canonicalize().ok();
     let projects: Vec<(&str, PathBuf)> = orchestras
         .iter()
@@ -30,7 +29,7 @@ fn ours(claude_home: &Path, orchestras: &[Orchestra]) -> Vec<Ours> {
         let (id, _) = projects.iter().find(|(_, project)| *project == at)?;
         Some((*id).to_owned())
     };
-    claude::sessions(claude_home)
+    claude::sessions(homes)
         .into_iter()
         .filter_map(|session| {
             Some(Ours {
@@ -43,8 +42,8 @@ fn ours(claude_home: &Path, orchestras: &[Orchestra]) -> Vec<Ours> {
 }
 
 /// One hit per session that holds `needle`: its newest line that does.
-pub(super) fn search(claude_home: &Path, orchestras: &[Orchestra], needle: &str) -> Vec<Hit> {
-    ours(claude_home, orchestras)
+pub(super) fn search(homes: &[Home], orchestras: &[Orchestra], needle: &str) -> Vec<Hit> {
+    ours(homes, orchestras)
         .into_iter()
         .filter_map(|found| {
             let lines = claude::conversation(&found.session.file.path);
@@ -55,7 +54,7 @@ pub(super) fn search(claude_home: &Path, orchestras: &[Orchestra], needle: &str)
             Some(Hit {
                 hit_id: Some(format!("s:{}", found.session.id)),
                 kind: HitKind::Session,
-                title: redact(&found.session.title),
+                title: found.session.title,
                 snippet,
                 at,
                 id: Some(found.conductor),
@@ -66,8 +65,8 @@ pub(super) fn search(claude_home: &Path, orchestras: &[Orchestra], needle: &str)
 }
 
 /// The file of a session that a search could have named.
-pub(super) fn file(claude_home: &Path, orchestras: &[Orchestra], id: &str) -> Option<PathBuf> {
-    let found = ours(claude_home, orchestras);
+pub(super) fn file(homes: &[Home], orchestras: &[Orchestra], id: &str) -> Option<PathBuf> {
+    let found = ours(homes, orchestras);
     let found = found.into_iter().find(|found| found.session.id == id)?;
     Some(found.session.file.path)
 }

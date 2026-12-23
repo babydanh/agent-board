@@ -40,6 +40,7 @@ fn session(file: Found) -> Option<Session> {
         folder,
         title: name,
         file,
+        account: None,
     })
 }
 

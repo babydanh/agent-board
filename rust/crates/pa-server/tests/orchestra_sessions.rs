@@ -32,6 +32,10 @@ fn claude_file(lab: &Lab, id: &str) -> PathBuf {
 
 /// A Claude Code session of a terminal in `folder`.
 fn claude_session(lab: &Lab, id: &str, folder: &str) {
+    session_at(&claude_file(lab, id), lab, folder);
+}
+
+fn session_at(file: &Path, lab: &Lab, folder: &str) {
     let folder = lab.root.join(folder);
     std::fs::create_dir_all(&folder).unwrap();
     let line = |kind: &str, content: Value| {
@@ -41,7 +45,7 @@ fn claude_session(lab: &Lab, id: &str, folder: &str) {
     let meta = json!({ "type": "user", "isMeta": true, "cwd": folder,
                        "message": { "role": "user", "content": "not said" } });
     put(
-        &claude_file(lab, id),
+        file,
         &[
             json!({ "type": "queue-operation", "content": "x" }),
             meta,
@@ -113,6 +117,81 @@ async fn a_terminal_session_is_listed_read_and_taken_over() {
     lab.end().await;
 }
 
+/// The folder of an account keeps its own sessions: `--resume` finds one only there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_of_an_account_goes_on_with_that_account() {
+    let lab = Lab::new().await;
+    let account = lab.account();
+    session_at(
+        &account.join(format!("projects/p/{ONE}.jsonl")),
+        &lab,
+        "other",
+    );
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let items = list(&mut ws, "l").await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let read = request(&mut ws, "r", "sessions.read", json!({ "sessionId": ONE })).await;
+    assert_eq!(read["data"]["items"][1]["text"], "Đã sửa", "{read}");
+
+    let take = json!({ "sessionId": ONE, "name": "Sóc" });
+    let taken = request(&mut ws, "t", "sessions.take", take).await;
+    let id = taken["data"]["id"].as_str().expect("an id").to_owned();
+    let send = json!({ "type": "send", "id": id, "text": "ECHO tiếp" });
+    ask(&mut ws, "s", &send).await;
+    let done = until(&mut ws, |m| {
+        m["orchestra"]["state"] == "idle"
+            && m["orchestra"]["chat"]
+                .as_array()
+                .is_some_and(|c| c.len() == 2)
+    })
+    .await;
+    assert_eq!(done["orchestra"]["account"]["name"], "Công ty");
+    let noted = |name: &str| std::fs::read_to_string(lab.root.join("other").join(name)).unwrap();
+    assert!(noted("argv.log").contains(&format!("\"--resume\",\"{ONE}\"")));
+    assert_eq!(noted("config.log").trim(), json!(account).to_string());
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_runs_under_an_account_is_refused() {
+    let lab = Lab::new().await;
+    let account = lab.account();
+    session_at(
+        &account.join(format!("projects/p/{ONE}.jsonl")),
+        &lab,
+        "one",
+    );
+    let record = json!({ "pid": std::process::id(), "sessionId": ONE });
+    put(&account.join("sessions/1.json"), &[record]);
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let take = json!({ "sessionId": ONE, "name": "Sóc" });
+    let refused = request(&mut ws, "t", "sessions.take", take).await;
+    let message = refused["message"].as_str().unwrap_or_default();
+    assert!(message.contains("đang chạy"), "{refused}");
+    lab.end().await;
+}
+
+/// Cut first, half a key would no longer look like one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_at_the_end_of_a_title_is_hidden_before_the_title_is_cut() {
+    let lab = Lab::new().await;
+    let folder = lab.root.join("other");
+    std::fs::create_dir_all(&folder).unwrap();
+    let asked = format!("{} ghp_{}", "x".repeat(60), "b2".repeat(15));
+    put(
+        &claude_file(&lab, ONE),
+        &[json!({ "type": "user", "cwd": folder,
+                  "message": { "role": "user", "content": asked } })],
+    );
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let items = list(&mut ws, "l").await;
+    assert_eq!(items[0]["title"], format!("{} [đã che]", "x".repeat(60)));
+    lab.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_still_runs_is_refused() {
     let lab = Lab::new().await;
@@ -172,6 +251,30 @@ async fn the_apps_own_sessions_and_made_up_ids_are_not_offered() {
         let gone = request(&mut ws, &format!("r{n}"), "sessions.read", params).await;
         assert_eq!(gone["type"], "refused", "{gone}");
     }
+    lab.end().await;
+}
+
+/// omp names the file "<time>_<id>"; the app keeps the id alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_apps_own_omp_sessions_are_not_offered() {
+    let lab = Lab::new().await;
+    for (time, id) in [("2026-12-23T03-59-00-000Z", ONE), ("2026-12-23T04", TWO)] {
+        let file = format!("home/.omp/agent/sessions/-p/{time}_{id}.jsonl");
+        let header = json!({ "type": "session", "cwd": lab.root.join("project"), "title": id });
+        put(&lab.root.join(file), &[header]);
+    }
+    let saved = json!({ "next": 2, "orchestras": [{ "id": "o1", "name": "Cáo",
+        "folder": lab.root.join("project"), "look": 0, "session": ONE, "next": 1,
+        "jobs": [], "chat": [], "engine": "omp" }] });
+    put(
+        &lab.root.join("home/.pixel-agents/orchestra.json"),
+        &[saved],
+    );
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let items = list(&mut ws, "l").await;
+    let titles: Vec<&Value> = items.iter().map(|item| &item["title"]).collect();
+    assert_eq!(titles, [TWO]);
     lab.end().await;
 }
 

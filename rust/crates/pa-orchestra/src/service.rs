@@ -224,6 +224,19 @@ impl Service {
         self.with(id, |conductor, _| conductor.choose_account(account))
     }
 
+    /// The accounts of Claude Code the user listed; none while the list cannot be read.
+    #[must_use]
+    pub fn claude_accounts(&self) -> Vec<Chosen> {
+        accounts::listed(&self.beside(accounts::FILE)).unwrap_or_default()
+    }
+
+    /// The config folder of the account a conductor uses; `None` is the standard one.
+    #[must_use]
+    pub fn account_folder(&self, id: &str) -> Option<PathBuf> {
+        let mut state = lock(&self.state);
+        state.find(id)?.account_dir().map(PathBuf::from)
+    }
+
     fn account(&self, engine: Engine, id: Option<&str>) -> Result<Option<Chosen>, &'static str> {
         accounts::chosen(&self.beside(accounts::FILE), engine, id)
     }
@@ -245,7 +258,22 @@ impl Service {
         folder: String,
         session: &str,
     ) -> Result<String, String> {
-        self.create(name, folder, Some(session)).await
+        self.create(name, folder, Some((session, None))).await
+    }
+
+    /// As [`Service::adopt`], for a session in the folder of `account`: only there it goes on.
+    ///
+    /// # Errors
+    /// As for `adopt`.
+    pub async fn adopt_with(
+        self: &Arc<Self>,
+        account: Chosen,
+        name: &str,
+        folder: String,
+        session: &str,
+    ) -> Result<String, String> {
+        let taken = Some((session, Some(account)));
+        self.create(name, folder, taken).await
     }
 
     /// One conductor, as clients see it.
@@ -268,7 +296,7 @@ impl Service {
         self: &Arc<Self>,
         name: &str,
         folder: String,
-        session: Option<&str>,
+        taken: Option<(&str, Option<Chosen>)>,
     ) -> Result<String, String> {
         let name = valid_name(name)?;
         let folder = tokio::task::spawn_blocking(move || real_folder(&folder)).await;
@@ -289,7 +317,9 @@ impl Service {
         let id = format!("o{}", state.next);
         state.next += 1;
         let mut conductor = Conductor::new(&id, &name, &folder, look);
-        if let Some(session) = session {
+        if let Some((session, account)) = taken {
+            // First: another account forgets the session.
+            conductor.choose_account(account)?;
             conductor.adopt(session);
         }
         state.conductors.push(conductor);
