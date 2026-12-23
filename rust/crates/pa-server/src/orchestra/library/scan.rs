@@ -28,6 +28,16 @@ struct Origin {
     inside: Option<PathBuf>,
 }
 
+impl Origin {
+    fn holds(&self, path: &Path) -> bool {
+        let Some(inside) = &self.inside else {
+            return true;
+        };
+        path.canonicalize()
+            .is_ok_and(|real| real.starts_with(inside))
+    }
+}
+
 /// The project's entries first, then the user's; each by name.
 pub(super) fn entries(claude_home: &Path, project: Option<(String, PathBuf)>) -> Vec<Entry> {
     let mut found = Vec::new();
@@ -72,11 +82,20 @@ fn collect(base: &Path, origin: &Origin, found: &mut Vec<Entry>) {
 
 /// A prompt in a subfolder is called `folder:name`, as Claude Code calls it.
 fn commands(folder: &Path, prefix: &str, origin: &Origin, depth: usize, found: &mut Vec<Entry>) {
+    // A project's folder may be a link out of it.
+    if !origin.holds(folder) {
+        return;
+    }
     for path in children(folder) {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if path.is_dir() && depth > 0 {
+        // A link of a project can also lead in circles: its folders are not walked.
+        let linked = origin.inside.is_some() && path.is_symlink();
+        if path.is_dir() {
+            if depth == 0 || linked {
+                continue;
+            }
             let prefix = format!("{prefix}{name}:");
             commands(&path, &prefix, origin, depth - 1, found);
         } else if let Some(stem) = name.strip_suffix(".md") {
@@ -96,9 +115,7 @@ fn entry(origin: &Origin, kind: ItemKind, name: &str, path: PathBuf) -> Option<E
     if name.is_empty() || name.contains(char::is_whitespace) {
         return None;
     }
-    if let Some(inside) = &origin.inside
-        && !path.canonicalize().ok()?.starts_with(inside)
-    {
+    if !origin.holds(&path) {
         return None;
     }
     let (text, _) = head(&path, HEAD_BYTES)?;

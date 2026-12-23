@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
@@ -20,6 +21,7 @@ use tokio::time::Instant;
 use tower_http::services::ServeDir;
 use url::form_urlencoded;
 
+use super::capped::Capped;
 use super::links::{Links, Refused, Seat, Server};
 use super::view::shown;
 use crate::auth;
@@ -29,6 +31,12 @@ use crate::orchestra::POLICY;
 const MAX_FRAME_BYTES: usize = 4 * 1024;
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// Sockets of the link at once, pages and viewers together: a proxy may open it to anyone, and
+/// the app's own server shares the process's file handles.
+const MAX_SOCKETS: usize = 256;
+/// How often a link looks whether its conductor still exists, at most.
+const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 const UNKNOWN_LINK: u16 = 4404;
 const ENDED: u16 = 4410;
@@ -59,8 +67,12 @@ pub(super) fn open(
     };
     let ending = Arc::downgrade(links);
     let expire = |token: String| {
+        let gone = removed(Arc::clone(service), conductor.to_owned());
         let task = tokio::spawn(async move {
-            tokio::time::sleep(lasts).await;
+            tokio::select! {
+                () = tokio::time::sleep(lasts) => {}
+                () = gone => {}
+            }
             if let Some(links) = ending.upgrade() {
                 links.end_token(&token);
             }
@@ -68,6 +80,17 @@ pub(super) fn open(
         task.abort_handle()
     };
     links.add(conductor, lasts, listen, expire)
+}
+
+/// Returns when the conductor is no more.
+async fn removed(service: Arc<Service>, conductor: String) {
+    let mut changes = service.changes();
+    while service.orchestra(&conductor).is_some() {
+        tokio::time::sleep(LOOK_EVERY).await;
+        if changes.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 fn start(gate: Arc<Gate>, page: &Path) -> std::io::Result<Server> {
@@ -81,7 +104,8 @@ fn start(gate: Arc<Gate>, page: &Path) -> std::io::Result<Server> {
         .layer(middleware::from_fn(headers))
         .with_state(gate);
     let task = tokio::spawn(async move {
-        if let Err(error) = axum::serve(listener, router).await {
+        let sockets = Capped::new(listener, MAX_SOCKETS);
+        if let Err(error) = axum::serve(sockets, router).await {
             eprintln!("[Orchestra] the shared link stopped: {error}");
         }
     });
@@ -117,11 +141,12 @@ async fn socket(
     }
     let query = uri.query().unwrap_or_default().as_bytes();
     let token = form_urlencoded::parse(query).find(|(name, _)| name == "token");
-    let entered = gate.links.enter(&token.unwrap_or_default().1);
+    let token = token.unwrap_or_default().1.into_owned();
     ws.max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| async move {
-            match entered {
+            // Only a socket that opened takes a seat: one lost on the way would keep it.
+            match gate.links.enter(&token) {
                 Ok(seat) => watch(socket, &gate, seat).await,
                 Err(Refused::Unknown) => close(socket, UNKNOWN_LINK).await,
                 Err(Refused::Full) => close(socket, FULL).await,
@@ -177,9 +202,17 @@ async fn follow(socket: &mut WebSocket, gate: &Gate, seat: &mut Seat) -> bool {
         return false;
     }
     let mut due: Option<Instant> = None;
+    // A viewer that is gone without a word is found by writing to it.
+    let mut ping = tokio::time::interval(PING_EVERY);
     loop {
         tokio::select! {
             _ = seat.ended.changed() => return true,
+            _ = ping.tick() => {
+                let pinged = socket.send(Message::Ping(Bytes::new()));
+                if !matches!(tokio::time::timeout(SEND_TIMEOUT, pinged).await, Ok(Ok(()))) {
+                    return false;
+                }
+            }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     if !refuse(socket, text.as_str()).await {

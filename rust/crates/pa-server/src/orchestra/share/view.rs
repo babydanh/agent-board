@@ -27,7 +27,8 @@ fn ask(ask: &mut Ask) {
 
 fn job(job: &mut Job) {
     hide(&mut job.title);
-    job.tail.iter_mut().for_each(hide);
+    // The last lines are its commands and their output, asked about or not.
+    job.tail.clear();
     job.branch.iter_mut().for_each(hide);
     job.folder = None;
     job.ask.iter_mut().for_each(ask);

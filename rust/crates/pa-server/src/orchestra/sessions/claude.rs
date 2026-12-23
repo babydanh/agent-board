@@ -140,23 +140,42 @@ fn said(text: &str) -> Option<String> {
     shown.then(|| text.to_owned())
 }
 
-/// The sessions that have a running process on record. `running` says whether a process is alive.
-pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> HashSet<String> {
+/// The sessions that have a running process on record.
+pub(super) struct Running {
+    pub(super) ids: HashSet<String>,
+    /// A record of a running process could not be read: any session may be its.
+    pub(super) doubt: bool,
+}
+
+/// `running` says whether a process is alive.
+pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> Running {
+    let mut found = Running {
+        ids: HashSet::new(),
+        doubt: false,
+    };
     let entries = fs::read_dir(claude_home.join("sessions"));
-    entries
-        .into_iter()
-        .flatten()
-        .flatten()
+    let paths = entries.into_iter().flatten().flatten();
+    // Only the records: the files beside them hold keys and are never opened.
+    let records = paths
         .map(|entry| entry.path())
-        // Only the records: the files beside them hold keys and are never opened.
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .filter_map(|path| serde_json::from_slice::<Value>(&fs::read(path).ok()?).ok())
-        .filter(|record| {
-            let pid = record["pid"]
-                .as_u64()
-                .and_then(|pid| u32::try_from(pid).ok());
-            pid.is_some_and(&running)
-        })
-        .filter_map(|record| record["sessionId"].as_str().map(str::to_owned))
-        .collect()
+        .filter(|path| path.extension().is_some_and(|e| e == "json"));
+    for path in records {
+        let record = fs::read(&path).ok();
+        let record: Option<Value> = record.and_then(|b| serde_json::from_slice(&b).ok());
+        let Some(record) = record else {
+            // Its name is the process's id; a removed record is a process that has ended.
+            let pid = path
+                .file_stem()
+                .and_then(|stem| stem.to_str()?.parse().ok());
+            found.doubt |= path.exists() && pid.is_some_and(&running);
+            continue;
+        };
+        let pid = record["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+        if pid.is_some_and(&running)
+            && let Some(id) = record["sessionId"].as_str()
+        {
+            found.ids.insert(id.to_owned());
+        }
+    }
+    found
 }

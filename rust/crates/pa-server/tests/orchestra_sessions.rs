@@ -137,6 +137,23 @@ async fn a_session_that_still_runs_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_taken_over_while_a_running_record_cannot_be_read() {
+    let lab = Lab::new().await;
+    claude_session(&lab, ONE, "one");
+    // Half written by a process that runs: it may be this very session.
+    let name = format!("home/.claude/sessions/{}.json", std::process::id());
+    let record = lab.root.join(name);
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "{\"pid\":").unwrap();
+    let mut ws = lab.connect().await;
+    until(&mut ws, |m| m["type"] == "snapshot").await;
+    let take = json!({ "sessionId": ONE, "name": "Sóc" });
+    let refused = request(&mut ws, "t", "sessions.take", take).await;
+    assert_eq!(refused["type"], "refused", "{refused}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_apps_own_sessions_and_made_up_ids_are_not_offered() {
     let lab = Lab::new().await;
     claude_session(&lab, ONE, "project");

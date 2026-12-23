@@ -13,23 +13,29 @@ static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {
     [
         // A private key, also one that was cut off.
         (
-            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
+            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\z)",
             HIDDEN,
         ),
-        // The password of a URL.
-        (r"(://[^/\s:@]+:)[^/\s@]+@", "${1}[đã che]@"),
-        // A value after a name that says it is secret.
+        // The password of a URL, with or without a user name.
+        (r"(://[^/\s:@]*:)[^/\s@]+@", "${1}[đã che]@"),
+        // A value after a name that says it is secret; quotes may be escaped, as in `-d "{…}"`.
         (
-            r#"(?i)((?:[a-z0-9_]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d)(?:_[a-z0-9_]+)?|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:bearer|basic)\s+[^\s"',;]+|[^\s"',;&]+)"#,
+            r#"(?i)((?:[a-z0-9_]*(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|secret|token|passw(?:or)?d)(?:_[a-z0-9_]+)?|(?-i:[A-Z0-9_]+_(?:KEY|PASS|PWD))|authorization)\\?["']?\s*[:=]\s*)(?:\\"[^"\\]*\\"|"[^"]*"|'[^']*'|(?:bearer|basic|token|apikey)\s+[^\s"',;]+|[^\s"',;&]+)"#,
             "${1}[đã che]",
         ),
+        // The same given to a program.
+        (
+            r#"(?i)(--(?:password|passwd|token|secret|api-key)[= ]+)(?:"[^"]*"|'[^']*'|[^\s"']+)"#,
+            "${1}[đã che]",
+        ),
+        (r#"(\s(?:-u|--user)\s+["']?[^\s:"']+:)[^\s"']+"#, "${1}[đã che]"),
         (
             r"(?i)\b(bearer\s+)[a-z0-9._~+/=-]{8,}",
             "${1}[đã che]",
         ),
         // Shapes of well-known keys and tokens.
         (
-            r"\b(?:sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})",
+            r"\b(?:sk-[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|xapp-[A-Za-z0-9-]{16,}|gsk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})",
             HIDDEN,
         ),
     ]
@@ -92,6 +98,42 @@ mod tests {
         ] {
             let shown = redact(text);
             assert!(!shown.contains(secret), "{text} shown as {shown}");
+        }
+    }
+
+    #[test]
+    fn the_other_ways_a_secret_is_written_are_hidden_too() {
+        let token = |prefix: &str| format!("{prefix}{}", "a1B2".repeat(8));
+        let prefixed = [
+            "sk_live_", "rk_live_", "whsec_", "glpat-", "npm_", "hf_", "xapp-",
+        ];
+        let mut cases: Vec<(String, String)> = prefixed
+            .iter()
+            .map(|p| (format!("x {} y", token(p)), token(p)))
+            .collect();
+        let aws = format!("ASIA{}", "ABCD".repeat(4));
+        cases.push((aws.clone(), aws));
+        for (text, secret) in [
+            ("REDIS_URL=redis://:p4ssw0rd@host:6379", "p4ssw0rd"),
+            (r#"-d "{\"password\":\"hunter2\"}""#, "hunter2"),
+            ("Authorization: Token abc123def", "abc123def"),
+            ("STRIPE_KEY=abc123", "abc123"),
+            ("DB_PASS=abc123", "abc123"),
+            ("PRIVATE_KEY=0xdeadbeef", "deadbeef"),
+            ("secretKey: \"abc123\"", "abc123"),
+            ("mysql --password hunter2 db", "hunter2"),
+            ("curl -u admin:hunter2 https://h", "hunter2"),
+        ] {
+            cases.push((text.to_owned(), secret.to_owned()));
+        }
+        for (text, secret) in cases {
+            let shown = redact(&text);
+            assert!(!shown.contains(&secret), "{text} shown as {shown}");
+        }
+        let pgp = format!("-----BEGIN PGP {} KEY BLOCK-----\nabc\n", "PRIVATE");
+        assert_eq!(redact(&pgp), "[đã che]");
+        for text in ["docker run -u 1000 img", "sort_key=name", "bypass: true"] {
+            assert_eq!(redact(text), text);
         }
     }
 

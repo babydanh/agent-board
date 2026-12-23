@@ -3,6 +3,7 @@ use std::time::Duration;
 use pa_orchestra::contract::share::ShareState;
 
 use super::links::{Links, Refused, Server};
+use super::view::shown;
 
 fn server() -> Server {
     Server {
@@ -49,4 +50,19 @@ async fn a_new_link_replaces_the_old_one_and_twenty_is_the_most() {
         add(&links, "o1", minute).is_err(),
         "nothing opens after the end"
     );
+}
+
+/// A helper's command is in its job's last lines before anybody is asked about it.
+#[test]
+fn the_last_lines_of_a_job_stay_with_the_owner() {
+    let sample = include_str!("../../../../../../contract/orchestra/server-messages.json");
+    let messages: serde_json::Value = serde_json::from_str(sample).unwrap_or_default();
+    let orchestra = messages[0]["orchestras"][0].clone();
+    let orchestra = serde_json::from_value::<pa_orchestra::wire::Orchestra>(orchestra);
+    let Ok(mut orchestra) = orchestra else {
+        panic!("the sample has an orchestra");
+    };
+    orchestra.jobs[0].tail = vec!["Bash curl https://inner.test".to_owned()];
+    let seen = shown(orchestra);
+    assert!(seen.jobs.iter().all(|job| job.tail.is_empty()));
 }

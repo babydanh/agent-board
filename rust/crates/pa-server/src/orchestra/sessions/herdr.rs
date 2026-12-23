@@ -49,7 +49,7 @@ async fn start(settings: HerdrSettings) -> Option<(Services, Mirror)> {
         .await
         .ok()?;
     let connected = async {
-        while member(&mirror, "available") != true {
+        while member(&mirror, "snapshot")["available"] != true {
             tokio::time::sleep(STEP).await;
         }
     };
@@ -68,7 +68,7 @@ impl Herdr {
         let Some((_, mirror)) = self.connected(settings).await else {
             return Vec::new();
         };
-        agents(&member(mirror, "agents"))
+        of_replica(mirror)
     }
 
     /// What a pane shows now, as one line of a conversation.
@@ -95,6 +95,11 @@ impl Herdr {
             let _ = services.call("herdr.stop", json!([]), CALL_TIMEOUT).await;
         }
     }
+}
+
+fn of_replica(mirror: &Mirror) -> Vec<Agent> {
+    let roster = member(mirror, "snapshot");
+    agents(&roster["agents"])
 }
 
 /// The agents of the replica that run Claude Code or omp.
@@ -162,6 +167,14 @@ mod tests {
         assert_eq!(found[1].session.as_deref(), Some("omp:2026_b"));
         assert_eq!(found[1].title, "p2");
         assert_eq!(agents(&Value::Null).len(), 0);
+    }
+
+    #[test]
+    fn the_agents_are_read_from_the_replica_the_service_publishes() {
+        let roster = json!({ "available": true, "agents": [{ "paneId": "p1", "kind": "claude" }] });
+        let replica = json!({ "snapshot": roster });
+        let mirror = std::sync::Arc::new(std::sync::Mutex::new((0, replica)));
+        assert_eq!(of_replica(&mirror).len(), 1);
     }
 
     #[test]

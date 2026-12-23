@@ -195,6 +195,25 @@ async fn a_link_takes_eight_viewers_and_ends_with_the_app_or_the_conductor() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn removing_the_conductor_ends_a_link_nobody_looks_at() {
+    let (lab, mut ws, url) = shared().await;
+    let open = json!({ "type": "open", "topic": "share", "params": { "id": "o1" } });
+    ask(&mut ws, "w", &open).await;
+    until(&mut ws, |m| m["open"] == "w" && m["data"]["state"] == "on").await;
+    ask(&mut ws, "d", &json!({ "type": "remove", "id": "o1" })).await;
+    until(&mut ws, |m| m["open"] == "w" && m["data"]["state"] == "off").await;
+    let (port, _) = parts(&url);
+    tokio::time::timeout(WAIT, async {
+        while TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the port is free");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_link_stays_when_the_page_that_made_it_leaves() {
     let (lab, ws, url) = shared().await;
     drop(ws);

@@ -4,6 +4,7 @@
 //! user and never goes near it. What a viewer gets is [`view`]; whatever a viewer sends is refused.
 //! A link ends by hand, at its time, with its conductor and with the app.
 
+mod capped;
 mod links;
 mod listener;
 mod view;

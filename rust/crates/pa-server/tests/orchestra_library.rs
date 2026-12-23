@@ -98,3 +98,19 @@ async fn a_project_cannot_point_at_a_file_outside_it() {
     assert!(!names(&all).iter().any(|(name, _)| name == "leak"), "{all}");
     lab.end().await;
 }
+
+/// A repository can hold links that lead in circles or out of it: they are not walked.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn linked_folders_of_a_project_are_not_walked() {
+    let (lab, mut ws) = lab().await;
+    let commands = lab.root.join("project/.claude/commands");
+    std::os::unix::fs::symlink(".", commands.join("again")).unwrap();
+    let reply = request(&mut ws, "a", "library.list", json!({ "id": "o1" })).await;
+    let found = names(&reply);
+    assert!(
+        found.iter().all(|(name, _)| !name.starts_with("again")),
+        "{found:?}"
+    );
+    lab.end().await;
+}

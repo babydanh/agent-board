@@ -35,6 +35,7 @@ const LIVE_AGE: Duration = Duration::from_mins(2);
 
 const GONE: &str = "Không còn phiên này";
 const RUNNING: &str = "Phiên này đang chạy ở nơi khác, đóng nó trước";
+const DOUBT: &str = "Chưa rõ phiên này có đang chạy không, thử lại sau";
 const ONLY_CLAUDE: &str = "Chưa tiếp tục được phiên omp, chỉ xem";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
@@ -53,6 +54,8 @@ struct Sessions {
 struct Listed {
     session: Session,
     at: Place,
+    /// It may run although nothing says so.
+    doubt: bool,
 }
 
 enum Place {
@@ -84,7 +87,7 @@ fn on_disk(home: &Path, claude_home: &Path) -> Vec<Listed> {
     let own = own(home);
     let listed = |found: claude::Session, engine, at: fn(PathBuf) -> Place| Listed {
         session: Session {
-            live: running.contains(&found.id) || fresh(found.file.modified),
+            live: running.ids.contains(&found.id) || fresh(found.file.modified),
             updated_at: millis(found.file.modified),
             engine,
             title: redact(&found.title),
@@ -93,6 +96,7 @@ fn on_disk(home: &Path, claude_home: &Path) -> Vec<Listed> {
             session_id: found.id,
         },
         at: at(found.file.path),
+        doubt: engine == Engine::Claude && running.doubt,
     };
     let claude = claude::sessions(claude_home)
         .into_iter()
@@ -124,6 +128,7 @@ fn join(mut listed: Vec<Listed>, agents: Vec<herdr::Agent>) -> Vec<Listed> {
                 live: true,
             },
             at: Place::Pane(agent.pane),
+            doubt: false,
         });
     }
     listed.sort_by_key(|l| std::cmp::Reverse(l.session.updated_at));
@@ -174,7 +179,11 @@ impl Sessions {
     }
 
     async fn take(&self, wanted: Take) -> Answer {
-        let found = self.find(&wanted.session_id).await?.session;
+        let listed = self.find(&wanted.session_id).await?;
+        if listed.doubt {
+            return Err(DOUBT.to_owned());
+        }
+        let found = listed.session;
         if found.live {
             return Err(RUNNING.to_owned());
         }
