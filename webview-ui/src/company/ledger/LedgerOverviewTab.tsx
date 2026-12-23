@@ -134,7 +134,7 @@ export function LedgerOverviewTab({
           aria-label="Lọc theo công cụ"
           value={tool}
           onChange={(event) => setTool(event.target.value)}
-          className="ui-input !w-auto"
+          className="ui-input !w-auto shrink-0"
         >
           <option value="all">Mọi tool</option>
           <option value="omp">omp</option>

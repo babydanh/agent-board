@@ -416,7 +416,7 @@ function answer(send, message) {
   } else if (type === 'companyModelCatalogRequest')
     send({ type: 'companyModelCatalog', requestId, entries });
   else if (type === 'projectTreeRequest') send({ type: 'projectTreeSnapshot', requestId, nodes });
-  else if (type === 'fleetSnapshotRequest') send({ type: 'fleetSnapshot', requestId, ...fleet });
+  else if (type === 'fleetRequest') send({ type: 'fleetSnapshot', requestId, ...fleet });
   else if (answerPage(send, message)) return;
   else if (type.startsWith('ledger')) send({ type: 'ledgerCommandResult', requestId, ok: true });
   else if (type.startsWith('fleet')) send({ type: 'fleetCommandResult', requestId, ok: true });
@@ -493,6 +493,22 @@ const orchestras = [
   },
   { id: 'cu-meo', name: 'Cú Mèo', folder: FOLDER(4), look: 1, state: 'idle', jobs: [], chat: [] },
 ];
+const CONDUCTOR_REPLIES = {
+  'engines.list': {
+    engines: [
+      { id: 'claude', name: 'Claude Code', installed: true },
+      { id: 'omp', name: 'omp', installed: true },
+    ],
+  },
+  'accounts.list': {
+    accounts: [
+      { id: 'a1', name: 'chinh@example.com', engine: 'claude', state: 'ready', standard: true },
+      { id: 'a2', name: 'phu@example.com', engine: 'claude', state: 'limited', standard: false },
+    ],
+  },
+  'terminal.list': { terminals: [{ terminalId: 't1', title: 'web' }] },
+  'sessions.list': { items: [] },
+};
 const boardSockets = new WebSocketServer({ noServer: true }).on('connection', (socket) => {
   socket.on('message', (raw) =>
     answer((message) => socket.send(JSON.stringify(message)), JSON.parse(String(raw))),
@@ -501,8 +517,11 @@ const boardSockets = new WebSocketServer({ noServer: true }).on('connection', (s
 const conductorSockets = new WebSocketServer({ noServer: true }).on('connection', (socket) => {
   socket.send(JSON.stringify({ type: 'snapshot', orchestras }));
   socket.on('message', (raw) => {
-    const { commandId } = JSON.parse(String(raw));
-    socket.send(JSON.stringify({ type: 'ack', commandId }));
+    const { commandId, type } = JSON.parse(String(raw));
+    const data = CONDUCTOR_REPLIES[type];
+    socket.send(
+      JSON.stringify(data ? { type: 'reply', commandId, data } : { type: 'ack', commandId }),
+    );
   });
 });
 server.on('upgrade', (request, socket, head) => {

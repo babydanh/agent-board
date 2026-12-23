@@ -550,6 +550,16 @@
   margin-top: auto;
   padding: 8px;
 }
+/* Orchestra opens its limits under a title bar; here its button stands at the foot of the pane. */
+.cv-conductor .cv-conductor-more .usagePop {
+  top: auto;
+  bottom: 60px;
+}
+@media (max-width: 640px) {
+  .cv-conductor .cv-conductor-more .usagePop {
+    bottom: 116px;
+  }
+}
 
 /* The one message box, floating over the canvas */
 .cv-dock {

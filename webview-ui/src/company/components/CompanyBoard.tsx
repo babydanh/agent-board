@@ -790,7 +790,7 @@ export function CompanyBoard({
                 className="ui-tab touch-target min-w-0 flex-col !gap-0.5 !px-0 py-1"
               >
                 <Icon name={COMPANY_LANE_ICONS[lane.id]} className="text-sm" />
-                <span className="text-2xs font-semibold tabular-nums">{count}</span>
+                <span className="text-xs font-semibold tabular-nums">{count}</span>
               </button>
             ))}
           </div>

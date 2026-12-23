@@ -292,7 +292,7 @@ function ProjectMarker({
       data-flight-key={`project:${project.key}`}
       data-lane="rail"
       data-index={index}
-      className="touch-target w-full min-w-0 cursor-pointer truncate rounded-[8px] px-1 py-0.5 text-center text-2xs text-text-muted hover:bg-hover hover:text-text"
+      className="touch-target w-full min-w-0 cursor-pointer truncate rounded-[8px] px-1 py-0.5 text-center text-xs text-text-muted hover:bg-hover hover:text-text"
     >
       {shortProjectName(project.name)}
     </button>

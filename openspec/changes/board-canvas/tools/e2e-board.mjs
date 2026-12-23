@@ -1,16 +1,17 @@
 /**
- * The canvas on the Rust Board engine: a temporary home with two made-up projects, a free port, a
- * scripted omp, and headless Edge. It presses every entry of the rail, starts a session, opens its
+ * The canvas on the Rust engine as the app serves it (conductors, relay, Board engine): a temporary
+ * home with two made-up projects, a free port, a scripted omp, and headless Edge. It presses every entry of the rail, starts a session, opens its
  * panel, and measures the engine. No window is opened and the desktop app is never started, so what
  * only the real window can show is not covered here.
- * usage: node e2e-board.mjs <pixel-agents exe> <out dir>
+ * usage: node e2e-board.mjs <canvas_e2e test exe> <out dir>
+ * The exe is built by `cargo test -p pa-cli --test canvas_e2e --no-run`; dist/webview must be built.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, openEdge, sleep } from './edge.mjs';
+import { openEdge, sleep } from './edge.mjs';
 
 const [exe, out] = process.argv.slice(2);
 const repository = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -59,18 +60,43 @@ const env = {
 const OWN =
   /^(ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_\w+|CLAUDECODE|HERDR_(?!SOCKET_PATH)\w+|GROQ_API_KEY|PI_\w+|PIXEL_AGENTS_INSTABOX)$/;
 for (const name of Object.keys(env)) if (OWN.test(name)) delete env[name];
+// No agent program of this computer may be found, whatever the engine looks for.
+const AGENTS = ['claude', 'omp', 'agy', 'codex', 'herdr'].flatMap((name) =>
+  ['.exe', '.cmd', '.bat', ''].map((end) => name + end),
+);
+const pathName = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
+env[pathName] = env[pathName]
+  .split(path.delimiter)
+  .filter((folder) => !AGENTS.some((name) => fs.existsSync(path.join(folder, name))))
+  .join(path.delimiter);
 
-const read = (name) => JSON.parse(fs.readFileSync(path.join(board, name), 'utf8'));
-const port = await freePort();
-const log = fs.openSync(path.join(root, 'engine.log'), 'w');
 const engine = spawn(
   exe,
-  ['--engine', 'rust', '--port', String(port), '--no-browser-reaper'].concat([
-    '--workspace',
-    path.join(root, 'shop'),
-  ]),
-  { env, cwd: root, stdio: ['ignore', log, log], windowsHide: true },
+  ['serve_the_canvas_until_stdin_closes', '--exact', '--ignored', '--nocapture'],
+  {
+    env: {
+      ...env,
+      PA_E2E_HOME: home,
+      PA_E2E_DIST: path.join(repository, 'dist'),
+      PA_E2E_WORKSPACE: path.join(root, 'shop'),
+    },
+    cwd: root,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  },
 );
+const ended = new Promise((resolve) => engine.on('exit', resolve));
+const log = fs.createWriteStream(path.join(root, 'engine.log'));
+engine.stderr.pipe(log);
+const served = new Promise((resolve, reject) => {
+  let said = '';
+  engine.stdout.on('data', (data) => {
+    said += data;
+    const found = said.match(/URL (http:\S+)/);
+    if (found) resolve(found[1]);
+  });
+  ended.then((status) => reject(new Error('the server ended with ' + status)));
+});
 /** Private bytes of the engine and of every process under it. */
 const memory = (label) => {
   const command = `$a=Get-CimInstance Win32_Process|select ProcessId,ParentProcessId;$k=@(${engine.pid});do{$n=$k.Count;$k+=@($a|?{$k -contains $_.ParentProcessId -and $k -notcontains $_.ProcessId}|%{$_.ProcessId})}while($k.Count -gt $n);$k|select -Unique|%{$p=Get-Process -Id $_ -EA 0;if($p){"$($p.Name) $([math]::Round($p.PrivateMemorySize64/1MB,1))"}}`;
@@ -95,14 +121,12 @@ const press = (selector) =>
   page.js(`(document.querySelector(${JSON.stringify(selector)}).click(), true)`);
 const escape = () => page.key({ key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 try {
-  for (let i = 0; i < 80 && !fs.existsSync(path.join(board, 'server.json')); i += 1)
-    await sleep(250);
-  await sleep(500);
-  memory('at rest');
-  page = await openEdge(`http://127.0.0.1:${port}/canvas.html?token=${read('server.json').token}`);
+  const url = await served;
+  page = await openEdge(url);
   await until('both projects', 'document.querySelectorAll(".cv-group").length === 2');
-  await until('the whole rail', 'document.querySelectorAll(".cv-rail button").length >= 14');
+  await until('the whole rail', 'document.querySelectorAll(".cv-rail button").length >= 15');
   await page.shot(path.join(out, 'canvas.png'));
+  memory('with the canvas open');
 
   await page.js(
     '([...document.querySelectorAll(".cv-top button")].find((b) => /Phiên mới/.test(b.innerText + b.ariaLabel)).click(), true)',
@@ -146,5 +170,11 @@ try {
 }
 console.log('page errors', page?.errors.length, [...new Set(page?.errors)].join('\n'));
 await page?.close();
-engine.kill();
+engine.stdin.end();
+const status = await Promise.race([ended, sleep(30_000).then(() => 'still running')]);
+if (status !== 0) {
+  console.log('FAIL the server did not end cleanly:', status);
+  engine.kill();
+  code = 1;
+}
 process.exit(code);

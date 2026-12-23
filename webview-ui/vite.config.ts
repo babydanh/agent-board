@@ -206,6 +206,8 @@ const board: UserConfig = {
   build: {
     outDir: '../dist/webview',
     emptyOutDir: true,
+    // The app's server allows fonts from itself only: an inlined one would be refused.
+    assetsInlineLimit: 0,
     rolldownOptions: {
       input: ['index.html', 'canvas.html'].map((page) => path.resolve(__dirname, page)),
     },
