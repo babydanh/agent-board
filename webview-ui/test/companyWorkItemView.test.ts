@@ -116,6 +116,22 @@ function boardWithRoster(viewMode: 'all' | 'folder'): CompanyViewState {
   }).state;
 }
 
+describe('the holder of a work item', () => {
+  it("is the pane or session that has it, so the card wears that agent's face", () => {
+    const state = withWorkItems(boardWithRoster('folder'), ACTIVE, [
+      item({ id: 'a' }),
+      item({ id: 'b', assignee: { kind: 'session', sessionId: 's1' } }),
+      item({ id: 'c', assignee: { kind: 'auto' } }),
+    ]);
+    const cards = buildBoardLanes(state).flatMap((lane) => lane.workItems);
+    expect(cards.map((card) => [card.id, card.holderId])).toEqual([
+      ['a', 'p1'],
+      ['b', 's1'],
+      ['c', undefined],
+    ]);
+  });
+});
+
 describe('laneForWorkItem', () => {
   it('maps each status to the lane the board names for it', () => {
     expect(laneForWorkItem('queued')).toBe('ready');

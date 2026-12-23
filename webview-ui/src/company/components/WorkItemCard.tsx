@@ -97,7 +97,7 @@ export function WorkItemCard({ card, index, now, selected, onOpen, onMenu }: Wor
         {held && (
           <span className="kb-face">
             <AgentFace
-              id={card.claudeRun?.sessionId ?? card.assignee}
+              id={card.holderId ?? card.claudeRun?.sessionId ?? card.assignee}
               tone={card.parked ? 'parked' : FACE_TONE[card.status]}
             />
           </span>

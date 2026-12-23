@@ -159,6 +159,8 @@ export interface BoardWorkItem {
   head: string;
   /** Who holds the item, in words. */
   assignee: string;
+  /** The herdr pane or Board session that holds it: the face its card wears. */
+  holderId?: string;
   /** Why the item waits, needs input, failed or is in review, as the server words it. */
   reason: string | null;
   /** The item's #n in its folder: the number the card names it by. */
@@ -295,6 +297,17 @@ function busyWithOwnTurn(item: WorkItem, agents: readonly HerdrAgent[]): boolean
   );
 }
 
+/** The pane or session an assignee names, if it names one. */
+function holderOf(assignee: WorkItem['assignee']): { holderId?: string } {
+  const id =
+    assignee.kind === 'herdr'
+      ? assignee.paneId
+      : assignee.kind === 'session'
+        ? assignee.sessionId
+        : undefined;
+  return id ? { holderId: id } : {};
+}
+
 const OWN_TURN_REASON = 'Agent đang làm việc này; lời nhắn tiếp sẽ gửi khi lượt này xong.';
 
 /** The work items the board shows, as cards: each one's lane, heading, holder, priority and hold. */
@@ -314,6 +327,7 @@ function workItemCards(state: CompanyViewState): BoardWorkItem[] {
       status: item.status,
       head: workItemCardHead(item.text),
       assignee: assigneeLabel(item.assignee, state, workspacePath),
+      ...holderOf(item.assignee),
       reason: ownTurn ? OWN_TURN_REASON : item.reason?.trim() ? item.reason : null,
       sequence: item.sequence,
       priority: item.priority,
