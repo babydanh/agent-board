@@ -1,9 +1,19 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { OrchestraTopics } from '../../../core/src/orchestra.js';
 import type { Command, OrchestraClient, OrchestraPageState } from './client.js';
 
 export const ClientContext = createContext<OrchestraClient | null>(null);
+
+/** Draws a conductor's face where the page has faces of its own (the Board's canvas). */
+export const FaceContext = createContext<((look: number) => ReactNode) | null>(null);
 
 export function useClient(): OrchestraClient {
   const client = useContext(ClientContext);

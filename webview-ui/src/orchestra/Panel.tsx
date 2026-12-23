@@ -2,6 +2,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   memo,
+  type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -150,7 +151,7 @@ function Chat({ orchestra: o, onOpen }: ChatProps) {
 }
 
 /** The tabs of the features, beside the conversation or the job's log. */
-function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose'>) {
+function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | 'actions'>) {
   const readOnly = useOrchestra((s) => s.readOnly);
   const [tab, setTab] = useState(-1);
   const tabs = readOnly ? [] : job ? JOB_TABS : CONDUCTOR_TABS;
@@ -297,9 +298,11 @@ interface PanelProps {
   job?: OrchestraJob;
   onOpen: (target: PanelTarget) => void;
   onClose: () => void;
+  /** More buttons beside the close button. */
+  actions?: ReactNode;
 }
 
-export function Panel({ orchestra: o, job, onOpen, onClose }: PanelProps) {
+export function Panel({ orchestra: o, job, onOpen, onClose, actions }: PanelProps) {
   const close = useRef<HTMLButtonElement>(null);
   const key = `${o.id}/${job?.id ?? ''}`;
   useEffect(() => close.current?.focus({ preventScroll: true }), [key]);
@@ -311,6 +314,7 @@ export function Panel({ orchestra: o, job, onOpen, onClose }: PanelProps) {
     >
       <header>
         {job ? <h2>{job.title}</h2> : <ConductorTitle key={o.id} orchestra={o} />}
+        {actions}
         <button type="button" className="x" ref={close} aria-label="Đóng" onClick={onClose}>
           <Icon name="close" />
         </button>

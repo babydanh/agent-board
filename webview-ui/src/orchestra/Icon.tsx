@@ -9,6 +9,7 @@ const PATHS = {
   minus: 'M6 12h12',
   pen: 'M5 19l1-4L16 5l3 3L9 18z',
   plus: 'M12 6v12M6 12h12',
+  search: 'M10.5 5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM15 15l4.5 4.5',
   send: 'M12 19V5M6 11l6-6 6 6',
   stop: 'M7 7h10v10H7z',
   trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12',

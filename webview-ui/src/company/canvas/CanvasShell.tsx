@@ -7,7 +7,6 @@ import './canvas.css';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { Orchestra } from '../../../../core/src/orchestra.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import {
@@ -28,20 +27,16 @@ import {
   buildCanvas,
   type CanvasFace,
   type CanvasGroup,
-  type CanvasItem,
   type CanvasWork,
+  conductorFaceId,
+  facesIn,
 } from './canvasModel.js';
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
+import { ConductorKanban, ConductorPane } from './ConductorPane.js';
+import { type ConductorTarget, useConductors } from './conductors.js';
 
-const NO_CONDUCTORS: readonly Orchestra[] = [];
 const AWAKE_CHECK_MS = 60_000;
-
-const facesIn = (items: readonly CanvasItem[]): CanvasFace[] =>
-  items.flatMap((item) => [
-    ...(item.kind === 'face' ? [item.face] : []),
-    ...facesIn(item.children),
-  ]);
 
 const LIVE_MOODS: readonly CanvasFace['mood'][] = ['work', 'waiting', 'error', 'done'];
 
@@ -100,6 +95,10 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const [prefs, setPrefs] = useState<CanvasPrefs>(readCanvasPrefs);
   useEffect(() => writeCanvasPrefs(prefs), [prefs]);
   const { awake, note } = useAwake();
+  const { client: conductorClient, available, orchestras } = useConductors();
+  const [conductor, setConductor] = useState<ConductorTarget | null>(null);
+  // One panel at a time: what the Board opens takes the place of the conductors' pane.
+  if (conductor !== null && opened !== null) setConductor(null);
 
   const nodes = useMemo(() => withoutDismissed(treeNodes, readDismissed()), [treeNodes]);
   const unfolded = useMemo(() => new Set(prefs.unfolded), [prefs.unfolded]);
@@ -110,13 +109,27 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       buildCanvas({
         state,
         nodes,
-        conductors: NO_CONDUCTORS,
+        conductors: orchestras,
+        conductorOpen:
+          conductor === null || conductor === 'all'
+            ? null
+            : conductorFaceId(conductor.id, conductor.jobId),
         unfolded,
         awake,
         selection: { sessionId, paneId: selectedPaneId },
         onlyProject: selectedProjectId,
       }),
-    [state, nodes, unfolded, awake, sessionId, selectedPaneId, selectedProjectId],
+    [
+      state,
+      nodes,
+      orchestras,
+      conductor,
+      unfolded,
+      awake,
+      sessionId,
+      selectedPaneId,
+      selectedProjectId,
+    ],
   );
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
@@ -132,23 +145,34 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   useEffect(() => {
     latest.current = shell;
   });
-  const openFace = useCallback((face: CanvasFace) => {
-    const { subject: target } = face;
-    const { openHerdr, openSleeping, openProjectSession, selectSession } = latest.current;
-    switch (target.kind) {
-      case 'node':
-        return openProjectSession(
-          target.node,
-          target.folderPath === undefined ? {} : { folderPath: target.folderPath },
-        );
-      case 'herdr':
-        return openHerdr(target.paneId);
-      case 'sleeping':
-        return openSleeping(target.paneId);
-      case 'session':
-        return selectSession(target.sessionId);
-    }
+  const openConductor = useCallback((target: ConductorTarget) => {
+    latest.current.closeDrawer();
+    setConductor(target);
   }, []);
+  const openFace = useCallback(
+    (face: CanvasFace) => {
+      const { subject: target } = face;
+      const { openHerdr, openSleeping, openProjectSession, selectSession } = latest.current;
+      switch (target.kind) {
+        case 'node':
+          return openProjectSession(
+            target.node,
+            target.folderPath === undefined ? {} : { folderPath: target.folderPath },
+          );
+        case 'herdr':
+          return openHerdr(target.paneId);
+        case 'sleeping':
+          return openSleeping(target.paneId);
+        case 'session':
+          return selectSession(target.sessionId);
+        case 'conductor':
+          return openConductor({ id: target.id });
+        case 'job':
+          return openConductor({ id: target.id, jobId: target.jobId });
+      }
+    },
+    [openConductor],
+  );
   const openWork = useCallback(({ subject: target }: CanvasWork) => {
     const { openWorkItemCard, selectTask, selectSquad, selectSession } = latest.current;
     switch (target.kind) {
@@ -166,6 +190,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const aimAt = useCallback(
     (group: CanvasGroup) => {
       latest.current.closeDrawer();
+      setConductor(null);
       if (group.folderPath !== null) client.setFocusFolder(group.folderPath);
     },
     [client],
@@ -207,6 +232,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         shell={shell}
         view={prefs.view}
         onView={(view) => setPrefs((old) => ({ ...old, view }))}
+        conductors={
+          available
+            ? {
+                open: conductor !== null,
+                onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
+              }
+            : null
+        }
       />
       <div className="cv-main">
         {boardPage ? (
@@ -291,12 +324,23 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                         unfolded={unfolded}
                         onMenu={shell.openMenu}
                       />
-                      <div className="cv-dock">
-                        <ShellComposer client={client} shell={shell} />
-                      </div>
+                      {/* A conductor's panel has its own box: one box at a time. */}
+                      {(conductor === null || conductor === 'all') && (
+                        <div className="cv-dock">
+                          <ShellComposer client={client} shell={shell} />
+                        </div>
+                      )}
                     </>
                   ) : (
                     <>
+                      {orchestras.some((entry) => entry.jobs.length > 0) && (
+                        <ConductorKanban
+                          client={conductorClient}
+                          orchestras={orchestras}
+                          target={conductor}
+                          onOpen={openConductor}
+                        />
+                      )}
                       <ShellBoard client={client} shell={shell} />
                       <div className="cv-dock cv-dock--below">
                         <ShellComposer client={client} shell={shell} />
@@ -304,7 +348,18 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     </>
                   )}
                 </div>
-                <ShellDrawer client={client} shell={shell} />
+                {conductor === null ? (
+                  <ShellDrawer client={client} shell={shell} />
+                ) : (
+                  <ConductorPane
+                    client={conductorClient}
+                    orchestras={orchestras}
+                    target={conductor}
+                    folder={state.focusPath}
+                    onOpen={openConductor}
+                    onClose={() => setConductor(null)}
+                  />
+                )}
               </div>
             </TerminalPreviewProvider>
           </>

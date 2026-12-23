@@ -323,6 +323,38 @@ describe('buildCanvas', () => {
     expect(job?.kind === 'face' && job.face).toMatchObject({ mood: 'work', live: 'npm test' });
   });
 
+  it('counts the jobs of a conductor with the other agents', () => {
+    const job = (id: string, state: string) => ({ id, title: id, state, after: [], tail: [] });
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'running',
+        jobs: [job('a', 'ask'), job('b', 'run')],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    expect(build({ conductors })[0]).toMatchObject({ total: 3, working: 2, waiting: 1 });
+  });
+
+  it('marks the conductor whose panel is open', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      },
+    ] as Orchestra[];
+    const [shop] = build({ conductors, conductorOpen: 'conductor:o' });
+    expect(shop?.items[0]).toMatchObject({ face: { selected: true } });
+  });
+
   it('shows one project when one is chosen', () => {
     expect(build({ onlyProject: 'bot' }).map((group) => group.id)).toEqual(['bot']);
   });

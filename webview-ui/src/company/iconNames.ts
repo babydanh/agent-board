@@ -55,4 +55,5 @@ export type IconName =
   | 'key'
   | 'paperclip'
   | 'mic'
-  | 'camera';
+  | 'camera'
+  | 'music';

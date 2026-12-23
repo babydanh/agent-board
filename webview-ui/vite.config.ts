@@ -14,6 +14,7 @@ import {
   decodeAllFurniture,
   decodeAllWalls,
 } from '../core/src/assets/loader.ts';
+import { scopeCss } from './scopeCss.ts';
 
 // ── Decoded asset cache (invalidated on file change) ─────────────────────────
 
@@ -176,8 +177,27 @@ const orchestra: UserConfig = {
   base: './',
 };
 
+/** On the canvas the conductors' parts stand among the Board's: their styles stay with them. */
+function scopedOrchestraCss(): Plugin {
+  return {
+    name: 'scoped-orchestra-css',
+    enforce: 'pre',
+    transform(code, id) {
+      const file = id.replace(/\\/g, '/').replace(/\?.*$/, '');
+      if (!/\/src\/orchestra\/.*\.css$/.test(file) || file.endsWith('/fonts.css')) return;
+      return { code: scopeCss(code, '.orchestra-ui'), map: null };
+    },
+  };
+}
+
 const board: UserConfig = {
-  plugins: [tailwindcss(), react(), browserMockAssetsPlugin(), shareViewerPlugin()],
+  plugins: [
+    scopedOrchestraCss(),
+    tailwindcss(),
+    react(),
+    browserMockAssetsPlugin(),
+    shareViewerPlugin(),
+  ],
   server: {
     // Dev-only: allow reaching `vite --host` from another device on a
     // Tailscale network (Vite rejects non-localhost Host headers by default).

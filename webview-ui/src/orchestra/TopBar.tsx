@@ -6,7 +6,7 @@ import { folderName, info } from './view.js';
 
 export type ViewKind = 'canvas' | 'kanban';
 
-function StopButton({ orchestra }: { orchestra: Orchestra }) {
+export function StopButton({ orchestra }: { orchestra: Orchestra }) {
   const stop = useCommand();
   return (
     <>

@@ -7,12 +7,14 @@ import { Slot } from './slots.js';
 interface Props {
   /** Nobody exists yet: the form explains itself and cannot be closed. */
   first: boolean;
+  /** The project it is most likely for. */
+  folder?: string;
   /** Called with the ids known before, so the page can find the new one. */
   onCreated: (known: Set<string>) => void;
   onClose: () => void;
 }
 
-export function CreateForm({ first, onCreated, onClose }: Props) {
+export function CreateForm({ first, folder: suggested, onCreated, onClose }: Props) {
   const client = useClient();
   const create = useCommand();
   const name = useRef<HTMLInputElement>(null);
@@ -63,6 +65,7 @@ export function CreateForm({ first, onCreated, onClose }: Props) {
             required
             autoComplete="off"
             spellCheck={false}
+            defaultValue={suggested}
             placeholder="C:\du-an\ten"
           />
         </label>

@@ -469,6 +469,88 @@
   font-size: 18px;
 }
 
+/* The conductors: Orchestra's parts in the Board's colours. */
+.orchestra-ui.cv-conductor,
+.orchestra-ui.cv-conductor-kanban {
+  --bg: var(--color-bg);
+  --stage: var(--color-bg);
+  --node: var(--color-panel);
+  --up: var(--color-raised);
+  --line: var(--color-hairline);
+  --text: var(--color-text);
+  --dim: var(--color-text-muted);
+  --ask: var(--color-accent-bright);
+  --ok: var(--color-status-success);
+  --bad: var(--color-danger);
+  --look: var(--color-accent);
+  --sans: inherit;
+  position: relative;
+  color: var(--color-text);
+  font-family: inherit;
+}
+.orchestra-ui.cv-conductor {
+  flex-shrink: 0;
+  width: min(440px, 100%);
+}
+.orchestra-ui.cv-conductor .sheet {
+  --look: var(--color-accent);
+  width: 100%;
+}
+.orchestra-ui.cv-conductor-kanban {
+  flex-shrink: 0;
+  max-height: 38%;
+  overflow: auto;
+}
+.orchestra-ui.cv-conductor-kanban .kb {
+  position: static;
+  padding-bottom: 12px;
+}
+.orchestra-ui.cv-conductor-kanban .t .session-face {
+  margin: 1px 4px 0 2px;
+}
+.cv-conductors {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+.cv-conductors > button:not(.b) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  text-align: left;
+}
+.cv-conductors > button:not(.b):hover {
+  background: var(--color-raised);
+}
+.cv-conductors > .b {
+  align-self: flex-start;
+  margin: 8px;
+}
+.orchestra-ui .cv-conductors .mk,
+.orchestra-ui .cv-conductors .mk.first {
+  position: static;
+  width: auto;
+  margin: 8px 0;
+  transform: none;
+  box-shadow: none;
+}
+.cv-conductor-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px;
+}
+
 /* The one message box, floating over the canvas */
 .cv-dock {
   position: absolute;
@@ -514,6 +596,15 @@
   width: auto;
   margin: 0 8px 8px;
   translate: none;
+}
+
+@media (max-width: 900px) {
+  .orchestra-ui.cv-conductor {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    width: auto;
+  }
 }
 
 @media (max-width: 640px) {

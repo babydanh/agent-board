@@ -19,10 +19,12 @@ interface Props {
   shell: BoardShellModel;
   view: CanvasView;
   onView: (view: CanvasView) => void;
+  /** Null where the server has no conductors. */
+  conductors: { open: boolean; onToggle: () => void } | null;
 }
 
 /** The narrow rail: both views, every page, and the tools that open beside or over them. */
-export function CanvasRail({ shell, view, onView }: Props) {
+export function CanvasRail({ shell, view, onView, conductors }: Props) {
   const { activePage, selectPage, navItems, redGuardCount, opened, sidebarCollapsed } = shell;
   const onBoard = activePage === 'board';
   const show = (next: CanvasView) => {
@@ -69,6 +71,20 @@ export function CanvasRail({ shell, view, onView }: Props) {
           <Icon name={icon} />
         </button>
       ))}
+      {conductors !== null && (
+        <button
+          type="button"
+          title="Nhạc trưởng"
+          aria-label="Nhạc trưởng"
+          aria-pressed={onBoard && conductors.open}
+          onClick={() => {
+            if (!onBoard) selectPage('board');
+            if (onBoard || !conductors.open) conductors.onToggle();
+          }}
+        >
+          <Icon name="music" />
+        </button>
+      )}
       <hr />
       {navItems
         .filter((item) => item.page !== 'board')

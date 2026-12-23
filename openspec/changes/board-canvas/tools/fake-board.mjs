@@ -439,10 +439,71 @@ const server = http.createServer((request, response) => {
   });
   fs.createReadStream(name).pipe(response);
 });
-new WebSocketServer({ server, path: '/ws' }).on('connection', (socket) => {
+const job = (id, title, state, tail, extra = {}) => ({
+  id,
+  title,
+  state,
+  tail: [tail],
+  after: [],
+  startedAt: now - 90_000,
+  ...extra,
+});
+const orchestras = [
+  {
+    id: 'hoa-mi',
+    name: 'Hoạ Mi',
+    folder: FOLDER(0),
+    look: 0,
+    state: 'running',
+    jobs: [
+      job('j1', 'Sửa bộ chọn sân', 'run', 'Đang chạy 12 test màn lịch'),
+      job('j2', 'Đổi kiểu dữ liệu giờ', 'ask', '', {
+        ask: {
+          id: 'a1',
+          kind: 'permission',
+          text: 'Chạy lệnh này?',
+          detail: 'pnpm db:generate',
+          options: [
+            { value: 'yes', label: 'Cho chạy' },
+            { value: 'no', label: 'Không' },
+          ],
+          multi: false,
+        },
+      }),
+      job('j3', 'Viết ghi chú phát hành', 'wait', '', { after: ['j1'] }),
+    ],
+    chat: [
+      { id: '1', at: now, kind: 'user', text: 'Cho kéo trận qua sân khác giờ' },
+      {
+        id: '2',
+        at: now,
+        kind: 'text',
+        text: 'Tôi chia làm ba việc, hai việc đầu chạy song song.',
+      },
+      { id: '3', at: now, kind: 'job', jobId: 'j1' },
+      { id: '4', at: now, kind: 'job', jobId: 'j2' },
+      { id: '5', at: now, kind: 'job', jobId: 'j3' },
+    ],
+  },
+  { id: 'cu-meo', name: 'Cú Mèo', folder: FOLDER(4), look: 1, state: 'idle', jobs: [], chat: [] },
+];
+const boardSockets = new WebSocketServer({ noServer: true }).on('connection', (socket) => {
   socket.on('message', (raw) =>
     answer((message) => socket.send(JSON.stringify(message)), JSON.parse(String(raw))),
   );
+});
+const conductorSockets = new WebSocketServer({ noServer: true }).on('connection', (socket) => {
+  socket.send(JSON.stringify({ type: 'snapshot', orchestras }));
+  socket.on('message', (raw) => {
+    const { commandId } = JSON.parse(String(raw));
+    socket.send(JSON.stringify({ type: 'ack', commandId }));
+  });
+});
+server.on('upgrade', (request, socket, head) => {
+  const { pathname } = new URL(request.url, 'http://x');
+  const sockets = { '/ws': boardSockets, '/ws/orchestra': conductorSockets }[pathname];
+  if (sockets === undefined) return socket.destroy();
+  sockets.handleUpgrade(request, socket, head, (ws) => sockets.emit('connection', ws));
 });
 server.listen(Number(port), '127.0.0.1', () =>
   console.log('ready', nodes.filter((node) => node.kind === 'session').length),

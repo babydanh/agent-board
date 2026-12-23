@@ -118,6 +118,8 @@ export interface CanvasInput {
   /** Faces that rested only a moment ago: folding them at once would move the picture under the hand. */
   awake: ReadonlySet<string>;
   selection: TreeSelection;
+  /** The face, of a conductor or its job, whose panel is open. */
+  conductorOpen?: string | null;
   /** Shows this Project alone. */
   onlyProject?: string | null;
 }
@@ -283,7 +285,7 @@ function sessionFace(
   };
 }
 
-const CONDUCTOR_FACE: Readonly<
+export const CONDUCTOR_FACE: Readonly<
   Record<Orchestra['state'], { mood: SessionFaceMood; label: string }>
 > = {
   idle: { mood: 'idle', label: 'rảnh' },
@@ -302,17 +304,21 @@ const JOB_FACE: Readonly<Record<OrchestraJob['state'], { mood: SessionFaceMood; 
     stopped: { mood: 'sleep', label: 'đã dừng' },
   };
 
-function conductorItem(conductor: Orchestra): CanvasItem {
+/** The faces' ids of a conductor and of its job. */
+export const conductorFaceId = (id: string, jobId?: string): string =>
+  jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
+
+function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
   const { mood, label } = CONDUCTOR_FACE[conductor.state];
   const cloud = conductor.machine !== undefined;
   const lastLine = [...conductor.chat].reverse().find((line) => line.kind !== 'job');
   const face = (id: string, extra: Omit<CanvasFace, 'id' | 'cloud' | 'selected'>): CanvasFace => ({
     id,
     cloud,
-    selected: false,
+    selected: id === open,
     ...extra,
   });
-  const id = `conductor:${conductor.id}`;
+  const id = conductorFaceId(conductor.id);
   return {
     kind: 'face',
     key: id,
@@ -326,7 +332,7 @@ function conductorItem(conductor: Orchestra): CanvasItem {
       live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
     }),
     children: conductor.jobs.map((job): CanvasItem => {
-      const jobId = `job:${conductor.id}:${job.id}`;
+      const jobId = conductorFaceId(conductor.id, job.id);
       return {
         kind: 'face',
         key: jobId,
@@ -554,6 +560,13 @@ function holderIds({ subject }: CanvasFace): (string | undefined)[] {
   }
 }
 
+/** Every face among items, parents before children. */
+export const facesIn = (items: readonly CanvasItem[]): CanvasFace[] =>
+  items.flatMap((item) => [
+    ...(item.kind === 'face' ? [item.face] : []),
+    ...facesIn(item.children),
+  ]);
+
 const everyFamily = (families: readonly Family[]): Family[] =>
   families.flatMap((family) => [family, ...everyFamily(family.children)]);
 
@@ -645,10 +658,12 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
         },
       ];
     });
+    const conductors = input.conductors
+      .filter((conductor) => groupOf(conductor.folder) === draft)
+      .map((conductor) => conductorItem(conductor, input.conductorOpen ?? null));
+    faces.push(...facesIn(conductors));
     group.items = [
-      ...input.conductors
-        .filter((conductor) => groupOf(conductor.folder) === draft)
-        .map(conductorItem),
+      ...conductors,
       ...squads,
       ...items.values(),
       ...draft.works.slice(0, LOOSE_WORK_SHOWN).map((work) => work.item),
