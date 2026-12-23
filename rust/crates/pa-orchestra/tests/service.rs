@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use pa_orchestra::service::{Config, OmpProgram, Service, View};
 use pa_orchestra::wire::{
-    ChatBody, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
+    ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
 };
 use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
 use serde_json::Value;
@@ -315,8 +315,14 @@ async fn a_shutdown_kills_and_keeps_the_conversation() {
     let mut lab = Lab::new(LONG).await;
     lab.send("CHILD").await;
     let child = pid(&lab.until("the child", |o| !words(o).is_empty()).await);
+    let own = lab.noted("pid.log")[0].as_u64().unwrap();
     lab.service.shutdown().await;
-    assert!(!alive(child), "the shutdown waits for the end");
+    assert!(
+        !alive(u32::try_from(own).unwrap()),
+        "the shutdown waits for the end"
+    );
+    // Its child got the same signal, but only the system waits for that one.
+    assert!(gone(child).await, "an orphan is left");
     assert!(
         lab.run(Command::Stop {
             id: "o1".to_owned()
@@ -576,6 +582,107 @@ async fn a_conductor_on_omp_asks_and_resumes_like_one_on_claude() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_second_omp_never_sees_the_gate_half_written() {
+    let mut lab = Lab::new(LONG).await;
+    replace_conductor(&mut lab, Engine::Omp).await;
+    let home = lab.root.join("home");
+    let gate = home.join("orchestra-omp-gate.js");
+    std::fs::write(&gate, "of an older app").unwrap();
+    let mut reader = std::fs::File::open(&gate).unwrap();
+    let send = |text: &str| Command::Send {
+        id: "o2".to_owned(),
+        text: text.to_owned(),
+        job_id: None,
+    };
+    lab.run(send("một")).await.unwrap();
+    lab.until("the reply", says("một")).await;
+    let mut seen = String::new();
+    std::io::Read::read_to_string(&mut reader, &mut seen).unwrap();
+    assert_eq!(seen, "of an older app", "whole, though replaced meanwhile");
+    assert!(
+        std::fs::read_to_string(&gate)
+            .unwrap()
+            .contains("orchestra:gate")
+    );
+
+    // The same text again is not written again.
+    let written = |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+    let settings = home.join("orchestra-omp-gate.yml");
+    let before = (written(&gate), written(&settings));
+    lab.run(Command::Stop {
+        id: "o2".to_owned(),
+    })
+    .await
+    .unwrap();
+    lab.run(send("hai")).await.unwrap();
+    lab.until("the second reply", says("hai")).await;
+    assert_eq!((written(&gate), written(&settings)), before);
+    let left = std::fs::read_dir(&home).unwrap();
+    let left = left.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let left: Vec<String> = left.filter(|name| name.contains("gate")).collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_gate_every_message_gets_its_error() {
+    let mut lab = Lab::new(LONG).await;
+    lab.service.shutdown().await;
+    let mut config = config(&lab.root, LONG);
+    config.omp.as_mut().unwrap().args = vec!["--no-gate".to_owned()];
+    lab.service = Service::start(config).await.unwrap();
+    lab.view = lab.service.view();
+    replace_conductor(&mut lab, Engine::Omp).await;
+    for count in 1..=2 {
+        lab.run(Command::Send {
+            id: "o2".to_owned(),
+            text: "Chào".to_owned(),
+            job_id: None,
+        })
+        .await
+        .unwrap();
+        lab.until("the error", |o| {
+            let error = |item: &&_| {
+                matches!(
+                    item,
+                    ChatItem {
+                        body: ChatBody::Error { .. },
+                        ..
+                    }
+                )
+            };
+            o.state == OrchestraState::Error && o.chat.iter().filter(error).count() == count
+        })
+        .await;
+    }
+    assert_eq!(lab.noted("argv.log").len(), 2, "a new try each time");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_of_accounts_that_cannot_be_read_is_told() {
+    let lab = Lab::new(LONG).await;
+    let file = lab.root.join("home").join("orchestra-accounts.json");
+    let one = serde_json::json!([{ "name": "Công ty", "dir": lab.root }]);
+    // As Notepad and PowerShell 5 save it.
+    std::fs::write(&file, format!("\u{feff}{one}")).unwrap();
+    let known = lab.service.accounts(Engine::Claude);
+    assert_eq!((known.accounts.len(), known.trouble), (2, None));
+
+    std::fs::write(&file, "[{\"name\": ").unwrap();
+    let broken = lab.service.accounts(Engine::Claude);
+    assert_eq!(broken.accounts.len(), 1);
+    let trouble = broken.trouble.unwrap();
+    assert!(trouble.contains("orchestra-accounts.json"), "{trouble}");
+    assert_eq!(
+        lab.service.choose_account("o1", Some("Công ty")),
+        Err(trouble)
+    );
+    assert_eq!(lab.service.accounts(Engine::Omp).trouble, None);
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_conductor_uses_the_account_chosen_for_it_in_a_new_conversation() {
     let mut lab = Lab::new(LONG).await;
     let other = lab.root.join("claude-work");
@@ -589,7 +696,7 @@ async fn a_conductor_uses_the_account_chosen_for_it_in_a_new_conversation() {
         list.to_string(),
     )
     .unwrap();
-    let accounts = serde_json::to_value(lab.service.accounts(Engine::Claude)).unwrap();
+    let accounts = serde_json::to_value(lab.service.accounts(Engine::Claude).accounts).unwrap();
     assert_eq!(
         accounts,
         serde_json::json!([
@@ -598,7 +705,7 @@ async fn a_conductor_uses_the_account_chosen_for_it_in_a_new_conversation() {
             { "id": "Mất", "name": "Mất", "engine": "claude", "state": "signed_out", "standard": false },
         ])
     );
-    assert_eq!(lab.service.accounts(Engine::Omp).len(), 1);
+    assert_eq!(lab.service.accounts(Engine::Omp).accounts.len(), 1);
 
     lab.send("ECHO một").await;
     lab.until("the first reply", says("một")).await;

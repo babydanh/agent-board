@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::lines::read_lines;
 use crate::omp::{self, Translator};
-use crate::{permission, prompt};
+use crate::{permission, prompt, store};
 
 /// Longest stdout line read; a longer one is dropped.
 const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
@@ -50,6 +50,13 @@ const SESSION_VARIABLES: [&str; 13] = [
     "CLAUDE_CODE_MESSAGING_",
     "CLAUDE_CODE_STARTER_",
     "CLAUDE_CODE_REMOTE",
+];
+
+/// Logins that would win over the one in a chosen account's folder.
+const LOGIN_VARIABLES: [&str; 3] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
 /// The omp program and the arguments that come before its own.
@@ -218,17 +225,26 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
             command.args(args).args(&launch.extra_args);
             if let Some(folder) = account {
                 command.env("CLAUDE_CONFIG_DIR", folder);
+                for login in LOGIN_VARIABLES {
+                    command.env_remove(login);
+                }
             }
             Ok(command)
         }
         Program::Omp { omp, gate } => {
-            tokio::fs::write(gate, omp::GATE)
-                .await
-                .map_err(|error| error.to_string())?;
             let settings = gate.with_extension("yml");
-            tokio::fs::write(&settings, omp::GATE_SETTINGS)
-                .await
-                .map_err(|error| error.to_string())?;
+            let files = [
+                (gate.clone(), omp::GATE),
+                (settings.clone(), omp::GATE_SETTINGS),
+            ];
+            let put = move || {
+                files
+                    .iter()
+                    .try_for_each(|(path, text)| store::put(path, text))
+            };
+            let put = tokio::task::spawn_blocking(put).await;
+            let put = put.map_err(io::Error::other).flatten();
+            put.map_err(|error| error.to_string())?;
             let mut command = Command::new(&omp.program);
             command
                 .args(&omp.args)
@@ -389,6 +405,35 @@ fn lock(translator: &Mutex<Translator>) -> MutexGuard<'_, Translator> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_chosen_account_is_not_overruled_by_an_inherited_login() {
+        for (account, removed) in [(None, 0), (Some("C:/work-login".to_owned()), 3)] {
+            let launch = Launch {
+                program: Program::Claude {
+                    program: "claude".into(),
+                    account,
+                },
+                folder: PathBuf::new(),
+                resume: None,
+                extra_args: Vec::new(),
+            };
+            let command = command_line(&launch)
+                .await
+                .unwrap_or_else(|why| panic!("{why}"));
+            let gone = |name: &str| {
+                let mut all = command.as_std().get_envs();
+                all.any(|(key, value)| key == name && value.is_none())
+            };
+            let logins = [
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+            ];
+            let count = logins.into_iter().filter(|name| gone(name)).count();
+            assert_eq!(count, removed, "{launch:?}");
+        }
+    }
 
     #[test]
     fn only_the_variables_of_a_parent_session_are_removed() {

@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use crate::permission;
 
-const NO_GATE: &str = "Không nạp được phần hỏi quyền của omp nên chưa gửi gì";
+/// The `startup_failure_reason` of an omp that did not load the gate.
+pub const NO_GATE: &str = "no_gate";
+const NO_GATE_TEXT: &str = "Không nạp được phần hỏi quyền của omp nên chưa gửi gì";
 const YES: &str = "Cho phép";
 const NO: &str = "Không";
 
@@ -192,7 +194,9 @@ impl Translator {
         if matches!(self.gate, Gate::Awaited) {
             self.gate = Gate::Missing;
             self.held.clear();
-            turned.events.push(result(Some(NO_GATE)));
+            let mut failed = result(Some(NO_GATE_TEXT));
+            failed["startup_failure_reason"] = json!(NO_GATE);
+            turned.events.push(failed);
         }
     }
 

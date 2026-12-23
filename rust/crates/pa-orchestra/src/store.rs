@@ -93,25 +93,42 @@ impl Store {
             &self.path,
             &format!("{}.tmp", pa_os::system::random_uuid()?),
         );
-        let result = write_whole(&temporary, content).and_then(|()| self.replace_with(&temporary));
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result
+        let written = write_whole(&temporary, content);
+        replace(&self.path, &temporary, written)
     }
+}
 
-    fn replace_with(&self, temporary: &Path) -> io::Result<()> {
-        let mut tries = 1;
-        loop {
-            match fs::rename(temporary, &self.path) {
-                Err(error)
-                    if error.kind() == io::ErrorKind::PermissionDenied && tries < RENAME_TRIES =>
-                {
-                    tries += 1;
-                    std::thread::sleep(RENAME_PAUSE);
-                }
-                result => return result,
+/// Puts `text` at `path` unless it is there already. Who reads meanwhile sees the old or the new
+/// file, never a part.
+pub(crate) fn put(path: &Path, text: &str) -> io::Result<()> {
+    if fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+        return Ok(());
+    }
+    let temporary = beside(path, &format!("{}.tmp", pa_os::system::random_uuid()?));
+    let written = fs::write(&temporary, text);
+    replace(path, &temporary, written)
+}
+
+/// Moves `temporary` over `path` once `written`; it is gone afterwards either way.
+fn replace(path: &Path, temporary: &Path, written: io::Result<()>) -> io::Result<()> {
+    let result = written.and_then(|()| rename(temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match fs::rename(from, to) {
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied && tries < RENAME_TRIES =>
+            {
+                tries += 1;
+                std::thread::sleep(RENAME_PAUSE);
             }
+            result => return result,
         }
     }
 }

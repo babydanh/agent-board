@@ -28,8 +28,9 @@ fn main() {
     note("argv.log", &json!(args).to_string());
     let config = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
     note("config.log", &json!(config).to_string());
+    note("pid.log", &std::process::id().to_string());
     if args.windows(2).any(|pair| pair == ["--mode", "rpc-ui"]) {
-        return omp();
+        return omp(!args.iter().any(|a| a == "--no-gate"));
     }
     let after = |flag: &str| {
         args.iter()
@@ -103,10 +104,12 @@ fn main() {
     }
 }
 
-/// As `omp --mode rpc-ui` with the gate loaded.
-fn omp() {
+/// As `omp --mode rpc-ui`, with the gate loaded or not.
+fn omp(gate: bool) {
     let ready = json!({ "type": "extension_ui_request", "id": "n", "method": "notify", "message": "orchestra:ready" });
-    emit(&ready);
+    if gate {
+        emit(&ready);
+    }
     let mut input = std::io::stdin().lock().lines();
     while let Some(Ok(line)) = input.next() {
         let command: Value = serde_json::from_str(&line).unwrap();

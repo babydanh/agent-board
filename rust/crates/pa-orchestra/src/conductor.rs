@@ -9,13 +9,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::accounts::Chosen;
+pub use crate::accounts::Chosen;
 use crate::job::{self, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
     Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState,
 };
-use crate::{permission, plan};
+use crate::{omp, permission, plan};
 
 const MAX_JOBS: usize = 40;
 /// Background commands remembered at once.
@@ -245,9 +245,13 @@ impl Conductor {
     /// so another account starts a new one.
     ///
     /// # Errors
-    /// The conductor works.
+    /// The conductor works, or a command it started still runs: a change would kill it.
     pub fn choose_account(&mut self, account: Option<Chosen>) -> Result<Vec<Effect>, &'static str> {
-        if self.is_active() {
+        let commands = self
+            .process
+            .as_ref()
+            .is_some_and(|p| !p.commands.is_empty());
+        if self.is_active() || commands {
             return Err(BUSY);
         }
         if self.account == account {
@@ -967,7 +971,11 @@ impl Conductor {
         let Some((root, Some(branch))) = &self.repository else {
             return false;
         };
-        if ["main", "master"].contains(&branch.as_str()) {
+        // Where file names ignore case, `Main` is `main`.
+        if ["main", "master"]
+            .iter()
+            .any(|name| branch.eq_ignore_ascii_case(name))
+        {
             return false;
         }
         permission::merges_job(request, &[root, &self.folder], |name| {
@@ -1016,6 +1024,10 @@ impl Conductor {
             return self.close(now);
         }
         self.fail(reason, now);
+        // omp without the gate takes no message: the next one gets a new process.
+        if event["startup_failure_reason"] == omp::NO_GATE {
+            return self.close(now);
+        }
         Vec::new()
     }
 }

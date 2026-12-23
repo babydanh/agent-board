@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pa_orchestra::contract::accounts::{Accounts, Choose, List};
+use pa_orchestra::contract::accounts::{Choose, List};
 use serde_json::Value;
 
 use super::feature::{Answer, Context, Feature, Request, Spec, Task, UNKNOWN_COMMAND, data};
@@ -28,9 +28,7 @@ impl Choices {
         match request.name.as_str() {
             "accounts.list" => {
                 let List { engine } = request.params()?;
-                data(Accounts {
-                    accounts: service.accounts(engine),
-                })
+                data(service.accounts(engine))
             }
             "accounts.choose" => {
                 let Choose { id, account } = request.params()?;

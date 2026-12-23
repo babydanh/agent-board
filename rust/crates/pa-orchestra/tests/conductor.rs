@@ -1,7 +1,7 @@
 //! The state machine against the recorded streams and the races a user can cause.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pa_orchestra::conductor::{Conductor, Effect, Saved};
+use pa_orchestra::conductor::{Chosen, Conductor, Effect, Saved};
 use pa_orchestra::wire::{ChatBody, Engine, JobState, LogKind, Orchestra, OrchestraState};
 use serde_json::{Value, json};
 
@@ -852,12 +852,20 @@ fn any_other_merge_still_asks() {
     for (branch, command) in [
         (Some("main"), good),
         (Some("master"), good),
+        // The same branch where file names ignore case.
+        (Some("Main"), good),
+        (Some("MASTER"), good),
         (None, good),
         // Not said where it merges into.
         (Some("feat/x"), "git merge worktree-agent-task1"),
         (
             Some("feat/x"),
             "git -C C:/elsewhere merge worktree-agent-task1",
+        ),
+        // Bash drops these backslashes: this is another folder.
+        (
+            Some("feat/x"),
+            r"git -C C:\work\sporto merge worktree-agent-task1",
         ),
         // Not a branch of one of its jobs.
         (Some("feat/x"), "git -C C:/work/sporto merge origin/feat"),
@@ -892,6 +900,36 @@ fn any_other_merge_still_asks() {
             "{branch:?} {command}"
         );
     }
+}
+
+#[test]
+fn powershell_keeps_the_backslashes_of_a_bare_path() {
+    let (mut c, generation) = with_a_worktree_job(Some("feat/x"));
+    let mut event = merge_request(r"git -C C:\work\sporto merge worktree-agent-task1");
+    event["request"]["tool_name"] = json!("PowerShell");
+    let effects = feed(&mut c, generation, &event, 5);
+    assert_eq!(response(&effects)["response"]["behavior"], "allow");
+}
+
+#[test]
+fn the_account_stays_while_a_background_command_runs() {
+    let (mut c, g) = running();
+    let command = json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "is_backgrounded": true });
+    feed(&mut c, g, &command, 3);
+    feed(&mut c, g, &result(), 4);
+    let other = || {
+        Some(Chosen {
+            name: "work".to_owned(),
+            dir: "C:/work-login".to_owned(),
+        })
+    };
+    assert!(c.choose_account(other()).is_err(), "it would be killed");
+    let ended = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed" });
+    feed(&mut c, g, &ended, 5);
+    assert_eq!(
+        c.choose_account(other()),
+        Ok(vec![Effect::Kill { generation: g }])
+    );
 }
 
 #[test]

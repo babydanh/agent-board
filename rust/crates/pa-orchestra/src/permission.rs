@@ -114,6 +114,8 @@ pub fn merges_job(request: &Value, projects: &[&str], is_job: impl Fn(&str) -> b
     if command.contains(MORE_THAN_ONE) {
         return false;
     }
+    // Bash drops a backslash outside quotes, so the folder would be another one.
+    let bare_is_kept = request["tool_name"] == "PowerShell" || !command.contains('\\');
     let command = command.trim().replace('\\', "/");
     let merged = |rest: &str| {
         let mut words = rest.split_whitespace();
@@ -121,7 +123,8 @@ pub fn merges_job(request: &Value, projects: &[&str], is_job: impl Fn(&str) -> b
         branch.is_some_and(&is_job) && words.all(|word| MERGE_FLAGS.contains(&word))
     };
     projects.iter().any(|project| {
-        let bare = (!project.contains(char::is_whitespace)).then(|| (*project).to_owned());
+        let bare = bare_is_kept && !project.contains(char::is_whitespace);
+        let bare = bare.then(|| (*project).to_owned());
         let quoted = [format!("\"{project}\""), format!("'{project}'")];
         quoted.into_iter().chain(bare).any(|folder| {
             let rest = command.strip_prefix(&format!("git -C {folder} merge "));

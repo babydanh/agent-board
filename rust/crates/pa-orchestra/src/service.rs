@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::accounts::{self, Chosen};
 use crate::conductor::{Conductor, Effect};
-use crate::contract::accounts::Account;
+use crate::contract::accounts::Accounts;
 use crate::git;
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
@@ -210,7 +210,7 @@ impl Service {
 
     /// The accounts a conductor on `engine` can use.
     #[must_use]
-    pub fn accounts(&self, engine: Engine) -> Vec<Account> {
+    pub fn accounts(&self, engine: Engine) -> Accounts {
         accounts::all(&self.beside(accounts::FILE), engine)
     }
 
