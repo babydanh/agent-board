@@ -16,7 +16,7 @@ import { ProjectTree, type ProjectTreeProps } from '../projects/ProjectTree.js';
 import { sessionActivityCounts } from '../projects/projectTreeView.js';
 import { clampSidebarWidth } from '../sidebarPrefs.js';
 import { ActivityChips } from './ActivityCounts.js';
-import { Icon } from './Icon.js';
+import { IconButton } from './ui.js';
 
 /** Pixels one arrow-key press moves the resize edge. */
 const RESIZE_STEP_PX = 16;
@@ -29,7 +29,7 @@ const PRESENTATION_CLASS: Record<PanelPresentation, string> = {
   docked: 'relative h-full bg-panel',
   overlay: 'absolute inset-y-0 left-0 z-30 h-full bg-panel',
   sheet:
-    'fixed top-0 left-0 z-40 h-dvh w-[min(88vw,360px)] bg-raised border border-hairline pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
+    'fixed top-0 left-0 z-40 h-dvh w-[min(88vw,360px)] bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
 };
 
 export interface AgentSidebarProps {
@@ -86,28 +86,18 @@ export function AgentSidebar({
         sheetSwipe.current = null;
       }}
     >
-      <header className="flex items-center justify-between gap-2 px-2.5 py-2">
-        <h2 className="text-sm font-semibold text-text-muted">Đàn agent · {total}</h2>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={onOpenRoles}
-            aria-label="Vai trò & model"
-            title="Vai trò & model"
-            className="company-icon-btn touch-target px-1 text-2xs"
-          >
-            <Icon name="settings" />
-          </button>
-          <button
-            type="button"
-            onClick={onCollapse}
-            aria-label="Thu gọn đàn agent"
-            title="Thu gọn thành thanh biểu tượng (Ctrl+B)"
-            className="company-icon-btn touch-target px-1 text-2xs"
-          >
-            <Icon name="chevron-left" />
-          </button>
-        </div>
+      <header className="ui-group-head px-2.5 pt-2">
+        <span className="ui-group-title">
+          <h2 className="truncate">Đàn agent</h2>
+          <span className="ui-count">{total}</span>
+        </span>
+        <IconButton icon="settings" label="Vai trò & model" onClick={onOpenRoles} />
+        <IconButton
+          icon="chevron-left"
+          label="Thu gọn đàn agent"
+          title="Thu gọn thành thanh biểu tượng (Ctrl+B)"
+          onClick={onCollapse}
+        />
       </header>
       <ActivityChips counts={counts} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">

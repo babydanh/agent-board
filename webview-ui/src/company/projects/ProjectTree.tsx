@@ -3,12 +3,15 @@ import { type DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_ENGINES, type ProjectSessionEngine } from '../../../../core/src/agentEngines.js';
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
 import type { AgentMenuRequest } from '../agentMenu.js';
+import { Icon } from '../components/Icon.js';
+import { Empty, IconButton, Note, RowWords } from '../components/ui.js';
 import { CLOUD_OTHER_ID, parseCloudNodeId } from '../fleet/cloudNodes.js';
 import {
   CloudFolderRows,
   type CloudSessionsProps,
   CloudSessionsSection,
 } from '../fleet/CloudSessionsSection.js';
+import type { IconName } from '../iconNames.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
 import { useNow } from '../useNow.js';
 import { contextChip, type ContextTone } from './contextChip.js';
@@ -49,23 +52,12 @@ import { SessionHoverCard } from './SessionHoverCard.js';
 const COLLAPSED_KEY = 'company.projectTree.collapsed.v1';
 // Tools a user filters by. "herdr" is the terminal host every session runs in, not a tool, so it is not offered.
 const AGENT_KINDS = [...AGENT_ENGINES.map((engine) => engine.id), 'sub', 'board'] as const;
-const AGENT_KIND_CLASS: Readonly<Record<NonNullable<ProjectTreeNode['agentKind']>, string>> = {
-  omp: 'text-accent',
-  sub: 'text-warning',
-  claude: 'text-status-active',
-  agy: 'text-status-waiting',
-  codex: 'text-accent',
-  pi: 'text-accent',
-  thinkrail: 'text-status-active',
-  herdr: 'text-text-secondary',
-  board: 'text-text',
+const STRUCTURE_ICON: Readonly<Partial<Record<ProjectTreeNode['kind'], IconName>>> = {
+  folder: 'folder',
+  repository: 'git-branch',
 };
-const STRUCTURE_ICON: Readonly<Partial<Record<ProjectTreeNode['kind'], string>>> = {
-  project: '▰',
-  group: '▸',
-  folder: '📁',
-  repository: '⎇',
-};
+/** Kinds whose icon is the fold arrow itself. */
+const FOLD_ARROW_KINDS: ReadonlySet<ProjectTreeNode['kind']> = new Set(['project', 'group']);
 const CONTEXT_TONE_CLASS: Readonly<Record<ContextTone, string>> = {
   calm: 'text-text-muted',
   warn: 'text-warning',
@@ -73,12 +65,6 @@ const CONTEXT_TONE_CLASS: Readonly<Record<ContextTone, string>> = {
 };
 /** Rows another folder or group can be dropped on. */
 const DROP_KINDS: ReadonlySet<ProjectTreeNode['kind']> = new Set(['project', 'group', 'folder']);
-/** Row text size by kind: Projects and folders read as headings, sessions one compact line each. */
-const ROW_TEXT_CLASS: Readonly<Partial<Record<ProjectTreeNode['kind'], string>>> = {
-  project: 'text-base',
-  folder: 'text-base',
-  session: 'text-sm',
-};
 /** Branches a session row leaves unsaid: most sessions work on one of them. */
 const MAIN_BRANCHES: ReadonlySet<string> = new Set(['main', 'master']);
 const NO_MENU = () => {};
@@ -232,47 +218,37 @@ export function ProjectTree(props: ProjectTreeProps) {
     });
   };
   return (
-    <nav
-      aria-label="Dự án"
-      className="flex min-h-0 flex-col gap-1 border-b border-hairline px-2 py-2"
-    >
+    <nav aria-label="Dự án" className="flex min-h-0 flex-col gap-1 px-2 pb-2">
       <div className="flex items-center gap-1">
         <button
           type="button"
           aria-pressed={selectedProjectId === null}
           onClick={() => onSelectProject(null)}
-          className="touch-target min-w-0 flex-1 rounded px-2 text-left text-sm text-text-secondary aria-pressed:bg-selected"
+          className="ui-row touch-target min-h-8 min-w-0 flex-1 py-1 text-sm font-semibold"
         >
           Tất cả dự án
         </button>
-        <button
-          type="button"
-          aria-label="Tạo project"
+        <IconButton
+          icon="plus"
+          label="Tạo project"
           title="Tạo project từ một thư mục (mở hộp chọn thư mục của Windows)"
           onClick={props.onCreateProject}
-          className="touch-target rounded px-2 text-text-secondary"
-        >
-          ➕
-        </button>
+        />
       </div>
-      {commandError !== undefined && (
-        <p role="alert" className="px-2 text-xs text-status-error">
-          {commandError}
-        </p>
-      )}
+      {commandError !== undefined && <Note tone="bad">{commandError}</Note>}
       {reposLoading && (
         <p role="status" className="px-2 text-xs text-text-muted">
           Đang tải repo…
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-text-muted">
+      <div className="flex flex-wrap items-center gap-1 text-xs">
         <select
           aria-label="Lọc theo công cụ"
           value={agentKind}
           onChange={(event) =>
             setAgentKind(event.target.value as ProjectTreeNode['agentKind'] | 'all')
           }
-          className="min-w-28 flex-1 rounded bg-well px-1 py-1 text-sm text-text"
+          className="ui-input min-w-28 flex-1"
         >
           <option value="all">Mọi công cụ</option>
           {AGENT_KINDS.map((kind) => (
@@ -282,22 +258,26 @@ export function ProjectTree(props: ProjectTreeProps) {
           ))}
         </select>
         <label
-          className="flex items-center gap-1"
+          className="ui-chip touch-target"
+          data-tone={liveOnly ? 'accent' : 'plain'}
           title="Chỉ hiện phiên đang làm hoặc đang chờ bạn, ẩn phiên rảnh"
         >
           <input
             type="checkbox"
+            className="accent-accent"
             checked={liveOnly}
             onChange={(event) => setLiveOnly(event.target.checked)}
           />
           Ẩn phiên rảnh
         </label>
         <label
-          className={`flex shrink-0 items-center gap-1 ${unfinishedCount > 0 ? 'text-warning' : ''}`}
+          className="ui-chip touch-target"
+          data-tone={unfinishedCount > 0 ? 'warn' : unfinishedOnly ? 'accent' : 'plain'}
           title="Chỉ hiện phiên làm dở: bị ngắt giữa chừng, hoặc đã dừng khi todo chưa xong (kể cả phiên đã tắt trong 24 giờ qua)"
         >
           <input
             type="checkbox"
+            className="accent-accent"
             checked={unfinishedOnly}
             onChange={(event) => setUnfinishedOnly(event.target.checked)}
           />
@@ -306,7 +286,7 @@ export function ProjectTree(props: ProjectTreeProps) {
         {endedCount > 0 && (
           <button
             type="button"
-            className="shrink-0 rounded px-1 text-xs text-text-muted hover:bg-hover"
+            className="ui-chip touch-target"
             title="Ẩn khỏi danh sách mọi phiên đã tắt (chỉ trên trình duyệt này); phiên chạy lại sẽ hiện lại"
             onClick={() => {
               const next = dismissEnded(props.nodes, dismissed, Date.now());
@@ -339,11 +319,12 @@ export function ProjectTree(props: ProjectTreeProps) {
             {...props}
           />
         ))}
-        {visible.length === 0 && (
-          <p className="px-2 py-3 text-xs text-text-muted">
-            {nodes.length === 0 ? 'Đang tải dự án…' : 'Chưa có Project nào.'}
-          </p>
-        )}
+        {visible.length === 0 &&
+          (nodes.length === 0 ? (
+            <Note>Đang tải dự án…</Note>
+          ) : (
+            <Empty title="Chưa có Project nào." />
+          ))}
         {props.cloud !== undefined && <CloudSessionsSection {...props.cloud} />}
       </div>
     </nav>
@@ -361,7 +342,7 @@ export function UnfinishedMark({
   if (!isUnfinishedNode(node)) return null;
   if (node.interrupted !== undefined) {
     return (
-      <span className="shrink-0 text-status-error" title={`Bị ngắt: ${node.interrupted}`}>
+      <span className="shrink-0 text-xs text-status-error" title={`Bị ngắt: ${node.interrupted}`}>
         bị ngắt
       </span>
     );
@@ -369,7 +350,10 @@ export function UnfinishedMark({
   const left =
     count && node.progress !== undefined ? ` ${node.progress.done}/${node.progress.total}` : '';
   return (
-    <span className="shrink-0 text-warning" title="Agent đã dừng khi todo còn việc chưa xong">
+    <span
+      className="shrink-0 text-xs text-warning"
+      title="Agent đã dừng khi todo còn việc chưa xong"
+    >
       dở{left}
     </span>
   );
@@ -393,14 +377,15 @@ function RecentlyStopped({
   if (recent.length === 0 && onOpenHistory === undefined) return null;
   return (
     <section aria-label="Vừa ngủ / tắt" className="flex flex-col">
-      <div className="flex items-center">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="touch-target flex min-w-0 flex-1 items-center gap-1 rounded px-2 text-left text-xs font-semibold text-text-muted hover:bg-hover"
+          className="ui-row touch-target min-h-8 min-w-0 flex-1 gap-1.5 py-1 text-xs font-semibold text-text-muted"
         >
-          <span aria-hidden="true">{open ? '▾' : '▸'}</span>Vừa ngủ / tắt
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+          Vừa ngủ / tắt
         </button>
         {onOpenHistory !== undefined && (
           <button
@@ -408,7 +393,7 @@ function RecentlyStopped({
             data-testid="stopped-history-open"
             onClick={onOpenHistory}
             title="Xem mọi phiên đã tắt hoặc ngủ, từ mới đến cũ"
-            className="touch-target shrink-0 rounded px-2 text-2xs text-accent hover:bg-hover"
+            className="touch-target shrink-0 cursor-pointer rounded-[9px] px-2 text-xs text-accent-bright hover:bg-hover"
           >
             Xem tất cả
           </button>
@@ -462,36 +447,36 @@ function RecentStoppedRow({
         onClick={() => onOpenStopped(node)}
         {...hover.bind}
         {...menu}
-        className="touch-target flex min-w-0 items-center gap-2 rounded px-2 text-left text-xs hover:bg-hover"
+        className="ui-row touch-target min-h-9 gap-2 py-1"
       >
-        <SessionFace
-          mood={sessionFaceMood(node)}
-          hue={sessionFaceHue(node.sessionId ?? node.id)}
-          size="sm"
-          {...(parseCloudNodeId(node.id) === null ? {} : { variant: 'cloud' as const })}
+        <RowWords
+          lead={
+            <SessionFace
+              mood={sessionFaceMood(node)}
+              hue={sessionFaceHue(node.sessionId ?? node.id)}
+              {...(parseCloudNodeId(node.id) === null ? {} : { variant: 'cloud' as const })}
+            />
+          }
+          name={sessionDisplayName(node)}
+          // A stopped session leaves its folder in the tree: name the folder here so it can be found.
+          meta={
+            folder === undefined ? undefined : (
+              <span data-testid="recent-stopped-folder">
+                <Icon name="folder" className="mr-1 inline-block align-[-2px]" />
+                {folder}
+              </span>
+            )
+          }
         />
-        <span className="min-w-0 flex-1 leading-snug">
-          <span className="block truncate text-text">{sessionDisplayName(node)}</span>
-          {/* A stopped session leaves its folder in the tree: name the folder here so it can be found. */}
-          {folder !== undefined && (
-            <span
-              className="block truncate text-2xs text-text-muted"
-              data-testid="recent-stopped-folder"
-            >
-              📁 {folder}
+        <span className="ui-trail gap-2">
+          {code !== null && (
+            <span className="font-mono text-2xs text-text-muted" title={`Mã phiên ${code.full}`}>
+              #{code.short}
             </span>
           )}
+          <UnfinishedMark node={node} count />
+          <span className="text-xs text-text-muted">{label}</span>
         </span>
-        {code !== null && (
-          <span
-            className="shrink-0 font-mono text-2xs text-text-muted"
-            title={`Mã phiên ${code.full}`}
-          >
-            #{code.short}
-          </span>
-        )}
-        <UnfinishedMark node={node} count />
-        <span className="shrink-0 text-2xs text-text-muted">{label}</span>
       </button>
       {hover.anchor !== null && (
         <SessionHoverCard
@@ -564,6 +549,42 @@ function ProjectTreeRow({
       : props.nodes.find(
           (candidate) => candidate.id === node.parentId && candidate.kind === 'checkout',
         );
+  const chosen = selected || (node.kind === 'project' && props.selectedProjectId === node.id);
+  // Where it runs and on what, then where it stands; only what is known and not the usual case.
+  const facts = !isSession
+    ? []
+    : [
+        cloudHome === null ? null : (
+          <span
+            key="cloud"
+            className="shrink-0 font-mono"
+            title={`Chạy trên máy cloud ${cloudHome.machine}`}
+          >
+            <Icon name="cloud" className="mr-1 inline-block align-[-2px]" />
+            <span className="sr-only">cloud </span>
+            {cloudHome.machine}
+          </span>
+        ),
+        // Every session runs inside herdr, so "herdr" names no tool: show the tool only when it is known.
+        node.agentKind !== undefined && node.agentKind !== 'herdr' ? (
+          <span key="kind" className="shrink-0">
+            {agentEngine?.label ?? node.agentKind}
+          </span>
+        ) : null,
+        // A running session's face glances around ("đang chạy"), so the word is left out.
+        !isRunningNode(node) && stateLabel !== undefined ? (
+          <span key="state" className="shrink-0">
+            {stateLabel}
+          </span>
+        ) : null,
+        // main is the usual branch.
+        branch.where !== undefined && !MAIN_BRANCHES.has(branch.where) ? (
+          <span key="where" className="min-w-0 truncate font-mono">
+            {branch.where}
+          </span>
+        ) : null,
+      ].filter((part) => part !== null);
+  const summary = isSession && !isSub && progress === null ? sessionSummary(node) : undefined;
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (!receivesDrop) return;
     event.preventDefault();
@@ -581,7 +602,7 @@ function ProjectTreeRow({
           event.stopPropagation();
           onMove(event.dataTransfer.getData('text/plain'), node);
         }}
-        className={`group flex min-w-0 items-center gap-1 rounded-(--company-radius-sm) ${isSession ? 'my-0.5' : 'hover:bg-hover'}`}
+        className="flex min-w-0 items-center gap-0.5"
         style={{ paddingLeft: `${depth * 12}px` }}
       >
         <button
@@ -606,13 +627,13 @@ function ProjectTreeRow({
           aria-expanded={children.length > 0 && !isSession ? !isCollapsed : undefined}
           {...menu}
           {...hover.bind}
-          className={`touch-target flex min-w-0 flex-1 items-center text-left ${ROW_TEXT_CLASS[node.kind] ?? 'text-sm'} ${(node.kind === 'project' && props.selectedProjectId === node.id) || selected ? 'bg-selected text-text' : 'text-text-secondary'} ${
-            isSession
-              ? // A session is a chip, as an agent is in ZCode: room around a bigger face, a soft card behind it.
-                isSub
-                ? `gap-1.5 rounded-md border px-1.5 py-0.5 text-xs transition-colors duration-150 ${selected ? 'border-accent/50' : 'border-transparent hover:bg-hover'}`
-                : `gap-2.5 rounded-lg border px-2 py-1.5 transition-colors duration-150 ${selected ? 'border-accent/50' : 'border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-hover'}`
-              : 'gap-2 rounded px-1 py-0.5'
+          data-selected={chosen ? 'true' : undefined}
+          className={`ui-row touch-target min-w-0 flex-1 ${
+            !isSession
+              ? 'min-h-8 gap-2 py-1 text-sm'
+              : isSub
+                ? 'min-h-7 gap-1.5 py-0.5'
+                : 'min-h-9 items-start! gap-2.5 py-1'
           }`}
         >
           {isSession ? (
@@ -623,64 +644,42 @@ function ProjectTreeRow({
                 size={isSub ? 'sm' : 'lg'}
                 {...(cloudHome === null ? {} : { variant: 'cloud' as const })}
               />
-              <span className="min-w-0 flex-1 leading-snug">
-                {/* One line: the name, then only what a glance needs. A running session's face glances around ("đang chạy"); main is the usual branch. */}
+              <span className="ui-words">
                 <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="min-w-0 flex-1 truncate text-text">
+                  <span className={`ui-name min-w-0 flex-1 ${isSub ? 'text-xs font-normal' : ''}`}>
                     {sessionDisplayName(node)}
                   </span>
-                  <span className="max-w-[45%] shrink-0 truncate text-2xs text-text-muted">
-                    {/* Every session runs inside herdr, so "herdr" names no tool: show the tool only when it is known. */}
-                    {[
-                      cloudHome === null ? null : (
-                        <span
-                          key="cloud"
-                          className="font-mono"
-                          title={`Chạy trên máy cloud ${cloudHome.machine}`}
-                        >
-                          <span aria-hidden="true">☁ </span>
-                          <span className="sr-only">cloud </span>
-                          {cloudHome.machine}
-                        </span>
-                      ),
-                      node.agentKind !== undefined && node.agentKind !== 'herdr' ? (
-                        <span key="kind" className={AGENT_KIND_CLASS[node.agentKind]}>
-                          {agentEngine === undefined
-                            ? node.agentKind
-                            : `${agentEngine.icon} ${agentEngine.label}`}
-                        </span>
-                      ) : null,
-                      !isRunningNode(node) && stateLabel !== undefined ? stateLabel : null,
-                      children.length > 0 ? `+${children.length}` : null,
-                      context === null ? null : (
-                        <span
-                          key="ctx"
-                          className={CONTEXT_TONE_CLASS[context.tone]}
-                          title="Phần cửa sổ context đã dùng"
-                        >
-                          {context.text}
-                        </span>
-                      ),
-                      isUnfinishedNode(node) ? <UnfinishedMark key="left" node={node} /> : null,
-                      branch.where !== undefined && !MAIN_BRANCHES.has(branch.where)
-                        ? branch.where
-                        : null,
-                    ]
-                      .filter((part) => part !== null)
-                      .flatMap((part, index) => (index === 0 ? [part] : [' · ', part]))}
-                  </span>
+                  {isSub && facts.length > 0 && (
+                    <span className="ui-meta flex max-w-[45%] shrink-0 gap-1.5">{facts}</span>
+                  )}
+                  <UnfinishedMark node={node} />
+                  {children.length > 0 && (
+                    <span className="ui-count shrink-0" title={`${children.length} agent con`}>
+                      +{children.length}
+                    </span>
+                  )}
+                  {context !== null && (
+                    <span
+                      className={`shrink-0 text-xs tabular-nums ${CONTEXT_TONE_CLASS[context.tone]}`}
+                      title="Phần cửa sổ context đã dùng"
+                    >
+                      {context.text}
+                    </span>
+                  )}
                 </span>
-                {!isSub && progress === null && sessionSummary(node) !== undefined && (
-                  <span
-                    className="block truncate text-xs text-text-muted"
-                    data-testid="session-summary"
-                  >
-                    {sessionSummary(node)}
+                {!isSub && (facts.length > 0 || summary !== undefined) && (
+                  <span className="ui-meta flex min-w-0 gap-2">
+                    {facts}
+                    {summary !== undefined && (
+                      <span className="min-w-0 flex-1 truncate" data-testid="session-summary">
+                        {summary}
+                      </span>
+                    )}
                   </span>
                 )}
                 {!isSub && progress !== null && (
                   <span
-                    className="mt-1 block"
+                    className="mt-0.5 block"
                     data-testid="session-progress"
                     title={[
                       progress.current && `Đang: ${progress.current}`,
@@ -690,16 +689,13 @@ function ProjectTreeRow({
                       .join('\n')}
                   >
                     <span className="flex items-center gap-2 text-xs text-text-muted">
-                      <span
-                        aria-hidden="true"
-                        className="h-1 flex-1 overflow-hidden rounded-full bg-well"
-                      >
+                      <span aria-hidden="true" className="ui-meter h-1 flex-1">
                         <span
-                          className="block h-full rounded-full bg-status-success"
+                          className="block bg-status-success"
                           style={{ width: `${progress.percent}%` }}
                         />
                       </span>
-                      <span className="shrink-0">{progress.label}</span>
+                      <span className="shrink-0 tabular-nums">{progress.label}</span>
                     </span>
                     {progress.blocked !== undefined ? (
                       <span className="block truncate text-xs text-status-error">
@@ -707,9 +703,7 @@ function ProjectTreeRow({
                       </span>
                     ) : (
                       progress.current !== undefined && (
-                        <span className="block truncate text-xs text-text-muted">
-                          Đang: {progress.current}
-                        </span>
+                        <span className="ui-meta block">Đang: {progress.current}</span>
                       )
                     )}
                   </span>
@@ -718,17 +712,25 @@ function ProjectTreeRow({
             </>
           ) : (
             <>
-              <span aria-hidden="true" className="shrink-0 text-text-muted">
-                {STRUCTURE_ICON[node.kind] ?? '·'}
-              </span>
+              {FOLD_ARROW_KINDS.has(node.kind) ? (
+                <Icon
+                  name={isCollapsed ? 'chevron-right' : 'chevron-down'}
+                  className="shrink-0 text-text-muted"
+                />
+              ) : (
+                <Icon
+                  name={STRUCTURE_ICON[node.kind] ?? 'file-text'}
+                  className="shrink-0 text-text-muted"
+                />
+              )}
               <span
-                className={`min-w-0 flex-1 truncate ${node.kind === 'project' || node.kind === 'folder' ? 'font-semibold text-text' : 'font-medium'}`}
+                className={`min-w-0 flex-1 truncate ${node.kind === 'project' || node.kind === 'folder' ? 'font-semibold text-text' : 'font-medium text-text-secondary'}`}
               >
                 {node.name}
               </span>
               {counts !== null && counts.total > 0 && (
                 <span
-                  className="shrink-0 text-xs text-text-muted"
+                  className={`ui-count shrink-0 ${counts.running > 0 ? 'text-status-success' : ''}`}
                   title={`${counts.running} đang chạy / ${counts.total} phiên`}
                 >
                   {counts.running > 0 ? counts.running : counts.total}
@@ -739,9 +741,9 @@ function ProjectTreeRow({
         </button>
         {!isCloudGroup &&
           (node.kind === 'project' || node.kind === 'group' || node.kind === 'folder') && (
-            <button
-              type="button"
-              aria-label={`Thao tác với ${node.name}`}
+            <IconButton
+              icon="more"
+              label={`Thao tác với ${node.name}`}
               title="Đổi tên, xoá… (hoặc chuột phải)"
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -751,21 +753,15 @@ function ProjectTreeRow({
                   returnFocus: event.currentTarget,
                 });
               }}
-              className="touch-target shrink-0 rounded px-1.5 text-base text-text-muted hover:bg-hover hover:text-text"
-            >
-              ⋯
-            </button>
+            />
           )}
         {node.kind === 'folder' && (
-          <button
-            type="button"
-            aria-label={`Phiên mới trong ${node.name}`}
+          <IconButton
+            icon="plus"
+            label={`Phiên mới trong ${node.name}`}
             title="Phiên mới trong thư mục này (chuột phải để chọn omp / Claude / agy)"
             onClick={() => props.onNewSession(node.id)}
-            className="touch-target shrink-0 rounded px-1.5 text-base text-text-muted hover:bg-hover hover:text-text"
-          >
-            +
-          </button>
+          />
         )}
       </div>
       {/* A session's sub-agents always show: its row opens the session, so it has no collapse gesture left. */}

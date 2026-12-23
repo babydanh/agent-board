@@ -18,8 +18,8 @@
    * face when Inter is not installed, so nothing depends on a network fetch.
    */
   --app-font-ui:
-    'Inter', 'Inter Variable', -apple-system, 'Segoe UI Variable Text', 'Segoe UI', system-ui,
-    sans-serif;
+    'Be Vietnam Pro', 'Inter', 'Inter Variable', -apple-system, 'Segoe UI Variable Text',
+    'Segoe UI', system-ui, sans-serif;
 
   /* Core palette */
   --color-bg: #1e1e2e;

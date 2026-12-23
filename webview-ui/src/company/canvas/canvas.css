@@ -2,9 +2,6 @@
  * The canvas interface. Colours come from the Board's own tokens (.company-ui in index.css); each
  * agent's colour is its face's hue, and the line to a subagent carries the subagent's colour.
  */
-:root {
-  --app-font-ui: 'Be Vietnam Pro', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-}
 .cv-shell {
   display: flex;
   width: 100%;

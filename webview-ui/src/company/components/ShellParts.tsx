@@ -36,11 +36,13 @@ import { AttentionBar } from './AttentionBar.js';
 import { BusyNote } from './BusyNote.js';
 import { CommandPalette } from './CommandPalette.js';
 import { CompanyBoard, type LaneExtra } from './CompanyBoard.js';
+import { CompanyButton } from './CompanyButton.js';
 import { DetailDrawer } from './DetailDrawer.js';
 import { OpenSpecPage } from './OpenSpecPage.js';
 import { PromptComposer } from './PromptComposer.js';
 import { RolesDialog } from './RolesDialog.js';
 import { ShortcutsSheet } from './ShortcutsSheet.js';
+import { IconButton } from './ui.js';
 import { UsagePage } from './usage/UsagePage.js';
 import { type BoardShellModel, IS_MAC } from './useBoardShell.js';
 import { WorkDialogHost } from './WorkDialogHost.js';
@@ -81,21 +83,26 @@ export function ShellNotices({ shell, asks = true }: ShellPartProps & { asks?: b
   return (
     <>
       {state.needsSnapshot && (
-        <p className="bg-warning/12 px-3 py-1.5 text-2xs text-warning">
-          {snapshotNoticeText(state)}
-        </p>
+        <div className="px-3 py-0.5">
+          <p className="ui-note" data-tone="warn">
+            {snapshotNoticeText(state)}
+          </p>
+        </div>
       )}
       {state.workspaceSelectionNotice !== null && (
-        <p
-          role="status"
-          data-testid="workspace-selection-notice"
-          className="bg-warning/12 px-3 py-1.5 text-2xs text-warning"
-        >
-          {state.workspaceSelectionNotice}
-        </p>
+        <div className="px-3 py-0.5">
+          <p
+            role="status"
+            data-testid="workspace-selection-notice"
+            className="ui-note"
+            data-tone="warn"
+          >
+            {state.workspaceSelectionNotice}
+          </p>
+        </div>
       )}
       {fleet.action !== null && fleet.action.kind !== 'terminal' && (
-        <div data-testid="fleet-busy" className="bg-warning/12 px-3 py-1.5">
+        <div data-testid="fleet-busy" className="px-3 py-0.5">
           <BusyNote
             text={`${FLEET_ACTION_LABEL[fleet.action.kind]} trên ${fleet.action.machine} (${fleet.action.session})…`}
             since={fleet.action.startedAt}
@@ -104,47 +111,47 @@ export function ShellNotices({ shell, asks = true }: ShellPartProps & { asks?: b
         </div>
       )}
       {projectBusy !== null && (
-        <div data-testid="project-busy" className="bg-warning/12 px-3 py-1.5">
+        <div data-testid="project-busy" className="px-3 py-0.5">
           <BusyNote text={projectBusy} />
         </div>
       )}
       {sessionNotice !== null && (
-        <p
-          role="status"
-          data-testid="session-open-notice"
-          className="flex items-center gap-2 bg-warning/12 px-3 py-1.5 text-2xs text-warning"
-        >
-          <span className="min-w-0 flex-1">{sessionNotice}</span>
-          {pausedMachine !== null && sessionNotice === pausedMachineNotice(pausedMachine) && (
-            <button
-              type="button"
-              className="company-btn company-btn-sm company-btn-primary"
-              disabled={fleet.action !== null}
-              onClick={() => fleetStore.wakeMachine(pausedMachine)}
-            >
-              {fleet.action?.kind === 'wake' ? 'Đang bật máy…' : `Bật máy ${pausedMachine}`}
-            </button>
-          )}
-          {pushableClean !== null &&
-            sessionNotice?.startsWith('Không xoá được phiên cloud') === true && (
-              <button
-                type="button"
-                className="company-btn company-btn-sm company-btn-primary"
+        <div className="px-3 py-0.5">
+          <p role="status" data-testid="session-open-notice" className="ui-note" data-tone="warn">
+            <span className="min-w-0 flex-1">{sessionNotice}</span>
+            {pausedMachine !== null && sessionNotice === pausedMachineNotice(pausedMachine) && (
+              <CompanyButton
+                size="sm"
+                variant="accent"
                 disabled={fleet.action !== null}
-                title="Đẩy nhánh cloud/… của phiên lên GitHub (không phải main), rồi xóa phiên trên máy. Commit không mất."
-                onClick={() => {
-                  fleetStore.cleanTask(pushableClean.machine, pushableClean.session, true);
-                  setPushableClean(null);
-                  setSessionNotice(null);
-                }}
+                onClick={() => fleetStore.wakeMachine(pausedMachine)}
               >
-                Đẩy nhánh rồi xóa
-              </button>
+                {fleet.action?.kind === 'wake' ? 'Đang bật máy…' : `Bật máy ${pausedMachine}`}
+              </CompanyButton>
             )}
-          <button type="button" aria-label="Đóng thông báo" onClick={() => setSessionNotice(null)}>
-            ×
-          </button>
-        </p>
+            {pushableClean !== null &&
+              sessionNotice?.startsWith('Không xoá được phiên cloud') === true && (
+                <CompanyButton
+                  size="sm"
+                  variant="accent"
+                  disabled={fleet.action !== null}
+                  title="Đẩy nhánh cloud/… của phiên lên GitHub (không phải main), rồi xóa phiên trên máy. Commit không mất."
+                  onClick={() => {
+                    fleetStore.cleanTask(pushableClean.machine, pushableClean.session, true);
+                    setPushableClean(null);
+                    setSessionNotice(null);
+                  }}
+                >
+                  Đẩy nhánh rồi xóa
+                </CompanyButton>
+              )}
+            <IconButton
+              icon="close"
+              label="Đóng thông báo"
+              onClick={() => setSessionNotice(null)}
+            />
+          </p>
+        </div>
       )}
       <AttentionBar
         contract={pendingContract(state)}

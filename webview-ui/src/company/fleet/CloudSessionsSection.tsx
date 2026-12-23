@@ -4,6 +4,7 @@ import type {
   FleetMachineSnapshot,
   FleetTaskCreateMessage,
 } from '../../../../core/src/messages.js';
+import { CompanyButton } from '../components/CompanyButton.js';
 import type { CloudPlaceNode } from './cloudFolders.js';
 import { cloudHasRepo, pickMachine } from './cloudTaskPick.js';
 import type { CloudRequest } from './FleetView.js';
@@ -43,10 +44,7 @@ export function CloudSessionsSection({ request, nodes, error }: CloudSessionsPro
       : error;
   if (shown === null) return null;
   return (
-    <p
-      role="alert"
-      className="mx-2 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-xs text-warning"
-    >
+    <p role="alert" className="ui-note mx-2" data-tone="warn">
       {shown}
     </p>
   );
@@ -69,10 +67,7 @@ export function CloudFolderRows({
   return (
     <div className="flex flex-col gap-1" style={{ paddingLeft: `${depth * 12}px` }}>
       {error !== null && (
-        <p
-          role="alert"
-          className="mx-2 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-xs text-warning"
-        >
+        <p role="alert" className="ui-note mx-2" data-tone="warn">
           {error}
         </p>
       )}
@@ -121,7 +116,7 @@ function CloudNewForm({
   const ready = !busy && !repoMissing && target !== null && prompt.trim() !== '';
   return (
     <form
-      className="mx-2 flex flex-col gap-1 rounded-lg border border-white/5 bg-white/[0.03] p-2"
+      className="mx-2 flex flex-col gap-1.5 rounded-xl bg-raised p-2"
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready || target === null) return;
@@ -136,37 +131,34 @@ function CloudNewForm({
       <textarea
         ref={promptBox}
         aria-label={`Việc cho ${agentName} cloud`}
-        className="w-full rounded border border-hairline bg-transparent p-2 text-sm"
+        className="ui-input"
         rows={3}
         maxLength={20000}
-        placeholder="Gõ việc cần làm, ví dụ: Sửa lỗi xếp sân đôi khi đổi giờ thi đấu"
+        placeholder="Việc cần làm…"
+        title="Ví dụ: Sửa lỗi xếp sân đôi khi đổi giờ thi đấu"
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}
       />
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-2">
         <select
           aria-label="Agent"
-          className="rounded bg-well px-1 py-1 text-xs text-text"
+          className="ui-input w-auto"
           value={engine}
           onChange={(event) => setEngine(event.target.value === 'omp' ? 'omp' : 'claude')}
         >
           <option value="claude">Claude</option>
           <option value="omp">omp</option>
         </select>
-        <span className="min-w-0 flex-1 truncate text-2xs text-text-muted">
+        <span className="min-w-0 flex-1 text-xs text-text-muted">
           {repoMissing
             ? 'Máy cloud chưa có repo của thư mục này'
             : target === null
               ? 'Chưa có máy rảnh đủ 3 repo'
               : `chạy trên ${target}`}
         </span>
-        <button
-          type="submit"
-          disabled={!ready}
-          className="company-btn company-btn-sm company-btn-primary"
-        >
+        <CompanyButton type="submit" size="sm" variant="accent" disabled={!ready}>
           Tạo
-        </button>
+        </CompanyButton>
       </div>
     </form>
   );

@@ -26,6 +26,7 @@ import {
   ShellSidebar,
 } from './ShellParts.js';
 import { TerminalPreviewProvider } from './TerminalPreview.js';
+import { IconButton } from './ui.js';
 import { IS_MAC, useBoardShell } from './useBoardShell.js';
 
 export interface BoardShellProps {
@@ -62,6 +63,19 @@ export function BoardShell({ client }: BoardShellProps) {
   } = shell;
   const faces = useMemo(() => faceIds(treeNodes), [treeNodes]);
 
+  /** How many red risks wait, beside the title and on the guard's own item. */
+  function redBadge(className = '') {
+    return redGuardCount > 0 ? (
+      <span
+        aria-label={`${redGuardCount} rủi ro đỏ`}
+        className={`ui-chip tabular-nums ${className}`}
+        data-tone="bad"
+      >
+        {redGuardCount}
+      </span>
+    ) : null;
+  }
+
   /** The phone menu: one page per row, under its group's heading. */
   function renderNavItems() {
     let previousGroup = '';
@@ -70,27 +84,16 @@ export function BoardShell({ client }: BoardShellProps) {
       previousGroup = item.group;
       return (
         <div key={item.page} className="flex flex-col">
-          {showGroup && (
-            <p className="px-3 pb-1 pt-4 text-2xs font-medium uppercase tracking-wider text-text-muted">
-              {item.group}
-            </p>
-          )}
+          {showGroup && <p className="ui-meta px-2.5 pt-3 pb-1">{item.group}</p>}
           <button
             type="button"
             aria-current={activePage === item.page ? 'page' : undefined}
             onClick={() => selectPage(item.page)}
-            className={`flex min-h-10 items-center gap-3 rounded-(--company-radius-sm) px-3 text-left text-sm transition-colors duration-150 hover:bg-hover motion-reduce:transition-none ${activePage === item.page ? 'bg-selected text-text' : 'text-text-secondary'}`}
+            className={`ui-menu-item min-h-11 ${activePage === item.page ? 'bg-raised font-semibold' : 'text-text-secondary'}`}
           >
             <Icon name={item.icon} className="shrink-0" />
-            <span className="truncate">{item.label}</span>
-            {item.page === 'guard' && redGuardCount > 0 && (
-              <span
-                aria-label={`${redGuardCount} rủi ro đỏ`}
-                className="ml-auto min-w-5 rounded-full bg-danger/12 px-1.5 text-center text-2xs text-danger"
-              >
-                {redGuardCount}
-              </span>
-            )}
+            <span className="min-w-0 truncate">{item.label}</span>
+            {item.page === 'guard' && redBadge('ml-auto')}
           </button>
         </div>
       );
@@ -128,44 +131,27 @@ export function BoardShell({ client }: BoardShellProps) {
         data-testid="company-workspace"
         style={{ '--company-page-transition': `${COMPANY_PAGE_TRANSITION_MS}ms` } as CSSProperties}
       >
-        <header className="company-nav-mobile items-center gap-3 border-b border-hairline bg-panel px-3 py-2">
-          <button
-            type="button"
-            aria-label={mobileNavOpen ? 'Đóng điều hướng' : 'Mở điều hướng'}
+        <header className="company-nav-mobile items-center gap-2 bg-panel px-2 py-1">
+          <IconButton
+            icon="menu"
+            label={mobileNavOpen ? 'Đóng điều hướng' : 'Mở điều hướng'}
             aria-expanded={mobileNavOpen}
             onClick={() => setMobileNavOpen((open) => !open)}
-            className="company-icon-btn touch-target shrink-0"
-          >
-            <Icon name="menu" />
-          </button>
-          <span className="font-medium">Agent Board</span>
-          {redGuardCount > 0 && (
-            <span
-              aria-label={`${redGuardCount} rủi ro đỏ`}
-              className="rounded-full bg-danger/12 px-1.5 text-2xs text-danger"
-            >
-              {redGuardCount}
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-right text-sm text-text-secondary">
+          />
+          <span className="shrink-0 font-semibold">Agent Board</span>
+          {redBadge()}
+          <span className="ui-meta min-w-0 flex-1 text-right">
             {navItems.find((item) => item.page === activePage)?.label ?? 'Bảng việc'}
           </span>
         </header>
         <header
-          className="company-nav-desktop h-10 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3"
+          className="company-nav-desktop h-11 shrink-0 items-center gap-3 bg-panel px-3"
           aria-label="Điều hướng"
         >
           <span className="shrink-0 font-semibold tracking-tight">Agent Board</span>
-          {redGuardCount > 0 && (
-            <span
-              aria-label={`${redGuardCount} rủi ro đỏ`}
-              className="rounded-full bg-danger/12 px-1.5 text-2xs text-danger"
-            >
-              {redGuardCount}
-            </span>
-          )}
+          {redBadge()}
           <nav
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
             aria-label="Trang"
           >
             {navItems.map((item) => (
@@ -174,18 +160,11 @@ export function BoardShell({ client }: BoardShellProps) {
                 type="button"
                 aria-current={activePage === item.page ? 'page' : undefined}
                 onClick={() => selectPage(item.page)}
-                className={`flex min-h-8 shrink-0 items-center gap-1.5 rounded-(--company-radius-sm) px-2.5 text-xs transition-colors duration-150 hover:bg-hover motion-reduce:transition-none ${activePage === item.page ? 'bg-selected text-text' : 'text-text-secondary'}`}
+                className={`flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[9px] px-2.5 text-xs transition-colors duration-150 motion-reduce:transition-none ${activePage === item.page ? 'bg-raised font-semibold text-text' : 'text-text-secondary hover:bg-hover'}`}
               >
                 <Icon name={item.icon} className="shrink-0" />
                 <span className="whitespace-nowrap">{item.label}</span>
-                {item.page === 'guard' && redGuardCount > 0 && (
-                  <span
-                    aria-label={`${redGuardCount} rủi ro đỏ`}
-                    className="rounded-full bg-danger/12 px-1.5 text-2xs text-danger"
-                  >
-                    {redGuardCount}
-                  </span>
-                )}
+                {item.page === 'guard' && redBadge()}
               </button>
             ))}
           </nav>
@@ -197,10 +176,10 @@ export function BoardShell({ client }: BoardShellProps) {
               type="button"
               aria-label="Đóng điều hướng"
               onClick={() => setMobileNavOpen(false)}
-              className="fixed inset-0 z-40 cursor-default bg-black/40"
+              className="fixed inset-0 z-40 cursor-default bg-black/55"
             />
             <nav
-              className="fixed inset-x-0 top-12 z-50 max-h-[calc(100dvh-3rem)] overflow-y-auto border-b border-hairline bg-panel p-3 shadow-lg"
+              className="fixed inset-x-0 top-12 z-50 max-h-[calc(100dvh-3rem)] overflow-y-auto rounded-b-[18px] bg-panel px-2 pt-1 pb-3 shadow-lg"
               aria-label="Trang"
             >
               {renderNavItems()}
@@ -225,7 +204,7 @@ export function BoardShell({ client }: BoardShellProps) {
                         type="button"
                         aria-label={sidebar === 'sheet' ? 'Đóng đàn agent' : 'Thu gọn đàn agent'}
                         onClick={sidebar === 'sheet' ? dismissSheet : toggleSidebar}
-                        className={`${sidebar === 'sheet' ? 'fixed z-30' : 'absolute z-20'} inset-0 cursor-default bg-black/40`}
+                        className={`${sidebar === 'sheet' ? 'fixed z-30' : 'absolute z-20'} inset-0 cursor-default bg-black/55`}
                       />
                     )}
                     {sidebar === 'rail' && <ShellRail shell={shell} />}

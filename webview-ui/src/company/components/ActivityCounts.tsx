@@ -33,7 +33,7 @@ export function ActivityChips({ counts }: { counts: ActivityCounts }) {
       className="flex flex-wrap gap-1 px-2.5 py-1.5"
     >
       {shownKeys(counts).map((key) => (
-        <span key={key} className="ui-chip" data-tone={COUNT_TONE[key]}>
+        <span key={key} className="ui-chip" data-tone={counts[key] > 0 ? COUNT_TONE[key] : 'plain'}>
           <StatusDot tone={key} />
           <strong className="tabular-nums">{counts[key]}</strong>
           <span>{ACTIVITY_LABELS[key]}</span>

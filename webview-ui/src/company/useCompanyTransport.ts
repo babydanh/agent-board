@@ -39,6 +39,7 @@ export function useCompanyTransport(client: CompanyClient): void {
       if (state === TRANSPORT_STATE_CONNECTED) {
         client.connect();
         projectStore.requestTree();
+        ledgerStore.connect();
         fleetStore.connect();
       }
     });
