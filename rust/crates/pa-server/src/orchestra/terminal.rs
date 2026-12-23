@@ -355,6 +355,6 @@ mod tests {
     fn the_users_shell_exists_and_has_a_name() {
         let shell = user_shell();
         assert!(Path::new(&shell.file).is_file(), "{}", shell.file);
-        assert!(!title(&shell.file).is_empty());
+        assert_ne!(title(&shell.file), "");
     }
 }

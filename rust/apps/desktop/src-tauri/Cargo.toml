@@ -11,10 +11,18 @@ publish.workspace = true
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+pa-orchestra = { path = "../../../crates/pa-orchestra" }
 pa-server = { path = "../../../crates/pa-server" }
 tauri = { version = "2.13.1", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-notification = "2.8.1"
 tauri-plugin-single-instance = "2.5.5"
+tokio = { workspace = true, features = ["time"] }
+
+[target.'cfg(windows)'.dependencies]
+# Start with Windows: one value of the user's own Run key, safe calls only.
+windows-registry = "0.6.1"
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 serde_json = "1.0.154"

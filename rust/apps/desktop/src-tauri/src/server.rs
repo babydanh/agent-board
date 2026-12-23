@@ -1,15 +1,17 @@
 //! The server in this process and the window that shows it.
 
 use std::io;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use pa_server::orchestra::{self, Config, Running};
 use tauri::async_runtime::{self, Mutex};
-use tauri::{AppHandle, Manager as _, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager as _, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
+use tauri_plugin_notification::NotificationExt as _;
 
 use crate::page;
+use crate::waiting::{self, Notice};
 
 /// Label of the only window (`tauri.conf.json`).
 const MAIN_WINDOW: &str = "main";
@@ -38,6 +40,17 @@ pub fn show(app: &AppHandle) {
         let mut running = server.running.lock().await;
         let shown = open(&app, &mut running).await;
         report(&app, shown);
+    });
+}
+
+/// At sign-in: the server runs, the window waits for the tray.
+pub fn start_in_tray(app: &AppHandle) {
+    let app = app.clone();
+    async_runtime::spawn(async move {
+        let server = app.state::<Server>();
+        let mut running = server.running.lock().await;
+        let ready = ready(&app, &mut running).await.map(drop);
+        report(&app, ready);
     });
 }
 
@@ -73,16 +86,23 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), String> {
-    if running.is_none() {
-        *running = Some(start(app).await?);
-    }
-    let Some(server) = running else {
-        return Ok(());
+/// The server, started when none runs.
+async fn ready<'a>(
+    app: &AppHandle,
+    running: &'a mut Option<Running>,
+) -> Result<&'a Running, String> {
+    let server = match running.take() {
+        Some(server) => server,
+        None => start(app).await?,
     };
     app.state::<Server>()
         .port
         .store(server.port, Ordering::Release);
+    Ok(running.insert(server))
+}
+
+async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), String> {
+    let server = ready(app, running).await?;
     // The address carries the token: never log it.
     let url: Url = server
         .token_url
@@ -94,15 +114,50 @@ async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), Stri
 async fn start(app: &AppHandle) -> Result<Running, String> {
     let page = page::find(app.path().resource_dir().ok().as_deref())?;
     let home = std::env::home_dir().ok_or("Không tìm thấy thư mục home.")?;
-    serve(home, page, PORT)
+    let mut config = Config::new(home, page);
+    config.port = PORT;
+    #[cfg(windows)]
+    {
+        config.start_with_system = crate::autostart::at_sign_in();
+    }
+    let server = serve(config)
         .await
-        .map_err(|error| format!("Không khởi động được: {error}"))
+        .map_err(|error| format!("Không khởi động được: {error}"))?;
+    let service = Arc::downgrade(server.service());
+    let app = app.clone();
+    async_runtime::spawn(waiting::watch(service, move |notice| tell(&app, notice)));
+    Ok(server)
 }
 
-/// Serves on `port`, or on a free one when another program has it or Windows reserved it.
-async fn serve(home: PathBuf, page: PathBuf, port: u16) -> io::Result<Running> {
-    let mut config = Config::new(home, page);
-    config.port = port;
+/// A notification of Windows, unless the user has the window in front.
+fn tell(app: &AppHandle, notice: Notice) {
+    let window = app.get_webview_window(MAIN_WINDOW);
+    if window.is_some_and(|window| is_in_front(&window)) {
+        return;
+    }
+    let notification = app.notification().builder();
+    let shown = notification.title(notice.title).body(notice.body).show();
+    if let Err(error) = shown {
+        eprintln!("[Orchestra] cannot notify: {error}");
+    }
+}
+
+/// `is_focused` says no while the page inside the window has the keyboard, so Windows is asked.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "Win32 has no safe call for the window in front")]
+fn is_in_front(window: &WebviewWindow) -> bool {
+    // SAFETY: takes nothing and only returns a handle, which is compared and never used.
+    let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    window.hwnd().is_ok_and(|window| window.0 == front)
+}
+
+#[cfg(not(windows))]
+fn is_in_front(window: &WebviewWindow) -> bool {
+    window.is_focused().unwrap_or(false)
+}
+
+/// Serves on the config's port, or on a free one when another program has it or Windows reserved it.
+async fn serve(mut config: Config) -> io::Result<Running> {
     match orchestra::serve(config.clone()).await {
         Err(error)
             if matches!(
@@ -157,8 +212,10 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = taken.local_addr().unwrap().port();
+        let mut config = Config::new(root.clone(), root.clone());
+        config.port = port;
         let bound = async_runtime::block_on(async {
-            let server = serve(root.clone(), root.clone(), port).await.unwrap();
+            let server = serve(config).await.unwrap();
             let bound = server.port;
             server.shutdown().await;
             bound
@@ -174,5 +231,13 @@ mod tests {
         let window = &config["app"]["windows"][0];
         assert_eq!(window["label"], MAIN_WINDOW);
         assert_eq!(window["create"], false);
+    }
+
+    #[test]
+    fn the_page_gets_the_images_dropped_on_it() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        // Else the window takes them and the page never sees a drop.
+        assert_eq!(config["app"]["windows"][0]["dragDropEnabled"], false);
     }
 }

@@ -15,6 +15,7 @@
         "minHeight": 480,
         "theme": "Dark",
         "backgroundColor": "#141719",
+        "dragDropEnabled": false,
         "onNewWindow": {
           "action": "deny"
         }

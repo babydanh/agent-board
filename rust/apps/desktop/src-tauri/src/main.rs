@@ -3,13 +3,17 @@
 //! window drops its web view and frees its memory; the conductors keep working.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod autostart;
 mod navigation;
 mod page;
 mod server;
+mod waiting;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager as _, RunEvent};
+use tauri_plugin_notification::NotificationExt as _;
 
 const MENU_OPEN: &str = "open";
 const MENU_RESTART: &str = "restart";
@@ -22,6 +26,7 @@ fn main() {
             server::show(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         // The window may show only the page this app serves.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("navigation-guard")
@@ -32,8 +37,17 @@ fn main() {
         )
         .manage(server::Server::default())
         .setup(|app| {
-            tray(app.handle())?;
-            server::show(app.handle());
+            let app = app.handle();
+            tray(app)?;
+            // A press on a notification brings the window.
+            let opener = app.clone();
+            app.notification()
+                .on_action(move |_| server::show(&opener))?;
+            if started_in_tray() {
+                server::start_in_tray(app);
+            } else {
+                server::show(app);
+            }
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -49,6 +63,16 @@ fn main() {
         }),
         Err(error) => eprintln!("[Orchestra] cannot start: {error}"),
     }
+}
+
+#[cfg(windows)]
+fn started_in_tray() -> bool {
+    std::env::args_os().any(|arg| arg == autostart::IN_TRAY)
+}
+
+#[cfg(not(windows))]
+fn started_in_tray() -> bool {
+    false
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
