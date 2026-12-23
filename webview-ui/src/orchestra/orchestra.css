@@ -13,6 +13,7 @@
   --bad: #ff9c92;
   --on-ask: #221a00;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  scrollbar-color: var(--line) transparent;
   --sheet: min(400px, 100%);
   --sans: 'Be Vietnam Pro', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
@@ -48,6 +49,7 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
 }
 body {
   margin: 0;
@@ -56,7 +58,9 @@ body {
   font: 400 15px/1.55 var(--sans);
 }
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -70,6 +74,9 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
+}
+small {
+  font-size: 12px;
 }
 .sprite {
   position: absolute;
@@ -139,7 +146,7 @@ button:disabled {
 .bar .err {
   color: var(--bad);
 }
-.stop {
+.quiet {
   flex: none;
   display: flex;
   align-items: center;
@@ -150,12 +157,13 @@ button:disabled {
   border-radius: 7px;
   background: none;
   color: var(--dim);
+  white-space: nowrap;
 }
-.stop .icon {
+.quiet .icon {
   width: 18px;
   height: 18px;
 }
-.stop:hover {
+.quiet:hover {
   background: var(--up);
   color: var(--text);
 }
@@ -248,8 +256,15 @@ button:disabled {
   color: var(--text);
 }
 
+/* What only the view of all conductors has lies in the corner, side by side; the rest is placed. */
 .stage {
   position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px;
   overflow: hidden;
   overflow: clip;
   background-image: radial-gradient(#262c30 1px, transparent 1.2px);
@@ -581,6 +596,10 @@ button:disabled {
 .b:hover:enabled {
   border-color: var(--dim);
 }
+.b .icon {
+  width: 18px;
+  height: 18px;
+}
 .b.p {
   background: var(--text);
   border-color: var(--text);
@@ -621,6 +640,9 @@ button:disabled {
 }
 
 /* Message box */
+.message form {
+  position: relative;
+}
 .dock {
   position: absolute;
   left: 50%;
@@ -804,6 +826,7 @@ input::placeholder {
 }
 .sheet .message form {
   display: flex;
+  align-items: center;
   gap: 7px;
 }
 .fi,
@@ -817,6 +840,10 @@ input::placeholder {
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 0 11px;
+}
+.fi:focus-visible,
+.sheet .message input:focus-visible {
+  outline-offset: -1px;
 }
 .log.talk {
   font: 400 14.5px/1.6 var(--sans);
@@ -852,6 +879,7 @@ input::placeholder {
   align-items: flex-start;
   border-radius: 4px;
   width: 100%;
+  min-height: 24px;
 }
 .w .st {
   margin-top: 4px;
@@ -916,6 +944,15 @@ input::placeholder {
 .mk .fi {
   font-size: 15px;
 }
+.beside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 7px;
+}
+.beside label {
+  flex: 1;
+}
 
 /* Kanban */
 .kb {
@@ -960,6 +997,7 @@ input::placeholder {
   gap: 9px;
   align-items: flex-start;
   width: 100%;
+  min-height: 24px;
   border: 0;
   background: none;
   padding: 0;
@@ -1058,10 +1096,10 @@ input::placeholder {
   .bar {
     padding: 0 8px 0 12px;
   }
-  .stop span {
+  .quiet span {
     display: none;
   }
-  .stop {
+  .quiet {
     padding: 2px 5px;
   }
   .view {
@@ -1105,9 +1143,114 @@ input::placeholder {
   }
 }
 
-/* Tabs of the features in a panel. */
+/* Tabs of the features in a panel: one row, whatever its width. */
 .tabs {
-  margin: 0 12px;
+  margin: 6px 12px 0;
   flex: none;
   overflow-x: auto;
+  scrollbar-width: none;
+  font-size: 13px;
+}
+.tabs button {
+  flex: none;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+.tabs button:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (max-width: 700px) {
+  .tabs button {
+    padding: 3px 7px;
+  }
+}
+
+/* What a tab shows when it is not a log. */
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 18px;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  font-size: 14px;
+}
+.pane p {
+  margin: 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.pane p.err {
+  color: var(--bad);
+}
+.pane form,
+.pane label,
+.plan {
+  display: grid;
+  gap: 8px;
+}
+.pane label {
+  color: var(--dim);
+}
+.pane form > .b {
+  justify-self: start;
+}
+
+/* A window over the page: search, the sessions elsewhere. */
+.pop {
+  position: absolute;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--node);
+  box-shadow: 0 12px 40px #0009;
+}
+.pop header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pop h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  min-height: 0;
+}
+.pop li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 2px;
+  border-top: 1px solid var(--line);
+}
+.pop li > div {
+  flex: 1;
+  min-width: 0;
+}
+.pop li p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pop small {
+  color: var(--dim);
+}
+.pop .b {
+  flex: none;
 }

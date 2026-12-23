@@ -3,10 +3,6 @@
   flex: none;
 }
 
-.message form {
-  position: relative;
-}
-
 .mic {
   flex: none;
   display: grid;

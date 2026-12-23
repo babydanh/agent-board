@@ -50,11 +50,12 @@ export default function TerminalTab({ orchestra }: ConductorProps) {
           <button
             type="button"
             className="x"
+            title="Đóng terminal"
             aria-label="Đóng terminal"
             disabled={!terminal}
             onClick={() => void end()}
           >
-            <Icon name="close" />
+            <Icon name="stop" />
           </button>
         )}
       </div>

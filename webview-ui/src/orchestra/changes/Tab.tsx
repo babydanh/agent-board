@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OrchestraDiffHunk } from '../../../../core/src/orchestra.js';
 import type { JobProps } from '../features.js';
 import { useClient, useTopic } from '../hooks.js';
+import { Icon } from '../Icon.js';
 import { Diff, FileList } from './views.js';
 
 interface Shown {
@@ -58,7 +59,7 @@ function FileDiff({ id, jobId, path }: { id: string; jobId: string; path: string
       {shown.busy && <p role="status">Đang đọc…</p>}
       {shown.next && !shown.busy && (
         <button type="button" className="b" onClick={more}>
-          Xem thêm
+          Thêm
         </button>
       )}
     </>
@@ -79,8 +80,15 @@ export default function Tab({ orchestra, job }: JobProps) {
         <FileList changes={changes.data} onPick={setPath} />
       ) : (
         <>
-          <button type="button" className="b" autoFocus onClick={() => setPath(undefined)}>
-            ← {path}
+          <button
+            type="button"
+            className="b back"
+            aria-label={`Lại, từ ${path}`}
+            autoFocus
+            onClick={() => setPath(undefined)}
+          >
+            <Icon name="back" />
+            {path}
           </button>
           <FileDiff key={path} id={orchestra.id} jobId={job.id} path={path} />
         </>

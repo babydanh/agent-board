@@ -38,6 +38,7 @@ export function CreateForm({ first, onCreated, onClose }: Props) {
     if (await create.run(command)) onCreated(known);
   };
 
+  const slot = { engine, setFolder: (path: string) => (folder.current!.value = path) };
   return (
     <form
       className={first ? 'mk first' : 'mk'}
@@ -52,22 +53,22 @@ export function CreateForm({ first, onCreated, onClose }: Props) {
         Tên
         <input className="fi" name="name" ref={name} required maxLength={16} autoComplete="off" />
       </label>
-      <label>
-        Thư mục dự án
-        <input
-          className="fi"
-          name="folder"
-          ref={folder}
-          required
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="C:\du-an\ten"
-        />
-      </label>
-      <Slot
-        name="createForm"
-        props={{ engine, setFolder: (path) => (folder.current!.value = path) }}
-      />
+      <div className="beside">
+        <label>
+          Thư mục dự án
+          <input
+            className="fi"
+            name="folder"
+            ref={folder}
+            required
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="C:\du-an\ten"
+          />
+        </label>
+        <Slot name="folder" props={slot} />
+      </div>
+      <Slot name="createForm" props={slot} />
       {create.error && (
         <p className="err" role="alert">
           {create.error}

@@ -1,7 +1,3 @@
-.message form {
-  position: relative;
-}
-
 .commands {
   position: absolute;
   z-index: 15;

@@ -6,7 +6,6 @@ import { Canvas, Overview } from './Canvas.js';
 import { LOOKS } from './constants.js';
 import { CreateForm } from './CreateForm.js';
 import { GoContext, type PanelTarget, useOrchestra } from './hooks.js';
-import { Icon } from './Icon.js';
 import { Kanban } from './Kanban.js';
 import { MessageForm } from './MessageForm.js';
 import { Panel } from './Panel.js';
@@ -78,7 +77,7 @@ function Connection() {
   }
   if (connection === 'ended' || connection === 'full') {
     return (
-      <p className="net soft" role="status">
+      <p className={ready ? 'net' : 'net soft'} role="status">
         {connection === 'full' ? 'Link đã đủ người xem' : 'Link đã tắt'}
       </p>
     );
@@ -211,6 +210,7 @@ export function App() {
               hidden={showAll}
               orchestra={current}
               placeholder={`Giao việc cho ${current.name}`}
+              send="Giao việc"
               before={
                 <button
                   type="button"
@@ -221,11 +221,7 @@ export function App() {
                   <Avatar look={current.look} />
                 </button>
               }
-            >
-              <button type="submit" className="go" aria-label="Giao việc">
-                <Icon name="send" />
-              </button>
-            </MessageForm>
+            />
           )}
           {ready && !readOnly && (creating || !current) && (
             <CreateForm

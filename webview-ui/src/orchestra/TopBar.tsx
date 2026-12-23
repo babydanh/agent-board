@@ -12,7 +12,7 @@ function StopButton({ orchestra }: { orchestra: Orchestra }) {
     <>
       <button
         type="button"
-        className="stop"
+        className="quiet"
         aria-label={`Dừng ${orchestra.name}`}
         disabled={stop.busy}
         onClick={() => void stop.run({ type: 'stop', id: orchestra.id })}

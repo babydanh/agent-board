@@ -46,6 +46,10 @@ describe('F7 search', () => {
     expect(markup).not.toContain('Thêm');
   });
 
+  it('is closed by the same button as the panel', () => {
+    expect(view({})).toMatch(/aria-label="Đóng"[^>]*><svg/);
+  });
+
   it('says when nothing was found, and offers the next page only when there is one', () => {
     expect(view({ query: 'zz', hits: [] })).toContain('Không thấy gì');
     expect(view({ query: '', hits: undefined })).not.toContain('Không thấy gì');

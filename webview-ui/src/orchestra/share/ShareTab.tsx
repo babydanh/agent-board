@@ -1,5 +1,3 @@
-import './share.css';
-
 import { useState } from 'react';
 
 import { copyText } from '../../company/clipboard.js';

@@ -46,6 +46,8 @@ interface Tab<P> {
 export interface FeatureSlots {
   titleBar?: Load<TitleBarProps>;
   createForm?: Load<CreateFormProps>;
+  /** Beside the folder field. */
+  folder?: Load<CreateFormProps>;
   conductorTab?: Tab<ConductorProps>;
   jobTab?: Tab<JobProps>;
   messageBox?: Load<MessageBoxProps>;
@@ -112,7 +114,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
 
   // F12
   desktop: {
-    createForm: () => import('./desktop/CreateForm.js'),
+    folder: () => import('./desktop/Folder.js'),
     messageBox: () => import('./desktop/MessageBox.js'),
     allView: () => import('./desktop/AllView.js'),
   },

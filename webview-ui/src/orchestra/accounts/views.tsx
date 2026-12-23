@@ -48,7 +48,7 @@ export function AccountList({ accounts, trouble, current, busy, onChoose }: List
   return (
     <>
       {trouble && <Trouble why={trouble} />}
-      <div className="btns accounts">
+      <div className="btns">
         {accounts.map((account) => (
           <button
             key={account.id}

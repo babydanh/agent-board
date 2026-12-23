@@ -1,25 +1,5 @@
-.cloud p {
-  margin: 6px 0;
-}
-
-.cloud .machines {
-  flex-wrap: wrap;
-  margin: 8px 0;
-}
-
-.cloud .work {
-  color: var(--dim);
-}
-
-.cloud form {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
-.cloud textarea {
-  width: 100%;
+.pane textarea {
   height: auto;
-  padding: 8px;
+  padding: 8px 11px;
   resize: vertical;
 }

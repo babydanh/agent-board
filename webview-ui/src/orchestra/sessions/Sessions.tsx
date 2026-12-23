@@ -4,6 +4,7 @@ import { type KeyboardEvent, useRef, useState } from 'react';
 
 import type { OrchestraSession } from '../../../../core/src/orchestra.js';
 import { PastLines } from '../history/PastLines.js';
+import { Icon } from '../Icon.js';
 import { SessionList } from './SessionList.js';
 import { TakeForm } from './TakeForm.js';
 import { useSessions } from './useSessions.js';
@@ -22,19 +23,32 @@ function Window({ onClose }: { onClose: () => void }) {
     else onClose();
   };
   return (
-    <div className="elsePop" role="dialog" aria-label="Phiên khác" onKeyDown={escape}>
+    <div className="pop elsePop" role="dialog" aria-label="Phiên khác" onKeyDown={escape}>
       <header>
         {/* A new button at each step: it takes the focus the step's own button had. */}
-        <button
-          key={taking ? 'take' : reading ? 'read' : 'list'}
-          type="button"
-          className="b"
-          autoFocus
-          onClick={inside ? leave : onClose}
-        >
-          {inside ? '‹ Lại' : 'Đóng'}
-        </button>
+        {inside && (
+          <button
+            key={taking ? 'take' : 'read'}
+            type="button"
+            className="x"
+            aria-label="Lại"
+            autoFocus
+            onClick={leave}
+          >
+            <Icon name="back" />
+          </button>
+        )}
         <h2>{reading?.session.title ?? 'Phiên khác'}</h2>
+        <button
+          key={inside ? 'inside' : 'list'}
+          type="button"
+          className="x"
+          aria-label="Đóng"
+          autoFocus={!inside}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
       </header>
       {error && (
         <p className="err" role="alert">

@@ -8,6 +8,7 @@ import type { OrchestraClient } from '../../src/orchestra/client.js';
 import { FRAME_MAX_BYTES } from '../../src/orchestra/constants.js';
 import { FEATURES } from '../../src/orchestra/features.js';
 import { ClientContext } from '../../src/orchestra/hooks.js';
+import { MessageForm } from '../../src/orchestra/MessageForm.js';
 import { lowestLeft } from '../../src/orchestra/usage/left.js';
 import { UsageDetails } from '../../src/orchestra/usage/UsageDetails.js';
 import { connect, type FakeSocket, sample } from './support.js';
@@ -115,6 +116,15 @@ describe('an upload', () => {
     expect(result).toEqual({ ok: true, data: frames(last())[0].uploadId });
     const whole = Buffer.concat(parts.map((part) => Buffer.from(part, 'base64')));
     expect(whole.equals(Buffer.from(bytes))).toBe(true);
+  });
+});
+
+describe('the message box', () => {
+  it('has the same send button in the panel and on the canvas', () => {
+    const { client } = connect();
+    const box = { orchestra: sample(), placeholder: 'Nhắn', send: 'Gửi' };
+    const markup = html(client, createElement(MessageForm, box));
+    expect(markup).toMatch(/type="submit" class="go" aria-label="Gửi"[^>]*><svg/);
   });
 });
 

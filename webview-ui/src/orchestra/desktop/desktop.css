@@ -1,7 +1,3 @@
-.message form {
-  position: relative;
-}
-
 .message .imageNote {
   position: absolute;
   left: 0;
@@ -18,14 +14,25 @@
   display: none;
 }
 
+.pickFolder {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+
+.pickFolder + .err {
+  flex: 1 1 100%;
+}
+
 .startSwitch {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  max-width: calc(100% - 24px);
-  padding: 7px 12px;
+  position: relative;
+  min-height: 34px;
+  padding: 4px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--node);
   font-size: 13px;
   color: var(--dim);
