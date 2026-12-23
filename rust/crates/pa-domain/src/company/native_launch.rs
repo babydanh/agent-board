@@ -295,6 +295,19 @@ fn check_command(host: &dyn LaunchHost, command: &RunnerCommand) -> Result<(), L
     Ok(())
 }
 
+/// Only the OMP command, for a host that needs neither the bridge extension nor the PTY helper.
+///
+/// # Errors
+/// As [`resolve_native_launch`] for the command.
+pub fn resolve_omp_command(
+    host: &dyn LaunchHost,
+    dist_dir: &Path,
+) -> Result<RunnerCommand, LaunchError> {
+    let command = resolve_installed_command(host, dist_dir)?;
+    check_command(host, &command)?;
+    Ok(command)
+}
+
 /// Resolves every prerequisite, or explains precisely which one is missing.
 ///
 /// # Errors

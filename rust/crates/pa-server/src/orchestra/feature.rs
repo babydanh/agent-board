@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use super::Config;
 
 /// Longest answer or push. A list comes in pages instead.
-pub const MAX_DATA_BYTES: usize = 1024 * 1024;
+pub const MAX_DATA_BYTES: usize = 256 * 1024;
 
 pub(super) const UNKNOWN_COMMAND: &str = "Lệnh không hợp lệ";
 const TOO_BIG: &str = "Nhiều dữ liệu quá, không gửi được";
@@ -37,12 +37,15 @@ pub struct Context {
     pub service: Arc<Service>,
 }
 
+/// Makes a feature without starting anything.
+pub type Build = fn(&Arc<Context>) -> Arc<dyn Feature>;
+
 /// A line of the registry.
 pub struct Spec {
     /// The part of a request's name before the dot.
     pub name: &'static str,
-    /// Makes the feature without starting anything; `None` while it is not built yet.
-    pub build: Option<fn(&Arc<Context>) -> Arc<dyn Feature>>,
+    /// `None` while the feature is not built yet.
+    pub build: Option<Build>,
 }
 
 /// A feature. Its requests of one client come one after the other, in order; those of different

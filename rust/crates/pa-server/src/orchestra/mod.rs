@@ -17,6 +17,7 @@ mod engines;
 mod history;
 mod library;
 mod machines;
+mod omp;
 mod sessions;
 mod share;
 mod terminal;
