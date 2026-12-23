@@ -27,6 +27,7 @@ export function Ask({ orchestraId, ask }: Props) {
   const client = useClient();
   const answer = useOrchestra((s) => s.answers[answerKey(orchestraId, ask.id)]);
   const [own, setOwn] = useState(ask.options.length === 0);
+  const readOnly = useOrchestra((s) => s.readOnly);
   const root = useRef<HTMLFormElement>(null);
   const busy = answer?.busy ?? false;
   const ownWords = ask.kind === 'question';
@@ -43,6 +44,14 @@ export function Ask({ orchestraId, ask }: Props) {
     send([...data.getAll('option').map(String), ...(text ? [text] : [])]);
   };
 
+  // A shared link hides what would be run or touched (F11); the server does not send it.
+  if (readOnly) {
+    return (
+      <div className="q">
+        <p>{ask.text}</p>
+      </div>
+    );
+  }
   return (
     <form className="q" ref={root} onSubmit={submit}>
       <p>{ask.text}</p>

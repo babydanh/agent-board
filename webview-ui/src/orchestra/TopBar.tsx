@@ -1,6 +1,7 @@
 import type { Orchestra } from '../../../core/src/orchestra.js';
-import { useCommand } from './hooks.js';
+import { useCommand, useOrchestra } from './hooks.js';
 import { Icon } from './Icon.js';
+import { Slot } from './slots.js';
 import { folderName, info } from './view.js';
 
 export type ViewKind = 'canvas' | 'kanban';
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export function TopBar({ orchestra, count, view, onView }: Props) {
+  const readOnly = useOrchestra((s) => s.readOnly);
   const active = orchestra?.state === 'running' || orchestra?.state === 'asking';
   const text = orchestra
     ? `${folderName(orchestra.folder)} · ${info(orchestra)}`
@@ -49,7 +51,7 @@ export function TopBar({ orchestra, count, view, onView }: Props) {
           {text}
         </span>
       )}
-      {orchestra && active && <StopButton key={orchestra.id} orchestra={orchestra} />}
+      {orchestra && active && !readOnly && <StopButton key={orchestra.id} orchestra={orchestra} />}
       {count > 0 && (
         <div className="view" role="group" aria-label="Kiểu xem">
           <button type="button" aria-pressed={view === 'canvas'} onClick={() => onView('canvas')}>
@@ -60,6 +62,7 @@ export function TopBar({ orchestra, count, view, onView }: Props) {
           </button>
         </div>
       )}
+      {!readOnly && <Slot name="titleBar" props={{ orchestra }} />}
     </header>
   );
 }

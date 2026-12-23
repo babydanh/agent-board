@@ -10,7 +10,9 @@ import { Icon } from './Icon.js';
 import { Kanban } from './Kanban.js';
 import { MessageForm } from './MessageForm.js';
 import { Panel } from './Panel.js';
+import { hasSlot } from './parts.js';
 import { Rail } from './Rail.js';
+import { Slot } from './slots.js';
 import { TopBar, type ViewKind } from './TopBar.js';
 
 /** The view last used for one conductor, and for all of them. */
@@ -87,6 +89,8 @@ function Connection() {
 export function App() {
   const orchestras = useOrchestra((s) => s.orchestras);
   const ready = useOrchestra((s) => s.ready);
+  const readOnly = useOrchestra((s) => s.readOnly);
+  const [searching, setSearching] = useState(false);
   const [picked, setPicked] = useState('');
   const [all, setAll] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -128,14 +132,21 @@ export function App() {
   }, [known, orchestras, pick, showAll, current?.id]);
 
   useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
-      if (creating) endCreate();
+    const keys = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      const search = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+      if (search && !readOnly && hasSlot('search')) {
+        event.preventDefault();
+        setSearching(true);
+      }
+      if (event.key !== 'Escape') return;
+      if (searching) setSearching(false);
+      else if (creating) endCreate();
       else close();
     };
-    window.addEventListener('keydown', escape);
-    return () => window.removeEventListener('keydown', escape);
-  }, [creating, endCreate, close]);
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [creating, searching, readOnly, endCreate, close]);
 
   return (
     <div className="app" data-look={(current?.look ?? 0) % LOOKS}>
@@ -154,7 +165,7 @@ export function App() {
           setAll(true);
           leave();
         }}
-        onAdd={() => setCreating(true)}
+        onAdd={readOnly ? undefined : () => setCreating(true)}
       />
       <main className="stage" ref={stage}>
         {current && view === 'kanban' && (
@@ -174,6 +185,7 @@ export function App() {
             onOpen={panel.open}
           />
         )}
+        {showAll && !readOnly && <Slot name="allView" props={{ orchestras }} />}
         {current && (
           <MessageForm
             className="dock"
@@ -196,7 +208,7 @@ export function App() {
             </button>
           </MessageForm>
         )}
-        {ready && (creating || !current) && (
+        {ready && !readOnly && (creating || !current) && (
           <CreateForm
             first={!current}
             onCreated={(before) => {
@@ -207,6 +219,19 @@ export function App() {
           />
         )}
         {panel.shown && <Panel {...panel.shown} onOpen={panel.open} onClose={close} />}
+        {searching && (
+          <Slot
+            name="search"
+            props={{
+              onClose: () => setSearching(false),
+              onOpen: (target) => {
+                setSearching(false);
+                pick(target.id);
+                panel.open(target);
+              },
+            }}
+          />
+        )}
         <Connection />
       </main>
     </div>

@@ -19,6 +19,8 @@ import { LOOKS } from './constants.js';
 import { type PanelTarget, useClient, useCommand, useOrchestra } from './hooks.js';
 import { Icon } from './Icon.js';
 import { MessageForm } from './MessageForm.js';
+import { CONDUCTOR_TABS, JOB_TABS } from './parts.js';
+import { Part } from './slots.js';
 import { JOB_WORD } from './view.js';
 
 const NEAR_END = 30;
@@ -147,8 +149,58 @@ function Chat({ orchestra: o, onOpen }: ChatProps) {
   );
 }
 
+/** The tabs of the features, beside the conversation or the job's log. */
+function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose'>) {
+  const readOnly = useOrchestra((s) => s.readOnly);
+  const [tab, setTab] = useState(-1);
+  const tabs = readOnly ? [] : job ? JOB_TABS : CONDUCTOR_TABS;
+  const Body = tabs[tab]?.Body;
+  const main = job ? (
+    <JobLog orchestraId={o.id} job={job} />
+  ) : (
+    <Chat orchestra={o} onOpen={onOpen} />
+  );
+  return (
+    <>
+      {tabs.length > 0 && (
+        <div className="tabs view" role="group" aria-label="Mục">
+          {[job ? 'Nhật ký' : 'Trò chuyện', ...tabs.map((t) => t.label)].map((label, i) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={tab === i - 1}
+              onClick={() => setTab(i - 1)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {Body ? (
+        <Part>
+          <Body orchestra={o} job={job!} />
+        </Part>
+      ) : (
+        <>
+          {main}
+          <MessageForm
+            orchestra={o}
+            jobId={job?.id}
+            placeholder={job ? 'Nhắn riêng việc này' : `Nhắn ${o.name}`}
+          >
+            <button type="submit" className="b">
+              Gửi
+            </button>
+          </MessageForm>
+        </>
+      )}
+    </>
+  );
+}
+
 /** The name of the conductor with its two rare actions. */
 function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
+  const readOnly = useOrchestra((s) => s.readOnly);
   const [mode, setMode] = useState<'show' | 'rename' | 'remove'>('show');
   /** The button to give the keyboard back to when an action is called off. */
   const [from, setFrom] = useState<'rename' | 'remove'>();
@@ -216,24 +268,28 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
   return (
     <>
       <h2 title={o.folder}>{o.name}</h2>
-      <button
-        type="button"
-        className="x"
-        aria-label={`Đổi tên ${o.name}`}
-        autoFocus={from === 'rename'}
-        onClick={() => start('rename')}
-      >
-        <Icon name="pen" />
-      </button>
-      <button
-        type="button"
-        className="x"
-        aria-label={`Xoá ${o.name}`}
-        autoFocus={from === 'remove'}
-        onClick={() => start('remove')}
-      >
-        <Icon name="trash" />
-      </button>
+      {!readOnly && (
+        <>
+          <button
+            type="button"
+            className="x"
+            aria-label={`Đổi tên ${o.name}`}
+            autoFocus={from === 'rename'}
+            onClick={() => start('rename')}
+          >
+            <Icon name="pen" />
+          </button>
+          <button
+            type="button"
+            className="x"
+            aria-label={`Xoá ${o.name}`}
+            autoFocus={from === 'remove'}
+            onClick={() => start('remove')}
+          >
+            <Icon name="trash" />
+          </button>
+        </>
+      )}
     </>
   );
 }
@@ -262,20 +318,7 @@ export function Panel({ orchestra: o, job, onOpen, onClose }: PanelProps) {
           <Icon name="close" />
         </button>
       </header>
-      {job ? (
-        <JobLog key={key} orchestraId={o.id} job={job} />
-      ) : (
-        <Chat key={key} orchestra={o} onOpen={onOpen} />
-      )}
-      <MessageForm
-        orchestra={o}
-        jobId={job?.id}
-        placeholder={job ? 'Nhắn riêng việc này' : `Nhắn ${o.name}`}
-      >
-        <button type="submit" className="b">
-          Gửi
-        </button>
-      </MessageForm>
+      <PanelBody key={key} orchestra={o} job={job} onOpen={onOpen} />
     </aside>
   );
 }

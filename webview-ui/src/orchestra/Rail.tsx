@@ -41,7 +41,8 @@ interface Props {
   addRef: Ref<HTMLButtonElement>;
   onPick: (id: string) => void;
   onAll: () => void;
-  onAdd: () => void;
+  /** Without it, nobody can be added. */
+  onAdd?: () => void;
 }
 
 export function Rail({ orchestras, current, addRef, onPick, onAll, onAdd }: Props) {
@@ -61,7 +62,7 @@ export function Rail({ orchestras, current, addRef, onPick, onAll, onAdd }: Prop
       {orchestras.map((o) => (
         <RailItem key={o.id} orchestra={o} pressed={o.id === current} onPick={onPick} />
       ))}
-      {orchestras.length > 0 && (
+      {orchestras.length > 0 && onAdd && (
         <button
           type="button"
           className="ic"

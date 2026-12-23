@@ -1,6 +1,8 @@
-import { type FormEvent, useEffect, useRef } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
+import type { OrchestraEngine } from '../../../core/src/orchestra.js';
 import { useClient, useCommand } from './hooks.js';
+import { Slot } from './slots.js';
 
 interface Props {
   /** Nobody exists yet: the form explains itself and cannot be closed. */
@@ -14,6 +16,8 @@ export function CreateForm({ first, onCreated, onClose }: Props) {
   const client = useClient();
   const create = useCommand();
   const name = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const [engine, setEngine] = useState<OrchestraEngine>('claude');
   useEffect(() => name.current?.focus(), []);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -22,12 +26,27 @@ export function CreateForm({ first, onCreated, onClose }: Props) {
     const value = (field: string) => String(data.get(field) ?? '').trim();
     if (!value('name') || !value('folder')) return;
     const known = new Set(client.getState().orchestras.map((o) => o.id));
-    const command = { type: 'create', name: value('name'), folder: value('folder') } as const;
+    // What the features' fields add; a field that is not there adds nothing.
+    const command = {
+      type: 'create',
+      name: value('name'),
+      folder: value('folder'),
+      engine: (value('engine') || undefined) as OrchestraEngine | undefined,
+      account: value('account') || undefined,
+      machine: value('machine') || undefined,
+    } as const;
     if (await create.run(command)) onCreated(known);
   };
 
   return (
-    <form className={first ? 'mk first' : 'mk'} onSubmit={(event) => void submit(event)}>
+    <form
+      className={first ? 'mk first' : 'mk'}
+      onSubmit={(event) => void submit(event)}
+      onChange={(event) => {
+        const chosen = new FormData(event.currentTarget).get('engine');
+        setEngine(chosen === 'omp' ? 'omp' : 'claude');
+      }}
+    >
       {first && <p>Đặt tên nhạc trưởng đầu tiên và chọn dự án cho nó.</p>}
       <label>
         Tên
@@ -38,12 +57,17 @@ export function CreateForm({ first, onCreated, onClose }: Props) {
         <input
           className="fi"
           name="folder"
+          ref={folder}
           required
           autoComplete="off"
           spellCheck={false}
           placeholder="C:\du-an\ten"
         />
       </label>
+      <Slot
+        name="createForm"
+        props={{ engine, setFolder: (path) => (folder.current!.value = path) }}
+      />
       {create.error && (
         <p className="err" role="alert">
           {create.error}

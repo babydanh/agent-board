@@ -1,0 +1,110 @@
+import type { ComponentType } from 'react';
+
+import type { Orchestra, OrchestraEngine, OrchestraJob } from '../../../core/src/orchestra.js';
+import type { PanelTarget } from './hooks.js';
+
+/** A part of a feature, loaded the first time the page shows it. */
+export type Load<P> = () => Promise<{ default: ComponentType<P> }>;
+
+export interface TitleBarProps {
+  /** `null` is "all of them". */
+  orchestra: Orchestra | null;
+}
+/** A field named `engine`, `account` or `machine` goes into the `create` command. */
+export interface CreateFormProps {
+  engine: OrchestraEngine;
+  setFolder: (folder: string) => void;
+}
+export interface ConductorProps {
+  orchestra: Orchestra;
+}
+export interface JobProps {
+  orchestra: Orchestra;
+  job: OrchestraJob;
+}
+/** Rendered inside the message form, before the send button: its buttons are `type="button"`. */
+export interface MessageBoxProps {
+  orchestra: Orchestra;
+  jobId?: string;
+  text: string;
+  setText: (text: string) => void;
+}
+export interface AllViewProps {
+  orchestras: Orchestra[];
+}
+/** Open after Ctrl K; the part draws its own window over the page. */
+export interface SearchProps {
+  onClose: () => void;
+  onOpen: (target: PanelTarget) => void;
+}
+
+interface Tab<P> {
+  label: string;
+  load: Load<P>;
+}
+
+export interface FeatureSlots {
+  titleBar?: Load<TitleBarProps>;
+  createForm?: Load<CreateFormProps>;
+  conductorTab?: Tab<ConductorProps>;
+  jobTab?: Tab<JobProps>;
+  messageBox?: Load<MessageBoxProps>;
+  allView?: Load<AllViewProps>;
+  search?: Load<SearchProps>;
+}
+
+export type FeatureName =
+  | 'changes'
+  | 'usage'
+  | 'engines'
+  | 'accounts'
+  | 'terminal'
+  | 'sessions'
+  | 'history'
+  | 'machines'
+  | 'library'
+  | 'voice'
+  | 'share'
+  | 'desktop';
+
+/**
+ * The registry. A feature lives in `./<name>/` and takes its places here, on its own lines only;
+ * one without a place renders nothing.
+ */
+export const FEATURES: Record<FeatureName, FeatureSlots> = {
+  // F1
+  changes: {},
+
+  // F2
+  usage: { titleBar: () => import('./usage/TitleBar.js') },
+
+  // F3
+  engines: {},
+
+  // F4
+  accounts: {},
+
+  // F5
+  terminal: {},
+
+  // F6
+  sessions: {},
+
+  // F7
+  history: {},
+
+  // F8
+  machines: {},
+
+  // F9
+  library: {},
+
+  // F10
+  voice: {},
+
+  // F11
+  share: {},
+
+  // F12
+  desktop: {},
+};

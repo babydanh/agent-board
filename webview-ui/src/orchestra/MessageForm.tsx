@@ -4,6 +4,7 @@ import type { Orchestra } from '../../../core/src/orchestra.js';
 import { draftKey } from './client.js';
 import { SIGN_IN } from './constants.js';
 import { useClient, useOrchestra } from './hooks.js';
+import { Slot } from './slots.js';
 
 interface Props {
   orchestra: Orchestra;
@@ -20,7 +21,9 @@ export function MessageForm(props: Props) {
   const { orchestra, jobId, placeholder, className = '', hidden, children, before } = props;
   const client = useClient();
   const draft = useOrchestra((s) => s.drafts[draftKey(orchestra.id, jobId)]);
+  const readOnly = useOrchestra((s) => s.readOnly);
   const trouble = orchestra.state === 'signed_out' ? SIGN_IN : orchestra.error;
+  if (readOnly) return null;
   return (
     <div className={`message ${className}`} hidden={hidden}>
       {trouble && <p className="err">{trouble}</p>}
@@ -43,6 +46,15 @@ export function MessageForm(props: Props) {
           aria-label={placeholder}
           autoComplete="off"
           onChange={(event) => client.setDraft(orchestra.id, jobId, event.target.value)}
+        />
+        <Slot
+          name="messageBox"
+          props={{
+            orchestra,
+            jobId,
+            text: draft?.text ?? '',
+            setText: (text) => client.setDraft(orchestra.id, jobId, text),
+          }}
         />
         {children}
       </form>

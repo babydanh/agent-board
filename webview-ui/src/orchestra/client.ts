@@ -3,21 +3,33 @@ import type {
   OrchestraAsk,
   OrchestraClientMessage,
   OrchestraLogLine,
+  OrchestraRequests,
   OrchestraServerMessage,
+  OrchestraTopics,
 } from '../../../core/src/orchestra.js';
 import {
   ACK_TIMEOUT_MS,
   FRAME_MAX_BYTES,
   LOG_MAX_LINES,
   NOT_SENT,
+  REQUEST_TIMEOUT_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   TOO_LONG,
+  UPLOAD_CHUNK_BYTES,
 } from './constants.js';
 
 type WithoutCommandId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
-export type Command = WithoutCommandId<OrchestraClientMessage>;
-export type CommandResult = { ok: true } | { ok: false; message: string };
+export type Command = WithoutCommandId<OrchestraClientMessage> | { type: 'close'; open: string };
+export type Result<T> = { ok: true; data: T } | { ok: false; message: string };
+/** `data` is what a feature's reply brought; a bare yes has none. */
+export type CommandResult = { ok: true; data?: unknown } | { ok: false; message: string };
+
+interface Topic {
+  frame: { type: 'open'; topic: string; params: unknown; commandId: string };
+  onPush: (data: unknown) => void;
+  onClosed: (message?: string) => void;
+}
 
 /** A message being written, or on its way. */
 export interface Draft {
@@ -30,6 +42,8 @@ export interface OrchestraPageState {
   connection: 'connecting' | 'open' | 'lost';
   /** The first snapshot has arrived. */
   ready: boolean;
+  /** A shared link: the page shows no control. */
+  readOnly: boolean;
   orchestras: Orchestra[];
   /** The one job log this page has open. */
   log: { id: string; jobId: string; lines: OrchestraLogLine[] } | null;
@@ -76,7 +90,9 @@ function reduce(state: OrchestraPageState, message: OrchestraServerMessage): Orc
       // Still asking after a reconnect means the answer did not get through.
       const failed = Object.entries(state.answers).filter(([, answer]) => !answer.busy);
       const answers = Object.fromEntries(failed);
-      return dropOldAnswers({ ...state, ready: true, orchestras: message.orchestras, answers });
+      const readOnly = message.readOnly === true;
+      const { orchestras } = message;
+      return dropOldAnswers({ ...state, ready: true, readOnly, orchestras, answers });
     }
     case 'update':
       return dropOldAnswers({
@@ -115,6 +131,7 @@ export class OrchestraClient {
   private state: OrchestraPageState = {
     connection: 'connecting',
     ready: false,
+    readOnly: false,
     orchestras: [],
     log: null,
     answers: {},
@@ -123,6 +140,8 @@ export class OrchestraClient {
   private readonly listeners = new Set<() => void>();
   private readonly waiting = new Map<string, (result: CommandResult) => void>();
   private readonly openSocket: () => WebSocket;
+  /** The topics that are open, by the `commandId` that opened them. */
+  private readonly topics = new Map<string, Topic>();
   private socket: WebSocket | null = null;
   private failures = 0;
 
@@ -151,6 +170,7 @@ export class OrchestraClient {
       const { log } = this.state;
       // A subscription, not a command: asking again changes nothing on the server.
       if (log) void this.send({ type: 'openLog', id: log.id, jobId: log.jobId });
+      for (const { frame } of this.topics.values()) socket.send(JSON.stringify(frame));
     };
     socket.onmessage = (event: MessageEvent<string>) => this.receive(event.data);
     socket.onclose = () => this.lose();
@@ -165,7 +185,13 @@ export class OrchestraClient {
     }
     if (message.type === 'snapshot') this.failures = 0;
     if (message.type === 'ack') return this.settle(message.commandId, { ok: true });
+    if (message.type === 'reply') {
+      return this.settle(message.commandId, { ok: true, data: message.data });
+    }
+    if (message.type === 'push') return this.topics.get(message.open)?.onPush(message.data);
+    if (message.type === 'closed') return this.endTopic(message.open, message.message);
     if (message.type === 'refused') {
+      this.endTopic(message.commandId, message.message);
       return this.settle(message.commandId, { ok: false, message: message.message });
     }
     this.set(reduce(this.state, message));
@@ -186,7 +212,17 @@ export class OrchestraClient {
     this.waiting.delete(commandId);
   }
 
+  private endTopic(open: string, message?: string): void {
+    const topic = this.topics.get(open);
+    this.topics.delete(open);
+    topic?.onClosed(message);
+  }
+
   send(command: Command): Promise<CommandResult> {
+    return this.transmit(command, ACK_TIMEOUT_MS);
+  }
+
+  private transmit(command: object, timeoutMs: number): Promise<CommandResult> {
     const { socket } = this;
     if (socket?.readyState !== WebSocket.OPEN) {
       return Promise.resolve({ ok: false, message: NOT_SENT });
@@ -200,13 +236,57 @@ export class OrchestraClient {
     return new Promise((resolve) => {
       const timer = setTimeout(
         () => this.settle(commandId, { ok: false, message: NOT_SENT }),
-        ACK_TIMEOUT_MS,
+        timeoutMs,
       );
       this.waiting.set(commandId, (result) => {
         clearTimeout(timer);
         resolve(result);
       });
     });
+  }
+
+  /** A request of a feature. Sent once, like a command. */
+  async request<K extends keyof OrchestraRequests>(
+    type: K,
+    params: OrchestraRequests[K]['params'],
+  ): Promise<Result<OrchestraRequests[K]['reply']>> {
+    const result = await this.transmit({ type, params }, REQUEST_TIMEOUT_MS);
+    if (!result.ok) return result;
+    return { ok: true, data: (result.data ?? null) as OrchestraRequests[K]['reply'] };
+  }
+
+  /**
+   * Follows a topic until the returned function is called. A lost connection opens it again;
+   * `onClosed` means the server ended or refused it.
+   */
+  open<K extends keyof OrchestraTopics>(
+    topic: K,
+    params: OrchestraTopics[K]['params'],
+    onPush: (data: OrchestraTopics[K]['push']) => void,
+    onClosed: (message?: string) => void,
+  ): () => void {
+    const commandId = crypto.randomUUID();
+    const frame = { type: 'open', topic, params, commandId } as const;
+    this.topics.set(commandId, { frame, onPush: onPush as Topic['onPush'], onClosed });
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(frame));
+    return () => {
+      if (!this.topics.delete(commandId)) return;
+      void this.send({ type: 'close', open: commandId });
+    };
+  }
+
+  /** Sends bytes; `data` is the `upload` a request then names. */
+  async upload(bytes: Uint8Array): Promise<Result<string>> {
+    const uploadId = crypto.randomUUID();
+    let at = 0;
+    do {
+      const part = bytes.subarray(at, at + UPLOAD_CHUNK_BYTES);
+      const data = btoa(Array.from(part, (byte) => String.fromCharCode(byte)).join(''));
+      const result = await this.transmit({ type: 'upload', uploadId, data }, ACK_TIMEOUT_MS);
+      if (!result.ok) return result;
+      at += UPLOAD_CHUNK_BYTES;
+    } while (at < bytes.length);
+    return { ok: true, data: uploadId };
   }
 
   /** The same question shows in several places; the first press closes it in all of them. */

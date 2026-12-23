@@ -1104,3 +1104,10 @@ input::placeholder {
     transition: none !important;
   }
 }
+
+/* Tabs of the features in a panel. */
+.tabs {
+  margin: 0 12px;
+  flex: none;
+  overflow-x: auto;
+}
