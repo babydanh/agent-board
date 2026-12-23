@@ -90,6 +90,14 @@ describe('page states', () => {
     expect(markup).toContain('Sửa lưu đội hình');
   });
 
+  it('says over the work that the link ended, readable on top of it', () => {
+    const { client, last } = connect([sample()]);
+    last().drop(4410);
+    const markup = page(client);
+    expect(markup).toContain('<p class="net" role="status">Link đã tắt');
+    expect(markup).toContain('Sửa lưu đội hình');
+  });
+
   it.each([
     [4404, 'Link đã tắt'],
     [4410, 'Link đã tắt'],

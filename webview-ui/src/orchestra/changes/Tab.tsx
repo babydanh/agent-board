@@ -80,7 +80,13 @@ export default function Tab({ orchestra, job }: JobProps) {
         <FileList changes={changes.data} onPick={setPath} />
       ) : (
         <>
-          <button type="button" className="b back" autoFocus onClick={() => setPath(undefined)}>
+          <button
+            type="button"
+            className="b back"
+            aria-label={`Lại, từ ${path}`}
+            autoFocus
+            onClick={() => setPath(undefined)}
+          >
             <Icon name="back" />
             {path}
           </button>
