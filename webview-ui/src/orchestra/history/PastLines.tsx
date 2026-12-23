@@ -1,3 +1,5 @@
+import './past.css';
+
 import type { OrchestraPastLine } from '../../../../core/src/orchestra.js';
 
 const LOOK = { user: 'me', text: 'said', tool: 'tool', result: 'tool' } as const;

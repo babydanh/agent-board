@@ -42,6 +42,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use pa_domain::company::native_launch::RunnerCommand;
 use pa_orchestra::service::{Config as ServiceConfig, Service};
+use pa_services::herdr::HerdrSettings;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
@@ -97,6 +98,8 @@ pub struct Config {
     pub omp: Option<RunnerCommand>,
     /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` of the home.
     pub claude_home: PathBuf,
+    /// Where herdr is reached; `None` never looks for it.
+    pub herdr: Option<HerdrSettings>,
 }
 
 impl Config {
@@ -107,6 +110,7 @@ impl Config {
             .map_or_else(|| home.join(".claude"), PathBuf::from);
         Self {
             claude_home,
+            herdr: Some(HerdrSettings::default()),
             port: 0,
             home,
             static_dir,

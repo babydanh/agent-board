@@ -31,6 +31,8 @@ pub fn config(root: &std::path::Path) -> Config {
         omp: Some(fake_omp(root)),
         // Never the real `CLAUDE_CONFIG_DIR`: it holds the user's sessions.
         claude_home: root.join("home").join(".claude"),
+        // Never the user's herdr.
+        herdr: None,
         ..Config::new(root.join("home"), root.join("dist"))
     }
 }

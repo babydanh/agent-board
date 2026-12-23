@@ -60,31 +60,3 @@
 .find li .b {
   margin-right: 6px;
 }
-
-.past {
-  overflow: auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-}
-
-.past > * {
-  flex: none;
-}
-
-.past .me {
-  align-self: flex-end;
-  max-width: 85%;
-  padding: 5px 10px;
-  border-radius: 10px;
-  background: var(--up);
-}
-
-.past .tool {
-  color: var(--dim);
-  font: 12px/1.5 var(--mono);
-}

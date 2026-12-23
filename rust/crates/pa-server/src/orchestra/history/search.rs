@@ -30,7 +30,7 @@ pub(super) fn fold(text: &str) -> String {
 }
 
 /// The words around the first place `needle` (folded) is found in what may be shown of `text`.
-fn snippet(text: &str, needle: &str) -> Option<String> {
+pub(super) fn snippet(text: &str, needle: &str) -> Option<String> {
     let shown = redact(text);
     let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     let folded = fold(&shown);

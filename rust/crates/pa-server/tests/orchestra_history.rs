@@ -82,3 +82,37 @@ async fn a_kind_narrows_the_search() {
     assert_eq!(found["data"], json!({ "items": [] }), "{found}");
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_conversations_of_a_conductors_project_are_found_too() {
+    let (lab, mut ws) = talked("xin chào").await;
+    let id = "33333333-3333-4333-8333-333333333333";
+    let line = |folder: &str| {
+        json!({ "type": "user", "cwd": lab.root.join(folder),
+                "message": { "role": "user", "content": "đổi màu nút, password=hunter2" } })
+    };
+    for (n, folder) in ["project", "elsewhere"].iter().enumerate() {
+        std::fs::create_dir_all(lab.root.join(folder)).unwrap();
+        let file = lab
+            .root
+            .join(format!("home/.claude/projects/{n}/{}.jsonl", &id[n..]));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, format!("{}\n", line(folder))).unwrap();
+    }
+    let found = request(
+        &mut ws,
+        "f",
+        "history.search",
+        json!({ "query": "màu nút" }),
+    )
+    .await;
+    let items = found["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "only the conductor's project: {found}");
+    assert_eq!(items[0]["kind"], "session");
+    assert_eq!(items[0]["id"], "o1");
+    let hit = items[0]["hitId"].clone();
+    let read = request(&mut ws, "r", "history.read", json!({ "hitId": hit })).await;
+    assert_eq!(read["data"]["items"][0]["kind"], "user", "{read}");
+    assert!(!read.to_string().contains("hunter2"), "{read}");
+    lab.end().await;
+}

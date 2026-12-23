@@ -1,0 +1,162 @@
+//! Claude Code's `<config>/projects/<folder>/<session id>.jsonl`, and the record it keeps of each
+//! running process in `<config>/sessions/<pid>.json`.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+use pa_domain::company::pool::parse_iso_millis;
+use pa_domain::company::session_log::is_session_log_id;
+use pa_orchestra::contract::{PastKind, PastLine};
+use serde_json::Value;
+
+use super::files::{self, Found};
+
+/// What of a tool's input says what the call was about.
+const SUBJECT_KEYS: [&str; 6] = [
+    "file_path",
+    "command",
+    "pattern",
+    "url",
+    "path",
+    "description",
+];
+const TITLE_CHARS: usize = 80;
+
+/// One session file that holds a conversation.
+pub(in crate::orchestra) struct Session {
+    pub(in crate::orchestra) id: String,
+    pub(in crate::orchestra) folder: String,
+    pub(in crate::orchestra) title: String,
+    pub(in crate::orchestra) file: Found,
+}
+
+/// The newest sessions under `claude_home`.
+pub(in crate::orchestra) fn sessions(claude_home: &Path) -> Vec<Session> {
+    let found = files::newest(&claude_home.join("projects"));
+    found.into_iter().filter_map(session).collect()
+}
+
+fn session(file: Found) -> Option<Session> {
+    let id = file.path.file_stem()?.to_str()?.to_owned();
+    if !is_session_log_id(&id) {
+        return None;
+    }
+    let head = files::head(&file.path);
+    let folder = head
+        .iter()
+        .find_map(|line| line["cwd"].as_str())?
+        .to_owned();
+    let said = head.iter().flat_map(lines_of);
+    let first = said.into_iter().find(|line| line.kind == PastKind::User)?;
+    Some(Session {
+        id,
+        folder,
+        title: title(&first.text),
+        file,
+    })
+}
+
+/// The first line of what was asked.
+pub(super) fn title(text: &str) -> String {
+    let line = text.lines().find(|line| !line.trim().is_empty());
+    let line = line.unwrap_or_default().trim();
+    line.chars().take(TITLE_CHARS).collect()
+}
+
+/// The conversation of a session file, in reading order.
+pub(in crate::orchestra) fn conversation(path: &Path) -> Vec<PastLine> {
+    files::tail(path).iter().flat_map(lines_of).collect()
+}
+
+/// The lines one record of the file holds; records about the program itself hold none.
+fn lines_of(record: &Value) -> Vec<PastLine> {
+    let user = match record["type"].as_str() {
+        Some("user") => true,
+        Some("assistant") => false,
+        _ => return Vec::new(),
+    };
+    if record["isMeta"] == true || record["isSidechain"] == true {
+        return Vec::new();
+    }
+    let at = record["timestamp"].as_str().and_then(parse_iso_millis);
+    let line = |kind, text: String| PastLine { at, kind, text };
+    let content = &record["message"]["content"];
+    if let Some(text) = content.as_str() {
+        let said =
+            said(text).map(|text| line(if user { PastKind::User } else { PastKind::Text }, text));
+        return said.into_iter().collect();
+    }
+    let blocks = content.as_array().map_or(&[][..], Vec::as_slice);
+    blocks
+        .iter()
+        .filter_map(|block| match block["type"].as_str()? {
+            "text" => {
+                let kind = if user { PastKind::User } else { PastKind::Text };
+                said(block["text"].as_str()?).map(|text| line(kind, text))
+            }
+            "tool_use" => {
+                let subject = SUBJECT_KEYS
+                    .iter()
+                    .find_map(|key| block["input"][*key].as_str());
+                let name = block["name"].as_str()?;
+                let text = format!("{name} {}", subject.unwrap_or_default());
+                Some(line(PastKind::Tool, text.trim_end().to_owned()))
+            }
+            "tool_result" => Some(line(PastKind::Result, result_text(&block["content"]))),
+            _ => None,
+        })
+        .collect()
+}
+
+fn result_text(content: &Value) -> String {
+    let parts = content.as_array().map_or(&[][..], Vec::as_slice);
+    let joined = parts.iter().filter_map(|part| part["text"].as_str());
+    content
+        .as_str()
+        .map_or_else(|| joined.collect::<Vec<_>>().join("\n"), str::to_owned)
+}
+
+/// What a person would read of a message: a slash command as it was typed, nothing of what the
+/// program wrote for itself.
+fn said(text: &str) -> Option<String> {
+    let text = text.trim();
+    let tagged = |tag: &str| {
+        let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+        rest.split_once(&format!("</{tag}>"))
+            .map(|(inner, _)| inner)
+    };
+    if let Some(command) = tagged("command-name") {
+        let args = tagged("command-args").unwrap_or_default();
+        return Some(format!("{command} {args}").trim_end().to_owned());
+    }
+    let own = [
+        "<local-command",
+        "<system-reminder>",
+        "<task-notification>",
+        "Caveat:",
+    ];
+    let shown = !text.is_empty() && !own.iter().any(|start| text.starts_with(start));
+    shown.then(|| text.to_owned())
+}
+
+/// The sessions that have a running process on record. `running` says whether a process is alive.
+pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> HashSet<String> {
+    let entries = fs::read_dir(claude_home.join("sessions"));
+    entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        // Only the records: the files beside them hold keys and are never opened.
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .filter_map(|path| serde_json::from_slice::<Value>(&fs::read(path).ok()?).ok())
+        .filter(|record| {
+            let pid = record["pid"]
+                .as_u64()
+                .and_then(|pid| u32::try_from(pid).ok());
+            pid.is_some_and(&running)
+        })
+        .filter_map(|record| record["sessionId"].as_str().map(str::to_owned))
+        .collect()
+}

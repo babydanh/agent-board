@@ -1,6 +1,7 @@
 //! F7: search over what the conductors said and did, and over the activity ledger. Read-only; what
 //! looks like a secret is hidden before it is searched, so it cannot be probed for.
 
+mod older;
 mod search;
 
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use pa_orchestra::contract::{PastKind, PastLine};
 use pa_orchestra::wire::{ChatBody, Orchestra};
 
 use super::feature::{Answer, Context, Feature, Request, Spec, Task, UNKNOWN_COMMAND, data};
+use super::sessions::claude;
 use super::shared::paging::{page, page_back};
 
 pub(super) const SPEC: Spec = Spec {
@@ -45,6 +47,13 @@ impl History {
         let takes = |kind| wanted.kind.is_none_or(|wanted| wanted == kind);
         let mut hits = search::conductors(&self.context.service.orchestras(), &needle);
         hits.retain(|hit| takes(hit.kind));
+        if takes(HitKind::Session) {
+            let claude_home = self.context.config.claude_home.clone();
+            let orchestras = self.context.service.orchestras();
+            let needle = needle.clone();
+            let older = move || older::search(&claude_home, &orchestras, &needle);
+            hits.extend(tokio::task::spawn_blocking(older).await.unwrap_or_default());
+        }
         if takes(HitKind::Activity) {
             hits.extend(search::activity(self.context.config.home.clone(), &needle).await);
         }
@@ -54,10 +63,24 @@ impl History {
         data(page(hits, wanted.after.as_deref(), HITS_PER_PAGE))
     }
 
-    fn read(&self, wanted: &Read) -> Answer {
-        let id = wanted.hit_id.strip_prefix("c:").ok_or(GONE)?;
-        let orchestra = self.context.service.orchestra(id).ok_or(GONE)?;
-        data(page_back(lines(&orchestra), wanted.after.as_deref()))
+    async fn read(&self, wanted: Read) -> Answer {
+        let lines = match wanted.hit_id.split_once(':') {
+            Some(("c", id)) => lines(&self.context.service.orchestra(id).ok_or(GONE)?),
+            Some(("s", id)) => self.session(id.to_owned()).await?,
+            _ => return Err(GONE.to_owned()),
+        };
+        data(page_back(lines, wanted.after.as_deref()))
+    }
+
+    async fn session(&self, id: String) -> Result<Vec<PastLine>, String> {
+        let claude_home = self.context.config.claude_home.clone();
+        let orchestras = self.context.service.orchestras();
+        let read = move || {
+            let file = older::file(&claude_home, &orchestras, &id)?;
+            Some(claude::conversation(&file))
+        };
+        let lines = tokio::task::spawn_blocking(read).await;
+        Ok(lines.map_err(|error| error.to_string())?.ok_or(GONE)?)
     }
 }
 
@@ -89,7 +112,7 @@ impl Feature for History {
         Box::pin(async move {
             match request.name.as_str() {
                 "history.search" => self.search(request.params()?).await,
-                "history.read" => self.read(&request.params()?),
+                "history.read" => self.read(request.params()?).await,
                 _ => Err(UNKNOWN_COMMAND.to_owned()),
             }
         })

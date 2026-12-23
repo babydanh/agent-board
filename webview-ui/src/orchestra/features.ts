@@ -88,7 +88,7 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   terminal: {},
 
   // F6
-  sessions: {},
+  sessions: { allView: () => import('./sessions/Sessions.js') },
 
   // F7
   history: { search: () => import('./history/Search.js') },
