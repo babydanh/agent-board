@@ -73,7 +73,7 @@ export type FeatureName =
  */
 export const FEATURES: Record<FeatureName, FeatureSlots> = {
   // F1
-  changes: {},
+  changes: { jobTab: { label: 'Thay đổi', load: () => import('./changes/Tab.js') } },
 
   // F2
   usage: { titleBar: () => import('./usage/TitleBar.js') },

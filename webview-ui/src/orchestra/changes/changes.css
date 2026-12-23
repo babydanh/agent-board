@@ -1,0 +1,50 @@
+.changes p {
+  margin: 6px 0;
+  color: var(--dim);
+}
+
+.changes .files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changes .files button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.changes .files button:hover {
+  background: var(--up);
+}
+
+.changes .files button > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+
+.changes small,
+.changes .at,
+.changes s {
+  color: var(--dim);
+}
+
+.changes .add {
+  color: var(--ok);
+}
+
+.changes .del {
+  color: var(--bad);
+}
+
+.changes .diff {
+  margin: 8px 0;
+  overflow: auto;
+  font: 12px/1.5 var(--mono);
+}
