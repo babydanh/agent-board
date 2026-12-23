@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import type { LibraryAccount } from '../../../../core/src/messages.js';
+import { AgentFace } from '../components/AgentFace.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import {
+  Chip,
+  Empty,
+  Group,
+  IconButton,
+  Note,
+  Page,
+  RowWords,
+  SearchBox,
+} from '../components/ui.js';
 import { libraryStore } from './libraryClient.js';
 import { useLibraryState } from './libraryStore.js';
-import {
-  LibraryCards,
-  LibraryEmpty,
-  LibraryError,
-  LibraryLoading,
-  LibraryPage,
-  LibraryToolbar,
-} from './LibraryUi.js';
 
 const ACCOUNT_LABELS = {
   claude: 'Claude Code',
@@ -53,136 +58,144 @@ export function AccountsPage() {
 
   const loginResult = loginRequestId === '' ? undefined : library.commandResults[loginRequestId];
 
-  const cards = visibleAccounts.map((account) => {
-    const stateLabel =
-      account.reason !== undefined ? 'Lỗi' : account.loggedIn ? 'Đã đăng nhập' : 'Chưa đăng nhập';
-    const details = [
-      account.subscriptionType === undefined ? '' : `Gói: ${account.subscriptionType}`,
-      account.orgName === undefined ? '' : `Tổ chức: ${account.orgName}`,
-      account.email === undefined ? '' : `Email: ${account.email}`,
-      account.modelCount === undefined ? '' : `Số model: ${account.modelCount}`,
-    ].filter(Boolean);
-    return {
-      id: account.tool,
-      title: ACCOUNT_LABELS[account.tool],
-      description: account.reason ?? stateLabel,
-      detail: details.length > 0 ? details.join(' · ') : undefined,
-      tags: [
-        stateLabel,
-        ...(account.authMethod === undefined ? [] : [`Phương thức: ${account.authMethod}`]),
-      ],
-    };
-  });
+  const credentials = accounts.find((account) => account.tool === 'omp')?.credentials ?? [];
+  const loginBusy = loginResult === undefined && library.pending[loginRequestId] !== undefined;
 
   return (
-    <LibraryPage
+    <Page
       title="Tài khoản"
-      description="Trạng thái đăng nhập và thông tin tài khoản của các công cụ AI trên máy này."
+      actions={
+        <>
+          <SearchBox label="Tìm tài khoản" value={query} onValue={setQuery} />
+          <IconButton
+            icon="refresh"
+            label={loading ? 'Đang làm mới…' : 'Làm mới'}
+            className={loading ? 'animate-spin' : ''}
+            disabled={loading}
+            onClick={() => setRefreshRequestId(libraryStore.requestSnapshot('accounts', true))}
+          />
+        </>
+      }
     >
-      <div className="flex flex-wrap justify-end gap-2">
-        <button
-          type="button"
-          className="rounded-(--company-radius-sm) border border-hairline bg-raised px-3 py-2 text-sm text-text transition-colors hover:bg-hover disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
-          disabled={loading}
-          onClick={() => setRefreshRequestId(libraryStore.requestSnapshot('accounts', true))}
-        >
-          {loading ? 'Đang làm mới…' : 'Làm mới'}
-        </button>
-      </div>
       {refreshRequestId !== '' && library.pending[refreshRequestId] === undefined && (
-        <p role="status" className="text-sm text-text-secondary">
-          Đã cập nhật trạng thái tài khoản.
-        </p>
+        <Note tone="good">Đã cập nhật trạng thái tài khoản.</Note>
       )}
       {loginResult !== undefined && (
-        <p role={loginResult.ok ? 'status' : 'alert'} className="text-sm text-text-secondary">
+        <Note tone={loginResult.ok ? 'good' : 'bad'}>
           {loginResult.ok
             ? 'Đã mở cửa sổ đăng nhập.'
             : (loginResult.reason ?? 'Không thể mở cửa sổ đăng nhập.')}
-        </p>
+        </Note>
       )}
-      <LibraryToolbar query={query} onQueryChange={setQuery} searchLabel="Tìm tài khoản" />
-      {library.errors.accounts !== undefined && <LibraryError message={library.errors.accounts} />}
-      {loading && snapshot === null && <LibraryLoading label="Đang đọc trạng thái tài khoản…" />}
+      {library.errors.accounts !== undefined && <Note tone="bad">{library.errors.accounts}</Note>}
+      {loading && snapshot === null && <Note>Đang đọc trạng thái tài khoản…</Note>}
       {snapshot !== null && visibleAccounts.length > 0 && (
         <>
-          <LibraryCards cards={cards} />
+          <Group label="Công cụ">
+            <ul className="ui-list">
+              {visibleAccounts.map((account) => (
+                <AccountRow key={account.tool} account={account} />
+              ))}
+            </ul>
+          </Group>
           {snapshot.accounts.some((account) => account.tool === 'omp') && (
-            <section className="rounded-(--company-radius-md) border border-hairline bg-panel p-4">
-              <h2 className="font-medium text-text">Nhà cung cấp omp</h2>
-              {(snapshot.accounts.find((account) => account.tool === 'omp')?.credentials ?? [])
-                .length === 0 ? (
-                <p className="mt-2 text-sm text-text-secondary">Chưa có thông tin xác thực omp.</p>
+            <Group title="Nhà cung cấp omp">
+              {credentials.length === 0 ? (
+                <p className="ui-meta">Chưa có thông tin xác thực omp.</p>
               ) : (
-                <ul className="mt-3 divide-y divide-hairline">
-                  {snapshot.accounts
-                    .find((account) => account.tool === 'omp')
-                    ?.credentials?.map((credential) => (
-                      <li
-                        key={`${credential.provider}:${credential.credentialType}`}
-                        className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div>
-                          <p className="font-medium text-text">{credential.provider}</p>
-                          <p className="mt-1 text-xs text-text-secondary">
-                            Loại: {credential.credentialType}
-                            {credential.disabled ? ' · Đã vô hiệu hóa' : ''}
-                            {credential.disabledCause === undefined
-                              ? ''
-                              : ` · Lý do: ${credential.disabledCause}`}
-                            {credential.blockedUntilMs === undefined
-                              ? ''
-                              : ` · Bị khóa đến ${formatDate(credential.blockedUntilMs)}`}
-                          </p>
-                          <p className="mt-1 text-xs text-text-muted">
-                            Cập nhật: {formatDate(credential.updatedAt)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="self-start rounded-(--company-radius-sm) border border-hairline px-3 py-1.5 text-xs text-text transition-colors hover:bg-hover disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
-                          disabled={
-                            loginResult === undefined &&
-                            library.pending[loginRequestId] !== undefined
-                          }
+                <ul className="ui-list">
+                  {credentials.map((credential) => (
+                    <li
+                      key={`${credential.provider}:${credential.credentialType}`}
+                      className="ui-row flex-wrap [&>.ui-words]:basis-48"
+                    >
+                      <RowWords
+                        name={credential.provider}
+                        meta={
+                          <span className="break-words whitespace-normal">
+                            {[
+                              `Loại: ${credential.credentialType}`,
+                              `Cập nhật: ${formatDate(credential.updatedAt)}`,
+                              ...(credential.disabledCause === undefined
+                                ? []
+                                : [`Lý do: ${credential.disabledCause}`]),
+                            ].join(', ')}
+                          </span>
+                        }
+                      />
+                      <span className="ui-trail max-w-full flex-wrap">
+                        {credential.disabled && <Chip tone="bad">Đã vô hiệu hóa</Chip>}
+                        {credential.blockedUntilMs !== undefined && (
+                          <Chip tone="warn">
+                            Bị khóa đến {formatDate(credential.blockedUntilMs)}
+                          </Chip>
+                        )}
+                        <IconButton
+                          icon="key"
+                          label="Đăng nhập lại"
+                          disabled={loginBusy}
                           onClick={() =>
                             setLoginRequestId(libraryStore.loginAccount('omp', credential.provider))
                           }
-                        >
-                          Đăng nhập lại
-                        </button>
-                      </li>
-                    ))}
+                        />
+                      </span>
+                    </li>
+                  ))}
                 </ul>
               )}
-            </section>
+            </Group>
           )}
           <div className="flex flex-wrap gap-2">
             {(['claude', 'agy'] as const).map((tool) => (
-              <button
+              <CompanyButton
                 key={tool}
                 type="button"
-                className="rounded-(--company-radius-sm) border border-hairline px-3 py-2 text-sm text-text transition-colors hover:bg-hover disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
                 disabled={library.pending[loginRequestId] !== undefined}
                 onClick={() => setLoginRequestId(libraryStore.loginAccount(tool))}
               >
                 Đăng nhập lại {ACCOUNT_LABELS[tool]}
-              </button>
+              </CompanyButton>
             ))}
           </div>
         </>
       )}
       {snapshot !== null && visibleAccounts.length === 0 && (
-        <LibraryEmpty
+        <Empty
           title={query.trim() ? 'Không tìm thấy tài khoản phù hợp' : 'Chưa có thông tin tài khoản'}
-          description={
-            query.trim()
-              ? 'Thử từ khóa khác.'
-              : 'Trạng thái Claude Code, agy và omp sẽ xuất hiện tại đây.'
-          }
+          {...(query.trim() ? { hint: 'Thử từ khóa khác.' } : {})}
         />
       )}
-    </LibraryPage>
+    </Page>
+  );
+}
+
+function AccountRow({ account }: { account: LibraryAccount }) {
+  const failed = account.reason !== undefined;
+  const stateLabel = failed ? 'Lỗi' : account.loggedIn ? 'Đã đăng nhập' : 'Chưa đăng nhập';
+  const details = [
+    account.subscriptionType === undefined ? '' : `Gói: ${account.subscriptionType}`,
+    account.orgName === undefined ? '' : `Tổ chức: ${account.orgName}`,
+    account.email === undefined ? '' : `Email: ${account.email}`,
+    account.modelCount === undefined ? '' : `Số model: ${account.modelCount}`,
+    account.authMethod === undefined ? '' : `Phương thức: ${account.authMethod}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <li className="ui-row flex-wrap [&>.ui-words]:basis-48">
+      <RowWords
+        lead={
+          <AgentFace
+            id={account.tool}
+            tone={failed ? 'error' : account.loggedIn ? 'idle' : 'parked'}
+          />
+        }
+        name={ACCOUNT_LABELS[account.tool]}
+        meta={details && <span className="break-words whitespace-normal">{details}</span>}
+      />
+      <Chip tone={failed ? 'bad' : account.loggedIn ? 'good' : 'warn'}>{stateLabel}</Chip>
+      {failed && <p className="basis-full text-xs break-words text-danger">{account.reason}</p>}
+    </li>
   );
 }
 

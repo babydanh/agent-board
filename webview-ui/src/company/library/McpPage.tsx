@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react';
 
 import type { LibraryMcpServer } from '../../../../core/src/messages.js';
+import {
+  Chip,
+  Choices,
+  Empty,
+  Group,
+  IconButton,
+  Note,
+  Page,
+  RowWords,
+  SearchBox,
+  type Tone,
+} from '../components/ui.js';
 import { libraryStore } from './libraryClient.js';
 import { useLibraryState } from './libraryStore.js';
-import {
-  LibraryEmpty,
-  LibraryError,
-  LibraryLoading,
-  LibraryPage,
-  LibraryToolbar,
-} from './LibraryUi.js';
 
 const TOOL_LABELS: Record<LibraryMcpServer['tools'][number], string> = {
   omp: 'omp',
@@ -22,6 +27,19 @@ const STATUS_LABELS: Record<LibraryMcpServer['status'], string> = {
   error: 'Lỗi kết nối',
   unchecked: 'Chưa kiểm tra',
 };
+
+const STATUS_TONES: Record<LibraryMcpServer['status'], Tone> = {
+  connected: 'good',
+  error: 'bad',
+  unchecked: 'plain',
+};
+
+const TOOL_FILTERS = [
+  { id: 'all', label: 'Tất cả công cụ' },
+  { id: 'omp', label: 'omp' },
+  { id: 'claude', label: 'Claude' },
+  { id: 'agy', label: 'agy' },
+];
 
 const TRANSPORT_LABELS: Record<LibraryMcpServer['transport'], string> = {
   stdio: 'Lệnh cục bộ',
@@ -66,87 +84,62 @@ export function McpPage() {
   }, [commandResult]);
 
   return (
-    <LibraryPage title="MCP" description="Xem các máy chủ MCP đã cấu hình cho omp, Claude và agy.">
-      <LibraryToolbar
-        query={query}
-        onQueryChange={setQuery}
-        searchLabel="Tìm máy chủ MCP"
-        filters={[
-          { id: 'all', label: 'Tất cả công cụ' },
-          { id: 'omp', label: 'omp' },
-          { id: 'claude', label: 'Claude' },
-          { id: 'agy', label: 'agy' },
-        ]}
-        selectedFilter={filter}
-        onFilterChange={setFilter}
-      />
-      {state.errors.mcp && <LibraryError message={state.errors.mcp} />}
+    <Page
+      title="MCP"
+      actions={<SearchBox label="Tìm máy chủ MCP" value={query} onValue={setQuery} />}
+    >
+      <Choices label="Bộ lọc" items={TOOL_FILTERS} active={filter} onPick={setFilter} />
+      {state.errors.mcp && <Note tone="bad">{state.errors.mcp}</Note>}
       {commandResult && !commandResult.ok && (
-        <LibraryError message={commandResult.reason ?? 'Không thể kiểm tra kết nối.'} />
+        <Note tone="bad">{commandResult.reason ?? 'Không thể kiểm tra kết nối.'}</Note>
       )}
-      {snapshot?.reason && <LibraryError message={snapshot.reason} />}
-      {isLoading && <LibraryLoading label="Đang đọc cấu hình MCP…" />}
+      {snapshot?.reason && <Note tone="bad">{snapshot.reason}</Note>}
+      {isLoading && <Note>Đang đọc cấu hình MCP…</Note>}
       {!isLoading && servers.length === 0 && (
-        <LibraryEmpty
+        <Empty
           title={snapshot ? 'Không tìm thấy máy chủ MCP' : 'Chưa có máy chủ MCP'}
-          description={
-            snapshot
-              ? 'Thử đổi bộ lọc hoặc từ khóa tìm kiếm.'
-              : 'Các máy chủ đã cấu hình sẽ xuất hiện tại đây.'
-          }
+          {...(snapshot ? { hint: 'Đổi từ khóa hoặc bộ lọc.' } : {})}
         />
       )}
       {servers.length > 0 && (
-        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {servers.map((server) => (
-            <li
-              key={server.name}
-              className="rounded-(--company-radius-md) border border-hairline bg-panel p-4 transition-colors duration-150 hover:border-border hover:bg-raised motion-reduce:transition-none"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <h2 className="min-w-0 break-words font-medium text-text">{server.name}</h2>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-1 text-2xs ${
-                    server.status === 'connected'
-                      ? 'bg-status-success/10 text-status-success'
-                      : server.status === 'error'
-                        ? 'bg-danger/10 text-danger'
-                        : 'bg-well text-text-muted'
-                  }`}
-                >
-                  {STATUS_LABELS[server.status]}
-                </span>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {server.tools.map((tool) => (
-                  <span
-                    key={tool}
-                    className="rounded-full bg-well px-2 py-1 text-2xs text-text-muted"
-                  >
-                    {TOOL_LABELS[tool]}
-                  </span>
-                ))}
-                <span className="rounded-full bg-well px-2 py-1 text-2xs text-text-muted">
-                  {TRANSPORT_LABELS[server.transport]}
-                </span>
-              </div>
-              <p className="mt-3 break-all text-xs text-text-secondary">
-                {server.transport === 'stdio'
+        <Group label="Máy chủ MCP">
+          <ul className="ui-list">
+            {servers.map((server) => {
+              const address =
+                server.transport === 'stdio'
                   ? (server.commandName ?? 'Lệnh không xác định')
-                  : (server.endpoint ?? 'Địa chỉ không xác định')}
-              </p>
-              <button
-                type="button"
-                className="mt-4 rounded-(--company-radius-sm) border border-border px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-well disabled:cursor-wait disabled:opacity-60"
-                onClick={() => checkConnection(server.name)}
-                disabled={isChecking}
-              >
-                {isChecking && checkingName === server.name ? 'Đang kiểm tra…' : 'Kiểm tra kết nối'}
-              </button>
-            </li>
-          ))}
-        </ul>
+                  : (server.endpoint ?? 'Địa chỉ không xác định');
+              const checking = isChecking && checkingName === server.name;
+              return (
+                <li key={server.name} className="ui-row flex-wrap">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <RowWords
+                      name={<span title={server.name}>{server.name}</span>}
+                      meta={
+                        <span className="font-mono break-all whitespace-normal">{address}</span>
+                      }
+                    />
+                  </div>
+                  <span className="ui-trail max-w-full flex-wrap">
+                    {server.tools.map((tool) => (
+                      <Chip key={tool}>{TOOL_LABELS[tool]}</Chip>
+                    ))}
+                    <Chip>{TRANSPORT_LABELS[server.transport]}</Chip>
+                    <Chip tone={STATUS_TONES[server.status]}>{STATUS_LABELS[server.status]}</Chip>
+                    <IconButton
+                      icon="plug"
+                      label={checking ? 'Đang kiểm tra…' : 'Kiểm tra kết nối'}
+                      className={checking ? 'animate-pulse' : ''}
+                      onClick={() => checkConnection(server.name)}
+                      disabled={isChecking}
+                    />
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Group>
       )}
-    </LibraryPage>
+    </Page>
   );
 }

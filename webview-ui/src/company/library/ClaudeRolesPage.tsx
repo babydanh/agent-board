@@ -1,52 +1,75 @@
 import { useEffect } from 'react';
 
 import type { LibraryClaudeRole } from '../../../../core/src/messages.js';
+import { AgentFace } from '../components/AgentFace.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, Empty, Group, Note } from '../components/ui.js';
 import { libraryStore } from './libraryClient.js';
 import { useLibraryState } from './libraryStore.js';
-import { LibraryEmpty, LibraryError, LibraryLoading } from './LibraryUi.js';
 
-const GROUPS: { source: LibraryClaudeRole['source']; title: string }[] = [
-  { source: 'builtin', title: 'Có sẵn' },
+const GROUPS: {
+  source: LibraryClaudeRole['source'];
+  title: string;
+  warning?: { label: string; detail: string };
+}[] = [
+  {
+    source: 'builtin',
+    title: 'Có sẵn',
+    warning: {
+      label: 'Đổi là ghi đè',
+      detail:
+        'Đổi model/effort sẽ tạo bản ghi đè trong ~/.claude/agents; bản ghi đè thay lời dặn gốc của Claude cho role đó.',
+    },
+  },
   { source: 'user', title: 'Role riêng' },
-  { source: 'plugin', title: 'Plugin' },
+  {
+    source: 'plugin',
+    title: 'Plugin',
+    warning: {
+      label: 'Chỉ bật/tắt',
+      detail:
+        'Role của plugin chỉ bật/tắt được: plugin cập nhật sẽ ghi đè file, nên Board không sửa model/effort của chúng.',
+    },
+  },
 ];
+const SCOPE_DETAIL =
+  'Thay đổi ở đây ghi thẳng vào ~/.claude/agents (model, effort) và ~/.claude/settings.json (bật/tắt), nên áp cho mọi phiên Claude Code trên máy, không riêng Board. Phiên đang mở nhận cài đặt mới khi mở lại.';
 const MODELS = ['inherit', 'opus', 'sonnet', 'haiku', 'fable'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 function RoleRow({ role, saving }: { role: LibraryClaudeRole; saving: boolean }) {
   return (
-    <tr className="border-t border-border align-middle">
-      <th scope="row" className="max-w-48 px-3 py-3 text-left text-sm font-medium text-text">
-        <span className="block truncate" title={role.name}>
-          {role.name}
-        </span>
-        {role.overridden && (
-          <span className="mt-1 inline-block rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary">
-            đã ghi đè
+    <tr className="align-middle hover:bg-raised">
+      <th scope="row" className="max-w-56 rounded-l-xl px-2 py-1.5 text-left">
+        <span className="flex min-w-0 items-center gap-2">
+          <AgentFace id={role.name} tone={role.enabled ? 'idle' : 'parked'} />
+          <span className="ui-name" title={role.name}>
+            {role.name}
           </span>
-        )}
+          {role.overridden && <Chip>đã ghi đè</Chip>}
+        </span>
         {role.source === 'builtin' && role.overridden && (
-          <button
+          <CompanyButton
             type="button"
-            className="mt-1 block text-xs text-accent hover:underline"
+            size="sm"
             disabled={saving}
             aria-label={`Dùng bản gốc cho ${role.name}`}
             onClick={() => libraryStore.setClaudeRole(role.name, { reset: true })}
           >
             Dùng bản gốc
-          </button>
+          </CompanyButton>
         )}
       </th>
-      <td className="max-w-72 px-3 py-3 text-sm text-text-secondary">
-        <span className="block truncate" title={role.description}>
+      <td className="max-w-72 px-2 py-1.5">
+        <span className="ui-meta block" title={role.description}>
           {role.description || 'Chưa có mô tả.'}
         </span>
       </td>
-      <td className="px-3 py-3 text-sm text-text-secondary">
+      <td className="px-2 py-1.5 text-xs text-text-secondary">
         {role.editable ? (
           <select
             aria-label={`Model của ${role.name}`}
-            className="rounded border border-border bg-well px-2 py-1 text-text"
+            className="ui-input"
             value={role.model}
             disabled={saving}
             onChange={(event) =>
@@ -66,11 +89,11 @@ function RoleRow({ role, saving }: { role: LibraryClaudeRole; saving: boolean })
           <span>{role.model === 'inherit' ? 'Theo phiên chính' : role.model}</span>
         )}
       </td>
-      <td className="px-3 py-3 text-sm text-text-secondary">
+      <td className="px-2 py-1.5 text-xs text-text-secondary">
         {role.editable ? (
           <select
             aria-label={`Effort của ${role.name}`}
-            className="rounded border border-border bg-well px-2 py-1 text-text"
+            className="ui-input"
             value={role.effort ?? ''}
             disabled={saving}
             onChange={(event) =>
@@ -88,19 +111,22 @@ function RoleRow({ role, saving }: { role: LibraryClaudeRole; saving: boolean })
           <span>{role.effort ?? 'Theo phiên'}</span>
         )}
       </td>
-      <td className="px-3 py-3 text-center text-sm text-text-secondary">
+      <td className="px-2 py-1.5 text-center text-xs text-text-secondary">
         {role.writesFiles ? 'Có' : 'Không'}
       </td>
-      <td className="px-3 py-3 text-center">
-        <input
-          type="checkbox"
-          aria-label={`${role.enabled ? 'Tắt' : 'Bật'} ${role.name}`}
-          checked={role.enabled}
-          disabled={saving}
-          onChange={(event) =>
-            libraryStore.setClaudeRole(role.name, { enabled: event.currentTarget.checked })
-          }
-        />
+      <td className="rounded-r-xl text-center">
+        <label className="grid min-h-11 min-w-11 cursor-pointer place-items-center">
+          <input
+            type="checkbox"
+            className="size-4 accent-accent"
+            aria-label={`${role.enabled ? 'Tắt' : 'Bật'} ${role.name}`}
+            checked={role.enabled}
+            disabled={saving}
+            onChange={(event) =>
+              libraryStore.setClaudeRole(role.name, { enabled: event.currentTarget.checked })
+            }
+          />
+        </label>
       </td>
     </tr>
   );
@@ -120,61 +146,48 @@ export function ClaudeRolesPage() {
   );
 
   return (
-    <div className="flex flex-col gap-4">
-      {state.errors.claudeRoles && <LibraryError message={state.errors.claudeRoles} />}
+    <div className="flex flex-col gap-3">
+      {state.errors.claudeRoles && <Note tone="bad">{state.errors.claudeRoles}</Note>}
       {state.errors['command:setClaudeRole'] && (
-        <LibraryError message={state.errors['command:setClaudeRole']} />
+        <Note tone="bad">{state.errors['command:setClaudeRole']}</Note>
       )}
-      <p className="text-xs text-text-secondary">
-        Thay đổi ở đây ghi thẳng vào ~/.claude/agents (model, effort) và ~/.claude/settings.json
-        (bật/tắt), nên áp cho mọi phiên Claude Code trên máy, không riêng Board. Phiên đang mở nhận
-        cài đặt mới khi mở lại.
-      </p>
-      {saving && (
-        <p role="status" className="text-sm text-text-secondary">
-          Đang lưu thay đổi…
-        </p>
-      )}
-      {loading && roles.length === 0 && <LibraryLoading label="Đang quét role Claude…" />}
+      <div className="self-start">
+        <Chip tone="warn" title={SCOPE_DETAIL}>
+          Áp cho mọi phiên Claude Code
+        </Chip>
+      </div>
+      {saving && <Note>Đang lưu thay đổi…</Note>}
+      {loading && roles.length === 0 && <Note>Đang quét role Claude…</Note>}
       {!loading && !state.errors.claudeRoles && roles.length === 0 && (
-        <LibraryEmpty
-          title="Chưa có role Claude"
-          description="Role cài đặt sẽ xuất hiện tại đây."
-        />
+        <Empty title="Chưa có role Claude" />
       )}
       {roles.length > 0 &&
         GROUPS.map((group) => {
           const members = roles.filter((role) => role.source === group.source);
           if (!members.length) return null;
           return (
-            <section
+            <Group
               key={group.source}
-              className="overflow-hidden rounded-(--company-radius-md) border border-border bg-panel"
-              aria-label={group.title}
+              title={group.title}
+              {...(group.warning
+                ? {
+                    actions: <Chip title={group.warning.detail}>{group.warning.label}</Chip>,
+                  }
+                : {})}
             >
-              <h2 className="px-4 py-3 text-sm font-semibold text-text">{group.title}</h2>
-              {group.source === 'builtin' && (
-                <p className="px-4 pb-3 text-xs text-text-secondary">
-                  Đổi model/effort sẽ tạo bản ghi đè trong ~/.claude/agents; bản ghi đè thay lời dặn
-                  gốc của Claude cho role đó.
-                </p>
-              )}
-              {group.source === 'plugin' && (
-                <p className="px-4 pb-3 text-xs text-text-secondary">
-                  Role của plugin chỉ bật/tắt được: plugin cập nhật sẽ ghi đè file, nên Board không
-                  sửa model/effort của chúng.
-                </p>
-              )}
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[48rem] border-collapse">
+                <table
+                  className="w-full min-w-[48rem] border-collapse"
+                  aria-description={[group.warning?.detail, SCOPE_DETAIL].filter(Boolean).join(' ')}
+                >
                   <thead>
-                    <tr className="bg-well text-left text-xs text-text-secondary">
-                      <th className="px-3 py-2">Tên</th>
-                      <th className="px-3 py-2">Mô tả ngắn</th>
-                      <th className="px-3 py-2">Model</th>
-                      <th className="px-3 py-2">Effort</th>
-                      <th className="px-3 py-2 text-center">Sửa file</th>
-                      <th className="px-3 py-2 text-center">Bật</th>
+                    <tr className="text-left text-xs text-text-muted">
+                      <th className="px-2 py-1 font-medium">Tên</th>
+                      <th className="px-2 py-1 font-medium">Mô tả ngắn</th>
+                      <th className="px-2 py-1 font-medium">Model</th>
+                      <th className="px-2 py-1 font-medium">Effort</th>
+                      <th className="px-2 py-1 text-center font-medium">Sửa file</th>
+                      <th className="px-2 py-1 text-center font-medium">Bật</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -184,7 +197,7 @@ export function ClaudeRolesPage() {
                   </tbody>
                 </table>
               </div>
-            </section>
+            </Group>
           );
         })}
     </div>

@@ -2,17 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { LibraryStorageResult } from '../../../../core/src/messages.js';
 import { serverToken } from '../../transport/serverToken.js';
+import { AgentFace } from '../components/AgentFace.js';
+import { CompanyButton } from '../components/CompanyButton.js';
+import { Chip, Choices, Empty, Group, Note, Page, RowWords, SearchBox } from '../components/ui.js';
 import { libraryStore } from './libraryClient.js';
 import type { LibraryStorageKind } from './libraryStore.js';
 import { useLibraryState } from './libraryStore.js';
-import {
-  LibraryCards,
-  LibraryEmpty,
-  LibraryError,
-  LibraryLoading,
-  LibraryPage,
-  LibraryToolbar,
-} from './LibraryUi.js';
 
 const TABS: ReadonlyArray<{ id: LibraryStorageKind; label: string }> = [
   { id: 'workItems', label: 'Việc cũ' },
@@ -79,57 +74,36 @@ export function StoragePage() {
     setRestoreRequestId(libraryStore.restoreWorkItem(itemId));
   }
 
-  const cards = visibleResults.map((entry) => ({
-    id: entry.id,
-    title: entry.title,
-    description: entry.description,
-    detail: storageDetail(entry),
-    tags: [entry.status, entry.repo, entry.assignee, entry.uri].filter((tag): tag is string =>
-      Boolean(tag),
-    ),
-    ...(kind === 'workItems'
-      ? {
-          action: {
-            label: restoreId === entry.id ? 'Đang khôi phục…' : 'Khôi phục',
-            onClick: () => restore(entry.id),
-            disabled: restoreId === entry.id,
-          },
-        }
-      : {}),
-  }));
+  const searchLabel = kind === 'openViking' ? 'Tìm trong OpenViking' : 'Tìm trong lưu trữ';
+  const hasProofs = kind === 'proofs' && visibleResults.some((entry) => entry.proofUrl);
 
   return (
-    <LibraryPage
+    <Page
       title="Lưu trữ"
-      description="Tìm việc cũ, phiên làm việc, OpenViking và minh chứng kiểm thử."
+      actions={<SearchBox label={searchLabel} value={query} onValue={setQuery} />}
     >
-      <LibraryToolbar
-        query={query}
-        onQueryChange={setQuery}
-        searchLabel={kind === 'openViking' ? 'Tìm trong OpenViking' : 'Tìm trong lưu trữ'}
-        filters={TABS.map((tab) => ({ id: tab.id, label: tab.label }))}
-        selectedFilter={kind}
-        onFilterChange={(value) => setKind(value as LibraryStorageKind)}
-      />
+      <Choices label="Bộ lọc" items={TABS} active={kind} onPick={setKind} />
       {kind === 'workItems' && (
-        <label className="mb-5 grid max-w-sm gap-1 text-xs text-text-secondary">
-          Repo
-          <input
-            value={repo}
-            onChange={(event) => setRepo(event.target.value)}
-            className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
-            placeholder="Đường dẫn repo"
-          />
-        </label>
+        <div className="grid max-w-sm gap-2">
+          <label className="ui-field">
+            Repo
+            <input
+              placeholder="Đường dẫn repo"
+              value={repo}
+              onChange={(event) => setRepo(event.target.value)}
+              className="ui-input"
+            />
+          </label>
+        </div>
       )}
       {kind === 'sessions' && (
-        <div className="mb-5 flex flex-wrap items-end gap-3">
-          <label className="grid gap-1 text-xs text-text-secondary">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="ui-field">
             Loại agent
             <select
               value={agentType}
               onChange={(event) => setAgentType(event.target.value)}
-              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+              className="ui-input"
             >
               {AGENT_TYPES.map((type) => (
                 <option key={type.id} value={type.id}>
@@ -138,61 +112,99 @@ export function StoragePage() {
               ))}
             </select>
           </label>
-          <label className="grid gap-1 text-xs text-text-secondary">
+          <label className="ui-field">
             Repo
             <input
+              placeholder="Đường dẫn repo"
               value={repo}
               onChange={(event) => setRepo(event.target.value)}
-              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
-              placeholder="Đường dẫn repo"
+              className="ui-input"
             />
           </label>
-          <label className="grid gap-1 text-xs text-text-secondary">
+          <label className="ui-field">
             Từ ngày
             <input
               type="date"
               value={from}
               onChange={(event) => setFrom(event.target.value)}
-              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+              className="ui-input"
             />
           </label>
-          <label className="grid gap-1 text-xs text-text-secondary">
+          <label className="ui-field">
             Đến ngày
             <input
               type="date"
               value={to}
               onChange={(event) => setTo(event.target.value)}
-              className="rounded-(--company-radius-sm) border border-hairline bg-panel px-3 py-2 text-text"
+              className="ui-input"
             />
           </label>
         </div>
       )}
-      {error && <LibraryError message={error} />}
-      {restoreError && <LibraryError message={restoreError} />}
-      {loading && visibleResults.length === 0 ? (
-        <LibraryLoading label="Đang tìm trong lưu trữ…" />
-      ) : null}
+      {error && <Note tone="bad">{error}</Note>}
+      {restoreError && <Note tone="bad">{restoreError}</Note>}
+      {loading && visibleResults.length === 0 ? <Note>Đang tìm trong lưu trữ…</Note> : null}
       {!loading && visibleResults.length === 0 && !error ? (
-        <LibraryEmpty
-          title="Chưa có mục phù hợp"
-          description="Thử đổi nội dung tìm kiếm hoặc bộ lọc."
-        />
+        <Empty title="Chưa có mục phù hợp" hint="Đổi từ khóa hoặc bộ lọc." />
       ) : null}
-      {kind === 'proofs' && visibleResults.some((entry) => entry.proofUrl) && (
-        <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {hasProofs && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {visibleResults.map(
             (entry) => entry.proofUrl && <ProofCard key={entry.id} proof={entry} />,
           )}
         </div>
       )}
-      {(kind !== 'proofs' || visibleResults.every((entry) => !entry.proofUrl)) && (
-        <LibraryCards cards={cards} />
+      {!hasProofs && visibleResults.length > 0 && (
+        <Group label="Kết quả">
+          <ul className="ui-list">
+            {visibleResults.map((entry) => (
+              <StorageRow
+                key={entry.id}
+                entry={entry}
+                {...(kind === 'workItems'
+                  ? { restoring: restoreId === entry.id, onRestore: () => restore(entry.id) }
+                  : {})}
+              />
+            ))}
+          </ul>
+        </Group>
       )}
-    </LibraryPage>
+    </Page>
   );
 }
 
-function storageDetail(entry: LibraryStorageResult): string | undefined {
+function StorageRow({
+  entry,
+  restoring = false,
+  onRestore,
+}: {
+  entry: LibraryStorageResult;
+  restoring?: boolean;
+  onRestore?: () => void;
+}) {
+  const meta = [entry.description, entry.repo, entry.assignee, entry.uri, storageDetail(entry)]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <li className="ui-row flex-wrap [&>.ui-words]:basis-48">
+      <RowWords
+        {...(entry.assignee ? { lead: <AgentFace id={entry.assignee} tone="parked" /> } : {})}
+        name={<span title={entry.title}>{entry.title}</span>}
+        meta={meta && <span className="break-all whitespace-normal">{meta}</span>}
+      />
+      <span className="ui-trail max-w-full flex-wrap">
+        {entry.status && <Chip>{entry.status}</Chip>}
+        {onRestore && (
+          <CompanyButton type="button" size="sm" disabled={restoring} onClick={onRestore}>
+            {restoring ? 'Đang khôi phục…' : 'Khôi phục'}
+          </CompanyButton>
+        )}
+      </span>
+    </li>
+  );
+}
+
+function storageDetail(entry: LibraryStorageResult): string {
   const details = [
     entry.cwd,
     entry.timestamp ? formatDate(entry.timestamp) : undefined,
@@ -200,7 +212,7 @@ function storageDetail(entry: LibraryStorageResult): string | undefined {
     entry.transcriptPath,
     entry.score === undefined ? undefined : `Điểm ${entry.score}`,
   ];
-  return details.filter(Boolean).join(' · ') || undefined;
+  return details.filter(Boolean).join(', ');
 }
 
 function formatDate(value: string): string {
@@ -249,33 +261,27 @@ function ProofCard({ proof }: { proof: LibraryStorageResult }) {
   }
 
   return (
-    <article className="overflow-hidden rounded-(--company-radius-md) border border-hairline bg-panel p-4">
-      <h3 className="mb-2 truncate font-medium text-text" title={proof.title}>
+    <article className="ui-group overflow-hidden">
+      <h3 className="ui-name" title={proof.title}>
         {proof.title}
       </h3>
       {isImage && objectUrl && (
         <img
           src={objectUrl}
           alt={proof.title}
-          className="max-h-80 w-full rounded-(--company-radius-sm) object-contain"
+          className="max-h-80 w-full rounded-xl object-contain"
         />
       )}
       {isVideo && objectUrl && (
-        <video src={objectUrl} controls className="max-h-80 w-full rounded-(--company-radius-sm)" />
+        <video src={objectUrl} controls className="max-h-80 w-full rounded-xl" />
       )}
-      {(isImage || isVideo) && !objectUrl && (
-        <p className="text-sm text-text-secondary">Đang tải xem trước…</p>
-      )}
-      <p className="mt-2 break-all text-xs text-text-secondary">
+      {(isImage || isVideo) && !objectUrl && <Note>Đang tải xem trước…</Note>}
+      <p className="ui-meta break-all whitespace-normal">
         {proof.timestamp ? formatDate(proof.timestamp) : proof.description}
       </p>
-      <button
-        type="button"
-        onClick={() => void download()}
-        className="mt-3 rounded-(--company-radius-sm) border border-hairline px-3 py-2 text-sm text-text hover:bg-raised"
-      >
+      <CompanyButton type="button" className="self-start" onClick={() => void download()}>
         {isImage || isVideo ? 'Tải xuống' : 'Mở / tải xuống'}
-      </button>
+      </CompanyButton>
     </article>
   );
 }

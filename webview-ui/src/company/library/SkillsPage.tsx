@@ -1,16 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import type { LibrarySkill } from '../../../../core/src/messages.js';
+import { Chip, Choices, Empty, Note, Page, RowWords, SearchBox, Tabs } from '../components/ui.js';
 import { ClaudeRolesPage } from './ClaudeRolesPage.js';
 import { libraryStore } from './libraryClient.js';
 import { useLibraryState } from './libraryStore.js';
-import {
-  LibraryEmpty,
-  LibraryError,
-  LibraryLoading,
-  LibraryPage,
-  LibraryToolbar,
-} from './LibraryUi.js';
 
 type SkillFilter =
   | 'all'
@@ -35,6 +29,11 @@ const FILTERS: { id: SkillFilter; label: string }[] = [
   { id: 'claude-on', label: 'Claude: bật' },
   { id: 'claude-name', label: 'Claude: chỉ tên' },
   { id: 'claude-off', label: 'Claude: ẩn' },
+];
+
+const TABS: { id: 'skills' | 'roles'; label: string }[] = [
+  { id: 'skills', label: 'Skill' },
+  { id: 'roles', label: 'Role Claude' },
 ];
 
 function matchesSkillFilter(skill: LibrarySkill, filter: SkillFilter): boolean {
@@ -99,198 +98,159 @@ export function SkillsPage() {
   );
   const filters = FILTERS.map((item) => ({
     ...item,
-    label: `${item.label} (${item.id === 'all' ? skills.length : skills.filter((skill) => matchesSkillFilter(skill, item.id)).length})`,
+    count: skills.filter((skill) => matchesSkillFilter(skill, item.id)).length,
   }));
+  const selectSkill = (skill: LibrarySkill): void => {
+    setSelectedId(skill.id);
+    setSelectedSourceId(skill.preferredSourceId ?? null);
+    const key = `${skill.id}:${skill.preferredSourceId ?? ''}`;
+    if (!state.previews[key]) libraryStore.previewSkill(skill.id, skill.preferredSourceId);
+  };
 
   return (
-    <LibraryPage
+    <Page
       title="Kho skill"
-      description="Duyệt, tìm kiếm và xem trước các skill trên những công cụ AI của bạn."
+      actions={
+        activeTab === 'skills' && <SearchBox label="Tìm skill" value={query} onValue={setQuery} />
+      }
     >
-      <div
-        role="tablist"
-        aria-label="Kho skill và role Claude"
-        className="flex gap-2 border-b border-border"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'skills'}
-          className={`border-b-2 px-3 py-2 text-sm ${activeTab === 'skills' ? 'border-accent text-text' : 'border-transparent text-text-secondary'}`}
-          onClick={() => setActiveTab('skills')}
-        >
-          Skill
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'roles'}
-          className={`border-b-2 px-3 py-2 text-sm ${activeTab === 'roles' ? 'border-accent text-text' : 'border-transparent text-text-secondary'}`}
-          onClick={() => setActiveTab('roles')}
-        >
-          Role Claude
-        </button>
+      <div className="self-start">
+        <Tabs
+          label="Kho skill và role Claude"
+          items={TABS}
+          active={activeTab}
+          onPick={setActiveTab}
+        />
       </div>
       {activeTab === 'roles' ? (
         <ClaudeRolesPage />
       ) : (
         <>
-          <LibraryToolbar
-            query={query}
-            onQueryChange={setQuery}
-            searchLabel="Tìm skill"
-            filters={filters}
-            selectedFilter={filter}
-            onFilterChange={(value) => setFilter(value as SkillFilter)}
-          />
-          {pending && skills.length === 0 && <LibraryLoading label="Đang quét kho skill…" />}
+          <Choices label="Bộ lọc" items={filters} active={filter} onPick={setFilter} />
+          {pending && skills.length === 0 && <Note>Đang quét kho skill…</Note>}
           {!pending && !state.errors.skills && skills.length === 0 && (
-            <LibraryEmpty
-              title="Chưa có skill để hiển thị"
-              description="Skill đã cài đặt sẽ xuất hiện tại đây để bạn tìm kiếm và xem nội dung."
-            />
+            <Empty title="Chưa có skill để hiển thị" />
           )}
           {skills.length > 0 && (
-            <div className="grid min-h-96 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.9fr)]">
-              <div className="flex flex-col gap-2 overflow-y-auto">
-                {filteredSkills.map((skill) => (
-                  <button
-                    key={skill.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(skill.id);
-                      setSelectedSourceId(skill.preferredSourceId ?? null);
-                      const key = `${skill.id}:${skill.preferredSourceId ?? ''}`;
-                      if (!state.previews[key])
-                        libraryStore.previewSkill(skill.id, skill.preferredSourceId);
-                    }}
-                    aria-pressed={selectedId === skill.id}
-                    className={`rounded-(--company-radius-md) border p-4 text-left transition-colors ${selectedId === skill.id ? 'border-accent/60 bg-panel' : 'border-border bg-panel/60 hover:bg-panel'}`}
-                  >
-                    <span className="block truncate text-sm font-semibold text-text">
-                      {skill.plugin ? `${skill.plugin}:${skill.name}` : skill.name}
-                    </span>
-                    <span className="mt-1 line-clamp-2 block text-sm text-text-secondary">
-                      {skill.description || 'Chưa có mô tả.'}
-                    </span>
-                    <span className="mt-3 flex flex-wrap gap-1.5">
-                      {skill.tools.map((tool) => (
-                        <span
-                          key={tool}
-                          className="rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary"
-                        >
-                          {tool === 'omp' ? 'OMP dùng' : tool}
-                        </span>
-                      ))}
-                      {skill.preferredSource && (
-                        <span className="rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary">
-                          Nguồn ưu tiên:{' '}
-                          {skill.sources?.find((source) => source.id === skill.preferredSourceId)
-                            ?.location ?? skill.preferredSource}
-                        </span>
-                      )}
-                      {skill.tools.includes('claude') && (
-                        <span className="rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary">
-                          Claude: {skill.claudeMode}
-                        </span>
-                      )}
-                      {skill.hasContentDifferences && (
-                        <span className="rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary">
-                          Khác nhau giữa các bản
-                        </span>
-                      )}
-                      {skill.sources?.some((source) => source.ignored) && (
-                        <span className="rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary">
-                          OMP bỏ qua bản:{' '}
-                          {skill.sources
-                            .filter((source) => source.ignored)
-                            .map((source) => source.location)
-                            .join(', ')}
-                        </span>
-                      )}
-                      {!skill.sources?.some((source) => source.ignored) &&
-                        skill.ignoredTools?.includes('omp') && (
-                          <span className="rounded-full bg-well px-2 py-0.5 text-xs text-text-secondary">
-                            OMP bỏ qua
-                          </span>
-                        )}
-                    </span>
-                  </button>
-                ))}
-                {filteredSkills.length === 0 && (
-                  <LibraryEmpty
-                    title="Không tìm thấy skill"
-                    description="Thử đổi từ khóa hoặc bộ lọc."
-                  />
+            <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+              <div className="ui-group">
+                {filteredSkills.length === 0 ? (
+                  <Empty title="Không tìm thấy skill" hint="Đổi từ khóa hoặc bộ lọc." />
+                ) : (
+                  <ul className="ui-list">
+                    {filteredSkills.map((skill) => (
+                      <li key={skill.id}>
+                        <SkillRow
+                          skill={skill}
+                          selected={selectedId === skill.id}
+                          onSelect={() => selectSkill(skill)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
-              <section
-                className="min-h-96 overflow-hidden rounded-(--company-radius-md) border border-border bg-panel"
-                aria-label="Xem trước skill"
-              >
+              <section className="ui-group min-h-96" aria-label="Xem trước skill">
                 {selectedSkill ? (
                   <>
-                    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-                      <h2 className="text-sm font-semibold text-text">
-                        {selectedSkill.plugin
-                          ? `${selectedSkill.plugin}:${selectedSkill.name}`
-                          : selectedSkill.name}
+                    <header className="ui-group-head flex-wrap">
+                      <h2 className="ui-group-title basis-40">
+                        <span className="min-w-0 truncate">{skillTitle(selectedSkill)}</span>
                       </h2>
                       {(selectedSkill.sources?.length ?? 0) > 1 && (
-                        <label className="flex items-center gap-2 text-xs text-text-secondary">
-                          Bản nguồn
-                          <select
-                            aria-label="Chọn bản nguồn skill"
-                            className="rounded border border-border bg-well px-2 py-1 text-text"
-                            value={currentSourceId ?? ''}
-                            onChange={(event) => {
-                              const sourceId = event.currentTarget.value;
-                              setSelectedSourceId(sourceId);
-                              if (!state.previews[`${selectedSkill.id}:${sourceId}`]) {
-                                libraryStore.previewSkill(selectedSkill.id, sourceId);
-                              }
-                            }}
-                          >
-                            {selectedSkill.sources?.map((source) => (
-                              <option key={source.id} value={source.id}>
-                                {source.location}
-                                {source.ignored ? ' — OMP bỏ qua' : ''}
-                                {' · '}
-                                {source.lineCount} dòng
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        <select
+                          aria-label="Chọn bản nguồn skill"
+                          title="Bản nguồn"
+                          className="ui-input max-w-full sm:max-w-64"
+                          value={currentSourceId ?? ''}
+                          onChange={(event) => {
+                            const sourceId = event.currentTarget.value;
+                            setSelectedSourceId(sourceId);
+                            if (!state.previews[`${selectedSkill.id}:${sourceId}`]) {
+                              libraryStore.previewSkill(selectedSkill.id, sourceId);
+                            }
+                          }}
+                        >
+                          {selectedSkill.sources?.map((source) => (
+                            <option key={source.id} value={source.id}>
+                              {source.location}
+                              {source.ignored ? ' (OMP bỏ qua)' : ''}
+                              {', '}
+                              {source.lineCount} dòng
+                            </option>
+                          ))}
+                        </select>
                       )}
                     </header>
                     {state.errors[`skill:${selectedSkill.id}`] && (
-                      <LibraryError message={state.errors[`skill:${selectedSkill.id}`]} />
+                      <Note tone="bad">{state.errors[`skill:${selectedSkill.id}`]}</Note>
                     )}
                     {!preview ? (
-                      <LibraryLoading label="Đang tải bản xem trước…" />
+                      <Note>Đang tải bản xem trước…</Note>
                     ) : (
-                      <div className="h-[32rem] overflow-auto p-4">
+                      <>
                         {preview.truncated && (
-                          <p className="mb-3 text-xs text-text-secondary">
-                            Nội dung đã được cắt ở giới hạn 64 KB.
-                          </p>
+                          <Note tone="warn">Nội dung đã được cắt ở giới hạn 64 KB.</Note>
                         )}
-                        <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-text">
+                        <pre className="ui-code max-h-[32rem] break-words whitespace-pre-wrap">
                           {preview.content}
                         </pre>
-                      </div>
+                      </>
                     )}
                   </>
                 ) : (
-                  <div className="flex h-full min-h-96 items-center justify-center p-6 text-center text-sm text-text-secondary">
-                    Chọn một skill để xem trước nội dung.
-                  </div>
+                  <Empty title="Chọn một skill" />
                 )}
               </section>
             </div>
           )}
         </>
       )}
-    </LibraryPage>
+    </Page>
+  );
+}
+
+function skillTitle(skill: LibrarySkill): string {
+  return skill.plugin ? `${skill.plugin}:${skill.name}` : skill.name;
+}
+
+function SkillRow({
+  skill,
+  selected,
+  onSelect,
+}: {
+  skill: LibrarySkill;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const ignored = skill.sources?.filter((source) => source.ignored) ?? [];
+  const preferred =
+    skill.sources?.find((source) => source.id === skill.preferredSourceId)?.location ??
+    skill.preferredSource;
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className="ui-row flex-wrap [&>.ui-words]:basis-48"
+    >
+      <RowWords name={skillTitle(skill)} meta={skill.description || 'Chưa có mô tả.'} />
+      <span className="flex max-w-full min-w-0 flex-wrap justify-end gap-1">
+        {skill.tools.map((tool) => (
+          <Chip key={tool}>{tool === 'omp' ? 'OMP dùng' : tool}</Chip>
+        ))}
+        {skill.preferredSource && (
+          <Chip title={`Nguồn ưu tiên: ${preferred}`}>Nguồn ưu tiên: {preferred}</Chip>
+        )}
+        {skill.tools.includes('claude') && <Chip>Claude: {skill.claudeMode}</Chip>}
+        {skill.hasContentDifferences && <Chip tone="warn">Khác nhau giữa các bản</Chip>}
+        {ignored.length > 0 && (
+          <Chip title={ignored.map((source) => source.location).join(', ')}>
+            OMP bỏ qua bản: {ignored.map((source) => source.location).join(', ')}
+          </Chip>
+        )}
+        {ignored.length === 0 && skill.ignoredTools?.includes('omp') && <Chip>OMP bỏ qua</Chip>}
+      </span>
+    </button>
   );
 }
