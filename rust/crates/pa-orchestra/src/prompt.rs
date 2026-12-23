@@ -24,3 +24,13 @@ main or master, ask the user with AskUserQuestion. Never read or show secrets \
   \"after\" lists the ids of earlier parts it waits for. Titles are at most 6 words. Give each Agent call \
 exactly the title of its part as its description. The app draws the block and hides it, so do not \
 mention it.";
+
+/// The same for omp, in its own tools' names. Its subagents share the project folder.
+pub const CONDUCTOR_OMP: &str = "\
+You are a conductor: the user gives you work in one project folder and follows it on a board.
+- Do small work yourself.
+- Split work with separate parts into at most 3 parallel subagents with one `task` call, and give \
+each task a short description. Parts that touch the same file run one after the other.
+- Before you push, deploy or merge, ask the user with the `ask` tool.
+- Answer the user in their language, briefly.
+";

@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pa_os::tree::{self, Spawned};
@@ -16,6 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::lines::read_lines;
+use crate::omp::{self, Translator};
 use crate::{permission, prompt};
 
 /// Longest stdout line read; a longer one is dropped.
@@ -50,10 +52,32 @@ const SESSION_VARIABLES: [&str; 13] = [
     "CLAUDE_CODE_REMOTE",
 ];
 
+/// The omp program and the arguments that come before its own.
+#[derive(Debug, Clone)]
+pub struct OmpProgram {
+    pub program: OsString,
+    pub args: Vec<String>,
+}
+
+/// Which command line.
+#[derive(Debug)]
+pub enum Program {
+    Claude {
+        program: OsString,
+        /// The config folder of the chosen account.
+        account: Option<String>,
+    },
+    Omp {
+        omp: OmpProgram,
+        /// Where the gate extension is written.
+        gate: PathBuf,
+    },
+}
+
 /// What to start.
 #[derive(Debug)]
 pub struct Launch {
-    pub program: OsString,
+    pub program: Program,
     pub folder: PathBuf,
     /// The conversation to continue; `None` opens a new one.
     pub resume: Option<String>,
@@ -128,6 +152,9 @@ impl Handle {
     }
 }
 
+/// Other programs' handles that must not reach an omp started here.
+const BOARD_VARIABLES: [&str; 2] = ["HERDR_", "PIXEL_AGENTS_RPC"];
+
 async fn run(
     launch: Launch,
     previous: Option<JoinHandle<()>>,
@@ -141,13 +168,15 @@ async fn run(
     if !matches!(killed.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
         return;
     }
+    let omp = matches!(launch.program, Program::Omp { .. });
+    let omp = omp.then(|| Mutex::new(Translator::default()));
     let mut spawned = match spawn(launch).await {
         Ok(spawned) => spawned,
         Err(reason) => return on_event(Event::Exited(&reason)),
     };
     let tree = spawned.tree.clone();
     let last_words = tokio::select! {
-        words = follow(&mut spawned, lines, &on_event) => Some(words),
+        words = follow(&mut spawned, lines, omp.as_ref(), &on_event) => Some(words),
         _ = &mut killed => None,
     };
     // Also after a normal end: what the process left running belongs to nobody.
@@ -165,12 +194,8 @@ async fn spawn(launch: Launch) -> Result<Spawned, String> {
     {
         return Err(NO_FOLDER.to_owned());
     }
-    let args = arguments(launch.resume.as_deref()).map_err(|error| error.to_string())?;
-    let mut command = Command::new(&launch.program);
-    command
-        .args(args)
-        .args(launch.extra_args)
-        .current_dir(launch.folder);
+    let mut command = command_line(&launch).await?;
+    command.current_dir(launch.folder);
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(is_session_variable) {
             command.env_remove(name);
@@ -180,6 +205,48 @@ async fn spawn(launch: Launch) -> Result<Spawned, String> {
         io::ErrorKind::NotFound => NO_PROGRAM.to_owned(),
         _ => error.to_string(),
     })
+}
+
+async fn command_line(launch: &Launch) -> Result<Command, String> {
+    let resume = launch.resume.as_deref();
+    match &launch.program {
+        Program::Claude { program, account } => {
+            let mut command = Command::new(program);
+            let args = arguments(resume).map_err(|error| error.to_string())?;
+            command.args(args).args(&launch.extra_args);
+            if let Some(folder) = account {
+                command.env("CLAUDE_CONFIG_DIR", folder);
+            }
+            Ok(command)
+        }
+        Program::Omp { omp, gate } => {
+            tokio::fs::write(gate, omp::GATE)
+                .await
+                .map_err(|error| error.to_string())?;
+            let settings = gate.with_extension("yml");
+            tokio::fs::write(&settings, omp::GATE_SETTINGS)
+                .await
+                .map_err(|error| error.to_string())?;
+            let mut command = Command::new(&omp.program);
+            command
+                .args(&omp.args)
+                .args(["--mode", "rpc-ui", "--no-title", "-e"])
+                .arg(gate)
+                .arg("--config")
+                .arg(settings)
+                .args(["--append-system-prompt", prompt::CONDUCTOR_OMP]);
+            if let Some(session) = resume {
+                command.args(["--resume", session]);
+            }
+            for (name, _) in std::env::vars_os() {
+                let board = |name: &str| BOARD_VARIABLES.iter().any(|v| name.starts_with(v));
+                if name.to_str().is_some_and(board) {
+                    command.env_remove(name);
+                }
+            }
+            Ok(command)
+        }
+    }
 }
 
 fn is_session_variable(name: &str) -> bool {
@@ -226,6 +293,7 @@ fn arguments(resume: Option<&str>) -> io::Result<Vec<String>> {
 async fn follow(
     spawned: &mut Spawned,
     lines: mpsc::Receiver<String>,
+    omp: Option<&Mutex<Translator>>,
     on_event: &(impl Fn(Event<'_>) + Send + Sync),
 ) -> String {
     let child = &mut spawned.child;
@@ -235,10 +303,29 @@ async fn follow(
         return String::new();
     };
     let mut last_words = String::new();
+    // What this module itself says to the process: omp needs answers the machine never sees.
+    let (own, frames) = mpsc::unbounded_channel();
+    if omp.is_some() {
+        for frame in Translator::start() {
+            let _ = own.send(frame);
+        }
+    }
+    let read = |line: &[u8]| {
+        let Some(translator) = omp else {
+            return on_event(Event::Line(line));
+        };
+        let turned = lock(translator).from_omp(line);
+        for frame in turned.replies {
+            let _ = own.send(frame);
+        }
+        for event in turned.events {
+            on_event(Event::Line(event.to_string().as_bytes()));
+        }
+    };
     let reading = async {
         let words = |line: &[u8]| last_words = String::from_utf8_lossy(line).into_owned();
         tokio::join!(
-            read_lines(stdout, MAX_LINE_BYTES, |line| on_event(Event::Line(line))),
+            read_lines(stdout, MAX_LINE_BYTES, read),
             read_lines(stderr, MAX_STDERR_LINE_BYTES, words),
         );
     };
@@ -246,7 +333,7 @@ async fn follow(
         // The end of the writing closes stdin; the end of the process ends the writing.
         tokio::select! {
             status = child.wait() => return status,
-            () = write_lines(stdin, lines) => {}
+            () = write_lines(stdin, lines, frames, omp) => {}
         }
         child.wait().await
     };
@@ -267,13 +354,34 @@ async fn follow(
     last_words.chars().take(MAX_LAST_WORDS_CHARS).collect()
 }
 
-async fn write_lines(mut stdin: ChildStdin, mut lines: mpsc::Receiver<String>) {
-    while let Some(mut line) = lines.recv().await {
+async fn write_lines(
+    mut stdin: ChildStdin,
+    mut lines: mpsc::Receiver<String>,
+    mut frames: mpsc::UnboundedReceiver<String>,
+    omp: Option<&Mutex<Translator>>,
+) {
+    loop {
+        let line = tokio::select! {
+            biased;
+            Some(frame) = frames.recv() => Some(frame),
+            line = lines.recv() => {
+                let Some(line) = line else { return };
+                match omp {
+                    Some(translator) => lock(translator).to_omp(line),
+                    None => Some(line),
+                }
+            }
+        };
+        let Some(mut line) = line else { continue };
         line.push('\n');
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
             return;
         }
     }
+}
+
+fn lock(translator: &Mutex<Translator>) -> MutexGuard<'_, Translator> {
+    translator.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

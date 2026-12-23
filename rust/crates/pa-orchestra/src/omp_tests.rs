@@ -1,0 +1,270 @@
+//! Frames as omp 18.11 sends them in RPC mode, against the mock API.
+use serde_json::{Value, json};
+
+use super::*;
+
+fn parsed(lines: &[String]) -> Vec<Value> {
+    lines
+        .iter()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+fn from(t: &mut Translator, frame: Value) -> Turned {
+    t.from_omp(frame.to_string().as_bytes())
+}
+
+fn ui(method: &str, extra: Value) -> Value {
+    let mut frame = json!({ "type": "extension_ui_request", "id": "r1", "method": method });
+    if let (Some(frame), Some(extra)) = (frame.as_object_mut(), extra.as_object()) {
+        frame.extend(extra.clone());
+    }
+    frame
+}
+
+/// A translator whose gate has said it is there.
+fn ready() -> Translator {
+    let mut t = Translator::default();
+    from(
+        &mut t,
+        ui("notify", json!({ "message": "orchestra:ready" })),
+    );
+    t
+}
+
+fn state() -> Value {
+    json!({ "type": "response", "command": "get_state", "success": true, "data": { "sessionId": "s1" } })
+}
+
+fn said(text: &str) -> String {
+    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+}
+
+#[test]
+fn nothing_is_said_to_omp_before_the_gate_is_there() {
+    let mut t = Translator::default();
+    assert_eq!(t.to_omp(said("Chào")), None);
+    let turned = from(
+        &mut t,
+        ui("notify", json!({ "message": "orchestra:ready" })),
+    );
+    assert_eq!(
+        parsed(&turned.replies),
+        [json!({ "type": "prompt", "message": "Chào", "streamingBehavior": "followUp" })]
+    );
+    let turned = from(&mut t, state());
+    assert_eq!(
+        turned.events,
+        [json!({ "type": "system", "subtype": "init", "session_id": "s1" })]
+    );
+    assert!(t.to_omp(said("Nữa")).is_some());
+}
+
+#[test]
+fn without_the_gate_the_turn_fails_and_nothing_runs() {
+    let mut t = Translator::default();
+    assert_eq!(t.to_omp(said("Chào")), None);
+    let turned = from(&mut t, state());
+    assert_eq!(turned.replies, Vec::<String>::new());
+    assert_eq!(turned.events[1]["type"], "result");
+    assert_eq!(turned.events[1]["is_error"], true);
+    assert_eq!(t.to_omp(said("Nữa")), None);
+}
+
+#[test]
+fn a_tool_call_asks_as_claude_does_and_the_answer_goes_back() {
+    let mut t = ready();
+    for (tool, input, name, wanted) in [
+        (
+            "bash",
+            json!({ "command": "git push" }),
+            "Bash",
+            json!({ "command": "git push" }),
+        ),
+        (
+            "eval",
+            json!({ "code": "x()" }),
+            "Bash",
+            json!({ "command": "x()", "code": "x()" }),
+        ),
+        (
+            "edit",
+            json!({ "input": "[a/.env#1A2B]\nSWAP 1:\n+X=1" }),
+            "Edit",
+            json!({ "input": "[a/.env#1A2B]\nSWAP 1:\n+X=1", "file_path": "a/.env" }),
+        ),
+        (
+            "grep",
+            json!({ "paths": ["src", ".env.local"] }),
+            "Grep",
+            json!({ "paths": ["src", ".env.local"], "file_path": ".env.local" }),
+        ),
+    ] {
+        let message = json!({ "tool": tool, "id": "u1", "input": input }).to_string();
+        let turned = from(
+            &mut t,
+            ui(
+                "confirm",
+                json!({ "title": "orchestra:gate", "message": message }),
+            ),
+        );
+        assert_eq!(
+            turned.events,
+            [
+                json!({ "type": "control_request", "request_id": "r1", "request": {
+                "subtype": "can_use_tool", "tool_name": name, "input": wanted, "tool_use_id": "u1" } })
+            ]
+        );
+        let allow = crate::question::allow("r1", &wanted);
+        assert_eq!(
+            parsed(&[t.to_omp(allow).unwrap_or_default()]),
+            [json!({ "type": "extension_ui_response", "id": "r1", "confirmed": true })]
+        );
+    }
+    let message = json!({ "tool": "bash", "id": "u2", "input": {} }).to_string();
+    from(
+        &mut t,
+        ui(
+            "confirm",
+            json!({ "title": "orchestra:gate", "message": message }),
+        ),
+    );
+    let deny = crate::question::deny("r1", "no");
+    assert_eq!(
+        parsed(&[t.to_omp(deny).unwrap_or_default()])[0]["confirmed"],
+        false
+    );
+}
+
+#[test]
+fn a_subagents_call_says_which_one_asks() {
+    let mut t = ready();
+    let message =
+        json!({ "tool": "bash", "id": "u1", "agent": "ReadA", "input": { "command": "git push" } });
+    let frame = json!({ "title": "orchestra:gate", "message": message.to_string() });
+    let turned = from(&mut t, ui("confirm", frame));
+    assert_eq!(turned.events[0]["request"]["agent_id"], "ReadA");
+}
+
+#[test]
+fn the_ask_tool_is_a_question_and_the_choices_go_back_in_order() {
+    let mut t = ready();
+    let questions = json!([
+        { "id": "a", "question": "Chọn?", "options": [{ "label": "A" }, { "label": "B, C" }] },
+        { "id": "b", "question": "Gì nữa?", "multi": true, "options": [{ "label": "X" }] },
+    ]);
+    let turned = from(&mut t, ui("ask", json!({ "questions": questions })));
+    let request = &turned.events[0]["request"];
+    assert_eq!(request["tool_name"], "AskUserQuestion");
+    assert_eq!(request["requires_user_interaction"], true);
+    assert_eq!(request["input"]["questions"][1]["multiSelect"], true);
+    let mut input = request["input"].clone();
+    input["answers"] = json!({ "Chọn?": "B, C", "Gì nữa?": "tự gõ" });
+    let answer = t
+        .to_omp(crate::question::allow("r1", &input))
+        .unwrap_or_default();
+    assert_eq!(
+        parsed(&[answer])[0]["answers"],
+        json!([
+            { "id": "a", "selectedOptions": ["B, C"] },
+            { "id": "b", "selectedOptions": [], "customInput": "tự gõ" },
+        ])
+    );
+}
+
+#[test]
+fn other_dialogs_are_asked_or_cancelled_never_left_open() {
+    let mut t = ready();
+    let turned = from(
+        &mut t,
+        ui(
+            "select",
+            json!({ "title": "Run bash?", "options": ["Approve", "Deny"] }),
+        ),
+    );
+    let mut input = turned.events[0]["request"]["input"].clone();
+    input["answers"] = json!({ "Run bash?": "Approve" });
+    let answer = t
+        .to_omp(crate::question::allow("r1", &input))
+        .unwrap_or_default();
+    assert_eq!(parsed(&[answer])[0]["value"], "Approve");
+
+    let turned = from(&mut t, ui("input", json!({ "title": "Name?" })));
+    assert!(turned.events.is_empty());
+    assert_eq!(parsed(&turned.replies)[0]["cancelled"], true);
+
+    let turned = from(&mut t, ui("cancel", json!({ "targetId": "r0" })));
+    assert_eq!(
+        turned.events,
+        [json!({ "type": "control_cancel_request", "request_id": "r0" })]
+    );
+}
+
+#[test]
+fn a_task_and_its_subagent_become_a_job_with_its_log() {
+    let mut t = ready();
+    from(
+        &mut t,
+        json!({ "type": "tool_execution_start", "toolCallId": "u1", "toolName": "task",
+        "args": { "tasks": [{ "name": "ReadA", "description": "Đọc a" }] } }),
+    );
+    let life = |status: &str| {
+        json!({ "type": "subagent_lifecycle", "payload": {
+        "id": "ReadA", "agent": "task", "parentToolCallId": "u1", "detached": true, "status": status } })
+    };
+    assert_eq!(
+        from(&mut t, life("started")).events,
+        [
+            json!({ "type": "system", "subtype": "task_started", "task_id": "ReadA", "tool_use_id": "ReadA",
+            "description": "Đọc a", "subagent_type": "task", "is_backgrounded": true })
+        ]
+    );
+    let call = json!({ "type": "message_end", "message": { "role": "assistant", "content": [
+        { "type": "thinking", "thinking": "…" },
+        { "type": "toolCall", "id": "u2", "name": "bash", "arguments": { "command": "ls" } } ] } });
+    let turned = from(
+        &mut t,
+        json!({ "type": "subagent_event", "payload": { "id": "ReadA", "event": call } }),
+    );
+    assert_eq!(
+        turned.events,
+        [
+            json!({ "type": "assistant", "parent_tool_use_id": "ReadA", "message": { "content": [
+            { "type": "tool_use", "id": "u2", "name": "Bash", "input": { "command": "ls" } }] } })
+        ]
+    );
+    let result = json!({ "type": "message_end", "message": { "role": "toolResult", "toolCallId": "u2",
+        "content": [{ "type": "text", "text": "a.txt" }], "isError": false } });
+    let turned = from(
+        &mut t,
+        json!({ "type": "subagent_event", "payload": { "id": "ReadA", "event": result } }),
+    );
+    assert_eq!(turned.events[0]["type"], "user");
+    assert_eq!(
+        turned.events[0]["message"]["content"][0]["tool_use_id"],
+        "u2"
+    );
+    for (status, wanted) in [
+        ("completed", "completed"),
+        ("failed", "failed"),
+        ("aborted", "stopped"),
+    ] {
+        assert_eq!(from(&mut t, life(status)).events[0]["status"], wanted);
+    }
+}
+
+#[test]
+fn a_turn_ends_with_a_result_that_tells_an_error() {
+    let mut t = ready();
+    assert_eq!(
+        from(&mut t, json!({ "type": "agent_end", "messages": [] })).events,
+        [json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" })]
+    );
+    let failed = json!({ "type": "prompt_result", "agentInvoked": false, "status": "error",
+        "error": { "message": "No API key" } });
+    let events = from(&mut t, failed).events;
+    assert_eq!(
+        (&events[0]["is_error"], &events[0]["result"]),
+        (&json!(true), &json!("No API key"))
+    );
+}

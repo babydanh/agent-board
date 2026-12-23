@@ -9,9 +9,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::accounts::Chosen;
 use crate::job::{self, Entry, clip};
 use crate::question::{self, Answered, Pending};
-use crate::wire::{ChatBody, ChatItem, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState};
+use crate::wire::{
+    Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState,
+};
 use crate::{permission, plan};
 
 const MAX_JOBS: usize = 40;
@@ -31,6 +34,7 @@ const CLOSE_GRACE_MS: i64 = 15_000;
 const SIGNED_OUT: &str = "Claude Code chưa đăng nhập";
 const ENDED_EARLY: &str = "Claude Code dừng giữa chừng";
 const TURN_FAILED: &str = "Lượt này gặp lỗi";
+const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
 const NO_JOB: &str = "Không thấy việc này";
 const TOO_MANY: &str = "Đang chờ quá nhiều tin, thử lại sau";
@@ -77,6 +81,10 @@ pub struct Saved {
     next: u64,
     jobs: Vec<Job>,
     chat: Vec<ChatItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine: Option<Engine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<Chosen>,
 }
 
 #[derive(Debug)]
@@ -126,6 +134,9 @@ pub struct Conductor {
     isolated: HashSet<String>,
     /// The branches of those subagents.
     job_branches: HashSet<String>,
+    /// `None`: Claude Code.
+    engine: Option<Engine>,
+    account: Option<Chosen>,
 }
 
 impl Conductor {
@@ -147,6 +158,8 @@ impl Conductor {
             next: 1,
             jobs: Vec::new(),
             chat: Vec::new(),
+            engine: None,
+            account: None,
         })
     }
 
@@ -188,6 +201,8 @@ impl Conductor {
             repository: None,
             isolated: HashSet::new(),
             job_branches: HashSet::new(),
+            engine: saved.engine,
+            account: saved.account,
         }
     }
 
@@ -203,7 +218,54 @@ impl Conductor {
             next: self.next,
             jobs: self.jobs.iter().map(|job| job.wire.clone()).collect(),
             chat: self.chat.iter().cloned().collect(),
+            engine: self.engine,
+            account: self.account.clone(),
         }
+    }
+
+    /// The program that conducts.
+    #[must_use]
+    pub fn engine(&self) -> Engine {
+        self.engine.unwrap_or(Engine::Claude)
+    }
+
+    /// Set once, before the first message.
+    pub fn set_engine(&mut self, engine: Engine) {
+        self.engine = (engine != Engine::Claude).then_some(engine);
+        self.changed();
+    }
+
+    /// The config folder of the chosen account.
+    #[must_use]
+    pub fn account_dir(&self) -> Option<&str> {
+        self.account.as_ref().map(|account| account.dir.as_str())
+    }
+
+    /// The account for the messages from now on. A conversation lives in its account's folder,
+    /// so another account starts a new one.
+    ///
+    /// # Errors
+    /// The conductor works.
+    pub fn choose_account(&mut self, account: Option<Chosen>) -> Result<Vec<Effect>, &'static str> {
+        if self.is_active() {
+            return Err(BUSY);
+        }
+        if self.account == account {
+            return Ok(Vec::new());
+        }
+        self.account = account;
+        self.session = None;
+        self.error = None;
+        self.signed_out = false;
+        self.changed();
+        // An idle process still runs with the old one.
+        let process = self.process.take();
+        Ok(process
+            .map(|p| Effect::Kill {
+                generation: p.generation,
+            })
+            .into_iter()
+            .collect())
     }
 
     /// The conductor's id.
@@ -270,8 +332,11 @@ impl Conductor {
             look: self.look,
             state: self.state(),
             error: self.error.clone(),
-            engine: None,
-            account: None,
+            engine: self.engine,
+            account: self.account.as_ref().map(|one| Account {
+                id: one.name.clone(),
+                name: one.name.clone(),
+            }),
             machine: None,
             ask: self.ask_of(None),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),

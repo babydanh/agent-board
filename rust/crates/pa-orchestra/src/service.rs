@@ -15,9 +15,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
+use crate::accounts::{self, Chosen};
 use crate::conductor::{Conductor, Effect};
+use crate::contract::accounts::Account;
 use crate::git;
-use crate::process::{Event, Handle, Launch};
+pub use crate::process::OmpProgram;
+use crate::process::{Event, Handle, Launch, Program};
 use crate::store::{Content, Store};
 use crate::wire::{Command, Engine, Orchestra, ServerMessage};
 
@@ -39,6 +42,8 @@ const BAD_NAME: &str = "Tên cần từ 1 đến 40 ký tự";
 const TOO_MANY: &str = "Đã đủ 50 nhạc trưởng";
 const TOO_MANY_LOGS: &str = "Đang mở quá nhiều nhật ký";
 const NOT_BUILT: &str = "Chưa có";
+const NO_OMP: &str = "Chưa cài omp";
+const GATE_FILE: &str = "orchestra-omp-gate.js";
 const CLOSING: &str = "Ứng dụng đang tắt";
 
 /// What the service starts from.
@@ -52,6 +57,8 @@ pub struct Config {
     pub extra_args: Vec<String>,
     /// How long a process may sit idle.
     pub idle: Duration,
+    /// The omp program, when there is one.
+    pub omp: Option<OmpProgram>,
 }
 
 /// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
@@ -165,10 +172,21 @@ impl Service {
             Command::Create {
                 name,
                 folder,
-                engine: None | Some(Engine::Claude),
-                account: None,
+                engine,
+                account,
                 machine: None,
-            } => self.create(&name, folder, None).await.map(drop),
+            } => {
+                let engine = engine.unwrap_or(Engine::Claude);
+                if engine == Engine::Omp && self.config.omp.is_none() {
+                    return Err(NO_OMP.to_owned());
+                }
+                let account = self.account(engine, account.as_deref())?;
+                let id = self.create(&name, folder, None).await?;
+                self.with(&id, |conductor, _| {
+                    conductor.set_engine(engine);
+                    conductor.choose_account(account)
+                })
+            }
             // Said instead of making another conductor than the one asked for.
             Command::Create { .. } => Err(NOT_BUILT.to_owned()),
             Command::Rename { id, name } => {
@@ -188,6 +206,31 @@ impl Service {
             Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
         }
+    }
+
+    /// The accounts a conductor on `engine` can use.
+    #[must_use]
+    pub fn accounts(&self, engine: Engine) -> Vec<Account> {
+        accounts::all(&self.beside(accounts::FILE), engine)
+    }
+
+    /// Gives a conductor an account; `None` is the standard one.
+    ///
+    /// # Errors
+    /// No such conductor or account, or it works.
+    pub fn choose_account(self: &Arc<Self>, id: &str, account: Option<&str>) -> Result<(), String> {
+        let engine = lock(&self.state).find(id).ok_or(NO_CONDUCTOR)?.engine();
+        let account = self.account(engine, account)?;
+        self.with(id, |conductor, _| conductor.choose_account(account))
+    }
+
+    fn account(&self, engine: Engine, id: Option<&str>) -> Result<Option<Chosen>, &'static str> {
+        accounts::chosen(&self.beside(accounts::FILE), engine, id)
+    }
+
+    /// A file of this app beside `orchestra.json`.
+    fn beside(&self, name: &str) -> PathBuf {
+        self.config.file.with_file_name(name)
     }
 
     /// A new conductor that goes on with a Claude Code session started elsewhere, at its first
@@ -338,9 +381,28 @@ impl Service {
         generation: u64,
         resume: Option<String>,
     ) -> Option<Handle> {
-        let folder = PathBuf::from(state.find(id)?.folder());
+        let conductor = state.find(id)?;
+        let folder = PathBuf::from(conductor.folder());
+        let program = match (conductor.engine(), &self.config.omp) {
+            (Engine::Omp, Some(omp)) => Program::Omp {
+                omp: omp.clone(),
+                gate: self.beside(GATE_FILE),
+            },
+            // A conductor saved on omp with no omp left: an empty program says it is not there.
+            (Engine::Omp, None) => Program::Omp {
+                omp: OmpProgram {
+                    program: OsString::new(),
+                    args: Vec::new(),
+                },
+                gate: self.beside(GATE_FILE),
+            },
+            (Engine::Claude, _) => Program::Claude {
+                program: self.config.claude.clone(),
+                account: conductor.account_dir().map(str::to_owned),
+            },
+        };
         let launch = Launch {
-            program: self.config.claude.clone(),
+            program,
             folder,
             resume,
             extra_args: self.config.extra_args.clone(),
