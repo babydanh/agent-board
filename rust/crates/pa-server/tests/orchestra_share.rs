@@ -142,13 +142,21 @@ async fn ending_the_link_closes_the_viewers_and_the_port() {
     let mut viewer = view(&url).await;
     next(&mut viewer).await;
     until(&mut ws, |m| m["open"] == "w" && m["data"]["viewers"] == 1).await;
-    request(&mut ws, "e", "share.end", json!({ "id": "o1" })).await;
+    let end = json!({ "type": "share.end", "params": { "id": "o1" } });
+    ask(&mut ws, "e", &end).await;
+    // The reply and the push of the closed link come in either order.
+    let (mut answered, mut off) = (false, false);
+    until(&mut ws, |m| {
+        answered |= m["commandId"] == "e" && m["type"] == "ack";
+        off |= m["open"] == "w" && m["data"]["state"] == "off";
+        answered && off
+    })
+    .await;
     assert_eq!(
         next(&mut viewer).await,
         json!({ "type": "removed", "id": "o1" })
     );
     assert_eq!(closed_with(&mut viewer).await, 4410);
-    until(&mut ws, |m| m["open"] == "w" && m["data"]["state"] == "off").await;
     let (port, _) = parts(&url);
     tokio::time::timeout(WAIT, async {
         while TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
