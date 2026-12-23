@@ -51,6 +51,7 @@ use tower_http::services::ServeDir;
 pub use self::desktop::StartWithSystem;
 use self::feature::{Context, Spec};
 use self::registry::Registry;
+pub use self::shared::redact::redact;
 use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 

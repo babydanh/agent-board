@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use pa_orchestra::service::Service;
 use pa_orchestra::wire::{Ask, Orchestra};
+use pa_server::orchestra::redact;
 
 /// How often a busy app is looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
@@ -34,10 +35,14 @@ impl Waiting {
         for (orchestra, ask, about) in orchestras.iter().flat_map(questions) {
             let question = (orchestra.id.clone(), ask.id.clone());
             if !self.known.contains(&question) {
-                let body = about.map_or_else(String::new, |title| format!("{title}: "));
+                // Each on its own: a title like "token" would hide the start of the question.
+                let body = about.map_or_else(String::new, |title| format!("{}: ", redact(title)));
                 told.push(Notice {
                     title: format!("{} đang chờ bạn", orchestra.name),
-                    body: (body + &ask.text).chars().take(MAX_BODY_CHARS).collect(),
+                    body: (body + &redact(&ask.text))
+                        .chars()
+                        .take(MAX_BODY_CHARS)
+                        .collect(),
                 });
             }
             now.insert(question);
@@ -121,6 +126,18 @@ mod tests {
         let told = Waiting::default().look(&[orchestra(&["a1"], &["a2"])]);
         assert_eq!(told.len(), 2);
         assert!(told.iter().all(|notice| !notice.body.contains("hunter2")));
+    }
+
+    #[test]
+    fn a_secret_in_a_question_is_hidden_before_it_is_cut() {
+        let key = format!("ghp_{}", "b2".repeat(15));
+        let mut asking = orchestra(&["a1"], &["a2"]);
+        let padding = "x".repeat(MAX_BODY_CHARS - 20);
+        asking.ask.as_mut().unwrap().text = format!("{padding} {key}");
+        asking.jobs[0].title = format!("Dùng {key}");
+        let told = Waiting::default().look(&[asking]);
+        assert_eq!(told[0].body, format!("{padding} [đã che]"));
+        assert_eq!(told[1].body, "Dùng [đã che]: Cho chạy lệnh này?");
     }
 
     #[test]

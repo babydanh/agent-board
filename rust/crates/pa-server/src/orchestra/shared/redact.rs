@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-const HIDDEN: &str = "[đã che]";
+pub(in crate::orchestra) const HIDDEN: &str = "[đã che]";
 
 /// Each pattern with what stays of a match; applied in this order.
 static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {
@@ -18,6 +18,8 @@ static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {
         ),
         // The password of a URL, with or without a user name.
         (r"(://[^/\s:@]*:)[^/\s@]+@", "${1}[đã che]@"),
+        // A login without a password that is long enough to be a token.
+        (r"(://)[^/\s:@?#]{16,}@", "${1}[đã che]@"),
         // A value after a name that says it is secret; quotes may be escaped, as in `-d "{…}"`.
         (
             r#"(?i)((?:[a-z0-9_]*(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|secret|token|passw(?:or)?d)(?:_[a-z0-9_]+)?|(?-i:[A-Z0-9_]+_(?:KEY|PASS|PWD))|authorization)\\?["']?\s*[:=]\s*)(?:\\"[^"\\]*\\"|"[^"]*"|'[^']*'|(?:bearer|basic|token|apikey)\s+[^\s"',;]+|[^\s"',;&]+)"#,
@@ -44,7 +46,8 @@ static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {
 });
 
 /// `text` with secret-looking parts replaced.
-pub(in crate::orchestra) fn redact(text: &str) -> String {
+#[must_use]
+pub fn redact(text: &str) -> String {
     let mut shown = Cow::Borrowed(text);
     for (rule, keep) in RULES.iter() {
         // A rule that does not compile hides everything rather than nothing.
@@ -146,8 +149,18 @@ mod tests {
     }
 
     #[test]
+    fn a_long_login_of_a_url_without_a_password_is_hidden() {
+        let token = "q7".repeat(8);
+        let shown = redact(&format!("clone https://{token}@host.test/x.git"));
+        assert_eq!(shown, "clone https://[đã che]@host.test/x.git");
+    }
+
+    #[test]
     fn ordinary_text_is_left_alone() {
         for text in [
+            "ssh://git@host.test/x.git",
+            "https://a-long-host-name.test/@someone",
+            "https://a-long-host-name.test?mail=me@host.test",
             "Sửa lưu đội hình, thêm test cho token hết hạn",
             "git commit -m 'fix: password reset page'",
             "const key = items[0].id",
