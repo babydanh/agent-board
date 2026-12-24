@@ -57,6 +57,16 @@ the opened "Máy" panel covers the top of the canvas until it is closed. The git
 under the composer but scrolls clear of it (measured: lowest row 552 px, composer at 572 px).
 Reduced motion was measured, not pictured. The web code did not change after `8fc2f4f2`.
 
+Compared with the mock-up at 1440, 768 and 375 (mock pictures in `/var/tmp/orch-shots/mock/`; the
+git mock at 375 was loaded at 768 and then narrowed). At 768 and 375 also:
+
+- Canvas: the mock keeps projects and machines on screen (side panel at 768, top strip at 375); the
+  app has the "Máy" button, and at 375 a bottom tab bar instead of the left rail.
+- Plan: full-height drawer at 768 and bottom sheet at 375 in the mock; a top panel in the app.
+- Text page: two columns at 768 and one at 375 in both. Mock cards also have a face, the machine
+  name, a status dot with words in a footer and the buttons there; app buttons are in the header and
+  there is no machine name.
+
 Differences from the mock-up (`plan.html`), none of them a task criterion that could be read
 otherwise, but the home owner should look:
 
@@ -92,7 +102,7 @@ ledger tabs stay, the default tab is now "Cây"). No e2e spec names the new tab.
 
 | Scenario | Test |
 | --- | --- |
-| Remote child prints | `a_part_on_another_machine_shows_its_text_and_its_end_is_told_to_the_conductor`, vitest wall and card tests |
+| Remote child prints | `a_part_on_another_machine_shows_its_text_and_its_end_is_told_to_the_conductor`, vitest "shows a child's lines, and a stop only for what can still run" (the page draws any child's lines; a real remote machine to the page in one run: not verified) |
 | Plan with remote parts | `exactly_the_named_branches_are_pushed_and_main_is_not_touched`, `nothing_leaves_before_the_yes_and_the_yes_sends_exactly_the_plan_once` |
 | Plan refused | `a_dropped_plan_starts_nothing` |
 | Two parts share a file | `joined_parts_share_a_machine_in_plan_order_and_take_one_place` |
@@ -127,13 +137,18 @@ ledger tabs stay, the default tab is now "Cây"). No e2e spec names the new tab.
 - Tests changed because behaviour changed: client log test (several logs); silent-merge tests
   (every merge asks); parts test; new-session test (account ''); plan panel test (two branches);
   motion and tree tests (review findings); the remote stop test (below).
-- `a_stopped_part_is_closed_even_when_its_folder_must_stay` had an assertion turned around: it
-  expected a stop to call `cleanTask`, it now expects no `cleanTask`. The test was written in this
-  change (`467ecda5`, not in `5a51b840`) and recorded my own first choice, not a requirement. That
-  choice broke the spec requirement "remove only merged and clean leftovers, after showing the list":
-  a stop removed the remote folder with no list, and the script's dirty check does not see ignored
-  files. The security review found it. The new assertion is the stricter one. Cost: the folder of a
-  stopped part stays on the machine until removed from the Cloud page.
+- `a_stopped_part_is_closed_even_when_its_folder_must_stay`: one assertion turned around (a stop
+  called `cleanTask`; now no `cleanTask`). Why this follows the requirement and does not weaken it:
+  - Requirement (spec, "Sessions start from defaults and end cleanly"): "SHALL remove only merged
+    and clean leftovers, after showing the list". The old assertion demanded a removal of an unmerged
+    folder with no list. The test was written in this change (`467ecda5`), from a wrong choice of mine.
+  - Checked by running `TASK_CLEAN_SCRIPT` (what that call runs) on a throwaway repository: a task
+    folder with an unmerged, pushed branch and an ignored file `.env.local` printed `OK`, exit 0, and
+    afterwards neither the folder nor the file existed. Restoring the assertion restores this loss.
+  - What the test still guards: a stop that fails is asked again, the part ends once it works, and
+    "forget" empties the list. It now also forbids any `cleanTask` on stop.
+  - Cost: a stopped part's folder stays on the machine until removed from the Cloud page. If the
+    owner wants it removed on stop, the requirement has to change first.
 - Stopping a part no longer removes the remote folder. Stopping one part of a group that shares
   files ends the whole group, and the card says so.
 - No "Chạy ở" field in the new-session form; the plan panel offers the machine.
