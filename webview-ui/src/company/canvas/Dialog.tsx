@@ -23,7 +23,12 @@ export function Dialog({ client, title, onClose, children }: Props) {
   }, []);
   return (
     <ClientContext value={client}>
-      <dialog ref={ref} className="cv-dialog" aria-label={title} onClose={() => !ref.current?.open && onClose()}>
+      <dialog
+        ref={ref}
+        className="cv-dialog"
+        aria-label={title}
+        onClose={() => !ref.current?.open && onClose()}
+      >
         <header>
           <h2>{title}</h2>
           <button type="button" aria-label="Đóng" onClick={onClose}>

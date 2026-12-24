@@ -31,9 +31,7 @@ function usePreview(client: OrchestraClient, id: string, planId: string) {
     void client.request('route.preview', { id, machines: chosen }).then((result) => {
       if (!current) return;
       setState(
-        result.ok
-          ? { preview: result.data, error: '', asked }
-          : { error: result.message, asked },
+        result.ok ? { preview: result.data, error: '', asked } : { error: result.message, asked },
       );
     });
     return () => {

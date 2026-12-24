@@ -369,7 +369,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
           mood: JOB_FACE[job.state].mood,
           hue: sessionFaceHue(jobId),
           stateLabel: JOB_FACE[job.state].label,
-          model: null,
+          model: mail(conductor, job.title),
           live: tidy(job.ask?.text ?? job.tail.at(-1)),
           job,
         }),
@@ -378,6 +378,12 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       };
     }),
   };
+}
+
+/** How many messages a child has sent or got, for its card. */
+function mail(conductor: Orchestra, title: string): string | null {
+  const count = conductor.talk?.filter((one) => one.from === title || one.to === title).length;
+  return count ? `✉ ${count} tin` : null;
 }
 
 /** The jobs, those of one machine together; this computer's first. */

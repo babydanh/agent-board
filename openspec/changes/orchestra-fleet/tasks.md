@@ -90,9 +90,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `S/mailbox.rs`, `O/process.rs`
   - After: 3.4, 0.1
   - Done: `cargo test -q -p pa-orchestra` exit 0 (once, waits over a restart, too long, unknown, repeated, five a minute), `cargo test -q -p pa-server --lib mailbox` exit 0; a real claude 2.1.354 against the mock API sent and read one message between two children. The box is `O/conductor/mail.rs`, its MCP door `S/mailbox.rs`.
-- [ ] 4.2 Messages on the canvas and in the panel. Criterion: static markup test
+- [x] 4.2 Messages on the canvas and in the panel. Criterion: static markup test
   - Files: new `C/Talk.tsx`
   - After: 4.1
+  - Done: `npx vitest run` exit 0 (static markup: sender, receiver, waiting, escaped, one child's own). Shown in the panel; the child's card says how many (`C/Talk.tsx`).
 - [ ] 4.3 Mac mini as a machine over SSH, off by default. Criterion: argument tests; script on a temporary root
   - Files: `pa-services/src/fleet/instabox.rs`, `fleet/cloud-giao`
   - After: 3.6, 0.1

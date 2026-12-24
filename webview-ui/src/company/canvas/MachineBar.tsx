@@ -8,7 +8,7 @@ import { useState } from 'react';
 import type { Orchestra, OrchestraMachineSlot } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
 import { ClientContext, useTopic } from '../../orchestra/hooks.js';
-import { HOME_NAME, type MachineRow,machineRows } from './machines.js';
+import { HOME_NAME, type MachineRow, machineRows } from './machines.js';
 
 interface Props {
   client: OrchestraClient;

@@ -15,6 +15,7 @@ import type {
   OrchestraJob,
   OrchestraLogLine,
 } from '../../../core/src/orchestra.js';
+import { Talk } from '../company/canvas/Talk.js';
 import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
 import { draftKey } from './client.js';
@@ -186,6 +187,7 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | '
       ) : (
         <>
           {main}
+          <Talk talk={o.talk} title={job?.title} />
           <MessageForm
             orchestra={o}
             jobId={job?.id}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { layoutCanvas,type LayoutItem } from '../src/company/canvas/canvasLayout.js';
+import { layoutCanvas, type LayoutItem } from '../src/company/canvas/canvasLayout.js';
 
 const child = (key: string, band?: string): LayoutItem => ({
   key,
