@@ -353,7 +353,10 @@ impl RealPorts {
                     });
                 }
                 if self.connected() {
-                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    // Never more than the whole wait: clocks of two cores may disagree.
+                    let left = deadline
+                        .saturating_duration_since(tokio::time::Instant::now())
+                        .min(timeout);
                     if left.is_zero() {
                         return Err(port_error(&RpcError::Timeout(timeout)));
                     }
