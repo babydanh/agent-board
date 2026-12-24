@@ -652,3 +652,115 @@
     transition: none;
   }
 }
+
+/* Every child's text, side by side. */
+.cv-wall {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.cv-wall-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+}
+.cv-wall button {
+  min-height: 28px;
+  padding: 0 10px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  color: var(--color-text-muted);
+}
+.cv-wall button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.cv-wall button[aria-pressed='true'] {
+  background: var(--color-selected);
+  color: var(--color-accent);
+}
+.cv-wall button:disabled {
+  opacity: 0.5;
+}
+.cv-wall-bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--color-text-muted);
+}
+.cv-wall-empty {
+  padding: 24px 12px;
+  color: var(--color-text-muted);
+}
+.cv-wall-grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  grid-auto-rows: 260px;
+  gap: 10px;
+  margin: 0;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  list-style: none;
+}
+.cv-wall-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: 12px;
+  background: var(--color-panel);
+}
+.cv-wall-card[data-state='ask'] {
+  border-color: var(--color-accent);
+}
+.cv-wall-card[data-state='failed'] {
+  border-color: var(--color-danger);
+}
+.cv-wall-card header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 6px 8px 6px 12px;
+}
+.cv-wall-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-wall-card header .cv-meta {
+  order: 1;
+  width: 100%;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+/* Reversed, so the newest line stays in sight without a script. */
+.cv-wall-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-height: 0;
+  padding: 6px 12px;
+  overflow-y: auto;
+  background: var(--color-bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cv-wall-error {
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--color-danger);
+  font-size: 12px;
+}

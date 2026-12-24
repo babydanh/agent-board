@@ -7,13 +7,15 @@
 const KEY = 'company.canvas.v1';
 
 export interface CanvasPrefs {
-  view: 'canvas' | 'kanban';
+  view: 'canvas' | 'kanban' | 'text';
   /**
    * `narrow` says which of the two layouts, one column or many, the place belongs to. Null until the user moves the canvas: it then fits everything by itself.
    */
   camera: { x: number; y: number; k: number; narrow: boolean } | null;
   unfolded: readonly string[];
 }
+
+const VIEWS = ['canvas', 'kanban', 'text'] as const;
 
 export const DEFAULT_PREFS: CanvasPrefs = { view: 'canvas', camera: null, unfolded: [] };
 
@@ -29,7 +31,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
     const value = JSON.parse(raw ?? '') as Record<string, unknown> | null;
     const unfolded = Array.isArray(value?.['unfolded']) ? (value['unfolded'] as unknown[]) : [];
     return {
-      view: value?.['view'] === 'kanban' ? 'kanban' : 'canvas',
+      view: VIEWS.find((view) => view === value?.['view']) ?? 'canvas',
       camera: parseCamera(value?.['camera']),
       unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
     };

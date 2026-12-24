@@ -17,6 +17,7 @@ import type {
 } from '../../../core/src/orchestra.js';
 import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
+import { draftKey } from './client.js';
 import { LOOKS } from './constants.js';
 import { type PanelTarget, useClient, useCommand, useOrchestra } from './hooks.js';
 import { Icon } from './Icon.js';
@@ -43,7 +44,7 @@ function useFollow(...content: unknown[]) {
 }
 
 /** `+14` and `−3` in colour, as the only markup of a log line. */
-function LineText({ text }: { text: string }) {
+export function LineText({ text }: { text: string }) {
   return text.split(/((?<!\S)[+−-]\d+(?!\S))/).map((part, i) =>
     i % 2 ? (
       <span key={i} className={part.startsWith('+') ? 'add' : 'del'}>
@@ -65,11 +66,11 @@ const LogLine = memo(function LogLine({ line }: { line: OrchestraLogLine }) {
 
 function JobLog({ orchestraId, job }: { orchestraId: string; job: OrchestraJob }) {
   const client = useClient();
-  const lines = useOrchestra((s) => s.log?.lines);
+  const lines = useOrchestra((s) => s.logs[draftKey(orchestraId, job.id)]?.lines);
   const follow = useFollow(lines, job);
   useEffect(() => {
     client.openLog(orchestraId, job.id);
-    return () => client.closeLog();
+    return () => client.closeLog(orchestraId, job.id);
   }, [client, orchestraId, job.id]);
 
   // Logs live in the server's memory; after a restart only the last lines are left.

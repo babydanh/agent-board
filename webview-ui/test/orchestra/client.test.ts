@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { OrchestraServerMessage } from '../../../core/src/orchestra.js';
-import type { Command } from '../../src/orchestra/client.js';
+import { type Command, draftKey } from '../../src/orchestra/client.js';
 import { clientMessages, connect, sample, serverMessages } from './support.js';
 
 const log = (reset: boolean, ...seqs: number[]): OrchestraServerMessage => ({
@@ -196,18 +196,20 @@ describe('messages', () => {
   });
 });
 
-describe('job log', () => {
-  it('replaces on reset, appends by seq, skips what it has and other jobs', () => {
+describe('job logs', () => {
+  const of = (client: ReturnType<typeof connect>['client'], jobId: string) =>
+    client.getState().logs[draftKey('o1', jobId)]?.lines.map((line) => line.seq);
+
+  it('replaces on reset, appends by seq, skips what it has and logs that are not open', () => {
     const { client, last } = connect([sample()]);
     client.openLog('o1', 'j1');
-    const seqs = () => client.getState().log?.lines.map((line) => line.seq);
     last().receive(log(true, 1, 2));
     last().receive(log(false, 2, 3));
-    expect(seqs()).toEqual([1, 2, 3]);
+    expect(of(client, 'j1')).toEqual([1, 2, 3]);
     last().receive({ ...log(true, 9), jobId: 'j2' } as OrchestraServerMessage);
-    expect(seqs()).toEqual([1, 2, 3]);
+    expect(of(client, 'j2')).toBeUndefined();
     last().receive(log(true, 7));
-    expect(seqs()).toEqual([7]);
+    expect(of(client, 'j1')).toEqual([7]);
   });
 
   it('keeps the newest 500 lines', () => {
@@ -215,25 +217,41 @@ describe('job log', () => {
     client.openLog('o1', 'j1');
     last().receive(log(true, ...Array.from({ length: 500 }, (_, i) => i + 1)));
     last().receive(log(false, 501));
-    expect(client.getState().log?.lines).toHaveLength(500);
-    expect(client.getState().log?.lines[0].seq).toBe(2);
+    expect(of(client, 'j1')).toHaveLength(500);
+    expect(of(client, 'j1')?.[0]).toBe(2);
   });
 
-  it('closes the old log when another opens, and subscribes again after a reconnect', () => {
+  it('follows several logs, leaves the others as they were, and subscribes all again', () => {
     const { client, last } = connect([sample()]);
     client.openLog('o1', 'j1');
     client.openLog('o1', 'j2');
-    expect(last().messages()).toMatchObject([
-      { type: 'openLog', jobId: 'j1' },
-      { type: 'closeLog', jobId: 'j1' },
-      { type: 'openLog', jobId: 'j2' },
-    ]);
+    last().receive(log(true, 1));
+    const first = client.getState().logs[draftKey('o1', 'j1')];
+    last().receive({ ...log(true, 4), jobId: 'j2' } as OrchestraServerMessage);
+    expect(client.getState().logs[draftKey('o1', 'j1')]).toBe(first);
     last().drop();
     vi.advanceTimersByTime(1000);
     last().open();
-    expect(last().messages()).toMatchObject([{ type: 'openLog', jobId: 'j2' }]);
-    client.closeLog();
-    expect(client.getState().log).toBeNull();
+    expect(last().messages()).toMatchObject([
+      { type: 'openLog', jobId: 'j1' },
+      { type: 'openLog', jobId: 'j2' },
+    ]);
+  });
+
+  it('closes a log only when everyone who opened it has closed it', () => {
+    const { client, last } = connect([sample()]);
+    client.openLog('o1', 'j1');
+    client.openLog('o1', 'j1');
+    client.closeLog('o1', 'j1');
+    expect(of(client, 'j1')).toEqual([]);
+    client.closeLog('o1', 'j1');
+    client.closeLog('o1', 'j1');
+    expect(client.getState().logs).toEqual({});
+    expect(last().messages()).toMatchObject([
+      { type: 'openLog', jobId: 'j1' },
+      { type: 'closeLog', jobId: 'j1' },
+    ]);
+    expect(last().messages()).toHaveLength(2);
   });
 });
 

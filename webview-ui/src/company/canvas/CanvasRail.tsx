@@ -13,7 +13,7 @@ const PAGE_ICONS: Readonly<Partial<Record<string, IconName>>> = {
   accounts: 'key',
 };
 
-export type CanvasView = 'canvas' | 'kanban';
+export type CanvasView = 'canvas' | 'kanban' | 'text';
 
 interface Props {
   shell: BoardShellModel;
@@ -34,6 +34,10 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
   const views = [
     { id: 'canvas', label: 'Canvas', icon: 'canvas' },
     { id: 'kanban', label: 'Bảng việc', icon: 'columns' },
+    // Only where there are conductors: the page shows their children.
+    ...(conductors === null
+      ? []
+      : [{ id: 'text', label: 'Chữ của mọi con', icon: 'terminal' } as const]),
   ] as const;
   const tools = [
     {

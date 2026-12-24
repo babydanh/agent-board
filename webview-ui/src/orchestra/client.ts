@@ -32,6 +32,12 @@ interface Topic {
   onClosed: (message?: string) => void;
 }
 
+export interface OpenLog {
+  id: string;
+  jobId: string;
+  lines: OrchestraLogLine[];
+}
+
 /** A message being written, or on its way. */
 export interface Draft {
   text: string;
@@ -47,8 +53,8 @@ export interface OrchestraPageState {
   /** A shared link: the page shows no control. */
   readOnly: boolean;
   orchestras: Orchestra[];
-  /** The one job log this page has open. */
-  log: { id: string; jobId: string; lines: OrchestraLogLine[] } | null;
+  /** The job logs this page has open, by `draftKey`. */
+  logs: Record<string, OpenLog>;
   /** By `answerKey`. `busy` stays on after the ack, until the question goes away. */
   answers: Record<string, { busy: boolean; error?: string }>;
   /** By `draftKey`; here and not in a form, so closing a panel loses no text and no failure. */
@@ -107,10 +113,11 @@ function reduce(state: OrchestraPageState, message: OrchestraServerMessage): Orc
         orchestras: state.orchestras.filter((o) => o.id !== message.id),
       });
     case 'log': {
-      const { log } = state;
-      if (!log || log.id !== message.id || log.jobId !== message.jobId) return state;
+      const key = draftKey(message.id, message.jobId);
+      const log = state.logs[key];
+      if (!log) return state;
       const lines = appendLines(message.reset ? [] : log.lines, message.lines);
-      return { ...state, log: { ...log, lines } };
+      return { ...state, logs: { ...state.logs, [key]: { ...log, lines } } };
     }
     default:
       return state;
@@ -135,7 +142,7 @@ export class OrchestraClient {
     ready: false,
     readOnly: false,
     orchestras: [],
-    log: null,
+    logs: {},
     answers: {},
     drafts: {},
   };
@@ -144,6 +151,8 @@ export class OrchestraClient {
   private readonly openSocket: () => WebSocket;
   /** The topics that are open, by the `commandId` that opened them. */
   private readonly topics = new Map<string, Topic>();
+  /** How many parts of the page follow each open log. */
+  private readonly followers = new Map<string, number>();
   private socket: WebSocket | null = null;
   private failures = 0;
 
@@ -169,9 +178,10 @@ export class OrchestraClient {
     this.socket = socket;
     socket.onopen = () => {
       this.set({ ...this.state, connection: 'open' });
-      const { log } = this.state;
       // A subscription, not a command: asking again changes nothing on the server.
-      if (log) void this.send({ type: 'openLog', id: log.id, jobId: log.jobId });
+      for (const { id, jobId } of Object.values(this.state.logs)) {
+        void this.send({ type: 'openLog', id, jobId });
+      }
       for (const { frame } of this.topics.values()) socket.send(JSON.stringify(frame));
     };
     socket.onmessage = (event: MessageEvent<string>) => this.receive(event.data);
@@ -332,18 +342,29 @@ export class OrchestraClient {
     this.set({ ...this.state, drafts });
   }
 
+  /** Each call is paired with a `closeLog`: a panel and the page of all children may share one. */
   openLog(id: string, jobId: string): void {
-    const { log } = this.state;
-    if (log?.id === id && log.jobId === jobId) return;
-    this.closeLog();
-    this.set({ ...this.state, log: { id, jobId, lines: [] } });
+    const key = draftKey(id, jobId);
+    const followers = this.followers.get(key) ?? 0;
+    this.followers.set(key, followers + 1);
+    if (followers > 0) return;
+    const logs = { ...this.state.logs, [key]: { id, jobId, lines: [] } };
+    this.set({ ...this.state, logs });
     void this.send({ type: 'openLog', id, jobId });
   }
 
-  closeLog(): void {
-    const { log } = this.state;
-    if (!log) return;
-    this.set({ ...this.state, log: null });
-    void this.send({ type: 'closeLog', id: log.id, jobId: log.jobId });
+  closeLog(id: string, jobId: string): void {
+    const key = draftKey(id, jobId);
+    const followers = this.followers.get(key);
+    if (followers === undefined) return;
+    if (followers > 1) {
+      this.followers.set(key, followers - 1);
+      return;
+    }
+    this.followers.delete(key);
+    const logs = { ...this.state.logs };
+    delete logs[key];
+    this.set({ ...this.state, logs });
+    void this.send({ type: 'closeLog', id, jobId });
   }
 }

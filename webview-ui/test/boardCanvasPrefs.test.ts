@@ -31,3 +31,7 @@ describe('keepAwake', () => {
     expect([...keepAwake(later, ['b'], 150, 100).keys()]).toEqual(['b']);
   });
 });
+
+it('remembers the page of every child as the view', () => {
+  expect(parseCanvasPrefs(JSON.stringify({ view: 'text' })).view).toBe('text');
+});

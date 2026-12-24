@@ -45,6 +45,7 @@ import { conductorCards } from './conductorCards.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
+import { TextWall } from './TextWall.js';
 
 const AWAKE_CHECK_MS = 60_000;
 
@@ -250,6 +251,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const faces = useMemo(() => faceIds(treeNodes), [treeNodes]);
   const boardPage = activePage === 'board' || activePage === 'ledger';
   const onCanvas = activePage === 'board' && prefs.view === 'canvas';
+  const onWall = activePage === 'board' && prefs.view === 'text' && available;
+  const showChild = useCallback(
+    (id: string, jobId: string) => {
+      setPrefs((old) => ({ ...old, view: 'canvas' }));
+      openConductor({ id, jobId });
+    },
+    [openConductor],
+  );
   return (
     <FaceIdsContext value={faces}>
       <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
@@ -338,12 +347,18 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     />
                   )}
                   {/* On the canvas the faces themselves are this row. */}
-                  {sidebar === 'rail' && !onCanvas && <ShellRail shell={shell} />}
+                  {sidebar === 'rail' && !onCanvas && !onWall && <ShellRail shell={shell} />}
                   {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
                     <ShellSidebar client={client} shell={shell} presentation={sidebar} />
                   )}
                   <div className="relative flex min-w-0 flex-1 flex-col">
-                    {onCanvas ? (
+                    {onWall ? (
+                      <TextWall
+                        client={conductorClient}
+                        orchestras={orchestras}
+                        onShow={showChild}
+                      />
+                    ) : onCanvas ? (
                       <>
                         <BoardCanvas
                           groups={groups}
