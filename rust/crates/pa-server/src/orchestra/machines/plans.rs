@@ -76,6 +76,11 @@ fn message(line: &str) -> Option<(&str, &str)> {
     Some((to.trim(), text.trim()))
 }
 
+/// The press names exactly the parts the plan has now.
+fn same_parts(parts: usize, chosen: &BTreeMap<String, String>) -> bool {
+    chosen.len() == parts
+}
+
 /// Every message in what a session said: one answer may hold several, a line each.
 fn messages(said: &[String]) -> impl Iterator<Item = (&str, &str)> {
     said.iter()
@@ -225,6 +230,9 @@ impl Routes {
             run_at: None,
             by_job: chosen.clone(),
         };
+        if !same_parts(plan.parts.len(), chosen) {
+            return Err(CHANGED.to_owned());
+        }
         let placed = route(&plan.parts, &self.places(machines), &choice);
         let agrees = |group: &Placed| {
             let machine = group.machine.as_deref().unwrap_or(HOME);
@@ -316,7 +324,7 @@ impl Routes {
     async fn follow(&self) {
         let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
-        let tell = |update: parts::Update| {
+        let tell = |update: parts::Update| -> bool {
             let seen = RemoteUpdate {
                 job_ids: update.job_ids,
                 machine: update.machine,
@@ -325,8 +333,9 @@ impl Routes {
                 branch: update.branch,
                 lines: update.lines,
             };
-            self.context.service.remote_update(&update.orchestra, &seen);
+            let taken = self.context.service.remote_update(&update.orchestra, &seen);
             self.send_from(&update.orchestra, &seen);
+            taken
         };
         self.parts
             .poll(self.fleet.as_ref(), &slots, &wanted, &tell)
@@ -439,7 +448,15 @@ impl Feature for Routes {
 
 #[cfg(test)]
 mod message_tests {
-    use super::messages;
+    use super::{messages, same_parts};
+
+    #[test]
+    fn a_press_naming_a_part_that_left_the_plan_is_old() {
+        let chosen = [("j1", "danh3"), ("j2", "danh4")]
+            .map(|(job, machine)| (job.to_owned(), machine.to_owned()));
+        assert!(same_parts(2, &chosen.clone().into()));
+        assert!(!same_parts(1, &chosen.into()));
+    }
 
     #[test]
     fn each_line_of_an_answer_is_its_own_message() {

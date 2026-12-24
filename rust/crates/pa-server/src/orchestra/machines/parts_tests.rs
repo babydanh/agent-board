@@ -174,7 +174,10 @@ async fn look(
     wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
 ) -> Vec<super::parts::Update> {
     let told = Mutex::new(Vec::new());
-    let tell = |update| held(&told).push(update);
+    let tell = |update| {
+        held(&told).push(update);
+        true
+    };
     parts.poll(fake, slots, wanted, &tell).await;
     told.into_inner().unwrap()
 }
@@ -333,6 +336,20 @@ async fn a_dropped_part_of_a_group_is_not_sent_and_stopping_one_at_work_ends_the
     let said = look(&parts, &lab.fake, &none, &drop_two).await;
     assert_eq!(lab.fake.count("stopTask"), 1);
     assert_eq!(said[0].state, JobState::Stopped);
+    lab.end();
+}
+
+#[tokio::test]
+async fn an_end_that_nobody_took_is_looked_at_again() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    *held(&lab.fake.finished) = true;
+    // The app is closing: the conductor takes nothing any more.
+    let refused = |_| false;
+    lab.parts
+        .poll(&lab.fake, &Vec::new, &|_, _| Wanted::Go, &refused)
+        .await;
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Done, "danh3")]);
     lab.end();
 }
 

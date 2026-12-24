@@ -415,3 +415,16 @@ fn a_part_dropped_while_the_plan_waits_is_not_started_by_the_press() {
     let said = written(&c.approve(&plan, &[], 3).unwrap());
     assert!(!said.contains("Chạy test"), "{said}");
 }
+
+#[test]
+fn a_part_dropped_then_asked_for_again_still_starts_after_the_press() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    let id = job(&c, "Chạy test").id;
+    c.stop_job(&id, 2).unwrap();
+    c.continue_job(&id, false, 3).unwrap();
+    c.approve(&plan, &[], 4).unwrap();
+    let said = asks_to_start(&mut c, generation, "Agent", &child("Chạy test"));
+    assert_eq!(said, "allow");
+}

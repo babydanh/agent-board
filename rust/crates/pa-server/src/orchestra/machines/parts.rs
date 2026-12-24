@@ -218,7 +218,7 @@ impl Parts {
         fleet: &dyn Fleet,
         slots: &(dyn Fn() -> Vec<Slot> + Sync),
         wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
-        tell: &(dyn Fn(Update) + Sync),
+        tell: &(dyn Fn(Update) -> bool + Sync),
     ) {
         let _one = self.polling.lock().await;
         let listing = fleet.call("readRunningTmux", json!([])).await;
@@ -236,10 +236,13 @@ impl Parts {
                     continue;
                 };
                 let slots = slots();
+                let before = part.clone();
                 let found = step(fleet, &mut part, &slots, listing.as_deref(), wanted, count);
                 // Told before it is saved: a close in between repeats it, never loses it.
-                if let Some(update) = found.await {
-                    tell(update);
+                let refused = found.await.is_some_and(|update| !tell(update));
+                // An end nobody took is not saved: it is seen again at the next start.
+                if refused && part.stage == Stage::Over {
+                    part = before;
                 }
                 self.put_back(part);
             }

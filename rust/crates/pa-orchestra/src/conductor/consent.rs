@@ -212,7 +212,9 @@ impl Conductor {
         };
         let (here, there) = (quoted(true), quoted(false));
         let titles = plan.parts.iter().filter(|part| !away(&part.job_id));
-        self.consent.approved = titles.map(|part| part.title.clone()).collect();
+        // Added to, not replaced: a part asked for again while the plan waited is in there.
+        let titles = titles.map(|part| part.title.clone());
+        self.consent.approved.extend(titles);
         let mut words = "Người dùng đã bấm Chạy.".to_owned();
         if !here.is_empty() {
             words = [

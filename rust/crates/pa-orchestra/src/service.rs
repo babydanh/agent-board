@@ -475,9 +475,11 @@ impl Service {
         self.with(id, |conductor, now| conductor.approve(plan_id, remote, now))
     }
 
-    /// What was seen of jobs on another machine. A conductor that is gone takes nothing.
-    pub fn remote_update(self: &Arc<Self>, id: &str, seen: &RemoteUpdate) {
-        let _ = self.with(id, |conductor, now| Ok(conductor.remote(seen, now)));
+    /// What was seen of jobs on another machine. A conductor that is gone takes nothing, and
+    /// none does while the app closes: `false` says so.
+    pub fn remote_update(self: &Arc<Self>, id: &str, seen: &RemoteUpdate) -> bool {
+        let taken = self.with(id, |conductor, now| Ok(conductor.remote(seen, now)));
+        taken.is_ok()
     }
 
     /// Every worktree this app had made, by conductors that are there or gone.
