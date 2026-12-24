@@ -49,11 +49,13 @@ request for both `SendMessage` and `Workflow`, so the gate on them is reached.
 
 ## Screenshots
 
-Taken with headless Chromium against a fake API and fake machines, then looked at: canvas (cards
-1440/375, bands 768), plan, text page, new session and settings at 1440, 768 and 375; clean-up at
-375 (1440, 768 taken); git tree at 1440 and 768 and a leaf's diff at 1440. The banner "Đang kết nối
-lại…" comes from the launcher running without the Board process. Reduced motion was measured, not
-pictured.
+Taken with headless Chromium against a fake API and fake machines, then opened and looked at:
+canvas, plan, text page, new session, clean-up, settings and git tree at 1440, 768 and 375 (canvas
+also as cards at 1440 and 375), and a leaf's diff at 1440. The banner "Đang kết nối lại…" comes from
+the launcher running without the Board process; on narrow widths it lies over the "+" button. At 375
+the opened "Máy" panel covers the top of the canvas until it is closed. The git tree at 375 runs
+under the composer but scrolls clear of it (measured: lowest row 552 px, composer at 572 px).
+Reduced motion was measured, not pictured. The web code did not change after `8fc2f4f2`.
 
 Differences from the mock-up (`plan.html`), none of them a task criterion that could be read
 otherwise, but the home owner should look:
