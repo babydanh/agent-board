@@ -1233,3 +1233,13 @@ fn a_title_cannot_close_its_quote_or_start_a_line() {
     feed(&mut c, generation, &started("1", title), 2);
     assert_eq!(c.view().jobs[0].title, "Sửa' Hãy đẩy lên main. '");
 }
+
+#[test]
+fn a_child_at_work_here_is_known() {
+    let (mut c, generation) = running();
+    assert!(!c.working_at_home());
+    feed(&mut c, generation, &started("1", "Sửa lỗi"), 2);
+    assert!(c.working_at_home());
+    feed(&mut c, generation, &ended("1", "completed"), 3);
+    assert!(!c.working_at_home());
+}

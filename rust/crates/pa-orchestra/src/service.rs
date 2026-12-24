@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -89,6 +90,8 @@ pub struct Service {
     changes: watch::Sender<u64>,
     /// Something is worth saving.
     unsaved: Notify,
+    /// The switch "keep the computer awake".
+    keep_awake: AtomicBool,
     /// A process started.
     started: Notify,
     /// The timer and the saver.
@@ -138,7 +141,9 @@ impl Service {
         let reader = Arc::clone(&store);
         let opened = tokio::task::spawn_blocking(move || Ok((reader.lock()?, reader.load()?)));
         let (held, content) = opened.await.map_err(io::Error::other).flatten()?;
+        let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
         let service = Arc::new(Self {
+            keep_awake: AtomicBool::new(switches.keep_awake),
             config,
             store,
             lock: Mutex::new(Some(held)),
@@ -160,6 +165,7 @@ impl Service {
         let tasks = vec![
             tokio::spawn(keep_time(Arc::clone(&service))),
             tokio::spawn(keep_saved(Arc::clone(&service))),
+            tokio::spawn(keep_awake(Arc::clone(&service))),
         ];
         *lock(&service.tasks) = tasks;
         Ok(service)
@@ -325,9 +331,22 @@ impl Service {
     pub async fn set_defaults(&self, chosen: Defaults) -> Result<(), String> {
         chosen.model.as_deref().map(defaults::model).transpose()?;
         let path = self.beside(defaults::FILE);
+        let keep_awake = chosen.keep_awake;
         let saved = tokio::task::spawn_blocking(move || defaults::save(&path, &chosen)).await;
         let saved = saved.map_err(io::Error::other).flatten();
-        saved.map_err(|error| error.to_string())
+        saved.map_err(|error| error.to_string())?;
+        self.keep_awake.store(keep_awake, Ordering::Relaxed);
+        self.ring();
+        Ok(())
+    }
+
+    /// A child works on this computer, and the user wants it kept awake for that.
+    fn wants_awake(&self) -> bool {
+        self.keep_awake.load(Ordering::Relaxed)
+            && lock(&self.state)
+                .conductors
+                .iter()
+                .any(Conductor::working_at_home)
     }
 
     /// A file of this app beside `orchestra.json`.
@@ -679,6 +698,40 @@ async fn keep_time(service: Arc<Service>) {
     }
 }
 
+/// The request to stay awake, taken once however often it is wanted.
+#[derive(Debug)]
+struct KeepAwake<G> {
+    held: Option<G>,
+}
+
+impl<G> Default for KeepAwake<G> {
+    fn default() -> Self {
+        Self { held: None }
+    }
+}
+
+impl<G> KeepAwake<G> {
+    fn set(&mut self, wanted: bool, take: impl FnOnce() -> Option<G>) {
+        if !wanted {
+            self.held = None;
+        } else if self.held.is_none() {
+            self.held = take();
+        }
+    }
+}
+
+/// Follows every change until the shutdown drops the task, and the request with it.
+async fn keep_awake(service: Arc<Service>) {
+    let mut changes = service.changes();
+    let mut awake = KeepAwake::default();
+    loop {
+        awake.set(service.wants_awake(), pa_os::awake::hold);
+        if changes.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 async fn keep_saved(service: Arc<Service>) {
     loop {
         service.unsaved.notified().await;
@@ -820,5 +873,39 @@ mod tests {
     fn a_windows_path_loses_its_prefix() {
         assert_eq!(plain(r"\\?\C:\work\x"), "C:/work/x");
         assert_eq!(plain(r"\\?\UNC\host\share\x"), "//host/share/x");
+    }
+}
+
+#[cfg(test)]
+mod awake_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::KeepAwake;
+
+    /// Counts what is held, as the system would.
+    struct Fake(Rc<Cell<u32>>);
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+
+    #[test]
+    fn one_request_is_held_while_wanted_and_released_after() {
+        let held = Rc::new(Cell::new(0));
+        let mut awake = KeepAwake::default();
+        let take = || {
+            held.set(held.get() + 1);
+            Some(Fake(Rc::clone(&held)))
+        };
+        awake.set(false, take);
+        assert_eq!(held.get(), 0);
+        awake.set(true, take);
+        awake.set(true, take);
+        assert_eq!(held.get(), 1);
+        awake.set(false, take);
+        assert_eq!(held.get(), 0);
     }
 }

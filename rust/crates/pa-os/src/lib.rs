@@ -1,5 +1,6 @@
 //! OS adapters: processes, PTY, pipes, git, read-only SQLite, Windows specifics.
 
+pub mod awake;
 #[cfg(windows)]
 mod conpty;
 #[cfg(windows)]

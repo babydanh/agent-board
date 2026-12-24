@@ -154,6 +154,13 @@ pub struct Conductor {
 }
 
 impl Conductor {
+    /// A child runs on this computer now.
+    #[must_use]
+    pub fn working_at_home(&self) -> bool {
+        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state == JobState::Run;
+        self.jobs.iter().any(here)
+    }
+
     /// What is checked out where the project is, as the runner sees it just before a line that
     /// needs to know; `root` is the repository's top folder.
     pub fn see_repository(&mut self, root: &str, branch: Option<&str>) {

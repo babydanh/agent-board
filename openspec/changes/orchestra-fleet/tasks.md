@@ -48,9 +48,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `S/cleanup.rs`, `C/Tidy.tsx`
   - After: 1.3
   - Done: `cargo test -q -p pa-server --lib cleanup` exit 0 (2 tests: dirty, private ignored file, unmerged, locked, in use, clean, cache only, not ours), clippy exit 0, `npx vitest run` exit 0; pressed in headless Chromium on a temporary repository: only the clean one went.
-- [ ] 2.4 Keep the computer awake while a child works at home; a switch in the settings, on by default. Criterion: state test with a fake of the system call; Windows call behind `cfg(windows)`
+- [x] 2.4 Keep the computer awake while a child works at home; a switch in the settings, on by default. Criterion: state test with a fake of the system call; Windows call behind `cfg(windows)`
   - Files: new `rust/crates/pa-os/src/awake.rs`, `O/service.rs`
   - After: 2.1
+  - Done: `cargo test -q -p pa-orchestra` exit 0 (fake request held once and released), clippy exit 0, `cargo clippy --target x86_64-pc-windows-gnu` on `awake.rs` alone exit 0; not run on Windows or a Mac.
 
 ## 3. Plan and machines
 
