@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 /// The top folder of the repository `folder` is in, with forward slashes, and the branch checked
 /// out there (`None` when detached or unreadable). `None` outside a repository.
@@ -10,6 +11,42 @@ use std::path::Path;
 pub fn repository(folder: &Path) -> Option<(String, Option<String>)> {
     let root = folder.ancestors().find(|dir| dir.join(".git").exists())?;
     Some((root.to_str()?.replace('\\', "/"), branch(root)))
+}
+
+/// Files named in a merge's summary; the rest are counted.
+const MAX_NAMES: usize = 20;
+
+/// What `git diff` says `name` brings into what is checked out in `folder`: how many files, lines
+/// added and removed, and their names. `None` when git cannot tell.
+pub(crate) fn coming_in(folder: &Path, name: &str) -> Option<String> {
+    let range = format!("HEAD...{name}");
+    let mut git = Command::new("git");
+    let args = ["diff", "--numstat", "--no-renames", "--end-of-options"];
+    let out = git
+        .current_dir(folder)
+        .args(args)
+        .arg(range)
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout)
+        .ok()
+        .filter(|_| out.status.success())?;
+    let (mut files, mut added, mut removed) = (Vec::new(), 0_u64, 0_u64);
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        added += fields.next()?.parse().unwrap_or(0);
+        removed += fields.next()?.parse().unwrap_or(0);
+        files.push(fields.next()?);
+    }
+    let count = files.len();
+    let more = count.saturating_sub(MAX_NAMES);
+    files.truncate(MAX_NAMES);
+    let tail = (more > 0).then(|| format!("\n… và {more} tệp nữa"));
+    Some(format!(
+        "Gộp {name}: {count} tệp, +{added} −{removed}\n{}{}",
+        files.join("\n"),
+        tail.unwrap_or_default()
+    ))
 }
 
 fn branch(root: &Path) -> Option<String> {

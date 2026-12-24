@@ -31,7 +31,12 @@ import {
   stoppedWakeKind,
 } from '../src/company/projects/projectTreeView.js';
 
-const node = (id: string, kind: ProjectTreeNode['kind'], parentId?: string, extra: Partial<ProjectTreeNode> = {}): ProjectTreeNode => ({
+const node = (
+  id: string,
+  kind: ProjectTreeNode['kind'],
+  parentId?: string,
+  extra: Partial<ProjectTreeNode> = {},
+): ProjectTreeNode => ({
   id,
   kind,
   name: id,
@@ -44,7 +49,11 @@ const nodes: ProjectTreeNode[] = [
   node('group', 'group', 'project'),
   node('folder', 'folder', 'group', { path: '/work' }),
   node('repo', 'repository', 'folder', { path: '/work/repo' }),
-  node('checkout', 'checkout', 'repo', { branch: 'feature', overlap: true, path: '/work/repo/.worktrees/feature' }),
+  node('checkout', 'checkout', 'repo', {
+    branch: 'feature',
+    overlap: true,
+    path: '/work/repo/.worktrees/feature',
+  }),
   node('file', 'file-agg', 'checkout'),
   node('session', 'session', 'checkout', { agentKind: 'claude', state: 'running' }),
   node('idle', 'session', 'checkout', { agentKind: 'omp', state: 'idle' }),
@@ -59,8 +68,14 @@ describe('projectTreeView', () => {
     const folder = roots[0]?.children[0]?.children[0];
     expect(folder?.node.id).toBe('folder');
     expect(folder?.children.map((child) => child.node.id)).toEqual(['repo']);
-    expect(folder?.children[0]?.children.map((child) => child.node.id)).toEqual(['session', 'idle']);
-    expect(folder?.children[0]?.children[0]).toMatchObject({ where: 'feature', checkoutPath: '/work/repo/.worktrees/feature' });
+    expect(folder?.children[0]?.children.map((child) => child.node.id)).toEqual([
+      'session',
+      'idle',
+    ]);
+    expect(folder?.children[0]?.children[0]).toMatchObject({
+      where: 'feature',
+      checkoutPath: '/work/repo/.worktrees/feature',
+    });
     expect(countSessions(roots[0]!)).toEqual({ total: 2, running: 1 });
   });
 
@@ -72,14 +87,26 @@ describe('projectTreeView', () => {
       node('c', 'checkout', 'r', { branch: 'main', path: 'd:/work/repo' }),
       node('s', 'session', 'c', { state: 'running' }),
     ];
-    expect(buildAgentTree(own)[0]?.children[0]?.children.map((child) => child.node.id)).toEqual(['s']);
+    expect(buildAgentTree(own)[0]?.children[0]?.children.map((child) => child.node.id)).toEqual([
+      's',
+    ]);
   });
 
   it('nests each subagent under the session that spawned it, and keeps that session when only a subagent matches', () => {
     const family = [
       ...nodes,
-      node('scout', 'session', 'checkout', { agentKind: 'sub', state: 'running', sessionId: 'sub-1', parentSessionId: 'main-1' }),
-      node('orphan', 'session', 'checkout', { agentKind: 'sub', state: 'running', sessionId: 'sub-2', parentSessionId: 'gone' }),
+      node('scout', 'session', 'checkout', {
+        agentKind: 'sub',
+        state: 'running',
+        sessionId: 'sub-1',
+        parentSessionId: 'main-1',
+      }),
+      node('orphan', 'session', 'checkout', {
+        agentKind: 'sub',
+        state: 'running',
+        sessionId: 'sub-2',
+        parentSessionId: 'gone',
+      }),
     ].map((entry) => (entry.id === 'idle' ? { ...entry, sessionId: 'main-1' } : entry));
     const repo = buildAgentTree(family)[0]?.children[0]?.children[0]?.children[0];
     expect(repo?.children.map((child) => child.node.id)).toEqual(['session', 'idle', 'orphan']);
@@ -92,33 +119,54 @@ describe('projectTreeView', () => {
   });
 
   it('filters session rows only: folders stay so a new empty folder is always visible, empty repo headings go', () => {
-    const claude = filterProjectTree(buildAgentTree(nodes), { agentKind: 'claude', liveOnly: false });
+    const claude = filterProjectTree(buildAgentTree(nodes), {
+      agentKind: 'claude',
+      liveOnly: false,
+    });
     expect(claude[0]?.children.map((child) => child.node.id)).toEqual(['group', 'empty']);
-    expect(claude[0]?.children[0]?.children[0]?.children[0]?.children.map((child) => child.node.id)).toEqual(['session']);
+    expect(
+      claude[0]?.children[0]?.children[0]?.children[0]?.children.map((child) => child.node.id),
+    ).toEqual(['session']);
     const agy = filterProjectTree(buildAgentTree(nodes), { agentKind: 'agy', liveOnly: false });
     expect(agy.map((entry) => entry.node.id)).toEqual(['project', 'other']);
     expect(agy[0]?.children[0]?.children[0]?.children).toEqual([]);
   });
 
   it('live filter hides idle sessions and keeps running ones, ones waiting on you, and idle ones with a blocked todo', () => {
-    const waiting = node('waiting', 'session', 'checkout', { agentKind: 'claude', state: 'waiting_input' });
-    const stuck = node('stuck', 'session', 'checkout', { agentKind: 'omp', state: 'idle', sessionId: 'stuck-1', progress: { done: 3, total: 6, blocked: 'Gộp main: chờ người dùng cho phép' } });
-    const live = filterProjectTree(buildAgentTree([...nodes, waiting, stuck]), { agentKind: 'all', liveOnly: true });
-    expect(live[0]?.children[0]?.children[0]?.children[0]?.children.map((child) => child.node.id)).toEqual(['session', 'waiting', 'stuck']);
+    const waiting = node('waiting', 'session', 'checkout', {
+      agentKind: 'claude',
+      state: 'waiting_input',
+    });
+    const stuck = node('stuck', 'session', 'checkout', {
+      agentKind: 'omp',
+      state: 'idle',
+      sessionId: 'stuck-1',
+      progress: { done: 3, total: 6, blocked: 'Gộp main: chờ người dùng cho phép' },
+    });
+    const live = filterProjectTree(buildAgentTree([...nodes, waiting, stuck]), {
+      agentKind: 'all',
+      liveOnly: true,
+    });
+    expect(
+      live[0]?.children[0]?.children[0]?.children[0]?.children.map((child) => child.node.id),
+    ).toEqual(['session', 'waiting', 'stuck']);
     expect(sessionActivityCounts([stuck]).needs).toBe(1);
   });
 
   it('offers only what works for each node, from the tree around it', () => {
     const actions = (id: string) => {
       const target = nodes.find((entry) => entry.id === id)!;
-      return projectNodeMenuItems(target, projectMenuContext(nodes, target))
-        .map((entry) => (entry.action.kind === 'projectNodeAction' ? entry.action.action : ''));
+      return projectNodeMenuItems(target, projectMenuContext(nodes, target)).map((entry) =>
+        entry.action.kind === 'projectNodeAction' ? entry.action.action : '',
+      );
     };
     // A Project with folders starts a session (choosing the folder in the dialog).
     expect(actions('project')[0]).toBe('newSession');
     // A Project with no folder cannot: adding one comes first.
     expect(actions('other')[0]).toBe('addFolder');
-    expect(actions('folder')).toEqual(expect.arrayContaining(['newSessionClaude', 'changes', 'removeFolder']));
+    expect(actions('folder')).toEqual(
+      expect.arrayContaining(['newSessionClaude', 'changes', 'removeFolder']),
+    );
     // A folder that is not a git repo has no diff to show.
     expect(actions('empty')).not.toContain('changes');
     expect(actions('checkout')).toEqual(expect.arrayContaining(['merge', 'compare', 'copyBranch']));
@@ -126,10 +174,24 @@ describe('projectTreeView', () => {
     expect(actions('session')).toEqual(['changes', 'copySessionId', 'copyPath', 'stop']);
     // A subagent shares its parent's process: no stop of its own.
     const sub = node('sub', 'session', 'checkout', { agentKind: 'sub', state: 'running' });
-    expect(projectNodeMenuItems(sub, projectMenuContext([...nodes, sub], sub)).map((entry) => entry.label)).not.toContain('Tắt phiên…');
-    const boardRun = { ...nodes.find((entry) => entry.id === 'session')!, boardSessionId: 'board-1' };
-    expect(projectNodeMenuItems(boardRun, projectMenuContext(nodes, boardRun))[0]?.label).toBe('Mở phiên');
-    expect(checkoutPathFor(nodes, nodes.find((entry) => entry.id === 'session')!)).toBe('/work/repo/.worktrees/feature');
+    expect(
+      projectNodeMenuItems(sub, projectMenuContext([...nodes, sub], sub)).map(
+        (entry) => entry.label,
+      ),
+    ).not.toContain('Tắt phiên…');
+    const boardRun = {
+      ...nodes.find((entry) => entry.id === 'session')!,
+      boardSessionId: 'board-1',
+    };
+    expect(projectNodeMenuItems(boardRun, projectMenuContext(nodes, boardRun))[0]?.label).toBe(
+      'Mở phiên',
+    );
+    expect(
+      checkoutPathFor(
+        nodes,
+        nodes.find((entry) => entry.id === 'session')!,
+      ),
+    ).toBe('/work/repo/.worktrees/feature');
   });
 
   it('rejects drag destinations inside the dragged node subtree', () => {
@@ -139,16 +201,31 @@ describe('projectTreeView', () => {
   });
 
   it('offers waking a hibernated herdr session, and opening it', () => {
-    const asleep = node('pane', 'session', 'checkout', { agentKind: 'herdr', state: 'sleeping', sessionId: 'w1:p2' });
+    const asleep = node('pane', 'session', 'checkout', {
+      agentKind: 'herdr',
+      state: 'sleeping',
+      sessionId: 'w1:p2',
+    });
     const items = projectNodeMenuItems(asleep, projectMenuContext([...nodes, asleep], asleep));
     expect(items.slice(0, 2).map((item) => item.label)).toEqual(['Đánh thức', 'Mở phiên']);
     const awake = { ...asleep, state: 'idle' };
-    expect(projectNodeMenuItems(awake, projectMenuContext([...nodes, awake], awake)).map((item) => item.label)).not.toContain('Đánh thức');
+    expect(
+      projectNodeMenuItems(awake, projectMenuContext([...nodes, awake], awake)).map(
+        (item) => item.label,
+      ),
+    ).not.toContain('Đánh thức');
   });
 
   it('offers the cloud handoff only to an omp session in an awake herdr pane, the one it messages', () => {
-    const labels = (entry: ProjectTreeNode) => projectNodeMenuItems(entry, projectMenuContext([...nodes, entry], entry)).map((item) => item.label);
-    const omp = node('omp', 'session', 'checkout', { agentKind: 'omp', state: 'running', herdrPaneId: 'w1:p7' });
+    const labels = (entry: ProjectTreeNode) =>
+      projectNodeMenuItems(entry, projectMenuContext([...nodes, entry], entry)).map(
+        (item) => item.label,
+      );
+    const omp = node('omp', 'session', 'checkout', {
+      agentKind: 'omp',
+      state: 'running',
+      herdrPaneId: 'w1:p7',
+    });
     expect(labels(omp)).toContain('Đẩy lên cloud làm tiếp');
     expect(awakePaneOf(omp)).toBe('w1:p7');
     // fast-handoff would carry some other omp transcript for a Claude session.
@@ -157,39 +234,78 @@ describe('projectTreeView', () => {
     expect(labels({ ...omp, state: 'sleeping' })).not.toContain('Đẩy lên cloud làm tiếp');
     expect(awakePaneOf({ ...omp, state: 'sleeping' })).toBeNull();
     // Not in herdr: the board has no pane to message.
-    expect(labels(node('out', 'session', 'checkout', { agentKind: 'omp', state: 'running' }))).not.toContain('Đẩy lên cloud làm tiếp');
+    expect(
+      labels(node('out', 'session', 'checkout', { agentKind: 'omp', state: 'running' })),
+    ).not.toContain('Đẩy lên cloud làm tiếp');
   });
 
   it('points at the row of the session the drawer shows, by its pane or its board or native id', () => {
-    const joined = node('claude', 'session', 'checkout', { agentKind: 'claude', sessionId: 'abc', herdrPaneId: 'w1:p7' });
+    const joined = node('claude', 'session', 'checkout', {
+      agentKind: 'claude',
+      sessionId: 'abc',
+      herdrPaneId: 'w1:p7',
+    });
     expect(isSelectedSession(joined, { sessionId: null, paneId: 'w1:p7' })).toBe(true);
     expect(isSelectedSession(joined, { sessionId: 'abc', paneId: null })).toBe(true);
-    expect(isSelectedSession({ ...joined, boardSessionId: 'board-1' }, { sessionId: 'board-1', paneId: null })).toBe(true);
+    expect(
+      isSelectedSession(
+        { ...joined, boardSessionId: 'board-1' },
+        { sessionId: 'board-1', paneId: null },
+      ),
+    ).toBe(true);
     const pane = node('pane', 'session', 'checkout', { agentKind: 'herdr', sessionId: 'w1:p2' });
     expect(isSelectedSession(pane, { sessionId: null, paneId: 'w1:p2' })).toBe(true);
     expect(isSelectedSession(joined, { sessionId: null, paneId: 'w1:p2' })).toBe(false);
     // A folder holding the session is not the session.
-    expect(isSelectedSession(node('f', 'folder'), { sessionId: null, paneId: 'w1:p7' })).toBe(false);
+    expect(isSelectedSession(node('f', 'folder'), { sessionId: null, paneId: 'w1:p7' })).toBe(
+      false,
+    );
   });
 
   it('keeps the session the drawer shows past the filters, and names the folders to unfold above it', () => {
     const idle = { ...nodes.find((entry) => entry.id === 'idle')!, sessionId: 'omp-1' };
     const all = nodes.map((entry) => (entry.id === 'idle' ? idle : entry));
-    const sessionsOf = (roots: ReturnType<typeof filterProjectTree>) => JSON.stringify(roots).includes('"id":"idle"');
-    expect(sessionsOf(filterProjectTree(buildAgentTree(all), { agentKind: 'claude', liveOnly: true }))).toBe(false);
-    expect(sessionsOf(filterProjectTree(buildAgentTree(all), { agentKind: 'claude', liveOnly: true, keep: { sessionId: 'omp-1', paneId: null } }))).toBe(true);
-    expect(selectedAncestorIds(all, { sessionId: 'omp-1', paneId: null })).toEqual(['checkout', 'repo', 'folder', 'group', 'project']);
+    const sessionsOf = (roots: ReturnType<typeof filterProjectTree>) =>
+      JSON.stringify(roots).includes('"id":"idle"');
+    expect(
+      sessionsOf(filterProjectTree(buildAgentTree(all), { agentKind: 'claude', liveOnly: true })),
+    ).toBe(false);
+    expect(
+      sessionsOf(
+        filterProjectTree(buildAgentTree(all), {
+          agentKind: 'claude',
+          liveOnly: true,
+          keep: { sessionId: 'omp-1', paneId: null },
+        }),
+      ),
+    ).toBe(true);
+    expect(selectedAncestorIds(all, { sessionId: 'omp-1', paneId: null })).toEqual([
+      'checkout',
+      'repo',
+      'folder',
+      'group',
+      'project',
+    ]);
     expect(selectedAncestorIds(all, { sessionId: 'none', paneId: null })).toEqual([]);
   });
 
   it('opens the herdr pane and the last edited checkout of a session at a folder root', () => {
-    const root = node('root', 'session', 'folder', { agentKind: 'omp', state: 'running', herdrPaneId: 'w1:p5', editCheckouts: ['/work/repo'] });
+    const root = node('root', 'session', 'folder', {
+      agentKind: 'omp',
+      state: 'running',
+      herdrPaneId: 'w1:p5',
+      editCheckouts: ['/work/repo'],
+    });
     const all = [...nodes, root];
-    const labels = projectNodeMenuItems(root, projectMenuContext(all, root)).map((item) => item.label);
+    const labels = projectNodeMenuItems(root, projectMenuContext(all, root)).map(
+      (item) => item.label,
+    );
     expect(labels.slice(0, 2)).toEqual(['Mở phiên', 'Xem thay đổi']);
     expect(checkoutPathFor(all, root)).toBe('/work/repo');
     const folder = buildAgentTree(all)[0]?.children[0]?.children[0];
-    expect(folder?.children.find((child) => child.node.id === 'root')).toMatchObject({ checkoutPath: '/work/repo' });
+    expect(folder?.children.find((child) => child.node.id === 'root')).toMatchObject({
+      checkoutPath: '/work/repo',
+    });
   });
 
   it('opens the changes of the newest edited checkout that still has uncommitted lines', () => {
@@ -203,14 +319,25 @@ describe('projectTreeView', () => {
     ];
     expect(checkoutPathFor(tree, tree[5]!)).toBe('/w/b');
     // Nothing uncommitted anywhere: the checkout it works in.
-    const clean = tree.map((entry) => (entry.id === 'b' ? { ...entry, additions: 0, deletions: 0 } : entry));
+    const clean = tree.map((entry) =>
+      entry.id === 'b' ? { ...entry, additions: 0, deletions: 0 } : entry,
+    );
     expect(checkoutPathFor(clean, clean[5]!)).toBe('/w');
   });
 
   it('finds a checkout\u2019s added and removed lines by a path written the Windows way', () => {
-    const tree = [node('wt', 'checkout', 'repo', { path: 'V:/Work/Repo/.worktrees/feat', additions: 12, deletions: 3 })];
+    const tree = [
+      node('wt', 'checkout', 'repo', {
+        path: 'V:/Work/Repo/.worktrees/feat',
+        additions: 12,
+        deletions: 3,
+      }),
+    ];
     const byPath = checkoutChangesByPath(tree);
-    expect(changesAt(byPath, 'v:\\work\\repo\\.worktrees\\feat\\')).toEqual({ additions: 12, deletions: 3 });
+    expect(changesAt(byPath, 'v:\\work\\repo\\.worktrees\\feat\\')).toEqual({
+      additions: 12,
+      deletions: 3,
+    });
     expect(changesAt(byPath, 'V:/Work/Other')).toBeNull();
   });
 
@@ -224,12 +351,23 @@ describe('projectTreeView', () => {
       node('f', 'session', 'folder', { sessionId: 's5', state: 'done' }),
       node('g', 'session', 'folder', { sessionId: 's6', state: 'unknown' }),
     ];
-    expect(sessionActivityCounts(shared)).toEqual({ total: 3, working: 1, needs: 1, idle: 1, error: 0 });
+    expect(sessionActivityCounts(shared)).toEqual({
+      total: 3,
+      working: 1,
+      needs: 1,
+      idle: 1,
+      error: 0,
+    });
   });
 });
 
 describe('TC-FEAT-02: a session face in the tree shows how the session is doing', () => {
-  const session = (state: string): ProjectTreeNode => ({ id: `s-${state}`, kind: 'session', name: 'phiên', state });
+  const session = (state: string): ProjectTreeNode => ({
+    id: `s-${state}`,
+    kind: 'session',
+    name: 'phiên',
+    state,
+  });
 
   it('sleeps, works, waits on you, errs, or rests, from the session state', () => {
     expect(sessionFaceMood(session('sleeping'))).toBe('sleep');
@@ -241,7 +379,12 @@ describe('TC-FEAT-02: a session face in the tree shows how the session is doing'
     expect(sessionFaceMood(session('idle'))).toBe('idle');
     // "waiting" is an idle session with nothing asked of you; a blocked step is a question for you.
     expect(sessionFaceMood(session('waiting'))).toBe('idle');
-    expect(sessionFaceMood({ ...session('idle'), progress: { done: 1, total: 3, blocked: 'chờ duyệt' } })).toBe('waiting');
+    expect(
+      sessionFaceMood({
+        ...session('idle'),
+        progress: { done: 1, total: 3, blocked: 'chờ duyệt' },
+      }),
+    ).toBe('waiting');
     expect(sessionFaceMood(session('done'))).toBe('done');
   });
 
@@ -275,12 +418,22 @@ describe('TC-FEAT-02: a session face in the tree shows how the session is doing'
 
 describe('a session row names itself and says what it does', () => {
   const uuid = '3f2c1a9e-1b2c-4d5e-8f90-a1b2c3d4e5f6';
-  const session = (extra: Partial<ProjectTreeNode>): ProjectTreeNode => ({ id: 's', kind: 'session', name: uuid, sessionId: uuid, ...extra });
+  const session = (extra: Partial<ProjectTreeNode>): ProjectTreeNode => ({
+    id: 's',
+    kind: 'session',
+    name: uuid,
+    sessionId: uuid,
+    ...extra,
+  });
 
   it('uses the first request when the name is only the session id', () => {
-    expect(sessionDisplayName(session({ request: '  sửa lỗi\n đổi tên phiên ' }))).toBe('sửa lỗi đổi tên phiên');
+    expect(sessionDisplayName(session({ request: '  sửa lỗi\n đổi tên phiên ' }))).toBe(
+      'sửa lỗi đổi tên phiên',
+    );
     expect(sessionDisplayName(session({ request: 'x'.repeat(80) }))).toHaveLength(40);
-    expect(sessionDisplayName(session({ name: '…a1b2c3d4', request: 'nhập Excel' }))).toBe('nhập Excel');
+    expect(sessionDisplayName(session({ name: '…a1b2c3d4', request: 'nhập Excel' }))).toBe(
+      'nhập Excel',
+    );
   });
 
   it('keeps a real name, and the id when there is no request', () => {
@@ -297,21 +450,34 @@ describe('a session row names itself and says what it does', () => {
 
 describe('changed lines belong to the session, not to every session in its checkout', () => {
   it('reads the session node own counts and stays silent without any', () => {
-    expect(sessionChanges({ id: 's', kind: 'session', name: 's', additions: 3, deletions: 1 })).toEqual({ additions: 3, deletions: 1 });
-    expect(sessionChanges({ id: 's', kind: 'session', name: 's', additions: 0, deletions: 0 })).toBeNull();
+    expect(
+      sessionChanges({ id: 's', kind: 'session', name: 's', additions: 3, deletions: 1 }),
+    ).toEqual({ additions: 3, deletions: 1 });
+    expect(
+      sessionChanges({ id: 's', kind: 'session', name: 's', additions: 0, deletions: 0 }),
+    ).toBeNull();
     expect(sessionChanges({ id: 's', kind: 'session', name: 's' })).toBeNull();
     expect(sessionChanges(undefined)).toBeNull();
   });
 });
 
 describe('which sessions left their work unfinished, and which stopped last', () => {
-  const session = (id: string, extra: Partial<ProjectTreeNode> = {}) => node(id, 'session', undefined, { sessionId: id, ...extra });
+  const session = (id: string, extra: Partial<ProjectTreeNode> = {}) =>
+    node(id, 'session', undefined, { sessionId: id, ...extra });
 
   it('calls a stopped session unfinished when its turn was cut off or its todo list has tasks left, never a working one', () => {
     expect(isUnfinishedNode(session('cut', { state: 'idle', interrupted: 'hết lượt' }))).toBe(true);
-    expect(isUnfinishedNode(session('left', { state: 'ended', progress: { done: 3, total: 6 } }))).toBe(true);
-    expect(isUnfinishedNode(session('done', { state: 'sleeping', progress: { done: 6, total: 6 } }))).toBe(false);
-    expect(isUnfinishedNode(session('busy', { state: 'running', progress: { done: 1, total: 6 }, interrupted: 'x' }))).toBe(false);
+    expect(
+      isUnfinishedNode(session('left', { state: 'ended', progress: { done: 3, total: 6 } })),
+    ).toBe(true);
+    expect(
+      isUnfinishedNode(session('done', { state: 'sleeping', progress: { done: 6, total: 6 } })),
+    ).toBe(false);
+    expect(
+      isUnfinishedNode(
+        session('busy', { state: 'running', progress: { done: 1, total: 6 }, interrupted: 'x' }),
+      ),
+    ).toBe(false);
     expect(isUnfinishedNode(session('plain', { state: 'idle' }))).toBe(false);
   });
 
@@ -319,7 +485,10 @@ describe('which sessions left their work unfinished, and which stopped last', ()
     const stopped = [
       session('old', { state: 'sleeping', stoppedAt: '2026-10-27T01:00:00Z' }),
       session('new', { state: 'ended', stoppedAt: '2026-10-27T03:00:00Z' }),
-      { ...session('new', { state: 'ended', stoppedAt: '2026-10-27T03:00:00Z' }), id: 'new-in-other-project' },
+      {
+        ...session('new', { state: 'ended', stoppedAt: '2026-10-27T03:00:00Z' }),
+        id: 'new-in-other-project',
+      },
       session('mid', { state: 'sleeping', stoppedAt: '2026-10-27T02:00:00Z' }),
       session('bad', { state: 'sleeping', stoppedAt: 'not a time' }),
       session('awake', { state: 'running' }),
@@ -329,8 +498,12 @@ describe('which sessions left their work unfinished, and which stopped last', ()
 
   it('says whether the session fell asleep or exited, and how long ago', () => {
     const now = Date.parse('2026-10-27T03:05:00Z');
-    expect(stoppedLabel(session('s', { state: 'sleeping', stoppedAt: '2026-10-27T03:00:00Z' }), now)).toBe('ngủ 5 phút trước');
-    expect(stoppedLabel(session('e', { state: 'ended', stoppedAt: '2026-10-27T01:05:00Z' }), now)).toBe('tắt 2 giờ trước');
+    expect(
+      stoppedLabel(session('s', { state: 'sleeping', stoppedAt: '2026-10-27T03:00:00Z' }), now),
+    ).toBe('ngủ 5 phút trước');
+    expect(
+      stoppedLabel(session('e', { state: 'ended', stoppedAt: '2026-10-27T01:05:00Z' }), now),
+    ).toBe('tắt 2 giờ trước');
     expect(stoppedLabel(session('n', { state: 'sleeping' }), now)).toBeNull();
   });
 
@@ -341,15 +514,32 @@ describe('which sessions left their work unfinished, and which stopped last', ()
       session('dở', { parentId: 'f', state: 'idle', interrupted: 'hết lượt' }),
       session('xong', { parentId: 'f', state: 'idle' }),
     ]);
-    const shown = filterProjectTree(tree, { agentKind: 'all', liveOnly: false, unfinishedOnly: true });
+    const shown = filterProjectTree(tree, {
+      agentKind: 'all',
+      liveOnly: false,
+      unfinishedOnly: true,
+    });
     expect(shown[0]?.children[0]?.children.map((child) => child.node.id)).toEqual(['dở']);
   });
 
   it("codes a session by its own id, a herdr pane by its transcript's, and shows the last 8 characters", () => {
-    expect(sessionCode(session('01a17c64-05ec-7096-9639-6d082d87aec8'))).toEqual({ full: '01a17c64-05ec-7096-9639-6d082d87aec8', short: '2d87aec8' });
-    expect(sessionCode(session('w1:p3', { agentKind: 'herdr', transcriptId: '5320e2e5-e5ac-4fe5-94b2-ce1e84d6ed51' }))?.short).toBe('84d6ed51');
+    expect(sessionCode(session('01a17c64-05ec-7096-9639-6d082d87aec8'))).toEqual({
+      full: '01a17c64-05ec-7096-9639-6d082d87aec8',
+      short: '2d87aec8',
+    });
+    expect(
+      sessionCode(
+        session('w1:p3', {
+          agentKind: 'herdr',
+          transcriptId: '5320e2e5-e5ac-4fe5-94b2-ce1e84d6ed51',
+        }),
+      )?.short,
+    ).toBe('84d6ed51');
     // A pane that named no transcript is known by its pane id.
-    expect(sessionCode(session('w1:p2', { agentKind: 'herdr' }))).toEqual({ full: 'w1:p2', short: 'w1:p2' });
+    expect(sessionCode(session('w1:p2', { agentKind: 'herdr' }))).toEqual({
+      full: 'w1:p2',
+      short: 'w1:p2',
+    });
   });
 
   it('wakes a sleeping pane through herdr, resumes an exited omp or Claude session, and offers nothing else', () => {

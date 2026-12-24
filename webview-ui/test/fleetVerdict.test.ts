@@ -8,12 +8,23 @@ import { FleetOverlapItem } from '../src/company/fleet/FleetView.js';
 // FleetView pulls in the app transport, which needs a browser window at import time; this test only renders one row.
 vi.mock('../src/company/fleet/fleetClient.js', () => ({ fleetStore: {} }));
 
-const base: FleetOverlapWarning = { repo: 'api', path: 'src/a.ts', machines: ['danh', 'local-pc'], local: false, level: 'line' };
-const render = (overlap: FleetOverlapWarning): string => renderToStaticMarkup(createElement(FleetOverlapItem, { overlap }));
+const base: FleetOverlapWarning = {
+  repo: 'api',
+  path: 'src/a.ts',
+  machines: ['danh', 'local-pc'],
+  local: false,
+  level: 'line',
+};
+const render = (overlap: FleetOverlapWarning): string =>
+  renderToStaticMarkup(createElement(FleetOverlapItem, { overlap }));
 
 describe('overlap verdict', () => {
   it('TC-VERDICT-UI-01: a conflict says git itself found it and keeps the file and lines in view', () => {
-    const html = render({ ...base, verdict: 'conflict', detail: 'git: danh ↔ local-pc xung đột dòng 5–7' });
+    const html = render({
+      ...base,
+      verdict: 'conflict',
+      detail: 'git: danh ↔ local-pc xung đột dòng 5–7',
+    });
     expect(html).toContain('Git: xung đột');
     expect(html).toContain('src/a.ts');
     expect(html).toContain('dòng 5–7');

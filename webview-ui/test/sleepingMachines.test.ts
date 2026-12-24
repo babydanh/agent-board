@@ -3,13 +3,29 @@ import { describe, expect, it } from 'vitest';
 import type { FleetMachineSnapshot } from '../../core/src/messages.js';
 import { lastSeenLabel, splitMachines } from '../src/company/fleet/sleepingMachines.js';
 
-function machine(agentId: string, state: FleetMachineSnapshot['state'], receivedAt = 1_000): FleetMachineSnapshot {
-  return { agentId, state, receivedAt, sessionCount: 0, engines: [], repos: [] } as unknown as FleetMachineSnapshot;
+function machine(
+  agentId: string,
+  state: FleetMachineSnapshot['state'],
+  receivedAt = 1_000,
+): FleetMachineSnapshot {
+  return {
+    agentId,
+    state,
+    receivedAt,
+    sessionCount: 0,
+    engines: [],
+    repos: [],
+  } as unknown as FleetMachineSnapshot;
 }
 
 describe('splitMachines (TC-SLEEPERS-01)', () => {
   it('keeps online machines on the page and moves every other machine to the sleepers, order kept', () => {
-    const { awake, asleep } = splitMachines([machine('danh', 'online'), machine('danh2', 'stale'), machine('danh1', 'online'), machine('danh3', 'stale')]);
+    const { awake, asleep } = splitMachines([
+      machine('danh', 'online'),
+      machine('danh2', 'stale'),
+      machine('danh1', 'online'),
+      machine('danh3', 'stale'),
+    ]);
 
     expect(awake.map((m) => m.agentId)).toEqual(['danh', 'danh1']);
     expect(asleep.map((m) => m.agentId)).toEqual(['danh2', 'danh3']);

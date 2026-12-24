@@ -6,11 +6,24 @@ import { parseTreeCache, storedTreeNodes } from '../src/company/projects/project
 
 const node = (id: string, kind: string) => ({ id, kind, name: id });
 const snapshot = (requestId: string, nodes: object[], partial = false): ServerMessage =>
-  ({ type: 'projectTreeSnapshot', requestId, nodes, ...(partial ? { partial: true } : {}) }) as ServerMessage;
+  ({
+    type: 'projectTreeSnapshot',
+    requestId,
+    nodes,
+    ...(partial ? { partial: true } : {}),
+  }) as ServerMessage;
 
 describe('parseTreeCache', () => {
   it('reads a stored node list and drops anything without a string id and kind', () => {
-    const raw = JSON.stringify([node('p', 'project'), { id: 7, kind: 'folder', name: 'a' }, null, 'text', true, { id: 'x' }, { id: 'y', kind: 'folder' }]);
+    const raw = JSON.stringify([
+      node('p', 'project'),
+      { id: 7, kind: 'folder', name: 'a' },
+      null,
+      'text',
+      true,
+      { id: 'x' },
+      { id: 'y', kind: 'folder' },
+    ]);
     expect(parseTreeCache(raw).map((entry) => entry.id)).toEqual(['p']);
   });
 
@@ -23,7 +36,21 @@ describe('parseTreeCache', () => {
 
 describe('storedTreeNodes', () => {
   it('keeps the structure and drops what a user typed or an agent answered', () => {
-    const [kept] = storedTreeNodes([{ id: 's', kind: 'session', name: 'n', path: 'V:/x', request: 'secret', lastRequest: 'secret', recentRequests: ['secret'], lastReply: 'secret', title: 'secret', interrupted: 'secret', progress: { done: 1, total: 2, current: 'secret' } }] as never);
+    const [kept] = storedTreeNodes([
+      {
+        id: 's',
+        kind: 'session',
+        name: 'n',
+        path: 'V:/x',
+        request: 'secret',
+        lastRequest: 'secret',
+        recentRequests: ['secret'],
+        lastReply: 'secret',
+        title: 'secret',
+        interrupted: 'secret',
+        progress: { done: 1, total: 2, current: 'secret' },
+      },
+    ] as never);
     expect(kept).toEqual({ id: 's', kind: 'session', name: 'n', path: 'V:/x' });
   });
 });
@@ -47,7 +74,11 @@ describe('project store with a saved tree', () => {
 
   it('replaces the saved tree with the full one, clears stale and saves it', () => {
     const writes: string[][] = [];
-    const store = createProjectStore({ send: () => undefined, restoreNodes: saved, saveNodes: (nodes) => writes.push(nodes.map((entry) => entry.id)) });
+    const store = createProjectStore({
+      send: () => undefined,
+      restoreNodes: saved,
+      saveNodes: (nodes) => writes.push(nodes.map((entry) => entry.id)),
+    });
     store.accept(snapshot('r', [node('proj', 'project'), node('repo2', 'repository')]));
     expect(store.getSnapshot().nodes.map((entry) => entry.id)).toEqual(['proj', 'repo2']);
     expect(store.getSnapshot().treeStale).toBe(false);
@@ -56,7 +87,10 @@ describe('project store with a saved tree', () => {
 
   it('never saves a quick snapshot', () => {
     const writes: string[][] = [];
-    const store = createProjectStore({ send: () => undefined, saveNodes: (nodes) => writes.push(nodes.map((entry) => entry.id)) });
+    const store = createProjectStore({
+      send: () => undefined,
+      saveNodes: (nodes) => writes.push(nodes.map((entry) => entry.id)),
+    });
     store.accept(snapshot('r', [node('proj', 'project')], true));
     expect(writes).toEqual([]);
     expect(store.getSnapshot().treeStale).toBe(false);
@@ -64,7 +98,11 @@ describe('project store with a saved tree', () => {
 
   it('drops the saved tree and forgets it when the connection turns out read-only, since no full tree will ever come', () => {
     const writes: string[][] = [];
-    const store = createProjectStore({ send: () => undefined, restoreNodes: saved, saveNodes: (nodes) => writes.push(nodes.map((entry) => entry.id)) });
+    const store = createProjectStore({
+      send: () => undefined,
+      restoreNodes: saved,
+      saveNodes: (nodes) => writes.push(nodes.map((entry) => entry.id)),
+    });
     store.accept({ type: 'officeAccess', readOnly: true } as ServerMessage);
     expect(store.getSnapshot()).toMatchObject({ nodes: [], treeComplete: false, treeStale: false });
     expect(writes).toEqual([[]]);

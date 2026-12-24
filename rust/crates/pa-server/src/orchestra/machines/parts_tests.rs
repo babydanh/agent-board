@@ -257,3 +257,14 @@ async fn a_failed_part_that_is_wanted_again_starts_under_a_new_name() {
     assert_eq!(lab.parts.all()[0].slug, "orch-o1-j1-r");
     lab.end();
 }
+
+#[tokio::test]
+async fn only_a_part_that_waits_can_be_moved() {
+    let lab = Lab::new(&["j1", "j2"]);
+    let one = [slot("danh3", true, 1)];
+    lab.poll(&one).await;
+    assert!(!lab.parts.move_to("o1", "j1", "danh4"), "it runs");
+    assert!(lab.parts.move_to("o1", "j2", "danh4"));
+    assert_eq!(lab.poll(&one).await[1], run("j2", JobState::Run, "danh4"));
+    lab.end();
+}

@@ -88,6 +88,7 @@ const toLayout = (item: CanvasItem, depth = 0): LayoutItem => ({
   key: item.key,
   size: sizeOf(item, depth),
   children: item.children.map((child) => toLayout(child, depth + 1)),
+  ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
 });
 
 /** Every item, a parent before its children, which is also the order Tab goes. */
@@ -434,6 +435,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
               {/* The world's own places, seen from this corner of it: a project's agents are read, and
                   reached with Tab, inside their project. */}
               <div className="cv-family" style={{ left: -box.x, top: -box.y }}>
+                {layout.bands
+                  .filter((band) => band.group === group.id)
+                  .map((band) => (
+                    <div key={band.key} className="cv-band" style={groupAt(band.box)}>
+                      <span>{band.name}</span>
+                    </div>
+                  ))}
                 <svg className="cv-edges" aria-hidden="true">
                   {layout.edges
                     .filter((edge) => layout.groupOf.get(edge.to) === group.id)

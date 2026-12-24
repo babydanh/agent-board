@@ -447,6 +447,18 @@ impl Conductor {
         }
     }
 
+    /// Adds to the open question of a request what the user should know before answering.
+    pub(crate) fn note_ask(&mut self, request_id: &str, note: &str) {
+        let asked = self.asks.iter_mut().find(|p| p.request_id == request_id);
+        let Some(pending) = asked else {
+            return;
+        };
+        let detail = pending.ask.detail.take().unwrap_or_default();
+        pending.ask.detail = Some(format!("{detail}\n\n{note}"));
+        let job = pending.job.clone();
+        self.settle_ask(job.as_deref());
+    }
+
     /// The first open question of a job, or of the conductor itself.
     fn ask_of(&self, job: Option<&str>) -> Option<crate::wire::Ask> {
         let first = self.asks.iter().find(|ask| ask.job.as_deref() == job)?;

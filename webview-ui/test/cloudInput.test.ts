@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CLOUD_ENTER_DELAY_MS, registerCloudInput, sendCloudLine } from '../src/company/fleet/cloudInput.js';
+import {
+  CLOUD_ENTER_DELAY_MS,
+  registerCloudInput,
+  sendCloudLine,
+} from '../src/company/fleet/cloudInput.js';
 
 afterEach(() => vi.useRealTimers());
 

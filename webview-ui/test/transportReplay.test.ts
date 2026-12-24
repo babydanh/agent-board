@@ -46,7 +46,11 @@ const originalWebSocket = globalThis.WebSocket;
 
 const PROMPT: ClientMessage = {
   type: 'companyPromptSubmit',
-  prompt: { requestId: '11111111-1111-4111-8111-111111111111', text: 'ship it', delivery: 'prompt' },
+  prompt: {
+    requestId: '11111111-1111-4111-8111-111111111111',
+    text: 'ship it',
+    delivery: 'prompt',
+  },
 };
 const TERMINAL_INPUT = {
   type: 'terminalInput',

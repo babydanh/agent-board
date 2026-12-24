@@ -48,7 +48,9 @@ import { conductorCards } from './conductorCards.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
+import { MachineBar } from './MachineBar.js';
 import { NewSession } from './NewSession.js';
+import { PlanPanel } from './PlanPanel.js';
 import { Settings } from './Settings.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
@@ -290,6 +292,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     },
     [openConductor],
   );
+  // One plan at a time; the next shows when this one is answered.
+  const planned = orchestras.find((one) => one.plan !== undefined);
+
   return (
     <FaceIdsContext value={faces}>
       <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
@@ -422,6 +427,18 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                           onChild={actOnChild}
                           readOnly={conductorClient.getState().readOnly}
                         />
+                        {available && !conductorClient.getState().readOnly && (
+                          <>
+                            <MachineBar client={conductorClient} orchestras={orchestras} />
+                            {planned && (
+                              <PlanPanel
+                                key={planned.plan!.planId}
+                                client={conductorClient}
+                                orchestra={planned}
+                              />
+                            )}
+                          </>
+                        )}
                         {/* A conductor's panel has its own box: one box at a time. */}
                         {(conductor === null || conductor === 'all') && (
                           <div className="cv-dock">

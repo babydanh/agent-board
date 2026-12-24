@@ -4,7 +4,14 @@ import type { FleetMachineSnapshot } from '../../core/src/messages.js';
 import { CLOUD_CLEAN_HIDE_MS, settleCleaned } from '../src/company/fleet/cloudClean.js';
 
 function machine(overrides: Partial<FleetMachineSnapshot> = {}): FleetMachineSnapshot {
-  return { agentId: 'danh1', state: 'online', receivedAt: 0, repos: [], tmuxSessions: [], ...overrides } as FleetMachineSnapshot;
+  return {
+    agentId: 'danh1',
+    state: 'online',
+    receivedAt: 0,
+    repos: [],
+    tmuxSessions: [],
+    ...overrides,
+  } as FleetMachineSnapshot;
 }
 
 const session = { name: 'fix-aqp', attached: false, idleSeconds: 5 };
@@ -21,7 +28,11 @@ describe('settleCleaned', () => {
 
   it('keeps it hidden while the machine still lists its cloud branch', () => {
     const pending = new Map([['danh1/fix-aqp', 1_000]]);
-    const repo = { branch: 'cloud/danh1-fix-aqp', ahead: 2, dirtyCount: 0 } as FleetMachineSnapshot['repos'][number];
+    const repo = {
+      branch: 'cloud/danh1-fix-aqp',
+      ahead: 2,
+      dirtyCount: 0,
+    } as FleetMachineSnapshot['repos'][number];
 
     expect(settleCleaned(pending, [machine({ repos: [repo] })], 2_000).settled).toEqual([]);
   });
@@ -40,6 +51,8 @@ describe('settleCleaned', () => {
     const paused = machine({ state: 'stale' as FleetMachineSnapshot['state'] });
 
     expect(settleCleaned(pending, [paused], 2_000).settled).toEqual([]);
-    expect(settleCleaned(pending, [paused], 1_000 + CLOUD_CLEAN_HIDE_MS + 1).settled).toEqual(['danh1/fix-aqp']);
+    expect(settleCleaned(pending, [paused], 1_000 + CLOUD_CLEAN_HIDE_MS + 1).settled).toEqual([
+      'danh1/fix-aqp',
+    ]);
   });
 });

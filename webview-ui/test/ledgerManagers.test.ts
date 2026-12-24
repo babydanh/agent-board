@@ -210,9 +210,16 @@ describe('panesOf', () => {
 
 describe('filterManagerChips', () => {
   it('normalizes tool labels and filters the visible checkout managers', () => {
-    const chips = managersByCheckout(input({
-      sessions: [session('omp'), session('claude', { agentKind: 'Claude Code' }), session('sub', { agentKind: 'sub' })],
-    })).get(BRANCH_KEY) ?? [];
+    const chips =
+      managersByCheckout(
+        input({
+          sessions: [
+            session('omp'),
+            session('claude', { agentKind: 'Claude Code' }),
+            session('sub', { agentKind: 'sub' }),
+          ],
+        }),
+      ).get(BRANCH_KEY) ?? [];
     expect(normalizeAgentKind('Claude Code')).toBe('claude');
     expect(filterManagerChips(chips, 'claude').map((chip) => chip.key)).toEqual(['session:claude']);
     expect(filterManagerChips(chips, 'all')).toHaveLength(3);

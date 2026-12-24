@@ -476,7 +476,12 @@ export interface OrchestraRequests {
     reply: OrchestraMachinePlan;
   };
   /** Where the parts of the waiting plan would run; nothing is sent. */
-  'route.preview': { params: { id: string; runAt?: string }; reply: OrchestraRoutePreview };
+  'route.preview': {
+    params: { id: string; runAt?: string; machines?: Record<string, string> };
+    reply: OrchestraRoutePreview;
+  };
+  /** Moves a child that still waits for its machine to another one. */
+  'route.move': { params: { id: string; jobId: string; machine: string }; reply: null };
   /** The press: covers exactly the parts and branches of the preview. */
   'route.run': {
     params: { id: string; planId: string; machines: Record<string, string> };

@@ -15,6 +15,17 @@ pub struct Ask {
     /// One machine for every part; without it, by the rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_at: Option<String>,
+    /// By job id, what the user chose.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub machines: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Move {
+    pub id: String,
+    pub job_id: String,
+    pub machine: String,
 }
 
 /// Parts that run on one machine, one after the other.

@@ -599,15 +599,23 @@ impl Service {
             Event::Line(line) if asks_about_git(line) => self.repository_of(id),
             _ => None,
         };
+        let merge = match event {
+            Event::Line(line) if asks_about_git(line) => self.merge_of(id, line),
+            _ => None,
+        };
         // Refused only when the conductor is gone or the app closes: nothing is left to tell.
         let _ = self.with(id, |conductor, now| {
             if let Some((root, _)) = &seen {
                 conductor.see_repository(root);
             }
-            Ok(match event {
+            let effects = match event {
                 Event::Line(line) => conductor.line(generation, line, now),
                 Event::Exited(words) => conductor.exited(generation, words, now),
-            })
+            };
+            if let Some((request, size)) = &merge {
+                conductor.note_ask(request, size);
+            }
+            Ok(effects)
         });
     }
 
@@ -615,6 +623,16 @@ impl Service {
     fn repository_of(&self, id: &str) -> Option<(String, Option<String>)> {
         let folder = lock(&self.state).find(id)?.folder().to_owned();
         git::repository(Path::new(&folder))
+    }
+
+    /// The request a line asks a merge with, and what that merge would bring in.
+    fn merge_of(&self, id: &str, line: &[u8]) -> Option<(String, String)> {
+        let event: serde_json::Value = serde_json::from_slice(line).ok()?;
+        let request = event["request_id"].as_str()?;
+        let command = event["request"]["input"]["command"].as_str()?;
+        let folder = lock(&self.state).find(id)?.folder().to_owned();
+        let size = crate::merge_size(Path::new(&folder), command)?;
+        Some((request.to_owned(), size))
     }
 
     /// A process that does not read its stdin: killed, and told as a crash.

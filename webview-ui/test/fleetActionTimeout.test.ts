@@ -8,7 +8,10 @@ import { createFleetStore } from '../src/company/fleet/fleetStore.js';
 function storeWith(ids: string[] = ['a1', 'a2', 'a3']) {
   const sent: ClientMessage[] = [];
   const queue = [...ids];
-  const store = createFleetStore({ send: (message) => sent.push(message), newRequestId: () => queue.shift() ?? 'x' });
+  const store = createFleetStore({
+    send: (message) => sent.push(message),
+    newRequestId: () => queue.shift() ?? 'x',
+  });
   return { store, sent };
 }
 
@@ -59,7 +62,12 @@ describe('fleet action timeout', () => {
     expect(store.getSnapshot().action).toBeNull();
     expect(store.getSnapshot().actionError).toBeNull();
 
-    store.accept({ type: 'fleetTaskCreated', requestId: 'a1', machine: 'danh', session: 'viec' } as never);
+    store.accept({
+      type: 'fleetTaskCreated',
+      requestId: 'a1',
+      machine: 'danh',
+      session: 'viec',
+    } as never);
     expect(store.getSnapshot().createdTask).toBeNull();
 
     store.wakeMachine('danh');

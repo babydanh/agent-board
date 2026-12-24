@@ -226,3 +226,41 @@ fn the_user_stops_a_part_on_another_machine_without_asking_the_engine() {
         (JobState::Wait, Some("danh3"))
     );
 }
+
+#[test]
+fn a_merge_is_asked_with_the_list_and_size_of_what_comes_in() {
+    let root = std::env::temp_dir().join(format!(
+        "pa-orchestra-merge-{}",
+        pa_os::system::random_uuid().unwrap_or_default()
+    ));
+    assert!(std::fs::create_dir_all(&root).is_ok());
+    let git = |args: &[&str]| {
+        let all = [
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let status = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(all)
+            .args(args)
+            .output()
+            .map(|out| out.status.success());
+        assert!(matches!(status, Ok(true)), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["checkout", "-q", "-b", "side"]);
+    assert!(std::fs::write(root.join("a.txt"), "1\n2\n").is_ok());
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "a"]);
+    git(&["checkout", "-q", "main"]);
+    let size = pa_orchestra::merge_size(&root, "git -C . merge --no-ff side -m x");
+    assert_eq!(size.as_deref(), Some("Gộp side: 1 tệp, +2 −0\na.txt"));
+    assert_eq!(pa_orchestra::merge_size(&root, "git merge --abort"), None);
+    assert_eq!(pa_orchestra::merge_size(&root, "git status"), None);
+    assert!(std::fs::remove_dir_all(&root).is_ok());
+}

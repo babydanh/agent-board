@@ -101,21 +101,23 @@ describe('ledger store: replies', () => {
     const { store, sent } = harness();
     store.requestOpenSpec();
     expect(sent[0]).toEqual({ type: 'ledgerOpenSpecRequest', requestId: 'r1' });
-    const changes = [{
-      repo: 'board',
-      repoName: 'Pixel Agents',
-      worktree: 'D:/repo-wt',
-      worktreeName: 'repo-wt',
-      branch: 'feat/openspec',
-      id: 'feature-one',
-      summary: 'Track OpenSpec changes.',
-      completedTasks: 1,
-      totalTasks: 2,
-      progressPercent: 50,
-      hasProposal: true,
-      hasTasks: true,
-      hasHandoff: false,
-    }];
+    const changes = [
+      {
+        repo: 'board',
+        repoName: 'Pixel Agents',
+        worktree: 'D:/repo-wt',
+        worktreeName: 'repo-wt',
+        branch: 'feat/openspec',
+        id: 'feature-one',
+        summary: 'Track OpenSpec changes.',
+        completedTasks: 1,
+        totalTasks: 2,
+        progressPercent: 50,
+        hasProposal: true,
+        hasTasks: true,
+        hasHandoff: false,
+      },
+    ];
     store.accept({ type: 'ledgerOpenSpecSnapshot', requestId: 'r1', changes });
     expect(store.getSnapshot().openSpecChanges).toEqual(changes);
 
@@ -140,7 +142,10 @@ describe('ledger store: replies', () => {
       ok: true,
       content: '# Proposal',
     });
-    expect(store.getSnapshot().openSpecFile).toMatchObject({ status: 'done', content: '# Proposal' });
+    expect(store.getSnapshot().openSpecFile).toMatchObject({
+      status: 'done',
+      content: '# Proposal',
+    });
     store.clearOpenSpecFile();
     expect(store.getSnapshot().openSpecFile).toBeNull();
   });
@@ -206,16 +211,18 @@ describe('ledger store: replies', () => {
       entries: [],
     });
     expect(store.getSnapshot().fileHistory?.requestId).toBe(requestId);
-    const entries = [{
-      ts: '2026-10-21 11:00:00',
-      sessionId: 'session-a',
-      agentKind: 'codex',
-      agentName: 'Worker',
-      branch: 'feat/a',
-      checkout: 'D:/repo-wt',
-      tool: 'apply_patch',
-      intent: 'Sửa màn hình',
-    }];
+    const entries = [
+      {
+        ts: '2026-10-21 11:00:00',
+        sessionId: 'session-a',
+        agentKind: 'codex',
+        agentName: 'Worker',
+        branch: 'feat/a',
+        checkout: 'D:/repo-wt',
+        tool: 'apply_patch',
+        intent: 'Sửa màn hình',
+      },
+    ];
     store.accept({
       type: 'ledgerFileHistory',
       requestId,

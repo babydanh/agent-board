@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::contract::route::{Ask, Group, HOME, Preview, Run, Settings, Slot};
+use pa_orchestra::contract::route::{Ask, Group, HOME, Move, Preview, Run, Settings, Slot};
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
 
@@ -31,6 +31,7 @@ const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
 const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
 const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
 const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
+const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
 const NOT_SAVED: &str = "Không lưu được cài đặt máy";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
@@ -164,7 +165,7 @@ impl Routes {
         let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
         let choice = Choice {
             run_at: ask.run_at,
-            ..Choice::default()
+            by_job: ask.machines,
         };
         let placed = route(&plan.parts, &self.places(&machines), &choice);
         let mut remote = 0;
@@ -308,6 +309,18 @@ impl Routes {
             "route.preview" => data(self.preview(request.params()?).await?),
             "route.run" => {
                 self.run(request.params()?).await?;
+                self.follow_soon();
+                Ok(Value::Null)
+            }
+            "route.move" => {
+                let Move {
+                    id,
+                    job_id,
+                    machine,
+                } = request.params()?;
+                if !is_name(&machine, "-") || !self.parts.move_to(&id, &job_id, &machine) {
+                    return Err(NOT_WAITING.to_owned());
+                }
                 self.follow_soon();
                 Ok(Value::Null)
             }

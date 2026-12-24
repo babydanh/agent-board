@@ -125,14 +125,18 @@ describe('the view adds no field OMP does not have', () => {
     ]);
     // OMP's `SessionInfo` carries no pid, heartbeat or start time, so no claim
     // about a running process can be sourced from it.
-    expect(Object.keys(row!).some((key) => /running|alive|live|pid|heartbeat|busy/i.test(key))).toBe(
-      false,
-    );
+    expect(
+      Object.keys(row!).some((key) => /running|alive|live|pid|heartbeat|busy/i.test(key)),
+    ).toBe(false);
   });
 
   it('gives a just-modified session the same status as an abandoned one', () => {
-    const [fresh] = buildOmpSessionRows([fullRecord({ id: 'fresh', modified: new Date().toISOString() })]);
-    const [stale] = buildOmpSessionRows([fullRecord({ id: 'stale', modified: '2020-01-01T00:00:00.000Z' })]);
+    const [fresh] = buildOmpSessionRows([
+      fullRecord({ id: 'fresh', modified: new Date().toISOString() }),
+    ]);
+    const [stale] = buildOmpSessionRows([
+      fullRecord({ id: 'stale', modified: '2020-01-01T00:00:00.000Z' }),
+    ]);
 
     expect(fresh!.status).toBe(stale!.status);
     expect(fresh!.statusObserved).toBe(stale!.statusObserved);
@@ -218,11 +222,15 @@ describe('parent linkage', () => {
       depth: 0,
     });
     // Still listed. Hiding it would be as much of a guess as calling it a root.
-    expect(flattenOmpSessionForest(buildOmpSessionForest([orphan])).map((r) => r.id)).toEqual(['c']);
+    expect(flattenOmpSessionForest(buildOmpSessionForest([orphan])).map((r) => r.id)).toEqual([
+      'c',
+    ]);
   });
 
   it('never parents a session to itself', () => {
-    const [self] = buildOmpSessionRows([fullRecord({ path: '/s/a.jsonl', parentSessionPath: '/s/a.jsonl' })]);
+    const [self] = buildOmpSessionRows([
+      fullRecord({ path: '/s/a.jsonl', parentSessionPath: '/s/a.jsonl' }),
+    ]);
     expect(self).toMatchObject({ parentId: null, parentReferenced: true, depth: 0 });
   });
 
@@ -231,10 +239,11 @@ describe('parent linkage', () => {
       fullRecord({ id: 'a', path: '/s/a.jsonl', parentSessionPath: '/s/b.jsonl' }),
       fullRecord({ id: 'b', path: '/s/b.jsonl', parentSessionPath: '/s/a.jsonl' }),
     ];
-    expect(flattenOmpSessionForest(buildOmpSessionForest(cyclic)).map((r) => r.id).sort()).toEqual([
-      'a',
-      'b',
-    ]);
+    expect(
+      flattenOmpSessionForest(buildOmpSessionForest(cyclic))
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['a', 'b']);
     // Depths inside a cycle are arbitrary by construction; only termination
     // and visibility are guaranteed.
     expect(buildOmpSessionRows(cyclic).every((row) => Number.isInteger(row.depth))).toBe(true);

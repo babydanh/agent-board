@@ -1014,3 +1014,131 @@
   margin: 8px 0 0;
   font-size: 12.5px;
 }
+.cv-band {
+  position: absolute;
+  border: 1px solid var(--color-hairline);
+  border-radius: 10px;
+  pointer-events: none;
+}
+.cv-band span {
+  display: block;
+  padding: 2px 8px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Over the canvas: the machines at the left, a waiting plan at the right. */
+.cv-machines,
+.cv-plan {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  box-sizing: border-box;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  border: 1px solid var(--color-hairline);
+  border-radius: 12px;
+  background: var(--color-panel);
+  font-size: 12.5px;
+}
+.cv-machines {
+  left: 8px;
+  max-width: min(280px, calc(100% - 16px));
+  padding: 4px;
+}
+.cv-machines button {
+  min-height: 30px;
+  padding: 0 12px;
+  cursor: pointer;
+  color: var(--color-text);
+  font-weight: 600;
+}
+.cv-machines ul,
+.cv-plan ol,
+.cv-plan ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-machines li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+}
+.cv-machines li > label:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.cv-machines li[data-on='false'] {
+  color: var(--color-text-muted);
+}
+.cv-machines select,
+.cv-plan select {
+  min-height: 28px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--company-radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+.cv-machines .cv-machines-wait {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.cv-plan {
+  right: 8px;
+  width: min(360px, calc(100% - 16px));
+  padding: 12px;
+}
+.cv-plan h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.cv-plan ol > li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+.cv-plan ul {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cv-plan-where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.cv-plan-where small,
+.cv-plan-note {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.cv-plan-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.cv-plan-actions button {
+  min-height: 34px;
+  padding: 0 16px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  color: var(--color-text-muted);
+}
+.cv-plan-actions button.primary {
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 600;
+}
+.cv-plan-actions button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}

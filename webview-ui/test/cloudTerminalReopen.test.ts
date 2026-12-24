@@ -49,7 +49,9 @@ describe('planReconnect (TC-CLOUDTERM-03)', () => {
     useAllTries(53);
     // ssh printed its refusal and ended within seconds: still the same failure, no new tries.
     expect(planReconnect(53, LOST, 5_000)).toBeNull();
-    expect(planReconnect(53, LOST, CLOUD_TERMINAL_STABLE_MS)).toBe(CLOUD_TERMINAL_RETRY_DELAYS_MS[0]);
+    expect(planReconnect(53, LOST, CLOUD_TERMINAL_STABLE_MS)).toBe(
+      CLOUD_TERMINAL_RETRY_DELAYS_MS[0],
+    );
   });
 
   it('counts tries per terminal, so one dying session does not use up another one', () => {
@@ -69,7 +71,10 @@ describe('fleetStore.reopenTerminal (TC-CLOUDTERM-02)', () => {
   function attachedStore() {
     const sent: ClientMessage[] = [];
     const queue = ['t1', 't2'];
-    const store = createFleetStore({ send: (message) => sent.push(message), newRequestId: () => queue.shift() ?? 'x' });
+    const store = createFleetStore({
+      send: (message) => sent.push(message),
+      newRequestId: () => queue.shift() ?? 'x',
+    });
     store.openTerminal('danh', 'heloo-74pr');
     store.accept({ type: 'fleetTerminalOpened', requestId: 't1', terminalId: 7 });
     return { store, sent };
@@ -82,7 +87,11 @@ describe('fleetStore.reopenTerminal (TC-CLOUDTERM-02)', () => {
     store.reopenTerminal();
 
     expect(store.getSnapshot().terminal).toBeNull();
-    expect(sent.at(-1)).toMatchObject({ type: 'fleetTerminalOpen', machine: 'danh', session: 'heloo-74pr' });
+    expect(sent.at(-1)).toMatchObject({
+      type: 'fleetTerminalOpen',
+      machine: 'danh',
+      session: 'heloo-74pr',
+    });
     expect(store.getSnapshot().action?.kind).toBe('terminal');
   });
 
@@ -96,7 +105,12 @@ describe('fleetStore.reopenTerminal (TC-CLOUDTERM-02)', () => {
     expect(store.getSnapshot().terminal?.terminalId).toBe(7);
     expect(sent).toHaveLength(before);
 
-    store.accept({ type: 'fleetCommandResult', requestId: 't2', ok: true, code: 'success' } as ServerMessage);
+    store.accept({
+      type: 'fleetCommandResult',
+      requestId: 't2',
+      ok: true,
+      code: 'success',
+    } as ServerMessage);
 
     // A finished wake also refreshes the machine list; the reopen is among what was sent, not necessarily last.
     const opens = sent.slice(before).filter((message) => message.type === 'fleetTerminalOpen');
@@ -112,15 +126,25 @@ describe('fleetStore.reopenTerminal (TC-CLOUDTERM-02)', () => {
     store.closeTerminal();
     const before = sent.length;
 
-    store.accept({ type: 'fleetCommandResult', requestId: 't2', ok: true, code: 'success' } as ServerMessage);
+    store.accept({
+      type: 'fleetCommandResult',
+      requestId: 't2',
+      ok: true,
+      code: 'success',
+    } as ServerMessage);
 
-    expect(sent.slice(before).filter((message) => message.type === 'fleetTerminalOpen')).toEqual([]);
+    expect(sent.slice(before).filter((message) => message.type === 'fleetTerminalOpen')).toEqual(
+      [],
+    );
     expect(store.getSnapshot().terminal).toBeNull();
   });
 
   it('does nothing when no terminal is attached', () => {
     const sent: ClientMessage[] = [];
-    const store = createFleetStore({ send: (message) => sent.push(message), newRequestId: () => 'x' });
+    const store = createFleetStore({
+      send: (message) => sent.push(message),
+      newRequestId: () => 'x',
+    });
 
     store.reopenTerminal();
 

@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
+import { machineRows } from '../src/company/canvas/machines.js';
+
+const job = (id: string, state: OrchestraJob['state'], machine?: string): OrchestraJob => ({
+  id,
+  title: id,
+  after: [],
+  state,
+  tail: [],
+  ...(machine === undefined ? {} : { machine }),
+});
+
+describe('the machines', () => {
+  it('counts what runs on each and names what waits for another one', () => {
+    const jobs = [
+      job('a', 'run'),
+      job('b', 'wait'),
+      job('c', 'run', 'danh3'),
+      job('d', 'wait', 'danh3'),
+    ];
+    const orchestra = { id: 'o1', jobs } as Orchestra;
+    const slot = (machine: string) => ({ machine, on: true, limit: 2 });
+    const [home, remote] = machineRows([slot(''), slot('danh3')], [orchestra]);
+    expect([home.running, home.waiting]).toEqual([1, []]);
+    expect(remote.running).toBe(1);
+    expect(remote.waiting).toEqual([{ id: 'o1', jobId: 'd', title: 'd' }]);
+  });
+});

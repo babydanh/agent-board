@@ -63,9 +63,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `S/machines/route.rs`
   - After: 3.1
   - Done: `cargo test -q -p pa-server --lib machines::route` exit 0 (table, one row per rule and tie).
-- [ ] 3.3 Plan shown first; the press is the consent; merging asks. Criterion: no child and no push before the press; job merge yields an ask
+- [x] 3.3 Plan shown first; the press is the consent; merging asks. Criterion: no child and no push before the press; job merge yields an ask
   - Files: `O/prompt.rs`, `O/permission.rs`, `O/conductor.rs`, new `C/PlanPanel.tsx`
   - After: 3.1, 1.3
+  - Done: `cargo test -q -p pa-orchestra` exit 0 (tests/consent.rs: no child before the press, double press refused, merge asks with file list and size), `npx vitest run` exit 0 (what the press sends and says); plan and press seen in headless Chromium with a fake InstaBox. The panel is `C/PlanPanel.tsx`.
 - [x] 3.4 Several remote children, stored, with unique names; the 120 s launcher limit no longer reports false failures. Criterion: fake fleet: two children, restart, timeout after start
   - Files: `S/machines/cloud.rs`, `S/machines.rs`, `pa-services/src/fleet/instabox.rs`
   - After: 3.2
@@ -78,9 +79,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: `fleet/cloud-giao`, `S/machines/cloud.rs`, `O/job.rs`
   - After: 3.4, 0.1
   - Done: `cargo test -q -p pa-server --lib machines::parts` exit 0 (line cut, then resumed), `node --test fleet/cloud-giao.test.mjs` exit 0. The text is read from the session transcript (`cloud-giao --tail`); omp children have none.
-- [ ] 3.7 Bands per machine on the canvas, switches, moving by drag or menu. Criterion: layout test without overlap; screenshots
+- [x] 3.7 Bands per machine on the canvas, switches, moving by drag or menu. Criterion: layout test without overlap; screenshots
   - Files: new `C/bands.ts`, `C/MachineBar.tsx`
   - After: 3.1
+  - Done: `npx vitest run` exit 0 (bands overlap nothing at 1440 and 375; counts and waiting children), screenshots 1440/768/375 taken and looked at. A waiting child is moved by the menu in `C/MachineBar.tsx` or in the plan; no drag. The band layout is in `C/canvasLayout.ts`, not `C/bands.ts`.
 
 ## 4. Talk and the Mac
 

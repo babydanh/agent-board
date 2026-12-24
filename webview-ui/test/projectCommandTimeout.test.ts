@@ -33,7 +33,13 @@ describe('project command timeout', () => {
   it('does not touch a command that was answered in time', () => {
     const store = createProjectStore({ send: () => undefined, newRequestId: () => 'd2' });
     store.deleteNode('n2');
-    store.accept({ type: 'projectCommandResult', requestId: 'd2', command: 'delete', ok: true, nodeId: 'n2' } as never);
+    store.accept({
+      type: 'projectCommandResult',
+      requestId: 'd2',
+      command: 'delete',
+      ok: true,
+      nodeId: 'n2',
+    } as never);
 
     vi.advanceTimersByTime(PROJECT_COMMAND_TIMEOUT_MS);
 
@@ -43,9 +49,15 @@ describe('project command timeout', () => {
 
 describe('projectBusyLabel', () => {
   it('names the slow write commands and ignores reads', () => {
-    expect(projectBusyLabel([{ type: 'projectNodeDelete' }, { type: 'projectTreeRequest' }])).toBe('Đang xóa khỏi danh sách…');
-    expect(projectBusyLabel([{ type: 'projectNodeCreate' }])).toBe('Đang tạo project / thêm thư mục…');
+    expect(projectBusyLabel([{ type: 'projectNodeDelete' }, { type: 'projectTreeRequest' }])).toBe(
+      'Đang xóa khỏi danh sách…',
+    );
+    expect(projectBusyLabel([{ type: 'projectNodeCreate' }])).toBe(
+      'Đang tạo project / thêm thư mục…',
+    );
     expect(projectBusyLabel([{ type: 'projectNodeMove' }])).toBe('Đang di chuyển…');
-    expect(projectBusyLabel([{ type: 'projectTreeRequest' }, { type: 'projectDiffRequest' }])).toBeNull();
+    expect(
+      projectBusyLabel([{ type: 'projectTreeRequest' }, { type: 'projectDiffRequest' }]),
+    ).toBeNull();
   });
 });

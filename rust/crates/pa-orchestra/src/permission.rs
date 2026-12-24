@@ -192,6 +192,26 @@ fn git_subcommand(rest: &[String]) -> Option<&str> {
     None
 }
 
+/// What a `git merge` in `command` merges: the first word after `merge` that is not an option.
+pub(crate) fn merged(command: &str) -> Option<String> {
+    segments(command).iter().find_map(|words| {
+        let at = words.iter().position(|word| program(word) == "git")?;
+        let rest = &words[at + 1..];
+        if git_subcommand(rest) != Some("merge") {
+            return None;
+        }
+        let mut after = rest.iter().skip_while(|word| *word != "merge").skip(1);
+        let mut valued = false;
+        after
+            .find(|word| {
+                let skip = valued || word.starts_with('-');
+                valued = ["-m", "-F", "-s", "-X"].contains(&word.as_str());
+                !skip
+            })
+            .cloned()
+    })
+}
+
 /// The lower-case name of the program a word names, without folder and `.exe`.
 fn program(word: &str) -> String {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);

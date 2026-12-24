@@ -17,6 +17,17 @@ export interface LayoutItem {
   key: string;
   size: keyof typeof HEIGHTS;
   children: LayoutItem[];
+  /** The machine it stands under; siblings of one band follow each other. */
+  band?: string;
+}
+
+/** The ground behind the siblings of one machine, with its name. */
+export interface CanvasBand {
+  key: string;
+  name: string;
+  /** The group it lies in. */
+  group: string;
+  box: Box;
 }
 
 export interface LayoutGroup {
@@ -40,6 +51,7 @@ export interface CanvasLayout {
   /** The group each item stands in. */
   groupOf: Map<string, string>;
   edges: CanvasEdge[];
+  bands: CanvasBand[];
 }
 
 const HEIGHTS = { lead: 88, face: 76, sub: 56, child: 108, work: 48 } as const;
@@ -51,6 +63,9 @@ export const GROUP_PAD = 16;
 export const REST_STRIP = 44;
 /** Between a parent and its children, which belong together. */
 const ROW_GAP = 4;
+/** Room for a band's name above its first card. */
+export const BAND_HEAD = 22;
+const BAND_PAD = 4;
 const FAMILY_GAP = 12;
 const GROUP_GAP = 32;
 /** Puts a child just right of the line that comes down from the middle of its parent's face. */
@@ -71,6 +86,7 @@ interface Placed {
   middle: number;
   box: Box;
   parent?: string;
+  band?: string;
 }
 
 interface Block<T> {
@@ -87,6 +103,7 @@ function hang(
   out: Placed[],
   depth = 0,
   parent?: string,
+  band?: string,
 ): number {
   const x = Math.min(depth, MAX_DEPTH) * INDENT;
   const height = HEIGHTS[item.size];
@@ -95,11 +112,40 @@ function hang(
     middle: FACE_MIDDLE[item.size],
     box: { x, y, width: width - x, height },
     ...(parent === undefined ? {} : { parent }),
+    ...(band === undefined ? {} : { band }),
   });
-  return item.children.reduce(
-    (bottom, child) => hang(child, width, bottom + ROW_GAP, out, depth + 1, item.key),
-    y + height,
-  );
+  let bottom = y + height;
+  let last: string | undefined;
+  for (const child of item.children) {
+    const opens = child.band !== undefined && child.band !== last;
+    const top = bottom + ROW_GAP + (opens ? BAND_HEAD : 0);
+    bottom = hang(child, width, top, out, depth + 1, item.key, child.band);
+    last = child.band;
+  }
+  return bottom;
+}
+
+/** One box per run of siblings of a band, around their cards and what hangs under them. */
+function bandsOf(placed: readonly Placed[], group: string, left: number, top: number) {
+  const bands: CanvasBand[] = [];
+  let open: { band: CanvasBand; parent?: string } | undefined;
+  for (const { key, box, parent, band } of placed) {
+    if (band === undefined) {
+      // What hangs under a card of the band is part of it.
+      if (open && parent !== open.parent) {
+        open.band.box.height = top + box.y + box.height + BAND_PAD - open.band.box.y;
+      } else open = undefined;
+      continue;
+    }
+    if (open?.band.name !== band || open.parent !== parent) {
+      const at = { x: left + box.x - BAND_PAD, y: top + box.y - BAND_HEAD };
+      const size = { width: box.width + 2 * BAND_PAD, height: 0 };
+      open = { band: { key, name: band, group, box: { ...at, ...size } }, parent };
+      bands.push(open.band);
+    }
+    open.band.box.height = top + box.y + box.height + BAND_PAD - open.band.box.y;
+  }
+  return bands;
 }
 
 /** Puts each block at the highest free place, then the leftmost, inside `maxWidth`. Keeps the order given. */
@@ -185,11 +231,13 @@ export function layoutCanvas(
   const items = new Map<string, Box>();
   const groupOf = new Map<string, string>();
   const edges: CanvasEdge[] = [];
+  const bands: CanvasBand[] = [];
   for (const { value, x, y, width, height } of world.placed) {
     boxes.set(value.id, { x, y, width, height });
     for (const family of value.families) {
       const left = x + GROUP_PAD + family.x;
       const top = y + GROUP_HEAD + family.y;
+      bands.push(...bandsOf(family.value, value.id, left, top));
       const middles = new Map(family.value.map(({ key, middle }) => [key, middle]));
       for (const { key, box } of family.value) {
         items.set(key, { ...box, x: left + box.x, y: top + box.y });
@@ -211,5 +259,6 @@ export function layoutCanvas(
     items,
     groupOf,
     edges,
+    bands,
   };
 }

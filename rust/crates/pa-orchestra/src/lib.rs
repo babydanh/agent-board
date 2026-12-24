@@ -22,6 +22,12 @@ pub mod store;
 pub mod wire;
 
 pub use conductor::RemoteUpdate;
+
+/// The list and size of what the `git merge` in `command` would bring into `folder`.
+#[must_use]
+pub fn merge_size(folder: &std::path::Path, command: &str) -> Option<String> {
+    git::coming_in(folder, &permission::merged(command)?)
+}
 pub use git::repository;
 pub use job::{Child, Made};
 pub use process::is_parents_variable;

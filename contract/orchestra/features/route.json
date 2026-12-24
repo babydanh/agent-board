@@ -3,7 +3,10 @@
     "route.preview": {
       "params": {
         "id": "o1",
-        "runAt": "danh3"
+        "runAt": "danh3",
+        "machines": {
+          "j3": "danh4"
+        }
       },
       "reply": {
         "planId": "p1",
@@ -66,6 +69,14 @@
         "machine": "danh3",
         "on": true,
         "limit": 2
+      },
+      "reply": null
+    },
+    "route.move": {
+      "params": {
+        "id": "o1",
+        "jobId": "j3",
+        "machine": "danh4"
       },
       "reply": null
     }

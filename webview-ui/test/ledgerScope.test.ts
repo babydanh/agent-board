@@ -98,14 +98,36 @@ describe('scopeLedgerView', () => {
 
 describe('scopeLedgerToFolders', () => {
   it('keeps only repos and pending checkouts under the chosen folders, not a same-prefix sibling', () => {
-    const inside = repo('V:/Duancanhan/AICheckVAR', undefined, [worktree('V:/Duancanhan/AICheckVAR', undefined)]);
-    const sibling = repo('V:/Duancanhan/AICheckVAR2', undefined, [worktree('V:/Duancanhan/AICheckVAR2', undefined)]);
+    const inside = repo('V:/Duancanhan/AICheckVAR', undefined, [
+      worktree('V:/Duancanhan/AICheckVAR', undefined),
+    ]);
+    const sibling = repo('V:/Duancanhan/AICheckVAR2', undefined, [
+      worktree('V:/Duancanhan/AICheckVAR2', undefined),
+    ]);
     const base = viewWith([inside, sibling], []);
     const view: LedgerView = {
       ...base,
       pending: [
-        { checkout: 'V:/Duancanhan/AICheckVAR', sessionId: null, branch: 'danh', dirty: 1, unpushed: 0, notInMain: 0, hasRemote: true, ts: '' },
-        { checkout: 'V:/openviking-src', sessionId: null, branch: 'main', dirty: 0, unpushed: 1, notInMain: 0, hasRemote: true, ts: '' },
+        {
+          checkout: 'V:/Duancanhan/AICheckVAR',
+          sessionId: null,
+          branch: 'danh',
+          dirty: 1,
+          unpushed: 0,
+          notInMain: 0,
+          hasRemote: true,
+          ts: '',
+        },
+        {
+          checkout: 'V:/openviking-src',
+          sessionId: null,
+          branch: 'main',
+          dirty: 0,
+          unpushed: 1,
+          notInMain: 0,
+          hasRemote: true,
+          ts: '',
+        },
       ],
     };
 

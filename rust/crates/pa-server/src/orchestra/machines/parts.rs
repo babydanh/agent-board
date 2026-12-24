@@ -162,6 +162,19 @@ impl Parts {
         self.save();
     }
 
+    /// Moves a group that has not started; `false` when the job is in no such group.
+    pub(super) fn move_to(&self, orchestra: &str, job: &str, machine: &str) -> bool {
+        let mut all = lock(&self.all);
+        let found = all.iter_mut().find(|part| {
+            let theirs = part.orchestra == orchestra && part.job_ids.iter().any(|j| j == job);
+            theirs && part.stage == Stage::Waiting
+        });
+        let moved = found.map(|part| machine.clone_into(&mut part.machine));
+        drop(all);
+        self.save();
+        moved.is_some()
+    }
+
     fn save(&self) {
         let Ok(text) = serde_json::to_vec(&*lock(&self.all)) else {
             return;

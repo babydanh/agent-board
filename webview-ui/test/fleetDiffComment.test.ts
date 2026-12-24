@@ -42,7 +42,11 @@ describe('selectFleetDiffComment', () => {
 
     expect(selector.select(0)).toBeNull();
     expect(selector.select(4, 9)).toBeNull();
-    const oversizedDiff = ['### File mới: large.ts', '+++ content begins with plus', '+'.repeat(1_300)].join('\n');
+    const oversizedDiff = [
+      '### File mới: large.ts',
+      '+++ content begins with plus',
+      '+'.repeat(1_300),
+    ].join('\n');
     const oversizedSelector = createFleetDiffCommentSelector(oversizedDiff);
     expect(oversizedSelector.select(1)).toEqual({
       file: 'large.ts',

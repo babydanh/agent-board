@@ -19,6 +19,9 @@ describe('machine silence label', () => {
   });
 
   it('an online machine keeps its plain label', () => {
-    expect(silenceLabel('online', 0, MIN)).toEqual({ text: 'Đang hoạt động', className: 'text-text-muted' });
+    expect(silenceLabel('online', 0, MIN)).toEqual({
+      text: 'Đang hoạt động',
+      className: 'text-text-muted',
+    });
   });
 });

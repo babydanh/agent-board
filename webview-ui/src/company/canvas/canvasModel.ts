@@ -96,7 +96,7 @@ export interface CanvasWork {
 }
 
 export type CanvasItem =
-  | { kind: 'face'; key: string; face: CanvasFace; children: CanvasItem[] }
+  | { kind: 'face'; key: string; face: CanvasFace; children: CanvasItem[]; band?: string }
   | { kind: 'work'; key: string; work: CanvasWork; children: CanvasItem[] };
 
 export interface CanvasGroup {
@@ -357,7 +357,8 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       model: engineName(conductor.engine ?? 'claude'),
       live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
     }),
-    children: conductor.jobs.map((job): CanvasItem => {
+    // With every child on this computer there is nothing to tell apart.
+    children: byMachine(conductor.jobs).map(({ job, band }): CanvasItem => {
       const jobId = conductorFaceId(conductor.id, job.id);
       return {
         kind: 'face',
@@ -373,9 +374,20 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
           job,
         }),
         children: [],
+        ...(band === undefined ? {} : { band }),
       };
     }),
   };
+}
+
+/** The jobs, those of one machine together; this computer's first. */
+function byMachine(jobs: readonly OrchestraJob[]) {
+  const apart = jobs.some((job) => job.machine !== undefined);
+  const placed = jobs.map((job) => ({
+    job,
+    band: apart ? (job.machine ?? 'Máy nhà') : undefined,
+  }));
+  return placed.sort((a, b) => (a.job.machine ?? '').localeCompare(b.job.machine ?? ''));
 }
 
 /** Finds the group a folder belongs to: the Project whose folder holds it, the deepest one first. */

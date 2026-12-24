@@ -37,21 +37,33 @@ function cloudMachine(): FleetMachineSnapshot {
     sessionCount: 1,
     engines: ['codex'],
     repos: [],
-    tmuxSessions: [{ name: 'cloud-codex', attached: true, idleSeconds: 5, engine: 'codex', cwd: '/work/cloud', branch: 'cloud-branch' }],
+    tmuxSessions: [
+      {
+        name: 'cloud-codex',
+        attached: true,
+        idleSeconds: 5,
+        engine: 'codex',
+        cwd: '/work/cloud',
+        branch: 'cloud-branch',
+      },
+    ],
   };
 }
 
 describe('unified agent sessions', () => {
   it('lists every local CLI kind and cloud sessions with provider, path, branch and status', () => {
-    const rows = buildUnifiedAgentSessions([
-      localSession('omp-open', 'main'),
-      localSession('claude-open', 'claude'),
-      localSession('agy-open', 'agy'),
-      localSession('codex-closed', 'codex'),
-      localSession('pi-closed', 'pi'),
-      localSession('thinkrail-closed', 'thinkrail'),
-      localSession('ended', 'closed'),
-    ], [cloudMachine()]);
+    const rows = buildUnifiedAgentSessions(
+      [
+        localSession('omp-open', 'main'),
+        localSession('claude-open', 'claude'),
+        localSession('agy-open', 'agy'),
+        localSession('codex-closed', 'codex'),
+        localSession('pi-closed', 'pi'),
+        localSession('thinkrail-closed', 'thinkrail'),
+        localSession('ended', 'closed'),
+      ],
+      [cloudMachine()],
+    );
 
     expect(rows.map((row) => [row.engine, row.machine, row.status])).toEqual([
       ['omp', 'local', 'running'],
@@ -74,14 +86,20 @@ describe('unified agent sessions', () => {
   });
 
   it('filters by provider and machine without dropping ended sessions', () => {
-    const rows = buildUnifiedAgentSessions([
-      localSession('codex-local', 'codex'),
-      localSession('pi-local', 'pi'),
-    ], [cloudMachine()]);
+    const rows = buildUnifiedAgentSessions(
+      [localSession('codex-local', 'codex'), localSession('pi-local', 'pi')],
+      [cloudMachine()],
+    );
 
-    expect(filterUnifiedAgentSessions(rows, { engine: 'codex', machine: 'instabox-1' }).map((row) => row.sessionId))
-      .toEqual(['cloud-codex']);
-    expect(filterUnifiedAgentSessions(rows, { engine: 'pi', machine: 'local' }).map((row) => row.sessionId))
-      .toEqual(['pi-local']);
+    expect(
+      filterUnifiedAgentSessions(rows, { engine: 'codex', machine: 'instabox-1' }).map(
+        (row) => row.sessionId,
+      ),
+    ).toEqual(['cloud-codex']);
+    expect(
+      filterUnifiedAgentSessions(rows, { engine: 'pi', machine: 'local' }).map(
+        (row) => row.sessionId,
+      ),
+    ).toEqual(['pi-local']);
   });
 });
