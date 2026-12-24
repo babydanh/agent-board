@@ -102,6 +102,11 @@ impl Translator {
                 json!({ "type": "prompt", "message": message, "streamingBehavior": "followUp" });
             return Some(prompt.to_string());
         }
+        if line["request"]["subtype"] == "stop_task" {
+            let cancel = json!({ "type": "cancel_subagent", "id": line["request_id"],
+                "subagentId": line["request"]["task_id"] });
+            return Some(cancel.to_string());
+        }
         let response = &line["response"];
         let id = response["request_id"].as_str()?;
         let dialog = self.dialogs.remove(id)?;
@@ -133,6 +138,12 @@ impl Translator {
             Some("extension_ui_request") => self.on_dialog(&frame, &mut turned),
             Some("response") if frame["command"] == "get_state" => {
                 self.on_state(&frame["data"], &mut turned);
+            }
+            Some("response") if frame["command"] == "cancel_subagent" => {
+                if frame["success"] == false || frame["data"]["cancelled"] == false {
+                    turned.events.push(json!({ "type": "control_response",
+                        "response": { "subtype": "error", "request_id": frame["id"] } }));
+                }
             }
             Some("subagent_lifecycle") => self.on_subagent(&frame["payload"], &mut turned),
             Some("subagent_event") => {

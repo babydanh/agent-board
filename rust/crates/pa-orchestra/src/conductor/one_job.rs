@@ -1,0 +1,121 @@
+//! What the user does to one job: stop it, drop it, go on with it.
+
+use serde_json::{Value, json};
+
+use super::{Conductor, Effect, MAX_QUEUED, NO_JOB, TOO_MANY};
+use crate::wire::{ChatBody, JobState, LogKind};
+
+const NOT_RUNNING: &str = "Việc này không chạy";
+const NOT_STOPPED: &str = "Chỉ làm tiếp việc đã dừng hoặc lỗi";
+const STOP_REFUSED: &str = "Không dừng được việc";
+/// Starts the `request_id` of a stop, so its refusal is told from other answers.
+const STOP_PREFIX: &str = "stop-";
+
+impl Conductor {
+    /// Stops one job; the others go on. A planned one is dropped.
+    ///
+    /// # Errors
+    /// There is no such job, or it does not run.
+    pub fn stop_job(&mut self, id: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
+        let job = self.jobs.iter_mut().find(|job| job.wire.id == id);
+        let job = job.ok_or(NO_JOB)?;
+        if job.wire.state == JobState::Wait {
+            job.end(JobState::Stopped, now);
+            let title = job.wire.title.clone();
+            return Ok(self.tell_dropped(&title));
+        }
+        if !job.wire.state.is_active() {
+            return Err(NOT_RUNNING);
+        }
+        // A second press while the first is on its way.
+        if job.stopping {
+            return Ok(Vec::new());
+        }
+        let task = job.task.clone().ok_or(NOT_RUNNING)?;
+        job.stopping = true;
+        let line = json!({ "type": "control_request", "request_id": format!("{STOP_PREFIX}{task}"),
+            "request": { "subtype": "stop_task", "task_id": task } });
+        Ok(self.write(line.to_string()))
+    }
+
+    /// Only a live process can still start a planned part.
+    fn tell_dropped(&mut self, title: &str) -> Vec<Effect> {
+        self.changed();
+        if self.process.as_ref().is_none_or(|p| p.closing) {
+            return Vec::new();
+        }
+        let words = format!("Người dùng đã bỏ phần \"{title}\": đừng chạy phần này.");
+        self.deliver(user_line(&words))
+    }
+
+    /// Claude Code (or omp) could not stop a job: the user hears it and may press again.
+    pub(super) fn on_response(&mut self, event: &Value, now: i64) {
+        let response = &event["response"];
+        let task = response["request_id"].as_str();
+        let Some(task) = task.and_then(|id| id.strip_prefix(STOP_PREFIX)) else {
+            return;
+        };
+        if response["subtype"] != "error" {
+            return;
+        }
+        let job = self
+            .jobs
+            .iter_mut()
+            .find(|j| j.task.as_deref() == Some(task));
+        let Some(job) = job else { return };
+        job.stopping = false;
+        let title = job.wire.title.clone();
+        self.fail(&format!("{STOP_REFUSED} \"{title}\""), now);
+    }
+
+    /// Asks the conductor to go on with a stopped or failed job. It waits until its subagent starts.
+    ///
+    /// # Errors
+    /// There is no such job, it is not stopped or failed, or too much waits already.
+    pub fn continue_job(&mut self, id: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
+        if self.queued.len() >= MAX_QUEUED {
+            return Err(TOO_MANY);
+        }
+        let active = self.is_active();
+        let job = self.jobs.iter_mut().find(|job| job.wire.id == id);
+        let job = job.ok_or(NO_JOB)?;
+        if !matches!(job.wire.state, JobState::Stopped | JobState::Failed) {
+            return Err(NOT_STOPPED);
+        }
+        let title = job.wire.title.clone();
+        let words = going_on(&title, job.task.as_deref(), job.wire.branch.as_deref());
+        job.wire.state = JobState::Wait;
+        job.wire.ended_at = None;
+        job.wire.error = None;
+        job.stopping = false;
+        job.tool_use = None;
+        job.log(LogKind::User, "Làm tiếp", now);
+        if !active {
+            self.start_turn();
+        }
+        self.error = None;
+        self.signed_out = false;
+        let text = format!("Làm tiếp: {title}");
+        self.say(ChatBody::User { text }, now);
+        Ok(self.deliver(user_line(&words)))
+    }
+}
+
+fn going_on(title: &str, task: Option<&str>, branch: Option<&str>) -> String {
+    let mut words = format!("Làm tiếp phần \"{title}\" đã dừng hoặc lỗi.");
+    if let Some(task) = task {
+        words.push_str(&format!(
+            " Nếu còn agent {task} thì gửi tiếp cho nó bằng SendMessage; nếu không thì mở agent mới với đúng tên phần đó."
+        ));
+    }
+    if let Some(branch) = branch {
+        words.push_str(&format!(
+            " Việc đã commit nằm ở nhánh {branch}: làm tiếp từ commit cuối của nhánh đó, đừng làm lại từ đầu."
+        ));
+    }
+    words
+}
+
+fn user_line(words: &str) -> String {
+    json!({ "type": "user", "message": { "role": "user", "content": words } }).to_string()
+}

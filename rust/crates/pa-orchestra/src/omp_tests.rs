@@ -365,3 +365,28 @@ fn a_command_omp_answers_itself_ends_the_turn() {
     from(&mut t, &json!({ "type": "agent_start" }));
     assert_eq!(from(&mut t, &answered).events, Vec::<Value>::new());
 }
+
+#[test]
+fn a_stop_of_one_task_cancels_that_subagent() {
+    let mut t = ready();
+    let line = json!({ "type": "control_request", "request_id": "stop-7",
+        "request": { "subtype": "stop_task", "task_id": "0-Scout" } });
+    let sent: Value =
+        serde_json::from_str(&t.turn_out(line.to_string()).unwrap_or_default()).unwrap_or_default();
+    assert_eq!(
+        sent,
+        json!({ "type": "cancel_subagent", "id": "stop-7", "subagentId": "0-Scout" })
+    );
+    // omp says it could not: told like a refusal of Claude Code.
+    for refused in [
+        json!({ "type": "response", "id": "stop-7", "command": "cancel_subagent", "success": false, "error": "x" }),
+        json!({ "type": "response", "id": "stop-7", "command": "cancel_subagent", "success": true, "data": { "cancelled": false } }),
+    ] {
+        let events = from(&mut t, &refused).events;
+        assert_eq!(events[0]["type"], "control_response", "{refused}");
+        assert_eq!(events[0]["response"]["subtype"], "error");
+        assert_eq!(events[0]["response"]["request_id"], "stop-7");
+    }
+    let done = json!({ "type": "response", "id": "stop-7", "command": "cancel_subagent", "success": true, "data": { "cancelled": true } });
+    assert_eq!(from(&mut t, &done).events, Vec::<Value>::new());
+}

@@ -5,6 +5,7 @@ pub const CONDUCTOR: &str = "\
 You are the conductor of this project: the user talks only to you, in a small app that shows each of \
 your subagents as a job. Answer in the user's language, in a few plain sentences.
 
+- When the user stops or drops a part, do not start it again unless they ask.
 - Do small work yourself. Split work only when it has separate parts, into at most 3 subagents at once.
 - Parts that touch the same file run one after the other, never at the same time.
 - In a git project, give each part that edits files and runs beside another one \
@@ -29,6 +30,7 @@ mention it.";
 pub const CONDUCTOR_OMP: &str = "\
 You are a conductor: the user gives you work in one project folder and follows it on a board.
 - Do small work yourself.
+- When the user stops or drops a part, do not start it again unless they ask.
 - Split work with separate parts into at most 3 parallel subagents with one `task` call, and give \
 each task a short description. Parts that touch the same file run one after the other.
 - Before you push, deploy or merge, ask the user with the `ask` tool.

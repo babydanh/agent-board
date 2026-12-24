@@ -17,6 +17,8 @@ use crate::wire::{
 };
 use crate::{omp, permission, plan};
 
+mod one_job;
+
 const MAX_JOBS: usize = 40;
 /// Background commands remembered at once.
 const MAX_COMMANDS: usize = 100;
@@ -642,6 +644,12 @@ impl Conductor {
         let jobs_ran = self.jobs.iter().any(|job| job.wire.state.is_active());
         let unanswered = process.busy || !process.unconfirmed.is_empty();
         let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
+        let detail = detail.trim();
+        let gap = if detail.is_empty() { "" } else { ": " };
+        let why = format!("{ENDED_EARLY}{gap}{detail}");
+        for job in self.jobs.iter_mut().filter(|j| j.wire.state.is_active()) {
+            job.blame(Some(&why));
+        }
         self.end_all(JobState::Failed, now);
         self.changed();
         // omp refuses to start on a session it has no file for.
@@ -652,9 +660,7 @@ impl Conductor {
             self.session = None;
         }
         if interrupted {
-            let detail = detail.trim();
-            let gap = if detail.is_empty() { "" } else { ": " };
-            self.fail(&format!("{ENDED_EARLY}{gap}{detail}"), now);
+            self.fail(&why, now);
         }
         if self.queued.is_empty() {
             return Vec::new();
@@ -688,6 +694,7 @@ impl Conductor {
                     self.withdraw(|ask| ask.request_id == id);
                 }
             }
+            Some("control_response") => self.on_response(&event, now),
             Some("result") => return self.on_result(&event, now),
             _ => {}
         }
@@ -720,6 +727,9 @@ impl Conductor {
                     Some("killed" | "stopped") => JobState::Stopped,
                     _ => JobState::Failed,
                 };
+                if state == JobState::Failed {
+                    self.jobs[at].blame(event["summary"].as_str());
+                }
                 self.end_job(at, state, now);
             }
             _ => {}
@@ -941,6 +951,7 @@ impl Conductor {
             {
                 let failed = block["is_error"] == true;
                 let state = if failed {
+                    self.jobs[at].blame(Some(&job::result_text(&block["content"])));
                     JobState::Failed
                 } else {
                     JobState::Done

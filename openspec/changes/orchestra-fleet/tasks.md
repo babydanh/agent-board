@@ -17,9 +17,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: `core/src/orchestra.ts`, `O/wire.rs`
   - After: 0.1
   - Done: `cargo test -q -p pa-orchestra` exit 0, `npx vitest run test/orchestra/contract.test.ts` 1 passed, `tsc -b` exit 0 (child history stays in the saved record; the page reads it through `tidy.list`).
-- [ ] 1.2 Stop and continue one child in both engines; it ends as stopped, not failed. Criterion: conductor tests on the written line and end state
+- [x] 1.2 Stop and continue one child in both engines; it ends as stopped, not failed. Criterion: conductor tests on the written line and end state
   - Files: `O/conductor.rs`, `O/omp.rs`, `O/service.rs`
   - After: 1.1
+  - Done: `cargo test -q -p pa-orchestra` exit 0; real `claude` 2.1.354 and `omp` 18.11.2 against `mock_api.py` (`real_cli --ignored one_claude` / `one_omp`), both 1 passed: one subagent stopped, the other done.
 - [ ] 1.3 Child history with folder and branch survives turns and restarts. Criterion: save and restore test
   - Files: `O/conductor.rs`, `O/job.rs`, `O/store.rs`
   - After: 1.2

@@ -948,3 +948,126 @@ fn an_omp_session_that_is_gone_is_not_resumed_again() {
         "{effects:?}"
     );
 }
+
+// ---- one job ----
+
+/// A conductor with two running background jobs, and their ids.
+fn two_jobs() -> (Conductor, u64, String, String) {
+    let (mut c, generation) = running();
+    feed(&mut c, generation, &started("1", "Read a"), 3);
+    feed(&mut c, generation, &started("2", "Read b"), 3);
+    let jobs = c.view().jobs;
+    (c, generation, jobs[0].id.clone(), jobs[1].id.clone())
+}
+
+fn states(c: &Conductor) -> Vec<JobState> {
+    c.view().jobs.iter().map(|job| job.state).collect()
+}
+
+#[test]
+fn stopping_one_job_names_its_task_and_leaves_the_other_running() {
+    let (mut c, generation, first, _) = two_jobs();
+    let lines = written(&c.stop_job(&first, 4).unwrap());
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["type"], "control_request");
+    assert_eq!(
+        lines[0]["request"],
+        json!({ "subtype": "stop_task", "task_id": "task1" })
+    );
+    // A second press says nothing more.
+    assert_eq!(
+        written(&c.stop_job(&first, 5).unwrap()),
+        Vec::<Value>::new()
+    );
+    feed(&mut c, generation, &ended("1", "stopped"), 6);
+    assert_eq!(states(&c), [JobState::Stopped, JobState::Run]);
+    assert_eq!(c.view().jobs[0].error, None);
+}
+
+#[test]
+fn a_stopped_foreground_job_is_not_told_as_failed() {
+    let (mut c, generation) = running();
+    let mut start = started("1", "Read a");
+    start["is_backgrounded"] = json!(false);
+    feed(&mut c, generation, &start, 3);
+    let id = c.view().jobs[0].id.clone();
+    c.stop_job(&id, 4).unwrap();
+    let refused = json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_result", "tool_use_id": "tool1", "content": "stopped", "is_error": true }] } });
+    feed(&mut c, generation, &refused, 5);
+    assert_eq!(states(&c), [JobState::Stopped]);
+}
+
+#[test]
+fn a_stop_claude_refuses_is_told_and_can_be_pressed_again() {
+    let (mut c, generation, first, _) = two_jobs();
+    let id = written(&c.stop_job(&first, 4).unwrap())[0]["request_id"].clone();
+    let refused = json!({ "type": "control_response",
+        "response": { "subtype": "error", "request_id": id, "error": "no such task" } });
+    feed(&mut c, generation, &refused, 5);
+    assert_eq!(states(&c), [JobState::Run, JobState::Run]);
+    assert!(c.view().error.is_some());
+    assert_eq!(written(&c.stop_job(&first, 6).unwrap()).len(), 1);
+}
+
+#[test]
+fn only_a_job_that_runs_or_waits_can_be_stopped() {
+    let (mut c, generation, first, _) = two_jobs();
+    feed(&mut c, generation, &ended("1", "completed"), 4);
+    assert!(c.stop_job(&first, 5).is_err());
+    assert!(c.stop_job("j99", 5).is_err());
+}
+
+#[test]
+fn dropping_a_planned_job_tells_the_conductor_not_to_start_it() {
+    let (mut c, generation) = running();
+    let plan = "```plan\n[{\"id\":\"1\",\"title\":\"Soát lại\",\"after\":[]}]\n```";
+    feed(&mut c, generation, &say(plan), 3);
+    let id = c.view().jobs[0].id.clone();
+    let lines = written(&c.stop_job(&id, 4).unwrap());
+    let words = lines[0]["message"]["content"].as_str().unwrap();
+    assert!(words.contains("Soát lại"), "{words}");
+    assert_eq!(states(&c), [JobState::Stopped]);
+}
+
+#[test]
+fn going_on_keeps_the_job_and_its_next_start_takes_it_back() {
+    let (mut c, generation, first, second) = two_jobs();
+    feed(&mut c, generation, &ended("1", "stopped"), 4);
+    feed(&mut c, generation, &ended("2", "completed"), 4);
+    feed(&mut c, generation, &result(), 5);
+    let lines = written(&c.continue_job(&first, 6).unwrap());
+    let words = lines[0]["message"]["content"].as_str().unwrap();
+    assert!(
+        words.contains("Read a") && words.contains("task1"),
+        "{words}"
+    );
+    let jobs = c.view().jobs;
+    assert_eq!(jobs.len(), 1, "finished ones leave with the old turn");
+    assert_eq!(
+        (jobs[0].id.as_str(), jobs[0].state),
+        (first.as_str(), JobState::Wait)
+    );
+    feed(&mut c, generation, &started("1", "Read a"), 7);
+    let jobs = c.view().jobs;
+    assert_eq!(
+        (jobs[0].id.as_str(), jobs[0].state),
+        (first.as_str(), JobState::Run)
+    );
+    // Running or done jobs are not gone on with.
+    assert!(c.continue_job(&first, 8).is_err());
+    assert!(c.continue_job(&second, 8).is_err());
+}
+
+#[test]
+fn a_failed_job_keeps_why() {
+    let (mut c, generation, _, _) = two_jobs();
+    let mut failed = ended("1", "failed");
+    failed["summary"] = json!("2 test hỏng");
+    feed(&mut c, generation, &failed, 4);
+    assert_eq!(c.view().jobs[0].error.as_deref(), Some("2 test hỏng"));
+    // A crash is the reason of what still ran.
+    c.exited(generation, "mã 137", 5);
+    let why = c.view().jobs[1].error.clone().unwrap();
+    assert!(why.contains("mã 137"), "{why}");
+}

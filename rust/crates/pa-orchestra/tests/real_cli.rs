@@ -330,3 +330,109 @@ async fn an_omp_subagents_push_asks_and_the_answer_reaches_it() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Two subagents that each wait in a command; one is stopped, the other ends as done.
+async fn stop_one_of_two(service: &std::sync::Arc<Service>, view: &mut View, start: String) {
+    let mut log = Vec::new();
+    service.run(send(start)).await.unwrap();
+    let both = until(service, view, &mut log, |o| {
+        o.jobs.len() == 2 && o.jobs.iter().all(|job| !job.tail.is_empty())
+    })
+    .await;
+    let stop = Command::StopJob {
+        id: "o1".to_owned(),
+        job_id: both.jobs[0].id.clone(),
+    };
+    service.run(stop).await.unwrap();
+    let done = until(service, view, &mut log, |o| {
+        o.state == OrchestraState::Idle && o.jobs.iter().all(|job| !job.state.is_active())
+    })
+    .await;
+    let states: Vec<JobState> = done.jobs.iter().map(|job| job.state).collect();
+    assert_eq!(states, [JobState::Stopped, JobState::Done], "{done:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the claude command line and the mock API"]
+async fn one_claude_subagent_is_stopped_and_the_other_goes_on() {
+    assert!(
+        std::env::var("ANTHROPIC_BASE_URL")
+            .unwrap_or_default()
+            .starts_with("http://127.0.0.1:")
+            && std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
+        "only against the mock, with a config of its own"
+    );
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-stop-{id}"));
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    let sources = ["--setting-sources", "project"].map(str::to_owned);
+    let service = Service::start(Config {
+        file: root.join("orchestra.json"),
+        claude: "claude".into(),
+        extra_args: sources.to_vec(),
+        idle: Duration::from_mins(1),
+        omp: None,
+        sessions: None,
+    });
+    let service = service.await.unwrap();
+    let mut view = service.view();
+    let folder = root.join("project").to_string_lossy().into_owned();
+    let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
+    service
+        .run(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+    let inner = json!([
+        [["Bash", { "command": "sleep 20", "description": "d" }]],
+        ["ok"]
+    ]);
+    let agent = |name: &str| {
+        json!(["Agent", { "description": name, "prompt": script(&inner),
+            "subagent_type": "general-purpose", "run_in_background": true }])
+    };
+    let steps = json!([[agent("Một"), agent("Hai")], ["Chờ."], ["Xong."], ["Xong."]]);
+    stop_one_of_two(&service, &mut view, script(&steps)).await;
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the omp command line and the mock API"]
+async fn one_omp_subagent_is_stopped_and_the_other_goes_on() {
+    let local = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
+    let home = std::env::var("HOME").unwrap_or_default();
+    assert!(
+        local.starts_with("http://127.0.0.1:") && home.contains("omp-probe-home"),
+        "only against the mock, with a home of its own"
+    );
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-omp-stop-{id}"));
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    let service = Service::start(Config {
+        file: root.join("orchestra.json"),
+        claude: "claude".into(),
+        extra_args: Vec::new(),
+        idle: Duration::from_mins(1),
+        omp: Some(OmpProgram {
+            program: "omp".into(),
+            args: Vec::new(),
+        }),
+        sessions: None,
+    });
+    let service = service.await.unwrap();
+    let mut view = service.view();
+    let folder = root.join("project").to_string_lossy().into_owned();
+    let create = json!({ "type": "create", "name": "Cáo", "folder": folder, "engine": "omp" });
+    service
+        .run(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+    let inner = json!([[["bash", { "command": "sleep 20", "i": "wait" }]], ["ok"]]);
+    let task = |name: &str| json!({ "name": name, "task": script(&inner), "description": name });
+    let call =
+        json!({ "agent": "task", "context": "c", "i": "x", "tasks": [task("Mot"), task("Hai")] });
+    let steps = json!([[["task", call]], ["Chờ."], ["Xong."], ["Xong."]]);
+    stop_one_of_two(&service, &mut view, script(&steps)).await;
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

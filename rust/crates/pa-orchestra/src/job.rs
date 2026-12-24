@@ -23,6 +23,8 @@ pub struct Entry {
     pub tool_use: Option<String>,
     /// Claude goes on while it runs, so its end comes as a notification.
     pub background: bool,
+    /// The user asked to stop it, so however it ends it was stopped.
+    pub stopping: bool,
     log: VecDeque<LogLine>,
     last_seq: u64,
 }
@@ -34,6 +36,7 @@ impl Entry {
             task: None,
             tool_use: None,
             background: true,
+            stopping: false,
             log: VecDeque::new(),
             last_seq: 0,
         }
@@ -60,9 +63,27 @@ impl Entry {
         self.wire.state = JobState::Run;
         self.wire.started_at.get_or_insert(now);
         self.wire.ended_at = None;
+        self.wire.error = None;
+        self.stopping = false;
+    }
+
+    /// Keeps why it failed; an empty reason says nothing.
+    pub fn blame(&mut self, why: Option<&str>) {
+        let why = why.map(str::trim).filter(|why| !why.is_empty());
+        if let Some(why) = why {
+            self.wire.error = Some(clip(why, TAIL_BYTES));
+        }
     }
 
     pub fn end(&mut self, state: JobState, now: i64) {
+        let state = if std::mem::take(&mut self.stopping) {
+            JobState::Stopped
+        } else {
+            state
+        };
+        if state != JobState::Failed {
+            self.wire.error = None;
+        }
         self.wire.state = state;
         if self.wire.started_at.is_some() {
             self.wire.ended_at = Some(now);

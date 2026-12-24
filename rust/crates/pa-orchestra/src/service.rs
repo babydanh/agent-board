@@ -219,9 +219,15 @@ impl Service {
                 self.with(&id, |conductor, _| conductor.answer(&ask_id, &values))
             }
             Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
-            Command::StopJob { .. } | Command::ContinueJob { .. } | Command::Fresh { .. } => {
-                Err(NOT_BUILT.to_owned())
+            Command::StopJob { id, job_id } => {
+                self.with(&id, |conductor, now| conductor.stop_job(&job_id, now))
             }
+            Command::ContinueJob { id, job_id } => {
+                // Going on may start a process on a session taken over.
+                self.check_session(&id).await?;
+                self.with(&id, |conductor, now| conductor.continue_job(&job_id, now))
+            }
+            Command::Fresh { .. } => Err(NOT_BUILT.to_owned()),
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
         }
     }

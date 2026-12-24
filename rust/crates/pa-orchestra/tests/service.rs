@@ -793,3 +793,22 @@ async fn a_conductor_uses_the_account_chosen_for_it_in_a_new_conversation() {
     assert!(lab.service.choose_account("o1", None).is_err(), "it works");
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_for_one_job_reaches_the_conductor() {
+    let lab = Lab::new(LONG).await;
+    let id = || "o1".to_owned();
+    for command in [
+        Command::StopJob {
+            id: id(),
+            job_id: "j9".to_owned(),
+        },
+        Command::ContinueJob {
+            id: id(),
+            job_id: "j9".to_owned(),
+        },
+    ] {
+        assert_eq!(lab.run(command).await.unwrap_err(), "Không thấy việc này");
+    }
+    lab.end().await;
+}
