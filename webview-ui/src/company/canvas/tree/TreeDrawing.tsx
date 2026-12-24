@@ -7,6 +7,7 @@ import type {
   OrchestraTreeBranch,
   OrchestraTreeFile,
 } from '../../../../../core/src/orchestra.js';
+import { normalizeCheckoutPath } from '../../ledger/ledgerSelection.js';
 import { layoutFileTree, type TreeRow } from './treeLayout.js';
 
 interface Props {
@@ -37,6 +38,14 @@ function facts({ branch, hidden }: TreeRow, who: readonly string[]): string {
 
 export function TreeDrawing({ graph, width, sessions, onBranch, onFile }: Props) {
   const tree = useMemo(() => layoutFileTree(graph, width), [graph, width]);
+  // git and the ledger may spell one folder with other slashes or letter case.
+  const who = useMemo(
+    () =>
+      new Map(
+        Object.entries(sessions).map(([path, names]) => [normalizeCheckoutPath(path), names]),
+      ),
+    [sessions],
+  );
   return (
     <>
       <div className="cv-tree" style={{ width, height: tree.height }}>
@@ -56,7 +65,9 @@ export function TreeDrawing({ graph, width, sessions, onBranch, onFile }: Props)
               onClick={() => onBranch(row.branch)}
             >
               <b>{row.branch.name}</b>
-              <small>{facts(row, sessions[row.branch.worktree ?? ''] ?? [])}</small>
+              <small>
+                {facts(row, who.get(normalizeCheckoutPath(row.branch.worktree ?? '')) ?? [])}
+              </small>
             </button>
             {row.leaves.map(({ file, x, y }) => (
               <button

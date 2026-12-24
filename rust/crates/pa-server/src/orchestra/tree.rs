@@ -81,7 +81,7 @@ async fn heads(dir: &Path) -> Result<Vec<Head>, String> {
         match heads.iter_mut().find(|head| Some(&*head.name) == branch) {
             Some(head) => head.worktree = Some(folder.into()),
             None => heads.push(Head {
-                name: commit.chars().take(8).collect(),
+                name: detached_name(commit, Path::new(folder), &heads),
                 commit: commit.to_owned(),
                 worktree: Some(folder.into()),
                 detached: true,
@@ -89,6 +89,16 @@ async fn heads(dir: &Path) -> Result<Vec<Head>, String> {
         }
     }
     Ok(heads)
+}
+
+/// The short commit, with the folder's name when another worktree stands on the same one.
+fn detached_name(commit: &str, folder: &Path, heads: &[Head]) -> String {
+    let short: String = commit.chars().take(8).collect();
+    if heads.iter().all(|head| head.name != short) {
+        return short;
+    }
+    let folder = folder.file_name().unwrap_or_default().to_string_lossy();
+    format!("{short} ({folder})")
 }
 
 /// The commit each commit came from first.
@@ -338,6 +348,12 @@ mod tests {
             &["worktree", "add", "-q", "--detach", loose.to_str().unwrap()],
         );
 
+        let twin = root.join("twin");
+        git(
+            &work,
+            &["worktree", "add", "-q", "--detach", twin.to_str().unwrap()],
+        );
+
         let graph = graph(&work).await.unwrap();
         let by = |name: &str| graph.branches.iter().find(|b| b.name == name).unwrap();
         assert_eq!(graph.base, "main");
@@ -359,6 +375,14 @@ mod tests {
                 .iter()
                 .any(|b| b.detached && b.worktree.is_some())
         );
+        let names: Vec<&str> = graph
+            .branches
+            .iter()
+            .filter(|b| b.detached)
+            .map(|b| b.name.as_str())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1], "two worktrees on one commit");
 
         let ask = |branch: &str, path: &str| OfFile {
             folder: work.to_string_lossy().into_owned(),

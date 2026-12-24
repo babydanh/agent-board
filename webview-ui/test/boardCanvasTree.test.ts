@@ -64,7 +64,7 @@ describe('the tree of a repository', () => {
   it('names the sessions of a worktree and each leaf by its file', () => {
     const graph: OrchestraGraph = {
       base: 'main',
-      branches: [branch('main'), { ...branch('feat/x', 'main', 1), worktree: '/w/x' }],
+      branches: [branch('main'), { ...branch('feat/x', 'main', 1), worktree: '\\W\\x' }],
       more: 2,
     };
     const html = renderToStaticMarkup(
@@ -72,6 +72,7 @@ describe('the tree of a repository', () => {
         graph,
         width: 1440,
         sessions: { '/w/x': ['Claude 1'] },
+        // git and the ledger may spell one folder differently.
         onBranch: () => {},
         onFile: () => {},
       }),

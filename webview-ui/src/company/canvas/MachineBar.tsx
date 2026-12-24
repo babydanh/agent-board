@@ -3,7 +3,7 @@
  * shows, the server follows the parts that run elsewhere.
  */
 
-import { useState } from 'react';
+import { useRef,useState } from 'react';
 
 import type { Orchestra, OrchestraMachineSlot } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
@@ -75,16 +75,22 @@ function Rows({ client, orchestras }: Props) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState('');
   const slots = data?.machines ?? [];
+  const latest = useRef(slots);
+  latest.current = slots;
   // Alone, this computer has nothing to choose between.
   if (slots.length < 2) return null;
   const say = (result: { ok: boolean; message?: string }) =>
     setFailed(result.ok ? '' : (result.message ?? ''));
   // Shown at once: the server pushes only every so often, and the next press builds on this one.
   const flip = (slot: OrchestraMachineSlot) => {
-    const next = slots.map((one) => (one.machine === slot.machine ? slot : one));
-    set({ machines: next });
+    const withSlot = (list: OrchestraMachineSlot[], put: OrchestraMachineSlot) =>
+      list.map((one) => (one.machine === put.machine ? put : one));
+    const old = slots.find((one) => one.machine === slot.machine) ?? slot;
+    latest.current = withSlot(slots, slot);
+    set({ machines: latest.current });
     void client.request('route.switch', slot).then((result) => {
-      if (!result.ok) set({ machines: slots });
+      // Only the refused one goes back: a later press on another stays.
+      if (!result.ok) set({ machines: withSlot(latest.current, old) });
       say(result);
     });
   };

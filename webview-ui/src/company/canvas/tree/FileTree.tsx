@@ -66,8 +66,17 @@ function Detail({
   onClose: () => void;
 }) {
   const { branch, file, diff } = open;
+  const box = useRef<HTMLElement>(null);
+  // The pressed button may be inside the box that is drawn anew: the keyboard stays in the box.
+  useEffect(() => box.current?.focus({ preventScroll: true }), [branch.name, file?.path]);
   return (
-    <section className="cv-tree-detail" aria-label={file?.path ?? branch.name}>
+    <section
+      ref={box}
+      tabIndex={-1}
+      className="cv-tree-detail"
+      aria-label={file?.path ?? branch.name}
+      onKeyDown={(event) => event.key === 'Escape' && onClose()}
+    >
       <header>
         <b>{file ? `${branch.name} · ${file.path}` : branch.name}</b>
         <button type="button" aria-label="Đóng diff" onClick={onClose}>
@@ -123,7 +132,14 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch }
   const { ref, width } = useWidth();
   const [open, setOpen] = useState<(Open & { folder: string }) | null>(null);
   const asked = useRef('');
+  /** The leaf or branch pressed last, where the keyboard goes back to. */
+  const opener = useRef<HTMLElement | null>(null);
+  const remember = () => {
+    const at = document.activeElement as HTMLElement | null;
+    if (at && !at.closest('.cv-tree-detail')) opener.current = at;
+  };
   const openFile = async (branch: OrchestraTreeBranch, file: OrchestraTreeFile) => {
+    remember();
     const key = `${folder}\n${branch.name}\n${file.path}`;
     asked.current = key;
     setOpen({ folder, branch, file, diff: {} });
@@ -135,9 +151,16 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch }
     setOpen({ folder, branch, file, diff });
   };
   const openBranch = (branch: OrchestraTreeBranch) => {
+    remember();
     asked.current = '';
     setOpen({ folder, branch, diff: {} });
     if (branch.worktree) onBranch(folder, branch.worktree);
+  };
+  const closeDetail = () => {
+    // An answer still on its way must not open it again.
+    asked.current = '';
+    setOpen(null);
+    opener.current?.focus();
   };
   if (!repo) return <p>Chưa có repo nào được quét.</p>;
   return (
@@ -154,9 +177,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch }
           Đọc lại cây
         </button>
       </header>
-      {open?.folder === folder && (
-        <Detail open={open} onFile={openFile} onClose={() => setOpen(null)} />
-      )}
+      {open?.folder === folder && <Detail open={open} onFile={openFile} onClose={closeDetail} />}
       {!data && <p role="status">{problem ?? 'Đang đọc git…'}</p>}
       {data && width > 0 && (
         <TreeDrawing

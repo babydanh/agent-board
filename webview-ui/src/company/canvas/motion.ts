@@ -31,27 +31,31 @@ interface Leaving {
 const SECONDS = 0.35;
 const EASE = 'power2.out';
 
-export function motionPlan(
-  before: ReadonlyMap<string, Point>,
-  after: ReadonlyMap<string, Point>,
-  parents: ReadonlyMap<string, string>,
-): { moves: Move[]; leaving: Leaving[] } {
+/** Where the cards stand and which card each one hangs from. */
+interface Picture {
+  places: ReadonlyMap<string, Point>;
+  parents: ReadonlyMap<string, string>;
+}
+
+export function motionPlan(was: Picture, now: Picture): { moves: Move[]; leaving: Leaving[] } {
+  const { places: before } = was;
+  const { places: after, parents } = now;
   const moves: Move[] = [];
   const leaving: Leaving[] = [];
   // The first picture is just there.
   if (before.size === 0) return { moves, leaving };
   const shift = (from: Point, to: Point) => ({ dx: from.x - to.x, dy: from.y - to.y });
   for (const [key, box] of after) {
-    const was = before.get(key);
+    const old = before.get(key);
     const parent = after.get(parents.get(key) ?? '');
-    if (was && (was.x !== box.x || was.y !== box.y))
-      moves.push({ key, ...shift(was, box), appears: false });
-    else if (!was && parent) moves.push({ key, ...shift(parent, box), appears: true });
+    if (old && (old.x !== box.x || old.y !== box.y))
+      moves.push({ key, ...shift(old, box), appears: false });
+    else if (!old && parent) moves.push({ key, ...shift(parent, box), appears: true });
   }
-  for (const [key, was] of before) {
-    const into = parents.get(key) ?? '';
+  for (const [key, at] of before) {
+    const into = was.parents.get(key) ?? '';
     const parent = after.get(into);
-    if (!after.has(key) && parent) leaving.push({ key, into, ...shift(parent, was) });
+    if (!after.has(key) && parent) leaving.push({ key, into, ...shift(parent, at) });
   }
   return { moves, leaving };
 }
@@ -140,8 +144,9 @@ export function useMotion(
   places: ReadonlyMap<string, Point>,
   parents: ReadonlyMap<string, string>,
 ) {
-  const last = useRef<{ places: ReadonlyMap<string, Point>; cards: Cards }>({
+  const last = useRef<Picture & { cards: Cards }>({
     places: new Map(),
+    parents: new Map(),
     cards: new Map(),
   });
   // A line of text changes the layout object but no place: that must not cut a movement short.
@@ -149,15 +154,15 @@ export function useMotion(
   useLayoutEffect(() => {
     if (!root.current) return undefined;
     const cards: Cards = new Map(
-      Array.from(root.current.querySelectorAll<HTMLElement>('[data-key]'), (card) => [
+      Array.from(root.current.querySelectorAll<HTMLElement>('.cv-slot[data-key]'), (card) => [
         card.dataset.key ?? '',
         card,
       ]),
     );
     const before = last.current;
-    last.current = { places, cards };
+    last.current = { places, parents, cards };
     if (quiet()) return undefined;
-    const plan = motionPlan(before.places, places, parents);
+    const plan = motionPlan(before, { places, parents });
     const moves = new Map(plan.moves.map((move) => [move.key, move]));
     const ghosts = sendBack(cards, before.cards, plan.leaving);
     const draw = frame(cards, moves, wiresOf(root.current, moves, parents));

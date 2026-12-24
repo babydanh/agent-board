@@ -4,16 +4,20 @@ import { motionPlan, stands, wireTransform } from '../src/company/canvas/motion.
 
 const box = (x: number, y: number) => ({ x, y, width: 100, height: 40 });
 const map = (entries: Record<string, ReturnType<typeof box>>) => new Map(Object.entries(entries));
+// The picture drawn now knows nothing of the card that left: only the one before does.
+const parentsBefore = new Map([
+  ['child', 'lead'],
+  ['gone', 'lead'],
+]);
 const parents = new Map([
   ['child', 'lead'],
   ['new', 'lead'],
-  ['gone', 'lead'],
 ]);
 
 describe('what moves when the layout changes', () => {
   const before = map({ lead: box(0, 0), child: box(0, 100), gone: box(200, 100) });
   const after = map({ lead: box(50, 0), child: box(50, 200), new: box(250, 100) });
-  const plan = motionPlan(before, after, parents);
+  const plan = motionPlan({ places: before, parents: parentsBefore }, { places: after, parents });
 
   it('starts a moved card where it was and a new child at its parent', () => {
     expect(plan.moves).toEqual([
@@ -28,8 +32,9 @@ describe('what moves when the layout changes', () => {
   });
 
   it('moves nothing on the first picture or when nothing changed', () => {
-    expect(motionPlan(new Map(), after, parents)).toEqual({ moves: [], leaving: [] });
-    expect(motionPlan(after, after, parents)).toEqual({ moves: [], leaving: [] });
+    const now = { places: after, parents };
+    expect(motionPlan({ places: new Map(), parents }, now)).toEqual({ moves: [], leaving: [] });
+    expect(motionPlan(now, now)).toEqual({ moves: [], leaving: [] });
   });
 });
 

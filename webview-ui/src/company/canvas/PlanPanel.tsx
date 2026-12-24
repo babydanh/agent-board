@@ -91,7 +91,7 @@ export function PlanPanel({ client, orchestra }: Props) {
               <select
                 aria-label={`Máy cho ${titles.get(group.jobIds[0])}`}
                 value={group.machine ?? ''}
-                disabled={busy || !fresh}
+                disabled={busy}
                 onChange={(event) => move(group.jobIds, event.target.value)}
               >
                 <option value="">Máy nhà</option>
