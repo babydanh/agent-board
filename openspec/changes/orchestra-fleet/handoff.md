@@ -67,6 +67,16 @@ otherwise, but the home owner should look:
 - Text page: cards without the machine label of the mock.
 - Git tree: much plainer drawing (no leaf colours per kind of change, no search box, no legend,
   "main" is not labelled on the trunk).
+- Plan (mock: opened by sending a message, `mock/plan-1440.png` and `-375`): both show parts, machine,
+  model, reason, "main is not touched" and the run/drop buttons. The app has no number or face per
+  row, no close button, the button says "Chạy" without the count, and parts sharing files are one row.
+  A part's model cannot be changed in the plan (the model is shown, the spec asks no more). No "✕"
+  per row: one child is dropped with "Dừng" on its waiting card. The app shows more than the mock:
+  the exact branch names and the text each machine will get. The mock docks the panel full height;
+  at 375 it is a bottom sheet there and a top panel in the app.
+- Clean-up: same two lists, ticks, sizes, reasons and "Dọn N, trả lại …" button. The app has no face
+  per row, adds project and branch to each reason and a "Đóng" button, and lacks the mock's line
+  "Xoá worktree và nhánh đã gộp. Lịch sử chat vẫn giữ. N con đang chạy không bị đụng."
 - A stopped child's card can show the engine's English refusal text as its last line.
 - Once, under load, pressing "Dừng" showed "Chưa gửi được, bấm lại nhé" (the link dropped);
   three later runs stopped the child.
@@ -116,8 +126,14 @@ ledger tabs stay, the default tab is now "Cây"). No e2e spec names the new tab.
 - Outside the change: a clock-tick race in the fleet test was fixed (`8428c472`).
 - Tests changed because behaviour changed: client log test (several logs); silent-merge tests
   (every merge asks); parts test; new-session test (account ''); plan panel test (two branches);
-  motion and tree tests (review findings); the remote stop test (a stop no longer removes the
-  folder: removing it took ignored files with it).
+  motion and tree tests (review findings); the remote stop test (below).
+- `a_stopped_part_is_closed_even_when_its_folder_must_stay` had an assertion turned around: it
+  expected a stop to call `cleanTask`, it now expects no `cleanTask`. The test was written in this
+  change (`467ecda5`, not in `5a51b840`) and recorded my own first choice, not a requirement. That
+  choice broke the spec requirement "remove only merged and clean leftovers, after showing the list":
+  a stop removed the remote folder with no list, and the script's dirty check does not see ignored
+  files. The security review found it. The new assertion is the stricter one. Cost: the folder of a
+  stopped part stays on the machine until removed from the Cloud page.
 - Stopping a part no longer removes the remote folder. Stopping one part of a group that shares
   files ends the whole group, and the card says so.
 - No "Chạy ở" field in the new-session form; the plan panel offers the machine.
