@@ -15,11 +15,12 @@ Windows installer is left to the home machine (no webkit and no Windows here).
 ## Commits
 
 `git log --oneline 5a51b840..HEAD`. One or more per task, then the review fixes:
-`8fc2f4f2`, `44a0bd81`, `19f4a3ad`, `80b64e4a`, `3e11a1a1`.
+`8fc2f4f2`, `44a0bd81`, `19f4a3ad`, `80b64e4a`, `3e11a1a1`, `7c4daf21`.
 
 ## Final check
 
-Run on `3e11a1a1` (the commits after it only change files under `openspec/`). All exit 0.
+Run on `7c4daf21` and again on the last commit (which only changes files under `openspec/`).
+All exit 0.
 
 | Command | Result |
 | --- | --- |
@@ -98,8 +99,11 @@ ledger tabs stay, the default tab is now "Cây"). No e2e spec names the new tab.
 - Frame criterion: with the frame limit on, even a blank page on this machine draws only
   82-85 % of frames under 20 ms. Measured with the limit off instead: 99.1 % of 12685 frames
   under 20 ms with 40 live cards, max 25.5 ms. Not measured on a real screen.
-- `work_items::real_ports::tests::a_reverse_call_should_tell_node_how_long_its_key_may_be_sent_again`
-  (not touched by this change) fails now and then; it passed on the next run.
+- `a_reverse_call_should_tell_node_how_long_its_key_may_be_sent_again` failed now and then. Cause:
+  this VM's monotonic clock runs up to 24 ms backwards between cores, so the time left came out
+  longer than the whole wait. Fixed by clamping it (`7c4daf21`); 8 runs in a row passed after.
+- `fleet::cloud::tests::callers_at_the_same_time_should_share_one_account_listing` failed once in a
+  full check on a loaded machine. Not reproduced in 48 further runs; cause not known.
 - Some tests were written together with their code, not seen failing first (placement table,
   clean-up, mail, tree, part of SSH, most of the first and second rounds of review fixes).
 - Disk `/data` had about 550 MB free at the end (below the 1 GB of GOAL.md); builds went to
