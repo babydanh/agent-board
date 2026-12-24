@@ -7,6 +7,7 @@
 mod accounts;
 pub mod conductor;
 pub mod contract;
+mod defaults;
 mod git;
 mod job;
 mod lines;

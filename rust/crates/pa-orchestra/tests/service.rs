@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pa_orchestra::contract::defaults::Defaults;
 use pa_orchestra::service::{Config, OmpProgram, Service, SessionCheck, View};
 use pa_orchestra::wire::{
     ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
@@ -847,5 +848,49 @@ async fn a_removed_conductors_worktrees_are_still_known_as_made_here() {
     lab.service.shutdown().await;
     let again = Service::start(config(&lab.root, LONG)).await.unwrap();
     assert_eq!(again.made(), before);
+    again.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_starts_from_the_remembered_defaults() {
+    let lab = Lab::new(LONG).await;
+    let chosen = Defaults {
+        model: Some("sonnet".to_owned()),
+        ask_plan: false,
+        ..Defaults::default()
+    };
+    lab.service.set_defaults(chosen.clone()).await.unwrap();
+    for bad in ["--dangerously-skip-permissions", "a b", ""] {
+        let bad = Defaults {
+            model: Some(bad.to_owned()),
+            ..Defaults::default()
+        };
+        assert!(lab.service.set_defaults(bad).await.is_err());
+    }
+    assert_eq!(lab.service.defaults(), chosen);
+    std::fs::create_dir_all(lab.root.join("khác")).unwrap();
+    let create = |model: Option<&str>| Command::Create {
+        name: "Sơn Ca".to_owned(),
+        folder: lab.root.join("khác").to_string_lossy().into_owned(),
+        engine: None,
+        account: None,
+        machine: None,
+        model: model.map(str::to_owned),
+    };
+    assert!(lab.run(create(Some("-x"))).await.is_err());
+    lab.run(create(None)).await.unwrap();
+    assert_eq!(
+        lab.service.orchestra("o2").unwrap().model.as_deref(),
+        Some("sonnet")
+    );
+    // The one made before keeps the program's own.
+    assert_eq!(lab.service.orchestra("o1").unwrap().model, None);
+    lab.service.shutdown().await;
+    let again = Service::start(config(&lab.root, LONG)).await.unwrap();
+    assert_eq!(again.defaults(), chosen);
+    assert_eq!(
+        again.orchestra("o2").unwrap().model.as_deref(),
+        Some("sonnet")
+    );
     again.shutdown().await;
 }

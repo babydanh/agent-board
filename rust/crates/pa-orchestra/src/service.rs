@@ -18,6 +18,8 @@ use tokio::task::JoinHandle;
 use crate::accounts::{self, Chosen};
 use crate::conductor::{Conductor, Effect};
 use crate::contract::accounts::Accounts;
+use crate::contract::defaults::Defaults;
+use crate::defaults;
 use crate::git;
 use crate::job::Made;
 pub use crate::process::OmpProgram;
@@ -191,16 +193,19 @@ impl Service {
                 engine,
                 account,
                 machine: None,
-                model: _,
+                model,
             } => {
-                let engine = engine.unwrap_or(Engine::Claude);
+                let chosen = self.starting(engine, account, model);
+                let (engine, account, model) = chosen;
                 if engine == Engine::Omp && self.config.omp.is_none() {
                     return Err(NO_OMP.to_owned());
                 }
+                let model = model.as_deref().map(defaults::model).transpose()?;
                 let account = self.account(engine, account.as_deref())?;
                 let id = self.create(&name, folder, None).await?;
                 self.with(&id, |conductor, _| {
                     conductor.set_engine(engine);
+                    conductor.set_model(model);
                     conductor.choose_account(account)
                 })
             }
@@ -286,6 +291,43 @@ impl Service {
 
     fn account(&self, engine: Engine, id: Option<&str>) -> Result<Option<Chosen>, &'static str> {
         accounts::chosen(&self.beside(accounts::FILE), engine, id)
+    }
+
+    /// What a new session starts with: what was asked, else the defaults. The default account and
+    /// model belong to the default program, so another program takes neither.
+    fn starting(
+        &self,
+        engine: Option<Engine>,
+        account: Option<String>,
+        model: Option<String>,
+    ) -> (Engine, Option<String>, Option<String>) {
+        let defaults = self.defaults();
+        let usual = defaults.engine.unwrap_or(Engine::Claude);
+        let engine = engine.unwrap_or(usual);
+        if engine != usual {
+            return (engine, account, model);
+        }
+        (
+            engine,
+            account.or(defaults.account),
+            model.or(defaults.model),
+        )
+    }
+
+    /// What a new session starts from, and the app's own switches.
+    #[must_use]
+    pub fn defaults(&self) -> Defaults {
+        defaults::load(&self.beside(defaults::FILE))
+    }
+
+    /// # Errors
+    /// The model is no model's name, or the file cannot be written.
+    pub async fn set_defaults(&self, chosen: Defaults) -> Result<(), String> {
+        chosen.model.as_deref().map(defaults::model).transpose()?;
+        let path = self.beside(defaults::FILE);
+        let saved = tokio::task::spawn_blocking(move || defaults::save(&path, &chosen)).await;
+        let saved = saved.map_err(io::Error::other).flatten();
+        saved.map_err(|error| error.to_string())
     }
 
     /// A file of this app beside `orchestra.json`.
@@ -471,6 +513,7 @@ impl Service {
     ) -> Option<Handle> {
         let conductor = state.find(id)?;
         let folder = PathBuf::from(conductor.folder());
+        let model = conductor.model().map(str::to_owned);
         let program = match (conductor.engine(), &self.config.omp) {
             (Engine::Omp, Some(omp)) => Program::Omp {
                 omp: omp.clone(),
@@ -493,6 +536,7 @@ impl Service {
             program,
             folder,
             resume,
+            model,
             extra_args: self.config.extra_args.clone(),
         };
         // One process per conversation: the new one waits for the end of the old one.

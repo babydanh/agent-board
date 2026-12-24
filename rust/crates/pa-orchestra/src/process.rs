@@ -90,6 +90,8 @@ pub struct Launch {
     pub folder: PathBuf,
     /// The conversation to continue; `None` opens a new one.
     pub resume: Option<String>,
+    /// Without it, the program's own.
+    pub model: Option<String>,
     pub extra_args: Vec<String>,
 }
 
@@ -223,6 +225,9 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
             let mut command = Command::new(program);
             let args = arguments(resume).map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
+            if let Some(model) = &launch.model {
+                command.args(["--model", model]);
+            }
             if let Some(folder) = account {
                 command.env("CLAUDE_CONFIG_DIR", folder);
                 for login in LOGIN_VARIABLES {
@@ -255,6 +260,9 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
                 .args(["--append-system-prompt", prompt::CONDUCTOR_OMP]);
             if let Some(session) = resume {
                 command.args(["--resume", session]);
+            }
+            if let Some(model) = &launch.model {
+                command.args(["--model", model]);
             }
             for (name, _) in std::env::vars_os() {
                 if name.to_str().is_some_and(is_board_variable) {
@@ -417,6 +425,43 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_chosen_model_is_named_to_either_program() {
+        let gate = std::env::temp_dir().join(format!("pa-model-{}.ts", std::process::id()));
+        let claude = || Program::Claude {
+            program: "claude".into(),
+            account: None,
+        };
+        let omp = || Program::Omp {
+            omp: OmpProgram {
+                program: "omp".into(),
+                args: Vec::new(),
+            },
+            gate: gate.clone(),
+        };
+        for program in [claude(), omp(), claude(), omp()].into_iter().enumerate() {
+            let (at, program) = program;
+            let model = (at < 2).then(|| "sonnet".to_owned());
+            let launch = Launch {
+                program,
+                folder: PathBuf::new(),
+                resume: None,
+                model,
+                extra_args: Vec::new(),
+            };
+            let command = command_line(&launch)
+                .await
+                .unwrap_or_else(|why| panic!("{why}"));
+            let args: Vec<_> = command.as_std().get_args().collect();
+            let named = args.windows(2).any(|pair| pair == ["--model", "sonnet"]);
+            assert_eq!(named, at < 2, "{args:?}");
+            assert_eq!(args.contains(&"--model".as_ref()), at < 2);
+        }
+        for file in [gate.with_extension("yml"), gate] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    #[tokio::test]
     async fn a_chosen_account_is_not_overruled_by_an_inherited_login() {
         for (account, removed) in [(None, 0), (Some("C:/work-login".to_owned()), 3)] {
             let launch = Launch {
@@ -426,6 +471,7 @@ mod tests {
                 },
                 folder: PathBuf::new(),
                 resume: None,
+                model: None,
                 extra_args: Vec::new(),
             };
             let command = command_line(&launch)

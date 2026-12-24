@@ -92,6 +92,8 @@ pub struct Saved {
     taken: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     history: Vec<Child>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 #[derive(Debug)]
@@ -147,6 +149,8 @@ pub struct Conductor {
     /// The session was started elsewhere and has not gone on here yet.
     taken: bool,
     history: Vec<Child>,
+    /// The model the program is started with; without it, its own.
+    model: Option<String>,
 }
 
 impl Conductor {
@@ -172,6 +176,7 @@ impl Conductor {
             account: None,
             taken: false,
             history: Vec::new(),
+            model: None,
         })
     }
 
@@ -230,6 +235,7 @@ impl Conductor {
             account: saved.account,
             taken: saved.taken,
             history,
+            model: saved.model,
         }
     }
 
@@ -249,6 +255,7 @@ impl Conductor {
             account: self.account.clone(),
             taken: self.taken,
             history: self.history.clone(),
+            model: self.model.clone(),
         }
     }
 
@@ -261,6 +268,18 @@ impl Conductor {
     /// Set once, before the first message.
     pub fn set_engine(&mut self, engine: Engine) {
         self.engine = (engine != Engine::Claude).then_some(engine);
+        self.changed();
+    }
+
+    /// The model the program is started with.
+    #[must_use]
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    /// Set when the conductor is made, before its first process.
+    pub fn set_model(&mut self, model: Option<String>) {
+        self.model = model;
         self.changed();
     }
 
@@ -399,7 +418,7 @@ impl Conductor {
                 name: one.name.clone(),
             }),
             machine: None,
-            model: None,
+            model: self.model.clone(),
             ask: self.ask_of(None),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),

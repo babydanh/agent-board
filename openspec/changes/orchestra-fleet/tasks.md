@@ -36,9 +36,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 
 ## 2. Sessions
 
-- [ ] 2.1 Remembered defaults and `--model`. Criterion: argument list tests
+- [x] 2.1 Remembered defaults and `--model`. Criterion: argument list tests
   - Files: new `O/defaults.rs`, `O/process.rs`
   - After: 1.1
+  - Done: `cargo test -q -p pa-orchestra` exit 0 (argument lists for both programs, defaults across a restart, bad model refused), clippy exit 0.
 - [ ] 2.2 New-session form, fresh session, end session, settings. Criterion: form reducer test; screenshots
   - Files: new `C/NewSession.tsx`, `C/Settings.tsx`
   - After: 2.1
