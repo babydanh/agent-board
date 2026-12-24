@@ -1,0 +1,67 @@
+//! Where the parts of an approved plan run.
+#![expect(missing_docs, reason = "documented in core/src/orchestra.ts")]
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// The machine name of this computer in [`Run`] and [`Slot`].
+pub const HOME: &str = "";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub id: String,
+    /// One machine for every part; without it, by the rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_at: Option<String>,
+}
+
+/// Parts that run on one machine, one after the other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Group {
+    pub job_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    pub reason: String,
+    /// The branch a press would push for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub plan_id: String,
+    pub groups: Vec<Group>,
+    /// Machines a part can be moved to, beside this computer.
+    pub machines: Vec<String>,
+    pub commits: u32,
+    pub uncommitted: u32,
+    /// Why nothing can go to another machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub plan_id: String,
+    /// By job id, what the user chose instead of the preview.
+    pub machines: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slot {
+    pub machine: String,
+    pub on: bool,
+    /// Children at once.
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub machines: Vec<Slot>,
+}

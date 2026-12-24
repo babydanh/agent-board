@@ -39,6 +39,21 @@ export interface OrchestraJob {
   error?: string;
   /** The machine it runs on; without it, this computer. */
   machine?: string;
+  /** Why it was put there. */
+  reason?: string;
+}
+
+/** One part of a plan the user has not answered. */
+export interface OrchestraPlanPart {
+  jobId: string;
+  title: string;
+  /** Jobs it follows. */
+  after: string[];
+  /** Files it says it will change. */
+  files: string[];
+  heavy: boolean;
+  /** It needs this computer. */
+  home: boolean;
 }
 
 export type OrchestraChatItem =
@@ -63,6 +78,8 @@ export interface Orchestra {
   model?: string;
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
+  /** The parts that wait for the user to press run; no child starts before. */
+  plan?: { planId: string; parts: OrchestraPlanPart[] };
   /** Jobs of the current turn and any still active, in start order. */
   jobs: OrchestraJob[];
   chat: OrchestraChatItem[];
@@ -106,6 +123,8 @@ export type OrchestraClientMessage = { commandId: string } & (
     }
   | { type: 'rename'; id: string; name: string }
   | { type: 'remove'; id: string }
+  /** The plan is not wanted: none of its parts starts. */
+  | { type: 'dropPlan'; id: string; planId: string }
   /** With `jobId` the conductor is told the message is about that job. */
   | { type: 'send'; id: string; text: string; jobId?: string }
   | { type: 'answer'; id: string; askId: string; values: string[] }
@@ -311,6 +330,38 @@ export interface OrchestraMachineWork {
   message?: string;
 }
 
+/* Where the parts of a plan run */
+
+/** Parts that run on one machine, one after the other. */
+export interface OrchestraRouteGroup {
+  jobIds: string[];
+  /** Without it, this computer. */
+  machine?: string;
+  reason: string;
+  /** The branch a press would push for it; no other one is pushed, never main. */
+  branch?: string;
+}
+
+export interface OrchestraRoutePreview {
+  planId: string;
+  groups: OrchestraRouteGroup[];
+  /** Machines a part can be moved to, beside this computer. */
+  machines: string[];
+  /** Commits and uncommitted files of the project; the latter stay here. */
+  commits: number;
+  uncommitted: number;
+  /** Why nothing can go to another machine. */
+  trouble?: string;
+}
+
+export interface OrchestraMachineSlot {
+  /** '' is this computer. */
+  machine: string;
+  on: boolean;
+  /** Children at once. */
+  limit: number;
+}
+
 /* F9 library */
 
 export interface OrchestraLibraryItem {
@@ -422,6 +473,15 @@ export interface OrchestraRequests {
     params: { id: string; machine: string; text: string };
     reply: OrchestraMachinePlan;
   };
+  /** Where the parts of the waiting plan would run; nothing is sent. */
+  'route.preview': { params: { id: string; runAt?: string }; reply: OrchestraRoutePreview };
+  /** The press: covers exactly the parts and branches of the preview. */
+  'route.run': {
+    params: { id: string; planId: string; machines: Record<string, string> };
+    reply: null;
+  };
+  'route.settings': { params: NoParams; reply: { machines: OrchestraMachineSlot[] } };
+  'route.switch': { params: OrchestraMachineSlot; reply: null };
   /** The user said yes to the plan. */
   'machines.give': { params: { planId: string }; reply: null };
   'library.list': {

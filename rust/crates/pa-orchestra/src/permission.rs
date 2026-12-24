@@ -33,7 +33,10 @@ const COMMAND_RULES: [&str; 15] = [
     "*credentials*",
 ];
 /// File and other rules; `//` starts at the root of any drive.
-const OTHER_RULES: [&str; 6] = [
+const OTHER_RULES: [&str; 8] = [
+    // Starting a child: the app answers, by the plan the user approved.
+    "Agent",
+    "Task",
     "Read(//**/.env*)",
     "Edit(//**/.env*)",
     "Read(//**/*credentials*)",
@@ -594,6 +597,7 @@ mod tests {
             "Bash(git * push)",
             "PowerShell(git push *)",
             "Read(//**/.env*)",
+            "Agent",
         ] {
             assert!(rules.iter().any(|r| r == rule), "{rule}");
         }

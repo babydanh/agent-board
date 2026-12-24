@@ -6,6 +6,9 @@ const OPEN: &str = "```plan";
 const CLOSE: &str = "```";
 /// Entries of one plan that are kept.
 const MAX_ENTRIES: usize = 20;
+/// Files of one entry that are kept, and their length.
+const MAX_FILES: usize = 50;
+const MAX_FILE: usize = 200;
 
 /// One planned part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +19,12 @@ pub struct Entry {
     pub title: String,
     /// Ids of the earlier entries it follows.
     pub after: Vec<String>,
+    /// Files it says it will change.
+    pub files: Vec<String>,
+    /// It says it takes long.
+    pub heavy: bool,
+    /// It needs this computer.
+    pub home: bool,
 }
 
 /// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
@@ -55,9 +64,20 @@ fn entries(block: &str) -> Vec<Entry> {
             id,
             title: title.to_owned(),
             after,
+            files: files(&item["files"]),
+            heavy: item["heavy"] == true,
+            home: item["home"] == true,
         });
     }
     plan
+}
+
+fn files(list: &Value) -> Vec<String> {
+    let names = list.as_array().into_iter().flatten();
+    let names = names
+        .filter_map(Value::as_str)
+        .filter(|name| name.len() <= MAX_FILE);
+    names.take(MAX_FILES).map(str::to_owned).collect()
 }
 
 fn name(id: &Value) -> String {

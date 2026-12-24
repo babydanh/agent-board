@@ -118,6 +118,7 @@ impl Entry {
             branch: None,
             error: None,
             machine: None,
+            reason: None,
         })
     }
 

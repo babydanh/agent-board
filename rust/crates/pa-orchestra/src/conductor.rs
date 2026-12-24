@@ -17,6 +17,7 @@ use crate::wire::{
 };
 use crate::{omp, permission, plan};
 
+mod consent;
 mod history;
 mod one_job;
 
@@ -151,6 +152,7 @@ pub struct Conductor {
     history: Vec<Child>,
     /// The model the program is started with; without it, its own.
     model: Option<String>,
+    consent: consent::Consent,
 }
 
 impl Conductor {
@@ -205,7 +207,10 @@ impl Conductor {
     pub fn restore(saved: Saved) -> Self {
         let history = history::restored(saved.history);
         let jobs = saved.jobs.into_iter().map(|mut job| {
-            if matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask) {
+            // What runs on another machine goes on without this app.
+            if job.machine.is_none()
+                && matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask)
+            {
                 job.state = JobState::Stopped;
             }
             job.ask = None;
@@ -243,6 +248,7 @@ impl Conductor {
             taken: saved.taken,
             history,
             model: saved.model,
+            consent: consent::Consent::default(),
         }
     }
 
@@ -427,6 +433,7 @@ impl Conductor {
             machine: None,
             model: self.model.clone(),
             ask: self.ask_of(None),
+            plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),
         }
@@ -447,7 +454,8 @@ impl Conductor {
     }
 
     fn state(&self) -> OrchestraState {
-        if !self.asks.is_empty() {
+        let busy = self.process.as_ref().is_some_and(|p| p.busy) || !self.queued.is_empty();
+        if !self.asks.is_empty() || (self.consent.pending().is_some() && !busy) {
             OrchestraState::Asking
         } else if self.is_active() {
             OrchestraState::Running
@@ -538,7 +546,10 @@ impl Conductor {
 
     /// Finished jobs belong to the turn before; planned ones may still come.
     fn start_turn(&mut self) {
-        self.keep_jobs(|job| job.wire.state == JobState::Wait);
+        self.keep_jobs(|job| {
+            job.wire.state == JobState::Wait
+                || (job.wire.machine.is_some() && job.wire.state.is_active())
+        });
         self.ended.clear();
         self.follows.clear();
     }
@@ -664,9 +675,13 @@ impl Conductor {
     fn end_all(&mut self, state: JobState, now: i64) {
         self.asks.clear();
         self.owners.clear();
+        let planned = self.consent.pending().is_some();
         for at in 0..self.jobs.len() {
             let job = &mut self.jobs[at];
             match job.wire.state {
+                // Another machine has it, or the user has not answered the plan yet.
+                _ if job.wire.machine.is_some() => continue,
+                JobState::Wait if planned => continue,
                 JobState::Run | JobState::Ask => job.end(state, now),
                 // What was asked of it still waits for the next process.
                 JobState::Wait if job.resuming && !self.queued.is_empty() => continue,
@@ -952,7 +967,7 @@ impl Conductor {
     fn on_words(&mut self, text: &str, now: i64) {
         let (shown, planned) = plan::take(text);
         if !planned.is_empty() {
-            self.on_plan(planned);
+            self.on_plan(&planned);
         }
         let shown = shown.trim();
         if !shown.is_empty() {
@@ -962,9 +977,10 @@ impl Conductor {
     }
 
     /// A new plan replaces what is left of the one before.
-    fn on_plan(&mut self, planned: Vec<plan::Entry>) {
+    fn on_plan(&mut self, planned: &[plan::Entry]) {
         self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming);
         let mut ids: HashMap<String, String> = HashMap::new();
+        let mut jobs = Vec::new();
         for entry in planned {
             let id = self.new_id('j');
             let after = entry
@@ -974,8 +990,10 @@ impl Conductor {
                 .collect();
             self.jobs
                 .push(Entry::waiting(id.clone(), &entry.title, after));
-            ids.insert(entry.id, id);
+            jobs.push(id.clone());
+            ids.insert(entry.id.clone(), id);
         }
+        self.offer_plan(planned, &jobs);
         self.drop_old_jobs();
         self.changed();
     }
@@ -1049,6 +1067,9 @@ impl Conductor {
         let request = &event["request"];
         if request["subtype"] != "can_use_tool" {
             return self.write(question::unsupported(request_id));
+        }
+        if let Some(answer) = self.gate_child(request_id, request) {
+            return answer;
         }
         if !permission::needs_user(request) || self.merges_own_job(request) {
             return self.write(question::allow(request_id, &request["input"]));

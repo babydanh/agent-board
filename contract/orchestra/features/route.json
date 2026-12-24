@@ -1,0 +1,74 @@
+{
+  "requests": {
+    "route.preview": {
+      "params": {
+        "id": "o1",
+        "runAt": "danh3"
+      },
+      "reply": {
+        "planId": "p1",
+        "groups": [
+          {
+            "jobIds": [
+              "j1",
+              "j2"
+            ],
+            "reason": "Cần máy này"
+          },
+          {
+            "jobIds": [
+              "j3"
+            ],
+            "machine": "danh3",
+            "reason": "Việc nặng",
+            "branch": "orch/cao-1"
+          }
+        ],
+        "machines": [
+          "danh3",
+          "danh4"
+        ],
+        "commits": 2,
+        "uncommitted": 1,
+        "trouble": "Chưa cài InstaBox"
+      }
+    },
+    "route.run": {
+      "params": {
+        "id": "o1",
+        "planId": "p1",
+        "machines": {
+          "j3": "danh4",
+          "j1": ""
+        }
+      },
+      "reply": null
+    },
+    "route.settings": {
+      "params": {},
+      "reply": {
+        "machines": [
+          {
+            "machine": "",
+            "on": true,
+            "limit": 3
+          },
+          {
+            "machine": "danh3",
+            "on": false,
+            "limit": 2
+          }
+        ]
+      }
+    },
+    "route.switch": {
+      "params": {
+        "machine": "danh3",
+        "on": true,
+        "limit": 2
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

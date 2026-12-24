@@ -1,0 +1,170 @@
+//! No child starts before the user presses run, and the press covers exactly what was shown.
+
+use pa_orchestra::conductor::{Conductor, Effect};
+use pa_orchestra::wire::{JobState, OrchestraState};
+use serde_json::{Value, json};
+
+const PLAN: &str = "Chia 2 phần.\n```plan\n[{\"id\":\"1\",\"title\":\"Sửa lỗi\",\"files\":[\"a.rs\"],\"home\":true},\
+{\"id\":\"2\",\"title\":\"Chạy test\",\"after\":[\"1\"],\"heavy\":true}]\n```";
+
+fn feed(c: &mut Conductor, generation: u64, event: &Value) -> Vec<Effect> {
+    c.line(generation, event.to_string().as_bytes(), 2)
+}
+
+fn running() -> (Conductor, u64) {
+    let mut c = Conductor::new("o1", "Cáo", "C:/work/sporto", 0);
+    let effects = c.send("Chào", None, 1).unwrap_or_default();
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    (c, *generation)
+}
+
+fn planned() -> (Conductor, u64) {
+    let (mut c, generation) = running();
+    let words = json!({ "type": "assistant", "message": { "role": "assistant",
+        "content": [{ "type": "text", "text": PLAN }] } });
+    feed(&mut c, generation, &words);
+    (c, generation)
+}
+
+fn written(effects: &[Effect]) -> String {
+    let lines = effects.iter().filter_map(|effect| match effect {
+        Effect::Write { line, .. } => Some(line.as_str()),
+        _ => None,
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// What the app answers when the model asks to start a subagent: `allow` or `deny`.
+fn asks_to_start(c: &mut Conductor, generation: u64, tool: &str, input: &Value) -> String {
+    let request = json!({ "type": "control_request", "request_id": "r1", "request":
+        { "subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": "u1" } });
+    let line = written(&feed(c, generation, &request));
+    let answer: Value = serde_json::from_str(&line).unwrap_or_default();
+    let behavior = answer["response"]["response"]["behavior"].as_str();
+    behavior.unwrap_or_default().to_owned()
+}
+
+fn child(title: &str) -> Value {
+    json!({ "description": title, "prompt": "làm", "subagent_type": "general-purpose" })
+}
+
+fn done() -> Value {
+    json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" })
+}
+
+fn plan_id(c: &Conductor) -> String {
+    c.view().plan.map_or_else(String::new, |plan| plan.plan_id)
+}
+
+fn job(c: &Conductor, title: &str) -> pa_orchestra::wire::Job {
+    let jobs = c.view().jobs;
+    let found = jobs.into_iter().find(|job| job.title == title);
+    found.unwrap_or_else(|| panic!("no job {title}"))
+}
+
+#[test]
+fn the_plan_waits_for_the_press_and_no_child_starts_before() {
+    let (mut c, generation) = planned();
+    let plan = c.view().plan.map_or_else(Vec::new, |plan| plan.parts);
+    assert_eq!(plan.len(), 2);
+    assert_eq!(
+        (plan[0].files.clone(), plan[0].home),
+        (vec!["a.rs".to_owned()], true)
+    );
+    assert_eq!(
+        (plan[1].after.clone(), plan[1].heavy),
+        (vec![plan[0].job_id.clone()], true)
+    );
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    feed(&mut c, generation, &done());
+    assert_eq!(c.view().state, OrchestraState::Asking);
+    assert_eq!(job(&c, "Sửa lỗi").state, JobState::Wait);
+}
+
+#[test]
+fn without_a_plan_no_child_starts_unless_the_user_switched_the_question_off() {
+    let (mut c, generation) = running();
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    assert_eq!(
+        asks_to_start(&mut c, generation, "task", &json!({ "tasks": [] })),
+        "deny"
+    );
+    c.set_ask_plan(false);
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "allow"
+    );
+    let (mut c, generation) = running();
+    c.set_ask_plan(false);
+    let words = json!({ "type": "assistant", "message": { "role": "assistant",
+        "content": [{ "type": "text", "text": PLAN }] } });
+    feed(&mut c, generation, &words);
+    assert_eq!(c.view().plan, None);
+}
+
+#[test]
+fn a_press_covers_exactly_the_parts_that_were_shown() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    let second = job(&c, "Chạy test").id;
+    let remote = [(second, "danh3".to_owned(), "Việc nặng".to_owned())];
+    assert!(c.approve("p-old", &remote, 3).is_err());
+    let words = written(&c.approve(&id, &remote, 3).unwrap_or_default());
+    assert!(
+        words.contains("Sửa lỗi") && words.contains("máy khác"),
+        "{words}"
+    );
+    assert_eq!(c.view().plan, None);
+    let there = job(&c, "Chạy test");
+    assert_eq!(
+        (there.machine.as_deref(), there.reason.as_deref()),
+        (Some("danh3"), Some("Việc nặng"))
+    );
+    assert!(c.approve(&id, &remote, 3).is_err(), "a second press");
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "allow"
+    );
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Chạy test")),
+        "deny"
+    );
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Thêm việc")),
+        "deny"
+    );
+    let batch = json!({ "tasks": [{ "description": "Sửa lỗi" }, { "description": "Thêm việc" }] });
+    assert_eq!(asks_to_start(&mut c, generation, "task", &batch), "deny");
+    // The part on another machine does not end with this turn.
+    feed(&mut c, generation, &done());
+    assert_eq!(job(&c, "Chạy test").state, JobState::Wait);
+}
+
+#[test]
+fn a_dropped_plan_starts_nothing() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    assert!(c.drop_plan(&id, 3).is_ok());
+    assert_eq!(c.view().plan, None);
+    assert!(
+        c.view()
+            .jobs
+            .iter()
+            .all(|job| job.state == JobState::Stopped)
+    );
+    assert!(c.approve(&id, &[], 4).is_err());
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+}

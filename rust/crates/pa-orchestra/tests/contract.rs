@@ -6,16 +6,16 @@ use std::path::PathBuf;
 
 use pa_orchestra::contract::{
     Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, history,
-    library, machines, sessions, share, terminal, tidy, usage, voice,
+    library, machines, route, sessions, share, terminal, tidy, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 14] = [
+const FEATURES: [&str; 15] = [
     "accounts", "changes", "defaults", "desktop", "engines", "history", "library", "machines",
-    "sessions", "share", "terminal", "tidy", "usage", "voice",
+    "route", "sessions", "share", "terminal", "tidy", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -60,6 +60,10 @@ fn check(name: &str, sample: &Value) {
         "history.read" => exchange::<history::Read, history::Lines>(sample),
         "machines.plan" => exchange::<machines::PlanWork, machines::Plan>(sample),
         "machines.give" => exchange::<machines::Give, ()>(sample),
+        "route.preview" => exchange::<route::Ask, route::Preview>(sample),
+        "route.run" => exchange::<route::Run, ()>(sample),
+        "route.settings" => exchange::<NoParams, route::Settings>(sample),
+        "route.switch" => exchange::<route::Slot, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
         "library.read" => exchange::<library::Read, library::Text>(sample),
         "voice.state" => exchange::<NoParams, voice::State>(sample),

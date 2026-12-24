@@ -140,6 +140,37 @@ pub struct Job {
     /// The machine it runs on; without it, this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// Why it was put there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One part of a plan the user has not answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanPart {
+    /// The job that waits for it.
+    pub job_id: String,
+    /// Its short name.
+    pub title: String,
+    /// Jobs it follows.
+    pub after: Vec<String>,
+    /// Files it says it will change.
+    pub files: Vec<String>,
+    /// It says it takes long.
+    pub heavy: bool,
+    /// It needs this computer.
+    pub home: bool,
+}
+
+/// A plan that waits for the press.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    /// Names exactly this plan.
+    pub plan_id: String,
+    /// Its parts, in order.
+    pub parts: Vec<PlanPart>,
 }
 
 /// One line of the conversation.
@@ -212,6 +243,9 @@ pub struct Orchestra {
     /// A question from the conductor itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,
+    /// The parts that wait for the user to press run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
     /// Its jobs, in start order.
     pub jobs: Vec<Job>,
     /// Its conversation.
@@ -412,6 +446,14 @@ pub enum Command {
         /// Run it on this computer from now on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         home: Option<bool>,
+    },
+    /// The plan is not wanted: none of its parts starts.
+    #[serde(rename_all = "camelCase")]
+    DropPlan {
+        /// The conductor.
+        id: String,
+        /// The plan that was on the screen.
+        plan_id: String,
     },
     /// The next message opens a new conversation.
     Fresh {

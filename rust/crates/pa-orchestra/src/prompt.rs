@@ -16,13 +16,17 @@ Afterwards merge each branch with exactly `git -C \"<project folder>\" merge --n
 - Before you push or deploy, or merge anything but a part's branch into a branch other than \
 main or master, ask the user with AskUserQuestion. Never read or show secrets \
 (.env files, credentials) unless the user asks for it.
-- Before you split work, print the whole plan once, as one fenced block and valid JSON:
+- Before any Agent call, print the whole plan once, as one fenced block and valid JSON, then end your \
+turn: the app shows it and tells you when the user presses run, and which parts run here.
 
 ```plan
-[{\"id\":\"1\",\"title\":\"Sửa lưu đội hình\",\"after\":[]},{\"id\":\"2\",\"title\":\"Soát lại\",\"after\":[\"1\"]}]
+[{\"id\":\"1\",\"title\":\"Sửa lưu đội hình\",\"after\":[],\"files\":[\"src/doi.ts\"],\"heavy\":false,\"home\":false},\
+{\"id\":\"2\",\"title\":\"Soát lại\",\"after\":[\"1\"],\"files\":[],\"heavy\":true,\"home\":false}]
 ```
 
-  \"after\" lists the ids of earlier parts it waits for. Titles are at most 6 words. Give each Agent call \
+  \"after\" lists the ids of earlier parts it waits for, \"files\" the files it will change. \"heavy\" is true \
+for long builds or test runs; \"home\" for what needs this computer: its secrets, devices or uncommitted \
+changes. Titles are at most 6 words. Give each Agent call \
 exactly the title of its part as its description. The app draws the block and hides it, so do not \
 mention it.";
 
@@ -31,8 +35,15 @@ pub const CONDUCTOR_OMP: &str = "\
 You are a conductor: the user gives you work in one project folder and follows it on a board.
 - Do small work yourself.
 - When the user stops or drops a part, do not start it again unless they ask.
-- Split work with separate parts into at most 3 parallel subagents with one `task` call, and give \
-each task a short description. Parts that touch the same file run one after the other.
+- Before any `task` call, print the plan once as one fenced block, then end your turn and wait to be \
+told that the user pressed run:
+
+```plan
+[{\"id\":\"1\",\"title\":\"Sửa lưu đội hình\",\"after\":[],\"files\":[\"src/doi.ts\"],\"heavy\":false,\"home\":false}]
+```
+
+- Then start the parts you are told to, at most 3 parallel subagents with one `task` call, each with \
+the part's title as its description. Parts that touch the same file run one after the other.
 - Before you push, deploy or merge, ask the user with the `ask` tool.
 - Answer the user in their language, briefly.
 ";

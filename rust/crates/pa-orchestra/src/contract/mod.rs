@@ -12,6 +12,7 @@ pub mod engines;
 pub mod history;
 pub mod library;
 pub mod machines;
+pub mod route;
 pub mod sessions;
 pub mod share;
 pub mod terminal;

@@ -8,12 +8,27 @@
         "folder": "C:/work/sporto",
         "look": 0,
         "state": "asking",
+        "plan": {
+          "planId": "p1",
+          "parts": [
+            {
+              "jobId": "j3",
+              "title": "Soát lại",
+              "after": [],
+              "files": ["src/app.ts"],
+              "heavy": true,
+              "home": false
+            }
+          ]
+        },
         "jobs": [
           {
             "id": "j1",
             "title": "Sửa lưu đội hình",
             "after": [],
             "state": "done",
+            "machine": "danh3",
+            "reason": "Việc nặng",
             "tail": [
               "12 test qua"
             ],

@@ -92,6 +92,8 @@ pub struct Service {
     unsaved: Notify,
     /// The switch "keep the computer awake".
     keep_awake: AtomicBool,
+    /// The switch "ask before splitting work".
+    ask_plan: AtomicBool,
     /// A process started.
     started: Notify,
     /// The timer and the saver.
@@ -144,6 +146,7 @@ impl Service {
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
         let service = Arc::new(Self {
             keep_awake: AtomicBool::new(switches.keep_awake),
+            ask_plan: AtomicBool::new(switches.ask_plan),
             config,
             store,
             lock: Mutex::new(Some(held)),
@@ -246,6 +249,9 @@ impl Service {
                     conductor.continue_job(&job_id, home, now)
                 })
             }
+            Command::DropPlan { id, plan_id } => {
+                self.with(&id, |conductor, now| conductor.drop_plan(&plan_id, now))
+            }
             Command::Fresh { id } => self.with(&id, |conductor, _| conductor.fresh()),
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
         }
@@ -331,11 +337,12 @@ impl Service {
     pub async fn set_defaults(&self, chosen: Defaults) -> Result<(), String> {
         chosen.model.as_deref().map(defaults::model).transpose()?;
         let path = self.beside(defaults::FILE);
-        let keep_awake = chosen.keep_awake;
+        let (keep_awake, ask_plan) = (chosen.keep_awake, chosen.ask_plan);
         let saved = tokio::task::spawn_blocking(move || defaults::save(&path, &chosen)).await;
         let saved = saved.map_err(io::Error::other).flatten();
         saved.map_err(|error| error.to_string())?;
         self.keep_awake.store(keep_awake, Ordering::Relaxed);
+        self.ask_plan.store(ask_plan, Ordering::Relaxed);
         self.ring();
         Ok(())
     }
@@ -474,6 +481,7 @@ impl Service {
             return Err(CLOSING.to_owned());
         }
         let conductor = state.find(id).ok_or(NO_CONDUCTOR)?;
+        conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
         let (version, saved) = (conductor.version(), conductor.saved_version());
         let effects = step(conductor, now_ms())?;
         let changed = conductor.version() != version;
