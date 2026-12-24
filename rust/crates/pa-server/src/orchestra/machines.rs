@@ -8,7 +8,7 @@ mod parts_tests;
 pub(super) mod plans;
 mod route;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -50,7 +50,7 @@ impl Fleet for Arc<Fake> {
     }
 }
 
-pub(super) fn git(dir: &Path, args: &[&str]) -> String {
+pub(in crate::orchestra) fn git(dir: &Path, args: &[&str]) -> String {
     let done = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)

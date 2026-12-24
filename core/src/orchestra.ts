@@ -63,6 +63,31 @@ export type OrchestraChatItem =
   | { id: string; at: number; kind: 'job'; jobId: string };
 
 /** A message from one child to another; it is data, never an instruction. */
+export interface OrchestraTreeFile {
+  path: string;
+  added: number;
+  removed: number;
+  uncommitted: boolean;
+}
+
+export interface OrchestraTreeBranch {
+  name: string;
+  parent?: string;
+  worktree?: string;
+  detached: boolean;
+  ahead: number;
+  behind: number;
+  merged: boolean;
+  files: OrchestraTreeFile[];
+  more: number;
+}
+
+export interface OrchestraGraph {
+  base: string;
+  branches: OrchestraTreeBranch[];
+  more: number;
+}
+
 export interface OrchestraTalk {
   from: string;
   to: string;
@@ -494,6 +519,11 @@ export interface OrchestraRequests {
   'route.preview': {
     params: { id: string; runAt?: string; machines?: Record<string, string> };
     reply: OrchestraRoutePreview;
+  };
+  'tree.graph': { params: { folder: string }; reply: OrchestraGraph };
+  'tree.diff': {
+    params: { folder: string; branch: string; path: string };
+    reply: { diff: string; cut: boolean };
   };
   /** Moves a child that still waits for its machine to another one. */
   'route.move': { params: { id: string; jobId: string; machine: string }; reply: null };

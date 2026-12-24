@@ -101,9 +101,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 
 ## 5. Git tree
 
-- [ ] 5.1 On-demand graph of a repository: branches with or without a worktree, parents, sizes, merged state, who works there. Criterion: fixture repository: merge, no-merge, no worktree, detached; 4 MiB and 15 s caps
+- [x] 5.1 On-demand graph of a repository: branches with or without a worktree, parents, sizes, merged state, who works there. Criterion: fixture repository: merge, no-merge, no worktree, detached; 4 MiB and 15 s caps
   - Files: `core/src/messages.ts`, `rust/crates/pa-services/src/ledger/graph.rs` (new)
   - After: nothing
+  - Done: `cargo test -q -p pa-server --lib orchestra::tree` exit 0 (merge, no-merge, no worktree, detached, uncommitted). Built as the app's own feature `tree.graph`/`tree.diff` (`pa-server/src/orchestra/tree.rs`), not in the ledger; caps: 2 MiB and 15 s per git command, 15 s for the graph, one frame of 256 KiB.
 - [ ] 5.2 The ledger page as a tree: branches, leaves for changed files, worktrees with their sessions; click a leaf for its diff; every function of today's ledger page kept (`board-canvas/inventory.md`). Criterion: layout tests without overlap on 40 branches; screenshots
   - Files: new `C/tree/`
   - After: 5.1

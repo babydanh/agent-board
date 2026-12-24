@@ -6,16 +6,16 @@ use std::path::PathBuf;
 
 use pa_orchestra::contract::{
     Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, history,
-    library, machines, route, sessions, share, terminal, tidy, usage, voice,
+    library, machines, route, sessions, share, terminal, tidy, tree, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 15] = [
+const FEATURES: [&str; 16] = [
     "accounts", "changes", "defaults", "desktop", "engines", "history", "library", "machines",
-    "route", "sessions", "share", "terminal", "tidy", "usage", "voice",
+    "route", "sessions", "share", "terminal", "tidy", "tree", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -63,6 +63,8 @@ fn check(name: &str, sample: &Value) {
         "route.preview" => exchange::<route::Ask, route::Preview>(sample),
         "route.run" => exchange::<route::Run, ()>(sample),
         "route.settings" | "route" => exchange::<NoParams, route::Settings>(sample),
+        "tree.graph" => exchange::<tree::Ask, tree::Graph>(sample),
+        "tree.diff" => exchange::<tree::OfFile, tree::Diff>(sample),
         "route.move" => exchange::<route::Move, ()>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),

@@ -1,0 +1,54 @@
+{
+  "requests": {
+    "tree.graph": {
+      "params": {
+        "folder": "C:/work/sporto"
+      },
+      "reply": {
+        "base": "main",
+        "branches": [
+          {
+            "name": "main",
+            "detached": false,
+            "ahead": 0,
+            "behind": 0,
+            "merged": false,
+            "files": [],
+            "more": 0
+          },
+          {
+            "name": "feat/x",
+            "parent": "main",
+            "worktree": "C:/work/sporto-x",
+            "detached": false,
+            "ahead": 2,
+            "behind": 1,
+            "merged": false,
+            "files": [
+              {
+                "path": "src/a.ts",
+                "added": 3,
+                "removed": 1,
+                "uncommitted": false
+              }
+            ],
+            "more": 0
+          }
+        ],
+        "more": 0
+      }
+    },
+    "tree.diff": {
+      "params": {
+        "folder": "C:/work/sporto",
+        "branch": "feat/x",
+        "path": "src/a.ts"
+      },
+      "reply": {
+        "diff": "@@ -1 +1 @@\n-a\n+b\n",
+        "cut": false
+      }
+    }
+  },
+  "topics": {}
+}
