@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::wire::{Job, JobState, LogKind, LogLine};
@@ -13,6 +14,41 @@ const MAX_LINE_BYTES: usize = 2048;
 const MAX_TITLE_BYTES: usize = 200;
 const TAIL_LINES: usize = 3;
 const TAIL_BYTES: usize = 200;
+
+/// What is remembered of a job after it left the list: the app's own record of what it made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Child {
+    /// The job's id.
+    pub job: String,
+    /// Its short name.
+    pub title: String,
+    /// Where it stood last.
+    pub state: JobState,
+    /// Claude's name of the subagent, to go on with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// Its own worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The branch of that worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// When it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+}
+
+/// A worktree this app had made, and for which conductor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Made {
+    /// The conductor's name.
+    pub project: String,
+    /// The conductor's folder.
+    pub root: String,
+    /// The job that has the worktree.
+    pub child: Child,
+}
 
 /// A job and what the wire does not show.
 #[derive(Debug)]
@@ -39,6 +75,18 @@ impl Entry {
             stopping: false,
             log: VecDeque::new(),
             last_seq: 0,
+        }
+    }
+
+    pub fn remembered(&self) -> Child {
+        Child {
+            job: self.wire.id.clone(),
+            title: self.wire.title.clone(),
+            state: self.wire.state,
+            task: self.task.clone(),
+            folder: self.wire.folder.clone(),
+            branch: self.wire.branch.clone(),
+            ended_at: self.wire.ended_at,
         }
     }
 

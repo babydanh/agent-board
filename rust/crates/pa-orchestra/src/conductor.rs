@@ -10,13 +10,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use crate::accounts::Chosen;
-use crate::job::{self, Entry, clip};
+use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
     Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState,
 };
 use crate::{omp, permission, plan};
 
+mod history;
 mod one_job;
 
 const MAX_JOBS: usize = 40;
@@ -89,6 +90,8 @@ pub struct Saved {
     account: Option<Chosen>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     taken: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Child>,
 }
 
 #[derive(Debug)]
@@ -143,6 +146,7 @@ pub struct Conductor {
     account: Option<Chosen>,
     /// The session was started elsewhere and has not gone on here yet.
     taken: bool,
+    history: Vec<Child>,
 }
 
 impl Conductor {
@@ -167,6 +171,7 @@ impl Conductor {
             engine: None,
             account: None,
             taken: false,
+            history: Vec::new(),
         })
     }
 
@@ -186,12 +191,17 @@ impl Conductor {
     /// A conductor as it was saved; what ran then reads as stopped.
     #[must_use]
     pub fn restore(saved: Saved) -> Self {
+        let history = history::restored(saved.history);
         let jobs = saved.jobs.into_iter().map(|mut job| {
             if matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask) {
                 job.state = JobState::Stopped;
             }
             job.ask = None;
-            Entry::new(job)
+            let task = history.iter().rfind(|child| child.job == job.id);
+            let task = task.and_then(|child| child.task.clone());
+            let mut entry = Entry::new(job);
+            entry.task = task;
+            entry
         });
         Self {
             id: saved.id,
@@ -219,6 +229,7 @@ impl Conductor {
             engine: saved.engine,
             account: saved.account,
             taken: saved.taken,
+            history,
         }
     }
 
@@ -237,6 +248,7 @@ impl Conductor {
             engine: self.engine,
             account: self.account.clone(),
             taken: self.taken,
+            history: self.history.clone(),
         }
     }
 
@@ -287,6 +299,34 @@ impl Conductor {
             })
             .into_iter()
             .collect())
+    }
+
+    /// The next message opens a new conversation; the name, folder and what was made stay.
+    ///
+    /// # Errors
+    /// The conductor works, or a command it started still runs.
+    pub fn fresh(&mut self) -> Result<Vec<Effect>, &'static str> {
+        let commands = self
+            .process
+            .as_ref()
+            .is_some_and(|p| !p.commands.is_empty());
+        if self.is_active() || commands {
+            return Err(BUSY);
+        }
+        self.session = None;
+        self.taken = false;
+        self.error = None;
+        self.signed_out = false;
+        self.chat.clear();
+        self.jobs.clear();
+        self.ended.clear();
+        self.follows.clear();
+        self.changed();
+        let process = self.process.take();
+        let kill = process.map(|p| Effect::Kill {
+            generation: p.generation,
+        });
+        Ok(kill.into_iter().collect())
     }
 
     /// The conductor's id.
@@ -593,12 +633,14 @@ impl Conductor {
     fn end_all(&mut self, state: JobState, now: i64) {
         self.asks.clear();
         self.owners.clear();
-        for job in &mut self.jobs {
+        for at in 0..self.jobs.len() {
+            let job = &mut self.jobs[at];
             match job.wire.state {
                 JobState::Run | JobState::Ask => job.end(state, now),
                 JobState::Wait => job.end(JobState::Stopped, now),
-                _ => {}
+                _ => continue,
             }
+            self.record(at);
         }
     }
 
@@ -809,6 +851,7 @@ impl Conductor {
         }
         job.start(now);
         let job_id = job.wire.id.clone();
+        self.record(at);
         self.drop_old_jobs();
         self.say(ChatBody::Job { job_id }, now);
     }
@@ -835,6 +878,7 @@ impl Conductor {
         }
         job.end(state, now);
         let id = job.wire.id.clone();
+        self.record(at);
         self.asks.retain(|ask| ask.job.as_ref() != Some(&id));
         self.ended.push(id);
         // The idle minute counts from the end of the work.

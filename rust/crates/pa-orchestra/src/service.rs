@@ -19,12 +19,15 @@ use crate::accounts::{self, Chosen};
 use crate::conductor::{Conductor, Effect};
 use crate::contract::accounts::Accounts;
 use crate::git;
+use crate::job::Made;
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::store::{Content, Store};
 use crate::wire::{Command, Engine, Orchestra, ServerMessage};
 
 const MAX_CONDUCTORS: u32 = 50;
+/// Worktrees remembered of conductors that are gone.
+const MAX_LEFT: usize = 500;
 const MAX_NAME_CHARS: usize = 40;
 /// Logs one client follows at once.
 const MAX_OPEN_LOGS: usize = 16;
@@ -98,6 +101,7 @@ struct State {
     /// Processes of removed conductors, still ending.
     ending: Vec<JoinHandle<()>>,
     closed: bool,
+    left: Vec<Made>,
 }
 
 impl State {
@@ -143,6 +147,7 @@ impl Service {
                     .into_iter()
                     .map(Conductor::restore)
                     .collect(),
+                left: content.left,
                 ..State::default()
             }),
             changes: watch::Sender::new(0),
@@ -227,7 +232,7 @@ impl Service {
                 self.check_session(&id).await?;
                 self.with(&id, |conductor, now| conductor.continue_job(&job_id, now))
             }
-            Command::Fresh { .. } => Err(NOT_BUILT.to_owned()),
+            Command::Fresh { id } => self.with(&id, |conductor, _| conductor.fresh()),
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
         }
     }
@@ -315,6 +320,14 @@ impl Service {
         self.create(name, folder, taken).await
     }
 
+    /// Every worktree this app had made, by conductors that are there or gone.
+    #[must_use]
+    pub fn made(&self) -> Vec<Made> {
+        let state = lock(&self.state);
+        let here = state.conductors.iter().flat_map(made_by);
+        here.chain(state.left.iter().cloned()).collect()
+    }
+
     /// One conductor, as clients see it.
     #[must_use]
     pub fn orchestra(&self, id: &str) -> Option<Orchestra> {
@@ -372,7 +385,10 @@ impl Service {
         let mut state = lock(&self.state);
         let at = state.conductors.iter().position(|c| c.id() == id);
         let at = at.filter(|_| !state.closed).ok_or(NO_CONDUCTOR)?;
-        state.conductors.remove(at);
+        let gone = state.conductors.remove(at);
+        state.left.extend(made_by(&gone));
+        let excess = state.left.len().saturating_sub(MAX_LEFT);
+        state.left.drain(..excess);
         state.ending.retain(|task| !task.is_finished());
         if let Some(process) = state.processes.remove(id) {
             state.ending.push(process.into_task());
@@ -539,6 +555,7 @@ impl Service {
             Content {
                 next: state.next,
                 orchestras: state.conductors.iter().map(Conductor::saved).collect(),
+                left: state.left.clone(),
             }
         };
         let store = Arc::clone(&self.store);
@@ -583,6 +600,15 @@ impl Service {
         *lock(&self.lock) = None;
         self.ring();
     }
+}
+
+fn made_by(conductor: &Conductor) -> impl Iterator<Item = Made> {
+    let worktrees = conductor.children().iter().filter(|c| c.folder.is_some());
+    worktrees.map(|child| Made {
+        project: conductor.name().to_owned(),
+        root: conductor.folder().to_owned(),
+        child: child.clone(),
+    })
 }
 
 /// The lines whose outcome depends on what is checked out: a subagent starts, or asks.

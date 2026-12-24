@@ -11,7 +11,7 @@ use pa_orchestra::wire::{
     ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
 };
 use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const STREAM: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -811,4 +811,40 @@ async fn a_command_for_one_job_reaches_the_conductor() {
         assert_eq!(lab.run(command).await.unwrap_err(), "Không thấy việc này");
     }
     lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_conductors_worktrees_are_still_known_as_made_here() {
+    let mut lab = Lab::new(LONG).await;
+    let lines = [
+        json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+            { "type": "tool_use", "id": "tool1", "name": "Agent", "input": { "isolation": "worktree" } }] } }),
+        json!({ "type": "system", "subtype": "task_started", "task_id": "task1", "tool_use_id": "tool1",
+            "description": "Sửa", "subagent_type": "general-purpose", "is_backgrounded": true }),
+        json!({ "type": "system", "subtype": "task_notification", "task_id": "task1", "tool_use_id": "tool1", "status": "completed" }),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" }),
+    ];
+    let text = lines.map(|line| line.to_string()).join("\n");
+    let file = lab.root.join("replay.jsonl");
+    std::fs::write(&file, text).unwrap();
+    lab.send(&format!("REPLAY {}", file.display())).await;
+    lab.until("done", |o| o.jobs.iter().any(|j| j.state == JobState::Done))
+        .await;
+    let before = lab.service.made();
+    assert_eq!(before.len(), 1);
+    assert_eq!(
+        before[0].child.branch.as_deref(),
+        Some("worktree-agent-task1")
+    );
+    assert_eq!(before[0].project, "Cáo");
+    lab.run(Command::Remove {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(lab.service.made(), before);
+    lab.service.shutdown().await;
+    let again = Service::start(config(&lab.root, LONG)).await.unwrap();
+    assert_eq!(again.made(), before);
+    again.shutdown().await;
 }

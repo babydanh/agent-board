@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::conductor::Saved;
+use crate::job::Made;
 
 /// Windows refuses to replace a file another program holds open for a moment (a virus scanner).
 const RENAME_TRIES: u32 = 50;
@@ -24,6 +25,9 @@ pub struct Content {
     pub next: u64,
     /// The conductors.
     pub orchestras: Vec<Saved>,
+    /// Worktrees of conductors that are gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<Made>,
 }
 
 /// The file.

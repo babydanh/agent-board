@@ -1071,3 +1071,79 @@ fn a_failed_job_keeps_why() {
     let why = c.view().jobs[1].error.clone().unwrap();
     assert!(why.contains("mã 137"), "{why}");
 }
+
+// ---- history ----
+
+/// The call that gives a subagent a worktree of its own.
+fn isolated(n: &str) -> Value {
+    json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_use", "id": format!("tool{n}"), "name": "Agent", "input": { "isolation": "worktree" } }] } })
+}
+
+#[test]
+fn a_job_is_remembered_with_its_worktree_after_its_turn_and_a_restart() {
+    let (mut c, generation) = running();
+    feed(&mut c, generation, &isolated("1"), 3);
+    feed(&mut c, generation, &started("1", "Sửa"), 4);
+    let id = c.view().jobs[0].id.clone();
+    // Written down at the start: the app may die before the end.
+    assert_eq!(
+        c.children()[0].branch.as_deref(),
+        Some("worktree-agent-task1")
+    );
+    feed(&mut c, generation, &ended("1", "completed"), 5);
+    feed(&mut c, generation, &result(), 6);
+    c.send("Tiếp", None, 7).unwrap();
+    assert_eq!(c.view().jobs, []);
+
+    let saved = serde_json::to_value(c.saved()).unwrap();
+    let c = Conductor::restore(serde_json::from_value(saved).unwrap());
+    let child = &c.children()[0];
+    assert_eq!(
+        (child.job.as_str(), child.title.as_str()),
+        (id.as_str(), "Sửa")
+    );
+    assert_eq!(child.state, JobState::Done);
+    assert_eq!(child.task.as_deref(), Some("task1"));
+    assert_eq!(
+        child.folder.as_deref(),
+        Some("C:/work/sporto/.claude/worktrees/agent-task1")
+    );
+    assert_eq!(child.ended_at, Some(5));
+}
+
+#[test]
+fn a_job_cut_off_by_a_restart_is_remembered_as_stopped_and_can_go_on() {
+    let (mut c, generation) = running();
+    feed(&mut c, generation, &started("1", "Sửa"), 3);
+    let id = c.view().jobs[0].id.clone();
+    let mut c = Conductor::restore(c.saved());
+    assert_eq!(c.children()[0].state, JobState::Stopped);
+    let lines = written(&c.continue_job(&id, 9).unwrap());
+    let words = lines[0]["message"]["content"].as_str().unwrap();
+    assert!(words.contains("task1"), "{words}");
+}
+
+#[test]
+fn a_fresh_session_keeps_the_conductor_and_what_it_made_and_forgets_the_talk() {
+    let (mut c, generation) = running();
+    feed(&mut c, generation, &isolated("1"), 3);
+    feed(&mut c, generation, &started("1", "Sửa"), 3);
+    assert!(c.fresh().is_err(), "not while it works");
+    feed(&mut c, generation, &ended("1", "completed"), 4);
+    feed(&mut c, generation, &result(), 5);
+    let effects = c.fresh().unwrap();
+    assert_eq!(effects, [Effect::Kill { generation }]);
+    let view = c.view();
+    assert_eq!(
+        (view.name.as_str(), view.chat.len(), view.jobs.len()),
+        ("Cáo", 0, 0)
+    );
+    assert_eq!(c.children().len(), 1);
+    // Nothing is resumed.
+    let effects = c.send("Mới", None, 6).unwrap();
+    assert!(
+        matches!(effects[0], Effect::Spawn { resume: None, .. }),
+        "{effects:?}"
+    );
+}

@@ -104,14 +104,14 @@ impl Conductor {
 fn going_on(title: &str, task: Option<&str>, branch: Option<&str>) -> String {
     let mut words = format!("Làm tiếp phần \"{title}\" đã dừng hoặc lỗi.");
     if let Some(task) = task {
-        words.push_str(&format!(
-            " Nếu còn agent {task} thì gửi tiếp cho nó bằng SendMessage; nếu không thì mở agent mới với đúng tên phần đó."
-        ));
+        words += " Nếu còn agent ";
+        words += task;
+        words += " thì gửi tiếp cho nó bằng SendMessage; nếu không thì mở agent mới với đúng tên phần đó.";
     }
     if let Some(branch) = branch {
-        words.push_str(&format!(
-            " Việc đã commit nằm ở nhánh {branch}: làm tiếp từ commit cuối của nhánh đó, đừng làm lại từ đầu."
-        ));
+        words += " Việc đã commit nằm ở nhánh ";
+        words += branch;
+        words += ": làm tiếp từ commit cuối của nhánh đó, đừng làm lại từ đầu.";
     }
     words
 }

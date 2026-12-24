@@ -21,9 +21,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: `O/conductor.rs`, `O/omp.rs`, `O/service.rs`
   - After: 1.1
   - Done: `cargo test -q -p pa-orchestra` exit 0; real `claude` 2.1.354 and `omp` 18.11.2 against `mock_api.py` (`real_cli --ignored one_claude` / `one_omp`), both 1 passed: one subagent stopped, the other done.
-- [ ] 1.3 Child history with folder and branch survives turns and restarts. Criterion: save and restore test
+- [x] 1.3 Child history with folder and branch survives turns and restarts. Criterion: save and restore test
   - Files: `O/conductor.rs`, `O/job.rs`, `O/store.rs`
   - After: 1.2
+  - Done: `cargo test -q -p pa-orchestra` exit 0, `cargo clippy -p pa-orchestra -p pa-server --all-targets -- -D warnings` exit 0.
 - [ ] 1.4 Page of every child's text, and text on cards; up to 16 logs. Criterion: reducer test with reset; screenshots at 375, 768, 1440
   - Files: new `C/TextWall.tsx`, `webview-ui/src/orchestra/client.ts`
   - After: 1.1
