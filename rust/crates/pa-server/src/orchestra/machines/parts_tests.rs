@@ -114,6 +114,8 @@ impl Lab {
             slug: format!("orch-o1-{job}"),
             engine: "claude".to_owned(),
             text: "Chạy test".to_owned(),
+            steps: Vec::new(),
+            left_out: Vec::new(),
             stage: Stage::Waiting,
             since: 0.0,
             offset: 0,
@@ -272,11 +274,50 @@ async fn a_stopped_part_is_closed_even_when_its_folder_must_stay() {
     *held(&lab.fake.stuck) = false;
     lab.poll_wanting(&[], Wanted::Stop).await;
     let calls = held(&lab.fake.calls).clone();
-    let clean = calls.iter().find(|(name, _)| *name == "cleanTask").unwrap();
-    assert_eq!(clean.1, json!(["danh3", "orch-o1-j1", true]));
-    assert!(!lab.parts.busy(), "cleanTask refused: the folder stays");
+    assert!(
+        calls.iter().all(|(name, _)| *name != "cleanTask"),
+        "a stop removes nothing: ignored files would go with the folder"
+    );
+    assert!(!lab.parts.busy());
     lab.poll_wanting(&[], Wanted::Forget).await;
     assert_eq!(lab.parts.all(), []);
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_dropped_part_of_a_group_is_not_sent_and_stopping_one_at_work_ends_the_group() {
+    let lab = Lab::new(&["j1"]);
+    let mut group = lab.parts.all()[0].clone();
+    group.job_ids = vec!["j1".to_owned(), "j2".to_owned(), "j3".to_owned()];
+    group.steps = group
+        .job_ids
+        .iter()
+        .map(|job| (job.clone(), format!("phần {job}")))
+        .collect();
+    let parts = Parts::new(lab.root.join("group.json"));
+    parts.add(vec![group]);
+    let none = Vec::new;
+    let drop_one = |_: &str, job: &str| match job {
+        "j1" => Wanted::Stop,
+        _ => Wanted::Go,
+    };
+    parts.poll(&lab.fake, &none, &drop_one).await;
+    let calls = held(&lab.fake.calls).clone();
+    let (_, sent) = calls
+        .iter()
+        .find(|(name, _)| *name == "createTask")
+        .unwrap();
+    assert_eq!(sent[3], "Chạy test\n1. phần j2\n2. phần j3");
+    // The dropped one does not end the session that never had it.
+    parts.poll(&lab.fake, &none, &drop_one).await;
+    assert_eq!(lab.fake.count("stopTask"), 0);
+    let drop_two = |_: &str, job: &str| match job {
+        "j3" => Wanted::Go,
+        _ => Wanted::Stop,
+    };
+    let said = parts.poll(&lab.fake, &none, &drop_two).await;
+    assert_eq!(lab.fake.count("stopTask"), 1);
+    assert_eq!(said[0].state, JobState::Stopped);
     lab.end();
 }
 

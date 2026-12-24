@@ -147,3 +147,12 @@ fn the_plan_the_messages_and_the_way_to_a_machine_stay_with_the_owner() {
     assert_eq!((seen.plan, seen.talk.len()), (None, 0));
     assert_eq!((&seen.jobs[0].reason, &seen.jobs[0].branch), (&None, &None));
 }
+
+#[test]
+fn a_part_brought_home_still_hides_the_branch_named_after_its_machine() {
+    let mut orchestra = sample();
+    orchestra.jobs[0].machine = None;
+    orchestra.jobs[0].branch = Some("cloud/danh3-x".to_owned());
+    let seen = shown(orchestra, Path::new("C:/Users/An"));
+    assert_eq!(seen.jobs[0].branch, None);
+}

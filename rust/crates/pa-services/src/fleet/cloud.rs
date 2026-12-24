@@ -765,7 +765,7 @@ impl CloudControl {
         }
         let text = format!("[Nhận xét trên diff] {file}:{line}\n{snippet}\nNhận xét: {content}");
         let home = self.wake(machine).await?;
-        self.paste(machine, &home, session, &text).await
+        self.paste(machine, &home, session, "", &text).await
     }
 
     /// `typeTask`: hands a message to the session of a running task. Never wakes a machine.
@@ -779,7 +779,9 @@ impl CloudControl {
             return Err(FleetError::bad_input("invalid message"));
         }
         let home = self.account_for(machine).await?;
-        self.paste(machine, &home, slug, text).await
+        // Only into an agent that still runs: after it left, the pane is a shell.
+        let guard = format!("test \"$(tmux show-options -qv -t '{slug}' @cloud_agent)\" = 1 && ");
+        self.paste(machine, &home, slug, &guard, text).await
     }
 
     /// Types `text` into a tmux session and sends it.
@@ -788,11 +790,12 @@ impl CloudControl {
         machine: &str,
         home: &Path,
         session: &str,
+        guard: &str,
         text: &str,
     ) -> Result<(), FleetError> {
         let buffer = format!("board-{}", random_uuid());
         let script = format!(
-            r#"tmux load-buffer -b '{buffer}' - && {{ tmux paste-buffer -b '{buffer}' -t '{session}'; status=$?; tmux delete-buffer -b '{buffer}'; test "$status" -eq 0; }} && tmux send-keys -t '{session}' Enter"#
+            r#"{guard}tmux load-buffer -b '{buffer}' - && {{ tmux paste-buffer -p -b '{buffer}' -t '{session}'; rc=$?; tmux delete-buffer -b '{buffer}'; test "$rc" -eq 0; }} && tmux send-keys -t '{session}' Enter"#
         );
         let answer = self
             .run(

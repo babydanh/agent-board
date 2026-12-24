@@ -328,3 +328,80 @@ fn the_users_own_rule_about_starting_children_still_asks_them() {
     assert_eq!(written(&feed(&mut c, generation, &request)), "");
     assert_eq!(c.view().state, OrchestraState::Asking);
 }
+
+#[test]
+fn closing_the_app_keeps_what_waits_for_a_machine_and_stop_does_not() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    let id = job(&c, "Chạy test").id;
+    c.approve(&plan, &[(id, "danh3".to_owned(), "nặng".to_owned())], 2)
+        .unwrap();
+    c.halt(3);
+    assert_eq!(job(&c, "Chạy test").state, JobState::Wait);
+    c.stop(4);
+    assert_eq!(job(&c, "Chạy test").state, JobState::Stopped);
+}
+
+#[test]
+fn what_the_user_stopped_needs_a_new_press() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    c.approve(&plan, &[], 2).unwrap();
+    c.stop_job(&job(&c, "Chạy test").id, 3).unwrap();
+    let said = asks_to_start(&mut c, generation, "Agent", &child("Chạy test"));
+    assert_eq!(said, "deny");
+    c.stop(4);
+    assert!(c.approve(&plan, &[], 5).is_err());
+}
+
+#[test]
+fn an_old_child_is_not_set_to_new_work_without_a_press() {
+    let (mut c, generation) = running();
+    let again = json!({ "to": "a1b2", "message": "làm tiếp việc khác" });
+    let said = asks_to_start(&mut c, generation, "SendMessage", &again);
+    assert_eq!(said, "deny");
+    let script = json!({ "script": "agent('x')" });
+    let said = asks_to_start(&mut c, generation, "Workflow", &script);
+    assert_eq!(said, "deny");
+}
+
+#[test]
+fn one_press_does_not_start_the_same_part_twice_in_one_call() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    c.approve(&plan, &[], 2).unwrap();
+    let twice = json!({ "tasks": [
+        { "description": "Chạy test", "assignment": "a" },
+        { "description": "Chạy test", "assignment": "b" },
+    ] });
+    let said = asks_to_start(&mut c, generation, "task", &twice);
+    assert_eq!(said, "deny");
+}
+
+#[test]
+fn a_message_carries_no_control_character() {
+    let (mut c, _, _) = pressed();
+    assert!(c.post("Sửa lỗi", "Chạy test", "xong\rrm -rf x", 1).is_err());
+    assert!(c.post("Sửa lỗi", "Chạy test", "a\u{1b}[201~b", 1).is_err());
+    c.post("Sửa lỗi", "Chạy test", "một\r\nhai", 1).unwrap();
+    let got = c.take_mail("Chạy test").unwrap();
+    assert!(got.ends_with("> một\n> hai"), "{got}");
+}
+
+#[test]
+fn a_full_box_drops_what_nobody_will_read_and_only_what_was_handed_over_is_marked() {
+    let (mut c, _, _) = pressed();
+    for n in 0..12 {
+        let at = i64::from(n) * 100_000;
+        c.post("Sửa lỗi", "Chạy test", &format!("tin {n}"), at)
+            .unwrap();
+    }
+    let (letters, count) = c.peek_batch("Chạy test").unwrap();
+    assert_eq!(count, 10);
+    assert!(!letters.contains("tin 10"));
+    c.mark_delivered("Chạy test", count);
+    assert_eq!(c.peek_batch("Chạy test").map(|(_, n)| n), Some(2));
+}

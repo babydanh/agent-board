@@ -140,5 +140,5 @@ printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi
 
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
 tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" \
-  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude --session-id "$CLOUD_SESSION" "$p"; fi; exec bash -l'\'''
+  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude --session-id "$CLOUD_SESSION" "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
 echo "OK $slug $cwd $branch"

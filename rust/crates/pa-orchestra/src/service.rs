@@ -374,8 +374,16 @@ impl Service {
 
     /// What waits for the child titled `to`, without giving it.
     #[must_use]
-    pub fn peek_mail(&self, id: &str, to: &str) -> Option<String> {
-        lock(&self.state).find(id)?.peek_mail(to)
+    pub fn peek_batch(&self, id: &str, to: &str) -> Option<(String, usize)> {
+        lock(&self.state).find(id)?.peek_batch(to)
+    }
+
+    /// The first `count` that waited were handed over.
+    pub fn mark_delivered(self: &Arc<Self>, id: &str, to: &str, count: usize) {
+        let _ = self.with(id, |conductor, _| {
+            conductor.mark_delivered(to, count);
+            Ok(Vec::new())
+        });
     }
 
     /// What waits for the child titled `to`; it is not given again.
@@ -751,7 +759,7 @@ impl Service {
             state.closed = true;
             let now = now_ms();
             for conductor in &mut state.conductors {
-                conductor.stop(now);
+                conductor.halt(now);
             }
             let mut ending = std::mem::take(&mut state.ending);
             ending.extend(

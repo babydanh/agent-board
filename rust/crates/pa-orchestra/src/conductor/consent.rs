@@ -16,6 +16,11 @@ const NOT_LISTED: &str = "This part is not in the plan the user approved. To add
 ```plan block and wait for the user.";
 /// The calls that start a child: Claude Code's and omp's.
 const STARTS: [&str; 3] = ["Agent", "Task", "task"];
+/// Wakes a child that exists with new work.
+const SENDS: &str = "SendMessage";
+/// Runs a script that starts children of its own, which no plan names.
+const SCRIPTS: &str = "Workflow";
+const NO_SCRIPTS: &str = "Workflows are off while the user approves plans: print a ```plan block.";
 
 #[derive(Debug)]
 pub(super) struct Consent {
@@ -39,6 +44,10 @@ impl Default for Consent {
 impl Consent {
     pub(super) fn pending(&self) -> Option<&Plan> {
         self.pending.as_ref()
+    }
+
+    pub(super) fn revoke(&mut self, title: &str) {
+        self.approved.remove(title);
     }
 }
 
@@ -82,26 +91,37 @@ impl Conductor {
                 task: entry.task.clone(),
             });
         let parts = parts.collect();
-        let plan_id = self.new_id('p');
+        // Part of the names of remote sessions: two installs on one machine must not collide.
+        let random = pa_os::system::random_uuid().unwrap_or_default();
+        let plan_id = format!(
+            "{}-{}",
+            self.new_id('p'),
+            random.get(..4).unwrap_or_default()
+        );
         self.consent.pending = Some(Plan { plan_id, parts });
     }
 
     /// The answer to a request that would start a child; `None` for any other request.
     pub(super) fn gate_child(&mut self, request_id: &str, request: &Value) -> Option<Vec<Effect>> {
         let tool = request["tool_name"].as_str()?;
+        // A child of a child belongs to a part that was let start.
+        let nested = !request["agent_id"].is_null();
+        if self.consent.ask && !nested && (tool == SENDS || tool == SCRIPTS) {
+            return self.gate_other(request_id, request, tool);
+        }
         if !STARTS.contains(&tool) {
             return None;
         }
-        // A child of a child belongs to a part that was let start.
-        let nested = !request["agent_id"].is_null();
         let refusal = if !self.consent.ask || nested {
             None
         } else if self.consent.pending.is_some() || self.consent.approved.is_empty() {
             Some(NOT_YET)
         } else {
             let asked = titles(&request["input"]);
+            let once: HashSet<&String> = asked.iter().collect();
             let listed = |title: &String| self.consent.approved.contains(title);
-            (asked.is_empty() || !asked.iter().all(listed)).then_some(NOT_LISTED)
+            let fine = !asked.is_empty() && once.len() == asked.len() && asked.iter().all(listed);
+            (!fine).then_some(NOT_LISTED)
         };
         if let Some(why) = refusal {
             return Some(self.write(question::deny(request_id, why)));
@@ -116,6 +136,39 @@ impl Conductor {
             return None;
         }
         Some(self.write(question::allow(request_id, &request["input"])))
+    }
+
+    /// Talking to a child at work starts nothing; waking another one needs the user's yes.
+    fn gate_other(&mut self, request_id: &str, request: &Value, tool: &str) -> Option<Vec<Effect>> {
+        if tool == SCRIPTS {
+            return Some(self.write(question::deny(request_id, NO_SCRIPTS)));
+        }
+        let to = request["input"]["to"].as_str().unwrap_or_default();
+        let theirs = self
+            .jobs
+            .iter()
+            .find(|job| job.task.as_deref() == Some(to) || job.wire.title == to);
+        let allowed = theirs.is_some_and(|job| job.wire.state.is_active())
+            || theirs.is_some_and(|job| self.consent.approved.contains(&job.wire.title));
+        if !allowed {
+            return Some(self.write(question::deny(request_id, NOT_LISTED)));
+        }
+        if let Some(title) = theirs.map(|job| job.wire.title.clone()) {
+            self.consent.approved.remove(&title);
+        }
+        if permission::users_own_ask(request) {
+            return None;
+        }
+        Some(self.write(question::allow(request_id, &request["input"])))
+    }
+
+    /// A plan nobody answered goes, with the jobs it listed.
+    pub(super) fn drop_waiting_plan(&mut self) {
+        if let Some(plan) = self.consent.pending.take() {
+            let listed = |id: &str| plan.parts.iter().any(|part| part.job_id == id);
+            self.jobs.retain(|job| !listed(&job.wire.id));
+        }
+        self.consent.approved.clear();
     }
 
     /// The user asked for this part once more.

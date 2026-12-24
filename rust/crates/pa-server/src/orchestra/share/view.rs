@@ -89,7 +89,12 @@ fn job(job: &mut Job, folders: &Folders) {
     job.tail.clear();
     job.branch.iter_mut().for_each(hide);
     // A branch made on a machine is named after it, and why may quote a program there.
-    if job.machine.is_some() {
+    // It keeps that name after the job was brought home.
+    let made_there = job
+        .branch
+        .as_deref()
+        .is_some_and(|b| b.starts_with("cloud/"));
+    if job.machine.is_some() || made_there {
         job.branch = None;
     }
     job.reason = None;

@@ -20,6 +20,7 @@ const REMOTE_LIMIT: u32 = 2;
 /// The newest text kept of one poll.
 const MAX_LINES: usize = 50;
 
+const TOGETHER: &str = "Dừng cùng nhóm: một phiên làm chung các phần này";
 const WAITING: &str = "Đợi máy còn chỗ";
 const ASLEEP: &str = "Chưa rõ: máy đang im lặng";
 const MOVED: &str = "Máy cũ đã tắt, chuyển sang máy này";
@@ -52,7 +53,14 @@ pub(super) struct Part {
     pub(super) origin: String,
     pub(super) slug: String,
     pub(super) engine: String,
+    /// What the session is told first.
     pub(super) text: String,
+    /// The parts of the group, by job: only the ones still wanted are sent.
+    #[serde(default)]
+    pub(super) steps: Vec<(String, String)>,
+    /// Jobs nobody wanted when the session started.
+    #[serde(default)]
+    pub(super) left_out: Vec<String>,
     pub(super) stage: Stage,
     /// When its session was started.
     pub(super) since: f64,
@@ -298,26 +306,43 @@ async fn step(
     if forgotten && part.stage != Stage::Running {
         return None;
     }
-    if !wishes.contains(&Wanted::Go) {
+    let stopped =
+        |(job, wish): (&String, &Wanted)| *wish == Wanted::Stop && !part.left_out.contains(job);
+    // One session works on all of them: it cannot go on without the one that was stopped.
+    let cut = part.stage == Stage::Running && part.job_ids.iter().zip(&wishes).any(stopped);
+    if cut || !wishes.contains(&Wanted::Go) {
         return stop(fleet, part, listing).await;
     }
-    match part.stage {
-        Stage::Running => follow(fleet, part, listing?).await,
-        _ => start(fleet, part, slots, listing?, count).await,
+    if part.stage == Stage::Running {
+        return follow(fleet, part, listing?).await;
     }
+    let unwanted = part.job_ids.iter().zip(&wishes);
+    let unwanted = unwanted.filter(|(_, wish)| **wish != Wanted::Go);
+    part.left_out = unwanted.map(|(job, _)| job.clone()).collect();
+    start(fleet, part, slots, listing?, count).await
 }
 
-/// Nobody wants the group to go on. A running session is closed; its branch is then pushed and its
-/// folder removed where the machine allows it, else the folder stays with the work in it.
+/// The words a session starts with: the parts nobody dropped, numbered.
+fn prompt(part: &Part) -> String {
+    let wanted = part.steps.iter();
+    let wanted = wanted.filter(|(job, _)| !part.left_out.contains(job));
+    let lines = wanted
+        .enumerate()
+        .map(|(n, (_, line))| format!("\n{}. {line}", n + 1));
+    format!("{}{}", part.text, lines.collect::<String>())
+}
+
+/// The group does not go on. A running session is closed and its folder stays, with everything in
+/// it: removing it would take files git does not see.
 async fn stop(fleet: &dyn Fleet, part: &mut Part, listing: Option<&[Value]>) -> Option<Update> {
     if part.stage == Stage::Running {
         // A machine that is silent is asked again next time, never woken for this.
         awake(listing?, &part.machine)?;
         let args = json!([part.machine, part.slug]);
         fleet.call("stopTask", args).await.ok()?;
-        let clean = json!([part.machine, part.slug, true]);
-        // Refused where files are not committed: they are kept.
-        let _ = fleet.call("cleanTask", clean).await;
+        part.stage = Stage::Over;
+        // The others of the group end with it; the stopped one is already over.
+        return Some(part.update(JobState::Stopped, Some(TOGETHER)));
     }
     part.stage = Stage::Over;
     None
@@ -417,7 +442,13 @@ async fn start(
         part.stage = Stage::Over;
         return Some(part.update(JobState::Failed, Some(NOT_PUSHED)));
     }
-    let args = json!([part.machine, part.repo, part.slug, part.text, part.engine]);
+    let args = json!([
+        part.machine,
+        part.repo,
+        part.slug,
+        prompt(part),
+        part.engine
+    ]);
     let sent = fleet.call("createTask", args).await;
     if let Err(why) = sent {
         // A call that ran out of time may have started the session all the same.
@@ -433,7 +464,8 @@ async fn start(
     }
     part.stage = Stage::Running;
     // Taken after the call: a listing from while it ran knows nothing of the session.
-    part.since = now_ms();
+    // Whole milliseconds: a fraction does not survive the file unchanged.
+    part.since = now_ms().ceil();
     Some(part.update(JobState::Run, None))
 }
 

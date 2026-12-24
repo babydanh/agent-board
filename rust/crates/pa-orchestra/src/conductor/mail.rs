@@ -2,7 +2,7 @@
 //! quoted, once, when its receiver asks or can be reached.
 
 use super::Conductor;
-use crate::wire::Talk;
+use crate::wire::{JobState, Talk};
 
 /// Characters of one message.
 const MAX_TEXT: usize = 500;
@@ -11,6 +11,8 @@ const PER_MINUTE: usize = 5;
 const MINUTE_MS: i64 = 60_000;
 /// Messages kept, delivered or not.
 const KEPT: usize = 100;
+/// Messages handed over in one go: more would not fit where they are typed.
+const BATCH: usize = 10;
 /// The name under which the conductor itself writes.
 const CONDUCTOR: &str = "nhạc trưởng";
 
@@ -20,7 +22,12 @@ impl Conductor {
     /// # Errors
     /// Why it was not taken, in words the sender can act on.
     pub fn post(&mut self, from: &str, to: &str, text: &str, now: i64) -> Result<(), &'static str> {
-        let text = text.trim();
+        let text = text.trim().replace("\r\n", "\n");
+        let text = text.as_str();
+        // A lone return or an escape would leave the quote where it is typed.
+        if text.chars().any(|c| c.is_control() && c != '\n') {
+            return Err("Tin có ký tự điều khiển");
+        }
         if text.is_empty() || text.chars().count() > MAX_TEXT {
             return Err("Tin phải có từ 1 đến 500 ký tự");
         }
@@ -39,7 +46,15 @@ impl Conductor {
             return Err("Gửi nhiều quá, đợi một phút");
         }
         if self.talk.len() >= KEPT {
-            let Some(old) = self.talk.iter().position(|one| one.delivered) else {
+            // Read ones go first, then what is for a child that has ended.
+            let gone = |one: &Talk| {
+                let found = self.jobs.iter().find(|job| job.wire.title == one.to);
+                found.is_none_or(|job| {
+                    !job.wire.state.is_active() && job.wire.state != JobState::Wait
+                })
+            };
+            let read = self.talk.iter().position(|one| one.delivered);
+            let Some(old) = read.or_else(|| self.talk.iter().position(gone)) else {
                 return Err("Hộp thư đầy");
             };
             self.talk.remove(old);
@@ -55,24 +70,33 @@ impl Conductor {
         Ok(())
     }
 
-    /// What waits for the child titled `to`, quoted, without giving it.
+    /// The oldest messages that wait for the child titled `to`, quoted, and how many they are.
     #[must_use]
-    pub fn peek_mail(&self, to: &str) -> Option<String> {
+    pub fn peek_batch(&self, to: &str) -> Option<(String, usize)> {
         let waiting = self
             .talk
             .iter()
             .filter(|one| !one.delivered && one.to == to);
-        let letters: Vec<String> = waiting.map(quoted).collect();
-        (!letters.is_empty()).then(|| letters.join("\n\n"))
+        let letters: Vec<String> = waiting.take(BATCH).map(quoted).collect();
+        (!letters.is_empty()).then(|| (letters.join("\n\n"), letters.len()))
     }
 
-    /// The same, and it is not given again.
-    pub fn take_mail(&mut self, to: &str) -> Option<String> {
-        let letters = self.peek_mail(to)?;
-        for one in self.talk.iter_mut().filter(|one| one.to == to) {
+    /// The first `count` that waited are not given again.
+    pub fn mark_delivered(&mut self, to: &str, count: usize) {
+        let waiting = self
+            .talk
+            .iter_mut()
+            .filter(|one| !one.delivered && one.to == to);
+        for one in waiting.take(count) {
             one.delivered = true;
         }
         self.changed();
+    }
+
+    /// The next batch, which is not given again.
+    pub fn take_mail(&mut self, to: &str) -> Option<String> {
+        let (letters, count) = self.peek_batch(to)?;
+        self.mark_delivered(to, count);
         Some(letters)
     }
 

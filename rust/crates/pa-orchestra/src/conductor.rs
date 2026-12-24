@@ -329,6 +329,8 @@ impl Conductor {
         }
         self.account = account;
         self.session = None;
+        // The plan was made in the conversation that is left behind.
+        self.drop_waiting_plan();
         self.error = None;
         self.signed_out = false;
         self.changed();
@@ -363,6 +365,8 @@ impl Conductor {
         self.ended.clear();
         self.follows.clear();
         self.forget_consent();
+        // Messages of the old talk must not reach a new child of the same name.
+        self.talk.clear();
         self.changed();
         let process = self.process.take();
         let kill = process.map(|p| Effect::Kill {
@@ -683,14 +687,22 @@ impl Conductor {
 
     /// The user stops everything.
     pub fn stop(&mut self, now: i64) -> Vec<Effect> {
-        self.queued.clear();
-        self.end_all(JobState::Stopped, now);
+        // What the user stopped needs a new press.
+        self.forget_consent();
         // What waits for a machine elsewhere must not start after this.
         for job in &mut self.jobs {
             if job.wire.machine.is_some() && job.wire.state == JobState::Wait {
                 job.end(JobState::Stopped, now);
             }
         }
+        self.halt(now)
+    }
+
+    /// Ends what runs on this computer, as closing the app does; parts waiting for another
+    /// machine and the user's press stay.
+    pub fn halt(&mut self, now: i64) -> Vec<Effect> {
+        self.queued.clear();
+        self.end_all(JobState::Stopped, now);
         let Some(process) = self.process.take() else {
             self.changed();
             return Vec::new();

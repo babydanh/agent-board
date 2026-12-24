@@ -1,6 +1,7 @@
 //! The tree of one repository, read on demand with git: every local branch and worktree, what it
 //! grew from, how far it is from the base, and the files it changes.
 
+use pa_orchestra::permission::names_secret;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +29,7 @@ const MAX_COMMITS: &str = "5000";
 /// Bytes of one diff.
 const MAX_DIFF: usize = 200 * 1024;
 const BASES: [&str; 3] = ["main", "master", "trunk"];
+const SECRET: &str = "Tệp bí mật, không hiển thị";
 const NOT_THERE: &str = "Không có nhánh hay file này nữa";
 const NO_BRANCH: &str = "Kho này chưa có nhánh nào";
 
@@ -123,11 +125,15 @@ fn parent_of(
     if head.name == base {
         return None;
     }
-    let tips: HashMap<&str, &str> = heads
-        .iter()
-        .filter(|one| !one.detached && one.commit != head.commit)
-        .map(|one| (one.commit.as_str(), one.name.as_str()))
-        .collect();
+    // The base wins a shared commit, and is the parent of a branch that has not left it yet.
+    let mut tips: HashMap<&str, &str> = HashMap::new();
+    let mut others: Vec<&Head> = heads.iter().filter(|one| !one.detached).collect();
+    others.sort_by_key(|one| one.name != base);
+    for one in others {
+        if one.name == base || one.commit != head.commit {
+            tips.entry(one.commit.as_str()).or_insert(&one.name);
+        }
+    }
     let mut at = head.commit.as_str();
     let mut seen = HashSet::new();
     while seen.insert(at) {
@@ -269,6 +275,9 @@ pub(super) async fn diff(ask: &OfFile) -> Result<Diff, String> {
         .iter()
         .find(|file| file.path == ask.path)
         .ok_or(NOT_THERE)?;
+    if names_secret(&file.path) {
+        return Err(SECRET.to_owned());
+    }
     let range = format!("{}...{}", base.commit, head.commit);
     let plain = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
     let (dir, rest): (&Path, &[&str]) = match &head.worktree {
@@ -336,6 +345,7 @@ mod tests {
         commit("done.txt");
         git(&work, &["checkout", "-q", "main"]);
         git(&work, &["merge", "-q", "--no-ff", "done", "-m", "merge"]);
+        git(&work, &["branch", "fresh"]);
         let side = root.join("side");
         git(
             &work,
@@ -360,6 +370,7 @@ mod tests {
         assert_eq!(by("main").parent, None);
         assert_eq!(by("on-first").parent.as_deref(), Some("first"));
         assert_eq!(by("first").parent.as_deref(), Some("main"));
+        assert_eq!(by("fresh").parent.as_deref(), Some("main"));
         assert!(by("done").merged && !by("first").merged);
         assert!(by("done").worktree.is_none());
         assert_eq!((by("first").ahead, by("first").behind), (1, 2));
@@ -404,6 +415,8 @@ mod tests {
                 .contains("+2")
         );
         assert!(diff(&ask("first", "base.txt")).await.is_err(), "not listed");
+        write(&side, ".env");
+        assert_eq!(diff(&ask("first", ".env")).await.unwrap_err(), SECRET);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

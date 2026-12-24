@@ -49,6 +49,7 @@ impl Conductor {
                     job.end(JobState::Done, now);
                     ended.push(format!("\"{}\"", job.wire.title));
                 }
+                JobState::Stopped => job.end(JobState::Stopped, now),
                 JobState::Failed => {
                     job.blame(seen.reason.as_deref());
                     job.end(JobState::Failed, now);

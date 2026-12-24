@@ -44,6 +44,17 @@ fn ssh_setting(text: &str) -> Option<(String, String)> {
     sound.then(|| (name.to_owned(), to.to_owned()))
 }
 
+/// What ssh exits with when it never ran the command.
+const SSH_FAILED: i64 = 255;
+
+/// ssh names the user and the address when it fails; neither may reach the page or a file.
+fn hide_ssh_failure(answer: &mut Answer) {
+    if answer.code == SSH_FAILED {
+        "Không nối được máy qua SSH".clone_into(&mut answer.stderr);
+        answer.stdout.clear();
+    }
+}
+
 /// `exec <name> [--timeout s] [--stdin] -- command…` for that machine, as arguments of ssh.
 fn over_ssh(args: &[String], name: &str, to: &str) -> Option<Vec<String>> {
     if args.first()? != "exec" || args.get(1)? != name {
@@ -132,7 +143,14 @@ impl Launcher {
     ) -> Answer {
         let started = Instant::now();
         let mut answer = self.run_inner(args, home, input, limit).await;
-        if let (true, Some((name, _))) = (args == ["ls", "--json"], ssh_machine())
+        let ssh = ssh_machine();
+        if ssh
+            .as_ref()
+            .is_some_and(|(name, to)| over_ssh(args, name, to).is_some())
+        {
+            hide_ssh_failure(&mut answer);
+        }
+        if let (true, Some((name, _))) = (args == ["ls", "--json"], ssh)
             && let Some(listing) = with_ssh_machine(&answer.stdout, &name)
         {
             answer.stdout = listing;
@@ -401,6 +419,17 @@ mod ssh_tests {
         ] {
             assert_eq!(ssh_setting(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_failed_ssh_call_does_not_name_the_address() {
+        let mut answer = Answer {
+            code: 255,
+            stderr: "danh@10.0.0.9: Permission denied".to_owned(),
+            ..Answer::default()
+        };
+        hide_ssh_failure(&mut answer);
+        assert!(!answer.stderr.contains("10.0.0.9"), "{}", answer.stderr);
     }
 
     #[test]

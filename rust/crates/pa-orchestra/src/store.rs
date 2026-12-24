@@ -109,7 +109,9 @@ pub(crate) fn put(path: &Path, text: &str) -> io::Result<()> {
         return Ok(());
     }
     let temporary = beside(path, &format!("{}.tmp", pa_os::system::random_uuid()?));
-    let written = fs::write(&temporary, text);
+    // Only the owner reads these: one of them holds the mailbox key.
+    let written = create_private(&temporary)
+        .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
     replace(path, &temporary, written)
 }
 
@@ -157,4 +159,19 @@ fn create_private(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn what_is_written_is_for_the_owner_only() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let path = std::env::temp_dir().join(format!("pa-put-{id}"));
+        super::put(&path, "Bearer x").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }

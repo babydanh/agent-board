@@ -34,6 +34,7 @@ impl Conductor {
         if job.wire.state == JobState::Wait {
             job.end(JobState::Stopped, now);
             let title = job.wire.title.clone();
+            self.consent.revoke(&title);
             return Ok(self.tell_dropped(&title));
         }
         if !job.wire.state.is_active() {

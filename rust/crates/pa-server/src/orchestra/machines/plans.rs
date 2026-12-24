@@ -41,6 +41,7 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         context: Arc::clone(context),
         fleet: Box::new(Service::default()),
         parts: Parts::new(parts::file(&beside)),
+        delivering: tokio::sync::Mutex::default(),
         switches: beside,
     };
     Arc::new(routes)
@@ -50,6 +51,8 @@ struct Routes {
     context: Arc<Context>,
     fleet: Box<dyn Fleet>,
     parts: Parts,
+    /// One hand-over at a time: two would type a message twice.
+    delivering: tokio::sync::Mutex<()>,
     /// `route.json`.
     switches: std::path::PathBuf,
 }
@@ -73,20 +76,27 @@ fn message(line: &str) -> Option<(&str, &str)> {
     Some((to.trim(), text.trim()))
 }
 
+/// Every message in what a session said: one answer may hold several, a line each.
+fn messages(said: &[String]) -> impl Iterator<Item = (&str, &str)> {
+    said.iter()
+        .flat_map(|answer| answer.lines())
+        .filter_map(message)
+}
+
 /// What a worker on another machine is told.
-fn brief(branch: &str, parts: &[&PlanPart]) -> String {
-    let steps: Vec<String> = parts
-        .iter()
-        .enumerate()
-        .map(|(n, part)| format!("{}. {}: {}", n + 1, part.title, part.task))
-        .collect();
+fn brief(branch: &str) -> String {
     format!(
         "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
          git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
          xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
-         \"TIN NHẮN cho <tên phần>: <nội dung>\":\n{}",
-        steps.join("\n")
+         \"TIN NHẮN cho <tên phần>: <nội dung>\":",
     )
+}
+
+/// One part of a group, by its job.
+fn step(part: &PlanPart) -> (String, String) {
+    let line = format!("{}: {}", part.title, part.task);
+    (part.job_id.clone(), line)
 }
 
 impl Routes {
@@ -270,7 +280,9 @@ impl Routes {
                 repo: project.repo.clone(),
                 head: project.head.clone(),
                 origin: project.origin(),
-                text: brief(&branch, &theirs),
+                text: brief(&branch),
+                steps: theirs.iter().map(|part| step(part)).collect(),
+                left_out: Vec::new(),
                 branch,
                 slug,
                 engine: engine.to_owned(),
@@ -329,28 +341,27 @@ impl Routes {
         else {
             return;
         };
-        for line in &seen.lines {
-            if let Some((to, text)) = message(line) {
-                // Refused ones (unknown name, too many) are dropped: there is nobody to tell.
-                let _ = self.context.service.post(orchestra, &from, to, text);
-            }
+        for (to, text) in messages(&seen.lines) {
+            // Refused ones (unknown name, too many) are dropped: there is nobody to tell.
+            let _ = self.context.service.post(orchestra, &from, to, text);
         }
     }
 
     /// Hands over what waits for the sessions that can be reached now; the rest waits.
     async fn deliver(&self) {
+        let _one = self.delivering.lock().await;
         for part in self.parts.all().iter().filter(|part| part.reachable) {
             for job in &part.job_ids {
                 let Some(title) = self.title(&part.orchestra, job) else {
                     continue;
                 };
                 let service = &self.context.service;
-                let Some(letters) = service.peek_mail(&part.orchestra, &title) else {
+                let Some((letters, count)) = service.peek_batch(&part.orchestra, &title) else {
                     continue;
                 };
                 let args = json!([part.machine, part.slug, letters]);
                 if self.fleet.call("typeTask", args).await.is_ok() {
-                    service.take_mail(&part.orchestra, &title);
+                    service.mark_delivered(&part.orchestra, &title, count);
                 }
             }
         }
@@ -410,7 +421,9 @@ impl Feature for Routes {
                 return Err(UNKNOWN_COMMAND.to_owned());
             }
             loop {
-                self.follow().await;
+                // Its own task: closing the page must not cut a poll in the middle.
+                let routes = Arc::clone(&self);
+                let _ = tokio::spawn(async move { routes.follow().await }).await;
                 push.send(&data(self.settings().await)?).await?;
                 tokio::time::sleep(EVERY).await;
             }
@@ -419,5 +432,17 @@ impl Feature for Routes {
 
     fn busy(&self) -> bool {
         self.parts.busy()
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::messages;
+
+    #[test]
+    fn each_line_of_an_answer_is_its_own_message() {
+        let said = ["TIN NHẮN cho A: xong\nTIN NHẮN cho B: đợi".to_owned()];
+        let got: Vec<(&str, &str)> = messages(&said).collect();
+        assert_eq!(got, [("A", "xong"), ("B", "đợi")]);
     }
 }

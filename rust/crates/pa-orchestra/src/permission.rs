@@ -15,12 +15,14 @@
 use serde_json::Value;
 
 /// Commands the `ask` rules name, for each shell tool.
-const COMMAND_RULES: [&str; 15] = [
+const COMMAND_RULES: [&str; 17] = [
     "git push *",
     "git * push",
     "git * push *",
     "git merge *",
     "git * merge *",
+    "git pull *",
+    "git * pull *",
     "gh pr merge *",
     "*deploy*",
     "vercel *",
@@ -171,7 +173,8 @@ fn publishes(name: &str, rest: &[String]) -> bool {
     let has = |wanted: &str| rest.iter().any(|word| word == wanted);
     match name {
         "git" => git_subcommand(rest).is_some_and(|sub| {
-            sub == "push" || sub == "merge" || (sub == "subtree" && has("push"))
+            // A pull merges too.
+            matches!(sub, "push" | "merge" | "pull") || (sub == "subtree" && has("push"))
         }),
         "gh" | "glab" => {
             (has("merge") && (has("pr") || has("mr")))
@@ -395,6 +398,8 @@ mod tests {
             "git \\\n push",
             "\"C:/Program Files/Git/bin/git.exe\" push",
             "git merge main",
+            "git pull origin cloud/danh3-x",
+            "git -C ../web pull",
             "git subtree push -P x y z",
             "gh pr merge 12 --squash",
             "gh -R a/b pr merge 12",
