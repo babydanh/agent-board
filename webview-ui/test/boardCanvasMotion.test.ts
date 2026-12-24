@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+
+import { motionPlan, stands, wireTransform } from '../src/company/canvas/motion.js';
+
+const box = (x: number, y: number) => ({ x, y, width: 100, height: 40 });
+const map = (entries: Record<string, ReturnType<typeof box>>) => new Map(Object.entries(entries));
+const parents = new Map([
+  ['child', 'lead'],
+  ['new', 'lead'],
+  ['gone', 'lead'],
+]);
+
+describe('what moves when the layout changes', () => {
+  const before = map({ lead: box(0, 0), child: box(0, 100), gone: box(200, 100) });
+  const after = map({ lead: box(50, 0), child: box(50, 200), new: box(250, 100) });
+  const plan = motionPlan(before, after, parents);
+
+  it('starts a moved card where it was and a new child at its parent', () => {
+    expect(plan.moves).toEqual([
+      { key: 'lead', dx: -50, dy: 0, appears: false },
+      { key: 'child', dx: -50, dy: -100, appears: false },
+      { key: 'new', dx: -200, dy: -100, appears: true },
+    ]);
+  });
+
+  it('sends a card that is gone back to its parent', () => {
+    expect(plan.leaving).toEqual([{ key: 'gone', into: 'lead', dx: -150, dy: -100 }]);
+  });
+
+  it('moves nothing on the first picture or when nothing changed', () => {
+    expect(motionPlan(new Map(), after, parents)).toEqual({ moves: [], leaving: [] });
+    expect(motionPlan(after, after, parents)).toEqual({ moves: [], leaving: [] });
+  });
+});
+
+describe('a wire follows its two cards', () => {
+  const from = { x: 10, y: 10 };
+  const to = { x: 30, y: 50 };
+
+  it('stands where the cards were at the start and as drawn at the end', () => {
+    const was = { from: { x: 0, y: 0 }, to: { x: 40, y: 80 } };
+    // (10,10) goes to (0,0) and (30,50) to (40,80).
+    expect(wireTransform({ from, to }, was)).toBe('matrix(2 0 0 2 -20 -20)');
+    expect(wireTransform({ from, to }, { from, to })).toBe('matrix(1 0 0 1 0 0)');
+  });
+
+  it('is only shifted along an axis it has no length in', () => {
+    const flat = { from, to: { x: 10, y: 50 } };
+    const moved = { from: { x: 15, y: 10 }, to: { x: 15, y: 50 } };
+    expect(wireTransform(flat, moved)).toBe('matrix(1 0 0 1 5 0)');
+  });
+});
+
+describe('whether anything may move', () => {
+  it('stands still with reduced motion or a hidden window', () => {
+    expect(stands(true, false)).toBe(true);
+    expect(stands(false, true)).toBe(true);
+    expect(stands(false, false)).toBe(false);
+  });
+});

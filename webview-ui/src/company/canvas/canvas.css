@@ -438,6 +438,7 @@
   pointer-events: none;
 }
 .cv-edge {
+  vector-effect: non-scaling-stroke;
   fill: none;
   stroke: var(--color-hover);
   stroke-width: 2;
@@ -651,6 +652,13 @@
   .board-canvas .world.ease {
     transition: none;
   }
+}
+
+/* Moved by motion.ts; its card is positioned by itself. */
+.cv-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 
 /* Every child's text, side by side. */

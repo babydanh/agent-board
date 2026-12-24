@@ -112,9 +112,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 
 ## 6. Motion and delivery
 
-- [ ] 6.1 GSAP: cards with wires, children going out, merges, reduced motion. Criterion: pure tests of the start and end values; 40 cards headless with 95% of frames under 20 ms
+- [x] 6.1 GSAP: cards with wires, children going out, merges, reduced motion. Criterion: pure tests of the start and end values; 40 cards headless with 95% of frames under 20 ms
   - Files: new `C/motion.ts`, `webview-ui/package.json`
   - After: 1.5, 3.7
+  - Done: `npx vitest run` exit 0 (start and end values, wires, reduced motion, hidden window). 40 live cards in headless Chromium with the frame limit off: 99.1% of 12685 frames under 20 ms, max 25.5 ms; reduced motion moved nothing. With the limit on, this machine draws only 82-85% of a BLANK page's frames under 20 ms, so the paced figure cannot be shown here (see handoff.md).
 - [ ] 6.2 Known faults: session names, `**` in live lines, groups per project, usage stuck on reading, the git guard error, one dialog at a time. Criterion: a test per fault
   - Files: `C/canvasModel.ts`, `webview-ui/src/orchestra/usage/*`, `S/fleet`, `rust/apps/desktop/src-tauri/src/one_dialog.rs`
   - After: nothing

@@ -41,6 +41,7 @@ import {
 import type { CanvasPrefs } from './canvasPrefs.js';
 import { type ChildAction, ChildCard } from './ChildCard.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
+import { useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
@@ -281,6 +282,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
     [groups, stage],
   );
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
+  const parents = useMemo(
+    () =>
+      new Map(
+        items.flatMap(({ item }) => item.children.map((child) => [child.key, item.key] as const)),
+      ),
+    [items],
+  );
+  const world = useRef<HTMLDivElement>(null);
+  useMotion(world, layout.items, parents);
   const hues = useMemo(
     () =>
       new Map(
@@ -357,6 +367,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
     width: box.width,
     height: box.height,
   });
+  // The slot is what moves: a card keeps its own place inside it.
+  const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
+    <div key={entry.item.key} className="cv-slot" data-key={entry.item.key}>
+      {drawItem(entry)}
+    </div>
+  );
   const drawItem = ({ item, depth }: { item: CanvasItem; depth: number }) => {
     const box = layout.items.get(item.key);
     if (box === undefined) return null;
@@ -399,7 +415,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     );
   };
   return (
-    <div className="board-canvas" data-testid="board-canvas">
+    <div ref={world} className="board-canvas" data-testid="board-canvas">
       <Surface
         camera={camera}
         move={move}
@@ -450,6 +466,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
                       return (
                         <path
                           key={edge.to}
+                          data-wire={edge.to}
                           d={edge.path}
                           data-live={child?.mood === 'work'}
                           style={{ '--face-hue': child?.hue ?? 0 } as CSSProperties}
@@ -458,7 +475,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
                       );
                     })}
                 </svg>
-                {flat(group.items).map(drawItem)}
+                {flat(group.items).map(drawSlot)}
               </div>
               {group.resting.length + group.moreWork > 0 && (
                 <RestingStrip
