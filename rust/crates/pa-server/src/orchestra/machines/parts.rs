@@ -240,8 +240,11 @@ impl Parts {
                 let found = step(fleet, &mut part, &slots, listing.as_deref(), wanted, count);
                 // Told before it is saved: a close in between repeats it, never loses it.
                 let refused = found.await.is_some_and(|update| !tell(update));
-                // An end nobody took is not saved: it is seen again at the next start.
-                if refused && part.stage == Stage::Over {
+                // An end nobody took is not saved: it is seen again at the next start. One whose
+                // conductor is gone has nobody left to take it.
+                let mut jobs = part.job_ids.iter();
+                let kept = jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget);
+                if refused && kept && part.stage == Stage::Over {
                     part = before;
                 }
                 self.put_back(part);

@@ -354,6 +354,19 @@ async fn an_end_that_nobody_took_is_looked_at_again() {
 }
 
 #[tokio::test]
+async fn a_part_of_a_removed_conductor_is_closed_once_and_gives_its_place_back() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    // A conductor that is gone takes nothing.
+    let refused = |_| false;
+    let gone = |_: &str, _: &str| Wanted::Forget;
+    lab.parts.poll(&lab.fake, &Vec::new, &gone, &refused).await;
+    assert_eq!(lab.parts.all(), []);
+    assert_eq!(lab.fake.count("stopTask"), 1);
+    lab.end();
+}
+
+#[tokio::test]
 async fn a_running_part_nobody_wants_is_closed_before_it_is_forgotten() {
     let lab = Lab::new(&["j1"]);
     lab.poll(&[]).await;
