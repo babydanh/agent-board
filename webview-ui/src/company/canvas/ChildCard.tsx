@@ -10,6 +10,7 @@ import { SessionFace } from '../projects/SessionFace.js';
 import type { Box } from './canvasLayout.js';
 import { JOB_FACE } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
+import { plain } from './plain.js';
 
 export type ChildAction = 'stop' | 'continue' | 'home';
 
@@ -41,7 +42,9 @@ interface Props {
 
 function CardBody({ job }: { job: OrchestraJob }) {
   const failed = job.state === 'failed' && job.error !== undefined;
-  const lines = failed ? [job.error!] : (job.ask ? [job.ask.text] : job.tail).slice(-CARD_TAIL);
+  const lines = failed
+    ? [job.error!]
+    : (job.ask ? [job.ask.text] : job.tail).slice(-CARD_TAIL).map(plain);
   return (
     <span className="cv-child-lines" data-error={failed}>
       {lines.map((line, at) => (

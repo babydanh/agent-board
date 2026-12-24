@@ -14,6 +14,7 @@ import { CONDUCTOR_FACE, JOB_FACE } from './canvasModel.js';
 import type { ConductorCard } from './conductorCards.js';
 import { Frame } from './ConductorPane.js';
 import type { ConductorTarget } from './conductors.js';
+import { plain } from './plain.js';
 
 interface Props {
   card: ConductorCard;
@@ -26,7 +27,7 @@ interface Props {
 export function ConductorJobCard({ card, client, orchestras, open, onOpen }: Props) {
   const { conductor, job, ask } = card;
   const face = job === undefined ? CONDUCTOR_FACE[conductor.state] : JOB_FACE[job.state];
-  const line = ask === undefined && job?.state !== 'wait' ? job?.tail.at(-1) : undefined;
+  const line = ask === undefined && job?.state !== 'wait' ? plain(job?.tail.at(-1) ?? '') : '';
   return (
     <div className="company-card" aria-current={open}>
       <button
@@ -51,7 +52,7 @@ export function ConductorJobCard({ card, client, orchestras, open, onOpen }: Pro
               {face.label}
             </span>
           </span>
-          {line !== undefined && <span className="kb-text">{line}</span>}
+          {line && <span className="kb-text">{line}</span>}
         </span>
       </button>
       {ask !== undefined && (

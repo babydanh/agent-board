@@ -17,6 +17,8 @@ const SCAN_INTERVAL: Duration = Duration::from_mins(10);
 const BACKUP_INTERVAL: Duration = Duration::from_mins(30);
 const PRUNE_INTERVAL: Duration = Duration::from_hours(6);
 const MAX_REPORT_BYTES: usize = 2 * 1024 * 1024;
+/// Bytes of the script's reason kept for the log.
+const MAX_REASON_BYTES: u64 = 500;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -166,6 +168,34 @@ impl Drop for Guard {
     }
 }
 
+/// The first line of what the script wrote as its reason, without any password of a URL.
+async fn first_words(stderr: Option<tokio::process::ChildStderr>) -> String {
+    let Some(mut stderr) = stderr else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    let _ = (&mut stderr)
+        .take(MAX_REASON_BYTES)
+        .read_to_end(&mut bytes)
+        .await;
+    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+    let text = String::from_utf8_lossy(&bytes);
+    let words = text.lines().next().unwrap_or_default().split(' ');
+    words.map(without_login).collect::<Vec<_>>().join(" ")
+}
+
+/// `scheme://login@host/…` as `scheme://host/…`.
+fn without_login(word: &str) -> String {
+    match word.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.split('/').next().unwrap_or(rest);
+            let start = host.rfind('@').map_or(0, |at| at + 1);
+            format!("{scheme}://{}", &rest[start..])
+        }
+        None => word.to_owned(),
+    }
+}
+
 async fn run_guard(scan: &Scan, backup: bool) -> Result<Value, String> {
     let mut command = tokio::process::Command::new(&scan.node);
     command.arg(&scan.script);
@@ -179,10 +209,12 @@ async fn run_guard(scan: &Scan, backup: bool) -> Result<Value, String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     super::instabox::contain(&child);
+    // Drained beside stdout, or a talkative script would fill the pipe and hang.
+    let said = tokio::spawn(first_words(child.stderr.take()));
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let mut bytes = Vec::new();
     let _ = (&mut stdout)
@@ -199,7 +231,8 @@ async fn run_guard(scan: &Scan, backup: bool) -> Result<Value, String> {
         let code = status
             .code()
             .map_or_else(|| "null".to_owned(), |code| code.to_string());
-        return Err(format!("Local git-guard exited with {code}."));
+        let said = said.await.unwrap_or_default();
+        return Err(format!("Local git-guard exited with {code}: {said}"));
     }
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     let valid = parsed.get("machine").and_then(Value::as_str) == Some("local")
@@ -216,7 +249,9 @@ async fn prune(home: &Path) -> Result<(), String> {
     if !tokio::fs::try_exists(&script).await.unwrap_or(false) {
         return Ok(());
     }
-    let python = std::env::var("PYTHON").unwrap_or_else(|_| "python".to_owned());
+    // Linux and macOS install no `python`, only `python3`.
+    let name = if cfg!(windows) { "python" } else { "python3" };
+    let python = std::env::var("PYTHON").unwrap_or_else(|_| name.to_owned());
     let mut command = tokio::process::Command::new(python);
     command
         .arg(&script)

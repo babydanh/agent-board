@@ -15,6 +15,7 @@ import type {
   OrchestraJob,
   OrchestraLogLine,
 } from '../../../core/src/orchestra.js';
+import { plain } from '../company/canvas/plain.js';
 import { Talk } from '../company/canvas/Talk.js';
 import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
@@ -106,7 +107,8 @@ const ChatRow = memo(function ChatRow({ item, job, orchestraId, onOpen }: ChatRo
     return <div className={look}>{item.text}</div>;
   }
   if (!job) return null;
-  const line = job.state === 'wait' ? 'chờ việc trước' : job.ask ? '' : job.tail.at(-1);
+  const line =
+    job.state === 'wait' ? 'chờ việc trước' : job.ask ? '' : plain(job.tail.at(-1) ?? '');
   return (
     <div className={job.state}>
       <button

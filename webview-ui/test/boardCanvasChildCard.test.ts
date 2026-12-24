@@ -29,6 +29,10 @@ describe("a child's card", () => {
     expect(html).not.toContain('Chạy lại');
   });
 
+  it('shows its lines without markdown bold', () => {
+    expect(markup({ tail: ['**Kế hoạch:** sửa nút'] })).toContain('Kế hoạch: sửa nút');
+  });
+
   it('says why it failed and offers to run it again', () => {
     const html = markup({ state: 'failed', error: 'Hết bộ nhớ', tail: ['cuối'] });
     expect(html).toContain('Hết bộ nhớ');

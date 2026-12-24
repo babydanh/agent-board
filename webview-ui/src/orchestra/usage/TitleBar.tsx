@@ -41,7 +41,7 @@ export default function TitleBar() {
       </button>
       {open && (
         <div className="usagePop" role="group" aria-label="Hạn mức còn lại">
-          <UsageDetails usage={usage.data} />
+          <UsageDetails usage={usage.data} failed={!!(error || usage.trouble)} />
           {(error || usage.trouble) && (
             <p className="err" role="alert">
               {error || usage.trouble}

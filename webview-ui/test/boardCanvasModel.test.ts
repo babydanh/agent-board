@@ -356,6 +356,53 @@ describe('buildCanvas', () => {
     expect(shop?.items[0]).toMatchObject({ face: { selected: true } });
   });
 
+  it('groups conductors no Project holds by their own folder', () => {
+    const conductor = (id: string, folder: string) =>
+      ({
+        id,
+        name: id,
+        folder,
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      }) as unknown as Orchestra;
+    const groups = build({
+      conductors: [
+        conductor('a', 'D:\\code\\Cafe'),
+        conductor('b', 'D:/code/cafe/'),
+        conductor('c', '/home/x/tiem'),
+      ],
+    });
+    expect(groups.slice(2).map((group) => [group.name, names(group.items)])).toEqual([
+      ['Cafe', ['a', 'b']],
+      ['tiem', ['c']],
+    ]);
+  });
+
+  it('shows a live line without its markdown bold', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [{ id: 'c', kind: 'text', text: 'Xong **hai phần**, còn src/**/x.ts' }],
+      },
+    ] as unknown as Orchestra[];
+    const item = build({ conductors })[0]?.items[0];
+    expect(item?.kind === 'face' && item.face.live).toBe('Xong hai phần, còn src/**/x.ts');
+  });
+
+  it('never names a session by its id', () => {
+    const state = emptyCompanyState();
+    const id = '1ece2f3a-0000-4000-8000-000000000000';
+    state.sessions[id] = session({ id, name: id, code: 'S-7', cwd: 'V:/work/shop' });
+    expect(names(build({ state })[0]?.items ?? [])).toEqual(['S-7']);
+  });
+
   it('shows one project when one is chosen', () => {
     expect(build({ onlyProject: 'bot' }).map((group) => group.id)).toEqual(['bot']);
   });

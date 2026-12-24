@@ -10,6 +10,7 @@ import { draftKey, type OrchestraClient } from '../../orchestra/client.js';
 import { JOB_FACE } from './canvasModel.js';
 import { useStopJob } from './useStopJob.js';
 import { followedKeys, isActive, wallCards } from './wallCards.js';
+import { plain } from './plain.js';
 
 /** The newest lines a card draws; the whole log is in the child's panel. */
 const CARD_LINES = 60;
@@ -40,7 +41,7 @@ const Card = memo(function Card({ client, id, name, job, follow, onShow }: CardP
   const { busy, error, stop } = useStopJob(client, id, job);
   const lines = log?.lines.length
     ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, line.text] as const)
-    : job.tail.map((text, at) => [at, text] as const);
+    : job.tail.map((text, at) => [at, plain(text)] as const);
   const canStop = isActive(job) && !client.getState().readOnly;
   return (
     <li className="cv-wall-card" data-state={job.state}>

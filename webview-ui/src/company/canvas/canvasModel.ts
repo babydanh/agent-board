@@ -32,6 +32,7 @@ import {
   isEndedNode,
   isSelectedSession,
   type ProjectTreeBranch,
+  isIdName,
   sessionDisplayName,
   sessionFaceHue,
   type SessionFaceMood,
@@ -43,6 +44,7 @@ import { SUBAGENT_STATUS_LABELS } from '../sessionInsightView.js';
 import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.js';
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
+import { plain } from './plain.js';
 
 /** The chosen Project, or null once it is gone from the tree: a deleted one must not empty the canvas. */
 export const shownProject = (
@@ -185,7 +187,10 @@ const PARKED_STATUSES: ReadonlySet<string> = new Set([
 const pathKey = (path: string): string =>
   path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
-const tidy = (text: string | undefined): string | null => text?.replace(/\s+/g, ' ').trim() || null;
+const tidy = (text: string | undefined): string | null =>
+  plain(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim() || null;
 
 function modelName(model: string | undefined): string | null {
   return model ? shortModelName(model).replace(/:[^:/]+$/, '') : null;
@@ -282,7 +287,7 @@ function sessionFace(
   return {
     id: `session:${session.id}`,
     subject: { kind: 'session', sessionId: session.id },
-    name: tidy(session.name) ?? session.code,
+    name: isIdName(session.name, session.id) ? session.code : (tidy(session.name) ?? session.code),
     mood,
     hue: sessionFaceHue(session.id),
     cloud: false,
@@ -645,7 +650,17 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   for (const { face, path } of looseFaces(state, nodes, asking, selection))
     groupOf(path).families.push({ face, children: [], works: [] });
 
-  const everyDraft = [...drafts, other];
+  // A conductor no Project holds stands in a group of its own folder, never mixed with others.
+  const folders = new Map<string, Draft>();
+  for (const { folder } of input.conductors) {
+    if (groupOf(folder) !== other || folders.has(pathKey(folder))) continue;
+    const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
+    const draft = emptyDraft(`canvas:folder:${pathKey(folder)}`, name, null);
+    draft.group.folderPath = folder;
+    folders.set(pathKey(folder), draft);
+  }
+  const homeOf = (folder: string) => folders.get(pathKey(folder)) ?? groupOf(folder);
+  const everyDraft = [...drafts, ...folders.values(), other];
   const holders = new Map<string, Family>();
   for (const family of everyDraft.flatMap((draft) => everyFamily(draft.families)))
     for (const id of holderIds(family.face))
@@ -704,7 +719,7 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
       ];
     });
     const conductors = input.conductors
-      .filter((conductor) => groupOf(conductor.folder) === draft)
+      .filter((conductor) => homeOf(conductor.folder) === draft)
       .map((conductor) => conductorItem(conductor, input.conductorOpen ?? null));
     faces.push(...facesIn(conductors));
     group.items = [

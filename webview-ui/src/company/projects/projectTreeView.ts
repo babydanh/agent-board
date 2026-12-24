@@ -25,9 +25,12 @@ const UUID_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const SHORT_ID_NAME = /^…[0-9a-f-]{8}$/i;
 
 /** A session row's name: its own name, or the first request when the name is just the session id. */
+/** A name that is only an id says nothing to a person. */
+export const isIdName = (name: string, id?: string): boolean =>
+  name === id || UUID_NAME.test(name) || SHORT_ID_NAME.test(name);
+
 export function sessionDisplayName(node: ProjectTreeNode): string {
-  const unnamed =
-    node.name === node.sessionId || UUID_NAME.test(node.name) || SHORT_ID_NAME.test(node.name);
+  const unnamed = isIdName(node.name, node.sessionId);
   const request = node.request?.trim().replace(/\s+/g, ' ');
   if (!unnamed || request === undefined || request === '') return node.name;
   return request.length > SESSION_LABEL_MAX

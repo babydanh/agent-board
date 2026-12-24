@@ -131,3 +131,26 @@ async fn a_scan_without_roots_runs_nothing() {
     guard.stop();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_failed_scan_says_why_without_a_password() {
+    let dir = temp_dir("why");
+    let script = dir.join("git-guard.cjs");
+    let line = "git-guard: cannot fetch https://me:s3cret@host/x.git";
+    std::fs::write(
+        &script,
+        format!("console.error({line:?}); console.error('more'); process.exit(1);"),
+    )
+    .expect("script");
+    let scan = Scan {
+        node: "node".to_owned(),
+        script,
+        roots: vec![dir.to_string_lossy().into_owned()],
+    };
+    let said = super::run_guard(&scan, false).await.expect_err("failed");
+    assert_eq!(
+        said,
+        "Local git-guard exited with 1: git-guard: cannot fetch https://host/x.git"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

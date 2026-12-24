@@ -45,8 +45,14 @@ function Account({ account: a }: { account: OrchestraUsageAccount }) {
   );
 }
 
-export function UsageDetails({ usage }: { usage?: OrchestraUsage }) {
-  if (!usage) return <p role="status">Đang đọc…</p>;
+interface Props {
+  usage?: OrchestraUsage;
+  /** The answer will not come: the reason is shown beside this. */
+  failed?: boolean;
+}
+
+export function UsageDetails({ usage, failed }: Props) {
+  if (!usage) return failed ? null : <p role="status">Đang đọc…</p>;
   return (
     <>
       {usage.trouble && <p className="err">{usage.trouble}</p>}
