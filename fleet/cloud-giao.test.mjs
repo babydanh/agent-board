@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -68,5 +68,23 @@ test('--tail gives what the session wrote since the offset, and nothing for a na
     assert.equal(tail('viec-mot', '1;id').status, 2);
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('--check names everything a new machine still lacks, and changes nothing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cloud-giao-'));
+  try {
+    mkdirSync(join(root, 'bin'));
+    for (const name of ['git', 'node']) writeFileSync(join(root, 'bin', name), '#!/bin/sh\n', { mode: 0o755 });
+    // The narrowed PATH must not hide bash itself.
+    const result = spawnSync(process.platform === 'win32' ? BASH : '/bin/bash', [script, '--check'], {
+      encoding: 'utf8',
+      env: { HOME: root, CLOUD_ROOT: root, PATH: join(root, 'bin') },
+    });
+    assert.equal(result.status, 6);
+    assert.equal(result.stdout, 'Thieu: tmux claude cloud-xong\n');
+    assert.deepEqual(readdirSync(root), ['bin']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

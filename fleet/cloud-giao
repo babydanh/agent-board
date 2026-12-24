@@ -9,7 +9,24 @@
 #           không bao giờ âm thầm chạy Claude khi người dùng chọn omp.
 # Board gọi qua `instabox exec`; in "OK <phien> <thu-muc> <nhanh>" khi xong, dòng cuối là lý do khi lỗi.
 set -euo pipefail
-declare -A REPOS=([backend]=HethongBackendApi_QuanlyGiaiDau [web]=HethongFrontEndWeb_QLgiaidau [app]=HethongFrontEndApp_QLgiaidau)
+# Không dùng mảng kết hợp: bash của macOS là 3.2.
+folder() {
+  case "$1" in
+    backend) echo HethongBackendApi_QuanlyGiaiDau ;;
+    web) echo HethongFrontEndWeb_QLgiaidau ;;
+    app) echo HethongFrontEndApp_QLgiaidau ;;
+    *) echo "$1" ;;
+  esac
+}
+# Thư mục chứa các repo; máy cloud để mặc định.
+ROOT="${CLOUD_ROOT:-/data/home}"
+# cloud-giao --check: máy mới còn thiếu gì. Chỉ đọc, không cài.
+if [ "${1:-}" = "--check" ]; then
+  missing=""
+  for c in tmux git claude node cloud-xong; do command -v "$c" >/dev/null || missing="$missing $c"; done
+  [ -n "$missing" ] && { echo "Thieu:$missing"; exit 6; }
+  echo "OK du lenh"; exit 0
+fi
 # cloud-giao --tail <ten-viec> <offset>: chữ phiên Claude của việc đã ghi từ byte <offset>, dòng đầu "FROM <offset>".
 # Chỉ đọc; Board dùng để hiện chữ của con đang chạy trên máy này.
 if [ "${1:-}" = "--tail" ]; then
@@ -55,14 +72,14 @@ for c in tmux git "$engine" node; do
   command -v "$c" >/dev/null || { echo "May thieu lenh $c (chay lai dong-bo-cloud.ps1 cho may nay)"; exit 6; }
 done
 for p in "${parts[@]}"; do
-  [ -d "/data/home/${REPOS[$p]:-$p}/.git" ] || { echo "May chua clone ${REPOS[$p]:-$p} (chay nap-github-token.ps1)"; exit 4; }
+  [ -d "$ROOT/$(folder "$p")/.git" ] || { echo "May chua clone $(folder "$p") (chay nap-github-token.ps1)"; exit 4; }
 done
 # Tối đa 3 việc mỗi máy (board cũng tự chọn máy chưa đủ; chốt ở đây cho cả lần giao không qua board).
 running=$( { tmux list-sessions 2>/dev/null || true; } | wc -l)   # chưa có phiên nào: tmux báo lỗi, đếm là 0
 [ "$running" -lt "${CLOUD_MAX_VIEC:-3}" ] || { echo "May da du ${CLOUD_MAX_VIEC:-3} viec dang chay, chon may khac hoac doi mot viec xong"; exit 8; }
 tmux has-session -t "=$slug" 2>/dev/null && { echo "Da co phien tmux $slug tren may nay"; exit 3; }
 branch="cloud/$may-$slug"
-if [ "$kind" = all ]; then cwd="/data/home/wt/$slug"; else cwd="/data/home/wt/$kind-$slug"; fi
+if [ "$kind" = all ]; then cwd="$ROOT/wt/$slug"; else cwd="$ROOT/wt/$kind-$slug"; fi
 [ -e "$cwd" ] && { echo "Da co thu muc $cwd"; exit 3; }
 
 mkdir -p "$HOME/.cache/cloud-giao" && chmod 700 "$HOME/.cache/cloud-giao"
@@ -73,14 +90,14 @@ head -c 80001 > "$prompt"
 [ "$(wc -c < "$prompt")" -le 80000 ] || { rm -f "$prompt"; echo "Noi dung viec qua dai"; exit 2; }
 
 made=()
-undo() { for w in "${made[@]}"; do git -C "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/.." worktree remove "$w" 2>/dev/null; done; rm -f "$prompt"; }
+undo() { for w in ${made[@]+"${made[@]}"}; do git -C "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/.." worktree remove "$w" 2>/dev/null; done; rm -f "$prompt"; }
 for p in "${parts[@]}"; do
-  root="/data/home/${REPOS[$p]:-$p}"
+  root="$ROOT/$(folder "$p")"
   if [ "$kind" = all ]; then wt="$cwd/$p"; else wt="$cwd"; fi
-  git -C "$root" fetch -q origin main || { undo; echo "Khong fetch duoc origin/main cua ${REPOS[$p]:-$p}"; exit 5; }
+  git -C "$root" fetch -q origin main || { undo; echo "Khong fetch duoc origin/main cua $(folder "$p")"; exit 5; }
   mkdir -p "$(dirname "$wt")"
   git -C "$root" worktree add -q -b "$branch" "$wt" origin/main 2>/dev/null \
-    || { undo; echo "Khong tao duoc worktree ${REPOS[$p]:-$p} (nhanh $branch da co?)"; exit 5; }
+    || { undo; echo "Khong tao duoc worktree $(folder "$p") (nhanh $branch da co?)"; exit 5; }
   made+=("$wt")
   # Chép sẵn cache kiểm kiểu của bản main (nếu có): tsc chỉ kiểm lại file khác.
   [ -d "$root/.tsc-cache" ] && cp -r "$root/.tsc-cache" "$wt/.tsc-cache" 2>/dev/null || true
@@ -90,9 +107,9 @@ if [ "$kind" = all ]; then
   cat > "$cwd/CLOUD-VIEC.md" <<EOF
 # Việc $slug (máy $may, nhánh $branch)
 Ba repo trong thư mục này, cùng nhánh \`$branch\`:
-- backend/ : ${REPOS[backend]}
-- web/     : ${REPOS[web]}
-- app/     : ${REPOS[app]}
+- backend/ : $(folder backend)
+- web/     : $(folder web)
+- app/     : $(folder app)
 Mỗi repo commit, push và tạo PR riêng. Đổi API thì làm Backend trước (hợp đồng API), rồi Web/App.
 Xong việc (đã push và tạo PR đủ các repo cần) thì chạy: cloud-xong $slug
 EOF
@@ -113,7 +130,7 @@ fi
 # Sổ việc: mã phiên Claude cố định (chạy tiếp đúng cuộc hội thoại sau khi máy khởi động lại) + trạng thái.
 # Bot giữ máy (Botkeep) chỉ đánh thức máy / mở lại phiên cho việc "dang-lam". Phiên omp tự đặt mã của nó, nên
 # ở đây `session` để trống và `engine` ghi "omp": cloud-tiep và bot phải đọc `engine` trước khi mở lại.
-session=$(cat /proc/sys/kernel/random/uuid)
+session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-F' 'a-f')
 mkdir -p "$HOME/.cloud-viec" && chmod 700 "$HOME/.cloud-viec"
 SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
 const e = process.env, f = `${e.HOME}/.cloud-viec/${e.SLUG}.json`;

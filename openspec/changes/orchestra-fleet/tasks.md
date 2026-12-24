@@ -94,9 +94,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `C/Talk.tsx`
   - After: 4.1
   - Done: `npx vitest run` exit 0 (static markup: sender, receiver, waiting, escaped, one child's own). Shown in the panel; the child's card says how many (`C/Talk.tsx`).
-- [ ] 4.3 Mac mini as a machine over SSH, off by default. Criterion: argument tests; script on a temporary root
+- [x] 4.3 Mac mini as a machine over SSH, off by default. Criterion: argument tests; script on a temporary root
   - Files: `pa-services/src/fleet/instabox.rs`, `fleet/cloud-giao`
   - After: 3.6, 0.1
+  - Done: `cargo test -q -p pa-services --lib ssh_tests` exit 0 (setting and ssh arguments), `node --test fleet/cloud-giao.test.mjs` exit 0 (`--check` on a temporary root). Off until `PIXEL_AGENTS_SSH_MACHINE=name=user@host` is set; no live run on the Mac.
 
 ## 5. Git tree
 

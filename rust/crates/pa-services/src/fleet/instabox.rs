@@ -23,6 +23,47 @@ pub(crate) struct Answer {
     pub(crate) stderr: String,
 }
 
+/// A machine of one's own, reached over SSH: `name=user@host`. Without it there is none.
+const SSH_MACHINE: &str = "PIXEL_AGENTS_SSH_MACHINE";
+/// Homebrew and user installs are not on the `PATH` of an `SSH` command.
+const SSH_PATH: &str =
+    "PATH=\"$HOME/.local/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\";";
+
+fn ssh_machine() -> Option<(String, String)> {
+    ssh_setting(&std::env::var(SSH_MACHINE).ok()?)
+}
+
+/// Letters, digits and `._-` only, so neither part can be read as an option of ssh.
+fn ssh_setting(text: &str) -> Option<(String, String)> {
+    let plain = |part: &str| {
+        let allowed = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        !part.is_empty() && !part.starts_with('-') && part.chars().all(allowed)
+    };
+    let (name, to) = text.split_once('=')?;
+    let sound = plain(name) && to.splitn(2, '@').all(plain);
+    sound.then(|| (name.to_owned(), to.to_owned()))
+}
+
+/// `exec <name> [--timeout s] [--stdin] -- command…` for that machine, as arguments of ssh.
+fn over_ssh(args: &[String], name: &str, to: &str) -> Option<Vec<String>> {
+    if args.first()? != "exec" || args.get(1)? != name {
+        return None;
+    }
+    let command = &args[args.iter().position(|arg| arg == "--")? + 1..];
+    let script = format!("{SSH_PATH} {}", command.join(" "));
+    let options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"];
+    let mut ssh: Vec<String> = options.map(str::to_owned).to_vec();
+    ssh.extend([to.to_owned(), script]);
+    Some(ssh)
+}
+
+/// The listing of `InstaBox` with that machine in it, taken as always awake.
+fn with_ssh_machine(listing: &str, name: &str) -> Option<String> {
+    let mut boxes: Vec<serde_json::Value> = serde_json::from_str(listing).ok()?;
+    boxes.push(serde_json::json!({ "name": name, "state": "running" }));
+    serde_json::to_string(&boxes).ok()
+}
+
 /// The program and leading args that start the CLI (`defaultLauncher`): the script in
 /// `PIXEL_AGENTS_INSTABOX`, else on Windows the npm global install, run with Node; else `instabox`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,11 +102,16 @@ impl Launcher {
     }
 
     fn command(&self, args: &[String], home: &Path) -> Command {
-        let mut command = Command::new(&self.file);
-        command
-            .args(&self.args)
-            .args(args)
-            .env("XDG_CONFIG_HOME", home);
+        let over = ssh_machine().and_then(|(name, to)| over_ssh(args, &name, &to));
+        let mut command = match &over {
+            Some(_) => Command::new("ssh"),
+            None => Command::new(&self.file),
+        };
+        match over {
+            Some(ssh) => command.args(ssh),
+            None => command.args(&self.args).args(args),
+        };
+        command.env("XDG_CONFIG_HOME", home);
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
         command
@@ -85,7 +131,12 @@ impl Launcher {
         limit: Duration,
     ) -> Answer {
         let started = Instant::now();
-        let answer = self.run_inner(args, home, input, limit).await;
+        let mut answer = self.run_inner(args, home, input, limit).await;
+        if let (true, Some((name, _))) = (args == ["ls", "--json"], ssh_machine())
+            && let Some(listing) = with_ssh_machine(&answer.stdout, &name)
+        {
+            answer.stdout = listing;
+        }
         println!(
             "[Fleet] instabox {} {}: {} ms, exit {}",
             args.first().map_or("", String::as_str),
@@ -322,4 +373,67 @@ pub(crate) async fn config_homes(home: &Path) -> Vec<PathBuf> {
         }
     }
     homes
+}
+
+#[cfg(test)]
+mod ssh_tests {
+    use super::*;
+
+    fn args(line: &[&str]) -> Vec<String> {
+        line.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_setting_takes_no_option_or_shell_character() {
+        let good = ssh_setting("mac=danh@mac-mini.local");
+        assert_eq!(
+            good,
+            Some(("mac".to_owned(), "danh@mac-mini.local".to_owned()))
+        );
+        for bad in [
+            "",
+            "mac",
+            "mac=-oProxyCommand=x",
+            "-m=host",
+            "mac=a@b@c",
+            "mac=a;b",
+            "mac=",
+        ] {
+            assert_eq!(ssh_setting(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_command_for_that_machine_goes_over_ssh() {
+        let line = args(&[
+            "exec",
+            "mac",
+            "--timeout",
+            "30",
+            "--stdin",
+            "--",
+            "cloud-giao",
+            "web",
+        ]);
+        let ssh = over_ssh(&line, "mac", "danh@host").unwrap_or_default();
+        assert_eq!(
+            ssh[..6],
+            args(&[
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "--",
+                "danh@host"
+            ])
+        );
+        assert!(ssh[6].ends_with(" cloud-giao web"), "{}", ssh[6]);
+        assert_eq!(
+            over_ssh(&args(&["exec", "danh3", "--", "ls"]), "mac", "h"),
+            None
+        );
+        assert_eq!(over_ssh(&args(&["start", "mac"]), "mac", "h"), None);
+        let listed = with_ssh_machine("[]", "mac").unwrap_or_default();
+        assert_eq!(listed, r#"[{"name":"mac","state":"running"}]"#);
+    }
 }
