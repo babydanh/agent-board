@@ -14,6 +14,7 @@ use tauri_plugin_dialog::{
 use tauri_plugin_notification::NotificationExt as _;
 
 use crate::navigation;
+use crate::one_dialog::OneDialog;
 use crate::page;
 use crate::waiting::{self, Notice};
 
@@ -105,6 +106,9 @@ pub fn quit(app: &AppHandle) {
 async fn ask(app: &AppHandle) -> Option<bool> {
     const GO_ON: &str = "Để agent chạy tiếp";
     const STOP: &str = "Dừng hết";
+    static DIALOG: OneDialog = OneDialog::new();
+    // Asked already: that dialog has the answer.
+    let _shown = DIALOG.claim()?;
     let (tell, told) = tokio::sync::oneshot::channel();
     app.dialog()
         .message("Dừng luôn các agent của Board? Phiên bị dừng mở lại được sau.")
@@ -286,13 +290,19 @@ fn window(app: &AppHandle, url: Url) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Says a failure once: while its dialog is open, the next ones are only logged.
 fn report(app: &AppHandle, result: Result<(), String>) {
+    static DIALOG: OneDialog = OneDialog::new();
     if let Err(message) = result {
+        let Some(shown) = DIALOG.claim() else {
+            eprintln!("[Orchestra] {message}");
+            return;
+        };
         app.dialog()
             .message(message)
             .title("Orchestra")
             .kind(MessageDialogKind::Error)
-            .show(|_| {});
+            .show(move |_| drop(shown));
     }
 }
 

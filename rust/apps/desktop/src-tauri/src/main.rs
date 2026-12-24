@@ -7,6 +7,7 @@
 #[cfg(windows)]
 mod autostart;
 mod navigation;
+mod one_dialog;
 mod page;
 mod server;
 mod waiting;
