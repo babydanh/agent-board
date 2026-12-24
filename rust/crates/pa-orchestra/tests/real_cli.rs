@@ -55,6 +55,15 @@ async fn until(
     }
 }
 
+/// Subagents start without a plan and a press.
+async fn unasked(service: &std::sync::Arc<Service>) {
+    let defaults = pa_orchestra::contract::defaults::Defaults {
+        ask_plan: false,
+        ..Default::default()
+    };
+    service.set_defaults(defaults).await.unwrap();
+}
+
 fn send(text: String) -> Command {
     Command::Send {
         id: "o1".to_owned(),
@@ -88,6 +97,7 @@ async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
         sessions: None,
     });
     let service = service.await.unwrap();
+    unasked(&service).await;
     let (mut view, mut log) = (service.view(), Vec::new());
     let folder = root.join("project").to_string_lossy().into_owned();
     let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
@@ -170,7 +180,7 @@ async fn a_subagents_push_asks_and_the_conversation_resumes_after_idle() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the claude command line and the mock API"]
-async fn a_job_in_a_worktree_is_merged_back_without_a_question() {
+async fn a_job_in_a_worktree_is_merged_back_after_the_user_allows() {
     assert!(
         std::env::var("ANTHROPIC_BASE_URL")
             .unwrap_or_default()
@@ -205,6 +215,7 @@ async fn a_job_in_a_worktree_is_merged_back_without_a_question() {
         sessions: None,
     });
     let service = service.await.unwrap();
+    unasked(&service).await;
     let (mut view, mut log) = (service.view(), Vec::new());
     let folder = project.to_string_lossy().into_owned();
     let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
@@ -240,8 +251,18 @@ async fn a_job_in_a_worktree_is_merged_back_without_a_question() {
         .run(send(script(&json!([bash(merge), ["Đã gộp."]]))))
         .await
         .unwrap();
+    let asking = until(&service, &mut view, &mut log, |o| o.ask.is_some()).await;
+    assert!(
+        !project.join("made.txt").exists(),
+        "nothing merged before the answer"
+    );
+    let allow = Command::Answer {
+        id: "o1".to_owned(),
+        ask_id: asking.ask.unwrap().id,
+        values: vec!["allow".to_owned()],
+    };
+    service.run(allow).await.unwrap();
     until(&service, &mut view, &mut log, |o| {
-        assert!(o.ask.is_none(), "{o:#?}");
         o.state == OrchestraState::Idle
             && matches!(o.chat.last().map(|item| &item.body), Some(ChatBody::Text { text }) if text == "Đã gộp.")
     })
@@ -283,6 +304,7 @@ async fn an_omp_subagents_push_asks_and_the_answer_reaches_it() {
         sessions: None,
     });
     let service = service.await.unwrap();
+    unasked(&service).await;
     let (mut view, mut log) = (service.view(), Vec::new());
     let folder = root.join("project").to_string_lossy().into_owned();
     let create = json!({ "type": "create", "name": "Cáo", "folder": folder, "engine": "omp" });
@@ -375,6 +397,7 @@ async fn one_claude_subagent_is_stopped_and_the_other_goes_on() {
         sessions: None,
     });
     let service = service.await.unwrap();
+    unasked(&service).await;
     let mut view = service.view();
     let folder = root.join("project").to_string_lossy().into_owned();
     let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
@@ -420,6 +443,7 @@ async fn one_omp_subagent_is_stopped_and_the_other_goes_on() {
         sessions: None,
     });
     let service = service.await.unwrap();
+    unasked(&service).await;
     let mut view = service.view();
     let folder = root.join("project").to_string_lossy().into_owned();
     let create = json!({ "type": "create", "name": "Cáo", "folder": folder, "engine": "omp" });

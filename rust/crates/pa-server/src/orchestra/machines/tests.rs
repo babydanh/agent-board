@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::cloud::{Cloud, Fleet, push, push_command};
 use crate::orchestra::feature::Task;
 
-fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -50,7 +50,7 @@ impl Fleet for Arc<Fake> {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let done = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -63,7 +63,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A project on `fix/roster`, one commit and one loose file ahead of its origin.
-fn project() -> (PathBuf, PathBuf, Orchestra) {
+pub(super) fn project() -> (PathBuf, PathBuf, Orchestra) {
     let id = pa_os::system::random_uuid().unwrap();
     let root = std::env::temp_dir().join(format!("pa-server-machines-{id}"));
     let (origin, work) = (root.join("sporto.git"), root.join("work"));

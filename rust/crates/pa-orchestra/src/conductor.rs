@@ -20,6 +20,9 @@ use crate::{omp, permission, plan};
 mod consent;
 mod history;
 mod one_job;
+mod remote;
+
+pub use remote::RemoteUpdate;
 
 const MAX_JOBS: usize = 40;
 /// Background commands remembered at once.
@@ -139,11 +142,9 @@ pub struct Conductor {
     version: u64,
     saved_version: u64,
     /// The repository of the project and its branch, as [`Conductor::see_repository`] last told.
-    repository: Option<(String, Option<String>)>,
+    repository: Option<String>,
     /// Calls that start a subagent in its own worktree.
     isolated: HashSet<String>,
-    /// The branches of those subagents.
-    job_branches: HashSet<String>,
     /// `None`: Claude Code.
     engine: Option<Engine>,
     account: Option<Chosen>,
@@ -165,8 +166,8 @@ impl Conductor {
 
     /// What is checked out where the project is, as the runner sees it just before a line that
     /// needs to know; `root` is the repository's top folder.
-    pub fn see_repository(&mut self, root: &str, branch: Option<&str>) {
-        self.repository = Some((root.to_owned(), branch.map(str::to_owned)));
+    pub fn see_repository(&mut self, root: &str) {
+        self.repository = Some(root.to_owned());
     }
 
     /// A conductor that has said nothing yet.
@@ -242,7 +243,6 @@ impl Conductor {
             saved_version: 1,
             repository: None,
             isolated: HashSet::new(),
-            job_branches: HashSet::new(),
             engine: saved.engine,
             account: saved.account,
             taken: saved.taken,
@@ -888,10 +888,8 @@ impl Conductor {
             .as_ref()
             .is_some_and(|id| self.isolated.contains(id))
         {
-            let root = self.repository.as_ref().map(|(root, _)| root);
-            let root = root.unwrap_or(&self.folder);
+            let root = self.repository.as_ref().unwrap_or(&self.folder);
             if let Some((folder, branch)) = task.and_then(|task| worktree(root, task)) {
-                self.job_branches.insert(branch.clone());
                 job.wire.folder = Some(folder);
                 job.wire.branch = Some(branch);
             }
@@ -1071,7 +1069,7 @@ impl Conductor {
         if let Some(answer) = self.gate_child(request_id, request) {
             return answer;
         }
-        if !permission::needs_user(request) || self.merges_own_job(request) {
+        if !permission::needs_user(request) {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);
@@ -1086,24 +1084,6 @@ impl Conductor {
         self.asks.push_back(pending);
         self.settle_ask(job.as_deref());
         Vec::new()
-    }
-
-    /// A merge of a job's branch into the working branch of the project; into `main` or
-    /// `master`, or where the branch is not known, the user decides.
-    fn merges_own_job(&self, request: &Value) -> bool {
-        let Some((root, Some(branch))) = &self.repository else {
-            return false;
-        };
-        // Where file names ignore case, `Main` is `main`.
-        if ["main", "master"]
-            .iter()
-            .any(|name| branch.eq_ignore_ascii_case(name))
-        {
-            return false;
-        }
-        permission::merges_job(request, &[root, &self.folder], |name| {
-            self.job_branches.contains(name)
-        })
     }
 
     /// The job of the subagent that asks: by its agent id, else by the tool use seen before.

@@ -21,6 +21,7 @@ pub mod service;
 pub mod store;
 pub mod wire;
 
+pub use conductor::RemoteUpdate;
 pub use git::repository;
 pub use job::{Child, Made};
 pub use process::is_parents_variable;

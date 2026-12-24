@@ -79,6 +79,7 @@ impl Conductor {
                 files: entry.files.clone(),
                 heavy: entry.heavy,
                 home: entry.home,
+                task: entry.task.clone(),
             });
         let parts = parts.collect();
         let plan_id = self.new_id('p');

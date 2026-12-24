@@ -54,6 +54,8 @@ export interface OrchestraPlanPart {
   heavy: boolean;
   /** It needs this computer. */
   home: boolean;
+  /** What a worker on another machine is told. */
+  task?: string;
 }
 
 export type OrchestraChatItem =
@@ -519,6 +521,8 @@ export interface OrchestraTopics {
   usage: { params: NoParams; push: OrchestraUsage };
   terminal: { params: { terminalId: string }; push: OrchestraTerminalPush };
   machines: { params: NoParams; push: OrchestraMachines };
+  /** Follows the parts on other machines while somebody looks; pushes the switches and limits. */
+  route: { params: NoParams; push: { machines: OrchestraMachineSlot[] } };
   /** 'null': this conductor's work is not on a machine. */
   'machines.work': { params: { id: string }; push: OrchestraMachineWork | null };
   share: { params: { id: string }; push: OrchestraShare };

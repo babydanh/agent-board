@@ -70,5 +70,20 @@
       "reply": null
     }
   },
-  "topics": {}
+  "topics": {
+    "route": {
+      "params": {},
+      "pushes": [
+        {
+          "machines": [
+            {
+              "machine": "",
+              "on": true,
+              "limit": 3
+            }
+          ]
+        }
+      ]
+    }
+  }
 }

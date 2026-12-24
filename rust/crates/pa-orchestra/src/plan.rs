@@ -9,6 +9,8 @@ const MAX_ENTRIES: usize = 20;
 /// Files of one entry that are kept, and their length.
 const MAX_FILES: usize = 50;
 const MAX_FILE: usize = 200;
+/// Characters of one entry's instructions.
+const MAX_TASK: usize = 2000;
 
 /// One planned part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub struct Entry {
     pub heavy: bool,
     /// It needs this computer.
     pub home: bool,
+    /// What a worker elsewhere is told to do.
+    pub task: String,
 }
 
 /// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
@@ -67,6 +71,12 @@ fn entries(block: &str) -> Vec<Entry> {
             files: files(&item["files"]),
             heavy: item["heavy"] == true,
             home: item["home"] == true,
+            task: item["task"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(MAX_TASK)
+                .collect(),
         });
     }
     plan

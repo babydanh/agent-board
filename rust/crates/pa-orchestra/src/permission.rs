@@ -94,48 +94,6 @@ pub fn ask_rules() -> Vec<String> {
         .collect()
 }
 
-/// Words `git merge` may take when nobody is asked.
-const MERGE_FLAGS: [&str; 3] = ["--no-ff", "--no-edit", "--ff-only"];
-/// Characters that could make a command more than one merge.
-const MORE_THAN_ONE: [char; 13] = [
-    ';', '&', '|', '<', '>', '$', '`', '\n', '\r', '(', ')', '{', '}',
-];
-
-/// Whether the request is exactly one `git -C <project> merge <job branch>` that only the app's
-/// own rule asks about. `-C` names where it merges into, whatever folder the shell is in.
-#[must_use]
-pub fn merges_job(request: &Value, projects: &[&str], is_job: impl Fn(&str) -> bool) -> bool {
-    if request["requires_user_interaction"] == true
-        || !only_the_app_asks(request)
-        || !matches!(request["tool_name"].as_str(), Some("Bash" | "PowerShell"))
-    {
-        return false;
-    }
-    let Some(command) = request["input"]["command"].as_str() else {
-        return false;
-    };
-    if command.contains(MORE_THAN_ONE) {
-        return false;
-    }
-    // Bash drops a backslash outside quotes, so the folder would be another one.
-    let bare_is_kept = request["tool_name"] == "PowerShell" || !command.contains('\\');
-    let command = command.trim().replace('\\', "/");
-    let merged = |rest: &str| {
-        let mut words = rest.split_whitespace();
-        let branch = words.next_back();
-        branch.is_some_and(&is_job) && words.all(|word| MERGE_FLAGS.contains(&word))
-    };
-    projects.iter().any(|project| {
-        let bare = bare_is_kept && !project.contains(char::is_whitespace);
-        let bare = bare.then(|| (*project).to_owned());
-        let quoted = [format!("\"{project}\""), format!("'{project}'")];
-        quoted.into_iter().chain(bare).any(|folder| {
-            let rest = command.strip_prefix(&format!("git -C {folder} merge "));
-            rest.is_some_and(merged)
-        })
-    })
-}
-
 /// Whether nothing but the CLI's defaults and this app's `ask` rules made it a question.
 fn only_the_app_asks(request: &Value) -> bool {
     match request["decision_reason_type"].as_str() {

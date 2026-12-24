@@ -62,7 +62,7 @@ fn check(name: &str, sample: &Value) {
         "machines.give" => exchange::<machines::Give, ()>(sample),
         "route.preview" => exchange::<route::Ask, route::Preview>(sample),
         "route.run" => exchange::<route::Run, ()>(sample),
-        "route.settings" => exchange::<NoParams, route::Settings>(sample),
+        "route.settings" | "route" => exchange::<NoParams, route::Settings>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
         "library.read" => exchange::<library::Read, library::Text>(sample),

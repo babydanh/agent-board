@@ -17,7 +17,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::{self, Chosen};
-use crate::conductor::{Conductor, Effect};
+use crate::conductor::{Conductor, Effect, RemoteUpdate};
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
 use crate::defaults;
@@ -357,7 +357,8 @@ impl Service {
     }
 
     /// A file of this app beside `orchestra.json`.
-    fn beside(&self, name: &str) -> PathBuf {
+    #[must_use]
+    pub fn beside(&self, name: &str) -> PathBuf {
         self.config.file.with_file_name(name)
     }
 
@@ -389,6 +390,24 @@ impl Service {
     ) -> Result<String, String> {
         let taken = Some((session, Some(account)));
         self.create(name, folder, taken).await
+    }
+
+    /// The user pressed run; see [`Conductor::approve`].
+    ///
+    /// # Errors
+    /// The plan is not the one that waits.
+    pub fn approve_plan(
+        self: &Arc<Self>,
+        id: &str,
+        plan_id: &str,
+        remote: &[(String, String, String)],
+    ) -> Result<(), String> {
+        self.with(id, |conductor, now| conductor.approve(plan_id, remote, now))
+    }
+
+    /// What was seen of jobs on another machine. A conductor that is gone takes nothing.
+    pub fn remote_update(self: &Arc<Self>, id: &str, seen: &RemoteUpdate) {
+        let _ = self.with(id, |conductor, now| Ok(conductor.remote(seen, now)));
     }
 
     /// Every worktree this app had made, by conductors that are there or gone.
@@ -582,8 +601,8 @@ impl Service {
         };
         // Refused only when the conductor is gone or the app closes: nothing is left to tell.
         let _ = self.with(id, |conductor, now| {
-            if let Some((root, branch)) = &seen {
-                conductor.see_repository(root, branch.as_deref());
+            if let Some((root, _)) = &seen {
+                conductor.see_repository(root);
             }
             Ok(match event {
                 Event::Line(line) => conductor.line(generation, line, now),

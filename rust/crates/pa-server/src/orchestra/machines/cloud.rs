@@ -326,7 +326,7 @@ fn machine(entry: &Value) -> Machine {
 }
 
 /// Letters, digits and `extra`, not starting with a dash: safe as an argument and in a command.
-fn is_name(text: &str, extra: &str) -> bool {
+pub(super) fn is_name(text: &str, extra: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_NAME_CHARS
         && !text.starts_with('-')
@@ -342,7 +342,7 @@ fn slug(orchestra: &str) -> String {
     format!("orch-{orchestra}-{seconds}")
 }
 
-fn now_ms() -> f64 {
+pub(super) fn now_ms() -> f64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0.0, |since| since.as_secs_f64() * 1000.0)
 }
@@ -361,14 +361,14 @@ pub(super) fn shown(address: &str) -> String {
 }
 
 /// What a plan says about the project.
-struct Project {
-    repo: String,
+pub(super) struct Project {
+    pub(super) repo: String,
     /// The one address a push to origin goes to.
     address: String,
     branch: String,
-    head: String,
-    commits: u32,
-    uncommitted: u32,
+    pub(super) head: String,
+    pub(super) commits: u32,
+    pub(super) uncommitted: u32,
 }
 
 impl Project {
@@ -379,7 +379,7 @@ impl Project {
             .any(|name| self.branch.eq_ignore_ascii_case(name))
     }
 
-    async fn read(dir: &Path) -> Result<Self, String> {
+    pub(super) async fn read(dir: &Path) -> Result<Self, String> {
         let line = async |args: &[&str]| {
             let out = run(dir, args).await;
             let out = out.map_err(|_| NOT_A_REPOSITORY.to_owned())?;

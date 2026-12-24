@@ -17,7 +17,8 @@
               "after": [],
               "files": ["src/app.ts"],
               "heavy": true,
-              "home": false
+              "home": false,
+              "task": "Chạy lại bộ test và sửa lỗi"
             }
           ]
         },

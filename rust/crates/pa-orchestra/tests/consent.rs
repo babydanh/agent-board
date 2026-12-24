@@ -1,5 +1,6 @@
 //! No child starts before the user presses run, and the press covers exactly what was shown.
 
+use pa_orchestra::RemoteUpdate;
 use pa_orchestra::conductor::{Conductor, Effect};
 use pa_orchestra::wire::{JobState, OrchestraState};
 use serde_json::{Value, json};
@@ -166,5 +167,62 @@ fn a_dropped_plan_starts_nothing() {
     assert_eq!(
         asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
         "deny"
+    );
+}
+
+/// A plan whose second part runs on another machine, after the press.
+fn pressed() -> (Conductor, u64, String) {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    let second = job(&c, "Chạy test").id;
+    let remote = [(second.clone(), "danh3".to_owned(), "Việc nặng".to_owned())];
+    assert!(c.approve(&id, &remote, 3).is_ok());
+    feed(&mut c, generation, &done());
+    (c, generation, second)
+}
+
+fn there(id: &str, state: JobState, line: &str) -> RemoteUpdate {
+    RemoteUpdate {
+        job_ids: vec![id.to_owned()],
+        machine: "danh3".to_owned(),
+        state,
+        reason: None,
+        branch: Some("cloud/danh3-x".to_owned()),
+        lines: vec![line.to_owned()],
+    }
+}
+
+#[test]
+fn a_part_on_another_machine_shows_its_text_and_its_end_is_told_to_the_conductor() {
+    let (mut c, _, id) = pressed();
+    assert_eq!(c.remote(&there(&id, JobState::Run, "12 test qua"), 4), []);
+    let running = job(&c, "Chạy test");
+    assert_eq!(running.state, JobState::Run);
+    assert_eq!(running.tail, ["12 test qua"]);
+    assert_eq!(running.branch.as_deref(), Some("cloud/danh3-x"));
+    let words = written(&c.remote(&there(&id, JobState::Done, "xong"), 5));
+    assert!(words.contains("cloud/danh3-x"), "{words}");
+    assert_eq!(job(&c, "Chạy test").state, JobState::Done);
+    assert!(
+        c.remote(&there(&id, JobState::Done, ""), 6).is_empty(),
+        "told once"
+    );
+}
+
+#[test]
+fn the_user_stops_a_part_on_another_machine_without_asking_the_engine() {
+    let (mut c, _, id) = pressed();
+    c.remote(&there(&id, JobState::Run, "a"), 4);
+    assert_eq!(c.stop_job(&id, 5), Ok(Vec::new()));
+    assert_eq!(job(&c, "Chạy test").state, JobState::Stopped);
+    // A poll that was on its way does not bring it back.
+    c.remote(&there(&id, JobState::Run, "b"), 6);
+    assert_eq!(job(&c, "Chạy test").state, JobState::Stopped);
+    assert_eq!(c.continue_job(&id, false, 7), Ok(Vec::new()));
+    let again = job(&c, "Chạy test");
+    assert_eq!(
+        (again.state, again.machine.as_deref()),
+        (JobState::Wait, Some("danh3"))
     );
 }

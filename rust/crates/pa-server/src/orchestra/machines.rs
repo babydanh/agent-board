@@ -2,6 +2,11 @@
 //! leaves this computer before the user said yes to a plan.
 
 mod cloud;
+mod parts;
+#[cfg(test)]
+mod parts_tests;
+pub(super) mod plans;
+mod route;
 #[cfg(test)]
 mod tests;
 

@@ -161,6 +161,9 @@ pub struct PlanPart {
     pub heavy: bool,
     /// It needs this computer.
     pub home: bool,
+    /// What a worker on another machine is told.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task: String,
 }
 
 /// A plan that waits for the press.

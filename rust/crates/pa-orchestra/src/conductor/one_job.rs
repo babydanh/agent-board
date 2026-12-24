@@ -20,6 +20,17 @@ impl Conductor {
     pub fn stop_job(&mut self, id: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
         let job = self.jobs.iter_mut().find(|job| job.wire.id == id);
         let job = job.ok_or(NO_JOB)?;
+        // Another machine has it: what follows it there closes the session.
+        if job.wire.machine.is_some()
+            && !matches!(
+                job.wire.state,
+                JobState::Done | JobState::Stopped | JobState::Failed
+            )
+        {
+            job.end(JobState::Stopped, now);
+            self.changed();
+            return Ok(Vec::new());
+        }
         if job.wire.state == JobState::Wait {
             job.end(JobState::Stopped, now);
             let title = job.wire.title.clone();
@@ -91,6 +102,14 @@ impl Conductor {
         let job = job.ok_or(NO_JOB)?;
         if !matches!(job.wire.state, JobState::Stopped | JobState::Failed) {
             return Err(NOT_STOPPED);
+        }
+        if job.wire.machine.is_some() && !home {
+            // The same machine takes it up again.
+            job.wire.state = JobState::Wait;
+            job.wire.ended_at = None;
+            job.wire.error = None;
+            self.changed();
+            return Ok(Vec::new());
         }
         let title = job.wire.title.clone();
         let mut words = going_on(&title, job.task.as_deref(), job.wire.branch.as_deref());

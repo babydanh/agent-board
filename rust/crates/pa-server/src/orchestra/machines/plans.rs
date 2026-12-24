@@ -1,0 +1,346 @@
+//! The waiting plan: where its parts would run, the press that starts them, the switches of the
+//! machines, and the following of the parts that run elsewhere.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use pa_orchestra::RemoteUpdate;
+use pa_orchestra::contract::route::{Ask, Group, HOME, Preview, Run, Settings, Slot};
+use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
+use serde_json::{Value, json};
+
+use super::cloud::{Fleet, Project, Service, is_name};
+use super::parts::{self, Part, Parts, Stage, Wanted};
+use super::route::{Choice, Place, Placed, route};
+use crate::orchestra::feature::{
+    Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
+};
+
+pub(in crate::orchestra) const SPEC: Spec = Spec {
+    name: "route",
+    build: Some(build),
+};
+
+/// How often the parts on other machines are looked at.
+const EVERY: Duration = Duration::from_secs(20);
+/// Children at once a user can set.
+const MAX_LIMIT: u32 = 3;
+const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
+const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
+const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
+const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
+const NOT_SAVED: &str = "Không lưu được cài đặt máy";
+
+fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
+    let beside = context.service.beside("route.json");
+    let routes = Routes {
+        context: Arc::clone(context),
+        fleet: Box::new(Service::default()),
+        parts: Parts::new(parts::file(&beside)),
+        switches: beside,
+    };
+    Arc::new(routes)
+}
+
+struct Routes {
+    context: Arc<Context>,
+    fleet: Box<dyn Fleet>,
+    parts: Parts,
+    /// `route.json`.
+    switches: std::path::PathBuf,
+}
+
+/// The branch a press pushes for the `n`th remote group of a plan, and the session's name.
+fn names(orchestra: &str, plan: &str, n: usize) -> (String, String) {
+    let slug = format!("orch-{orchestra}-{plan}-{n}");
+    (format!("orch/{slug}"), slug)
+}
+
+fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
+    let plan = orchestra.plan.clone();
+    let plan = plan.filter(|plan| plan_id.is_none_or(|id| plan.plan_id == id));
+    plan.ok_or_else(|| NO_PLAN.to_owned())
+}
+
+/// What a worker on another machine is told.
+fn brief(branch: &str, parts: &[&PlanPart]) -> String {
+    let steps: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(n, part)| format!("{}. {}: {}", n + 1, part.title, part.task))
+        .collect();
+    format!(
+        "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
+         git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
+         xong hết thì push nhánh của bạn:\n{}",
+        steps.join("\n")
+    )
+}
+
+impl Routes {
+    fn orchestra(&self, id: &str) -> Result<Orchestra, String> {
+        let found = self.context.service.orchestra(id);
+        found.ok_or_else(|| NO_CONDUCTOR.to_owned())
+    }
+
+    fn slots(&self) -> Vec<Slot> {
+        let text = std::fs::read(&self.switches).ok();
+        let saved = text.and_then(|text| serde_json::from_slice::<Settings>(&text).ok());
+        saved.map_or_else(Vec::new, |settings| settings.machines)
+    }
+
+    fn switch(&self, slot: Slot) -> Result<(), String> {
+        let named = slot.machine == HOME || is_name(&slot.machine, "-");
+        if !named || slot.limit == 0 || slot.limit > MAX_LIMIT {
+            return Err(BAD_SWITCH.to_owned());
+        }
+        let mut machines = self.slots();
+        machines.retain(|one| one.machine != slot.machine);
+        machines.push(slot);
+        let text = serde_json::to_vec(&Settings { machines }).map_err(|_| NOT_SAVED.to_owned())?;
+        std::fs::write(&self.switches, text).map_err(|_| NOT_SAVED.to_owned())
+    }
+
+    /// The names of the machines `InstaBox` knows, without waking one.
+    async fn machines(&self) -> Result<Vec<String>, String> {
+        let answer = self.fleet.call("readRunningTmux", json!([])).await?;
+        let list = answer["machines"].as_array().cloned().unwrap_or_default();
+        let names = list.iter().filter_map(|m| m["agent_id"].as_str());
+        Ok(names
+            .filter(|name| is_name(name, "-"))
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Settings of this computer and of every machine there is.
+    async fn settings(&self) -> Settings {
+        let slots = self.slots();
+        let mut names = vec![HOME.to_owned()];
+        names.extend(self.machines().await.unwrap_or_default());
+        let machines = names.iter().map(|name| parts::slot(&slots, name)).collect();
+        Settings { machines }
+    }
+
+    fn places(&self, machines: &[String]) -> Vec<Place> {
+        let slots = self.slots();
+        let mut running: HashMap<String, u32> = self.parts.running();
+        let orchestras = self.context.service.orchestras();
+        let here = orchestras
+            .iter()
+            .flat_map(|o| &o.jobs)
+            .filter(|job| job.machine.is_none() && job.state == JobState::Run)
+            .count();
+        running.insert(HOME.to_owned(), u32::try_from(here).unwrap_or(u32::MAX));
+        let place = |name: &str| {
+            let slot = parts::slot(&slots, name);
+            let used = running.get(name).copied().unwrap_or(0);
+            Place {
+                machine: name.to_owned(),
+                on: slot.on,
+                free: slot.limit.saturating_sub(used),
+            }
+        };
+        let remote = machines.iter().map(String::as_str);
+        std::iter::once(HOME).chain(remote).map(place).collect()
+    }
+
+    /// What can be used for this project: the machines, or why there are none.
+    async fn elsewhere(&self, folder: &str) -> (Option<Project>, Vec<String>, Option<String>) {
+        let project = match Project::read(Path::new(folder)).await {
+            Ok(project) => project,
+            Err(why) => return (None, Vec::new(), Some(why)),
+        };
+        match self.machines().await {
+            Ok(machines) => (Some(project), machines, None),
+            Err(why) => (Some(project), Vec::new(), Some(why)),
+        }
+    }
+
+    async fn preview(&self, ask: Ask) -> Result<Preview, String> {
+        let orchestra = self.orchestra(&ask.id)?;
+        let plan = waiting_plan(&orchestra, None)?;
+        let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
+        let choice = Choice {
+            run_at: ask.run_at,
+            ..Choice::default()
+        };
+        let placed = route(&plan.parts, &self.places(&machines), &choice);
+        let mut remote = 0;
+        let groups = placed.into_iter().map(|group| {
+            let branch = group.machine.as_ref().map(|_| {
+                remote += 1;
+                names(&orchestra.id, &plan.plan_id, remote).0
+            });
+            Group {
+                job_ids: group.job_ids,
+                machine: group.machine,
+                reason: group.reason,
+                branch,
+            }
+        });
+        Ok(Preview {
+            groups: groups.collect(),
+            plan_id: plan.plan_id,
+            machines,
+            commits: project.as_ref().map_or(0, |p| p.commits),
+            uncommitted: project.as_ref().map_or(0, |p| p.uncommitted),
+            trouble,
+        })
+    }
+
+    /// The groups exactly as the press names them: one machine for every part.
+    fn as_pressed(
+        &self,
+        plan: &Plan,
+        machines: &[String],
+        chosen: &BTreeMap<String, String>,
+    ) -> Result<Vec<Placed>, String> {
+        let choice = Choice {
+            run_at: None,
+            by_job: chosen.clone(),
+        };
+        let placed = route(&plan.parts, &self.places(machines), &choice);
+        let agrees = |group: &Placed| {
+            let machine = group.machine.as_deref().unwrap_or(HOME);
+            group
+                .job_ids
+                .iter()
+                .all(|job| chosen.get(job).map(String::as_str) == Some(machine))
+        };
+        if placed.iter().all(agrees) {
+            Ok(placed)
+        } else {
+            Err(CHANGED.to_owned())
+        }
+    }
+
+    async fn run(&self, run: Run) -> Result<(), String> {
+        let orchestra = self.orchestra(&run.id)?;
+        let plan = waiting_plan(&orchestra, Some(&run.plan_id))?;
+        let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
+        let placed = self.as_pressed(&plan, &machines, &run.machines)?;
+        let engine = match orchestra.engine {
+            Some(Engine::Omp) => "omp",
+            _ => "claude",
+        };
+        let mut remote = Vec::new();
+        let mut records = Vec::new();
+        for group in placed {
+            let Some(machine) = group.machine else {
+                continue;
+            };
+            let project = project
+                .as_ref()
+                .ok_or_else(|| trouble.clone().unwrap_or_default())?;
+            let (branch, slug) = names(&orchestra.id, &plan.plan_id, records.len() + 1);
+            let theirs: Vec<&PlanPart> = plan
+                .parts
+                .iter()
+                .filter(|part| group.job_ids.contains(&part.job_id))
+                .collect();
+            for job in &group.job_ids {
+                remote.push((job.clone(), machine.clone(), group.reason.clone()));
+            }
+            records.push(Part {
+                orchestra: orchestra.id.clone(),
+                job_ids: group.job_ids.clone(),
+                machine,
+                dir: orchestra.folder.clone().into(),
+                repo: project.repo.clone(),
+                head: project.head.clone(),
+                text: brief(&branch, &theirs),
+                branch,
+                slug,
+                engine: engine.to_owned(),
+                stage: Stage::Waiting,
+                since: 0.0,
+                offset: 0,
+            });
+        }
+        // The press is used up here: a second one is refused, and nothing was sent yet.
+        self.context
+            .service
+            .approve_plan(&orchestra.id, &plan.plan_id, &remote)?;
+        self.parts.add(records);
+        Ok(())
+    }
+
+    fn wanted(&self, orchestra: &str, job: &str) -> Wanted {
+        let orchestra = self.context.service.orchestra(orchestra);
+        let found = orchestra.and_then(|o| o.jobs.into_iter().find(|j| j.id == job));
+        match found {
+            Some(job) if job.machine.is_some() => match job.state {
+                JobState::Done => Wanted::Forget,
+                JobState::Stopped | JobState::Failed => Wanted::Stop,
+                _ => Wanted::Go,
+            },
+            _ => Wanted::Forget,
+        }
+    }
+
+    async fn follow(&self) {
+        let slots = self.slots();
+        let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
+        let updates = self.parts.poll(self.fleet.as_ref(), &slots, &wanted).await;
+        for update in updates {
+            let seen = RemoteUpdate {
+                job_ids: update.job_ids,
+                machine: update.machine,
+                state: update.state,
+                reason: update.reason,
+                branch: update.branch,
+                lines: update.lines,
+            };
+            self.context.service.remote_update(&update.orchestra, &seen);
+        }
+    }
+
+    /// Starting a session takes minutes; the press does not wait for it.
+    fn follow_soon(self: &Arc<Self>) {
+        let routes = Arc::clone(self);
+        tokio::spawn(async move { routes.follow().await });
+    }
+
+    async fn answer(self: &Arc<Self>, request: Request) -> Answer {
+        match request.name.as_str() {
+            "route.preview" => data(self.preview(request.params()?).await?),
+            "route.run" => {
+                self.run(request.params()?).await?;
+                self.follow_soon();
+                Ok(Value::Null)
+            }
+            "route.settings" => data(self.settings().await),
+            "route.switch" => {
+                self.switch(request.params()?)?;
+                self.follow_soon();
+                Ok(Value::Null)
+            }
+            _ => Err(UNKNOWN_COMMAND.to_owned()),
+        }
+    }
+}
+
+impl Feature for Routes {
+    fn call(self: Arc<Self>, request: Request) -> Task<Answer> {
+        Box::pin(async move { self.answer(request).await })
+    }
+
+    fn open(self: Arc<Self>, request: Request, push: Push) -> Task<Result<(), String>> {
+        Box::pin(async move {
+            if request.name != "route" {
+                return Err(UNKNOWN_COMMAND.to_owned());
+            }
+            loop {
+                self.follow().await;
+                push.send(&data(self.settings().await)?).await?;
+                tokio::time::sleep(EVERY).await;
+            }
+        })
+    }
+
+    fn busy(&self) -> bool {
+        self.parts.busy()
+    }
+}

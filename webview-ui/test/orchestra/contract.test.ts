@@ -55,6 +55,7 @@ const TOPICS: Record<keyof OrchestraTopics, true> = {
   terminal: true,
   machines: true,
   'machines.work': true,
+  route: true,
   share: true,
 };
 
