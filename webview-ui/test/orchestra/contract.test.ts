@@ -40,6 +40,10 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'desktop.pickFolder': true,
   'desktop.startWithSystem': true,
   'desktop.saveImage': true,
+  'defaults.read': true,
+  'defaults.write': true,
+  'tidy.list': true,
+  'tidy.remove': true,
 };
 const TOPICS: Record<keyof OrchestraTopics, true> = {
   changes: true,

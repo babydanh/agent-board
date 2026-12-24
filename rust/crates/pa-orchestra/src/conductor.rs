@@ -357,6 +357,7 @@ impl Conductor {
                 name: one.name.clone(),
             }),
             machine: None,
+            model: None,
             ask: self.ask_of(None),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),

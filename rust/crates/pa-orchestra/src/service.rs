@@ -186,6 +186,7 @@ impl Service {
                 engine,
                 account,
                 machine: None,
+                model: _,
             } => {
                 let engine = engine.unwrap_or(Engine::Claude);
                 if engine == Engine::Omp && self.config.omp.is_none() {
@@ -218,6 +219,9 @@ impl Service {
                 self.with(&id, |conductor, _| conductor.answer(&ask_id, &values))
             }
             Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
+            Command::StopJob { .. } | Command::ContinueJob { .. } | Command::Fresh { .. } => {
+                Err(NOT_BUILT.to_owned())
+            }
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),
         }
     }

@@ -13,9 +13,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 
 ## 1. See and control at home
 
-- [ ] 1.1 Contract: stop one child, failure reason, child history, several open logs, defaults. Criterion: `webview-ui/test/orchestra/contract.test.ts` and the wire tests
+- [x] 1.1 Contract: stop one child, failure reason, child history, several open logs, defaults. Criterion: `webview-ui/test/orchestra/contract.test.ts` and the wire tests
   - Files: `core/src/orchestra.ts`, `O/wire.rs`
   - After: 0.1
+  - Done: `cargo test -q -p pa-orchestra` exit 0, `npx vitest run test/orchestra/contract.test.ts` 1 passed, `tsc -b` exit 0 (child history stays in the saved record; the page reads it through `tidy.list`).
 - [ ] 1.2 Stop and continue one child in both engines; it ends as stopped, not failed. Criterion: conductor tests on the written line and end state
   - Files: `O/conductor.rs`, `O/omp.rs`, `O/service.rs`
   - After: 1.1

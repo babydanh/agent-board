@@ -35,6 +35,8 @@ export interface OrchestraJob {
   /** Its own worktree and branch, when it has them (F1). */
   folder?: string;
   branch?: string;
+  /** Why it failed. */
+  error?: string;
 }
 
 export type OrchestraChatItem =
@@ -55,6 +57,8 @@ export interface Orchestra {
   account?: { id: string; name: string };
   /** The cloud machine that has its work; without it, this computer (F8). */
   machine?: string;
+  /** The model it was started with; without it, the program's own. */
+  model?: string;
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
   /** Jobs of the current turn and any still active, in start order. */
@@ -95,6 +99,8 @@ export type OrchestraClientMessage = { commandId: string } & (
       account?: string;
       /** A name of the topic `machines`. */
       machine?: string;
+      /** Such as "opus"; without it, the program's own. */
+      model?: string;
     }
   | { type: 'rename'; id: string; name: string }
   | { type: 'remove'; id: string }
@@ -102,6 +108,12 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'send'; id: string; text: string; jobId?: string }
   | { type: 'answer'; id: string; askId: string; values: string[] }
   | { type: 'stop'; id: string }
+  /** Stops one job; the others go on. It ends as 'stopped'. */
+  | { type: 'stopJob'; id: string; jobId: string }
+  /** Asks the conductor to go on with a stopped or failed job, from its last commit. */
+  | { type: 'continueJob'; id: string; jobId: string }
+  /** The same conductor with an empty conversation from the next message on. */
+  | { type: 'fresh'; id: string }
   | { type: 'openLog'; id: string; jobId: string }
   | { type: 'closeLog'; id: string; jobId: string }
 );
@@ -326,6 +338,33 @@ export interface OrchestraDesktop {
   startsWithSystem?: boolean;
 }
 
+/* Sessions */
+
+/** What a new session starts from, and the app's own switches. Written whole. */
+export interface OrchestraDefaults {
+  engine?: OrchestraEngine;
+  /** An id of `accounts.list`. */
+  account?: string;
+  model?: string;
+  /** Show the plan and wait before any child starts. */
+  askPlan: boolean;
+  /** Keep the computer awake while a child works here. */
+  keepAwake: boolean;
+}
+
+/** A worktree a session left behind. */
+export interface OrchestraLeftover {
+  path: string;
+  branch?: string;
+  title: string;
+  /** The conductor's name. */
+  project: string;
+  /** Only 'removable' can be chosen; 'not_ours' was not made by this app. */
+  state: 'removable' | 'kept' | 'not_ours';
+  reason: string;
+  bytes?: number;
+}
+
 /** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
 export interface OrchestraRequests {
   'changes.diff': {
@@ -401,6 +440,15 @@ export interface OrchestraRequests {
   'desktop.startWithSystem': { params: { on: boolean }; reply: null };
   /** The path goes into the text of the message; the program opens the file itself. */
   'desktop.saveImage': { params: { upload: string; mime: string }; reply: { path: string } };
+  'defaults.read': { params: NoParams; reply: OrchestraDefaults };
+  'defaults.write': { params: OrchestraDefaults; reply: null };
+  /** What git says is there now; nothing is removed. */
+  'tidy.list': { params: NoParams; reply: { items: OrchestraLeftover[]; trouble?: string } };
+  /** Each path is checked again right before it is removed; never forced. */
+  'tidy.remove': {
+    params: { paths: string[] };
+    reply: { removed: string[]; kept: { path: string; reason: string }[] };
+  };
 }
 
 /** Every topic of a feature: what 'open' takes, and what each 'push' brings. */

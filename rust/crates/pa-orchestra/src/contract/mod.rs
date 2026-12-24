@@ -6,6 +6,7 @@ use serde_json::Value;
 
 pub mod accounts;
 pub mod changes;
+pub mod defaults;
 pub mod desktop;
 pub mod engines;
 pub mod history;
@@ -14,6 +15,7 @@ pub mod machines;
 pub mod sessions;
 pub mod share;
 pub mod terminal;
+pub mod tidy;
 pub mod usage;
 pub mod voice;
 

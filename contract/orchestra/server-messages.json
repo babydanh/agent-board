@@ -179,5 +179,6 @@
     "type": "closed",
     "open": "k5",
     "message": "Không thấy terminal này"
-  }
+  },
+  {"type": "update", "orchestra": {"id": "o1", "name": "Cáo", "folder": "C:/work/sporto", "look": 0, "state": "idle", "model": "opus", "jobs": [{"id": "j1", "title": "Sửa lưu đội hình", "after": [], "state": "failed", "tail": ["2 test hỏng"], "startedAt": 1797950000000, "endedAt": 1797950060000, "folder": "C:/work/sporto/.claude/worktrees/agent-a1", "branch": "worktree-agent-a1", "error": "2 test hỏng"}], "chat": []}}
 ]

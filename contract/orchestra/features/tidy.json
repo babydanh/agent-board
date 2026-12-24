@@ -1,0 +1,46 @@
+{
+  "requests": {
+    "tidy.list": {
+      "params": {},
+      "reply": {
+        "items": [
+          {
+            "path": "C:/work/sporto/.claude/worktrees/agent-a1",
+            "branch": "worktree-agent-a1",
+            "title": "Sửa lưu đội hình",
+            "project": "Cáo",
+            "state": "removable",
+            "reason": "Đã gộp, sạch",
+            "bytes": 8388608
+          },
+          {
+            "path": "C:/work/sporto/.claude/worktrees/agent-b2",
+            "title": "agent-b2",
+            "project": "Cáo",
+            "state": "not_ours",
+            "reason": "Không phải do app tạo"
+          }
+        ]
+      }
+    },
+    "tidy.remove": {
+      "params": {
+        "paths": [
+          "C:/work/sporto/.claude/worktrees/agent-a1"
+        ]
+      },
+      "reply": {
+        "removed": [
+          "C:/work/sporto/.claude/worktrees/agent-a1"
+        ],
+        "kept": [
+          {
+            "path": "C:/work/sporto/.claude/worktrees/agent-b2",
+            "reason": "Có file chưa commit"
+          }
+        ]
+      }
+    }
+  },
+  "topics": {}
+}

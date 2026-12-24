@@ -1,0 +1,23 @@
+{
+  "requests": {
+    "defaults.read": {
+      "params": {},
+      "reply": {
+        "engine": "claude",
+        "model": "opus",
+        "askPlan": true,
+        "keepAwake": true
+      }
+    },
+    "defaults.write": {
+      "params": {
+        "engine": "omp",
+        "account": "work",
+        "askPlan": false,
+        "keepAwake": false
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

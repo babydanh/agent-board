@@ -134,6 +134,9 @@ pub struct Job {
     /// The branch of that worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One line of the conversation.
@@ -200,6 +203,9 @@ pub struct Orchestra {
     /// The cloud machine that has its work; without it, this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// The model it was started with; without it, the program's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// A question from the conductor itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,
@@ -347,6 +353,9 @@ pub enum Command {
         /// The cloud machine; without it, this computer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
+        /// The model; without it, the program's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// Another name.
     Rename {
@@ -381,6 +390,25 @@ pub enum Command {
     },
     /// Stops everything a conductor runs.
     Stop {
+        /// The conductor.
+        id: String,
+    },
+    /// Stops one job; the others go on.
+    StopJob {
+        /// The conductor.
+        id: String,
+        /// The job.
+        job_id: String,
+    },
+    /// Asks the conductor to go on with a stopped or failed job.
+    ContinueJob {
+        /// The conductor.
+        id: String,
+        /// The job.
+        job_id: String,
+    },
+    /// The next message opens a new conversation.
+    Fresh {
         /// The conductor.
         id: String,
     },

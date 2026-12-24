@@ -5,17 +5,17 @@ use std::fmt::Debug;
 use std::path::PathBuf;
 
 use pa_orchestra::contract::{
-    Close, NoParams, Open, Request, Upload, accounts, changes, desktop, engines, history, library,
-    machines, sessions, share, terminal, usage, voice,
+    Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, history,
+    library, machines, sessions, share, terminal, tidy, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 12] = [
-    "accounts", "changes", "desktop", "engines", "history", "library", "machines", "sessions",
-    "share", "terminal", "usage", "voice",
+const FEATURES: [&str; 14] = [
+    "accounts", "changes", "defaults", "desktop", "engines", "history", "library", "machines",
+    "sessions", "share", "terminal", "tidy", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -76,6 +76,10 @@ fn check(name: &str, sample: &Value) {
         "machines" => exchange::<NoParams, machines::Machines>(sample),
         "machines.work" => exchange::<machines::Open, Option<machines::Work>>(sample),
         "share" => exchange::<share::Named, share::Share>(sample),
+        "defaults.read" => exchange::<NoParams, defaults::Defaults>(sample),
+        "defaults.write" => exchange::<defaults::Defaults, ()>(sample),
+        "tidy.list" => exchange::<NoParams, tidy::List>(sample),
+        "tidy.remove" => exchange::<tidy::Remove, tidy::Removed>(sample),
         other => panic!("{other} has a sample and no type"),
     }
 }

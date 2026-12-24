@@ -52,6 +52,7 @@ impl Entry {
             ended_at: None,
             folder: None,
             branch: None,
+            error: None,
         })
     }
 

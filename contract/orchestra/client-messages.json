@@ -57,5 +57,9 @@
     "engine": "omp",
     "account": "work",
     "machine": "danh3"
-  }
+  },
+  {"commandId": "k10", "type": "stopJob", "id": "o1", "jobId": "j1"},
+  {"commandId": "k11", "type": "continueJob", "id": "o1", "jobId": "j1"},
+  {"commandId": "k12", "type": "fresh", "id": "o1"},
+  {"commandId": "k13", "type": "create", "name": "Sơn Ca", "folder": "C:/work/shop", "model": "sonnet"}
 ]

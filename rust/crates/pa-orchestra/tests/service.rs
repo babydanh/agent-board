@@ -59,6 +59,7 @@ impl Lab {
             engine: None,
             account: None,
             machine: None,
+            model: None,
         })
         .await
         .unwrap();
@@ -303,6 +304,7 @@ async fn removing_a_running_conductor_kills_it() {
         engine: None,
         account: None,
         machine: None,
+        model: None,
     })
     .await
     .unwrap();
@@ -446,6 +448,7 @@ async fn a_choice_that_is_not_built_yet_is_refused_not_ignored() {
         engine,
         account: account.map(str::to_owned),
         machine: machine.map(str::to_owned),
+        model: None,
     };
     let unknown = create(None, Some("work"), None);
     assert_eq!(
@@ -495,6 +498,7 @@ async fn a_missing_program_is_told() {
         engine: None,
         account: None,
         machine: None,
+        model: None,
     })
     .await
     .unwrap();
@@ -523,6 +527,7 @@ async fn a_folder_must_exist_be_absolute_and_have_one_conductor() {
         engine: None,
         account: None,
         machine: None,
+        model: None,
     };
     let file = lab.root.join("tệp");
     std::fs::write(&file, "").unwrap();
@@ -599,6 +604,7 @@ async fn replace_conductor(lab: &mut Lab, engine: Engine) {
         engine: Some(engine),
         account: None,
         machine: None,
+        model: None,
     })
     .await
     .unwrap();
