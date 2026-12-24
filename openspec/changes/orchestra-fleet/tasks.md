@@ -123,3 +123,4 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 - [ ] 6.3 Whole check, reviews (React, security), installer. Criterion: type check, lint, vitest, fmt, clippy, cargo test exit 0; `openspec validate orchestra-fleet --strict`
   - Files: none
   - After: all
+  - Done except the Windows installer (left to the home machine: no webkit and no Windows here, so this box stays open): `cargo fmt --check`, `cargo clippy -p pa-orchestra|pa-os|pa-server|pa-services --all-targets -- -D warnings`, `cargo test -p pa-domain|pa-os|pa-services|pa-orchestra|pa-server`, `tsc -b`, `eslint src test`, `vitest run`, `npm run build:webview`, `openspec validate orchestra-fleet --strict` all exit 0 on `3e11a1a1`; reviewer, React and security reviewers report no open P0-P2 (see handoff.md).
