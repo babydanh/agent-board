@@ -665,6 +665,10 @@ impl Fleet {
                             json!({ "from": from, "text": text, "status": status })
                         })
                 }
+                "typeTask" => cloud
+                    .type_task(&text(0), &text(1), &text(2))
+                    .await
+                    .map(|()| Value::Null),
                 "stopTask" => cloud
                     .stop_task(&text(0), &text(1))
                     .await

@@ -94,6 +94,8 @@ pub struct Service {
     keep_awake: AtomicBool,
     /// The switch "ask before splitting work".
     ask_plan: AtomicBool,
+    /// Where the children's message box answers, and its secret.
+    mail: Mutex<Option<(String, String)>>,
     /// A process started.
     started: Notify,
     /// The timer and the saver.
@@ -162,6 +164,7 @@ impl Service {
             }),
             changes: watch::Sender::new(0),
             unsaved: Notify::new(),
+            mail: Mutex::default(),
             started: Notify::new(),
             tasks: Mutex::default(),
         });
@@ -324,6 +327,65 @@ impl Service {
         // Empty: the user chose none, over what is remembered.
         let chosen = |text: Option<String>| text.filter(|text| !text.is_empty());
         (engine, chosen(account), chosen(model))
+    }
+
+    /// The address of the message box; each conductor's program is told its own below it.
+    pub fn offer_mail(&self, url: &str, secret: &str) {
+        *lock(&self.mail) = Some((url.to_owned(), secret.to_owned()));
+    }
+
+    /// The argument that gives a conductor's program the message tools.
+    fn mail_argument(&self, id: &str) -> Option<String> {
+        let (url, secret) = lock(&self.mail).clone()?;
+        let server = serde_json::json!({ "type": "http", "url": format!("{url}/{id}"),
+            "headers": { "Authorization": format!("Bearer {secret}") } });
+        let config = serde_json::json!({ "mcpServers": { "board": server } });
+        let path = self.beside(&format!("mail-{id}.json"));
+        // A file, so the secret is in no list of processes.
+        crate::store::put(&path, &config.to_string()).ok()?;
+        Some(format!("--mcp-config={}", path.to_str()?))
+    }
+
+    /// Who made a tool call in the conductor `id`.
+    #[must_use]
+    pub fn sender(&self, id: &str, tool_use: &str) -> String {
+        let mut state = lock(&self.state);
+        state
+            .find(id)
+            .map_or_else(String::new, |c| c.sender(tool_use))
+    }
+
+    /// # Errors
+    /// The conductor is gone, or the message box does not take it.
+    pub fn post(
+        self: &Arc<Self>,
+        id: &str,
+        from: &str,
+        to: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let mut taken = Ok(());
+        self.with(id, |conductor, now| {
+            taken = conductor.post(from, to, text, now).map_err(str::to_owned);
+            Ok(Vec::new())
+        })?;
+        taken
+    }
+
+    /// What waits for the child titled `to`, without giving it.
+    #[must_use]
+    pub fn peek_mail(&self, id: &str, to: &str) -> Option<String> {
+        lock(&self.state).find(id)?.peek_mail(to)
+    }
+
+    /// What waits for the child titled `to`; it is not given again.
+    pub fn take_mail(self: &Arc<Self>, id: &str, to: &str) -> Option<String> {
+        let mut letters = None;
+        let _ = self.with(id, |conductor, _| {
+            letters = conductor.take_mail(to);
+            Ok(Vec::new())
+        });
+        letters
     }
 
     /// What a new session starts from, and the app's own switches.
@@ -578,12 +640,16 @@ impl Service {
                 account: conductor.account_dir().map(str::to_owned),
             },
         };
+        let mut extra_args = self.config.extra_args.clone();
+        if matches!(program, Program::Claude { .. }) {
+            extra_args.extend(self.mail_argument(id));
+        }
         let launch = Launch {
             program,
             folder,
             resume,
             model,
-            extra_args: self.config.extra_args.clone(),
+            extra_args,
         };
         // One process per conversation: the new one waits for the end of the old one.
         let previous = state.processes.remove(id).map(Handle::into_task);

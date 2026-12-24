@@ -28,7 +28,8 @@ turn: the app shows it and tells you when the user presses run, and which parts 
 for long builds or test runs; \"home\" for what needs this computer: its secrets, devices or uncommitted \
 changes. \"task\" says everything a worker on another machine needs: it sees nothing of this conversation. \
 Titles are at most 6 words. Give each Agent call \
-exactly the title of its part as its description. The app draws the block and hides it, so do not \
+exactly the title of its part as its description. Children can tell each other short things with the board's \
+send_message and read_messages tools: say in each prompt to call read_messages between its steps. The app draws the block and hides it, so do not \
 mention it.";
 
 /// The same for omp, in its own tools' names. Its subagents share the project folder.

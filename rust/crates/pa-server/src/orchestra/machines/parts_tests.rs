@@ -117,6 +117,7 @@ impl Lab {
             stage: Stage::Waiting,
             since: 0.0,
             offset: 0,
+            reachable: false,
         };
         parts.add(jobs.iter().map(part).collect());
         Self {
@@ -198,7 +199,9 @@ async fn a_restart_keeps_the_parts_and_the_text_goes_on_where_it_stopped() {
         .await;
     assert_eq!(said[0].lines, ["một"]);
     let again = Parts::new(lab.root.join("remote.json"));
-    assert_eq!(again.all(), lab.parts.all());
+    let mut before = lab.parts.all();
+    before[0].reachable = false;
+    assert_eq!(again.all(), before);
     *held(&lab.fake.text) = format!("{}\n{second}\n", line("một"));
     let said = again.poll(&lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["hai"]);

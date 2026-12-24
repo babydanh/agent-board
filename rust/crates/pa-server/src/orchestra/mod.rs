@@ -21,6 +21,7 @@ mod engines;
 mod history;
 mod library;
 mod machines;
+mod mailbox;
 mod omp;
 mod relay;
 mod sessions;
@@ -220,12 +221,23 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         board: board.clone(),
         stop: stopped.clone(),
     });
+    let secret = pa_os::system::random_uuid()?;
+    service.offer_mail(&format!("http://127.0.0.1:{port}/mcp/mail"), &secret);
+    let mail = mailbox::Mail {
+        service: Arc::clone(&service),
+        secret: secret.into(),
+    };
+    let mail = Router::new()
+        .route("/mcp/mail/{id}", axum::routing::post(mailbox::route))
+        .with_state(mail);
     let router = Router::new()
         .route("/api/health", get(health))
         .route("/ws/orchestra", get(socket::route))
         .merge(pages)
         .layer(middleware::from_fn_with_state(Arc::clone(&shared), guard))
-        .with_state(shared);
+        .with_state(shared)
+        // Its own door: a secret only the programs started here know.
+        .merge(mail);
     let server = axum::serve(listener, router).with_graceful_shutdown(asked(stopped));
     Ok(Running {
         port,

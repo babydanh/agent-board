@@ -58,6 +58,9 @@ pub(super) struct Part {
     pub(super) since: f64,
     /// How far its text was read.
     pub(super) offset: u64,
+    /// The last poll found its session open on an awake machine.
+    #[serde(skip)]
+    pub(super) reachable: bool,
 }
 
 /// What a poll found out about a group.
@@ -146,7 +149,6 @@ impl Parts {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn all(&self) -> Vec<Part> {
         lock(&self.all).clone()
     }
@@ -323,6 +325,7 @@ async fn stop(fleet: &dyn Fleet, part: &mut Part, listing: Option<&[Value]>) -> 
 
 /// A part is done when its session says so; one that is gone without saying so has failed.
 async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option<Update> {
+    part.reachable = false;
     let Some(entry) = awake(listing, &part.machine) else {
         return Some(part.update(JobState::Run, Some(ASLEEP)));
     };
@@ -338,6 +341,7 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     if state != JobState::Run {
         part.stage = Stage::Over;
     }
+    part.reachable = state == JobState::Run && !gone;
     let mut update = part.update(state, reason);
     update.lines = lines;
     Some(update)

@@ -66,6 +66,13 @@ fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, St
     plan.ok_or_else(|| NO_PLAN.to_owned())
 }
 
+/// `TIN NHẮN cho <title>: <text>` in a line of a session's words.
+fn message(line: &str) -> Option<(&str, &str)> {
+    let (_, rest) = line.split_once("TIN NHẮN cho ")?;
+    let (to, text) = rest.split_once(':')?;
+    Some((to.trim(), text.trim()))
+}
+
 /// What a worker on another machine is told.
 fn brief(branch: &str, parts: &[&PlanPart]) -> String {
     let steps: Vec<String> = parts
@@ -76,7 +83,8 @@ fn brief(branch: &str, parts: &[&PlanPart]) -> String {
     format!(
         "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
          git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
-         xong hết thì push nhánh của bạn:\n{}",
+         xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
+         \"TIN NHẮN cho <tên phần>: <nội dung>\":\n{}",
         steps.join("\n")
     )
 }
@@ -269,6 +277,7 @@ impl Routes {
                 stage: Stage::Waiting,
                 since: 0.0,
                 offset: 0,
+                reachable: false,
             });
         }
         // The press is used up here: a second one is refused, and nothing was sent yet.
@@ -306,7 +315,51 @@ impl Routes {
                 lines: update.lines,
             };
             self.context.service.remote_update(&update.orchestra, &seen);
+            self.send_from(&update.orchestra, &seen);
         }
+        self.deliver().await;
+    }
+
+    /// The messages a session elsewhere wrote into its own words.
+    fn send_from(&self, orchestra: &str, seen: &RemoteUpdate) {
+        let Some(from) = seen
+            .job_ids
+            .first()
+            .and_then(|job| self.title(orchestra, job))
+        else {
+            return;
+        };
+        for line in &seen.lines {
+            if let Some((to, text)) = message(line) {
+                // Refused ones (unknown name, too many) are dropped: there is nobody to tell.
+                let _ = self.context.service.post(orchestra, &from, to, text);
+            }
+        }
+    }
+
+    /// Hands over what waits for the sessions that can be reached now; the rest waits.
+    async fn deliver(&self) {
+        for part in self.parts.all().iter().filter(|part| part.reachable) {
+            for job in &part.job_ids {
+                let Some(title) = self.title(&part.orchestra, job) else {
+                    continue;
+                };
+                let service = &self.context.service;
+                let Some(letters) = service.peek_mail(&part.orchestra, &title) else {
+                    continue;
+                };
+                let args = json!([part.machine, part.slug, letters]);
+                if self.fleet.call("typeTask", args).await.is_ok() {
+                    service.take_mail(&part.orchestra, &title);
+                }
+            }
+        }
+    }
+
+    fn title(&self, orchestra: &str, job: &str) -> Option<String> {
+        let orchestra = self.context.service.orchestra(orchestra)?;
+        let found = orchestra.jobs.into_iter().find(|j| j.id == job)?;
+        Some(found.title)
     }
 
     /// Starting a session takes minutes; the press does not wait for it.
