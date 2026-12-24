@@ -30,9 +30,9 @@ import { projectMenuContext } from '../projects/projectNodeTargets.js';
 import {
   buildAgentTree,
   isEndedNode,
+  isIdName,
   isSelectedSession,
   type ProjectTreeBranch,
-  isIdName,
   sessionDisplayName,
   sessionFaceHue,
   type SessionFaceMood,

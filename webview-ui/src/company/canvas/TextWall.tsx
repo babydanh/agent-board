@@ -8,9 +8,9 @@ import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
 import { draftKey, type OrchestraClient } from '../../orchestra/client.js';
 import { JOB_FACE } from './canvasModel.js';
+import { plain } from './plain.js';
 import { useStopJob } from './useStopJob.js';
 import { followedKeys, isActive, wallCards } from './wallCards.js';
-import { plain } from './plain.js';
 
 /** The newest lines a card draws; the whole log is in the child's panel. */
 const CARD_LINES = 60;
