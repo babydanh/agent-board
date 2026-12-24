@@ -73,8 +73,19 @@ impl Launcher {
 
     /// `deps.run`: never fails; a spawn error, a timeout or an overflow reads as exit 1.
     pub(crate) async fn run(&self, args: &[String], home: &Path, input: Option<&str>) -> Answer {
+        self.run_within(args, home, input, INSTABOX_TIMEOUT).await
+    }
+
+    /// As [`Self::run`], for a call that may take longer than the usual limit.
+    pub(crate) async fn run_within(
+        &self,
+        args: &[String],
+        home: &Path,
+        input: Option<&str>,
+        limit: Duration,
+    ) -> Answer {
         let started = Instant::now();
-        let answer = self.run_inner(args, home, input).await;
+        let answer = self.run_inner(args, home, input, limit).await;
         println!(
             "[Fleet] instabox {} {}: {} ms, exit {}",
             args.first().map_or("", String::as_str),
@@ -85,7 +96,13 @@ impl Launcher {
         answer
     }
 
-    async fn run_inner(&self, args: &[String], home: &Path, input: Option<&str>) -> Answer {
+    async fn run_inner(
+        &self,
+        args: &[String],
+        home: &Path,
+        input: Option<&str>,
+        limit: Duration,
+    ) -> Answer {
         let mut command = self.command(args, home);
         command
             .stdin(Stdio::piped())
@@ -154,12 +171,10 @@ impl Launcher {
                 stderr: err.0,
             }
         };
-        tokio::time::timeout(INSTABOX_TIMEOUT, work)
-            .await
-            .unwrap_or(Answer {
-                code: 1,
-                ..Answer::default()
-            })
+        tokio::time::timeout(limit, work).await.unwrap_or(Answer {
+            code: 1,
+            ..Answer::default()
+        })
     }
 
     /// `deps.forward`: `instabox port-forward <machine> <local>:<remote>` until the local port answers.

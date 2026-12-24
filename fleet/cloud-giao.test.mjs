@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'cloud-giao');
@@ -35,5 +37,32 @@ test('every shell-unsafe or path-like repo name is refused with code 2 and the "
 test('a plain repository folder name passes the name check (it stops later, on the machine, not with code 2)', () => {
   for (const name of ['HethongQuanLiITService', 'my.repo_1', 'web', 'backend']) {
     assert.notEqual(run(name, 'viec-mot', 'danh').status, 2, name);
+  }
+});
+
+test('--tail gives what the session wrote since the offset, and nothing for a name it does not know', () => {
+  const home = mkdtempSync(join(tmpdir(), 'cloud-giao-'));
+  try {
+    const project = join(home, '.claude/projects/-data-home-wt-web-viec-mot');
+    mkdirSync(join(home, '.cloud-viec'), { recursive: true });
+    mkdirSync(project, { recursive: true });
+    const job = { cwd: '/data/home/wt/web-viec.mot', session: 'abc-1', engine: 'claude' };
+    writeFileSync(join(home, '.cloud-viec/viec-mot.json'), JSON.stringify(job));
+    writeFileSync(join(project, 'abc-1.jsonl'), 'một\nhai\n');
+    const tail = (slug, offset) =>
+      spawnSync(BASH, [script, '--tail', slug, offset], {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home },
+      });
+    assert.equal(tail('viec-mot', '0').stdout, 'FROM 0\nmột\nhai\n');
+    // "một\n" is six bytes.
+    assert.equal(tail('viec-mot', '6').stdout, 'FROM 6\nhai\n');
+    // Past the end, as after a new transcript: from the start again.
+    assert.equal(tail('viec-mot', '999').stdout, 'FROM 0\nmột\nhai\n');
+    assert.equal(tail('khac', '0').status, 4);
+    assert.equal(tail('../x', '0').status, 2);
+    assert.equal(tail('viec-mot', '1;id').status, 2);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

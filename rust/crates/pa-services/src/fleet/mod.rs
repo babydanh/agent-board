@@ -656,6 +656,13 @@ impl Fleet {
                         .collect();
                     Ok(json!(cloud.peek_asking(&text(0), &sessions).await))
                 }
+                "tailTask" => {
+                    let offset = args.get(2).and_then(Value::as_u64).unwrap_or(0);
+                    cloud
+                        .tail_task(&text(0), &text(1), offset)
+                        .await
+                        .map(|(from, text)| json!({ "from": from, "text": text }))
+                }
                 "peekPrompts" => cloud
                     .peek_prompts(&text(0))
                     .await

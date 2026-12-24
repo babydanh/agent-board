@@ -55,24 +55,29 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 
 ## 3. Plan and machines
 
-- [ ] 3.1 Contract: plan, machine and reason per child, switches, limits, messages. Criterion: contract and wire tests
+- [x] 3.1 Contract: plan, machine and reason per child, switches, limits, messages. Criterion: contract and wire tests
   - Files: `core/src/orchestra.ts`, `O/wire.rs`
   - After: 1.1
-- [ ] 3.2 Placement rules. Criterion: table test, one row per rule and per tie
+  - Done: `cargo test -q -p pa-orchestra` exit 0 (contract and wire samples), `npx tsc -b` and `npx vitest run` exit 0.
+- [x] 3.2 Placement rules. Criterion: table test, one row per rule and per tie
   - Files: new `S/machines/route.rs`
   - After: 3.1
+  - Done: `cargo test -q -p pa-server --lib machines::route` exit 0 (table, one row per rule and tie).
 - [ ] 3.3 Plan shown first; the press is the consent; merging asks. Criterion: no child and no push before the press; job merge yields an ask
   - Files: `O/prompt.rs`, `O/permission.rs`, `O/conductor.rs`, new `C/PlanPanel.tsx`
   - After: 3.1, 1.3
-- [ ] 3.4 Several remote children, stored, with unique names; the 120 s launcher limit no longer reports false failures. Criterion: fake fleet: two children, restart, timeout after start
+- [x] 3.4 Several remote children, stored, with unique names; the 120 s launcher limit no longer reports false failures. Criterion: fake fleet: two children, restart, timeout after start
   - Files: `S/machines/cloud.rs`, `S/machines.rs`, `pa-services/src/fleet/instabox.rs`
   - After: 3.2
-- [ ] 3.5 Machine switches, limits and draining. Criterion: switch off with one running and one waiting child
+  - Done: `cargo test -q -p pa-server --lib machines::parts` exit 0 (two parts, restart, timeout after start, retry) and `cargo test -q -p pa-services` exit 0 (330 s limit for giving a task).
+- [x] 3.5 Machine switches, limits and draining. Criterion: switch off with one running and one waiting child
   - Files: new `S/machines/settings.rs`
   - After: 3.2
-- [ ] 3.6 Live text of remote children. Criterion: fake stream cut in the middle of a line, then resumed
+  - Done: `cargo test -q -p pa-server --lib machines::parts` exit 0 (one running, one waiting child, machine switched off). The switches live in `S/machines/plans.rs`, not a `settings.rs`.
+- [x] 3.6 Live text of remote children. Criterion: fake stream cut in the middle of a line, then resumed
   - Files: `fleet/cloud-giao`, `S/machines/cloud.rs`, `O/job.rs`
   - After: 3.4, 0.1
+  - Done: `cargo test -q -p pa-server --lib machines::parts` exit 0 (line cut, then resumed), `node --test fleet/cloud-giao.test.mjs` exit 0. The text is read from the session transcript (`cloud-giao --tail`); omp children have none.
 - [ ] 3.7 Bands per machine on the canvas, switches, moving by drag or menu. Criterion: layout test without overlap; screenshots
   - Files: new `C/bands.ts`, `C/MachineBar.tsx`
   - After: 3.1

@@ -35,6 +35,8 @@ pub(crate) const PROMPT_MAX: usize = 20_000;
 pub(crate) const TERMINAL_ID_BASE: u64 = 900_000_000;
 pub(crate) const ACCOUNT_CACHE: Duration = Duration::from_secs(600);
 pub(crate) const INSTABOX_TIMEOUT: Duration = Duration::from_secs(120);
+/// Giving a task: past the 300 s the machine itself is allowed for `cloud-giao`.
+pub(crate) const TASK_TIMEOUT: Duration = Duration::from_secs(330);
 pub(crate) const LAVISH_REMOTE_PORT: u16 = 4800;
 pub(crate) const FORWARD_READY: Duration = Duration::from_secs(120);
 pub(crate) const FORWARD_IDLE: Duration = Duration::from_mins(30);

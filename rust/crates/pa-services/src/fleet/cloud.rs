@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::consts::{
     ACCOUNT_CACHE, ASK_CACHE, ASK_PEEK_TIMEOUT_S, DIFF_MAX_BYTES, DIFF_NEW_FILE_BYTES,
     DIFF_NEW_FILES, FORWARD_IDLE, HISTORY_LINES, HISTORY_MAX_BYTES, LAVISH_REMOTE_PORT, PROMPT_MAX,
-    PROMPT_PEEK_TIMEOUT_S, TASK_ENGINES, TERMINAL_ID_BASE, is_lavish_key, is_machine, is_repo_path,
-    is_session, is_task_repo, is_task_slug,
+    PROMPT_PEEK_TIMEOUT_S, TASK_ENGINES, TASK_TIMEOUT, TERMINAL_ID_BASE, is_lavish_key, is_machine,
+    is_repo_path, is_session, is_task_repo, is_task_slug,
 };
 use super::error::{CloudCode, FleetError};
 use super::hub::random_uuid;
@@ -458,7 +458,10 @@ impl CloudControl {
             argv.extend(["--engine", engine]);
         }
         argv.extend([repo, slug, machine]);
-        let answer = self.run(&argv, &home, Some(prompt)).await;
+        let answer = self
+            .launcher
+            .run_within(&args(&argv), &home, Some(prompt), TASK_TIMEOUT)
+            .await;
         if answer.code != 0 || !ok_line(&answer.stdout) {
             let said = last_said(&answer);
             if engine != "claude"
@@ -813,6 +816,40 @@ impl CloudControl {
             .into_iter()
             .filter(|(name, _)| sessions.contains(name))
             .collect()
+    }
+
+    /// `tailTask`: what the session of a task said since `offset`, as `cloud-giao --tail` gives it.
+    /// Never wakes a machine.
+    pub(crate) async fn tail_task(
+        &self,
+        machine: &str,
+        slug: &str,
+        offset: u64,
+    ) -> Result<(u64, String), FleetError> {
+        if !is_machine(machine) || !is_task_slug(slug) {
+            return Err(FleetError::bad_input("invalid task"));
+        }
+        let home = self.account_for(machine).await?;
+        let from = offset.to_string();
+        let argv = [
+            "exec",
+            machine,
+            "--timeout",
+            "20",
+            "--",
+            "cloud-giao",
+            "--tail",
+            slug,
+            &from,
+        ];
+        let answer = self.run(&argv, &home, None).await;
+        let parsed = answer.stdout.split_once('\n').and_then(|(head, text)| {
+            let from = head.strip_prefix("FROM ")?.parse().ok()?;
+            Some((from, text.to_owned()))
+        });
+        parsed
+            .filter(|_| answer.code == 0)
+            .ok_or_else(|| FleetError::failed("no text from the machine"))
     }
 
     /// `peekPrompts`: a failure keeps the caller's previous answer.

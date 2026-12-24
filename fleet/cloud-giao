@@ -10,6 +10,27 @@
 # Board gọi qua `instabox exec`; in "OK <phien> <thu-muc> <nhanh>" khi xong, dòng cuối là lý do khi lỗi.
 set -euo pipefail
 declare -A REPOS=([backend]=HethongBackendApi_QuanlyGiaiDau [web]=HethongFrontEndWeb_QLgiaidau [app]=HethongFrontEndApp_QLgiaidau)
+# cloud-giao --tail <ten-viec> <offset>: chữ phiên Claude của việc đã ghi từ byte <offset>, dòng đầu "FROM <offset>".
+# Chỉ đọc; Board dùng để hiện chữ của con đang chạy trên máy này.
+if [ "${1:-}" = "--tail" ]; then
+  [[ ${2:-} =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] && [[ ${3:-} =~ ^[0-9]{1,12}$ ]] || { echo "Ten viec hoac offset khong hop le"; exit 2; }
+  SLUG="$2" FROM="$3" exec node -e '
+const fs = require("fs"), e = process.env;
+let job;
+try { job = JSON.parse(fs.readFileSync(`${e.HOME}/.cloud-viec/${e.SLUG}.json`, "utf8")); } catch { process.exit(4); }
+if (!job.session || !job.cwd) process.exit(4);
+const file = `${e.HOME}/.claude/projects/${job.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${String(job.session).replace(/[^A-Za-z0-9-]/g, "")}.jsonl`;
+let fd;
+try { fd = fs.openSync(file, "r"); } catch { process.exit(4); }
+const size = fs.fstatSync(fd).size;
+const from = Number(e.FROM) <= size ? Number(e.FROM) : 0;
+const buffer = Buffer.alloc(Math.min(size - from, 200000));
+fs.readSync(fd, buffer, 0, buffer.length, from);
+// Only whole lines: the rest is read again next time.
+const whole = buffer.subarray(0, buffer.lastIndexOf(10) + 1);
+process.stdout.write(`FROM ${from}\n`);
+process.stdout.write(whole.length ? whole : buffer.length === 200000 ? buffer : "");'
+fi
 engine=claude
 if [ "${1:-}" = "--engine" ]; then engine="${2:-}"; shift; shift 2>/dev/null || true; fi
 case "$engine" in
