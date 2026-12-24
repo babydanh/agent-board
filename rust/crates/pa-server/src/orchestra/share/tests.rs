@@ -73,6 +73,16 @@ fn the_last_lines_of_a_job_stay_with_the_owner() {
     assert!(seen.jobs.iter().all(|job| job.tail.is_empty()));
 }
 
+/// Why a job failed is the raw word of a program, and may hold a path, an address or a key.
+#[test]
+fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
+    let mut orchestra = sample();
+    orchestra.jobs[0].error = Some("C:/Users/An/.env: KEY=abc".to_owned());
+    orchestra.jobs[0].machine = Some("danh".to_owned());
+    let seen = shown(orchestra, Path::new("C:/Users/An"));
+    assert_eq!((&seen.jobs[0].error, &seen.jobs[0].machine), (&None, &None));
+}
+
 /// What a viewer reads of `text`, said about the project in `folder` by the user of `home`.
 fn seen(home: &str, folder: &str, text: &str) -> String {
     let mut orchestra = sample();

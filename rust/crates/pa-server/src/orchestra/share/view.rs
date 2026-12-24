@@ -89,6 +89,8 @@ fn job(job: &mut Job, folders: &Folders) {
     job.tail.clear();
     job.branch.iter_mut().for_each(hide);
     job.folder = None;
+    job.error = None;
+    job.machine = None;
     job.ask.iter_mut().for_each(|one| ask(one, folders));
 }
 

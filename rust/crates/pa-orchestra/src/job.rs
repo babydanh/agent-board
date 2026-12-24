@@ -50,6 +50,16 @@ pub struct Made {
     pub child: Child,
 }
 
+/// A job's title: the model's words, shown on a card and quoted in messages of the user's, so one
+/// line that cannot close its quote.
+pub fn title_of(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .collect();
+    let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
+    clip(&words.join(" ").replace('"', "'"), MAX_TITLE_BYTES)
+}
+
 /// A job and what the wire does not show.
 #[derive(Debug)]
 pub struct Entry {
@@ -61,6 +71,8 @@ pub struct Entry {
     pub background: bool,
     /// The user asked to stop it, so however it ends it was stopped.
     pub stopping: bool,
+    /// The user asked to go on with it and its subagent has not started yet.
+    pub resuming: bool,
     log: VecDeque<LogLine>,
     last_seq: u64,
 }
@@ -73,6 +85,7 @@ impl Entry {
             tool_use: None,
             background: true,
             stopping: false,
+            resuming: false,
             log: VecDeque::new(),
             last_seq: 0,
         }
@@ -94,7 +107,7 @@ impl Entry {
     pub fn waiting(id: String, title: &str, after: Vec<String>) -> Self {
         Self::new(Job {
             id,
-            title: clip(title, MAX_TITLE_BYTES),
+            title: title_of(title),
             after,
             state: JobState::Wait,
             tail: Vec::new(),
@@ -114,6 +127,7 @@ impl Entry {
         self.wire.ended_at = None;
         self.wire.error = None;
         self.stopping = false;
+        self.resuming = false;
     }
 
     /// Keeps why it failed; an empty reason says nothing.
@@ -125,7 +139,10 @@ impl Entry {
     }
 
     pub fn end(&mut self, state: JobState, now: i64) {
-        let state = if std::mem::take(&mut self.stopping) {
+        self.resuming = false;
+        // One that finished before the stop reached it is done.
+        let stopping = std::mem::take(&mut self.stopping);
+        let state = if stopping && state != JobState::Done {
             JobState::Stopped
         } else {
             state

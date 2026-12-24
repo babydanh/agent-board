@@ -50,6 +50,20 @@ describe("a child's card", () => {
     expect(markup({ state: 'done' })).not.toContain('>Dừng<');
   });
 
+  it('says what it asks and on which branch to a screen reader', () => {
+    const ask = {
+      id: 'a',
+      kind: 'permission' as const,
+      text: 'Cho đẩy không?',
+      options: [],
+      multi: false,
+    };
+    const html = markup({ state: 'ask', ask, branch: 'worktree-agent-1' });
+    const label = /aria-label="([^"]*)"/.exec(html)?.[1];
+    expect(label).toContain('Cho đẩy không?');
+    expect(label).toContain('worktree-agent-1');
+  });
+
   it('has no control behind a read-only link', () => {
     expect(markup({ state: 'failed', machine: 'danh' }, true)).not.toContain('cv-child-actions');
   });

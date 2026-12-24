@@ -51,18 +51,31 @@ function CardBody({ job }: { job: OrchestraJob }) {
   );
 }
 
+/**
+ * The two functions are new at every render of the canvas, yet always do the same for one card (its
+ * key is the child), so they do not count as a change.
+ */
+function sameCard(a: Props, b: Props): boolean {
+  const still = { onOpen: null, onAct: null };
+  return sameValue({ ...a, ...still }, { ...b, ...still });
+}
+
 export const ChildCard = memo(function ChildCard(props: Props) {
   const { job, hue, selected, readOnly, box, onOpen, onAct } = props;
-  const [state, setState] = useState({ busy: false, error: '' });
+  const [state, setState] = useState({ busy: false, error: '', at: job.state });
+  // Why it did not go is old news once the child has moved on.
+  const error = state.at === job.state ? state.error : '';
   const { mood, label } = JOB_FACE[job.state];
   const actions = readOnly ? [] : actionsOf(job);
   const act = async (action: ChildAction) => {
-    setState({ busy: true, error: '' });
-    setState({ busy: false, error: await onAct(action) });
+    const at = job.state;
+    setState({ busy: true, error: '', at });
+    setState({ busy: false, error: await onAct(action), at });
   };
   const style: CSSProperties = { left: box.x, top: box.y, width: box.width, height: box.height };
-  const said = job.state === 'failed' && job.error ? job.error : job.tail.at(-1);
-  const spoken = [job.title, label, job.machine, said].filter(Boolean).join(', ');
+  const failure = job.state === 'failed' ? job.error : undefined;
+  const said = failure ?? job.ask?.text ?? job.tail.at(-1);
+  const spoken = [job.title, label, job.machine, job.branch, said].filter(Boolean).join(', ');
   return (
     <div className="cv-child" style={style} data-mood={mood} data-selected={selected}>
       <button
@@ -87,15 +100,19 @@ export const ChildCard = memo(function ChildCard(props: Props) {
             {job.machine !== undefined && <span className="cv-model">{job.machine}</span>}
             {job.branch !== undefined && <span className="cv-model">{job.branch}</span>}
           </span>
-          {state.error ? (
-            <span className="cv-child-lines" data-error role="alert">
-              {state.error}
+          {error ? (
+            <span className="cv-child-lines" data-error>
+              {error}
             </span>
           ) : (
             <CardBody job={job} />
           )}
         </span>
       </button>
+      {/* Outside the button, whose label hides what is inside it. */}
+      <span role="alert" className="sr-only">
+        {error}
+      </span>
       {actions.length > 0 && (
         <span className="cv-child-actions">
           {actions.map((action) => (
@@ -113,4 +130,4 @@ export const ChildCard = memo(function ChildCard(props: Props) {
       )}
     </div>
   );
-}, sameValue);
+}, sameCard);

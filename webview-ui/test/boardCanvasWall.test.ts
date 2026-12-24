@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
 import { TextWall } from '../src/company/canvas/TextWall.js';
-import { wallCards } from '../src/company/canvas/wallCards.js';
+import { followedKeys, wallCards } from '../src/company/canvas/wallCards.js';
 import { OrchestraClient } from '../src/orchestra/client.js';
 
 const job = (id: string, state: OrchestraJob['state'], more: Partial<OrchestraJob> = {}) => ({
@@ -42,6 +42,18 @@ describe('the page of every child', () => {
     expect(ids(wallCards(everyone, null, true))).toEqual(['busy', 'q']);
   });
 
+  it('follows fewer logs than the server allows, so the panel can still open one', () => {
+    const many = conductor(
+      'a',
+      Array.from({ length: 20 }, (_, i) => job(`j${i}`, 'run')),
+    );
+    const followed = followedKeys(
+      wallCards([many, conductor('b', [job('w', 'wait')])], null, false),
+    );
+    expect(followed.size).toBe(15);
+    expect(followed.has('b/w')).toBe(false);
+  });
+
   const markup = (orchestras: Orchestra[]) =>
     renderToStaticMarkup(
       createElement(TextWall, {
@@ -60,6 +72,9 @@ describe('the page of every child', () => {
     expect(html).toContain('$ npm test');
     expect(html).toContain('aria-label="Dừng Việc busy"');
     expect(html).not.toContain('aria-label="Dừng Việc old"');
+    expect(html).toContain('aria-label="Xem Việc old trên canvas"');
+    // Sixteen live regions would drown a screen reader.
+    expect(html).toContain('aria-live="off"');
   });
 
   it('says so when there is no child', () => {

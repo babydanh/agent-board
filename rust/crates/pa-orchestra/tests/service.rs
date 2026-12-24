@@ -41,6 +41,18 @@ fn config(root: &std::path::Path, idle: Duration) -> Config {
     }
 }
 
+/// The same home started again. A test beside this one may be between its fork and its exec, and
+/// holds the lock for that moment.
+async fn restart(root: &std::path::Path) -> Arc<Service> {
+    for _ in 0..100 {
+        if let Ok(service) = Service::start(config(root, LONG)).await {
+            return service;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Service::start(config(root, LONG)).await.unwrap()
+}
+
 impl Lab {
     async fn new(idle: Duration) -> Self {
         let id = pa_os::system::random_uuid().unwrap();
@@ -336,7 +348,7 @@ async fn a_shutdown_kills_and_keeps_the_conversation() {
         .is_err(),
         "nothing starts after it"
     );
-    let again = Service::start(config(&lab.root, LONG)).await.unwrap();
+    let again = restart(&lab.root).await;
     let snapshot = again.view().poll();
     let ServerMessage::Snapshot { orchestras, .. } = &snapshot[0] else {
         panic!("{snapshot:?}")
@@ -846,7 +858,7 @@ async fn a_removed_conductors_worktrees_are_still_known_as_made_here() {
     .unwrap();
     assert_eq!(lab.service.made(), before);
     lab.service.shutdown().await;
-    let again = Service::start(config(&lab.root, LONG)).await.unwrap();
+    let again = restart(&lab.root).await;
     assert_eq!(again.made(), before);
     again.shutdown().await;
 }
@@ -886,7 +898,7 @@ async fn a_new_session_starts_from_the_remembered_defaults() {
     // The one made before keeps the program's own.
     assert_eq!(lab.service.orchestra("o1").unwrap().model, None);
     lab.service.shutdown().await;
-    let again = Service::start(config(&lab.root, LONG)).await.unwrap();
+    let again = restart(&lab.root).await;
     assert_eq!(again.defaults(), chosen);
     assert_eq!(
         again.orchestra("o2").unwrap().model.as_deref(),

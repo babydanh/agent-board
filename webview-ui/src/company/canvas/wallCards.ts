@@ -37,3 +37,12 @@ export function wallCards(
         RANK[a.job.state] - RANK[b.job.state] || (b.job.endedAt ?? 0) - (a.job.endedAt ?? 0),
     );
 }
+
+/** One under what the server allows one page (MAX_OPEN_LOGS): the child's panel may open one more. */
+const LOGS_FOLLOWED = 15;
+
+/** The cards whose log is followed live. A planned child has none yet. */
+export function followedKeys(cards: readonly WallCard[]): ReadonlySet<string> {
+  const started = cards.filter(({ job }) => job.state !== 'wait');
+  return new Set(started.slice(0, LOGS_FOLLOWED).map((card) => card.key));
+}

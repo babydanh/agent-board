@@ -531,13 +531,18 @@ impl Conductor {
 
     /// Finished jobs belong to the turn before; planned ones may still come.
     fn start_turn(&mut self) {
-        self.jobs.retain(|job| job.wire.state == JobState::Wait);
+        self.keep_jobs(|job| job.wire.state == JobState::Wait);
+        self.ended.clear();
+        self.follows.clear();
+    }
+
+    /// Drops the other jobs, and the edges to them.
+    fn keep_jobs(&mut self, keep: impl Fn(&Entry) -> bool) {
+        self.jobs.retain(keep);
         let left: Vec<String> = self.jobs.iter().map(|job| job.wire.id.clone()).collect();
         for job in &mut self.jobs {
             job.wire.after.retain(|id| left.contains(id));
         }
-        self.ended.clear();
-        self.follows.clear();
     }
 
     fn deliver(&mut self, line: String) -> Vec<Effect> {
@@ -656,6 +661,8 @@ impl Conductor {
             let job = &mut self.jobs[at];
             match job.wire.state {
                 JobState::Run | JobState::Ask => job.end(state, now),
+                // What was asked of it still waits for the next process.
+                JobState::Wait if job.resuming && !self.queued.is_empty() => continue,
                 JobState::Wait => job.end(JobState::Stopped, now),
                 _ => continue,
             }
@@ -829,15 +836,14 @@ impl Conductor {
     }
 
     fn on_started(&mut self, event: &Value, now: i64) {
-        let title = event["description"].as_str().unwrap_or("").trim();
+        let title = job::title_of(event["description"].as_str().unwrap_or(""));
         let title = if title.is_empty() {
             "Việc phụ"
         } else {
-            title
+            &title
         };
         let task = event["task_id"].as_str();
-        let planned =
-            |job: &Entry| job.wire.state == JobState::Wait && job.wire.title == clip(title, 200);
+        let planned = |job: &Entry| job.wire.state == JobState::Wait && job.wire.title == title;
         if !self.ended.is_empty() {
             self.follows = std::mem::take(&mut self.ended);
         }
@@ -950,11 +956,7 @@ impl Conductor {
 
     /// A new plan replaces what is left of the one before.
     fn on_plan(&mut self, planned: Vec<plan::Entry>) {
-        self.jobs.retain(|job| job.wire.state != JobState::Wait);
-        let kept: Vec<String> = self.jobs.iter().map(|job| job.wire.id.clone()).collect();
-        for job in &mut self.jobs {
-            job.wire.after.retain(|id| kept.contains(id));
-        }
+        self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming);
         let mut ids: HashMap<String, String> = HashMap::new();
         for entry in planned {
             let id = self.new_id('j');

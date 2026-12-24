@@ -10,6 +10,7 @@ const NOT_STOPPED: &str = "Chỉ làm tiếp việc đã dừng hoặc lỗi";
 const STOP_REFUSED: &str = "Không dừng được việc";
 /// Starts the `request_id` of a stop, so its refusal is told from other answers.
 const STOP_PREFIX: &str = "stop-";
+const MAX_TASK: usize = 100;
 
 impl Conductor {
     /// Stops one job; the others go on. A planned one is dropped.
@@ -41,7 +42,8 @@ impl Conductor {
     /// Only a live process can still start a planned part.
     fn tell_dropped(&mut self, title: &str) -> Vec<Effect> {
         self.changed();
-        if self.process.as_ref().is_none_or(|p| p.closing) {
+        // With lines waiting for the next process, this one must follow them.
+        if self.queued.is_empty() && self.process.as_ref().is_none_or(|p| p.closing) {
             return Vec::new();
         }
         let words = format!("Người dùng đã bỏ phần \"{title}\": đừng chạy phần này.");
@@ -62,7 +64,10 @@ impl Conductor {
             .jobs
             .iter_mut()
             .find(|j| j.task.as_deref() == Some(task));
-        let Some(job) = job else { return };
+        // One that ended meanwhile has nothing left to stop.
+        let Some(job) = job.filter(|job| job.wire.state.is_active()) else {
+            return;
+        };
         job.stopping = false;
         let title = job.wire.title.clone();
         self.fail(&format!("{STOP_REFUSED} \"{title}\""), now);
@@ -98,9 +103,13 @@ impl Conductor {
         job.wire.error = None;
         job.stopping = false;
         job.tool_use = None;
+        job.resuming = true;
         job.log(LogKind::User, "Làm tiếp", now);
         if !active {
-            self.start_turn();
+            // The others that failed or stopped keep their cards and their buttons.
+            self.keep_jobs(|job| job.wire.state != JobState::Done);
+            self.ended.clear();
+            self.follows.clear();
         }
         self.error = None;
         self.signed_out = false;
@@ -112,7 +121,14 @@ impl Conductor {
 
 fn going_on(title: &str, task: Option<&str>, branch: Option<&str>) -> String {
     let mut words = format!("Làm tiếp phần \"{title}\" đã dừng hoặc lỗi.");
-    if let Some(task) = task {
+    // The engine's own name of the agent, quoted only when it is a plain one.
+    let plain = |task: &&str| {
+        task.len() <= MAX_TASK
+            && task
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    if let Some(task) = task.filter(plain) {
         words += " Nếu còn agent ";
         words += task;
         words += " thì gửi tiếp cho nó bằng SendMessage; nếu không thì mở agent mới với đúng tên phần đó.";

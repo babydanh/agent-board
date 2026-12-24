@@ -262,8 +262,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
 
   const faces = useMemo(() => faceIds(treeNodes), [treeNodes]);
   const boardPage = activePage === 'board' || activePage === 'ledger';
-  const onCanvas = activePage === 'board' && prefs.view === 'canvas';
   const onWall = activePage === 'board' && prefs.view === 'text' && available;
+  // The canvas until it is known that there are conductors.
+  const onCanvas = activePage === 'board' && prefs.view !== 'kanban' && !onWall;
   const showChild = useCallback(
     (id: string, jobId: string) => {
       setPrefs((old) => ({ ...old, view: 'canvas' }));

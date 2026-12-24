@@ -52,6 +52,7 @@ export function useConductors() {
       probe.close();
     };
   }, [client]);
-  const state = useSyncExternalStore(client.subscribe, client.getState);
-  return { client, available, orchestras: available ? state.orchestras : NOBODY };
+  // Only the list: a line of an open log must not draw the whole frame again.
+  const all = useSyncExternalStore(client.subscribe, () => client.getState().orchestras);
+  return { client, available, orchestras: available ? all : NOBODY };
 }

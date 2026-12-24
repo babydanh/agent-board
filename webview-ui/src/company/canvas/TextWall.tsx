@@ -5,48 +5,39 @@
 
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import type { Orchestra } from '../../../../core/src/orchestra.js';
-import type { OrchestraClient } from '../../orchestra/client.js';
+import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import { draftKey, type OrchestraClient } from '../../orchestra/client.js';
 import { JOB_FACE } from './canvasModel.js';
 import { useStopJob } from './useStopJob.js';
-import { isActive, type WallCard, wallCards } from './wallCards.js';
+import { followedKeys, isActive, wallCards } from './wallCards.js';
 
-/** As many logs as the server lets one page follow (MAX_OPEN_LOGS). */
-const LOGS_FOLLOWED = 16;
 /** The newest lines a card draws; the whole log is in the child's panel. */
 const CARD_LINES = 60;
 
-function useFollowed(client: OrchestraClient, cards: readonly WallCard[]) {
-  // One string, so the logs are opened again only when the set changes.
-  const followed = cards
-    .filter(({ job }) => job.state !== 'wait')
-    .slice(0, LOGS_FOLLOWED)
-    .map(({ conductor, job }) => `${conductor.id}\n${job.id}`)
-    .join('\t');
-  useEffect(() => {
-    if (followed === '') return;
-    const pairs = followed.split('\t').map((pair) => pair.split('\n'));
-    for (const [id, jobId] of pairs) client.openLog(id, jobId);
-    return () => {
-      for (const [id, jobId] of pairs) client.closeLog(id, jobId);
-    };
-  }, [client, followed]);
-}
-
 interface CardProps {
   client: OrchestraClient;
-  card: WallCard;
+  id: string;
+  /** The conductor's name. */
+  name: string;
+  job: OrchestraJob;
+  follow: boolean;
   onShow: (id: string, jobId: string) => void;
 }
 
-const Card = memo(function Card({ client, card, onShow }: CardProps) {
-  const { conductor, job } = card;
+// Each card opens its own log, so one child changing state leaves the other logs as they are.
+const Card = memo(function Card({ client, id, name, job, follow, onShow }: CardProps) {
+  const jobId = job.id;
+  useEffect(() => {
+    if (!follow) return;
+    client.openLog(id, jobId);
+    return () => client.closeLog(id, jobId);
+  }, [client, id, jobId, follow]);
   const log = useSyncExternalStore(
     client.subscribe,
-    () => client.getState().logs[card.key],
+    () => client.getState().logs[draftKey(id, jobId)],
     () => undefined,
   );
-  const { busy, error, stop } = useStopJob(client, conductor.id, job.id);
+  const { busy, error, stop } = useStopJob(client, id, job);
   const lines = log?.lines.length
     ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, line.text] as const)
     : job.tail.map((text, at) => [at, text] as const);
@@ -56,9 +47,13 @@ const Card = memo(function Card({ client, card, onShow }: CardProps) {
       <header>
         <span className="cv-wall-name">{job.title}</span>
         <span className="cv-meta">
-          {conductor.name} · {JOB_FACE[job.state].label}
+          {name} · {JOB_FACE[job.state].label}
         </span>
-        <button type="button" onClick={() => onShow(conductor.id, job.id)}>
+        <button
+          type="button"
+          aria-label={`Xem ${job.title} trên canvas`}
+          onClick={() => onShow(id, jobId)}
+        >
           Canvas
         </button>
         {canStop && (
@@ -72,18 +67,27 @@ const Card = memo(function Card({ client, card, onShow }: CardProps) {
           </button>
         )}
       </header>
-      {/* Newest at the bottom, and the box stays there as lines come in. */}
-      <div className="cv-wall-log" role="log" aria-label={`Chữ của ${job.title}`} tabIndex={0}>
+      {/* Newest at the bottom, and the box stays there as lines come in. Not read out as it
+          grows: many cards print at once. */}
+      <div
+        className="cv-wall-log"
+        role="log"
+        aria-live="off"
+        aria-label={`Chữ của ${job.title}`}
+        tabIndex={0}
+      >
         <div>
           {lines.map(([key, text]) => (
             <div key={key}>{text}</div>
           ))}
         </div>
       </div>
-      {(error || job.error) && (
+      {error ? (
         <p className="cv-wall-error" role="alert">
-          {error || job.error}
+          {error}
         </p>
+      ) : (
+        job.error && <p className="cv-wall-error">{job.error}</p>
       )}
     </li>
   );
@@ -105,7 +109,7 @@ export function TextWall({ client, orchestras, onShow }: Props) {
     () => wallCards(orchestras, tab, runningOnly),
     [orchestras, tab, runningOnly],
   );
-  useFollowed(client, cards);
+  const followed = followedKeys(cards);
   const tabs = [{ id: null, name: 'Tất cả' }, ...orchestras];
   return (
     <section className="cv-wall" aria-label="Chữ của mọi con">
@@ -130,8 +134,16 @@ export function TextWall({ client, orchestras, onShow }: Props) {
         </p>
       ) : (
         <ul className="cv-wall-grid">
-          {cards.map((card) => (
-            <Card key={card.key} client={client} card={card} onShow={onShow} />
+          {cards.map(({ key, conductor, job }) => (
+            <Card
+              key={key}
+              client={client}
+              id={conductor.id}
+              name={conductor.name}
+              job={job}
+              follow={followed.has(key)}
+              onShow={onShow}
+            />
           ))}
         </ul>
       )}
