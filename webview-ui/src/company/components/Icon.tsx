@@ -297,6 +297,13 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <line x1="7" y1="14" x2="17" y2="14" />
     </>
   ),
+  sliders: (
+    <>
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </>
+  ),
   wrap: (
     <>
       <line x1="3" y1="6" x2="21" y2="6" />

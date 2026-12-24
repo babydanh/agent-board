@@ -201,11 +201,11 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | '
 /** The name of the conductor with its two rare actions. */
 function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
   const readOnly = useOrchestra((s) => s.readOnly);
-  const [mode, setMode] = useState<'show' | 'rename' | 'remove'>('show');
+  const [mode, setMode] = useState<'show' | 'rename' | 'remove' | 'fresh'>('show');
   /** The button to give the keyboard back to when an action is called off. */
-  const [from, setFrom] = useState<'rename' | 'remove'>();
+  const [from, setFrom] = useState<'rename' | 'remove' | 'fresh'>();
   const command = useCommand();
-  const start = (action: 'rename' | 'remove') => {
+  const start = (action: 'rename' | 'remove' | 'fresh') => {
     setFrom(action);
     setMode(action);
   };
@@ -246,6 +246,23 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
       </form>
     );
   }
+  if (mode === 'fresh') {
+    const fresh = async () => {
+      if (await command.run({ type: 'fresh', id: o.id })) setMode('show');
+    };
+    return (
+      <div className="edit" role="group" aria-label={`Phiên mới cho ${o.name}`} onKeyDown={cancel}>
+        <p>Bắt đầu cuộc trò chuyện mới? Cuộc cũ không còn trên màn hình; tệp và nhánh vẫn còn.</p>
+        <button type="button" className="b p" disabled={command.busy} onClick={() => void fresh()}>
+          Phiên mới
+        </button>
+        <button type="button" className="b" autoFocus onClick={() => setMode('show')}>
+          Thôi
+        </button>
+        {error}
+      </div>
+    );
+  }
   if (mode === 'remove') {
     return (
       <div className="edit" role="group" aria-label={`Xoá ${o.name}`} onKeyDown={cancel}>
@@ -271,6 +288,18 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
       <h2 title={o.folder}>{o.name}</h2>
       {!readOnly && (
         <>
+          {o.state !== 'running' && o.state !== 'asking' && (
+            <button
+              type="button"
+              className="x"
+              title="Phiên mới"
+              aria-label={`Phiên mới cho ${o.name}`}
+              autoFocus={from === 'fresh'}
+              onClick={() => start('fresh')}
+            >
+              <Icon name="plus" />
+            </button>
+          )}
           <button
             type="button"
             className="x"

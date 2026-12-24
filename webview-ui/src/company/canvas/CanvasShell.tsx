@@ -7,6 +7,8 @@ import './canvas.css';
 
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { ProjectTreeNode } from '../../../../core/src/messages.js';
+import type { Orchestra } from '../../../../core/src/orchestra.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import type { LaneExtra } from '../components/CompanyBoard.js';
@@ -46,6 +48,8 @@ import { conductorCards } from './conductorCards.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
+import { NewSession } from './NewSession.js';
+import { Settings } from './Settings.js';
 import { TextWall } from './TextWall.js';
 
 const AWAKE_CHECK_MS = 60_000;
@@ -83,6 +87,17 @@ function useAwake() {
   return { awake, note };
 }
 
+/** The projects a new session can be started in: the Board's, then the conductors'. */
+function sessionFolders(
+  nodes: readonly ProjectTreeNode[],
+  orchestras: readonly Orchestra[],
+): string[] {
+  const projects = nodes.flatMap((node) =>
+    node.kind === 'project' && node.path !== undefined ? [node.path] : [],
+  );
+  return [...new Set([...projects, ...orchestras.map((one) => one.folder)])];
+}
+
 export function CanvasShell({ client }: { client: CompanyClient }) {
   const shell = useBoardShell(client, true);
   const {
@@ -109,6 +124,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
+  // One window at a time.
+  const [dialog, setDialog] = useState<'new' | 'settings' | null>(null);
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -284,6 +301,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               ? {
                   open: conductor !== null,
                   onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
+                  onSettings: () => setDialog('settings'),
                 }
               : null
           }
@@ -319,6 +337,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   </button>
                 )}
                 <span className="min-w-0 flex-1" />
+                {available && !conductorClient.getState().readOnly && (
+                  <button
+                    type="button"
+                    className="cv-new"
+                    aria-label="Phiên mới"
+                    onClick={() => setDialog('new')}
+                  >
+                    + <span>Phiên mới</span>
+                  </button>
+                )}
                 <BoardTopBar
                   state={state}
                   client={client}
@@ -428,6 +456,22 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
           )}
         </div>
         <ShellDialogs client={client} shell={shell} />
+        {dialog === 'new' && (
+          <NewSession
+            client={conductorClient}
+            orchestras={orchestras}
+            folders={sessionFolders(treeNodes, orchestras)}
+            folder={focusFolder(state)}
+            onCreated={(id) => {
+              setDialog(null);
+              openConductor({ id });
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog === 'settings' && (
+          <Settings client={conductorClient} onClose={() => setDialog(null)} />
+        )}
       </div>
     </FaceIdsContext>
   );

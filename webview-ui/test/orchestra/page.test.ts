@@ -172,3 +172,16 @@ describe('kanban', () => {
     expect(markup).toContain('Đã dừng');
   });
 });
+
+describe('a fresh session', () => {
+  const panel = (state: 'idle' | 'running') => {
+    const o = { ...sample(), state, ask: undefined, jobs: [] };
+    const chat = createElement(Panel, { orchestra: o, onOpen: nothing, onClose: nothing });
+    return html(connect([o]).client, chat);
+  };
+
+  it('is offered for a conductor at rest, and not while it works', () => {
+    expect(panel('idle')).toContain('aria-label="Phiên mới cho');
+    expect(panel('running')).not.toContain('aria-label="Phiên mới cho');
+  });
+});

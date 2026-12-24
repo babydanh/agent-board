@@ -825,3 +825,160 @@
 .cv-child .cv-child-open .cv-figure {
   align-self: center;
 }
+
+/* The canvas's own windows: a new session, the settings, the clean-up. */
+.cv-dialog {
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 16px;
+  overflow-y: auto;
+  border: 1px solid var(--color-hairline);
+  border-radius: 14px;
+  background: var(--color-panel);
+  color: var(--color-text);
+}
+.cv-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.cv-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.cv-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.cv-dialog h3 {
+  margin: 12px 0 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cv-dialog form,
+.cv-dialog section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cv-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.cv-dialog label.cv-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--color-text);
+  font-size: 13px;
+}
+.cv-dialog :is(input:not([type='checkbox']), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--company-radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+}
+.cv-dialog textarea {
+  resize: vertical;
+}
+.cv-dialog button {
+  min-height: 32px;
+  padding: 0 12px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  color: var(--color-text-muted);
+}
+.cv-dialog button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.cv-dialog button.primary {
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 600;
+}
+.cv-dialog button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.cv-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 10px;
+}
+.cv-beside {
+  display: flex;
+  gap: 6px;
+}
+.cv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-dialog .cv-chips button {
+  border: 1px solid var(--color-hairline);
+}
+.cv-dialog .cv-chips button[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.cv-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.cv-ready {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-ready li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-hairline);
+  font-size: 13px;
+}
+.cv-ready li[data-ready='false'] {
+  color: var(--color-danger);
+}
+.cv-ready small {
+  width: 100%;
+  color: var(--color-text-muted);
+}
+.cv-error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 12.5px;
+}
+.cv-new {
+  min-height: 28px;
+  padding: 0 10px;
+  cursor: pointer;
+  border-radius: var(--company-radius-sm);
+  background: var(--color-selected);
+  color: var(--color-accent);
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (max-width: 500px) {
+  .cv-new span {
+    display: none;
+  }
+}

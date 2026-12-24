@@ -58,4 +58,5 @@ export type IconName =
   | 'mic'
   | 'camera'
   | 'music'
-  | 'wrap';
+  | 'wrap'
+  | 'sliders';

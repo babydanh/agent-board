@@ -1,0 +1,35 @@
+/** Dialog: the canvas's modal window. The browser keeps the keyboard inside and closes it on Escape. */
+
+import { type ReactNode, useEffect, useRef } from 'react';
+
+import type { OrchestraClient } from '../../orchestra/client.js';
+import { ClientContext } from '../../orchestra/hooks.js';
+
+interface Props {
+  /** What Orchestra's own parts inside talk through. */
+  client: OrchestraClient;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+export function Dialog({ client, title, onClose, children }: Props) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return (
+    <ClientContext value={client}>
+      <dialog ref={ref} className="cv-dialog" aria-label={title} onClose={onClose}>
+        <header>
+          <h2>{title}</h2>
+          <button type="button" aria-label="Đóng" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        {children}
+      </dialog>
+    </ClientContext>
+  );
+}

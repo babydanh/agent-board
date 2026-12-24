@@ -40,9 +40,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `O/defaults.rs`, `O/process.rs`
   - After: 1.1
   - Done: `cargo test -q -p pa-orchestra` exit 0 (argument lists for both programs, defaults across a restart, bad model refused), clippy exit 0.
-- [ ] 2.2 New-session form, fresh session, end session, settings. Criterion: form reducer test; screenshots
+- [x] 2.2 New-session form, fresh session, end session, settings. Criterion: form reducer test; screenshots
   - Files: new `C/NewSession.tsx`, `C/Settings.tsx`
   - After: 2.1
+  - Done: `npx vitest run` exit 0 (form reducer, fresh button), `cargo test -q -p pa-server --test orchestra_defaults` exit 0; form submitted in headless Chromium against real `claude` on the mock (session made, task answered); screenshots 1440/768/375 looked at.
 - [ ] 2.3 Clean-up list and removal. Criterion: temporary repository with dirty, unmerged, locked, in-use, clean and not-ours cases
   - Files: new `S/cleanup.rs`, `C/Tidy.tsx`
   - After: 1.3
