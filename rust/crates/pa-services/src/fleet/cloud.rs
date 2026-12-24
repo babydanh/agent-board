@@ -241,7 +241,7 @@ impl CloudControl {
         let asked = Instant::now();
         let answered = || {
             lock(&self.accounts).as_ref().is_some_and(|(at, by)| {
-                *at >= asked || (at.elapsed() < ACCOUNT_CACHE && by.contains_key(machine))
+                *at > asked || (at.elapsed() < ACCOUNT_CACHE && by.contains_key(machine))
             })
         };
         let mut turn = None;
