@@ -44,9 +44,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `C/NewSession.tsx`, `C/Settings.tsx`
   - After: 2.1
   - Done: `npx vitest run` exit 0 (form reducer, fresh button), `cargo test -q -p pa-server --test orchestra_defaults` exit 0; form submitted in headless Chromium against real `claude` on the mock (session made, task answered); screenshots 1440/768/375 looked at.
-- [ ] 2.3 Clean-up list and removal. Criterion: temporary repository with dirty, unmerged, locked, in-use, clean and not-ours cases
+- [x] 2.3 Clean-up list and removal. Criterion: temporary repository with dirty, unmerged, locked, in-use, clean and not-ours cases
   - Files: new `S/cleanup.rs`, `C/Tidy.tsx`
   - After: 1.3
+  - Done: `cargo test -q -p pa-server --lib cleanup` exit 0 (2 tests: dirty, private ignored file, unmerged, locked, in use, clean, cache only, not ours), clippy exit 0, `npx vitest run` exit 0; pressed in headless Chromium on a temporary repository: only the clean one went.
 - [ ] 2.4 Keep the computer awake while a child works at home; a switch in the settings, on by default. Criterion: state test with a fake of the system call; Windows call behind `cfg(windows)`
   - Files: new `rust/crates/pa-os/src/awake.rs`, `O/service.rs`
   - After: 2.1

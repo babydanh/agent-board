@@ -982,3 +982,35 @@
     display: none;
   }
 }
+.cv-left {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-left li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-hairline);
+  font-size: 13px;
+}
+.cv-left-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cv-left-size,
+.cv-left small,
+.cv-left-message {
+  color: var(--color-text-muted);
+}
+.cv-left small {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.cv-left-message {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}

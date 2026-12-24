@@ -14,6 +14,7 @@ mod socket;
 mod accounts;
 mod board;
 mod changes;
+mod cleanup;
 mod defaults;
 mod desktop;
 mod engines;
@@ -60,10 +61,11 @@ use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 
 /// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
-const FEATURES: [Spec; 13] = [
+const FEATURES: [Spec; 14] = [
     accounts::SPEC,
     changes::SPEC,
     defaults::SPEC,
+    cleanup::SPEC,
     desktop::SPEC,
     engines::SPEC,
     history::SPEC,

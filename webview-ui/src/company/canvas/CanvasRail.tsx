@@ -20,7 +20,12 @@ interface Props {
   view: CanvasView;
   onView: (view: CanvasView) => void;
   /** Null where the server has no conductors. */
-  conductors: { open: boolean; onToggle: () => void; onSettings: () => void } | null;
+  conductors: {
+    open: boolean;
+    onToggle: () => void;
+    onSettings: () => void;
+    onTidy: () => void;
+  } | null;
 }
 
 /** The narrow rail: both views, every page, and the tools that open beside or over them. */
@@ -61,7 +66,10 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     { label: 'Vai trò & model', icon: 'settings', run: () => shell.setRolesOpen(true) },
     ...(conductors === null
       ? []
-      : [{ label: 'Cài đặt nhạc trưởng', icon: 'sliders', run: conductors.onSettings } as const]),
+      : [
+          { label: 'Dọn phiên cũ', icon: 'trash', run: conductors.onTidy } as const,
+          { label: 'Cài đặt nhạc trưởng', icon: 'sliders', run: conductors.onSettings } as const,
+        ]),
     { label: 'Phím tắt', icon: 'keyboard', run: () => shell.setShortcutsOpen(true) },
   ] as const;
   return (

@@ -51,6 +51,7 @@ import { type ConductorTarget, useConductors } from './conductors.js';
 import { NewSession } from './NewSession.js';
 import { Settings } from './Settings.js';
 import { TextWall } from './TextWall.js';
+import { Tidy } from './Tidy.js';
 
 const AWAKE_CHECK_MS = 60_000;
 
@@ -125,7 +126,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
   // One window at a time.
-  const [dialog, setDialog] = useState<'new' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | null>(null);
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -302,6 +303,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   open: conductor !== null,
                   onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
                   onSettings: () => setDialog('settings'),
+                  onTidy: () => setDialog('tidy'),
                 }
               : null
           }
@@ -469,6 +471,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             onClose={() => setDialog(null)}
           />
         )}
+        {dialog === 'tidy' && <Tidy client={conductorClient} onClose={() => setDialog(null)} />}
         {dialog === 'settings' && (
           <Settings client={conductorClient} onClose={() => setDialog(null)} />
         )}

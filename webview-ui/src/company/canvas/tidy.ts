@@ -1,0 +1,27 @@
+/** tidy: what the clean-up window shows of the leftovers. Pure. */
+
+import type { OrchestraLeftover } from '../../../../core/src/orchestra.js';
+
+const UNITS = ['KB', 'MB', 'GB'];
+
+export function sizeText(bytes: number): string {
+  let size = bytes / 1024;
+  let unit = 0;
+  while (size >= 1024 && unit < UNITS.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  const shown = Math.max(size, 1).toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+  return `${shown} ${UNITS[unit]}`;
+}
+
+export const splitLeftovers = (items: readonly OrchestraLeftover[]) => ({
+  removable: items.filter((item) => item.state === 'removable'),
+  kept: items.filter((item) => item.state !== 'removable'),
+});
+
+export function removeLabel(chosen: readonly OrchestraLeftover[]): string {
+  if (chosen.length === 0) return 'Dọn';
+  const bytes = chosen.reduce((sum, item) => sum + (item.bytes ?? 0), 0);
+  return bytes === 0 ? `Dọn ${chosen.length}` : `Dọn ${chosen.length}, trả lại ${sizeText(bytes)}`;
+}
