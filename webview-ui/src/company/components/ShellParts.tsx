@@ -1,5 +1,6 @@
 /** The parts of the Board's shell both of its layouts show. Each draws what useBoardShell holds. */
 
+import type { OrchestraClient } from '../../orchestra/client.js';
 import { boardFlow, planningPrompts } from '../boardView.js';
 import type { CompanyClient } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';
@@ -305,7 +306,12 @@ export function ShellSidebar({
 }
 
 /** The lanes, or Cây git in their place. */
-export function ShellBoard({ client, shell, extra }: ShellPartProps & { extra?: LaneExtra }) {
+export function ShellBoard({
+  client,
+  shell,
+  extra,
+  orchestra,
+}: ShellPartProps & { extra?: LaneExtra; orchestra?: OrchestraClient }) {
   const {
     projects,
     paneCheckout,
@@ -336,6 +342,7 @@ export function ShellBoard({ client, shell, extra }: ShellPartProps & { extra?: 
   } = shell;
   return ledgerShown ? (
     <LedgerView
+      orchestra={orchestra}
       boardSessions={ledgerBoardSessions}
       focus={ledgerFocus}
       folders={ledgerFolders}

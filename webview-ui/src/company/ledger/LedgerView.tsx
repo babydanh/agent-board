@@ -8,6 +8,9 @@ import './ledger.css';
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
+import type { LedgerView as LedgerViewData } from '../../../../core/src/messages.js';
+import type { OrchestraClient } from '../../orchestra/client.js';
+import { FileTree } from '../canvas/tree/FileTree.js';
 import { Chip, IconButton, Note, Tabs } from '../components/ui.js';
 import type { FolderFocusInput } from '../folderView.js';
 import { useLayoutMode } from '../useLayoutMode.js';
@@ -17,20 +20,30 @@ import { LedgerDetailPanel } from './LedgerDetailPanel.js';
 import { LedgerFaces } from './LedgerFace.js';
 import { databaseLabel, formatClock, parseLedgerTimestamp } from './ledgerFormat.js';
 import { type PaneInput } from './ledgerManagers.js';
+import { managersByCheckout } from './ledgerManagers.js';
 import type { BoardSessionIndex } from './ledgerMapping.js';
 import { LedgerOverviewTab } from './LedgerOverviewTab.js';
 import { type LedgerFolder, scopeLedgerToFolders, scopeLedgerView } from './ledgerScope.js';
 import { type LedgerSelection, resolveSelection } from './ledgerSelection.js';
+import { normalizeCheckoutPath } from './ledgerSelection.js';
 import { LedgerSidePanels } from './LedgerSidePanels.js';
 import { type LedgerState, useLedgerState } from './ledgerStore.js';
 import { LedgerTimelineTab } from './LedgerTimelineTab.js';
 import { LedgerToolUsageTab } from './LedgerToolUsageTab.js';
 import { LedgerTreeTab } from './LedgerTreeTab.js';
 
-type LedgerTab = 'overview' | 'graph' | 'timeline' | 'coordination' | 'toolUsage';
+type LedgerTab = 'tree' | 'overview' | 'graph' | 'timeline' | 'coordination' | 'toolUsage';
 
-const TABS: readonly LedgerTab[] = ['overview', 'graph', 'timeline', 'coordination', 'toolUsage'];
+const TABS: readonly LedgerTab[] = [
+  'tree',
+  'overview',
+  'graph',
+  'timeline',
+  'coordination',
+  'toolUsage',
+];
 const TAB_LABELS: Record<LedgerTab, string> = {
+  tree: 'Cây',
   overview: 'Tổng quan',
   graph: 'Đồ thị nhánh',
   timeline: 'Dòng thời gian',
@@ -64,6 +77,8 @@ export interface LedgerViewProps {
   focus: FolderFocusInput;
   /** The Project tree's folders: the chips above the tabs narrow the view to them. */
   folders: readonly LedgerFolder[];
+  /** Reads the tree from git; only the conductors' server has it. */
+  orchestra?: OrchestraClient;
 }
 
 export function LedgerView({
@@ -76,10 +91,11 @@ export function LedgerView({
   onOpenSleeping,
   onClose,
   onCompare,
+  orchestra,
 }: LedgerViewProps) {
   const ledger = useLedgerState(ledgerStore);
   const phone = useLayoutMode() === 'phone';
-  const [tab, setTab] = useState<LedgerTab>('overview');
+  const [tab, setTab] = useState<LedgerTab>(orchestra ? 'tree' : 'overview');
   const [selection, setSelection] = useState<LedgerSelection | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [scope, setScope] = useState<FolderScope>(readScope);
@@ -185,7 +201,10 @@ export function LedgerView({
               <div className="flex flex-col items-start gap-2 px-3 pb-2 md:px-4">
                 <Tabs
                   label="Chế độ xem"
-                  items={TABS.map((item) => ({ id: item, label: TAB_LABELS[item] }))}
+                  items={TABS.filter((item) => item !== 'tree' || orchestra).map((item) => ({
+                    id: item,
+                    label: TAB_LABELS[item],
+                  }))}
                   active={tab}
                   onPick={setTab}
                 />
@@ -220,7 +239,15 @@ export function LedgerView({
                 )}
               </div>
               <div role="tabpanel" className="min-h-0 flex-1 overflow-auto px-3 pb-3 md:px-4">
-                {tab === 'overview' ? (
+                {tab === 'tree' && orchestra ? (
+                  <FileTree
+                    client={orchestra}
+                    repos={view.repos.map((repo) => ({ path: repo.repo, name: repo.name }))}
+                    folders={folders.map((folder) => folder.path)}
+                    sessions={worktreeSessions(view, panes, boardSessions)}
+                    onBranch={(repo, path) => choose({ kind: 'branch', repo, path })}
+                  />
+                ) : tab === 'overview' ? (
                   <LedgerOverviewTab
                     view={view}
                     ledger={ledger}
@@ -288,6 +315,28 @@ export function LedgerView({
         )}
       </section>
     </LedgerFaces>
+  );
+}
+
+/** The names of who manages each worktree, by its path. */
+function worktreeSessions(
+  view: LedgerViewData,
+  panes: readonly PaneInput[],
+  boardSessions: BoardSessionIndex,
+): Record<string, string[]> {
+  const paths = view.repos.flatMap((repo) => repo.worktrees.map((worktree) => worktree.path));
+  const managers = managersByCheckout({
+    checkouts: paths.map(normalizeCheckoutPath),
+    sessions: view.sessions,
+    panes,
+    boardSessions,
+    generatedAt: view.generatedAt,
+  });
+  return Object.fromEntries(
+    paths.map((path) => [
+      path,
+      (managers.get(normalizeCheckoutPath(path)) ?? []).map((chip) => chip.label),
+    ]),
   );
 }
 

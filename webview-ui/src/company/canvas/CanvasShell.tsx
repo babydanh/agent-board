@@ -448,7 +448,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                       </>
                     ) : (
                       <>
-                        <ShellBoard client={client} shell={shell} extra={jobCards} />
+                        <ShellBoard
+                          client={client}
+                          shell={shell}
+                          extra={jobCards}
+                          orchestra={available ? conductorClient : undefined}
+                        />
                         <div className="cv-dock cv-dock--below">
                           <ShellComposer client={client} shell={shell} />
                         </div>
