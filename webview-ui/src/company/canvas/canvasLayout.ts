@@ -42,7 +42,7 @@ export interface CanvasLayout {
   edges: CanvasEdge[];
 }
 
-const HEIGHTS = { lead: 88, face: 76, sub: 56, work: 48 } as const;
+const HEIGHTS = { lead: 88, face: 76, sub: 56, child: 108, work: 48 } as const;
 
 /** Below this width the canvas is one column. */
 export const NARROW_STAGE = 640;
@@ -57,7 +57,7 @@ const GROUP_GAP = 32;
 const INDENT = 46;
 const MAX_DEPTH = 2;
 /** How far into its card the middle of a face is (canvas.css sets the faces' sizes). */
-const FACE_MIDDLE = { lead: 38, face: 31, sub: 19, work: 19 } as const;
+const FACE_MIDDLE = { lead: 38, face: 31, sub: 19, child: 19, work: 19 } as const;
 /** One column of faces. Projects stand on a grid of these, so their edges line up. */
 const COLUMN = 268;
 const GRID = COLUMN + 2 * GROUP_PAD + GROUP_GAP;

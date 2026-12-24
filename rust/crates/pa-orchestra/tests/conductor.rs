@@ -1036,7 +1036,7 @@ fn going_on_keeps_the_job_and_its_next_start_takes_it_back() {
     feed(&mut c, generation, &ended("1", "stopped"), 4);
     feed(&mut c, generation, &ended("2", "completed"), 4);
     feed(&mut c, generation, &result(), 5);
-    let lines = written(&c.continue_job(&first, 6).unwrap());
+    let lines = written(&c.continue_job(&first, false, 6).unwrap());
     let words = lines[0]["message"]["content"].as_str().unwrap();
     assert!(
         words.contains("Read a") && words.contains("task1"),
@@ -1055,8 +1055,8 @@ fn going_on_keeps_the_job_and_its_next_start_takes_it_back() {
         (first.as_str(), JobState::Run)
     );
     // Running or done jobs are not gone on with.
-    assert!(c.continue_job(&first, 8).is_err());
-    assert!(c.continue_job(&second, 8).is_err());
+    assert!(c.continue_job(&first, false, 8).is_err());
+    assert!(c.continue_job(&second, false, 8).is_err());
 }
 
 #[test]
@@ -1119,7 +1119,7 @@ fn a_job_cut_off_by_a_restart_is_remembered_as_stopped_and_can_go_on() {
     let id = c.view().jobs[0].id.clone();
     let mut c = Conductor::restore(c.saved());
     assert_eq!(c.children()[0].state, JobState::Stopped);
-    let lines = written(&c.continue_job(&id, 9).unwrap());
+    let lines = written(&c.continue_job(&id, false, 9).unwrap());
     let words = lines[0]["message"]["content"].as_str().unwrap();
     assert!(words.contains("task1"), "{words}");
 }
@@ -1146,4 +1146,15 @@ fn a_fresh_session_keeps_the_conductor_and_what_it_made_and_forgets_the_talk() {
         matches!(effects[0], Effect::Spawn { resume: None, .. }),
         "{effects:?}"
     );
+}
+
+#[test]
+fn bringing_a_job_home_says_where_to_run_it() {
+    let (mut c, generation) = running();
+    feed(&mut c, generation, &started("1", "Sửa"), 3);
+    feed(&mut c, generation, &ended("1", "failed"), 4);
+    let id = c.view().jobs[0].id.clone();
+    let lines = written(&c.continue_job(&id, true, 5).unwrap());
+    let words = lines[0]["message"]["content"].as_str().unwrap();
+    assert!(words.contains("máy này"), "{words}");
 }

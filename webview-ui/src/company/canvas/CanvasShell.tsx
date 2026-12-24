@@ -41,6 +41,7 @@ import {
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
 import { sameCanvasState } from './canvasSame.js';
+import type { ChildAction } from './ChildCard.js';
 import { conductorCards } from './conductorCards.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
@@ -177,6 +178,17 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       }
     },
     [openConductor],
+  );
+  const actOnChild = useCallback(
+    async (id: string, jobId: string, action: ChildAction) => {
+      const result = await conductorClient.send(
+        action === 'stop'
+          ? { type: 'stopJob', id, jobId }
+          : { type: 'continueJob', id, jobId, ...(action === 'home' ? { home: true } : {}) },
+      );
+      return result.ok ? '' : result.message;
+    },
+    [conductorClient],
   );
   const openWork = useCallback(({ subject: target }: CanvasWork) => {
     const { openWorkItemCard, selectTask, selectSquad, selectSession } = latest.current;
@@ -376,6 +388,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                           onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
                           unfolded={unfolded}
                           onMenu={shell.openMenu}
+                          onChild={actOnChild}
+                          readOnly={conductorClient.getState().readOnly}
                         />
                         {/* A conductor's panel has its own box: one box at a time. */}
                         {(conductor === null || conductor === 'all') && (

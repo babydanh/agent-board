@@ -227,10 +227,13 @@ impl Service {
             Command::StopJob { id, job_id } => {
                 self.with(&id, |conductor, now| conductor.stop_job(&job_id, now))
             }
-            Command::ContinueJob { id, job_id } => {
+            Command::ContinueJob { id, job_id, home } => {
                 // Going on may start a process on a session taken over.
                 self.check_session(&id).await?;
-                self.with(&id, |conductor, now| conductor.continue_job(&job_id, now))
+                let home = home.unwrap_or_default();
+                self.with(&id, |conductor, now| {
+                    conductor.continue_job(&job_id, home, now)
+                })
             }
             Command::Fresh { id } => self.with(&id, |conductor, _| conductor.fresh()),
             Command::OpenLog { .. } | Command::CloseLog { .. } => Err(NO_JOB.to_owned()),

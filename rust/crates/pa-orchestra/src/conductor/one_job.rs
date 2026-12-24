@@ -72,7 +72,12 @@ impl Conductor {
     ///
     /// # Errors
     /// There is no such job, it is not stopped or failed, or too much waits already.
-    pub fn continue_job(&mut self, id: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
+    pub fn continue_job(
+        &mut self,
+        id: &str,
+        home: bool,
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
         if self.queued.len() >= MAX_QUEUED {
             return Err(TOO_MANY);
         }
@@ -83,7 +88,11 @@ impl Conductor {
             return Err(NOT_STOPPED);
         }
         let title = job.wire.title.clone();
-        let words = going_on(&title, job.task.as_deref(), job.wire.branch.as_deref());
+        let mut words = going_on(&title, job.task.as_deref(), job.wire.branch.as_deref());
+        if home {
+            words += " Người dùng muốn phần này chạy ở máy này, đừng đưa nó sang máy khác.";
+            job.wire.machine = None;
+        }
         job.wire.state = JobState::Wait;
         job.wire.ended_at = None;
         job.wire.error = None;

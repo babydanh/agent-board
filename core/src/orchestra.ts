@@ -37,6 +37,8 @@ export interface OrchestraJob {
   branch?: string;
   /** Why it failed. */
   error?: string;
+  /** The machine it runs on; without it, this computer. */
+  machine?: string;
 }
 
 export type OrchestraChatItem =
@@ -111,7 +113,7 @@ export type OrchestraClientMessage = { commandId: string } & (
   /** Stops one job; the others go on. It ends as 'stopped'. */
   | { type: 'stopJob'; id: string; jobId: string }
   /** Asks the conductor to go on with a stopped or failed job, from its last commit. */
-  | { type: 'continueJob'; id: string; jobId: string }
+  | { type: 'continueJob'; id: string; jobId: string; home?: boolean }
   /** The same conductor with an empty conversation from the next message on. */
   | { type: 'fresh'; id: string }
   | { type: 'openLog'; id: string; jobId: string }

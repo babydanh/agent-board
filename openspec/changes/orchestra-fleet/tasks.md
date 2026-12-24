@@ -29,9 +29,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: new `C/TextWall.tsx`, `webview-ui/src/orchestra/client.ts`
   - After: 1.1
   - Done: `npx vitest run` exit 0 (log reducer with reset, wall order and markup); screenshots at 1440/768/375 from a real `claude` on `mock_api.py` looked at.
-- [ ] 1.5 Failed card with reason, run again, bring home. Criterion: static markup test
+- [x] 1.5 Failed card with reason, run again, bring home. Criterion: static markup test
   - Files: new `C/ChildCard.tsx`
   - After: 1.1
+  - Done: `npx vitest run` exit 0 (`boardCanvasChildCard.test.ts` static markup), `cargo test -q -p pa-orchestra` exit 0 (bring home says where to run).
 
 ## 2. Sessions
 

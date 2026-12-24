@@ -77,6 +77,8 @@ export interface CanvasFace {
   /** What it does right now, in one line. */
   live: string | null;
   selected: boolean;
+  /** A conductor's child: it is drawn as its own card. */
+  job?: OrchestraJob;
 }
 
 export type WorkSubject =
@@ -368,6 +370,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
           stateLabel: JOB_FACE[job.state].label,
           model: null,
           live: tidy(job.ask?.text ?? job.tail.at(-1)),
+          job,
         }),
         children: [],
       };

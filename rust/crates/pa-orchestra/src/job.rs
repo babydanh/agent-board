@@ -104,6 +104,7 @@ impl Entry {
             folder: None,
             branch: None,
             error: None,
+            machine: None,
         })
     }
 

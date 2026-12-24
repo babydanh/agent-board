@@ -39,6 +39,7 @@ import {
   menuSubjectOf,
 } from './canvasModel.js';
 import type { CanvasPrefs } from './canvasPrefs.js';
+import { type ChildAction, ChildCard } from './ChildCard.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 
 /** Room the message box covers at the foot of the canvas. */
@@ -71,11 +72,15 @@ export interface BoardCanvasProps {
   /** The only project shown, or null for all. */
   project: string | null;
   onMenu: (request: AgentMenuRequest) => void;
+  /** Does something to a conductor's child; resolves with why it did not go. */
+  onChild: (id: string, jobId: string, action: ChildAction) => Promise<string>;
+  readOnly: boolean;
 }
 
 const sizeOf = (item: CanvasItem, depth: number): LayoutItem['size'] => {
   if (item.kind === 'work') return 'work';
   if (item.face.subject.kind === 'conductor') return 'lead';
+  if (item.face.job !== undefined) return 'child';
   return depth === 0 ? 'face' : 'sub';
 };
 
@@ -365,13 +370,27 @@ export function BoardCanvas(props: BoardCanvasProps) {
           onMenu={props.onMenu}
         />
       );
+    const { job, subject, hue, selected } = item.face;
+    if (job !== undefined && subject.kind === 'job')
+      return (
+        <ChildCard
+          key={item.key}
+          job={job}
+          hue={hue}
+          selected={selected}
+          readOnly={props.readOnly}
+          box={box}
+          onOpen={() => openFace(item.face)}
+          onAct={(action) => props.onChild(subject.id, subject.jobId, action)}
+        />
+      );
     const size = sizeOf(item, depth);
     return (
       <FaceCard
         key={item.key}
         face={item.face}
         menu={menus.get(item.face) ?? null}
-        size={size === 'work' ? 'sub' : size}
+        size={size === 'lead' || size === 'face' ? size : 'sub'}
         box={box}
         onOpen={openFace}
         onMenu={props.onMenu}

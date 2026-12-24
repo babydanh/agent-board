@@ -806,6 +806,7 @@ async fn a_command_for_one_job_reaches_the_conductor() {
         Command::ContinueJob {
             id: id(),
             job_id: "j9".to_owned(),
+            home: None,
         },
     ] {
         assert_eq!(lab.run(command).await.unwrap_err(), "Không thấy việc này");

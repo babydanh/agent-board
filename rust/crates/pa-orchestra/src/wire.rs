@@ -137,6 +137,9 @@ pub struct Job {
     /// Why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The machine it runs on; without it, this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// One line of the conversation.
@@ -406,6 +409,9 @@ pub enum Command {
         id: String,
         /// The job.
         job_id: String,
+        /// Run it on this computer from now on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<bool>,
     },
     /// The next message opens a new conversation.
     Fresh {
