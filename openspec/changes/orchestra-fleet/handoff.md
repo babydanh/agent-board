@@ -156,6 +156,9 @@ ledger tabs stay, the default tab is now "Cây"). No e2e spec names the new tab.
 
 - A transcript line over 200 kB can shift the read offset of remote text.
 - A password cut at byte 500 of a guard error could be half shown.
+- Stopping a part while its plan waits leaves `planId` as it was, so `PlanPanel` does not ask for a new
+  preview: one empty line shows and the first "Chạy" is refused ("Máy đã đổi từ lúc xem"), then the
+  panel reads again (`webview-ui/src/company/canvas/PlanPanel.tsx:22`, add the part ids to the key).
 - The machine keeper is not in this repository: that it leaves a task marked `dung` alone rests on
   the note in `fleet/cloud-giao`.
 
