@@ -6,9 +6,10 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 
 ## 0. Prove first
 
-- [ ] 0.1 Run the four checks of design.md by hand and write the results there. Criterion: each row has the command and what it answered; approved by the user on 2026-12-25 for a few short runs
+- [x] 0.1 Run the four checks of design.md by hand and write the results there. Criterion: each row has the command and what it answered; approved by the user on 2026-12-25 for a few short runs
   - Files: `design.md`
   - After: nothing
+  - Done: three hand probes (`timeout 280 bash -lc "python3 -I probe_*.py"`, exit 0 for the tmux one; the stop probe was ended by its own 170 s limit after all events came), results in design.md; `openspec validate orchestra-fleet --strict` exit 0.
 
 ## 1. See and control at home
 

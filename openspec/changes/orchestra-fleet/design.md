@@ -58,3 +58,19 @@ Four facts decide the shape and none is proven. Each is a small throwaway run wh
 - The Mac answers over SSH and never sleeps on mains power. It has git, tmux, node, gh and uuidgen; it has no
   claude, omp, bun or cargo. Task 4.3 therefore delivers the code and a readiness check that names what is
   missing; the app installs nothing on it. A live run on the Mac waits for the user.
+
+## Results of the four checks
+
+Run by hand on the cloud machine with `claude` 2.1.354 `--model haiku`, in a throwaway repository
+under `/var/tmp`, with `--setting-sources project --strict-mcp-config --no-session-persistence`.
+Three of the eight allowed runs were used; the first only said "Not logged in" (the probe had
+removed the login variable). omp was not run.
+
+| Question | Command | What it answered |
+| --- | --- | --- |
+| Does `stop_task` stop one child and leave the others? | `claude -p --input-format stream-json --output-format stream-json --verbose --forward-subagent-text …`, two background `Agent` calls `alpha` and `beta`, then on stdin `{"type":"control_request","request_id":"stop-1","request":{"subtype":"stop_task","task_id":<alpha's>}}` | **Yes.** `control_response` `success`; `task_updated` `killed` and `task_notification` `stopped` for alpha and for its running command; beta ran on and ended `completed`. The `task_id` comes from `system/task_started`. |
+| Do subagents see the app's MCP tools? | same run with `--mcp-config` naming a stdio server with one tool | **Yes.** Both children found it (through `ToolSearch`) and called it. The server gets `params._meta["claudecode/toolUseId"]`, the id of the call in the stream, whose `parent_tool_use_id` names the child: the app can tell who sent. |
+| Does stream-json in tmux give text the parser reads, and can it be asked questions? | `tmux new-session -d "tail -n +1 -f inbox.jsonl \| claude -p … --permission-prompt-tool stdio >> out.jsonl"`; turns appended to `inbox.jsonl` | **Yes.** Second turn answered in the same process; a `can_use_tool` request for Bash and one for `AskUserQuestion` came out and the appended `control_response` was taken; reading `out.jsonl` from a stored byte offset gave only what came after it. |
+| Has the Mac the agent, a login and a sleep setting? | already checked on 2026-12-25, below | No agent and no login: the Mac is delivered as code and a readiness check. |
+
+No fallback is needed for the first three.
