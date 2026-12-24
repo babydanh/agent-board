@@ -316,14 +316,14 @@ impl Service {
         let defaults = self.defaults();
         let usual = defaults.engine.unwrap_or(Engine::Claude);
         let engine = engine.unwrap_or(usual);
-        if engine != usual {
-            return (engine, account, model);
+        let (mut account, mut model) = (account, model);
+        if engine == usual {
+            account = account.or(defaults.account);
+            model = model.or(defaults.model);
         }
-        (
-            engine,
-            account.or(defaults.account),
-            model.or(defaults.model),
-        )
+        // Empty: the user chose none, over what is remembered.
+        let chosen = |text: Option<String>| text.filter(|text| !text.is_empty());
+        (engine, chosen(account), chosen(model))
     }
 
     /// What a new session starts from, and the app's own switches.

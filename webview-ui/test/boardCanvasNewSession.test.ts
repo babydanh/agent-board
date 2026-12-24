@@ -45,6 +45,8 @@ describe('the form of a new session', () => {
       folder: 'C:/work/shop',
       engine: 'claude',
       model: 'opus',
+      // "None" is sent: otherwise the server fills in what is remembered.
+      account: '',
     });
   });
 

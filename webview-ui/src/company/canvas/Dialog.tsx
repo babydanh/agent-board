@@ -18,10 +18,12 @@ export function Dialog({ client, title, onClose, children }: Props) {
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
+    // Closed before it leaves the page, so the keyboard goes back to the button that opened it.
+    return () => dialog?.close();
   }, []);
   return (
     <ClientContext value={client}>
-      <dialog ref={ref} className="cv-dialog" aria-label={title} onClose={onClose}>
+      <dialog ref={ref} className="cv-dialog" aria-label={title} onClose={() => !ref.current?.open && onClose()}>
         <header>
           <h2>{title}</h2>
           <button type="button" aria-label="Đóng" onClick={onClose}>

@@ -125,3 +125,25 @@ fn the_name_stays_hidden_when_the_project_is_or_holds_the_home() {
     home.clone_into(&mut orchestra.folder);
     assert_eq!(shown(orchestra, Path::new(home)).folder, "~");
 }
+
+#[test]
+fn the_plan_the_messages_and_the_way_to_a_machine_stay_with_the_owner() {
+    let mut orchestra = sample();
+    orchestra.plan = Some(pa_orchestra::wire::Plan {
+        plan_id: "p1".to_owned(),
+        parts: Vec::new(),
+    });
+    orchestra.talk.push(pa_orchestra::wire::Talk {
+        from: "a".to_owned(),
+        to: "b".to_owned(),
+        text: "KEY=abc".to_owned(),
+        at: 0,
+        delivered: false,
+    });
+    orchestra.jobs[0].machine = Some("danh3".to_owned());
+    orchestra.jobs[0].reason = Some("C:/Users/An/.env: KEY=abc".to_owned());
+    orchestra.jobs[0].branch = Some("cloud/danh3-x".to_owned());
+    let seen = shown(orchestra, Path::new("C:/Users/An"));
+    assert_eq!((seen.plan, seen.talk.len()), (None, 0));
+    assert_eq!((&seen.jobs[0].reason, &seen.jobs[0].branch), (&None, &None));
+}

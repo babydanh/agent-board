@@ -73,8 +73,9 @@ export function createCommand(form: SessionForm): Command | string {
     name,
     folder,
     engine,
-    ...(model === '' ? {} : { model }),
-    ...(account === '' ? {} : { account }),
+    // Sent even when empty: "none" is a choice, not "whatever is remembered".
+    model,
+    account,
   };
 }
 

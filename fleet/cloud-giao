@@ -18,18 +18,22 @@ if [ "${1:-}" = "--tail" ]; then
 const fs = require("fs"), e = process.env;
 let job;
 try { job = JSON.parse(fs.readFileSync(`${e.HOME}/.cloud-viec/${e.SLUG}.json`, "utf8")); } catch { process.exit(4); }
-if (!job.session || !job.cwd) process.exit(4);
+const status = job.status === "xong" ? "xong" : "dang-lam";
+const none = () => { process.stdout.write(`FROM ${e.FROM} ${status}\n`); process.exit(0); };
+if (!job.session || !job.cwd) none();
 const file = `${e.HOME}/.claude/projects/${job.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${String(job.session).replace(/[^A-Za-z0-9-]/g, "")}.jsonl`;
 let fd;
-try { fd = fs.openSync(file, "r"); } catch { process.exit(4); }
+try { fd = fs.openSync(file, "r"); } catch { none(); }
 const size = fs.fstatSync(fd).size;
 const from = Number(e.FROM) <= size ? Number(e.FROM) : 0;
 const buffer = Buffer.alloc(Math.min(size - from, 200000));
 fs.readSync(fd, buffer, 0, buffer.length, from);
 // Only whole lines: the rest is read again next time.
 const whole = buffer.subarray(0, buffer.lastIndexOf(10) + 1);
-process.stdout.write(`FROM ${from}\n`);
-process.stdout.write(whole.length ? whole : buffer.length === 200000 ? buffer : "");'
+// A line longer than the window is skipped, or the reader would never get past it.
+const skipped = !whole.length && buffer.length === 200000;
+process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n`);
+process.stdout.write(whole);'
 fi
 engine=claude
 if [ "${1:-}" = "--engine" ]; then engine="${2:-}"; shift; shift 2>/dev/null || true; fi

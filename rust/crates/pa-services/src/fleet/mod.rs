@@ -661,8 +661,14 @@ impl Fleet {
                     cloud
                         .tail_task(&text(0), &text(1), offset)
                         .await
-                        .map(|(from, text)| json!({ "from": from, "text": text }))
+                        .map(|(from, text, status)| {
+                            json!({ "from": from, "text": text, "status": status })
+                        })
                 }
+                "stopTask" => cloud
+                    .stop_task(&text(0), &text(1))
+                    .await
+                    .map(|()| Value::Null),
                 "peekPrompts" => cloud
                     .peek_prompts(&text(0))
                     .await

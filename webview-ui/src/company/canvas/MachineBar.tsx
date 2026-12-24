@@ -71,7 +71,7 @@ function Row({
 }
 
 function Rows({ client, orchestras }: Props) {
-  const { data, trouble: error } = useTopic('route', {});
+  const { data, trouble: error, set } = useTopic('route', {});
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState('');
   const slots = data?.machines ?? [];
@@ -79,6 +79,15 @@ function Rows({ client, orchestras }: Props) {
   if (slots.length < 2) return null;
   const say = (result: { ok: boolean; message?: string }) =>
     setFailed(result.ok ? '' : (result.message ?? ''));
+  // Shown at once: the server pushes only every so often, and the next press builds on this one.
+  const flip = (slot: OrchestraMachineSlot) => {
+    const next = slots.map((one) => (one.machine === slot.machine ? slot : one));
+    set({ machines: next });
+    void client.request('route.switch', slot).then((result) => {
+      if (!result.ok) set({ machines: slots });
+      say(result);
+    });
+  };
   return (
     <div className="cv-machines">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -91,7 +100,7 @@ function Rows({ client, orchestras }: Props) {
               key={row.slot.machine}
               row={row}
               others={slots}
-              onSwitch={(slot) => void client.request('route.switch', slot).then(say)}
+              onSwitch={flip}
               onMove={(id, jobId, machine) =>
                 void client.request('route.move', { id, jobId, machine }).then(say)
               }

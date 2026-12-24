@@ -54,12 +54,16 @@ test('--tail gives what the session wrote since the offset, and nothing for a na
         encoding: 'utf8',
         env: { ...process.env, HOME: home },
       });
-    assert.equal(tail('viec-mot', '0').stdout, 'FROM 0\nmột\nhai\n');
+    assert.equal(tail('viec-mot', '0').stdout, 'FROM 0 dang-lam\nmột\nhai\n');
     // "một\n" is six bytes.
-    assert.equal(tail('viec-mot', '6').stdout, 'FROM 6\nhai\n');
+    assert.equal(tail('viec-mot', '6').stdout, 'FROM 6 dang-lam\nhai\n');
     // Past the end, as after a new transcript: from the start again.
-    assert.equal(tail('viec-mot', '999').stdout, 'FROM 0\nmột\nhai\n');
+    assert.equal(tail('viec-mot', '999').stdout, 'FROM 0 dang-lam\nmột\nhai\n');
     assert.equal(tail('khac', '0').status, 4);
+    writeFileSync(join(home, '.cloud-viec/xong.json'), JSON.stringify({ ...job, engine: 'omp', session: null, status: 'xong' }));
+    assert.equal(tail('xong', '0').stdout, 'FROM 0 xong\n');
+    writeFileSync(join(project, 'abc-1.jsonl'), `${'a'.repeat(200001)}\nhai\n`);
+    assert.equal(tail('viec-mot', '0').stdout, 'FROM 200000 dang-lam\n');
     assert.equal(tail('../x', '0').status, 2);
     assert.equal(tail('viec-mot', '1;id').status, 2);
   } finally {

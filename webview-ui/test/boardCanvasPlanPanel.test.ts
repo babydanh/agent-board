@@ -10,7 +10,7 @@ const preview: OrchestraRoutePreview = {
   uncommitted: 0,
   groups: [
     { jobIds: ['j1', 'j2'], reason: 'r' },
-    { jobIds: ['j3'], machine: 'danh3', reason: 'r', branch: 'orch/a' },
+    { jobIds: ['j3'], machine: 'danh3', reason: 'r', branch: 'orch/a', back: 'cloud/danh3-a' },
   ],
 };
 
@@ -20,7 +20,7 @@ describe('the press of a plan', () => {
   });
 
   it('says exactly which branches it pushes', () => {
-    expect(pushLine(preview)).toBe('Chạy sẽ đẩy 1 nhánh: orch/a. Không đụng main.');
+    expect(pushLine(preview)).toBe('Chạy sẽ đẩy 2 nhánh: orch/a, cloud/danh3-a. Không đụng main.');
     expect(pushLine({ ...preview, groups: [preview.groups[0]] })).toBe(
       'Không đẩy gì ra ngoài máy này.',
     );

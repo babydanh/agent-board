@@ -24,7 +24,8 @@
             ],
             "machine": "danh3",
             "reason": "Việc nặng",
-            "branch": "orch/cao-1"
+            "branch": "orch/cao-1",
+            "back": "cloud/danh3-orch-o1-p1-1"
           }
         ],
         "machines": [
@@ -33,7 +34,8 @@
         ],
         "commits": 2,
         "uncommitted": 1,
-        "trouble": "Chưa cài InstaBox"
+        "trouble": "Chưa cài InstaBox",
+        "seen": "0123456789abcdef"
       }
     },
     "route.run": {
@@ -43,7 +45,8 @@
         "machines": {
           "j3": "danh4",
           "j1": ""
-        }
+        },
+        "seen": "0123456789abcdef"
       },
       "reply": null
     },

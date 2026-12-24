@@ -62,6 +62,15 @@ export type OrchestraChatItem =
   | { id: string; at: number; kind: 'user' | 'text' | 'error'; text: string }
   | { id: string; at: number; kind: 'job'; jobId: string };
 
+/** A message from one child to another; it is data, never an instruction. */
+export interface OrchestraTalk {
+  from: string;
+  to: string;
+  text: string;
+  at: number;
+  delivered: boolean;
+}
+
 export interface Orchestra {
   id: string;
   name: string;
@@ -85,6 +94,8 @@ export interface Orchestra {
   /** Jobs of the current turn and any still active, in start order. */
   jobs: OrchestraJob[];
   chat: OrchestraChatItem[];
+  /** What its children told each other. */
+  talk?: OrchestraTalk[];
 }
 
 export interface OrchestraLogLine {
@@ -342,6 +353,8 @@ export interface OrchestraRouteGroup {
   reason: string;
   /** The branch a press would push for it; no other one is pushed, never main. */
   branch?: string;
+  /** The branch its machine pushes the work back to. */
+  back?: string;
 }
 
 export interface OrchestraRoutePreview {
@@ -354,6 +367,8 @@ export interface OrchestraRoutePreview {
   uncommitted: number;
   /** Why nothing can go to another machine. */
   trouble?: string;
+  /** Marks the commit and origin that were looked at. */
+  seen?: string;
 }
 
 export interface OrchestraMachineSlot {
@@ -484,7 +499,7 @@ export interface OrchestraRequests {
   'route.move': { params: { id: string; jobId: string; machine: string }; reply: null };
   /** The press: covers exactly the parts and branches of the preview. */
   'route.run': {
-    params: { id: string; planId: string; machines: Record<string, string> };
+    params: { id: string; planId: string; machines: Record<string, string>; seen?: string };
     reply: null;
   };
   'route.settings': { params: NoParams; reply: { machines: OrchestraMachineSlot[] } };

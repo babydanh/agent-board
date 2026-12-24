@@ -1095,8 +1095,24 @@
 }
 .cv-plan {
   right: 8px;
+  z-index: 6;
   width: min(360px, calc(100% - 16px));
+  /* The message box floats over the bottom of the canvas. */
+  max-height: max(200px, calc(100% - 200px));
   padding: 12px;
+}
+.cv-plan-actions {
+  position: sticky;
+  bottom: -12px;
+  padding: 8px 0 12px;
+  background: var(--color-panel);
+}
+@media (max-width: 640px) {
+  /* Below the machines' button, not over it. */
+  .cv-plan {
+    top: 52px;
+    max-height: max(200px, calc(100% - 300px));
+  }
 }
 .cv-plan h2 {
   margin: 0 0 8px;
@@ -1141,4 +1157,15 @@
 .cv-plan-actions button:disabled {
   cursor: default;
   opacity: 0.5;
+}
+.cv-plan details {
+  margin-top: 4px;
+  color: var(--color-text-muted);
+}
+.cv-plan-task {
+  max-height: 96px;
+  margin: 4px 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

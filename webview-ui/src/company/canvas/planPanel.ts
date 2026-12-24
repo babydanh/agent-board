@@ -9,7 +9,9 @@ export const pressedMachines = (preview: OrchestraRoutePreview): Record<string, 
   );
 
 export function pushLine({ groups }: OrchestraRoutePreview): string {
-  const branches = groups.flatMap((group) => group.branch ?? []);
+  const branches = groups.flatMap((group) =>
+    [group.branch, group.back].filter((branch) => branch !== undefined),
+  );
   return branches.length === 0
     ? 'Không đẩy gì ra ngoài máy này.'
     : `Chạy sẽ đẩy ${branches.length} nhánh: ${branches.join(', ')}. Không đụng main.`;

@@ -1,7 +1,7 @@
 //! The parts of approved plans that run on other machines: kept on disk, started while their
 //! machine has room, and followed. A silent machine is unknown, never free and never failed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use pa_orchestra::wire::JobState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::cloud::{Fleet, now_ms, push};
+use super::cloud::{Fleet, mark, now_ms, push, push_address};
 
 const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
 /// Children at once, where the user set nothing.
@@ -23,6 +23,8 @@ const MAX_LINES: usize = 50;
 const WAITING: &str = "Đợi máy còn chỗ";
 const ASLEEP: &str = "Chưa rõ: máy đang im lặng";
 const MOVED: &str = "Máy cũ đã tắt, chuyển sang máy này";
+const ELSEWHERE: &str = "Địa chỉ origin đã đổi từ lúc bấm Chạy";
+const LOST: &str = "Phiên trên máy đã đóng mà chưa báo xong";
 const NOWHERE: &str = "Máy đã tắt và không còn máy khác";
 const NOT_PUSHED: &str = "Không đẩy được nhánh lên origin";
 
@@ -45,6 +47,9 @@ pub(super) struct Part {
     /// The commit and branch the press agreed to push.
     pub(super) head: String,
     pub(super) branch: String,
+    /// The mark of origin's address at the press.
+    #[serde(default)]
+    pub(super) origin: String,
     pub(super) slug: String,
     pub(super) engine: String,
     pub(super) text: String,
@@ -123,6 +128,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) struct Parts {
     file: PathBuf,
     all: Mutex<Vec<Part>>,
+    /// The jobs of the group a poll works on: it cannot be moved now.
+    busy_with: Mutex<Vec<String>>,
     /// One poll at a time: two would start a waiting part twice.
     polling: tokio::sync::Mutex<()>,
 }
@@ -134,10 +141,12 @@ impl Parts {
         Self {
             file,
             all: Mutex::new(all.unwrap_or_default()),
+            busy_with: Mutex::default(),
             polling: tokio::sync::Mutex::default(),
         }
     }
 
+    #[cfg(test)]
     pub(super) fn all(&self) -> Vec<Part> {
         lock(&self.all).clone()
     }
@@ -167,7 +176,7 @@ impl Parts {
         let mut all = lock(&self.all);
         let found = all.iter_mut().find(|part| {
             let theirs = part.orchestra == orchestra && part.job_ids.iter().any(|j| j == job);
-            theirs && part.stage == Stage::Waiting
+            theirs && part.stage == Stage::Waiting && *lock(&self.busy_with) != part.job_ids
         });
         let moved = found.map(|part| machine.clone_into(&mut part.machine));
         drop(all);
@@ -185,11 +194,13 @@ impl Parts {
         }
     }
 
-    /// Looks at every group once: ends, stops, moves and starts what is due.
+    /// Looks at every group once: ends, stops, moves and starts what is due. Each group is read
+    /// anew just before and written just after, so a move or an addition meanwhile is kept and a
+    /// restart knows what was started.
     pub(super) async fn poll(
         &self,
         fleet: &dyn Fleet,
-        slots: &[Slot],
+        slots: &(dyn Fn() -> Vec<Slot> + Sync),
         wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
     ) -> Vec<Update> {
         let _one = self.polling.lock().await;
@@ -198,41 +209,55 @@ impl Parts {
             let machines = answer["machines"].as_array().cloned();
             machines.unwrap_or_default()
         });
-        let mut parts = self.all();
-        for part in &mut parts {
+        for part in lock(&self.all).iter_mut() {
             revive(part, wanted);
         }
-        let known: HashSet<String> = parts.iter().map(|part| part.slug.clone()).collect();
         let mut updates = Vec::new();
         // Running ones first: what ends now frees a place for one that waits.
         for stage in [Stage::Running, Stage::Waiting] {
-            for at in 0..parts.len() {
-                if parts[at].stage != stage {
+            for job_ids in self.at(stage) {
+                let Some((mut part, count)) = self.take(&job_ids) else {
                     continue;
-                }
-                let count = running_on(&parts, &parts[at].machine);
-                let found = step(
-                    fleet,
-                    &mut parts[at],
-                    slots,
-                    listing.as_deref(),
-                    wanted,
-                    count,
-                );
+                };
+                let slots = slots();
+                let found = step(fleet, &mut part, &slots, listing.as_deref(), wanted, count);
                 updates.extend(found.await);
+                self.put_back(part);
             }
         }
-        parts.retain(|part| {
+        lock(&self.all).retain(|part| {
             let mut jobs = part.job_ids.iter();
-            jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget)
+            part.stage == Stage::Running
+                || jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget)
         });
-        // Parts added while this poll ran are kept.
-        let mut now = lock(&self.all);
-        parts.extend(now.drain(..).filter(|part| !known.contains(&part.slug)));
-        *now = parts;
-        drop(now);
         self.save();
         updates
+    }
+
+    /// The groups at one stage, by their jobs.
+    fn at(&self, stage: Stage) -> Vec<Vec<String>> {
+        let all = lock(&self.all);
+        let found = all.iter().filter(|part| part.stage == stage);
+        found.map(|part| part.job_ids.clone()).collect()
+    }
+
+    /// One group as it is now, marked as being worked on, and how many run on its machine.
+    fn take(&self, job_ids: &[String]) -> Option<(Part, u32)> {
+        let all = lock(&self.all);
+        let part = all.iter().find(|part| part.job_ids == job_ids)?.clone();
+        lock(&self.busy_with).clone_from(&part.job_ids);
+        let count = running_on(&all, &part.machine);
+        Some((part, count))
+    }
+
+    fn put_back(&self, part: Part) {
+        let mut all = lock(&self.all);
+        if let Some(found) = all.iter_mut().find(|one| one.job_ids == part.job_ids) {
+            *found = part;
+        }
+        lock(&self.busy_with).clear();
+        drop(all);
+        self.save();
     }
 }
 
@@ -266,7 +291,9 @@ async fn step(
         .iter()
         .map(|job| wanted(&part.orchestra, job))
         .collect();
-    if wishes.iter().all(|wish| *wish == Wanted::Forget) {
+    let forgotten = wishes.iter().all(|wish| *wish == Wanted::Forget);
+    // One that still runs is closed before it is forgotten.
+    if forgotten && part.stage != Stage::Running {
         return None;
     }
     if !wishes.contains(&Wanted::Go) {
@@ -278,43 +305,52 @@ async fn step(
     }
 }
 
-/// The user stopped every part of the group. A running session is closed after its branch is
-/// pushed, so committed work is not lost.
+/// Nobody wants the group to go on. A running session is closed; its branch is then pushed and its
+/// folder removed where the machine allows it, else the folder stays with the work in it.
 async fn stop(fleet: &dyn Fleet, part: &mut Part, listing: Option<&[Value]>) -> Option<Update> {
     if part.stage == Stage::Running {
         // A machine that is silent is asked again next time, never woken for this.
         awake(listing?, &part.machine)?;
-        let args = json!([part.machine, part.slug, true]);
-        fleet.call("cleanTask", args).await.ok()?;
+        let args = json!([part.machine, part.slug]);
+        fleet.call("stopTask", args).await.ok()?;
+        let clean = json!([part.machine, part.slug, true]);
+        // Refused where files are not committed: they are kept.
+        let _ = fleet.call("cleanTask", clean).await;
     }
     part.stage = Stage::Over;
     None
 }
 
+/// A part is done when its session says so; one that is gone without saying so has failed.
 async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option<Update> {
     let Some(entry) = awake(listing, &part.machine) else {
         return Some(part.update(JobState::Run, Some(ASLEEP)));
     };
-    let lines = tail(fleet, part).await;
+    let (lines, finished) = tail(fleet, part).await;
     let gone = !has_session(entry, &part.slug);
     // The fleet keeps a listing for a while: one taken before the session knows nothing of it.
-    let state = if gone && entry["received_at"].as_f64() > Some(part.since) {
-        part.stage = Stage::Over;
-        JobState::Done
-    } else {
-        JobState::Run
+    let lost = gone && entry["received_at"].as_f64() > Some(part.since);
+    let (state, reason) = match finished {
+        Some(true) => (JobState::Done, None),
+        _ if lost && finished.is_some() => (JobState::Failed, Some(LOST)),
+        _ => (JobState::Run, None),
     };
-    let mut update = part.update(state, None);
+    if state != JobState::Run {
+        part.stage = Stage::Over;
+    }
+    let mut update = part.update(state, reason);
     update.lines = lines;
     Some(update)
 }
 
-/// What the session said since the last poll; nothing where the machine cannot tell.
-async fn tail(fleet: &dyn Fleet, part: &mut Part) -> Vec<String> {
+/// What the session said since the last poll, and whether it said it is finished; `None` where the
+/// machine cannot tell.
+async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>) {
     let args = json!([part.machine, part.slug, part.offset]);
     let Ok(answer) = fleet.call("tailTask", args).await else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
+    let finished = Some(answer["status"] == "xong");
     let text = answer["text"].as_str().unwrap_or_default();
     // Only whole lines count: a cut one is read again from its start.
     let whole = text.rfind('\n').map_or(0, |end| end + 1);
@@ -322,7 +358,7 @@ async fn tail(fleet: &dyn Fleet, part: &mut Part) -> Vec<String> {
     part.offset = next + u64::try_from(whole).unwrap_or(0);
     let mut lines: Vec<String> = text[..whole].lines().filter_map(said).collect();
     let skip = lines.len().saturating_sub(MAX_LINES);
-    lines.split_off(skip)
+    (lines.split_off(skip), finished)
 }
 
 /// One line of a Claude Code transcript as the card shows it.
@@ -365,6 +401,11 @@ async fn start(
     if moved.is_some() || count >= mine.limit {
         return Some(part.update(JobState::Wait, Some(moved.unwrap_or(WAITING))));
     }
+    let to = push_address(&part.dir).await;
+    if to.map(|address| mark(&address)).ok() != Some(part.origin.clone()) {
+        part.stage = Stage::Over;
+        return Some(part.update(JobState::Failed, Some(ELSEWHERE)));
+    }
     if push(&part.dir, &part.head, &part.branch, PUSH_TIMEOUT)
         .await
         .is_err()
@@ -372,7 +413,6 @@ async fn start(
         part.stage = Stage::Over;
         return Some(part.update(JobState::Failed, Some(NOT_PUSHED)));
     }
-    let since = now_ms();
     let args = json!([part.machine, part.repo, part.slug, part.text, part.engine]);
     let sent = fleet.call("createTask", args).await;
     if let Err(why) = sent {
@@ -388,7 +428,8 @@ async fn start(
         }
     }
     part.stage = Stage::Running;
-    part.since = since;
+    // Taken after the call: a listing from while it ran knows nothing of the session.
+    part.since = now_ms();
     Some(part.update(JobState::Run, None))
 }
 

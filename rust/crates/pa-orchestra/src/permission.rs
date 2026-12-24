@@ -104,6 +104,11 @@ fn only_the_app_asks(request: &Value) -> bool {
     }
 }
 
+/// Whether the user's own rule or hook, or the tool itself, wants the user to answer.
+pub(crate) fn users_own_ask(request: &Value) -> bool {
+    request["requires_user_interaction"] == true || !only_the_app_asks(request)
+}
+
 /// Whether a `can_use_tool` request must be answered by the user.
 #[must_use]
 pub fn needs_user(request: &Value) -> bool {

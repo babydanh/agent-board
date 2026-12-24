@@ -253,6 +253,25 @@ pub struct Orchestra {
     pub jobs: Vec<Job>,
     /// Its conversation.
     pub chat: Vec<ChatItem>,
+    /// What its children told each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub talk: Vec<Talk>,
+}
+
+/// A message from one child to another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Talk {
+    /// The sender's title.
+    pub from: String,
+    /// The receiver's title.
+    pub to: String,
+    /// Its words.
+    pub text: String,
+    /// Milliseconds since the Unix epoch.
+    pub at: i64,
+    /// The receiver has been given it.
+    pub delivered: bool,
 }
 
 /// Where a log line comes from.

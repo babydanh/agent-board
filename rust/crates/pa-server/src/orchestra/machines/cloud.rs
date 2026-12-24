@@ -372,6 +372,17 @@ pub(super) struct Project {
 }
 
 impl Project {
+    pub(super) fn origin(&self) -> String {
+        mark(&self.address)
+    }
+
+    /// What a press agrees to send, and where.
+    pub(super) fn seen(&self) -> String {
+        mark(&format!("{} {}", self.head, self.address))
+    }
+}
+
+impl Project {
     fn is_main(&self) -> bool {
         // Where file names ignore case, `Main` is `main`.
         ["main", "master"]
@@ -386,11 +397,7 @@ impl Project {
             Ok::<_, String>(out.text.trim().to_owned())
         };
         let branch = line(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
-        let address = line(&["remote", "get-url", "--push", "--all", "origin"]).await?;
-        // The user is shown one address, and git would push to all.
-        if address.lines().count() > 1 {
-            return Err(MANY_ADDRESSES.to_owned());
-        }
+        let address = push_address(dir).await?;
         // Only the last part: an address may carry a token before it.
         let last = address
             .trim_end_matches('/')
@@ -412,6 +419,29 @@ impl Project {
             uncommitted: u32::try_from(dirty.text.lines().count()).unwrap_or(u32::MAX),
         })
     }
+}
+
+/// Where a push to origin goes; one address, as the user is shown one.
+pub(super) async fn push_address(dir: &Path) -> Result<String, String> {
+    let args = ["remote", "get-url", "--push", "--all", "origin"];
+    let out = run(dir, &args).await;
+    let address = out
+        .map_err(|_| NOT_A_REPOSITORY.to_owned())?
+        .text
+        .trim()
+        .to_owned();
+    if address.lines().count() > 1 {
+        return Err(MANY_ADDRESSES.to_owned());
+    }
+    Ok(address)
+}
+
+/// A short mark of a text that may hold a token, to tell later whether it changed (FNV-1a).
+pub(super) fn mark(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 /// Pushes one commit to one branch of origin. Past the limit it is stopped with all it started

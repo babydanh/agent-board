@@ -36,6 +36,9 @@ pub struct Group {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     pub reason: String,
+    /// The branch its machine pushes the work back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
     /// The branch a press would push for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -50,6 +53,9 @@ pub struct Preview {
     pub machines: Vec<String>,
     pub commits: u32,
     pub uncommitted: u32,
+    /// Marks the commit and origin that were looked at.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub seen: String,
     /// Why nothing can go to another machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
@@ -62,6 +68,9 @@ pub struct Run {
     pub plan_id: String,
     /// By job id, what the user chose instead of the preview.
     pub machines: BTreeMap<String, String>,
+    /// The preview's mark.
+    #[serde(default)]
+    pub seen: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

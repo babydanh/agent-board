@@ -825,7 +825,7 @@ impl CloudControl {
         machine: &str,
         slug: &str,
         offset: u64,
-    ) -> Result<(u64, String), FleetError> {
+    ) -> Result<(u64, String, String), FleetError> {
         if !is_machine(machine) || !is_task_slug(slug) {
             return Err(FleetError::bad_input("invalid task"));
         }
@@ -844,12 +844,29 @@ impl CloudControl {
         ];
         let answer = self.run(&argv, &home, None).await;
         let parsed = answer.stdout.split_once('\n').and_then(|(head, text)| {
-            let from = head.strip_prefix("FROM ")?.parse().ok()?;
-            Some((from, text.to_owned()))
+            let (from, status) = head.strip_prefix("FROM ")?.split_once(' ')?;
+            Some((from.parse().ok()?, text.to_owned(), status.to_owned()))
         });
         parsed
             .filter(|_| answer.code == 0)
             .ok_or_else(|| FleetError::failed("no text from the machine"))
+    }
+
+    /// `stopTask`: closes the session of a task; its folder stays.
+    pub(crate) async fn stop_task(&self, machine: &str, slug: &str) -> Result<(), FleetError> {
+        if !is_machine(machine) || !is_task_slug(slug) {
+            return Err(FleetError::bad_input("invalid task"));
+        }
+        let home = self.account_for(machine).await?;
+        let script = format!(
+            "tmux has-session -t '={slug}' 2>/dev/null || exit 0; tmux kill-session -t '={slug}'"
+        );
+        let argv = ["exec", machine, "--timeout", "30", "--", &script];
+        let answer = self.run(&argv, &home, None).await;
+        if answer.code != 0 {
+            return Err(FleetError::failed("could not stop the session"));
+        }
+        Ok(())
     }
 
     /// `peekPrompts`: a failure keeps the caller's previous answer.

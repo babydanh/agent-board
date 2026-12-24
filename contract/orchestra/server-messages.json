@@ -108,6 +108,9 @@
       "look": 0,
       "state": "signed_out",
       "jobs": [],
+      "talk": [
+        { "from": "Sửa lỗi", "to": "Chạy test", "text": "Xong a.rs", "at": 1766000000000, "delivered": false }
+      ],
       "chat": [],
       "error": "Claude Code chưa đăng nhập"
     }

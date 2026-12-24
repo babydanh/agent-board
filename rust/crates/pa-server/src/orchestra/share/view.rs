@@ -88,6 +88,11 @@ fn job(job: &mut Job, folders: &Folders) {
     // The last lines are its commands and their output, asked about or not.
     job.tail.clear();
     job.branch.iter_mut().for_each(hide);
+    // A branch made on a machine is named after it, and why may quote a program there.
+    if job.machine.is_some() {
+        job.branch = None;
+    }
+    job.reason = None;
     job.folder = None;
     job.error = None;
     job.machine = None;
@@ -103,6 +108,8 @@ pub(super) fn shown(mut orchestra: Orchestra, home: &Path) -> Orchestra {
     orchestra.error.iter_mut().for_each(hide);
     orchestra.account = None;
     orchestra.machine = None;
+    orchestra.plan = None;
+    orchestra.talk.clear();
     orchestra.ask.iter_mut().for_each(|one| ask(one, &folders));
     orchestra.jobs.iter_mut().for_each(|one| job(one, &folders));
     for item in &mut orchestra.chat {

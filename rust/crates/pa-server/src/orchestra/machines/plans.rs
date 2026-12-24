@@ -32,6 +32,7 @@ const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
 const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
 const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
 const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
+const SEEN_OTHER: &str = "Commit hoặc origin đã đổi từ lúc xem, xem lại";
 const NOT_SAVED: &str = "Không lưu được cài đặt máy";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
@@ -170,11 +171,14 @@ impl Routes {
         let placed = route(&plan.parts, &self.places(&machines), &choice);
         let mut remote = 0;
         let groups = placed.into_iter().map(|group| {
-            let branch = group.machine.as_ref().map(|_| {
+            let named = group.machine.as_ref().map(|machine| {
                 remote += 1;
-                names(&orchestra.id, &plan.plan_id, remote).0
+                let (branch, slug) = names(&orchestra.id, &plan.plan_id, remote);
+                (branch, format!("cloud/{machine}-{slug}"))
             });
+            let (branch, back) = named.unzip();
             Group {
+                back,
                 job_ids: group.job_ids,
                 machine: group.machine,
                 reason: group.reason,
@@ -188,6 +192,7 @@ impl Routes {
             commits: project.as_ref().map_or(0, |p| p.commits),
             uncommitted: project.as_ref().map_or(0, |p| p.uncommitted),
             trouble,
+            seen: project.as_ref().map_or_else(String::new, Project::seen),
         })
     }
 
@@ -226,6 +231,11 @@ impl Routes {
             Some(Engine::Omp) => "omp",
             _ => "claude",
         };
+        // What was shown is what is sent, and to where.
+        let other = |p: &Project| p.seen() != run.seen;
+        if project.as_ref().is_some_and(other) {
+            return Err(SEEN_OTHER.to_owned());
+        }
         let mut remote = Vec::new();
         let mut records = Vec::new();
         for group in placed {
@@ -251,6 +261,7 @@ impl Routes {
                 dir: orchestra.folder.clone().into(),
                 repo: project.repo.clone(),
                 head: project.head.clone(),
+                origin: project.origin(),
                 text: brief(&branch, &theirs),
                 branch,
                 slug,
@@ -282,7 +293,7 @@ impl Routes {
     }
 
     async fn follow(&self) {
-        let slots = self.slots();
+        let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
         let updates = self.parts.poll(self.fleet.as_ref(), &slots, &wanted).await;
         for update in updates {

@@ -13,12 +13,14 @@ pub use crate::accounts::Chosen;
 use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
-    Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra, OrchestraState,
+    Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
+    OrchestraState, Talk,
 };
 use crate::{omp, permission, plan};
 
 mod consent;
 mod history;
+mod mail;
 mod one_job;
 mod remote;
 
@@ -98,6 +100,8 @@ pub struct Saved {
     history: Vec<Child>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    talk: Vec<Talk>,
 }
 
 #[derive(Debug)]
@@ -127,6 +131,8 @@ pub struct Conductor {
     next: u64,
     jobs: Vec<Entry>,
     chat: VecDeque<ChatItem>,
+    /// The children's messages.
+    talk: Vec<Talk>,
     asks: VecDeque<Pending>,
     /// The subagent (its tool use) a tool use belongs to.
     owners: HashMap<String, String>,
@@ -187,6 +193,7 @@ impl Conductor {
             taken: false,
             history: Vec::new(),
             model: None,
+            talk: Vec::new(),
         })
     }
 
@@ -230,6 +237,7 @@ impl Conductor {
             next: saved.next,
             jobs: jobs.collect(),
             chat: saved.chat.into(),
+            talk: saved.talk,
             asks: VecDeque::new(),
             owners: HashMap::new(),
             ended: Vec::new(),
@@ -269,6 +277,7 @@ impl Conductor {
             taken: self.taken,
             history: self.history.clone(),
             model: self.model.clone(),
+            talk: self.talk.clone(),
         }
     }
 
@@ -353,6 +362,7 @@ impl Conductor {
         self.jobs.clear();
         self.ended.clear();
         self.follows.clear();
+        self.forget_consent();
         self.changed();
         let process = self.process.take();
         let kill = process.map(|p| Effect::Kill {
@@ -436,6 +446,7 @@ impl Conductor {
             plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),
+            talk: self.talk.clone(),
         }
     }
 
@@ -674,7 +685,14 @@ impl Conductor {
     pub fn stop(&mut self, now: i64) -> Vec<Effect> {
         self.queued.clear();
         self.end_all(JobState::Stopped, now);
+        // What waits for a machine elsewhere must not start after this.
+        for job in &mut self.jobs {
+            if job.wire.machine.is_some() && job.wire.state == JobState::Wait {
+                job.end(JobState::Stopped, now);
+            }
+        }
         let Some(process) = self.process.take() else {
+            self.changed();
             return Vec::new();
         };
         self.changed();

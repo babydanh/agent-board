@@ -17,27 +17,37 @@ interface Props {
 /** The preview for the choices made so far; asked again when the plan or a choice changes. */
 function usePreview(client: OrchestraClient, id: string, planId: string) {
   const [chosen, setChosen] = useState<Record<string, string>>({});
-  const [state, setState] = useState<{ preview?: OrchestraRoutePreview; error: string }>({
-    error: '',
-  });
+  // Counts the asks after a refused press: the machines have changed.
+  const [again, setAgain] = useState(0);
+  const asked = `${planId} ${again} ${JSON.stringify(chosen)}`;
+  const [state, setState] = useState<{
+    preview?: OrchestraRoutePreview;
+    error: string;
+    /** What this answer was asked with. */
+    asked?: string;
+  }>({ error: '' });
   useEffect(() => {
     let current = true;
     void client.request('route.preview', { id, machines: chosen }).then((result) => {
       if (!current) return;
-      setState(result.ok ? { preview: result.data, error: '' } : { error: result.message });
+      setState(
+        result.ok
+          ? { preview: result.data, error: '', asked }
+          : { error: result.message, asked },
+      );
     });
     return () => {
       current = false;
     };
-  }, [client, id, planId, chosen]);
+  }, [client, id, chosen, asked]);
   const move = (jobIds: string[], machine: string) =>
     setChosen((old) => ({ ...old, ...Object.fromEntries(jobIds.map((job) => [job, machine])) }));
-  return { ...state, move };
+  return { ...state, fresh: state.asked === asked, move, refresh: () => setAgain((n) => n + 1) };
 }
 
 export function PlanPanel({ client, orchestra }: Props) {
   const plan = orchestra.plan!;
-  const { preview, error, move } = usePreview(client, orchestra.id, plan.planId);
+  const { preview, error, fresh, move, refresh } = usePreview(client, orchestra.id, plan.planId);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   const titles = new Map(plan.parts.map((part) => [part.jobId, part.title]));
@@ -46,12 +56,18 @@ export function PlanPanel({ client, orchestra }: Props) {
   const press = async (shown: OrchestraRoutePreview) => {
     setBusy(true);
     setFailed('');
-    const params = { id: orchestra.id, planId: shown.planId, machines: pressedMachines(shown) };
+    const params = {
+      id: orchestra.id,
+      planId: shown.planId,
+      machines: pressedMachines(shown),
+      seen: shown.seen ?? '',
+    };
     const result = await client.request('route.run', params);
     // A press that went through takes the panel away.
     if (result.ok) return;
     setBusy(false);
     setFailed(result.message);
+    refresh();
   };
   const drop = async () => {
     setBusy(true);
@@ -77,7 +93,7 @@ export function PlanPanel({ client, orchestra }: Props) {
               <select
                 aria-label={`Máy cho ${titles.get(group.jobIds[0])}`}
                 value={group.machine ?? ''}
-                disabled={busy}
+                disabled={busy || !fresh}
                 onChange={(event) => move(group.jobIds, event.target.value)}
               >
                 <option value="">Máy nhà</option>
@@ -91,6 +107,19 @@ export function PlanPanel({ client, orchestra }: Props) {
                 {model} · {group.reason}
               </small>
             </div>
+            {group.machine !== undefined && (
+              // What leaves this computer is read before the press, not only its title.
+              <details open>
+                <summary>Lời giao gửi sang {group.machine}</summary>
+                {plan.parts
+                  .filter((part) => group.jobIds.includes(part.jobId))
+                  .map((part) => (
+                    <p key={part.jobId} className="cv-plan-task">
+                      {part.task}
+                    </p>
+                  ))}
+              </details>
+            )}
           </li>
         ))}
       </ol>
@@ -113,7 +142,7 @@ export function PlanPanel({ client, orchestra }: Props) {
         <button
           type="button"
           className="primary"
-          disabled={busy || !preview}
+          disabled={busy || !preview || !fresh}
           onClick={() => preview && void press(preview)}
         >
           Chạy

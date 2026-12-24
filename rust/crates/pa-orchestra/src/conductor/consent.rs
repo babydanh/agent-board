@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{Conductor, Effect};
 use crate::wire::{ChatBody, JobState, Plan};
-use crate::{job, plan, question};
+use crate::{job, permission, plan, question};
 
 const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
 /// Told to the model, in the place of starting a child.
@@ -103,10 +103,30 @@ impl Conductor {
             let listed = |title: &String| self.consent.approved.contains(title);
             (asked.is_empty() || !asked.iter().all(listed)).then_some(NOT_LISTED)
         };
-        Some(self.write(match refusal {
-            None => question::allow(request_id, &request["input"]),
-            Some(why) => question::deny(request_id, why),
-        }))
+        if let Some(why) = refusal {
+            return Some(self.write(question::deny(request_id, why)));
+        }
+        if !nested {
+            // A press lets each part start once.
+            for title in titles(&request["input"]) {
+                self.consent.approved.remove(&title);
+            }
+        }
+        if permission::users_own_ask(request) {
+            return None;
+        }
+        Some(self.write(question::allow(request_id, &request["input"])))
+    }
+
+    /// The user asked for this part once more.
+    pub(super) fn approve_again(&mut self, title: &str) {
+        self.consent.approved.insert(title.to_owned());
+    }
+
+    /// A new conversation: what was agreed in the old one is over.
+    pub(super) fn forget_consent(&mut self) {
+        self.consent.pending = None;
+        self.consent.approved.clear();
     }
 
     /// The user pressed run. `remote`: (job id, machine, why) of the parts that run elsewhere.

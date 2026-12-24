@@ -132,6 +132,7 @@ impl Conductor {
         }
         self.error = None;
         self.signed_out = false;
+        self.approve_again(&title);
         let text = format!("Làm tiếp: {title}");
         self.say(ChatBody::User { text }, now);
         Ok(self.deliver(user_line(&words)))
