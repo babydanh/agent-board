@@ -46,8 +46,13 @@ impl Consent {
         self.pending.as_ref()
     }
 
+    /// The user dropped this part: no press, given or still to come, starts it.
     pub(super) fn revoke(&mut self, title: &str) {
         self.approved.remove(title);
+        if let Some(plan) = &mut self.pending {
+            plan.parts.retain(|part| part.title != title);
+        }
+        self.pending.take_if(|plan| plan.parts.is_empty());
     }
 }
 

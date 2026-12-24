@@ -886,9 +886,7 @@ impl CloudControl {
             return Err(FleetError::bad_input("invalid task"));
         }
         let home = self.account_for(machine).await?;
-        let script = format!(
-            "tmux has-session -t '={slug}' 2>/dev/null || exit 0; tmux kill-session -t '={slug}'"
-        );
+        let script = stop_script(slug);
         let argv = ["exec", machine, "--timeout", "30", "--", &script];
         let answer = self.run(&argv, &home, None).await;
         if answer.code != 0 {
@@ -1022,6 +1020,17 @@ async fn join_all<F: std::future::Future + Unpin>(mut futures: Vec<F>) -> Vec<F:
     })
     .await;
     outputs.into_iter().flatten().collect()
+}
+
+/// Closes a task's session. Its record says so first: the keeper reopens every task still marked
+/// at work when the machine starts again.
+fn stop_script(slug: &str) -> String {
+    format!(
+        "f=\"$HOME/.cloud-viec/{slug}.json\"; if [ -f \"$f\" ]; then \
+         sed -i.bak 's/\"status\": \"dang-lam\"/\"status\": \"dung\"/' \"$f\" && rm -f \"$f.bak\" \
+         || exit 1; fi; \
+         tmux has-session -t '={slug}' 2>/dev/null || exit 0; tmux kill-session -t '={slug}'"
+    )
 }
 
 #[cfg(test)]

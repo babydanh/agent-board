@@ -166,3 +166,21 @@ async fn a_terminal_node_never_heard_of_is_disposed_and_its_id_forgotten() {
     assert_eq!(lock(&port.live).clone(), vec![id]);
     assert_ne!(id, disposed[0].id);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_stopped_task_is_marked_so_nothing_wakes_it_again() {
+    let home = std::env::temp_dir().join(format!("pa-stop-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".cloud-viec")).unwrap();
+    let record = home.join(".cloud-viec/pa-no-such-session.json");
+    std::fs::write(&record, "{\n  \"status\": \"dang-lam\"\n}").unwrap();
+    let ran = std::process::Command::new("sh")
+        .args(["-c", &super::stop_script("pa-no-such-session")])
+        .env("HOME", &home)
+        .status()
+        .unwrap();
+    let left = std::fs::read_to_string(&record).unwrap();
+    std::fs::remove_dir_all(home).unwrap();
+    assert!(ran.success());
+    assert!(left.contains("\"status\": \"dung\""), "{left}");
+}

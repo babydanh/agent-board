@@ -137,7 +137,7 @@ impl Lab {
 
     async fn poll_wanting(&self, slots: &[Slot], wish: Wanted) -> Vec<(String, JobState, String)> {
         let slots = || slots.to_vec();
-        let updates = self.parts.poll(&self.fake, &slots, &|_, _| wish).await;
+        let updates = look(&self.parts, &self.fake, &slots, &|_, _| wish).await;
         updates
             .into_iter()
             .map(|u| (u.job_ids[0].clone(), u.state, u.machine))
@@ -164,6 +164,19 @@ fn slot(machine: &str, on: bool, limit: u32) -> Slot {
 
 fn run(job: &str, state: JobState, machine: &str) -> (String, JobState, String) {
     (job.to_owned(), state, machine.to_owned())
+}
+
+/// One look at every group, and what it told.
+async fn look(
+    parts: &Parts,
+    fake: &Arc<Fake>,
+    slots: &(dyn Fn() -> Vec<Slot> + Sync),
+    wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
+) -> Vec<super::parts::Update> {
+    let told = Mutex::new(Vec::new());
+    let tell = |update| held(&told).push(update);
+    parts.poll(fake, slots, wanted, &tell).await;
+    told.into_inner().unwrap()
 }
 
 #[tokio::test]
@@ -195,17 +208,14 @@ async fn a_restart_keeps_the_parts_and_the_text_goes_on_where_it_stopped() {
     // The second line is cut in the middle.
     let second = line("hai");
     *held(&lab.fake.text) = format!("{}\n{}", line("một"), &second[..10]);
-    let said = lab
-        .parts
-        .poll(&lab.fake, &Vec::new, &|_, _| Wanted::Go)
-        .await;
+    let said = look(&lab.parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["một"]);
     let again = Parts::new(lab.root.join("remote.json"));
     let mut before = lab.parts.all();
     before[0].reachable = false;
     assert_eq!(again.all(), before);
     *held(&lab.fake.text) = format!("{}\n{second}\n", line("một"));
-    let said = again.poll(&lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    let said = look(&again, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["hai"]);
     assert_eq!(lab.fake.count("createTask"), 1, "not started a second time");
     lab.end();
@@ -301,7 +311,8 @@ async fn a_dropped_part_of_a_group_is_not_sent_and_stopping_one_at_work_ends_the
         "j1" => Wanted::Stop,
         _ => Wanted::Go,
     };
-    parts.poll(&lab.fake, &none, &drop_one).await;
+    let said = look(&parts, &lab.fake, &none, &drop_one).await;
+    assert_eq!(said[0].job_ids, ["j2", "j3"], "the dropped one did no work");
     let calls = held(&lab.fake.calls).clone();
     let (_, sent) = calls
         .iter()
@@ -309,13 +320,17 @@ async fn a_dropped_part_of_a_group_is_not_sent_and_stopping_one_at_work_ends_the
         .unwrap();
     assert_eq!(sent[3], "Chạy test\n1. phần j2\n2. phần j3");
     // The dropped one does not end the session that never had it.
-    parts.poll(&lab.fake, &none, &drop_one).await;
+    look(&parts, &lab.fake, &none, &drop_one).await;
     assert_eq!(lab.fake.count("stopTask"), 0);
+    // Asked for again while the others run: not reported with them.
+    let said = look(&parts, &lab.fake, &none, &|_, _| Wanted::Go).await;
+    assert_eq!(said[0].job_ids, ["j2", "j3"]);
+    // One stopped and brought home before the next look.
     let drop_two = |_: &str, job: &str| match job {
-        "j3" => Wanted::Go,
-        _ => Wanted::Stop,
+        "j2" => Wanted::Forget,
+        _ => Wanted::Go,
     };
-    let said = parts.poll(&lab.fake, &none, &drop_two).await;
+    let said = look(&parts, &lab.fake, &none, &drop_two).await;
     assert_eq!(lab.fake.count("stopTask"), 1);
     assert_eq!(said[0].state, JobState::Stopped);
     lab.end();

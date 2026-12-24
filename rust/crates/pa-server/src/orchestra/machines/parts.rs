@@ -94,10 +94,16 @@ pub(super) enum Wanted {
 }
 
 impl Part {
+    /// The jobs the session was told about.
+    pub(super) fn sent(&self) -> impl Iterator<Item = &String> {
+        let jobs = self.job_ids.iter();
+        jobs.filter(|job| !self.left_out.contains(job))
+    }
+
     fn update(&self, state: JobState, reason: Option<&str>) -> Update {
         Update {
             orchestra: self.orchestra.clone(),
-            job_ids: self.job_ids.clone(),
+            job_ids: self.sent().cloned().collect(),
             machine: self.machine.clone(),
             state,
             reason: reason.map(str::to_owned),
@@ -212,7 +218,8 @@ impl Parts {
         fleet: &dyn Fleet,
         slots: &(dyn Fn() -> Vec<Slot> + Sync),
         wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
-    ) -> Vec<Update> {
+        tell: &(dyn Fn(Update) + Sync),
+    ) {
         let _one = self.polling.lock().await;
         let listing = fleet.call("readRunningTmux", json!([])).await;
         let listing = listing.ok().map(|answer| {
@@ -222,7 +229,6 @@ impl Parts {
         for part in lock(&self.all).iter_mut() {
             revive(part, wanted);
         }
-        let mut updates = Vec::new();
         // Running ones first: what ends now frees a place for one that waits.
         for stage in [Stage::Running, Stage::Waiting] {
             for job_ids in self.at(stage) {
@@ -231,7 +237,10 @@ impl Parts {
                 };
                 let slots = slots();
                 let found = step(fleet, &mut part, &slots, listing.as_deref(), wanted, count);
-                updates.extend(found.await);
+                // Told before it is saved: a close in between repeats it, never loses it.
+                if let Some(update) = found.await {
+                    tell(update);
+                }
                 self.put_back(part);
             }
         }
@@ -241,7 +250,6 @@ impl Parts {
                 || jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget)
         });
         self.save();
-        updates
     }
 
     /// The groups at one stage, by their jobs.
@@ -306,10 +314,11 @@ async fn step(
     if forgotten && part.stage != Stage::Running {
         return None;
     }
-    let stopped =
-        |(job, wish): (&String, &Wanted)| *wish == Wanted::Stop && !part.left_out.contains(job);
+    // Stopped, or brought home: either way it must not be worked on there any more.
+    let dropped =
+        |(job, wish): (&String, &Wanted)| *wish != Wanted::Go && !part.left_out.contains(job);
     // One session works on all of them: it cannot go on without the one that was stopped.
-    let cut = part.stage == Stage::Running && part.job_ids.iter().zip(&wishes).any(stopped);
+    let cut = part.stage == Stage::Running && part.job_ids.iter().zip(&wishes).any(dropped);
     if cut || !wishes.contains(&Wanted::Go) {
         return stop(fleet, part, listing).await;
     }

@@ -15,13 +15,14 @@
 use serde_json::Value;
 
 /// Commands the `ask` rules name, for each shell tool.
-const COMMAND_RULES: [&str; 17] = [
+const COMMAND_RULES: [&str; 18] = [
     "git push *",
     "git * push",
     "git * push *",
     "git merge *",
     "git * merge *",
     "git pull *",
+    "git * pull",
     "git * pull *",
     "gh pr merge *",
     "*deploy*",
@@ -35,10 +36,12 @@ const COMMAND_RULES: [&str; 17] = [
     "*credentials*",
 ];
 /// File and other rules; `//` starts at the root of any drive.
-const OTHER_RULES: [&str; 8] = [
+const OTHER_RULES: [&str; 10] = [
     // Starting a child: the app answers, by the plan the user approved.
     "Agent",
     "Task",
+    "SendMessage",
+    "Workflow",
     "Read(//**/.env*)",
     "Edit(//**/.env*)",
     "Read(//**/*credentials*)",
@@ -586,6 +589,9 @@ mod tests {
             "PowerShell(git push *)",
             "Read(//**/.env*)",
             "Agent",
+            "SendMessage",
+            "Workflow",
+            "Bash(git * pull)",
         ] {
             assert!(rules.iter().any(|r| r == rule), "{rule}");
         }

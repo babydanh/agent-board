@@ -316,8 +316,7 @@ impl Routes {
     async fn follow(&self) {
         let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
-        let updates = self.parts.poll(self.fleet.as_ref(), &slots, &wanted).await;
-        for update in updates {
+        let tell = |update: parts::Update| {
             let seen = RemoteUpdate {
                 job_ids: update.job_ids,
                 machine: update.machine,
@@ -328,7 +327,10 @@ impl Routes {
             };
             self.context.service.remote_update(&update.orchestra, &seen);
             self.send_from(&update.orchestra, &seen);
-        }
+        };
+        self.parts
+            .poll(self.fleet.as_ref(), &slots, &wanted, &tell)
+            .await;
         self.deliver().await;
     }
 
@@ -351,7 +353,7 @@ impl Routes {
     async fn deliver(&self) {
         let _one = self.delivering.lock().await;
         for part in self.parts.all().iter().filter(|part| part.reachable) {
-            for job in &part.job_ids {
+            for job in part.sent() {
                 let Some(title) = self.title(&part.orchestra, job) else {
                     continue;
                 };

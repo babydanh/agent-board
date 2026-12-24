@@ -405,3 +405,13 @@ fn a_full_box_drops_what_nobody_will_read_and_only_what_was_handed_over_is_marke
     c.mark_delivered("Chạy test", count);
     assert_eq!(c.peek_batch("Chạy test").map(|(_, n)| n), Some(2));
 }
+
+#[test]
+fn a_part_dropped_while_the_plan_waits_is_not_started_by_the_press() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    c.stop_job(&job(&c, "Chạy test").id, 2).unwrap();
+    let said = written(&c.approve(&plan, &[], 3).unwrap());
+    assert!(!said.contains("Chạy test"), "{said}");
+}
