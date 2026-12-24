@@ -1,0 +1,101 @@
+# Tasks
+
+Lanes: R = Rust core, F = fleet and machines, U = page. `core/src/orchestra.ts` and `O/wire.rs` belong to task 1.1 and,
+later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test -p <crate> <name>`, page tests as
+`npx vitest run <file>` in `webview-ui`; both must exit 0 after being seen red.
+
+## 0. Prove first
+
+- [ ] 0.1 Run the four checks of design.md by hand and write the results there. Criterion: each row has the command and what it answered; approved by the user on 2026-12-25 for a few short runs
+  - Files: `design.md`
+  - After: nothing
+
+## 1. See and control at home
+
+- [ ] 1.1 Contract: stop one child, failure reason, child history, several open logs, defaults. Criterion: `webview-ui/test/orchestra/contract.test.ts` and the wire tests
+  - Files: `core/src/orchestra.ts`, `O/wire.rs`
+  - After: 0.1
+- [ ] 1.2 Stop and continue one child in both engines; it ends as stopped, not failed. Criterion: conductor tests on the written line and end state
+  - Files: `O/conductor.rs`, `O/omp.rs`, `O/service.rs`
+  - After: 1.1
+- [ ] 1.3 Child history with folder and branch survives turns and restarts. Criterion: save and restore test
+  - Files: `O/conductor.rs`, `O/job.rs`, `O/store.rs`
+  - After: 1.2
+- [ ] 1.4 Page of every child's text, and text on cards; up to 16 logs. Criterion: reducer test with reset; screenshots at 375, 768, 1440
+  - Files: new `C/TextWall.tsx`, `webview-ui/src/orchestra/client.ts`
+  - After: 1.1
+- [ ] 1.5 Failed card with reason, run again, bring home. Criterion: static markup test
+  - Files: new `C/ChildCard.tsx`
+  - After: 1.1
+
+## 2. Sessions
+
+- [ ] 2.1 Remembered defaults and `--model`. Criterion: argument list tests
+  - Files: new `O/defaults.rs`, `O/process.rs`
+  - After: 1.1
+- [ ] 2.2 New-session form, fresh session, end session, settings. Criterion: form reducer test; screenshots
+  - Files: new `C/NewSession.tsx`, `C/Settings.tsx`
+  - After: 2.1
+- [ ] 2.3 Clean-up list and removal. Criterion: temporary repository with dirty, unmerged, locked, in-use, clean and not-ours cases
+  - Files: new `S/cleanup.rs`, `C/Tidy.tsx`
+  - After: 1.3
+- [ ] 2.4 Keep the computer awake while a child works at home; a switch in the settings, on by default. Criterion: state test with a fake of the system call; Windows call behind `cfg(windows)`
+  - Files: new `rust/crates/pa-os/src/awake.rs`, `O/service.rs`
+  - After: 2.1
+
+## 3. Plan and machines
+
+- [ ] 3.1 Contract: plan, machine and reason per child, switches, limits, messages. Criterion: contract and wire tests
+  - Files: `core/src/orchestra.ts`, `O/wire.rs`
+  - After: 1.1
+- [ ] 3.2 Placement rules. Criterion: table test, one row per rule and per tie
+  - Files: new `S/machines/route.rs`
+  - After: 3.1
+- [ ] 3.3 Plan shown first; the press is the consent; merging asks. Criterion: no child and no push before the press; job merge yields an ask
+  - Files: `O/prompt.rs`, `O/permission.rs`, `O/conductor.rs`, new `C/PlanPanel.tsx`
+  - After: 3.1, 1.3
+- [ ] 3.4 Several remote children, stored, with unique names; the 120 s launcher limit no longer reports false failures. Criterion: fake fleet: two children, restart, timeout after start
+  - Files: `S/machines/cloud.rs`, `S/machines.rs`, `pa-services/src/fleet/instabox.rs`
+  - After: 3.2
+- [ ] 3.5 Machine switches, limits and draining. Criterion: switch off with one running and one waiting child
+  - Files: new `S/machines/settings.rs`
+  - After: 3.2
+- [ ] 3.6 Live text of remote children. Criterion: fake stream cut in the middle of a line, then resumed
+  - Files: `fleet/cloud-giao`, `S/machines/cloud.rs`, `O/job.rs`
+  - After: 3.4, 0.1
+- [ ] 3.7 Bands per machine on the canvas, switches, moving by drag or menu. Criterion: layout test without overlap; screenshots
+  - Files: new `C/bands.ts`, `C/MachineBar.tsx`
+  - After: 3.1
+
+## 4. Talk and the Mac
+
+- [ ] 4.1 Mailbox with limits and single delivery. Criterion: duplicate, offline and too-long messages
+  - Files: new `S/mailbox.rs`, `O/process.rs`
+  - After: 3.4, 0.1
+- [ ] 4.2 Messages on the canvas and in the panel. Criterion: static markup test
+  - Files: new `C/Talk.tsx`
+  - After: 4.1
+- [ ] 4.3 Mac mini as a machine over SSH, off by default. Criterion: argument tests; script on a temporary root
+  - Files: `pa-services/src/fleet/instabox.rs`, `fleet/cloud-giao`
+  - After: 3.6, 0.1
+
+## 5. Git tree
+
+- [ ] 5.1 On-demand graph of a repository: branches with or without a worktree, parents, sizes, merged state, who works there. Criterion: fixture repository: merge, no-merge, no worktree, detached; 4 MiB and 15 s caps
+  - Files: `core/src/messages.ts`, `rust/crates/pa-services/src/ledger/graph.rs` (new)
+  - After: nothing
+- [ ] 5.2 The ledger page as a tree: branches, leaves for changed files, worktrees with their sessions; click a leaf for its diff; every function of today's ledger page kept (`board-canvas/inventory.md`). Criterion: layout tests without overlap on 40 branches; screenshots
+  - Files: new `C/tree/`
+  - After: 5.1
+
+## 6. Motion and delivery
+
+- [ ] 6.1 GSAP: cards with wires, children going out, merges, reduced motion. Criterion: pure tests of the start and end values; 40 cards headless with 95% of frames under 20 ms
+  - Files: new `C/motion.ts`, `webview-ui/package.json`
+  - After: 1.5, 3.7
+- [ ] 6.2 Known faults: session names, `**` in live lines, groups per project, usage stuck on reading, the git guard error, one dialog at a time. Criterion: a test per fault
+  - Files: `C/canvasModel.ts`, `webview-ui/src/orchestra/usage/*`, `S/fleet`, `rust/apps/desktop/src-tauri/src/one_dialog.rs`
+  - After: nothing
+- [ ] 6.3 Whole check, reviews (React, security), installer. Criterion: type check, lint, vitest, fmt, clippy, cargo test exit 0; `openspec validate orchestra-fleet --strict`
+  - Files: none
+  - After: all
