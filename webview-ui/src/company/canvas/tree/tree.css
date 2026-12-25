@@ -607,6 +607,10 @@
     flex-direction: row;
     background: transparent;
   }
+  /* They come once the tree was moved, when "fit" is of use. */
+  .cv-tree-zoom[data-held='false'] {
+    display: none;
+  }
 }
 
 /* The conductor's face and words as large as the mock-up's. */

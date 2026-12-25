@@ -66,7 +66,7 @@ export const projectKey = (group: string): string => `project:${group}`;
 
 const CARD = 232;
 const SIZES = {
-  lead: { width: 216, height: 128 },
+  lead: { width: 216, height: 118 },
   face: { width: CARD, height: 76 },
   sub: { width: CARD, height: 56 },
   work: { width: CARD, height: 48 },

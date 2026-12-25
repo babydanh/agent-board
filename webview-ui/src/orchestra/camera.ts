@@ -71,9 +71,12 @@ function fit(state: Camera, fitted: Extract<CameraAction, { type: 'fit' }>): Cam
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
   const middle = (width - box.width * k) / 2;
   const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;
-  // With more below, the picture starts at its top rather than around its first part.
   const room = size.height - reserved;
-  const y = tall * k > room ? LIST_MARGIN : Math.max(LIST_MARGIN, (room - box.height * k) / 2);
+  const around = (height: number) => Math.max(LIST_MARGIN, (height - box.height * k) / 2);
+  // With more below, the picture starts at its top rather than around its first part. A phone
+  // has panels over its top as well as its bottom, so there the first part takes the middle.
+  const below = tall * k > room ? LIST_MARGIN : around(room);
+  const y = size.width < NARROW_STAGE ? around(size.height) : below;
   return { ...shown, k, x, y };
 }
 

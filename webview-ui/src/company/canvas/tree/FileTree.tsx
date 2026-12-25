@@ -213,7 +213,7 @@ function useView(tree: Tree | null, size: Size, repo: string) {
     onPointerCancel: () => (held.current = null),
     onWheel: (event: WheelEvent) => zoom(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP),
   };
-  return { view, zoom, fit: () => setMoved(null), drag };
+  return { view, moved: moved?.key === repo, zoom, fit: () => setMoved(null), drag };
 }
 
 /** `/` goes to the search box from anywhere that is not a box already. */
@@ -244,7 +244,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
   const { ref, size } = useSize();
   const tree = useMemo(() => (data ? layoutTree(data, sessions) : null), [data, sessions]);
   const { words, setWords, filter, setFilter, dim } = useDim(tree);
-  const { view, zoom, fit, drag } = useView(tree, size, folder);
+  const { view, moved, zoom, fit, drag } = useView(tree, size, folder);
   const search = useSlash();
   /** Counts the readings asked for, so the tree grows again after each. */
   const [grown, setGrown] = useState(0);
@@ -372,7 +372,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
           })}
         </div>
       )}
-      <div className="cv-tree-zoom" role="group" aria-label="Thu phóng">
+      <div className="cv-tree-zoom" role="group" aria-label="Thu phóng" data-held={moved}>
         <button type="button" aria-label="Phóng to" onClick={() => zoom(ZOOM_STEP)}>
           +
         </button>

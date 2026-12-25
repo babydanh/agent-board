@@ -71,6 +71,20 @@ describe('camera', () => {
     expect(camera(fitted, { type: 'zoom', factor: 0.8, ease: false }).k).toBe(0.3);
   });
 
+  it('stands the first project in the middle of a phone, with more below it', () => {
+    const phone = camera(START, { type: 'resize', size: { width: 330, height: 746 } });
+    const box = { width: 1400, height: 1100 };
+    const at = camera(phone, {
+      type: 'fit',
+      box,
+      reserved: 82,
+      list: false,
+      floor: 0.36,
+      tall: 2000,
+    });
+    expect(at.y).toBeCloseTo((746 - 1100 * 0.36) / 2);
+  });
+
   it('leaves the picture alone after the user moved it, until asked to fit', () => {
     const moved = camera(camera(sized, small), { type: 'pan', dx: 50, dy: -20 });
     expect(camera(moved, huge)).toBe(moved);
