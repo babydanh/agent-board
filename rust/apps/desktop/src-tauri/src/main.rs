@@ -6,6 +6,8 @@
 
 #[cfg(windows)]
 mod autostart;
+#[cfg(windows)]
+mod memory;
 mod navigation;
 mod one_dialog;
 mod page;
@@ -47,6 +49,12 @@ fn main() {
                 PermissionResponse::Allow
             } else {
                 PermissionResponse::Deny
+            }
+        })
+        .on_window_event(|_window, _event| {
+            #[cfg(windows)]
+            if matches!(_event, tauri::WindowEvent::Resized(_)) {
+                memory::follow(_window);
             }
         })
         .manage(server::Server::default())

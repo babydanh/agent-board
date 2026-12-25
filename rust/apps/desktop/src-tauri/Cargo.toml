@@ -22,6 +22,9 @@ tokio = { workspace = true, features = ["sync", "time"] }
 [target.'cfg(windows)'.dependencies]
 # Start with Windows: one value of the user's own Run key, safe calls only.
 windows-registry = "0.6.1"
+# The memory level of a minimized window; the versions Tauri itself uses.
+webview2-com = "0.39.1"
+windows-core = "0.62.2"
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
