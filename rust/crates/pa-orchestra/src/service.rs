@@ -654,13 +654,13 @@ impl Service {
         }
         let mut told = hand_out(&mut state.conductors, limit, now);
         let most = self.conductor_limit.load(Ordering::Relaxed);
-        if let Some(sessions) = &self.config.sessions {
+        let refused = self.config.sessions.as_ref().is_some_and(|sessions| {
             refuse_busy(&mut state.conductors, most, |session, account| {
                 sessions.is_free(session, account.map(Path::new))
-            });
-        }
+            })
+        });
         told.extend(seat(&mut state.conductors, most, now));
-        let any = !told.is_empty();
+        let any = refused || !told.is_empty();
         for (id, effects) in told {
             for effect in effects {
                 self.carry_out(state, &id, effect);

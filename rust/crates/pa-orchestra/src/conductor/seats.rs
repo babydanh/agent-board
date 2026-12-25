@@ -9,9 +9,10 @@ pub fn refuse_busy(
     all: &mut [Conductor],
     most: u32,
     check: impl Fn(&str, Option<&str>) -> Result<(), String>,
-) {
+) -> bool {
+    let mut any = false;
     if all.iter().filter(|one| one.has_process()).count() >= most as usize {
-        return;
+        return any;
     }
     for one in all.iter_mut().filter(|one| one.waits_for_seat()) {
         let refused = one
@@ -21,8 +22,10 @@ pub fn refuse_busy(
             one.queued.clear();
             one.error = Some(reason);
             one.changed();
+            any = true;
         }
     }
+    any
 }
 
 /// Gives the free places to the conductors that wait, makes room by closing idle programs, and

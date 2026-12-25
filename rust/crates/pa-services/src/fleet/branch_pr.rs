@@ -236,13 +236,21 @@ pub(crate) fn parse_pull_request(stdout: &str) -> Option<Value> {
     }))
 }
 
-/// The PR of each branch asked about or listed; `None`: asked by name, and it has none.
+/// The PR of each branch a list names.
 struct Listed {
     at: Instant,
     branches: HashMap<String, Option<Value>>,
     /// The list was full: a branch it does not name may still have an older PR.
     cut: bool,
+    /// Branches asked by name for this list; a failure ends the asking.
+    asked: u32,
+    /// Answers by name, kept past a new list so that each list asks for further branches.
+    named: HashMap<String, (Instant, Option<Value>)>,
 }
+/// Branches asked by name for one list: each is a call, and the page waits for them.
+const PR_ASKED_MAX: u32 = 12;
+/// How many lists an answer by name outlives.
+const NAMED_KEPT: u32 = 6;
 type RepoCache = Arc<tokio::sync::Mutex<Option<Listed>>>;
 
 /// `createFleetPullRequestLookup`: per Rust host process. One list for each repository, however
@@ -296,22 +304,23 @@ impl PullRequests {
     async fn list_again(&self, repo: &str, before: Option<Listed>) -> Listed {
         let said = self.query_gh(repo, None).await;
         let at = Instant::now();
-        match (said, before) {
-            (Some(said), _) => {
-                let listed = by_branch(&said).into_iter();
-                Listed {
-                    at,
-                    branches: listed.map(|(branch, pull)| (branch, Some(pull))).collect(),
-                    cut: rows(&said).len().to_string() == PR_LIST_LIMIT,
-                }
-            }
-            (None, Some(before)) => Listed { at, ..before },
-            (None, None) => Listed {
-                at,
-                branches: HashMap::new(),
-                cut: false,
-            },
+        let mut listed = before.unwrap_or_else(|| Listed {
+            at,
+            branches: HashMap::new(),
+            cut: false,
+            asked: 0,
+            named: HashMap::new(),
+        });
+        (listed.at, listed.asked) = (at, 0);
+        listed
+            .named
+            .retain(|_, (asked_at, _)| asked_at.elapsed() < self.ttl * NAMED_KEPT);
+        if let Some(said) = said {
+            let found = by_branch(&said).into_iter();
+            listed.branches = found.map(|(branch, pull)| (branch, Some(pull))).collect();
+            listed.cut = rows(&said).len().to_string() == PR_LIST_LIMIT;
         }
+        listed
     }
 
     async fn pull_of(&self, repo: &str, branch: &str) -> Option<Value> {
@@ -323,12 +332,25 @@ impl PullRequests {
             before => self.list_again(repo, before).await,
         };
         let listed = held.insert(listed);
-        if !listed.branches.contains_key(branch) && listed.cut {
-            let said = self.query_gh(repo, Some(branch)).await?;
-            let pull = by_branch(&said).remove(branch);
-            listed.branches.insert(branch.to_owned(), pull);
+        if let Some(found) = listed.branches.get(branch) {
+            return found.clone();
         }
-        listed.branches.get(branch).cloned().flatten()
+        if let Some((_, found)) = listed.named.get(branch) {
+            return found.clone();
+        }
+        if !listed.cut || listed.asked >= PR_ASKED_MAX {
+            return None;
+        }
+        listed.asked += 1;
+        let Some(said) = self.query_gh(repo, Some(branch)).await else {
+            listed.asked = PR_ASKED_MAX;
+            return None;
+        };
+        let pull = by_branch(&said).remove(branch);
+        listed
+            .named
+            .insert(branch.to_owned(), (Instant::now(), pull.clone()));
+        pull
     }
 
     async fn origin(&self, repo: &str) -> Option<String> {
@@ -774,5 +796,35 @@ mod pr_tests {
         let found = lookup.lookup_many(&queries).await;
         std::fs::remove_dir_all(dir).unwrap();
         assert!(found[0].is_some());
+    }
+
+    /// TC-IO-12: asking by name is bounded for each list, and stops at the first failure.
+    #[tokio::test]
+    async fn branches_asked_by_name_should_not_pile_up() {
+        let row = |n: u32| json!({ "headRefName": format!("new{n}"), "number": n, "state": "OPEN", "url": "https://github.com/o/r/pull/1" });
+        let full: Vec<Value> = (1..=100).map(row).collect();
+        let (dir, lookup) = fake_gh(
+            "case \"$*\" in *'--head'*) [ -e broken ] && exit 1; echo '[]';; *) cat full;; esac",
+        );
+        std::fs::write(dir.join("full"), Value::from(full).to_string()).unwrap();
+        let lookup = Arc::new(lookup);
+        let ask = |repo: &str| {
+            (0..40)
+                .map(|n| (repo.to_owned(), format!("b{n}")))
+                .collect::<Vec<_>>()
+        };
+        lookup.lookup_many(&ask("o/r")).await;
+        let calls = || {
+            std::fs::read_to_string(dir.join("calls"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        let bounded = calls();
+        std::fs::write(dir.join("broken"), "").unwrap();
+        lookup.lookup_many(&ask("o/other")).await;
+        let after_failure = calls() - bounded;
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!((bounded, after_failure), (13, 2));
     }
 }
