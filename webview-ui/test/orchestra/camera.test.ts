@@ -72,7 +72,7 @@ describe('camera', () => {
   });
 
   it('stands the first project in the middle of a phone, with more below it', () => {
-    const phone = camera(START, { type: 'resize', size: { width: 330, height: 746 } });
+    const phone = camera(START, { type: 'resize', size: { width: 330, height: 652 } });
     const box = { width: 1400, height: 1100 };
     const at = camera(phone, {
       type: 'fit',
@@ -82,7 +82,8 @@ describe('camera', () => {
       floor: 0.36,
       tall: 2000,
     });
-    expect(at.y).toBeCloseTo((746 - 1100 * 0.36) / 2);
+    // Above the message box, as if nothing stood below.
+    expect(at.y).toBeCloseTo((652 - 82 - 1100 * 0.36) / 2);
   });
 
   it('leaves the picture alone after the user moved it, until asked to fit', () => {
