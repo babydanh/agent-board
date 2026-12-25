@@ -53,13 +53,13 @@ interface Input {
   holdWrap?: boolean;
 }
 
-export function fitZoom(box: Size, stage: Size, reserved = SAY_SPACE): number {
+export function fitZoom(box: Size, stage: Size, reserved = SAY_SPACE, least = ZOOM_MIN): number {
   const zoom = Math.min(
     FIT_MAX,
     (stage.width - FIT_MARGIN) / box.width,
     (stage.height - reserved - FIT_MARGIN) / box.height,
   );
-  return Math.max(ZOOM_MIN, zoom);
+  return Math.max(least, zoom);
 }
 
 /** Jobs by how many others they follow, in start order. Unknown and circular links count as none. */

@@ -32,6 +32,15 @@ describe('camera', () => {
     expect(c.k).toBeGreaterThanOrEqual(0.3);
   });
 
+  it('shrinks down to that floor for a picture just too wide, so none of it is cut off', () => {
+    const size = { width: 488, height: 848 };
+    const at = camera(START, { type: 'resize', size });
+    const box = { width: 1454, height: 700 };
+    const c = camera(at, { type: 'fit', box, reserved: 116, list: false, floor: 0.3 });
+    expect(c.k).toBe(0.3);
+    expect(c.x + box.width * c.k).toBeLessThanOrEqual(size.width);
+  });
+
   it('leaves the picture alone after the user moved it, until asked to fit', () => {
     const moved = camera(camera(sized, small), { type: 'pan', dx: 50, dy: -20 });
     expect(camera(moved, huge)).toBe(moved);

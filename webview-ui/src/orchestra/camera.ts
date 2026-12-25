@@ -53,7 +53,8 @@ function fit(
     const k = Math.max(0.8, Math.min(1, (size.width - LIST_MARGIN) / NODE_WIDTH));
     return { ...shown, k, x: (size.width - box.width * k) / 2, y: LIST_TOP };
   }
-  const zoom = Math.max(floor, fitZoom(box, size, reserved));
+  // A floor the caller chose stands in for the usual one, also when it is lower.
+  const zoom = fitZoom(box, size, reserved, floor || undefined);
   // Big titles change the heights, so the caller lays out and fits again. Auto-fit never
   // switches back by itself: the two layouts could take turns for ever.
   if (!far && floor === 0 && zoom < FAR_BELOW) return { ...state, far: true };
