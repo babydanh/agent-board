@@ -22,10 +22,14 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
   const running = kids.filter((kid) => kid.state === 'run').length;
   const open = kids.some((kid) => ['wait', 'run', 'ask'].includes(kid.state));
   // What it asks cannot wait to be opened; one with nothing running says what it did last.
-  // Its own wait first, then a child's, then how many run: the mock-up's order.
-  const stuck = kids.some((kid) => kid.state === 'ask' || kid.state === 'failed');
+  // Its own wait or trouble first, then a child's, then how many run. A failed child is news
+  // only while it works.
+  const own = face.mood === 'waiting' || face.mood === 'error';
+  const stuck = kids.some(
+    (kid) => kid.state === 'ask' || (kid.state === 'failed' && face.mood === 'work'),
+  );
   const busy = running > 0 ? `${running} con đang chạy` : face.stateLabel;
-  const said = face.mood === 'waiting' ? face.stateLabel : stuck ? 'chờ bạn' : busy;
+  const said = own ? face.stateLabel : stuck ? 'chờ bạn' : busy;
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;
   const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
@@ -50,7 +54,7 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         className="cv-lead-open"
         data-key={face.id}
         aria-pressed={face.selected}
-        aria-label={[face.name, 'Điều phối', face.stateLabel, face.model, face.live]
+        aria-label={[face.name, 'Điều phối', said, face.model, face.live]
           .filter(Boolean)
           .join(', ')}
         title={face.live ?? undefined}

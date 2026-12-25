@@ -105,4 +105,14 @@ describe("a conductor's card", () => {
     const planned = card(face(kids, { mood: 'waiting', stateLabel: 'chờ duyệt kế hoạch' }));
     expect(planned).toContain('<span class="cv-state">chờ duyệt kế hoạch</span>');
   });
+
+  it('keeps its own error or sleep over a failed child, and says aloud what it shows', () => {
+    const failed: CanvasFace['kids'] = [{ id: 'a', hue: 10, state: 'failed' }];
+    const broken = card(face(failed, { mood: 'error', stateLabel: 'chưa đăng nhập' }));
+    expect(broken).toContain('<span class="cv-state">chưa đăng nhập</span>');
+    const asleep = card(face(failed, { mood: 'sleep', stateLabel: 'ngủ' }));
+    expect(asleep).toContain('<span class="cv-state">ngủ</span>');
+    const working = card(face(failed));
+    expect(working).toMatch(/aria-label="[^"]*Điều phối, chờ bạn/);
+  });
 });

@@ -360,11 +360,12 @@
     animation: pixel-pulse 1.5s ease-in-out infinite;
   }
 
-  /* Top-anchored floating chrome (the connection pill). In a home-screen PWA
-     with viewport-fit=cover the page starts under the status bar, so the
-     offset includes the safe-area inset; env() is 0 in a plain tab. */
+  /* Top-anchored floating chrome (the connection pill), under the 52px top bar so
+     that it covers none of its words. In a home-screen PWA with viewport-fit=cover
+     the page starts under the status bar, so the offset includes the safe-area
+     inset; env() is 0 in a plain tab. */
   .mobile-safe-top {
-    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    top: calc(env(safe-area-inset-top, 0px) + 60px);
   }
 
   /* Pixel-style thin scrollbar utility — used by the Area card folder list

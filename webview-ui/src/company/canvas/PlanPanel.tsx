@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orchestra.js';
 import type { Command, OrchestraClient } from '../../orchestra/client.js';
-import { type PlanReasons, pressedMachines, previewKey, reasonsOf } from './planRows.js';
+import { covers, type PlanReasons, pressedMachines, previewKey, reasonsOf } from './planRows.js';
 import { PlanView } from './PlanView.js';
 import { useRoute } from './route.js';
 
@@ -114,7 +114,7 @@ export function PlanPanel({ client, orchestra, onClose, onReasons }: Props) {
       machines={chosen}
       models={models}
       busy={busy}
-      ready={fresh}
+      ready={fresh && !!preview && covers(preview, plan)}
       error={failed || error}
       onMachine={move}
       onModel={(job, model) => setModels((old) => ({ ...old, [job]: model }))}

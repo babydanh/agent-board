@@ -52,3 +52,16 @@ export function previewKey(
 ): string {
   return `${plan.planId} ${plan.parts.map((part) => part.jobId).join()} ${where} ${connection}`;
 }
+
+/** Whether a preview is of the plan on screen, part for part: only then may a press cover it. */
+export function covers(
+  preview: { planId: string; groups: readonly { jobIds: readonly string[] }[] },
+  plan: { planId: string; parts: readonly { jobId: string }[] },
+): boolean {
+  const listed = preview.groups.flatMap((group) => group.jobIds);
+  return (
+    preview.planId === plan.planId &&
+    listed.length === plan.parts.length &&
+    plan.parts.every((part) => listed.includes(part.jobId))
+  );
+}

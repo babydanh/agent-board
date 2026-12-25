@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../core/src/orchestra.js';
-import { previewKey } from '../src/company/canvas/planRows.js';
+import { covers, previewKey } from '../src/company/canvas/planRows.js';
 import { pressedMachines, pushLine, withReasons } from '../src/company/canvas/planRows.js';
 
 const preview: OrchestraRoutePreview = {
@@ -63,5 +63,17 @@ describe('when the plan panel asks again where the parts would run', () => {
     const fewer = { planId: 'p', parts: [{ jobId: 'a' }] };
     expect(previewKey(fewer, 'auto', 'open')).not.toBe(previewKey(plan, 'auto', 'open'));
     expect(previewKey(plan, 'home', 'open')).not.toBe(previewKey(plan, 'auto', 'open'));
+  });
+});
+
+describe('which preview a press may cover', () => {
+  const plan = { planId: 'p', parts: [{ jobId: 'a' }, { jobId: 'b' }] };
+  const shown = (planId: string, jobIds: string[]) => ({ planId, groups: [{ jobIds }] });
+
+  it('covers only a preview of the plan and the parts on screen', () => {
+    expect(covers(shown('p', ['b', 'a']), plan)).toBe(true);
+    expect(covers(shown('q', ['a', 'b']), plan)).toBe(false);
+    expect(covers(shown('p', ['a']), plan)).toBe(false);
+    expect(covers(shown('p', ['a', 'c']), plan)).toBe(false);
   });
 });
