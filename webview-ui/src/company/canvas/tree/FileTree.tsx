@@ -1,11 +1,21 @@
 /**
- * FileTree: the "Cây" tab of the ledger page. One repository at a time, asked from git when shown;
- * pressing a branch opens its details and every file, pressing a leaf shows that file's diff.
+ * FileTree: the "Cây" page. One repository at a time, asked from git when shown, over the whole
+ * page; pressing a branch opens its details and every file, pressing a leaf shows that file's diff.
  */
 
 import './tree.css';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type PointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type WheelEvent,
+} from 'react';
 
 import type {
   OrchestraGraph,
@@ -13,7 +23,21 @@ import type {
   OrchestraTreeFile,
 } from '../../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../../orchestra/client.js';
-import { TreeDrawing } from './TreeDrawing.js';
+import { Icon } from '../../components/Icon.js';
+import { normalizeCheckoutPath } from '../../ledger/ledgerSelection.js';
+import { sessionFaceHue } from '../../projects/projectTreeView.js';
+import { SessionFace } from '../../projects/SessionFace.js';
+import { TreeCanvas } from './TreeCanvas.js';
+import {
+  fitTree,
+  layoutTree,
+  type Size,
+  type Tree,
+  TREE_FILTERS,
+  type TreeFilter,
+  type TreeView,
+  zoomed,
+} from './treeGeometry.js';
 import { type FileTreeRepo, treeRepos } from './treeRepos.js';
 
 interface Props {
@@ -23,7 +47,11 @@ interface Props {
   folders: readonly string[];
   sessions: Readonly<Record<string, readonly string[]>>;
   onBranch: (repo: string, worktree: string) => void;
+  /** The rest of the page's doors, kept out of the tree's way. */
+  menu?: ReactNode;
 }
+
+const ZOOM_STEP = 1.2;
 
 interface Read<T> {
   data?: T;
@@ -40,14 +68,19 @@ interface Open {
 function useGraph(client: OrchestraClient, folder: string) {
   const [read, setRead] = useState<Read<OrchestraGraph> & { folder?: string }>({});
   const wanted = useRef(folder);
+  // Asked before the link is up, the question is lost: ask again when it opens.
+  const connected = useSyncExternalStore(
+    client.subscribe,
+    () => client.getState().connection === 'open',
+  );
   const load = useCallback(async () => {
     wanted.current = folder;
-    if (!folder) return;
+    if (!folder || !connected) return;
     setRead((now) => (now.folder === folder ? now : {}));
     const result = await client.request('tree.graph', { folder });
     if (wanted.current !== folder) return;
     setRead(result.ok ? { folder, data: result.data } : { folder, problem: result.message });
-  }, [client, folder]);
+  }, [client, folder, connected]);
   useEffect(() => void load(), [load]);
   return { ...read, load };
 }
@@ -111,25 +144,106 @@ function Detail({
   );
 }
 
-function useWidth() {
-  const [width, setWidth] = useState(0);
+/** The size of the drawing's box, followed. */
+function useSize() {
+  const [size, setSize] = useState({ width: 0, height: 0 });
   const ref = useCallback((node: HTMLDivElement | null) => {
     if (!node) return undefined;
-    const watch = new ResizeObserver(() => setWidth(node.clientWidth));
+    const watch = new ResizeObserver(() =>
+      setSize({ width: node.clientWidth, height: node.clientHeight }),
+    );
     watch.observe(node);
     return () => watch.disconnect();
   }, []);
-  return { ref, width };
+  return { ref, size };
 }
 
-export function FileTree({ client, repos: scanned, folders, sessions, onBranch }: Props) {
+/** What the search and the pressed filter leave lit. */
+function useDim(tree: Tree | null) {
+  const [words, setWords] = useState('');
+  const [filter, setFilter] = useState<TreeFilter['id'] | null>(null);
+  const dim = useMemo(() => {
+    const picked = TREE_FILTERS.find((one) => one.id === filter);
+    const sought = words.trim().toLowerCase();
+    const lit = new Set(
+      (tree?.limbs ?? [])
+        .filter((limb, i, all) => !picked || picked.has(limb, i, all))
+        .filter(
+          ({ branch }) =>
+            !sought ||
+            [branch.name, ...branch.files.map((file) => file.path)].some((text) =>
+              text.toLowerCase().includes(sought),
+            ),
+        )
+        .map((limb) => limb.branch.name),
+    );
+    return (branch: OrchestraTreeBranch) => (!!picked || !!sought) && !lit.has(branch.name);
+  }, [tree, words, filter]);
+  return { words, setWords, filter, setFilter, dim };
+}
+
+/** The wheel zooms and a drag moves; the buttons do both without a pointer. */
+function useView(tree: Tree | null, size: Size) {
+  const [moved, setMoved] = useState<{ tree: Tree; view: TreeView } | null>(null);
+  const fitted = tree ? fitTree(tree, size) : { x: 0, y: 0, z: 1 };
+  const view = moved && moved.tree === tree ? moved.view : fitted;
+  const held = useRef<{ x: number; y: number } | null>(null);
+  const change = (next: (now: TreeView) => TreeView) =>
+    tree && setMoved({ tree, view: next(view) });
+  const zoom = (by: number) => change((now) => ({ ...now, z: zoomed(now.z, by) }));
+  const drag = {
+    onPointerDown: (event: PointerEvent) => {
+      if ((event.target as Element).closest('button, [role="button"]')) return;
+      held.current = { x: event.clientX, y: event.clientY };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove: (event: PointerEvent) => {
+      const from = held.current;
+      if (!from) return;
+      held.current = { x: event.clientX, y: event.clientY };
+      change((now) => ({
+        ...now,
+        x: now.x - (event.clientX - from.x) / now.z,
+        y: now.y - (event.clientY - from.y) / now.z,
+      }));
+    },
+    onPointerUp: () => (held.current = null),
+    onPointerCancel: () => (held.current = null),
+    onWheel: (event: WheelEvent) => zoom(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP),
+  };
+  return { view, zoom, fit: () => setMoved(null), drag };
+}
+
+/** `/` goes to the search box from anywhere that is not a box already. */
+function useSlash() {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const go = (event: KeyboardEvent) => {
+      const at = event.target as Element | null;
+      if (event.key !== '/' || at?.closest?.('input, textarea, select')) return;
+      event.preventDefault();
+      box.current?.focus();
+    };
+    window.addEventListener('keydown', go);
+    return () => window.removeEventListener('keydown', go);
+  }, []);
+  return box;
+}
+
+export function FileTree({ client, repos: scanned, folders, sessions, onBranch, menu }: Props) {
   const orchestras = useSyncExternalStore(client.subscribe, () => client.getState().orchestras);
   const repos = treeRepos(scanned, [...folders, ...orchestras.map((one) => one.folder)]);
   const [chosen, setChosen] = useState('');
   const repo = repos.find((one) => one.path === chosen) ?? repos[0];
   const folder = repo?.path ?? '';
   const { data, problem, load } = useGraph(client, folder);
-  const { ref, width } = useWidth();
+  const { ref, size } = useSize();
+  const tree = useMemo(() => (data ? layoutTree(data, sessions) : null), [data, sessions]);
+  const { words, setWords, filter, setFilter, dim } = useDim(tree);
+  const { view, zoom, fit, drag } = useView(tree, size);
+  const search = useSlash();
+  /** Counts the readings asked for, so the tree grows again after each. */
+  const [grown, setGrown] = useState(0);
   const [open, setOpen] = useState<(Open & { folder: string }) | null>(null);
   const asked = useRef('');
   /** The leaf or branch pressed last, where the keyboard goes back to. */
@@ -162,32 +276,125 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch }
     setOpen(null);
     opener.current?.focus();
   };
-  if (!repo) return <p>Chưa có repo nào được quét.</p>;
+  const reread = () => {
+    fit();
+    setGrown((n) => n + 1);
+    void load();
+  };
+  if (!repo)
+    return (
+      <div className="cv-tree-page">
+        <div className="cv-tree-corner">{menu}</div>
+        <p className="cv-tree-wait">Chưa có repo nào được quét.</p>
+      </div>
+    );
   return (
-    <div ref={ref} className="cv-tree-page">
-      <header>
-        <select aria-label="Repo" value={folder} onChange={(e) => setChosen(e.target.value)}>
-          {repos.map((one) => (
-            <option key={one.path} value={one.path}>
-              {one.name}
-            </option>
-          ))}
-        </select>
-        <button type="button" onClick={() => void load()}>
-          Đọc lại cây
-        </button>
-      </header>
-      {open?.folder === folder && <Detail open={open} onFile={openFile} onClose={closeDetail} />}
-      {!data && <p role="status">{problem ?? 'Đang đọc git…'}</p>}
-      {data && width > 0 && (
-        <TreeDrawing
-          graph={data}
-          width={width}
-          sessions={sessions}
-          onBranch={openBranch}
-          onFile={openFile}
+    <div className="cv-tree-page">
+      <div ref={ref} className="cv-tree-stage" {...drag}>
+        {!data && (
+          <p role="status" className="cv-tree-wait">
+            {problem ?? 'Đang đọc git…'}
+          </p>
+        )}
+        {tree && size.width > 0 && (
+          <div key={grown} className="cv-tree-grow">
+            <TreeCanvas
+              tree={tree}
+              size={size}
+              view={view}
+              dim={dim}
+              onBranch={openBranch}
+              onFile={openFile}
+            />
+          </div>
+        )}
+      </div>
+      <div className="cv-tree-repos" role="group" aria-label="Repo">
+        {repos.map((one) => (
+          <button
+            key={one.path}
+            type="button"
+            title={one.path}
+            aria-pressed={one.path === folder}
+            onClick={() => setChosen(one.path)}
+          >
+            {one.name}
+          </button>
+        ))}
+      </div>
+      <div className="cv-tree-corner">
+        <input
+          ref={search}
+          type="search"
+          aria-label="Tìm nhánh, file"
+          placeholder="Tìm nhánh, file  /"
+          value={words}
+          onChange={(event) => setWords(event.target.value)}
         />
+        {menu}
+      </div>
+      {tree && (
+        <div className="cv-tree-filters" role="group" aria-label="Lọc nhánh">
+          {orchestras
+            .filter((one) => normalizeCheckoutPath(one.folder) === normalizeCheckoutPath(folder))
+            .map((one) => (
+              <div key={one.id} className="cv-tree-who">
+                <SessionFace mood="idle" hue={sessionFaceHue(one.id)} />
+                <span>
+                  <b>{one.name}</b>
+                  <small>{tree.limbs.length} nhánh</small>
+                </span>
+              </div>
+            ))}
+          {TREE_FILTERS.map((one) => {
+            const count = tree.limbs.filter(one.has).length;
+            if (count === 0) return null;
+            return (
+              <button
+                key={one.id}
+                type="button"
+                data-filter={one.id}
+                aria-pressed={filter === one.id}
+                onClick={() => setFilter(filter === one.id ? null : one.id)}
+              >
+                {one.label} {count}
+              </button>
+            );
+          })}
+        </div>
       )}
+      <div className="cv-tree-zoom" role="group" aria-label="Thu phóng">
+        <button type="button" aria-label="Phóng to" onClick={() => zoom(ZOOM_STEP)}>
+          +
+        </button>
+        <button type="button" aria-label="Vừa khung" onClick={fit}>
+          ⛶
+        </button>
+        <button type="button" aria-label="Thu nhỏ" onClick={() => zoom(1 / ZOOM_STEP)}>
+          −
+        </button>
+        <button type="button" aria-label="Đọc lại cây" onClick={reread}>
+          <Icon name="refresh" />
+        </button>
+      </div>
+      <ul className="cv-tree-legend" aria-label="Chú thích">
+        <li data-kind="add">thêm</li>
+        <li data-kind="mod">sửa</li>
+        <li data-kind="del">xoá</li>
+        <li data-kind="open">chưa commit</li>
+        <li data-kind="house">worktree, sáng đèn là có phiên</li>
+      </ul>
+      {tree && tree.merged + tree.more > 0 && (
+        <p className="cv-tree-more">
+          {[
+            tree.merged > 0 && `${tree.merged} nhánh đã gộp`,
+            tree.more > 0 && `${tree.more} nhánh chưa vẽ`,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+        </p>
+      )}
+      {open?.folder === folder && <Detail open={open} onFile={openFile} onClose={closeDetail} />}
     </div>
   );
 }

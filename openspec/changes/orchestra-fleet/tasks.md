@@ -164,9 +164,11 @@ and 375 (outside the repository).
   - After: 7.3
   - Done: `vitest run` exit 0 (183 files, 2085 tests), `tsc -b` exit 0, `eslint src test` exit 0, `cargo test -p pa-server --lib machines` exit 0 (origin check), `cargo test -p pa-orchestra --test contract` exit 0, `cargo clippy -p pa-server -p pa-orchestra --all-targets -- -D warnings` exit 0.
 
-- [ ] 7.8 Git tree as drawn in the mock: trunk from "main" with a glow, organic branches coloured by branch, leaves on twigs (green added, amber changed, red deleted, outline uncommitted), bird houses for worktrees lit when a session works there, branch labels with file count, plus/minus and the session; branches grown from a branch hang from it; search, legend, zoom and fit; the other ledger tabs and counters reachable without taking the tree's space. Criterion: pure geometry tests
+- [x] 7.8 Git tree as drawn in the mock: trunk from "main" with a glow, organic branches coloured by branch, leaves on twigs (green added, amber changed, red deleted, outline uncommitted), bird houses for worktrees lit when a session works there, branch labels with file count, plus/minus and the session; branches grown from a branch hang from it; search, legend, zoom and fit; the other ledger tabs and counters reachable without taking the tree's space. Criterion: pure geometry tests
   - Files: `C/tree/`
   - After: nothing
+  - Done: `vitest run` exit 0 (183 files, 2092 tests; geometry in `boardCanvasTree.test.ts`), `tsc -b` exit 0, `eslint src test` exit 0; looked at 1440, 768 and 375 with headless Chromium.
+
 - [ ] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
   - Files: `C/motion.ts`, `C/BoardCanvas.tsx`
   - After: 7.1, 7.2

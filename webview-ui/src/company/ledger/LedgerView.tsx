@@ -156,10 +156,68 @@ export function LedgerView({
     setInfoOpen(false);
   }
 
+  // The tree has the page to itself; everything else is behind its menu.
+  const onTree = tab === 'tree' && orchestra !== undefined && view !== null;
+  const bad = view !== null && view.database.state !== 'ok';
+  const scopes = folders.length > 0 && (
+    <div
+      role="group"
+      aria-label="Thư mục"
+      className="flex max-w-full gap-1 overflow-x-auto md:flex-wrap"
+    >
+      <ScopeChip
+        label="Trong Project"
+        title="Mọi thư mục trong cây Project"
+        active={activeScope === 'project'}
+        onClick={() => chooseScope('project')}
+      />
+      {folders.map((folder) => (
+        <ScopeChip
+          key={folder.path}
+          label={folder.name}
+          title={folder.path}
+          active={activeScope === folder.path}
+          onClick={() => chooseScope(folder.path)}
+        />
+      ))}
+      <ScopeChip
+        label="Cả máy"
+        title="Mọi repo trên máy, kể cả repo ngoài Project"
+        active={activeScope === 'all'}
+        onClick={() => chooseScope('all')}
+      />
+    </div>
+  );
+  const treeMenu = (
+    <details className="cv-tree-menu">
+      <summary aria-label="Thêm của cây git" data-bad={bad}>
+        ⋯
+      </summary>
+      <div>
+        {bad && <p role="alert">{databaseLabel(view.database)}</p>}
+        {TABS.filter((item) => item !== 'tree').map((item) => (
+          <button key={item} type="button" onClick={() => setTab(item)}>
+            {TAB_LABELS[item]}
+          </button>
+        ))}
+        <button type="button" onClick={() => setInfoOpen(true)}>
+          Sổ việc
+        </button>
+        {scopes}
+        <button type="button" onClick={() => ledgerStore.requestView()}>
+          Làm mới
+        </button>
+        <button type="button" onClick={onClose}>
+          Đóng cây git
+        </button>
+      </div>
+    </details>
+  );
+
   return (
     <LedgerFaces boardSessions={boardSessions}>
       <section aria-label="Cây git" className="ui-page overflow-hidden">
-        <header className="ui-page-head !px-3 md:!px-4">
+        <header className="ui-page-head !px-3 md:!px-4" hidden={onTree}>
           <h2 className="ui-title">Cây git</h2>
           {view !== null && view.database.state !== 'ok' && (
             <Chip tone="bad">{databaseLabel(view.database)}</Chip>
@@ -196,49 +254,30 @@ export function LedgerView({
             <Note tone={ledger.viewError !== null ? 'bad' : 'plain'}>{bodyMessage(ledger)}</Note>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <div className="flex flex-col items-start gap-2 px-3 pb-2 md:px-4">
-                <Tabs
-                  label="Chế độ xem"
-                  items={TABS.filter((item) => item !== 'tree' || orchestra).map((item) => ({
-                    id: item,
-                    label: TAB_LABELS[item],
-                  }))}
-                  active={tab}
-                  onPick={setTab}
-                />
-                {folders.length > 0 && (
-                  <div
-                    role="group"
-                    aria-label="Thư mục"
-                    className="flex max-w-full gap-1 overflow-x-auto md:flex-wrap"
-                  >
-                    <ScopeChip
-                      label="Trong Project"
-                      title="Mọi thư mục trong cây Project"
-                      active={activeScope === 'project'}
-                      onClick={() => chooseScope('project')}
-                    />
-                    {folders.map((folder) => (
-                      <ScopeChip
-                        key={folder.path}
-                        label={folder.name}
-                        title={folder.path}
-                        active={activeScope === folder.path}
-                        onClick={() => chooseScope(folder.path)}
-                      />
-                    ))}
-                    <ScopeChip
-                      label="Cả máy"
-                      title="Mọi repo trên máy, kể cả repo ngoài Project"
-                      active={activeScope === 'all'}
-                      onClick={() => chooseScope('all')}
-                    />
-                  </div>
-                )}
-              </div>
-              <div role="tabpanel" className="min-h-0 flex-1 overflow-auto px-3 pb-3 md:px-4">
+              {!onTree && (
+                <div className="flex flex-col items-start gap-2 px-3 pb-2 md:px-4">
+                  <Tabs
+                    label="Chế độ xem"
+                    items={TABS.filter((item) => item !== 'tree' || orchestra).map((item) => ({
+                      id: item,
+                      label: TAB_LABELS[item],
+                    }))}
+                    active={tab}
+                    onPick={setTab}
+                  />
+                  {scopes}
+                </div>
+              )}
+              <div
+                role="tabpanel"
+                className={
+                  onTree
+                    ? 'flex min-h-0 flex-1 flex-col'
+                    : 'min-h-0 flex-1 overflow-auto px-3 pb-3 md:px-4'
+                }
+              >
                 {tab === 'tree' && orchestra ? (
                   <FileTree
                     client={orchestra}
@@ -246,6 +285,7 @@ export function LedgerView({
                     folders={folders.map((folder) => folder.path)}
                     sessions={worktreeSessions(view, panes, boardSessions)}
                     onBranch={(repo, path) => choose({ kind: 'branch', repo, path })}
+                    menu={treeMenu}
                   />
                 ) : tab === 'overview' ? (
                   <LedgerOverviewTab
@@ -276,7 +316,7 @@ export function LedgerView({
                 )}
               </div>
             </div>
-            {!phone && (
+            {!phone && (!onTree || resolved !== null) && (
               <aside
                 aria-label="Chi tiết và bối cảnh"
                 className="flex w-80 shrink-0 flex-col gap-2 overflow-y-auto pr-3 pb-3"
@@ -291,13 +331,13 @@ export function LedgerView({
                     onClose={() => setSelection(null)}
                   />
                 )}
-                <LedgerSidePanels view={view} />
+                {!onTree && <LedgerSidePanels view={view} />}
               </aside>
             )}
           </div>
         )}
 
-        {phone && view !== null && infoOpen && (
+        {(phone || onTree) && view !== null && infoOpen && (
           <LedgerSheet label="Thông tin" onClose={() => setInfoOpen(false)}>
             <LedgerSidePanels view={view} />
           </LedgerSheet>

@@ -346,8 +346,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         <div className="cv-main">
           {boardPage ? (
             <>
-              {/* The page of all children has its own bar. */}
-              <header className="cv-top" hidden={onWall}>
+              {/* The page of all children and the tree have their own bar. */}
+              <header className="cv-top" hidden={onWall || shell.ledgerShown}>
                 <select
                   className="cv-project"
                   aria-label="Dự án"
@@ -432,7 +432,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     />
                   )}
                   {/* On the canvas the faces themselves are this row. */}
-                  {sidebar === 'rail' && !onCanvas && !onWall && <ShellRail shell={shell} />}
+                  {sidebar === 'rail' && !onCanvas && !onWall && !shell.ledgerShown && (
+                    <ShellRail shell={shell} />
+                  )}
                   {(sidebar === 'docked' || sidebar === 'overlay' || sidebar === 'sheet') && (
                     <ShellSidebar client={client} shell={shell} presentation={sidebar} />
                   )}
@@ -539,7 +541,11 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                           extra={jobCards}
                           orchestra={available ? conductorClient : undefined}
                         />
-                        <div className="cv-dock cv-dock--below">
+                        {/* The tree has the page; a chosen session brings the box back. */}
+                        <div
+                          className="cv-dock cv-dock--below"
+                          hidden={shell.ledgerShown && !chosenSession}
+                        >
                           <ShellComposer client={client} shell={shell} />
                         </div>
                       </>

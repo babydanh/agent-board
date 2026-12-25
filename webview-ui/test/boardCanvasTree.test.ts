@@ -3,8 +3,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type { OrchestraGraph, OrchestraTreeBranch } from '../../core/src/orchestra.js';
-import { TreeDrawing } from '../src/company/canvas/tree/TreeDrawing.js';
-import { layoutFileTree, type TreeRect } from '../src/company/canvas/tree/treeLayout.js';
+import { TreeCanvas } from '../src/company/canvas/tree/TreeCanvas.js';
+import {
+  fitTree,
+  layoutTree,
+  type Limb,
+  shownNames,
+  TREE_FILTERS,
+  trunkX,
+} from '../src/company/canvas/tree/treeGeometry.js';
 import { treeRepos } from '../src/company/canvas/tree/treeRepos.js';
 
 const branch = (name: string, parent?: string, files = 0): OrchestraTreeBranch => ({
@@ -15,9 +22,9 @@ const branch = (name: string, parent?: string, files = 0): OrchestraTreeBranch =
   behind: 0,
   merged: false,
   files: Array.from({ length: files }, (_, i) => ({
-    path: `src/${name}-${i}.ts`,
-    added: 1,
-    removed: i % 2,
+    path: `src/${i % 3}/${name}-${i}.ts`,
+    added: i % 3 === 2 ? 0 : 1,
+    removed: i % 3 === 0 ? 0 : 1,
     uncommitted: i === 0,
   })),
   more: 0,
@@ -27,59 +34,148 @@ const big: OrchestraGraph = {
   base: 'main',
   branches: [
     branch('main'),
-    ...Array.from({ length: 40 }, (_, i) =>
-      branch(`feat/${i}`, i % 3 === 2 ? `feat/${i - 1}` : 'main', 60),
+    ...Array.from({ length: 24 }, (_, i) =>
+      branch(`feat/${i}`, i % 4 === 3 ? `feat/${i - 1}` : 'main', 30),
     ),
   ],
   more: 0,
 };
 
-const overlaps = (a: TreeRect, b: TreeRect) =>
-  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+/** The room one branch's name takes beside its tip, at the drawing's own scale. */
+const NAME = { width: 170, height: 38 };
+const nameBox = (limb: Limb) => ({
+  x: limb.side < 0 ? limb.tip.x - NAME.width : limb.tip.x,
+  y: limb.tip.y - NAME.height / 2,
+});
 
 describe('the tree of a repository', () => {
-  it.each([1440, 768, 375])('lays 40 branches out without overlap at %i wide', (width) => {
-    const tree = layoutFileTree(big, width);
-    const boxes = tree.rows.flatMap((row) => [row.label, ...row.leaves]);
-    expect(tree.rows).toHaveLength(41);
-    for (const [i, a] of boxes.entries()) {
-      expect(a.x).toBeGreaterThanOrEqual(0);
-      expect(a.x + a.width).toBeLessThanOrEqual(width);
-      expect(a.y + a.height).toBeLessThanOrEqual(tree.height);
-      // One assertion per box: hundreds of thousands of them take seconds.
-      expect(boxes.slice(i + 1).find((b) => overlaps(a, b))).toBeUndefined();
-    }
+  it('has a limb for every branch beside the base, and no two names over each other', () => {
+    const tree = layoutTree(big, {});
+    expect(tree.limbs).toHaveLength(24);
+    const boxes = tree.limbs.map(nameBox);
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(Math.abs(a.x - b.x) >= NAME.width || Math.abs(a.y - b.y) >= NAME.height).toBe(true);
   });
 
-  it('puts the base at the foot, a child above what it grew from and on its side', () => {
-    const tree = layoutFileTree(big, 1440);
-    const at = (name: string) => tree.rows.find((row) => row.branch.name === name)!;
-    expect(at('main').label.y).toBeGreaterThan(at('feat/1').label.y);
-    expect(at('feat/2').label.y).toBeLessThan(at('feat/1').label.y);
-    expect(at('feat/2').side).toBe(at('feat/1').side);
-    expect(at('feat/0').side).not.toBe(at('feat/1').side);
-    expect(at('feat/1').leaves.length + at('feat/1').hidden).toBe(60);
+  it('forks from the trunk, and what grew from a branch hangs from it, higher and on its side', () => {
+    const tree = layoutTree(big, {});
+    const limb = (name: string) => tree.limbs.find((one) => one.branch.name === name)!;
+    const [x, y] = limb('feat/2').c;
+    expect(x).toBeCloseTo(trunkX(y));
+    expect(limb('feat/3').side).toBe(limb('feat/2').side);
+    expect(limb('feat/3').tip.y).toBeLessThan(limb('feat/2').tip.y);
+    expect(limb('feat/3').c[0]).not.toBeCloseTo(trunkX(limb('feat/3').c[1]));
+    expect(new Set(tree.limbs.map((one) => one.side))).toEqual(new Set([-1, 1]));
   });
 
-  it('names the sessions of a worktree and each leaf by its file', () => {
+  it('grows a leaf for each changed file, by what happened to it', () => {
+    const tree = layoutTree({ ...big, branches: [branch('main'), branch('a', 'main', 6)] }, {});
+    expect(tree.leaves).toHaveLength(6);
+    expect(tree.leaves.map((leaf) => leaf.kind).sort()).toEqual(
+      ['add', 'del', 'del', 'mod', 'mod', 'open'].sort(),
+    );
+  });
+
+  it('counts what it does not draw: merged branches and the ones git left out', () => {
+    const merged = { ...branch('old', 'main'), merged: true };
+    const tree = layoutTree({ base: 'main', branches: [branch('main'), merged], more: 3 }, {});
+    expect(tree.limbs).toHaveLength(0);
+    expect([tree.merged, tree.more]).toEqual([1, 3]);
+  });
+
+  it('hangs a house for a worktree, lit while a session works there', () => {
+    const graph = {
+      base: 'main',
+      branches: [
+        branch('main'),
+        { ...branch('x', 'main', 1), worktree: '\\W\\x' },
+        { ...branch('y', 'main', 1), worktree: '/w/y' },
+      ],
+      more: 0,
+    };
+    // git and the ledger may spell one folder differently.
+    const tree = layoutTree(graph, { '/w/x': ['Claude 1'] });
+    const lit = tree.limbs.map((limb) => [limb.branch.name, limb.house?.lit, limb.who]);
+    expect(lit).toEqual(
+      expect.arrayContaining([
+        ['x', true, 'Claude 1'],
+        ['y', false, undefined],
+      ]),
+    );
+  });
+
+  it.each([1440, 768, 375])('fits the whole tree into a window %i wide', (width) => {
+    const tree = layoutTree(big, {});
+    const view = fitTree(tree, { width, height: 800 });
+    const left = (-tree.halfWidth - view.x) * view.z + width / 2;
+    const top = (tree.top - view.y) * view.z + 400;
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(top).toBeGreaterThanOrEqual(0);
+  });
+
+  it('leaves out a name that would lie over one already written, the working ones first', () => {
+    const tree = layoutTree(big, {});
+    const all = shownNames(tree, { x: 0, y: 0, z: 1 }, 4000);
+    const far = shownNames(tree, { x: 0, y: 0, z: 0.2 }, 1440);
+    expect(all.size).toBe(24);
+    expect(far.size).toBeGreaterThan(0);
+    expect(far.size).toBeLessThan(24);
+    const graph = { ...big, branches: big.branches.map((b) => ({ ...b })) };
+    graph.branches[20]!.worktree = '/w/busy';
+    const busy = layoutTree(graph, { '/w/busy': ['Claude 1'] });
+    expect(shownNames(busy, { x: 0, y: 0, z: 0.2 }, 1440)).toContain('feat/19');
+  });
+
+  it('writes no name that would run off the window', () => {
+    const tree = layoutTree(big, {});
+    expect(shownNames(tree, fitTree(tree, { width: 375, height: 800 }), 375).size).toBe(0);
+  });
+
+  it('filters by who works, rests, has uncommitted files or changes what another changes', () => {
+    const shared = { path: 'src/same.ts', added: 1, removed: 0, uncommitted: false };
+    const lock = { path: 'package-lock.json', added: 1, removed: 0, uncommitted: false };
     const graph: OrchestraGraph = {
       base: 'main',
-      branches: [branch('main'), { ...branch('feat/x', 'main', 1), worktree: '\\W\\x' }],
-      more: 2,
+      branches: [
+        branch('main'),
+        { ...branch('a', 'main'), files: [shared, lock], worktree: '/w/a' },
+        { ...branch('b', 'main'), files: [shared], worktree: '/w/b' },
+        { ...branch('c', 'main', 1), parent: 'a' },
+        { ...branch('d', 'main'), files: [lock] },
+      ],
+      more: 0,
     };
+    const tree = layoutTree(graph, { '/w/a': ['Claude 1'] });
+    const found = Object.fromEntries(
+      TREE_FILTERS.map((f) => [
+        f.id,
+        tree.limbs
+          .filter(f.has)
+          .map((l) => l.branch.name)
+          .sort(),
+      ]),
+    );
+    expect(found).toEqual({ work: ['a'], idle: ['b'], dirty: ['c'], hit: ['a', 'b'] });
+  });
+
+  it('names each branch and each leaf as something to press', () => {
+    const graph = { ...big, branches: [branch('main'), branch('feat/x', 'main', 1)] };
+    const tree = layoutTree(graph, {});
     const html = renderToStaticMarkup(
-      createElement(TreeDrawing, {
-        graph,
-        width: 1440,
-        sessions: { '/w/x': ['Claude 1'] },
-        // git and the ledger may spell one folder differently.
+      createElement(TreeCanvas, {
+        tree,
+        size: { width: 1440, height: 800 },
+        view: fitTree(tree, { width: 1440, height: 800 }),
+        dim: () => false,
         onBranch: () => {},
         onFile: () => {},
       }),
     );
-    expect(html).toContain('Claude 1');
-    expect(html).toContain('aria-label="src/feat/x-0.ts, +1 −0, chưa commit"');
-    expect(html).toContain('2 nhánh chưa vẽ');
+    expect(html).toContain('feat/x');
+    expect(html).toContain('1 file');
+    expect(html).toContain('>main<');
+    expect(html).toContain('aria-label="src/0/feat/x-0.ts, +1 −0, chưa commit"');
   });
 });
 
