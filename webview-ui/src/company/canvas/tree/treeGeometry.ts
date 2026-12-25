@@ -26,6 +26,8 @@ export interface Limb {
   house?: { x: number; y: number; lit: boolean };
   /** Who works in its worktree. */
   who?: string;
+  /** It goes on from the top of the base as the trunk. */
+  cont?: true;
 }
 
 export interface Leaf {
@@ -46,6 +48,8 @@ export interface Tree {
   twigs: { d: string; hue: number; branch: string }[];
   /** The y of the trunk's top. */
   trunkTop: number;
+  /** Where the base ends: below the top when a branch goes on from it. */
+  mainY: number;
   halfWidth: number;
   top: number;
   bottom: number;
@@ -86,6 +90,7 @@ const MARGIN = { wide: { x: 380, y: 170 }, narrow: { x: 20, y: 80 } };
 /** Twigs and leaves a limb may carry. */
 const TWIGS = 6;
 const LEAVES_PER_TWIG = 22;
+const MOST_ROOTS = 16;
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
@@ -186,6 +191,18 @@ interface Growth {
   seen: Set<string>;
 }
 
+/** The house of its worktree, lit by who works there, and its leaves. */
+function settle(growth: Growth, limb: Limb): void {
+  const { worktree } = limb.branch;
+  const who = worktree ? (growth.who.get(normalizeCheckoutPath(worktree)) ?? []) : [];
+  if (who.length > 0) limb.who = who.join(', ');
+  if (worktree) {
+    const [x, y] = onCurve(limb.c, 0.84);
+    limb.house = { x, y, lit: who.length > 0 };
+  }
+  foliage(growth.tree, limb);
+}
+
 /** One limb and, above it on the same side, all that grew from it. */
 function grow(
   growth: Growth,
@@ -217,9 +234,6 @@ function grow(
     ex,
     ey,
   ];
-  const sessions = branch.worktree
-    ? (growth.who.get(normalizeCheckoutPath(branch.worktree)) ?? [])
-    : [];
   const limb: Limb = {
     branch,
     side,
@@ -228,13 +242,8 @@ function grow(
     hue: sessionFaceHue(branch.name),
     tip: { x: ex, y: ey },
   };
-  if (sessions.length > 0) limb.who = sessions.join(', ');
-  if (branch.worktree) {
-    const [x, y] = onCurve(c, 0.84);
-    limb.house = { x, y, lit: sessions.length > 0 };
-  }
   growth.tree.limbs.push(limb);
-  foliage(growth.tree, limb);
+  settle(growth, limb);
   for (const kid of kids) grow(growth, kid, limb, side, slot);
 }
 
@@ -260,6 +269,7 @@ export function layoutTree(
     leaves: [],
     twigs: [],
     trunkTop: 0,
+    mainY: 0,
     halfWidth: 300,
     top: 0,
     bottom: 120,
@@ -274,14 +284,71 @@ export function layoutTree(
     seen: new Set(),
   };
   const side = () => (growth.taken[0] <= growth.taken[1] ? -1 : 1);
-  for (const root of roots) grow(growth, root, null, side(), 0);
+  const cont = stemOf(roots, children);
+  for (const root of roots) if (root !== cont) grow(growth, root, null, side(), 0);
   // Branches that only name each other as parents still show.
-  for (const branch of live) grow(growth, branch, null, side(), 0);
-  const height = Math.max(...growth.taken, 160) + 26;
-  tree.trunkTop = -height;
-  tree.top = -height - 80;
+  const rest = () => {
+    for (const branch of live) grow(growth, branch, null, side(), 0);
+  };
+  if (!cont) rest();
+  tree.mainY = -(Math.max(...growth.taken, 160) + 26);
+  tree.trunkTop = tree.mainY;
+  if (cont) {
+    tree.trunkTop = stem(growth, cont, tree.mainY);
+    rest();
+  }
+  tree.top = tree.trunkTop - 80;
   tree.halfWidth = Math.max(300, ...tree.limbs.map((limb) => Math.abs(limb.tip.x) + 130));
   return tree;
+}
+
+/** With this many branches of its own, built on the base as it is now, a branch is the trunk. */
+const STEM_KIDS = 3;
+
+function stemOf(
+  roots: readonly OrchestraTreeBranch[],
+  children: ReadonlyMap<string, readonly OrchestraTreeBranch[]>,
+): OrchestraTreeBranch | undefined {
+  const kids = (branch: OrchestraTreeBranch) => children.get(branch.name)?.length ?? 0;
+  const fit = roots.filter((branch) => kids(branch) > STEM_KIDS && branch.behind === 0);
+  return fit.sort((a, b) => kids(b) - kids(a))[0];
+}
+
+/** The branch that goes on as the trunk, its own branches on both sides; returns its top. */
+function stem(growth: Growth, branch: OrchestraTreeBranch, mainY: number): number {
+  const { tree, taken } = growth;
+  growth.seen.add(branch.name);
+  const foot: [number, number] = [trunkX(mainY), mainY];
+  const limb: Limb = {
+    branch,
+    side: 1,
+    c: [...foot, ...foot, ...foot, ...foot],
+    width: 9,
+    hue: sessionFaceHue(branch.name),
+    tip: { x: foot[0], y: mainY },
+    cont: true,
+  };
+  tree.limbs.push(limb);
+  taken.fill(20 - mainY);
+  for (const kid of growth.children.get(branch.name) ?? []) {
+    const side = taken[0] <= taken[1] ? -1 : 1;
+    grow(growth, kid, null, side, 30 - mainY);
+  }
+  const top = -(Math.max(...taken) + 30);
+  limb.tip = { x: trunkX(top), y: top };
+  limb.c = [...foot, ...foot, limb.tip.x, top, limb.tip.x, top];
+  settle(growth, limb);
+  return top;
+}
+
+/** The roots that stand for what was merged: the same for the same count. */
+export function rootCurves(merged: number): Curve[] {
+  return Array.from({ length: Math.min(merged, MOST_ROOTS) }, (_, i) => {
+    const reach = 0.35 + 0.65 * seed(`r${i}`);
+    const d = (60 + 130 * reach) * (i % 2 ? 1 : -1);
+    const s = Math.sign(d);
+    return [s * 4, -4, d * 0.3, 14, d * 0.7, 16 + 26 * reach, d, 30 + 44 * reach];
+  });
 }
 
 /** A zoom changed by a factor, kept where the tree can still be read. */

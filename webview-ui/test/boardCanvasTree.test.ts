@@ -201,3 +201,35 @@ describe('the repositories the tree offers', () => {
     ]);
   });
 });
+
+describe('the branch most work hangs from', () => {
+  const graph = (kids: number, behind = 0): OrchestraGraph => ({
+    base: 'main',
+    branches: [
+      { ...branch('feat/all', undefined, 3), behind },
+      ...Array.from({ length: kids }, (_, i) => branch(`part/${i}`, 'feat/all', 3)),
+    ],
+    more: 0,
+  });
+
+  it('goes on from the top of main as the trunk, with its branches on both sides', () => {
+    const tree = layoutTree(graph(4), {});
+    const [stem, ...kids] = tree.limbs;
+    expect(stem).toMatchObject({ cont: true, branch: { name: 'feat/all' } });
+    expect(stem.c[1]).toBe(tree.mainY);
+    expect(stem.tip).toEqual({ x: trunkX(tree.trunkTop), y: tree.trunkTop });
+    expect(tree.trunkTop).toBeLessThan(tree.mainY);
+    expect(new Set(kids.map((kid) => kid.side))).toEqual(new Set([-1, 1]));
+    for (const kid of kids) {
+      expect(kid.c[1]).toBeLessThan(tree.mainY);
+      expect(kid.c[0]).toBeCloseTo(trunkX(kid.c[1]));
+    }
+  });
+
+  it('is a limb like the others with three branches, or when main moved past it', () => {
+    for (const tree of [layoutTree(graph(3), {}), layoutTree(graph(4, 2), {})]) {
+      expect(tree.limbs.some((limb) => limb.cont)).toBe(false);
+      expect(tree.trunkTop).toBe(tree.mainY);
+    }
+  });
+});

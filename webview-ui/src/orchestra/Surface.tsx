@@ -93,7 +93,7 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
 
   const down = (event: PointerEvent) => {
     press.current = null;
-    if (event.button !== 0 || (event.target as Element).closest('.q, .zoom')) return;
+    if (event.button !== 0 || (event.target as Element).closest('.q')) return;
     press.current = { x: event.clientX, y: event.clientY, dragged: false };
   };
   const drag = (event: PointerEvent) => {
@@ -137,27 +137,30 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
   const zoomBy = (factor: number) => move({ type: 'zoom', factor, ease: true });
 
   return (
-    <div
-      ref={root}
-      className={dragging ? 'canvas drag' : 'canvas'}
-      role="group"
-      aria-label="Canvas. Mũi tên để dời, cộng trừ để phóng, 0 để vừa khung"
-      tabIndex={0}
-      onPointerDown={down}
-      onPointerMove={drag}
-      onLostPointerCapture={() => setDragging(false)}
-      onClickCapture={(event) => {
-        if (press.current?.dragged) event.stopPropagation();
-        press.current = null;
-      }}
-      onKeyDown={keys}
-      onFocus={reveal}
-    >
+    // The controls stand beside the clipped canvas, so a page may move them out over its own panels.
+    <>
       <div
-        className={`world${camera.ease ? ' ease' : ''}${far ? ' far' : ''}`}
-        style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${k})` }}
+        ref={root}
+        className={dragging ? 'canvas drag' : 'canvas'}
+        role="group"
+        aria-label="Canvas. Mũi tên để dời, cộng trừ để phóng, 0 để vừa khung"
+        tabIndex={0}
+        onPointerDown={down}
+        onPointerMove={drag}
+        onLostPointerCapture={() => setDragging(false)}
+        onClickCapture={(event) => {
+          if (press.current?.dragged) event.stopPropagation();
+          press.current = null;
+        }}
+        onKeyDown={keys}
+        onFocus={reveal}
       >
-        {children}
+        <div
+          className={`world${camera.ease ? ' ease' : ''}${far ? ' far' : ''}`}
+          style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${k})` }}
+        >
+          {children}
+        </div>
       </div>
       <div className="zoom">
         <button type="button" className="ic" aria-label="Thu nhỏ" onClick={() => zoomBy(ZOOM_OUT)}>
@@ -175,6 +178,6 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
           <Icon name="plus" />
         </button>
       </div>
-    </div>
+    </>
   );
 }

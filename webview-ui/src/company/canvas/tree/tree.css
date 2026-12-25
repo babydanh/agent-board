@@ -69,6 +69,10 @@
   stop-color: var(--color-accent);
   stop-opacity: 0;
 }
+.cv-tree-wood .root {
+  fill: var(--color-accent);
+  opacity: 0.26;
+}
 .cv-tree-wood .base {
   fill: var(--color-accent);
 }
