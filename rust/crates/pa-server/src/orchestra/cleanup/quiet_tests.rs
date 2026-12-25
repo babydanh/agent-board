@@ -12,20 +12,21 @@ fn record(pid: u32, status: &str, minutes: i64) -> claude::Record {
         folder: "/work".to_owned(),
         status: status.to_owned(),
         since: NOW - minutes * 60_000,
+        written: NOW - minutes * 60_000,
     }
 }
 
 #[test]
 fn only_an_idle_session_without_a_command_can_be_ticked() {
     let table = parse_ps(
-        "  10 1 1000 claude
-         11 1 1000 node /usr/lib/claude-code/cli.js
-         12 1 1000 claude --resume x
-         13 1 1000 claude
-         130 13 500 /bin/bash -c source /h/.claude/shell-snapshots/s.sh && eval 'npm run dev'
-         14 1 1000 vim notes
-         15 1 1000 claude
-         101 10 2000 node mcp-server.js",
+        "  10 1 1000 1-00:00:00 claude
+         11 1 1000 1-00:00:00 node /usr/lib/claude-code/cli.js
+         12 1 1000 1-00:00:00 claude --resume x
+         13 1 1000 1-00:00:00 claude
+         130 13 500 1-00:00:00 /bin/bash -c source /h/.claude/shell-snapshots/s.sh && eval 'npm run dev'
+         14 1 1000 1-00:00:00 vim notes
+         15 1 1000 1-00:00:00 claude
+         101 10 2000 1-00:00:00 node mcp-server.js",
     );
     let records = [
         record(10, "idle", 90),
@@ -51,6 +52,18 @@ fn only_an_idle_session_without_a_command_can_be_ticked() {
         ],
         "the number of 14 went to another program, 15 is not quiet for long"
     );
+}
+
+#[test]
+fn a_record_older_than_the_process_of_its_number_is_not_that_session() {
+    // The computer went off; after it started again the number is another Claude's.
+    let table = parse_ps("10 1 1000 01:00 claude\n11 1 1000 2-03:04:05 claude");
+    let records = [record(10, "idle", 90), record(11, "idle", 90)];
+    let shown: Vec<_> = quiet(&records, &table, NOW)
+        .into_iter()
+        .map(|(pid, _)| pid)
+        .collect();
+    assert_eq!(shown, [11]);
 }
 
 #[test]
