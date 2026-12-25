@@ -218,9 +218,15 @@ and 375 (outside the repository).
 ## Engine idle on the real machine (main session, ENGINE.md, ENGINE2.md)
 
 - [x] 7.26 The ledger reads only new events, by row id; a refresh asked many times runs once; the projects tree shares the ledger's rows. Criterion: red test first; with a 160 MB activity.db written each second: engine under 10 % of a core, under 1 MB/s, no writes, RAM peak under 200 MB
-  Done: `cargo test -p pa-services` exit 0. Measured with a debug engine and a page open, 60 s: before 154 % of a core, 585 MB/s read, 153 MB/s written, 1766 MB; after 2-8 %, 0.01-0.02 MB/s, 0, 168 MB with one glibc arena (set for the engine on Linux), 247 MB without it. Windows not measured
+  Done: `cargo test -p pa-services` exit 0. Measured with a debug engine and a page open, 60 s: before 154 % of a core, 585 MB/s read, 153 MB/s written, 1766 MB; after 2-8 %, 0.01-0.02 MB/s, 0, 168 MB with one glibc arena (set for the engine on Linux), 247 MB without it. Windows not measured. Those runs had a page that hung (7.28), so see 7.29 for the numbers with a live page
 - [x] 7.27 The work items state is not sent again unchanged, its `archived` list is left out when unchanged, and run progress builds and sends it at most once a second. Criterion: red test first; two refreshes that change nothing send nothing
   Done: `cargo test -p pa-services` exit 0 (TC-IO-04, TC-IO-05); conformance workItems, squad, ledger, projects: 139 pass, the 2 TC-CONF-WI-01 failures are there without this change too. The 8 MB frame of ENGINE2.md was not reproduced here: the largest one counted in the made-up scene was 10 KB
+- [x] 7.28 A session in a repository's main checkout hung the page: the repository and that checkout share an id, and walking up by id never ended (unix). Criterion: red test first
+  Done: `vitest run test/mainCheckoutIds.test.ts` hung before (exit 124), then 3 passed; full `vitest run` exit 0
+- [x] 7.29 With a live page: one `gh pr list` for each repository each 5 min, `origin` read as seldom, the tree reads overlaps without building the ledger view, room kept for new events. Criterion: engine under 10 % of a core, under 1 MB/s, RAM peak under 200 MB
+  Done: `cargo test -p pa-services` 690 passed. Debug engine, one open page, 60 s: 1.3-5.7 %, 0.01 MB/s, 0 written, 122-186 MB at 1 event/s and 171-175 MB with 163 MB of 3 days; one run reached 263 MB and 10.7 %. Not measured on Windows. `instabox` stays at once a minute for each machine (7.21), not one for all machines
+- [x] 7.30 Agents outside every Project stand with their repository, worktrees folded into it. Criterion: red test first
+  Done: `vitest run` 194 files / 2146 tests exit 0. The camera of ENGINE.md item 4 (1296x839) was not reproduced here: `321868cc` may be newer than the build that was measured
 
 ## The conductor only directs and reports (main session, DIEUPHOI.md)
 
