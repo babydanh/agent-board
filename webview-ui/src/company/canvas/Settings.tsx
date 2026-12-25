@@ -168,7 +168,8 @@ function Session({ defaults, change, machines }: SessionProps) {
   );
 }
 
-const MAX_AT_ONCE = 8;
+/** The server takes no more. */
+const MAX_AT_ONCE = 3;
 
 /** Children at once on each machine. */
 function Limits() {

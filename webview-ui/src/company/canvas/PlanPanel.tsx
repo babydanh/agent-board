@@ -9,6 +9,7 @@ import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orch
 import type { Command, OrchestraClient } from '../../orchestra/client.js';
 import { pressedMachines } from './planRows.js';
 import { PlanView } from './PlanView.js';
+import { useRoute } from './route.js';
 
 interface Props {
   client: OrchestraClient;
@@ -61,7 +62,10 @@ const picked = (models: Record<string, string>) =>
 export function PlanPanel({ client, orchestra, onClose }: Props) {
   const plan = orchestra.plan!;
   // A part taken out leaves the same plan: the parts that are left are what was asked about.
-  const asked = `${plan.planId} ${plan.parts.map((part) => part.jobId).join()}`;
+  // Nor does it outlive a change of where work runs or of a machine's switch.
+  const route = useRoute();
+  const where = `${route?.mode} ${JSON.stringify(route?.slots)}`;
+  const asked = `${plan.planId} ${plan.parts.map((part) => part.jobId).join()} ${where}`;
   const { preview, error, chosen, fresh, move, refresh } = usePreview(client, orchestra.id, asked);
   const [models, setModels] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);

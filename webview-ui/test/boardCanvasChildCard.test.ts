@@ -117,6 +117,26 @@ describe("a child's card", () => {
     expect(push).toContain('Cho đẩy<');
   });
 
+  it('gives no yes on the card for a command it cannot show whole', () => {
+    const ask = {
+      id: 'a',
+      kind: 'permission' as const,
+      text: 'Cho chạy lệnh này?',
+      options: [],
+      multi: false,
+    };
+    for (const detail of [
+      'echo "lời nhắn rất dài" && rm -rf build/cache',
+      'git log\nrm -rf build',
+      'echo **a**',
+    ]) {
+      const html = markup({ state: 'ask', ask: { ...ask, detail } });
+      expect(html).not.toContain('Cho chạy<');
+      expect(html).toContain('Xem lệnh<');
+      expect(html).toContain('>Không<');
+    }
+  });
+
   it('drops the class name of an error before its words', () => {
     const html = markup({ state: 'failed', error: 'CloudControlError: Máy chưa có kho' });
     expect(html).toContain('>Máy chưa có kho<');
