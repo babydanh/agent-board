@@ -123,12 +123,20 @@ impl Conductor {
     }
 
     /// The answer to a request that would start a child; `None` for any other request.
-    pub(super) fn gate_child(&mut self, request_id: &str, request: &Value) -> Option<Vec<Effect>> {
+    pub(super) fn gate_child(
+        &mut self,
+        request_id: &str,
+        request: &mut Value,
+    ) -> Option<Vec<Effect>> {
         let tool = request["tool_name"].as_str()?;
         // A child of a child belongs to a part that was let start.
         let nested = !request["agent_id"].is_null();
         if self.consent.ask && !nested && (tool == SENDS || tool == SCRIPTS) {
             return self.gate_other(request_id, request, tool);
+        }
+        // With the question off, waking a child at rest still takes a place.
+        if tool == SENDS && !nested {
+            return self.full_to_wake(request_id, request);
         }
         if !STARTS.contains(&tool) {
             return None;
@@ -153,6 +161,8 @@ impl Conductor {
         let mut input = request["input"].clone();
         if !nested && let Some(model) = self.chosen_model(&input) {
             input["model"] = Value::String(model);
+            // Who answers the user's own question replies with this input.
+            request["input"] = input.clone();
         }
         if !nested {
             // A press lets each part start once.
@@ -180,6 +190,19 @@ impl Conductor {
         }
         self.show_held();
         Some(self.write(question::deny(request_id, NO_PLACE)))
+    }
+
+    fn full_to_wake(&mut self, request_id: &str, request: &Value) -> Option<Vec<Effect>> {
+        let to = request["input"]["to"].as_str()?;
+        let theirs = self
+            .jobs
+            .iter()
+            .find(|job| job.task.as_deref() == Some(to) || job.wire.title == to)?;
+        if theirs.wire.state.is_active() {
+            return None;
+        }
+        let title = theirs.wire.title.clone();
+        self.full(request_id, request, &[title])
     }
 
     fn chosen_model(&self, input: &Value) -> Option<String> {

@@ -20,6 +20,8 @@ impl Conductor {
     pub fn stop_job(&mut self, id: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
         let job = self.jobs.iter_mut().find(|job| job.wire.id == id);
         let job = job.ok_or(NO_JOB)?;
+        // A stopped part asks to push nothing.
+        job.wire.consent = None;
         // Another machine has it: what follows it there closes the session.
         if job.wire.machine.is_some()
             && !matches!(

@@ -598,3 +598,80 @@ fn a_part_the_user_stops_no_longer_waits_for_a_place() {
     all[0].stop_job(&id, 5).unwrap_or_default();
     assert_eq!(hand_out(&mut all, 3, 6).len(), 0);
 }
+
+#[test]
+fn a_place_kept_for_a_child_that_never_came_is_given_back() {
+    for ends in ["turn", "process"] {
+        let (c, generation) = pressed_here();
+        let mut all = [c];
+        assert_eq!(hand_out(&mut all, 1, 4).len(), 0);
+        asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+        assert_eq!(all[0].occupied(), 1);
+        if ends == "turn" {
+            feed(&mut all[0], generation, &done());
+        } else {
+            all[0].exited(generation, "", 5);
+        }
+        assert_eq!(all[0].occupied(), 0, "after the {ends}");
+    }
+}
+
+#[test]
+fn a_closing_program_is_not_told_to_start_a_waiting_part() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    assert_eq!(hand_out(&mut all, 0, 4).len(), 0);
+    asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+    feed(&mut all[0], generation, &done());
+    assert!(!all[0].tick(10_000, 0).is_empty(), "it closes when idle");
+    assert_eq!(hand_out(&mut all, 1, 10_001).len(), 0);
+    assert_eq!(job(&all[0], "Sửa lỗi").state, JobState::Wait);
+}
+
+#[test]
+fn a_child_at_rest_is_not_woken_past_the_limit_with_the_question_off() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    all[0].set_ask_plan(false);
+    assert_eq!(hand_out(&mut all, 1, 4).len(), 0);
+    asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+    feed(&mut all[0], generation, &started("Sửa lỗi", "t1"));
+    feed(&mut all[0], generation, &finished("t1"));
+    asks_to_start(&mut all[0], generation, "Agent", &child("Chạy test"));
+    let wake = json!({ "to": "t1", "message": "làm tiếp" });
+    assert_eq!(
+        asks_to_start(&mut all[0], generation, "SendMessage", &wake),
+        "deny"
+    );
+}
+
+#[test]
+fn a_stopped_part_offers_no_push() {
+    let (mut c, _, id) = pressed();
+    let mut waiting = there(&id, JobState::Wait, "chờ");
+    waiting.consent = Some("cloud/danh3-x".to_owned());
+    c.remote(&waiting, 4);
+    assert!(job(&c, "Chạy test").consent.is_some());
+    c.stop_job(&id, 5).unwrap_or_default();
+    assert_eq!(job(&c, "Chạy test").consent, None);
+}
+
+#[test]
+fn the_chosen_model_stays_when_the_users_own_rule_asks() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    let first = job(&c, "Sửa lỗi").id;
+    let models = [(first, "haiku".to_owned())].into_iter().collect();
+    assert!(c.choose_models(&id, &models).is_ok());
+    assert!(c.approve(&id, &[], 3).is_ok());
+    let request = json!({ "type": "control_request", "request_id": "r2", "request":
+        { "subtype": "can_use_tool", "tool_name": "Agent", "input": child("Sửa lỗi"), "tool_use_id": "u2",
+          "decision_reason_type": "rule", "decision_reason_rule_source": "userSettings" } });
+    feed(&mut c, generation, &request);
+    let view = c.view();
+    let asked = view.jobs.into_iter().find_map(|job| job.ask).or(view.ask);
+    let ask = asked.unwrap_or_else(|| panic!("nothing asked"));
+    let words = written(&c.answer(&ask.id, &["allow".to_owned()]).unwrap_or_default());
+    assert!(words.contains("haiku"), "{words}");
+}

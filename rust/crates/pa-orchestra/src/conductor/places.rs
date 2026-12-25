@@ -39,6 +39,8 @@ impl Places {
         let free = (self.room as usize).saturating_sub(taken);
         // A call without a name still starts one child.
         if titles.len().max(1) > free {
+            // A part waits or has a place, never both.
+            self.starting.retain(|one| !kept(one));
             for title in titles {
                 if !self.held.contains(title) {
                     self.held.push(title.clone());
@@ -65,6 +67,11 @@ impl Places {
     /// The starting call failed.
     pub(super) fn failed(&mut self, tool_use: &str) {
         self.starting.retain(|(by, _)| by != tool_use);
+    }
+
+    /// The turn or the program is over: who has not started by now is not coming.
+    pub(super) fn release(&mut self) {
+        self.starting.clear();
     }
 
     /// The user dropped or stopped this part.
@@ -107,6 +114,10 @@ impl Conductor {
 
     /// Says which waiting parts may start now; nothing when none may.
     fn call_held(&mut self, now: i64) -> Vec<Effect> {
+        // A closing program takes no more work; its exit is followed by another hand out.
+        if self.process.as_ref().is_some_and(|p| p.closing) {
+            return Vec::new();
+        }
         let free = self.places.room.saturating_sub(self.occupied()) as usize;
         let count = free.min(self.places.held.len());
         if count == 0 {

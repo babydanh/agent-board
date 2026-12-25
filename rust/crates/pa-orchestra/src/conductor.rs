@@ -753,6 +753,7 @@ impl Conductor {
     fn end_all(&mut self, state: JobState, now: i64) {
         self.asks.clear();
         self.owners.clear();
+        self.places.release();
         let planned = self.consent.pending().is_some();
         for at in 0..self.jobs.len() {
             let job = &mut self.jobs[at];
@@ -1153,13 +1154,14 @@ impl Conductor {
         let Some(request_id) = event["request_id"].as_str() else {
             return Vec::new();
         };
-        let request = &event["request"];
+        let mut request = event["request"].clone();
         if request["subtype"] != "can_use_tool" {
             return self.write(question::unsupported(request_id));
         }
-        if let Some(answer) = self.gate_child(request_id, request) {
+        if let Some(answer) = self.gate_child(request_id, &mut request) {
             return answer;
         }
+        let request = &request;
         if !permission::needs_user(request) {
             return self.write(question::allow(request_id, &request["input"]));
         }
@@ -1192,6 +1194,7 @@ impl Conductor {
         };
         process.busy = false;
         process.since = now;
+        self.places.release();
         if event["startup_failure_reason"] == "resume_target_not_found" {
             // Claude forgot the conversation: the same messages open a new one.
             let mut again = std::mem::take(&mut process.unconfirmed);

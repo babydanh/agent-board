@@ -565,7 +565,7 @@ impl Service {
         Ok(id)
     }
 
-    fn remove(&self, id: &str) -> Result<(), String> {
+    fn remove(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let mut state = lock(&self.state);
         let at = state.conductors.iter().position(|c| c.id() == id);
         let at = at.filter(|_| !state.closed).ok_or(NO_CONDUCTOR)?;
@@ -577,6 +577,8 @@ impl Service {
         if let Some(process) = state.processes.remove(id) {
             state.ending.push(process.into_task());
         }
+        // Its places are free now.
+        self.share_places(&mut state);
         drop(state);
         self.unsaved.notify_one();
         self.ring();

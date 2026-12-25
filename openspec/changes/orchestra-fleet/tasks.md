@@ -199,3 +199,10 @@ and 375 (outside the repository).
 - [x] 7.19 No child process outlives the app after SIGTERM or SIGKILL; Windows noted as not checked. Criterion: a test with a real process
   - After: nothing
   - Done: Linux asks for SIGTERM when the app ends. `cargo test -p pa-os --test orphans` seen failing (2 failed) then 3 passed, exit 0; with the real `claude` against the mock API, after SIGTERM and after SIGKILL of the app no process was left under the test folders. Windows relies on the existing kill-on-close job, not checked; macOS is not covered for a forced kill.
+
+## Idle cost on the real machine (main session, LAG.md) — before everything else
+
+- [ ] 7.20 Idle paint: every living wire counts (jobs, Board sessions, remote children); the flow is cheap or still; nothing moves in an unfocused or hidden window, or a few seconds after the last news. Criterion: red test first; CPU of renderer + GPU with 15 sessions and 10 children at 1920x1080 under 10 % of a core unfocused, under 25 % focused
+- [ ] 7.21 Idle engine: child processes merged and remembered, instabox/gh at most once a minute per machine, nothing without a viewing page. Criterion: fake-command counter under 15 children per 30 s, engine under 10 % of a core
+- [ ] 7.22 Real data: the first opening fits or starts at the first project's top; Board sessions are grouped by the real repository of their folder (worktrees fold into the origin). Criterion: tests
+
