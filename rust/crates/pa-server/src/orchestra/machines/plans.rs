@@ -31,6 +31,7 @@ const EVERY: Duration = Duration::from_secs(20);
 const MAX_LIMIT: u32 = 3;
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
 const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
+const MOVED_HERE: &str = "Bạn chọn";
 const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
 const MAX_FREE_GB: u32 = 64;
 const MAX_CONDUCTORS_AT_ONCE: u32 = 8;
@@ -104,6 +105,26 @@ fn one_model(jobs: &[String], chosen: &BTreeMap<String, String>) -> Result<Optio
         return Err(TWO_MODELS.to_owned());
     }
     Ok(first.cloned())
+}
+
+/// Why each part of `here` stays on this computer: the app's own reason when it would have put it
+/// here too, else the user moved it. A press names every part, so the names alone tell nothing.
+fn why_here(auto: Vec<Placed>, here: &[String]) -> Vec<(String, String, String)> {
+    let mut why: HashMap<String, String> = auto
+        .into_iter()
+        .filter(|group| group.machine.is_none())
+        .flat_map(|group| {
+            let reason = group.reason;
+            let ids = group.job_ids.into_iter();
+            ids.map(move |job| (job, reason.clone()))
+        })
+        .collect();
+    here.iter()
+        .map(|job| {
+            let reason = why.remove(job).unwrap_or_else(|| MOVED_HERE.to_owned());
+            (job.clone(), String::new(), reason)
+        })
+        .collect()
 }
 
 fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
@@ -359,31 +380,29 @@ impl Routes {
         }
     }
 
+    /// Where the app would put the parts with nothing moved by hand.
+    fn by_itself(&self, orchestra: &Orchestra, plan: &Plan, machines: &[String]) -> Vec<Placed> {
+        let choice = Choice {
+            mode: self.mode_of(orchestra),
+            home_short: self.context.service.home_short(),
+            ..Choice::default()
+        };
+        route(&plan.parts, &self.places(machines), &choice)
+    }
+
     /// Parts the user brought to this computer while memory is short start all the same.
-    fn keep_by_hand(
-        &self,
-        orchestra: &Orchestra,
-        plan: &Plan,
-        machines: &[String],
-        chosen: &BTreeMap<String, String>,
-    ) {
+    fn keep_by_hand(&self, orchestra: &str, why: &[(String, String, String)]) {
         if !self.context.service.home_short() {
             return;
         }
-        let by_itself = Choice {
-            mode: self.mode_of(orchestra),
-            home_short: true,
-            ..Choice::default()
-        };
-        let auto = route(&plan.parts, &self.places(machines), &by_itself);
-        let moved: Vec<String> = auto
-            .into_iter()
-            .filter(|group| group.machine.is_some())
-            .flat_map(|group| group.job_ids)
-            .filter(|job| chosen.get(job).map(String::as_str) == Some(HOME))
+        let moved: Vec<String> = why
+            .iter()
+            .filter(|(_, _, reason)| reason == MOVED_HERE)
+            .map(|(job, ..)| job.clone())
             .collect();
-        let service = &self.context.service;
-        service.chose_home(&orchestra.id, &moved, "Bạn chọn");
+        self.context
+            .service
+            .chose_home(orchestra, &moved, MOVED_HERE);
     }
 
     async fn run(&self, run: Run) -> Result<(), String> {
@@ -402,12 +421,10 @@ impl Routes {
         }
         let mut remote = Vec::new();
         let mut records = Vec::new();
+        let mut here = Vec::new();
         for group in placed {
             let Some(machine) = group.machine else {
-                // Its card says why it is here while it waits.
-                for job in group.job_ids {
-                    remote.push((job, String::new(), group.reason.clone()));
-                }
+                here.extend(group.job_ids);
                 continue;
             };
             let project = project
@@ -448,11 +465,13 @@ impl Routes {
                 left_behind: Vec::new(),
             });
         }
+        let kept = why_here(self.by_itself(&orchestra, &plan, &machines), &here);
+        remote.extend(kept.iter().cloned());
         // The press is used up here: a second one is refused, and nothing was sent yet.
         self.context
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
-        self.keep_by_hand(&orchestra, &plan, &machines, &run.machines);
+        self.keep_by_hand(&orchestra.id, &kept);
         self.parts.add(records);
         Ok(())
     }
@@ -641,6 +660,38 @@ impl Feature for Routes {
 #[cfg(test)]
 mod message_tests {
     use super::{messages, same_parts};
+
+    #[test]
+    fn a_press_never_writes_that_the_user_chose_this_computer_for_a_part_left_to_the_app() {
+        let part = |job: &str, home: bool| pa_orchestra::wire::PlanPart {
+            job_id: job.to_owned(),
+            title: job.to_owned(),
+            after: Vec::new(),
+            files: Vec::new(),
+            heavy: false,
+            home,
+            task: String::new(),
+        };
+        let place = |machine: &str| super::Place {
+            machine: machine.to_owned(),
+            on: true,
+            free: 3,
+        };
+        let short = super::Choice {
+            home_short: true,
+            ..super::Choice::default()
+        };
+        // j1 needs this computer; j2 would leave it, and the user brought it home.
+        let parts = [part("j1", true), part("j2", false)];
+        let auto = super::route(&parts, &[place(""), place("danh3")], &short);
+        let here = ["j1".to_owned(), "j2".to_owned()];
+        let why = super::why_here(auto, &here);
+        // What memory holds back is what does not say "Bạn".
+        assert_eq!(why.len(), 2, "{why:?}");
+        assert_eq!((why[0].0.as_str(), why[0].1.as_str()), ("j1", ""));
+        assert!(!why[0].2.starts_with("Bạn"), "{why:?}");
+        assert_eq!(why[1].2, "Bạn chọn");
+    }
 
     #[test]
     fn parts_sharing_one_session_cannot_ask_for_two_models() {
