@@ -72,7 +72,7 @@ function useChecks(client: OrchestraClient, folder: string | null): Check[] | un
   return [
     ...engines.map((engine) => ({
       name: engine.name,
-      ok: engine.installed,
+      ok: engine.installed && !engine.signedOut,
       words: engine.note ?? (engine.installed ? (engine.version ?? 'đã cài') : 'chưa cài'),
     })),
     ...(folder === null

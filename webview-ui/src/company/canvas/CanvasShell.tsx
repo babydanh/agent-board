@@ -62,6 +62,7 @@ import { type PlanReasons, withReasons } from './planRows.js';
 import { RouteProvider } from './routeContext.js';
 import { Settings } from './Settings.js';
 import { SidePanel } from './SidePanel.js';
+import { SignInNote } from './SignInNote.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
 
@@ -423,6 +424,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   inHeader
                 />
               </header>
+              {available && <SignInNote client={conductorClient} />}
               {/* Who asks is on the canvas, in its lane, and in the count above. */}
               <ShellNotices
                 client={client}

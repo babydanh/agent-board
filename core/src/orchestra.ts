@@ -286,6 +286,8 @@ export interface OrchestraEngineInfo {
   id: OrchestraEngine;
   name: string;
   installed: boolean;
+  /** It is there and nobody is signed in to it. */
+  signedOut?: boolean;
   version?: string;
   /** What the user should do, or what this engine cannot do here. */
   note?: string;

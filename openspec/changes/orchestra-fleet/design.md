@@ -74,3 +74,16 @@ removed the login variable). omp was not run.
 | Has the Mac the agent, a login and a sleep setting? | already checked on 2026-12-25, below | No agent and no login: the Mac is delivered as code and a readiness check. |
 
 No fallback is needed for the first three.
+
+## Signing in when the app is opened from the Start menu (ORC3 item 5)
+
+A program started from the Start menu or at boot does not get the variables a terminal sets, so a
+login that lives only in such a variable is not seen and every conductor reports `signed_out`. The
+app asks `claude auth status` as the page opens, reads only `loggedIn` and `authMethod`, and says in
+one line what to do.
+
+The lasting way, proposed: run `claude auth login` once on that computer (from the app's Terminal
+page or any terminal). Claude Code then keeps the login in its own store, which every program of
+that user reads, however it was started. A user who must use a key variable can set it for their
+Windows account, so the Start menu passes it on. The app itself does not ask for, read, copy or
+store any key.
