@@ -30,6 +30,21 @@ describe('the first look at a crowded canvas', () => {
   });
 });
 
+describe('the first look with the plan open', () => {
+  const open = { type: 'fit' as const, box: { width: 900, height: 600 }, reserved: 116 };
+
+  it('shows the whole picture from its top when no room is left beside the plan', () => {
+    const seen = camera(at, { ...open, list: false, floor: 1, beside: stage.width - 300 });
+    expect(seen.k).toBeLessThan(1);
+    expect(open.box.width * seen.k).toBeLessThanOrEqual(stage.width);
+    expect([seen.y, seen.far]).toEqual([24, false]);
+  });
+
+  it('keeps the reading size where the plan leaves room beside it', () => {
+    expect(camera(at, { ...open, list: false, floor: 1, beside: 100 }).k).toBe(1);
+  });
+});
+
 describe('shownProject', () => {
   const nodes = [{ id: 'shop', kind: 'project' as const, name: 'shop' }];
   it('drops a choice whose project is gone, so the canvas is never stuck empty', () => {

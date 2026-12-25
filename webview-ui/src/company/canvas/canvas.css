@@ -2057,7 +2057,7 @@
 }
 .cv-lead-open {
   display: flex;
-  gap: 12px;
+  gap: 11px;
   align-items: center;
   min-width: 0;
   padding: 0;
@@ -2073,6 +2073,11 @@
 }
 .cv-lead .cv-name {
   font-size: 18px;
+}
+/* The longest thing it says of itself, "chờ duyệt kế hoạch", fits on the card. */
+.cv-lead .cv-state {
+  font-size: 13px;
+  white-space: nowrap;
 }
 .cv-lead-foot {
   display: flex;

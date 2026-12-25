@@ -184,7 +184,8 @@ export const ChildCard = memo(function ChildCard(props: Props) {
           {model !== null && <em title={note ?? undefined}>{model}</em>}
           <span>
             {job.state === 'wait' && job.reason !== undefined ? (
-              <i title={job.reason}>{job.reason}</i>
+              // The first ground fits the card; all of them are said on hover and in the panel.
+              <i title={job.reason}>{job.reason.split(' · ')[0]}</i>
             ) : job.branch === undefined ? null : (
               <>
                 <Icon name="house" />

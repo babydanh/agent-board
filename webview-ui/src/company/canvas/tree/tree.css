@@ -257,7 +257,7 @@
   gap: 2px;
   padding: 4px;
   overflow-x: auto;
-  background: var(--color-panel);
+  background: var(--color-well);
   border-radius: 12px;
 }
 .cv-tree-repos button {

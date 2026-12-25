@@ -63,19 +63,23 @@ function fit(state: Camera, fitted: Extract<CameraAction, { type: 'fit' }>): Cam
     return { ...shown, k, x: (size.width - box.width * k) / 2, y: LIST_TOP };
   }
   const width = size.width - beside >= BESIDE_LEAST ? size.width - beside : size.width;
+  // A panel with no room beside it lies over the picture: all of it is shown, from the top, as
+  // the mock-up does, and the panel is what gets read.
+  const covered = beside > 0 && width === size.width;
+  const least = covered ? ZOOM_MIN : floor;
   // A floor the caller chose stands in for the usual one, also when it is lower.
-  const zoom = fitZoom(box, { width, height: size.height }, reserved, floor || undefined);
+  const zoom = fitZoom(box, { width, height: size.height }, reserved, least || undefined);
   // Big titles change the heights, so the caller lays out and fits again. Auto-fit never
   // switches back by itself: the two layouts could take turns for ever.
-  if (!far && floor === 0 && zoom < FAR_BELOW) return { ...state, far: true };
+  if (!far && least === 0 && zoom < FAR_BELOW) return { ...state, far: true };
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
   const middle = (width - box.width * k) / 2;
-  const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;
+  const x = least > 0 ? Math.max(LIST_MARGIN, middle) : middle;
   const room = size.height - reserved;
   const around = (height: number) => Math.max(LIST_MARGIN, (height - box.height * k) / 2);
   // With more below, the picture starts at its top rather than around its first part. A phone
   // shows little else, so there the first part takes the middle all the same.
-  const middled = size.width < NARROW_STAGE || tall * k <= room;
+  const middled = !covered && (size.width < NARROW_STAGE || tall * k <= room);
   const y = middled ? around(room) : LIST_MARGIN;
   return { ...shown, k, x, y };
 }
