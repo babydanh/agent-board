@@ -150,6 +150,14 @@ export function folderGroups(files: readonly OrchestraTreeFile[], most: number) 
 /** A crown twig without a leaf yet, as long as the mock-up's. */
 const CROWN_REACH = 68;
 
+/** The stem carries most of the work: every file, shared evenly among its twigs, folder by folder. */
+function crownGroups(files: readonly OrchestraTreeFile[]): OrchestraTreeFile[][] {
+  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+  const count = Math.min(CROWN_TWIGS, sorted.length);
+  const at = (i: number) => Math.floor((i * sorted.length) / count);
+  return Array.from({ length: count }, (_, i) => sorted.slice(at(i), at(i + 1)));
+}
+
 const kindOf = (file: OrchestraTreeFile): LeafKind => {
   if (file.uncommitted) return 'open';
   if (file.removed === 0) return 'add';
@@ -171,7 +179,7 @@ function sprout(limb: Limb, at: number, of: number): [number, number, number] {
 /** Twigs along a limb, and the leaves along each. */
 function foliage(tree: Tree, limb: Limb): void {
   const { files: changed } = limb.branch;
-  const groups = folderGroups(changed, limb.cont ? CROWN_TWIGS : TWIGS);
+  const groups = limb.cont ? crownGroups(changed) : folderGroups(changed, TWIGS);
   groups.forEach((files, at) => {
     const [x, y, angle] = sprout(limb, at, groups.length);
     const shown = files.slice(0, LEAVES_PER_TWIG);
