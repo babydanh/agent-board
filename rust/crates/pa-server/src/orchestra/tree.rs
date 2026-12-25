@@ -198,12 +198,18 @@ fn base_of(heads: &[Head]) -> Option<&Head> {
     named.or_else(|| heads.first())
 }
 
-async fn branch(dir: &Path, head: &Head, base: &Head) -> Result<Branch, String> {
+/// The commit a branch is read against: its parent's, so a limb carries only its own files.
+fn from_of<'a>(parent: Option<&str>, heads: &'a [Head], base: &'a Head) -> &'a str {
+    let named = |name| heads.iter().find(|one| !one.detached && one.name == name);
+    &parent.and_then(named).unwrap_or(base).commit
+}
+
+async fn branch(dir: &Path, head: &Head, base: &Head, from: &str) -> Result<Branch, String> {
     let range = format!("{}...{}", base.commit, head.commit);
     let counts = text(dir, &["rev-list", "--left-right", "--count", &range]).await?;
     let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
     let (behind, ahead) = (counts.next().unwrap_or(0), counts.next().unwrap_or(0));
-    let mut files = files(dir, head, &base.commit).await?;
+    let mut files = files(dir, head, from).await?;
     let more = files.len().saturating_sub(MAX_FILES);
     files.truncate(MAX_FILES);
     Ok(Branch {
@@ -249,8 +255,10 @@ pub(super) async fn graph(dir: &Path) -> Result<Graph, String> {
     let mut branches = Vec::new();
     let mut room = MAX_PATHS;
     for head in &heads {
-        let mut found = branch(dir, head, &base).await?;
-        found.parent = parent_of(head, &heads, &base.name, &parents);
+        let parent = parent_of(head, &heads, &base.name, &parents);
+        let from = from_of(parent.as_deref(), &heads, &base);
+        let mut found = branch(dir, head, &base, from).await?;
+        found.parent = parent;
         fit(&mut found, &mut room);
         branches.push(found);
     }
@@ -270,7 +278,10 @@ pub(super) async fn diff(ask: &OfFile) -> Result<Diff, String> {
         .iter()
         .find(|head| head.name == ask.branch)
         .ok_or(NOT_THERE)?;
-    let files = files(dir, head, &base.commit).await?;
+    let parents = first_parents(dir, &heads).await?;
+    let parent = parent_of(head, &heads, &base.name, &parents);
+    let from = from_of(parent.as_deref(), &heads, base);
+    let files = files(dir, head, from).await?;
     let file = files
         .iter()
         .find(|file| file.path == ask.path)
@@ -278,11 +289,11 @@ pub(super) async fn diff(ask: &OfFile) -> Result<Diff, String> {
     if names_secret(&file.path) {
         return Err(SECRET.to_owned());
     }
-    let range = format!("{}...{}", base.commit, head.commit);
+    let range = format!("{from}...{}", head.commit);
     let plain = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
     let (dir, rest): (&Path, &[&str]) = match &head.worktree {
-        // With what is not committed, against the point the branch left the base.
-        Some(worktree) if file.uncommitted => (worktree, &["--merge-base", &base.commit]),
+        // With what is not committed, against the point the branch left its parent.
+        Some(worktree) if file.uncommitted => (worktree, &["--merge-base", from]),
         _ => (dir, &[&range]),
     };
     let args = [&plain[..], rest, &["--", &ask.path]].concat();
@@ -321,6 +332,10 @@ impl Feature for Tree {
 mod tests {
     use super::super::machines::tests::git;
     use super::*;
+
+    fn paths(branch: &Branch) -> Vec<&str> {
+        branch.files.iter().map(|file| file.path.as_str()).collect()
+    }
 
     #[tokio::test]
     async fn branches_hang_from_what_they_grew_from_with_their_files() {
@@ -380,18 +395,16 @@ mod tests {
             .map(|file| (file.path.as_str(), file.uncommitted))
             .collect();
         assert_eq!(files, [("a.txt", false), ("new.txt", true)]);
+        let own = paths(by("on-first"));
+        assert_eq!(own, ["b.txt"], "only what it added since its parent");
         assert!(
             graph
                 .branches
                 .iter()
                 .any(|b| b.detached && b.worktree.is_some())
         );
-        let names: Vec<&str> = graph
-            .branches
-            .iter()
-            .filter(|b| b.detached)
-            .map(|b| b.name.as_str())
-            .collect();
+        let loose = graph.branches.iter().filter(|b| b.detached);
+        let names: Vec<&str> = loose.map(|b| b.name.as_str()).collect();
         assert_eq!(names.len(), 2);
         assert_ne!(names[0], names[1], "two worktrees on one commit");
 
@@ -415,6 +428,10 @@ mod tests {
                 .contains("+2")
         );
         assert!(diff(&ask("first", "base.txt")).await.is_err(), "not listed");
+        assert!(
+            diff(&ask("on-first", "a.txt")).await.is_err(),
+            "its parent's"
+        );
         write(&side, ".env");
         assert_eq!(diff(&ask("first", ".env")).await.unwrap_err(), SECRET);
         std::fs::remove_dir_all(root).unwrap();

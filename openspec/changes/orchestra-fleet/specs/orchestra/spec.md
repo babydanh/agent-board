@@ -109,6 +109,11 @@ The app SHALL draw the branches of a repository as a tree with changed files as 
 - **WHEN** the user presses a leaf
 - **THEN** the diff of that file on that branch is shown
 
+#### Scenario: A branch grown from another branch
+
+- **WHEN** a branch left a branch other than the base
+- **THEN** its limb carries only the files it changed since it left that branch, and its diffs are read against it
+
 ### Requirement: The canvas is a workflow
 
 The canvas SHALL draw each project from left to right: the project, its conductor, the children grouped by machine, a child that waits for another right of it, and one node where every branch is checked and merged. Projects SHALL stand under each other.
