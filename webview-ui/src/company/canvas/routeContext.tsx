@@ -31,10 +31,27 @@ function Ask({ client, children }: { client: OrchestraClient; children: ReactNod
       say(result);
     });
   };
+  const setMode = (mode: string) => {
+    const was = data?.mode ?? '';
+    set({ machines: [...latest.current], mode });
+    void client.request('route.mode', { mode }).then((result) => {
+      if (!result.ok) set({ machines: [...latest.current], mode: was });
+      say(result);
+    });
+  };
   const move = (id: string, jobId: string, machine: string) =>
     void client.request('route.move', { id, jobId, machine }).then(say);
   return (
-    <RouteContext value={{ slots, flip, move, trouble: failed || trouble || '' }}>
+    <RouteContext
+      value={{
+        slots,
+        mode: data?.mode ?? '',
+        flip,
+        setMode,
+        move,
+        trouble: failed || trouble || '',
+      }}
+    >
       {children}
     </RouteContext>
   );

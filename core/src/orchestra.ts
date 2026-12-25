@@ -602,7 +602,7 @@ export interface OrchestraTopics {
   terminal: { params: { terminalId: string }; push: OrchestraTerminalPush };
   machines: { params: NoParams; push: OrchestraMachines };
   /** Follows the parts on other machines while somebody looks; pushes the switches and limits. */
-  route: { params: NoParams; push: { machines: OrchestraMachineSlot[] } };
+  route: { params: NoParams; push: { machines: OrchestraMachineSlot[]; mode?: string } };
   /** 'null': this conductor's work is not on a machine. */
   'machines.work': { params: { id: string }; push: OrchestraMachineWork | null };
   share: { params: { id: string }; push: OrchestraShare };

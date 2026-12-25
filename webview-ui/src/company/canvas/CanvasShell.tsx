@@ -38,6 +38,7 @@ import {
   type CanvasWork,
   conductorFaceId,
   facesIn,
+  OTHER_GROUP_ID,
   shownProject,
 } from './canvasModel.js';
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
@@ -49,11 +50,11 @@ import { conductorCards } from './conductorCards.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
-import { MachineBar } from './MachineBar.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
 import { RouteProvider } from './routeContext.js';
 import { Settings } from './Settings.js';
+import { SidePanel } from './SidePanel.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
 
@@ -142,7 +143,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const unfolded = useMemo(() => new Set(prefs.unfolded), [prefs.unfolded]);
   const sessionId =
     opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : selectedSessionId;
-  const groups = useMemo(
+  // Every project: the panel lists them all, also while one alone is drawn.
+  const every = useMemo(
     () =>
       buildCanvas({
         state: drawn,
@@ -155,9 +157,19 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         unfolded,
         awake,
         selection: { sessionId, paneId: selectedPaneId },
-        onlyProject: project,
       }),
-    [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId, project],
+    [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId],
+  );
+  const groups = useMemo(
+    () => (project === null ? every : every.filter((group) => group.id === project)),
+    [every, project],
+  );
+  const projects = useMemo(
+    () =>
+      every
+        .filter((group) => group.id !== OTHER_GROUP_ID)
+        .map(({ id, name, working, waiting }) => ({ id, name, active: working + waiting > 0 })),
+    [every],
   );
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
@@ -250,6 +262,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     const node = treeNodes.find((entry) => entry.id === id);
     if (id === '' || node?.path === undefined) return client.setViewMode('all');
     client.openWorkspace(node.path);
+  };
+  // A folder only a conductor knows is no Project of the tree: it takes the message box's aim.
+  const pickProject = (id: string) => {
+    if (treeNodes.some((node) => node.id === id)) return chooseProject(project === id ? '' : id);
+    const group = every.find((one) => one.id === id);
+    if (group) aimAt(group);
   };
   const working = groups.reduce((sum, group) => sum + group.working, 0);
   const waiting = groups
@@ -413,29 +431,36 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               : null
                           }
                         >
-                          <BoardCanvas
-                            orchestras={orchestras}
-                            groups={groups}
-                            project={project}
-                            state={drawn}
-                            nodes={treeNodes}
-                            cloud={fleetAvailable}
-                            targetPath={focusFolder(state)}
-                            camera={prefs.camera}
-                            onCamera={keepCamera}
-                            onFace={openFace}
-                            onWork={openWork}
-                            onGroup={aimAt}
-                            onFold={fold}
-                            onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
-                            unfolded={unfolded}
-                            onMenu={shell.openMenu}
-                            onChild={actOnChild}
-                            readOnly={conductorClient.getState().readOnly}
-                          />
+                          <div className="cv-board">
+                            <SidePanel
+                              projects={projects}
+                              chosen={project}
+                              onProject={pickProject}
+                              orchestras={orchestras}
+                            />
+                            <BoardCanvas
+                              orchestras={orchestras}
+                              groups={groups}
+                              project={project}
+                              state={drawn}
+                              nodes={treeNodes}
+                              cloud={fleetAvailable}
+                              targetPath={focusFolder(state)}
+                              camera={prefs.camera}
+                              onCamera={keepCamera}
+                              onFace={openFace}
+                              onWork={openWork}
+                              onGroup={aimAt}
+                              onFold={fold}
+                              onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
+                              unfolded={unfolded}
+                              onMenu={shell.openMenu}
+                              onChild={actOnChild}
+                              readOnly={conductorClient.getState().readOnly}
+                            />
+                          </div>
                           {available && !conductorClient.getState().readOnly && (
                             <>
-                              <MachineBar orchestras={orchestras} />
                               {planned && (
                                 <PlanPanel
                                   key={planned.plan!.planId}

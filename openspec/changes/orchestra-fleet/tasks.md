@@ -140,9 +140,10 @@ and 375 (outside the repository).
   - Files: `C/ChildCard.tsx`, `C/canvasModel.ts`
   - After: 7.1
   - Done: `vitest run` exit 0 (179 files, 2068 tests; card markup tests seen red first), `tsc -b` exit 0, `eslint src test` exit 0.
-- [ ] 7.3 Left side panel: projects with a green dot when active, then "Máy" with "Tự chia / Máy nhà / Cloud" and one switch per machine; always there at 768 and up, the strip of the mock at 375. Criterion: markup test; the chosen mode reaches the route preview
+- [x] 7.3 Left side panel: projects with a green dot when active, then "Máy" with "Tự chia / Máy nhà / Cloud" and one switch per machine; always there at 768 and up, the strip of the mock at 375. Criterion: markup test; the chosen mode reaches the route preview
   - Files: new `C/SidePanel.tsx`, `S/machines`, `core/src/orchestra.ts`
   - After: 7.1
+  - Done: `vitest run` exit 0 (180 files, 2071 tests; panel markup test), `tsc -b` exit 0, `eslint src test` exit 0; in the running app `route.preview` answered "Bạn để chỉ máy nhà" / "Bạn để chỉ cloud" after `route.mode`.
 - [ ] 7.4 One slim composer (conductor chip, one line, "Gửi", the other functions behind one quiet button); one "+ Phiên mới" in the bar; the rail shows the mock's icons, the rest behind one "more" button; lost connection shown once. Criterion: markup tests
   - Files: `C/Composer.tsx`, `C/CanvasRail.tsx`, `C/CanvasShell.tsx`
   - After: nothing

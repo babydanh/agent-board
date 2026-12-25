@@ -1305,7 +1305,6 @@
   font-size: 12.5px;
 }
 /* Over the canvas: the machines at the left, a waiting plan at the right. */
-.cv-machines,
 .cv-plan {
   position: absolute;
   top: 8px;
@@ -1318,56 +1317,19 @@
   background: var(--color-panel);
   font-size: 12.5px;
 }
-.cv-machines {
-  left: 8px;
-  max-width: min(280px, calc(100% - 16px));
-  padding: 4px;
-}
-.cv-machines button {
-  min-height: 30px;
-  padding: 0 12px;
-  cursor: pointer;
-  color: var(--color-text);
-  font-weight: 600;
-}
-.cv-machines ul,
 .cv-plan ol,
 .cv-plan ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.cv-machines li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-}
-.cv-machines li > label:first-child {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-}
-.cv-machines li[data-on='false'] {
-  color: var(--color-text-muted);
-}
-.cv-machines select,
+.cv-machine-wait select,
 .cv-plan select {
   min-height: 28px;
   border: 1px solid var(--color-hairline);
   border-radius: var(--company-radius-sm);
   background: var(--color-bg);
   color: var(--color-text);
-}
-.cv-machines .cv-machines-wait {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  gap: 6px;
-  overflow-wrap: anywhere;
 }
 .cv-plan {
   right: 8px;
@@ -1464,4 +1426,176 @@
 }
 .cv-talk i {
   color: var(--color-text-muted);
+}
+
+/* The canvas with the projects and machines at its side. */
+.cv-board {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.cv-side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  align-self: flex-start;
+  width: 212px;
+  max-height: calc(100% - 24px);
+  margin: 14px 0 0 16px;
+  padding: 10px 8px;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: var(--color-panel);
+  font-size: 13px;
+}
+.cv-side h2 {
+  margin: 4px 8px 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cv-side ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-folders button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  cursor: pointer;
+  border-radius: 10px;
+  color: var(--color-text);
+  font-weight: 600;
+  text-align: left;
+}
+.cv-folders button:hover,
+.cv-folders button[aria-pressed='true'] {
+  background: var(--color-raised);
+}
+.cv-folders button svg {
+  flex-shrink: 0;
+  color: hsl(var(--face-hue) 60% 62%);
+}
+.cv-folders button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-folders button[data-active='true']::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-status-success);
+}
+.cv-seg {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 6px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--color-well);
+}
+.cv-seg button {
+  padding: 0 4px;
+  flex: 1;
+  min-height: 28px;
+  cursor: pointer;
+  border-radius: 9px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cv-seg button[aria-pressed='true'] {
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+.cv-machine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 8px;
+}
+.cv-machine[data-on='false'] > :is(svg, b, em) {
+  color: var(--color-text-muted);
+}
+.cv-machine > svg {
+  color: var(--color-status-active);
+}
+.cv-machine b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-machine em {
+  color: var(--color-text-muted);
+  font-style: normal;
+  font-size: 12px;
+  margin-left: auto;
+}
+.cv-machine .cv-switch {
+  margin-left: 0;
+}
+/* How many at once: quiet, the mock-up sets it elsewhere. */
+.cv-limit {
+  width: 14px;
+  padding: 0;
+  appearance: none;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: transparent;
+}
+.cv-limit::after {
+  content: '⋯';
+}
+.cv-machine-wait {
+  display: flex;
+  width: 100%;
+  gap: 6px;
+  font-size: 12px;
+}
+
+@media (max-width: 767px) {
+  .cv-board {
+    flex-direction: column;
+  }
+  .cv-side {
+    align-self: stretch;
+    width: auto;
+    margin: 8px 8px 0;
+    padding: 6px;
+  }
+  .cv-side h2,
+  .cv-limit {
+    display: none;
+  }
+  .cv-side ul,
+  .cv-machines {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+  }
+  .cv-side ul > li {
+    flex-shrink: 0;
+  }
+  .cv-seg {
+    flex-shrink: 0;
+    margin: 0;
+  }
+  .cv-machine {
+    flex-wrap: nowrap;
+  }
 }
