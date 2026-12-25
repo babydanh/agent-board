@@ -27,7 +27,7 @@ interface Props {
   } | null;
 }
 
-const MENU_ID = 'cv-more';
+const MENU_ID = 'cv-rail-menu';
 
 interface Entry {
   label: string;
@@ -152,7 +152,7 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
           <Icon name="sliders" />
         </button>
       )}
-      <div id={MENU_ID} className="cv-more" popover="auto">
+      <div id={MENU_ID} className="cv-rail-menu" popover="auto">
         {more.map((entry) => button(entry, true))}
       </div>
     </nav>

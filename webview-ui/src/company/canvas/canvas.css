@@ -1788,7 +1788,7 @@
 }
 
 /* What the rail does not show. */
-.cv-more {
+.cv-rail-menu {
   position: fixed;
   inset: auto auto 56px 56px;
   max-height: calc(100dvh - 72px);
@@ -1800,12 +1800,12 @@
   background: var(--color-panel);
   color: var(--color-text);
 }
-.cv-more:popover-open {
+.cv-rail-menu:popover-open {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.cv-rail .cv-more button {
+.cv-rail .cv-rail-menu button {
   display: flex;
   justify-content: flex-start;
   gap: 10px;
@@ -1814,7 +1814,7 @@
   height: auto;
   padding: 0 10px;
 }
-.cv-more em {
+.cv-rail-menu em {
   margin-left: auto;
   color: var(--color-danger);
   font-style: normal;

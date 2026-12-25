@@ -132,7 +132,8 @@ export function LedgerView({
     }
   }
   const resolved = view === null || selection === null ? null : resolveSelection(view, selection);
-  const sheetOpen = phone && (resolved !== null || infoOpen);
+  const onTree = tab === 'tree' && orchestra !== undefined && view !== null;
+  const sheetOpen = (phone || onTree) && (resolved !== null || infoOpen);
   const generatedMs = view === null ? null : parseLedgerTimestamp(view.generatedAt);
 
   // Asked again after each reconnect; the first request of a connection is also the probe.
@@ -157,7 +158,6 @@ export function LedgerView({
   }
 
   // The tree has the page to itself; everything else is behind its menu.
-  const onTree = tab === 'tree' && orchestra !== undefined && view !== null;
   const bad = view !== null && view.database.state !== 'ok';
   const scopes = folders.length > 0 && (
     <div

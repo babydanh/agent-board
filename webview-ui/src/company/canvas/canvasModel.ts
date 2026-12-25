@@ -360,6 +360,12 @@ export function conductorOf(
   return orchestras.find((one) => drawn.has(conductorFaceId(one.id)));
 }
 
+/** The project whose name was pressed is the one the box speaks to; else any drawn one. */
+export function spokenGroups<T extends { id: string }>(groups: T[], aimed: string): T[] {
+  const one = groups.find((group) => group.id === aimed);
+  return one ? [one] : groups;
+}
+
 /** The faces' ids of a conductor and of its job. */
 export const conductorFaceId = (id: string, jobId?: string): string =>
   jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
