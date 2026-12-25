@@ -37,6 +37,7 @@ import {
   type TreeFilter,
   treeNote,
   type TreeView,
+  viewFor,
   zoomed,
 } from './treeGeometry.js';
 import { type FileTreeRepo, treeRepos } from './treeRepos.js';
@@ -184,13 +185,13 @@ function useDim(tree: Tree | null) {
 }
 
 /** The wheel zooms and a drag moves; the buttons do both without a pointer. */
-function useView(tree: Tree | null, size: Size) {
-  const [moved, setMoved] = useState<{ tree: Tree; view: TreeView } | null>(null);
+function useView(tree: Tree | null, size: Size, repo: string) {
+  const [moved, setMoved] = useState<{ key: string; view: TreeView } | null>(null);
   const fitted = tree ? fitTree(tree, size) : { x: 0, y: 0, z: 1 };
-  const view = moved && moved.tree === tree ? moved.view : fitted;
+  const view = viewFor(moved, repo, fitted);
   const held = useRef<{ x: number; y: number } | null>(null);
   const change = (next: (now: TreeView) => TreeView) =>
-    tree && setMoved({ tree, view: next(view) });
+    tree && setMoved({ key: repo, view: next(view) });
   const zoom = (by: number) => change((now) => ({ ...now, z: zoomed(now.z, by) }));
   const drag = {
     onPointerDown: (event: PointerEvent) => {
@@ -241,7 +242,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
   const { ref, size } = useSize();
   const tree = useMemo(() => (data ? layoutTree(data, sessions) : null), [data, sessions]);
   const { words, setWords, filter, setFilter, dim } = useDim(tree);
-  const { view, zoom, fit, drag } = useView(tree, size);
+  const { view, zoom, fit, drag } = useView(tree, size, folder);
   const search = useSlash();
   /** Counts the readings asked for, so the tree grows again after each. */
   const [grown, setGrown] = useState(0);

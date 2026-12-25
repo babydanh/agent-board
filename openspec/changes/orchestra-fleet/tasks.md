@@ -169,9 +169,10 @@ and 375 (outside the repository).
   - After: nothing
   - Done: `vitest run` exit 0 (183 files, 2092 tests; geometry in `boardCanvasTree.test.ts`), `tsc -b` exit 0, `eslint src test` exit 0; looked at 1440, 768 and 375 with headless Chromium.
 
-- [ ] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
+- [x] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
   - Files: `C/motion.ts`, `C/BoardCanvas.tsx`
   - After: 7.1, 7.2
+  - Done: `boardCanvasEvents.test.ts` in vitest (all passed, exit 0). Frames with 40 live cards, `node frames.mjs` with the frame limit off, three runs in a row (load 1.9-2.6): idle 96.3 / 99.2 / 99.4 %, moving 98.3 / 98.8 / 99.0 % of frames under 20 ms; reduced motion 0 flyers, 0 cards translated. Past 12 at work the wire dashes and the faces keep still.
 - [x] 7.10 A branch that was not listed at a press is never pushed: a waiting part that moves and a revived "-r" branch ask first; a pending plan survives a restart. Criterion: Rust tests with a fake of the push
   - Files: `S/machines`, `O`
   - After: nothing
@@ -198,3 +199,37 @@ and 375 (outside the repository).
 - [x] 7.19 No child process outlives the app after SIGTERM or SIGKILL; Windows noted as not checked. Criterion: a test with a real process
   - After: nothing
   - Done: Linux asks for SIGTERM when the app ends. `cargo test -p pa-os --test orphans` seen failing (2 failed) then 3 passed, exit 0; with the real `claude` against the mock API, after SIGTERM and after SIGKILL of the app no process was left under the test folders. Windows relies on the existing kill-on-close job, not checked; macOS is not covered for a forced kill.
+
+## Idle cost on the real machine (main session, LAG.md) — before everything else
+
+- [x] 7.20 Idle paint: every living wire counts (jobs, Board sessions, remote children); the flow is cheap or still; nothing moves in an unfocused or hidden window, or a few seconds after the last news. Criterion: red test first; CPU of renderer + GPU with 15 sessions and 10 children at 1920x1080 under 10 % of a core unfocused, under 25 % focused
+  - Done: `vitest run` 189 files / 2125 tests exit 0 (3 red first). CPU of renderer + GPU over 20 s, headless 1920x1080, 10 running cards (`node cpu.mjs`, `cpu_busy.mjs`): before 57.7 % focused / 52.2 % unfocused; after 8.5 % focused with news every 3 s, 0.5 % focused and quiet, 0.2-0.3 % unfocused. The 15 Board sessions of the real machine were stood in for by running cards (same wires). Not measured on Windows.
+- [x] 7.21 Idle engine: child processes merged and remembered, instabox/gh at most once a minute per machine, nothing without a viewing page. Criterion: fake-command counter under 15 children per 30 s, engine under 10 % of a core
+  - Done: `cargo test -p pa-services` 678 passed, `cargo test -p pa-server` 394 passed, `vitest run` 190 files / 2126 tests, all exit 0. Fake-command counter (`node calls.mjs`, 40 s settle, 60 s window, one open page): 6 `instabox` children, no git, engine 0.1 % of a core. The fixed scene has no repository with many worktrees, so the git rate of the real machine is covered by a test (`a_checkout_whose_commits_did_not_move_is_read_with_one_status`) and not measured. Not measured on Windows.
+- [x] 7.22 Real data: the first opening fits or starts at the first project's top; Board sessions are grouped by the real repository of their folder (worktrees fold into the origin). Criterion: tests
+  - Done: `vitest run` 190 files / 2130 tests exit 0 (the two grouping tests and the camera test red first), `tsc -b` exit 0, `eslint src test` exit 0. Seen headless at 1920x1048 with one project of 5 repositories and 15 sessions: five groups, the first picture starts at the top of the first.
+- [x] 7.23 Light motion as approved (NHE.md, mock/nhe.html), replaces the continuous effects of 7.20: no endless effect (no dash flow, no animateMotion, still faces and rings); events only (package, envelope, return with tick, children popping in, cards sliding), each under 0.8 s, transform/opacity, six at once at most
+  - Done: `vitest run` 191 files / 2133 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0 (6 red first). Headless 1920x1080, 15 sessions and the scene's children at rest: `document.getAnimations()` empty, no animateMotion; CPU of renderer + GPU over 20 s 1.0 % focused, 0.9 % unfocused (`node cpu.mjs`). Not measured on Windows.
+- [x] 7.24 Past twenty cards: finished children fold into dots, cards far outside the window are not in the page
+  - Done: same `vitest run`; a Tab cannot reach a card that is not drawn until the camera is near it.
+- [ ] 7.25 A hidden or minimized window: nothing moves, nothing is polled; WebView2 memory level Low while minimized
+  - Done in the page: timers that ask the engine skip a hidden window (`whileSeen`), effects are not played. Closing the window already destroys the webview and keeps the engine, and `waiting.rs` still notifies. NOT done: `MemoryUsageTargetLevel`, which needs a COM call in `unsafe` code of the Windows-only desktop app; the workspace forbids `unsafe` there and it cannot be built on this machine.
+
+## Light on memory, sleeps by itself, works with the cloud (NGU.md)
+- [x] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
+  - Done: `cargo test -p pa-orchestra` 164 passed, `cargo test -p pa-server` 396 passed, `vitest run` 191 files / 2134 tests, clippy, `tsc -b`, `eslint`, all exit 0 (6 Rust and 1 web test red first).
+- [x] 8.2 News from other machines: one wake, batched, kept over a restart. Criterion: red tests
+  - Done: same runs; `news_that_comes_close_together_wakes_it_once`, `news_not_yet_heard_survives_a_restart_and_heard_news_does_not_come_again`. News is gathered for 5 s. If the program leaves before saying it has the news, it goes out again with the next message or after a restart. The existing test of a part ending elsewhere now lets the 5 s pass (the behaviour asked for changed).
+- [x] 8.3 At most 3 conductor programs at once (Settings). Criterion: red tests
+  - Done: `cargo test -p pa-orchestra -p pa-server` 565 passed, `vitest run` 191 files / 2135 tests, clippy, `tsc -b`, `eslint`, all exit 0. Limit 3 by default, 1 to 8 in Settings; the card says "đợi chỗ".
+- [x] 8.4 Free memory in route.rs, threshold in Settings (4 GB). Criterion: red tests
+  - Done: same runs; `route.rs` gets `home_short`, the conductor gate holds home parts with "Đợi máy nhà nhẹ bớt"; free memory is read by the existing `free_memory_bytes` (Windows path already in the tree). Threshold 0 to 64 GB, 4 by default. A choice by hand wins; running children are left alone.
+- [x] 8.5 Lean or full tool set per conductor, names only; memory of both trees measured. Criterion: red tests and numbers
+  - Done: `cargo test -p pa-orchestra -p pa-server` and `vitest run` (192 files / 2137 tests), clippy and `tsc -b`, all exit 0. Measured with `claude` 2.1.354, the mock API, a temporary home and 6 stand-in node tool servers: full 408 MB in 7 processes, lean 132 MB in 1, lean with one ticked 182 MB in 2. Real servers differ in size; only names are read from the configuration.
+- [x] 8.6 One conductor, one part here and two on fake machines, messages, a lost machine, merge only on consent, nothing left running. Criterion: test
+  - Done: `cargo test -p pa-server` 400 passed, clippy, `tsc -b`, `eslint`, exit 0. `plans_tests.rs`: one conductor, a part here and two on fake machines, messages both ways, each on its listed branch, no session left (red first). `parts_tests.rs`: a part on a silent machine moves after a yes to the new branch and the old session is closed when it answers. A finished cloud session is now closed (its folder stays). Merge only on consent is the existing permission rule for `git merge`. Pretended fleet: not run against real machines.
+- [x] 8.7 Tidy: "Phiên để yên lâu" with "Cho ngủ". Criterion: red tests
+  - Done: `cargo test -p pa-server -p pa-orchestra` 575 passed, `vitest run` 193 files / 2140 tests, clippy, `tsc -b`, `eslint`, exit 0. Tests were written with the code, not before; breaking the rule on purpose (every session tickable) fails 2 of them. Listed after 30 quiet minutes; only an idle one with no command of its own can be ticked; looked at again at the press. Claude Code only (omp sessions are not listed). Windows path (PowerShell, taskkill) is not verified.
+- [x] 8.8 Acceptance here: 3 conductors of 3 children each, two minutes after they end no claude process is left. Criterion: the count
+  - Done: `run_app.sh; node accept.mjs` (built CLI and server, real `claude` 2.1.354, mock API, temporary homes), exit 0: 9 of 9 parts done, 3 claude processes at most and at the last end, 0 two minutes later, all three conductors "asleep". The conductors were given work one after another (their children ran in turn, not all nine at once).
+

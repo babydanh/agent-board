@@ -20,6 +20,8 @@ const ONLY_HOME: &str = "Bạn để chỉ máy nhà";
 const ONLY_CLOUD: &str = "Bạn để chỉ cloud";
 const ONLY_THAT: &str = "Bạn để chỉ máy đó";
 const IN_ORDER: &str = " · chạy lần lượt";
+const HOME_SHORT: &str = "Máy nhà hết RAM";
+const WAIT_FOR_HOME: &str = "Đợi máy nhà nhẹ bớt";
 
 /// A machine as the switches and limits leave it; `""` is this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +40,8 @@ pub(super) struct Choice {
     pub(super) by_job: BTreeMap<String, String>,
     /// "home", "cloud" or a machine's name; without it, the app picks.
     pub(super) mode: Option<String>,
+    /// Less memory is free here than the user wants kept: nothing new starts here by itself.
+    pub(super) home_short: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,10 +103,17 @@ fn decide<'a>(
         return (machine, CHOSEN);
     }
     if group.iter().any(|part| part.home) {
-        return (HOME, NEEDS_HOME);
+        let short = choice.home_short && choice.mode.is_none();
+        return (HOME, if short { WAIT_FOR_HOME } else { NEEDS_HOME });
     }
     if let Some(mode) = &choice.mode {
         return by_mode(mode, places);
+    }
+    if choice.home_short {
+        // Every machine full: it waits for the first that is on.
+        let first_on = || places.iter().find(|p| p.machine != HOME && p.on);
+        let remote = roomiest(places).or_else(|| first_on().map(|p| p.machine.as_str()));
+        return remote.map_or((HOME, WAIT_FOR_HOME), |machine| (machine, HOME_SHORT));
     }
     if !places.iter().any(|p| p.machine != HOME && p.on) {
         return (HOME, NOWHERE_ELSE);
@@ -179,6 +190,37 @@ mod tests {
     fn one(part: PlanPart, places: &[Place], choice: &Choice) -> (Option<String>, String) {
         let only = route(&[part], places, choice).remove(0);
         (only.machine, only.reason)
+    }
+
+    #[test]
+    fn short_of_memory_parts_leave_this_computer_unless_they_cannot_or_were_told() {
+        let places = [place("", true, 3), place("danh3", true, 0)];
+        let short = Choice {
+            home_short: true,
+            ..Choice::default()
+        };
+        let needs = PlanPart {
+            home: true,
+            ..part("a")
+        };
+        assert_eq!(
+            one(part("a"), &places, &short),
+            (Some("danh3".to_owned()), "Máy nhà hết RAM".to_owned())
+        );
+        assert_eq!(
+            one(needs, &places, &short),
+            (None, "Đợi máy nhà nhẹ bớt".to_owned())
+        );
+        assert_eq!(
+            one(part("a"), &places[..1], &short),
+            (None, "Đợi máy nhà nhẹ bớt".to_owned())
+        );
+        let told = Choice {
+            mode: Some("home".to_owned()),
+            ..short
+        };
+        assert_eq!(one(part("a"), &places, &told).0, None);
+        assert_eq!(one(part("a"), &places, &told).1, "Bạn để chỉ máy nhà");
     }
 
     #[test]

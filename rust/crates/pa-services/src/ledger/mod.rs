@@ -88,9 +88,7 @@ impl Ledger {
         let poll_ms = u64::try_from(POLL_INTERVAL_MS).unwrap_or(10_000);
         let config = LedgerConfig {
             db: under(&home, &DB_SEGMENTS),
-            git: git::Git {
-                program: program(&settings.git, "git"),
-            },
+            git: git::Git::new(program(&settings.git, "git")),
             python: program(&settings.python, "python"),
             who_script: under(&home, &WHO_SCRIPT_SEGMENTS),
             overlap_script: under(&home, &OVERLAP_SCRIPT_SEGMENTS),

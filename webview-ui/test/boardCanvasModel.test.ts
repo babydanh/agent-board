@@ -7,6 +7,7 @@ import {
   buildCanvas,
   type CanvasInput,
   type CanvasItem,
+  leadFirst,
 } from '../src/company/canvas/canvasModel.js';
 import { childName } from '../src/company/canvas/childName.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
@@ -339,6 +340,8 @@ describe('buildCanvas', () => {
           job('b', { state: 'wait', after: ['a'] }),
           job('c', { state: 'run', after: ['a'] }),
           job('d', { state: 'wait', after: ['gone'] }),
+          job('e', { state: 'run', after: ['c'] }),
+          job('f', { state: 'done', after: ['a'], machine: 'danh3' }),
         ],
         chat: [],
       },
@@ -356,6 +359,9 @@ describe('buildCanvas', () => {
       b: ['a', 'danh3'],
       c: [undefined, 'Máy nhà'],
       d: [undefined, 'Máy nhà'],
+      // What follows another on its own machine stands after it, whatever its state.
+      e: ['c', 'Máy nhà'],
+      f: ['a', 'danh3'],
     });
   });
 
@@ -417,6 +423,53 @@ describe('buildCanvas', () => {
     expect(inSight({ conductors: of('idle', 'done', 'failed') })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: of('idle', 'done', 'stopped') })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: of('running', 'done') })).toEqual([1, 0, 2]);
+    // Past twenty cards, what is done is only a dot, even while the conductor works.
+    const many = of('running', 'run', ...Array<'done'>(21).fill('done'));
+    expect(inSight({ conductors: many })).toEqual([1, 21, 23]);
+    expect(inSight({ conductors: many, unfolded: new Set(['shop']) })).toEqual([22, 0, 23]);
+  });
+
+  it('shows a conductor whose program left as asleep, whatever still runs elsewhere', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'running',
+        asleep: true,
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    const first = build({ conductors })[0]?.items[0];
+    expect(first?.kind === 'face' && first.face).toMatchObject({
+      mood: 'sleep',
+      stateLabel: 'ngủ',
+    });
+  });
+
+  it('says that a conductor waits for a place', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'running',
+        queued: true,
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    const first = build({ conductors })[0]?.items[0];
+    expect(first?.kind === 'face' && first.face.stateLabel).toBe('đợi chỗ');
+  });
+
+  it('puts the project whose plan waits first, the one the fit frames', () => {
+    const groups = [{ folderPath: 'a' }, { folderPath: 'b' }, { folderPath: 'c' }];
+    expect(leadFirst(groups, 'c').map((one) => one.folderPath)).toEqual(['c', 'a', 'b']);
+    expect(leadFirst(groups, undefined)).toBe(groups);
   });
 
   it('groups conductors no Project holds by their own folder', () => {
@@ -521,5 +574,43 @@ describe('asksOutOfSight', () => {
       subject: { kind: 'node', node: { id: 'n', kind: 'session', name: 'n', boardSessionId: 'a' } },
     } as Parameters<typeof asksOutOfSight>[1][number];
     expect(asksOutOfSight([{ sessionId: 'a' }], [held])).toBe(false);
+  });
+});
+
+describe('a project that holds many repositories', () => {
+  const folder = 'D:/Du an';
+  const session = (id: string, parent: string) =>
+    node(id, 'session', parent, { name: id, state: 'running', path: `${folder}/x/${id}` });
+  const nodes = [
+    node('duan', 'project'),
+    node('duan-folder', 'folder', 'duan', { path: folder }),
+    node('web', 'repository', 'duan-folder', { path: `${folder}/web` }),
+    node('web-wt', 'checkout', 'web', { path: `${folder}/.wt/web-fix` }),
+    session('s-web', 'web-wt'),
+    node('app', 'repository', 'duan-folder', { path: `${folder}/app` }),
+    session('s-app', 'app'),
+  ];
+
+  it('draws each repository as its own group, a worktree with its origin', () => {
+    const groups = build({ nodes });
+    expect(groups.map((group) => [group.name, names(group.items)])).toEqual([
+      ['app', ['s-app']],
+      ['web', ['s-web']],
+    ]);
+    expect(groups.map((group) => [group.project, group.folderPath])).toEqual([
+      ['duan', `${folder}/app`],
+      ['duan', `${folder}/web`],
+    ]);
+  });
+
+  it('keeps the project for what belongs to no repository, and aims a pane by its path', () => {
+    const state = emptyCompanyState();
+    state.herdr.agents = [agent('p1', { cwd: `${folder}/web/src` })];
+    const groups = build({ state, nodes: [...nodes, session('loose', 'duan-folder')] });
+    expect(groups.map((group) => [group.name, group.total])).toEqual([
+      ['duan', 1],
+      ['app', 1],
+      ['web', 2],
+    ]);
   });
 });

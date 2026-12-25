@@ -25,7 +25,8 @@ export type CameraAction =
   | { type: 'refit' }
   /** `list` is the phone's single column, shown from its top at reading size. */
   /** `floor` is the smallest zoom a fit may choose: what is larger starts at its corner and is panned. */
-  | { type: 'fit'; box: Size; reserved: number; list: boolean; floor?: number }
+  /** `tall` is the height of all there is, when `box` is only its first part. */
+  | { type: 'fit'; box: Size; reserved: number; list: boolean; floor?: number; tall?: number }
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'zoom'; factor: number; at?: Point; ease: boolean };
 
@@ -41,7 +42,10 @@ export const START: Camera = {
   round: 0,
 };
 
-function fit(state: Camera, box: Size, reserved: number, list: boolean, floor = 0): Camera {
+function fit(
+  state: Camera,
+  { box, reserved, list, floor = 0, tall = box.height }: Extract<CameraAction, { type: 'fit' }>,
+): Camera {
   const { size, far } = state;
   if (state.held || size.width === 0) return state;
   const shown = { ...state, ease: state.settled, settled: true };
@@ -56,7 +60,9 @@ function fit(state: Camera, box: Size, reserved: number, list: boolean, floor = 
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
   const middle = (size.width - box.width * k) / 2;
   const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;
-  const y = Math.max(LIST_MARGIN, (size.height - reserved - box.height * k) / 2);
+  // With more below, the picture starts at its top rather than around its first part.
+  const room = size.height - reserved;
+  const y = tall * k > room ? LIST_MARGIN : Math.max(LIST_MARGIN, (room - box.height * k) / 2);
   return { ...shown, k, x, y };
 }
 
@@ -70,7 +76,7 @@ export function camera(state: Camera, action: CameraAction): Camera {
     case 'refit':
       return { ...state, held: false, far: false, round: state.round + 1 };
     case 'fit':
-      return fit(state, action.box, action.reserved, action.list, action.floor);
+      return fit(state, action);
     case 'pan':
       return {
         ...state,

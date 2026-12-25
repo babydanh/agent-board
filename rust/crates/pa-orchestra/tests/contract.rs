@@ -6,16 +6,16 @@ use std::path::PathBuf;
 
 use pa_orchestra::contract::{
     Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, history,
-    library, machines, route, sessions, share, terminal, tidy, tree, usage, voice,
+    library, machines, route, sessions, share, terminal, tidy, tools, tree, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 16] = [
+const FEATURES: [&str; 17] = [
     "accounts", "changes", "defaults", "desktop", "engines", "history", "library", "machines",
-    "route", "sessions", "share", "terminal", "tidy", "tree", "usage", "voice",
+    "route", "sessions", "share", "terminal", "tidy", "tools", "tree", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -46,6 +46,8 @@ fn check(name: &str, sample: &Value) {
     match name {
         "changes.diff" => exchange::<changes::Diff, changes::DiffPage>(sample),
         "engines.list" => exchange::<NoParams, engines::Engines>(sample),
+        "tools.list" => exchange::<tools::List, tools::Servers>(sample),
+        "tools.choose" => exchange::<tools::Choose, ()>(sample),
         "accounts.list" => exchange::<accounts::List, accounts::Accounts>(sample),
         "accounts.choose" => exchange::<accounts::Choose, ()>(sample),
         "terminal.list" => exchange::<terminal::List, terminal::Terminals>(sample),
@@ -70,6 +72,7 @@ fn check(name: &str, sample: &Value) {
         "route.allow" => exchange::<route::Allow, ()>(sample),
         "route.ready" => exchange::<route::Ready, route::Readiness>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
+        "route.limits" => exchange::<route::Limits, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
         "library.read" => exchange::<library::Read, library::Text>(sample),
         "voice.state" => exchange::<NoParams, voice::State>(sample),
@@ -89,6 +92,8 @@ fn check(name: &str, sample: &Value) {
         "defaults.read" => exchange::<NoParams, defaults::Defaults>(sample),
         "defaults.write" => exchange::<defaults::Defaults, ()>(sample),
         "tidy.list" => exchange::<NoParams, tidy::List>(sample),
+        "tidy.sessions" => exchange::<NoParams, tidy::Quiet>(sample),
+        "tidy.sleep" => exchange::<tidy::Sleep, tidy::Slept>(sample),
         "tidy.remove" => exchange::<tidy::Remove, tidy::Removed>(sample),
         other => panic!("{other} has a sample and no type"),
     }

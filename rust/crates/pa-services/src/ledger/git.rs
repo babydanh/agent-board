@@ -2,6 +2,9 @@
 //! ahead/behind, merge state, upstream and last commit. Every command runs as
 //! `git --no-optional-locks -C <cwd>`, so reading never takes an index lock.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use pa_protocol::messages::LedgerDirtyFile;
 use serde::Serialize;
 
@@ -16,9 +19,32 @@ use super::text::{basename, format_time, normalize_path, parse_iso};
 #[derive(Debug, Clone)]
 pub(crate) struct Git {
     pub(crate) program: Vec<String>,
+    seen: Seen,
+}
+
+/// By checkout path: the history read last, and the state of the repository it was read at.
+type Seen = Arc<Mutex<HashMap<String, (String, History)>>>;
+
+/// What a checkout's commits and refs alone decide: the same state gives the same answers.
+#[derive(Debug, Clone, Default)]
+struct History {
+    ahead_behind: Option<(i64, i64)>,
+    merged: bool,
+    has_upstream: bool,
+    unpushed: Option<i64>,
+    commit: Option<(String, Option<String>)>,
+    /// What git would not say; the same refs get the same refusal.
+    problems: Vec<&'static str>,
 }
 
 impl Git {
+    pub(crate) fn new(program: Vec<String>) -> Self {
+        Self {
+            program,
+            seen: Seen::default(),
+        }
+    }
+
     /// `git --no-optional-locks -C cwd args…`.
     pub(crate) async fn run(
         &self,
@@ -193,20 +219,38 @@ pub(crate) async fn read_repo(git: &Git, repo: &str) -> RepoScan {
     if !list.ok {
         return RepoScan::NotRepo;
     }
+    let refs = git
+        .run(
+            repo,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname) %(upstream)",
+                "refs/heads",
+                "refs/remotes",
+            ],
+            &READ_OPTIONS,
+        )
+        .await;
     let mut worktrees = Vec::new();
     for (index, entry) in parse_worktree_list(&list.stdout).into_iter().enumerate() {
         // Bare and prunable entries have no checkout to read.
         if entry.bare || entry.prunable {
             continue;
         }
-        worktrees.push(read_worktree(git, entry, index == 0).await);
+        let state = format!("{} {:?}\n{}", entry.head, entry.branch, refs.stdout);
+        let state = refs.ok.then_some(state);
+        worktrees.push(read_worktree(git, entry, index == 0, state).await);
     }
     RepoScan::Repo { worktrees }
 }
 
 /// Whether HEAD has an upstream, and the commits on HEAD it lacks: work that exists only on
 /// this machine. A count git would not give adds a problem.
-async fn read_upstream(git: &Git, cwd: &str, problems: &mut Vec<&str>) -> (bool, Option<i64>) {
+async fn read_upstream(
+    git: &Git,
+    cwd: &str,
+    problems: &mut Vec<&'static str>,
+) -> (bool, Option<i64>) {
     let upstream = git
         .run(
             cwd,
@@ -231,30 +275,29 @@ async fn read_upstream(git: &Git, cwd: &str, problems: &mut Vec<&str>) -> (bool,
     (true, count)
 }
 
-async fn read_worktree(git: &Git, entry: WorktreeEntry, is_main: bool) -> WorktreeState {
-    let cwd = entry.path.as_str();
-    let mut problems: Vec<&str> = Vec::new();
-    let status = git
-        .run(
-            cwd,
-            &[
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=normal",
-                "--no-renames",
-            ],
-            &READ_OPTIONS,
-        )
-        .await;
-    if !status.ok {
-        problems.push(GIT_PROBLEM_STATUS);
+impl Git {
+    /// Read again only when the commits or refs moved; a command that did not end is not kept.
+    async fn history(&self, cwd: &str, state: Option<String>) -> History {
+        if let Some(history) = self.kept(cwd, state.as_deref()) {
+            return history;
+        }
+        let (history, ended) = read_history(self, cwd).await;
+        if let (Some(state), true) = (state, ended) {
+            let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            seen.insert(cwd.to_owned(), (state, history.clone()));
+        }
+        history
     }
-    let dirty_files = if status.ok {
-        parse_status_z(&status.stdout)
-    } else {
-        Vec::new()
-    };
+
+    fn kept(&self, cwd: &str, state: Option<&str>) -> Option<History> {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = seen.get(cwd).filter(|(at, _)| Some(at.as_str()) == state)?;
+        Some(kept.1.clone())
+    }
+}
+
+async fn read_history(git: &Git, cwd: &str) -> (History, bool) {
+    let mut problems = Vec::new();
     let range = format!("{OVERLAP_BASE}...HEAD");
     let counts = git
         .run(
@@ -294,24 +337,69 @@ async fn read_worktree(git: &Git, entry: WorktreeEntry, is_main: bool) -> Worktr
     if commit.is_none() {
         problems.push(GIT_PROBLEM_LAST_COMMIT);
     }
+    let ended = [counts.code, ancestor.code, log.code]
+        .iter()
+        .all(Option::is_some);
+    let history = History {
+        ahead_behind,
+        merged: ancestor.ok && ancestor.code == Some(0),
+        has_upstream,
+        unpushed,
+        commit,
+        problems,
+    };
+    (history, ended)
+}
+
+async fn read_worktree(
+    git: &Git,
+    entry: WorktreeEntry,
+    is_main: bool,
+    state: Option<String>,
+) -> WorktreeState {
+    let cwd = entry.path.as_str();
+    let mut problems: Vec<&str> = Vec::new();
+    let status = git
+        .run(
+            cwd,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=normal",
+                "--no-renames",
+            ],
+            &READ_OPTIONS,
+        )
+        .await;
+    if !status.ok {
+        problems.push(GIT_PROBLEM_STATUS);
+    }
+    let dirty_files = if status.ok {
+        parse_status_z(&status.stdout)
+    } else {
+        Vec::new()
+    };
+    let history = git.history(cwd, state).await;
+    problems.extend(&history.problems);
     let mut unique: Vec<&str> = Vec::new();
     for problem in problems {
         if !unique.contains(&problem) {
             unique.push(problem);
         }
     }
-    let (subject, committed_at) = commit.unwrap_or_default();
+    let (subject, committed_at) = history.commit.unwrap_or_default();
     WorktreeState {
         name: basename(&entry.path),
         head: entry.head.chars().take(SHORT_SHA_LENGTH).collect(),
         is_main,
-        ahead: ahead_behind.map_or(0, |(_, ahead)| ahead),
-        behind: ahead_behind.map_or(0, |(behind, _)| behind),
+        ahead: history.ahead_behind.map_or(0, |(_, ahead)| ahead),
+        behind: history.ahead_behind.map_or(0, |(behind, _)| behind),
         dirty_count: i64::try_from(dirty_files.len()).unwrap_or(i64::MAX),
         dirty_files,
-        merged: ancestor.ok && ancestor.code == Some(0),
-        has_upstream,
-        unpushed,
+        merged: history.merged,
+        has_upstream: history.has_upstream,
+        unpushed: history.unpushed,
         last_commit_subject: subject,
         last_commit_at: committed_at,
         git_error: (!unique.is_empty())
@@ -374,5 +462,47 @@ mod tests {
     fn a_scan_should_serialize_with_its_kind() {
         let json = serde_json::to_value(RepoScan::NotRepo).unwrap();
         assert_eq!(json, serde_json::json!({ "kind": "not-repo" }));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_checkout_whose_commits_did_not_move_is_read_with_one_status() {
+        let root = std::env::temp_dir().join(format!("pa-scan-{}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let dir = repo.to_str().unwrap().to_owned();
+        let real = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        real(&["init", "-q", "-b", "main"]);
+        real(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let log = root.join("calls");
+        let script = root.join("git.sh");
+        let body = format!("echo \"$4\" >> '{}'\nexec git \"$@\"\n", log.display());
+        std::fs::write(&script, body).unwrap();
+        let git = Git::new(vec!["/bin/sh".to_owned(), script.display().to_string()]);
+        let calls = || {
+            let said = std::fs::read_to_string(&log).unwrap_or_default();
+            std::fs::write(&log, "").unwrap();
+            said.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let first = read_repo(&git, &dir).await;
+        calls();
+        assert_eq!(read_repo(&git, &dir).await, first);
+        assert_eq!(calls(), ["rev-parse", "worktree", "for-each-ref", "status"]);
+        real(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        let RepoScan::Repo { worktrees } = read_repo(&git, &dir).await else {
+            panic!("not a repo")
+        };
+        assert_eq!(worktrees[0].last_commit_subject, "two");
+        assert!(calls().len() > 4);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

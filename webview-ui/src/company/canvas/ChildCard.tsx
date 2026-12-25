@@ -19,19 +19,28 @@ export type ChildAction = 'stop' | 'continue' | 'home' | 'allow' | 'deny' | 'pus
 
 /** The newest lines a card shows. */
 const CARD_TAIL = 2;
+/** The longest command one line of a card shows whole. */
+const CARD_CHARS = 26;
 
 /** The buttons that carry words, in the order they stand. */
 const WORDS = {
   allow: 'Cho chạy',
+  read: 'Xem lệnh',
   deny: 'Không',
   push: 'Cho đẩy',
   continue: 'Chạy lại',
   home: 'Về máy nhà',
 } as const;
 
+/** A yes is offered only for what is read whole: a cut or changed command hides what runs. */
+function fitsCard(detail: string): boolean {
+  return detail.length <= CARD_CHARS && !detail.includes('\n') && plain(detail) === detail;
+}
+
 function answersOf(job: OrchestraJob): readonly (keyof typeof WORDS)[] {
   if (job.consent !== undefined) return ['push'];
-  if (job.ask?.kind === 'permission') return ['allow', 'deny'];
+  if (job.ask?.kind === 'permission')
+    return [fitsCard(job.ask.detail ?? '') ? 'allow' : 'read', 'deny'];
   if (job.state !== 'failed') return [];
   return job.machine === undefined ? ['continue'] : ['continue', 'home'];
 }
@@ -147,7 +156,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
               type="button"
               disabled={state.busy}
               aria-label={`${WORDS[action]} ${name}`}
-              onClick={() => void act(action)}
+              onClick={() => (action === 'read' ? onOpen() : void act(action))}
             >
               {WORDS[action]}
             </button>

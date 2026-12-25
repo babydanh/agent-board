@@ -1,11 +1,14 @@
 //! Clean-up: the worktrees sessions left behind, and the removal of those that may go.
 
+mod quiet;
 mod tidy_git;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pa_orchestra::contract::tidy::{KeptPath, Leftover, LeftoverState, List, Remove, Removed};
+use pa_orchestra::contract::tidy::{
+    KeptPath, Leftover, LeftoverState, List, Remove, Removed, Sleep,
+};
 use pa_orchestra::wire::JobState;
 use pa_orchestra::{Made, repository};
 use tokio::sync::Mutex;
@@ -16,6 +19,11 @@ pub(super) const SPEC: Spec = Spec {
     name: "tidy",
     build: Some(build),
 };
+
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    i64::try_from(since.unwrap_or_default().as_millis()).unwrap_or(i64::MAX)
+}
 
 const NOT_OURS: &str = "Không phải do app tạo";
 const LOCKED: &str = "Đang bị khoá";
@@ -233,6 +241,11 @@ impl Cleanup {
     async fn answer(&self, request: Request) -> Answer {
         match request.name.as_str() {
             "tidy.list" => data(survey(&self.records()).await),
+            "tidy.sessions" => data(quiet::list(&self.context, now_ms()).await?),
+            "tidy.sleep" => {
+                let Sleep { session_ids } = request.params()?;
+                data(quiet::sleep(&self.context, &session_ids, now_ms()).await?)
+            }
             "tidy.remove" => {
                 let Remove { paths } = request.params()?;
                 let _one = self.removing.lock().await;

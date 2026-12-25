@@ -183,6 +183,35 @@ The canvas SHALL show a change of state by motion: children leaving their conduc
 - **WHEN** a waiting child on a cloud machine starts
 - **THEN** a package flies from the conductor to its card, unless reduced motion is on or the window is hidden
 
+#### Scenario: A page left open
+
+- **WHEN** nothing new happens
+- **THEN** no effect runs on the canvas at all, whatever is at work
+
+#### Scenario: Much happens at once
+
+- **WHEN** more than six things would move at the same moment
+- **THEN** six move and the rest are shown where they end
+
+#### Scenario: A big canvas
+
+- **WHEN** there are more than twenty cards
+- **THEN** finished children are only dots and cards far outside the window are not drawn
+
+#### Scenario: A window nobody can see
+
+- **WHEN** the window is hidden or minimized
+- **THEN** nothing moves and the page asks the engine nothing on a timer
+
+### Requirement: The canvas shows where work really happens
+
+The canvas SHALL draw the sessions of each repository under a Project's folders as a group of their own, a linked worktree with its origin. Until the user moves it, a first picture too tall for the window SHALL start at its top.
+
+#### Scenario: A project holding many repositories
+
+- **WHEN** one Project's folder holds sessions of several repositories
+- **THEN** each repository has its own group, and the first of them is in sight
+
 ### Requirement: A machine works on no more parts than its limit
 
 The app SHALL let no more children work on this computer than its limit, over all conductors, also after a press that listed more. A part that finds no place SHALL wait, say so on its card, and be started when a place is free. The load shown for a machine SHALL count parts that share one session once.
@@ -223,3 +252,76 @@ A conductor whose children are all done SHALL keep its own card and fold the chi
 
 - **WHEN** a conductor rests and every child is done
 - **THEN** its children show as small faces under the project, and come back when the row is opened or one is chosen
+
+### Requirement: A conductor with nothing to do here sleeps
+
+A conductor whose program has nothing to do on this computer SHALL close it and show that it sleeps. Reading what it said SHALL NOT start it; a message or new work SHALL resume the same conversation. It SHALL NOT sleep while a child here runs, a background command is unfinished, or a question waits.
+
+#### Scenario: A sleeping conductor is read
+
+- **WHEN** the user opens a sleeping conductor
+- **THEN** its conversation is shown and no program is started
+
+#### Scenario: Only cloud work is left
+
+- **WHEN** the only parts at work are on other machines
+- **THEN** the program here closes and the parts keep running
+
+### Requirement: News from other machines wakes a conductor once
+
+What ends on another machine SHALL wake a sleeping conductor once, with the news that arrives close together in one turn, and a restart of the app SHALL neither lose nor repeat it.
+
+#### Scenario: Two parts end within seconds
+
+- **WHEN** two parts end close together
+- **THEN** the conductor is given one message naming both
+
+#### Scenario: The app restarts before it was told
+
+- **WHEN** the app stops between the end of a part and the delivery
+- **THEN** the conductor is told after the restart, once
+
+### Requirement: Free memory chooses the machine
+
+When the free memory of this computer is under the threshold in Settings (4 GB unless changed), a new part SHALL NOT start here: a part that can run elsewhere goes there and says why, one that needs this computer waits and says why. A choice made by hand wins, and no running child is stopped for memory.
+
+#### Scenario: This computer is short of memory
+
+- **WHEN** a plan is made while less than the threshold is free
+- **THEN** parts go to other machines with the reason "Máy nhà hết RAM"
+
+### Requirement: Few conductor programs at once
+
+No more conductor programs than the limit (3 unless changed) SHALL run here at once. Over it, an idle one SHALL sleep at once; with none idle the message waits and the card says so.
+
+#### Scenario: A fourth conductor is spoken to
+
+- **WHEN** three programs run and none is idle
+- **THEN** the message waits, the card says it waits for a place, and it is delivered when one frees
+
+### Requirement: A conductor can carry few tools
+
+Each conductor SHALL be either lean (only the tool servers the user ticked) or full (as before). A new one is lean, one made before stays full. Only the names of servers are read; no configuration value is read out, shown or logged.
+
+#### Scenario: A lean conductor starts
+
+- **WHEN** a lean conductor with no server ticked starts its program
+- **THEN** no tool server of the user is started
+
+### Requirement: One conductor across this computer and two others
+
+A conductor SHALL be able to have one part here and parts on two machines, pass messages between them, show a part whose machine is lost as unknown and let the user move it, take each part back on its listed branch, and merge only after the user agrees.
+
+#### Scenario: A machine is lost midway
+
+- **WHEN** a cloud machine stops answering
+- **THEN** its part shows "chưa rõ" and can be moved to another machine
+
+### Requirement: Plain sessions are only put to sleep by hand
+
+The tidy screen SHALL list sessions left quiet for long with how long and how much memory, and SHALL close only the ones the user ticks. A session that works, asks or runs a background command cannot be ticked.
+
+#### Scenario: A quiet session is put to sleep
+
+- **WHEN** the user ticks it and presses "Cho ngủ"
+- **THEN** it is closed and its card can reopen the same conversation

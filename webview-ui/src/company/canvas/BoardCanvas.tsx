@@ -27,6 +27,7 @@ import { BandHead } from './BandHead.js';
 import {
   type Box,
   type CanvasEdge,
+  inView,
   layoutCanvas,
   type LayoutItem,
   projectKey,
@@ -37,6 +38,7 @@ import {
   type CanvasItem,
   type CanvasWork,
   facesIn,
+  LIGHT_ABOVE,
   menuSubjectOf,
 } from './canvasModel.js';
 import type { CanvasPrefs } from './canvasPrefs.js';
@@ -46,12 +48,14 @@ import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
-import { flowAffords, useMotion } from './motion.js';
+import { useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
 const READING_ZOOM = 0.3;
+/** On a phone the cards stay this large, and the project is panned. */
+const PHONE_ZOOM = 0.46;
 /** Below this width of the window the camera of a phone is kept apart. */
 const NARROW_WINDOW = 640;
 /** Kept between an opened face and the edge of the window. */
@@ -59,7 +63,6 @@ const REVEAL_MARGIN = 48;
 const REST_STEP = 30;
 const STRIP_SIDE = 28;
 const MORE_WORK = 80;
-const DOT_RADIUS = 4.5;
 
 export interface BoardCanvasProps {
   groups: readonly CanvasGroup[];
@@ -69,6 +72,8 @@ export interface BoardCanvasProps {
   cloud: boolean;
   /** The folder new work goes to; its project is marked while no agent is chosen. */
   targetPath: string | null;
+  /** The card of the conductor the line below writes to; its project is framed. */
+  addressed?: string;
   camera: CanvasPrefs['camera'];
   onCamera: (camera: CanvasPrefs['camera']) => void;
   onFace: (face: CanvasFace) => void;
@@ -391,6 +396,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
     width: box.width,
     height: box.height,
   });
+  // A big canvas draws only the cards near the window; the wires stay.
+  const light = items.length > LIGHT_ABOVE && placed;
+  const drawn = ({ item }: { item: CanvasItem }) => {
+    const box = layout.items.get(item.key);
+    return !light || box === undefined || item.key === chosen || inView(box, camera);
+  };
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
     <div key={entry.item.key} className="cv-slot" data-key={entry.item.key}>
@@ -482,7 +493,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ? 'run'
       : 'wait';
   };
-  const flowing = flowAffords(props.orchestras);
+  const edgesOf = (group: CanvasGroup) =>
+    layout.edges.filter(
+      (edge) => edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
+    );
   const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
     const state = stateOf(group, edge);
     const hue = hues.get(edge.to) ?? 0;
@@ -496,14 +510,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hue } as CSSProperties}
       >
         <path {...ends} className="cv-edge" />
-        {state === 'run' && flowing && (
-          <>
-            <path {...ends} className="cv-edge cv-edge--flow" />
-            <circle className="cv-dot" r={DOT_RADIUS}>
-              <animateMotion dur="1.25s" repeatCount="indefinite" path={edge.path} />
-            </circle>
-          </>
-        )}
       </g>
     );
   };
@@ -519,6 +525,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={groupAt(box)}
         aria-label={group.name}
         data-target={target && chosen === undefined}
+        data-addressed={group.items.some((item) => item.key === props.addressed)}
       >
         {/* The world's own places, seen from this corner of it: a project's agents are read, and
             reached with Tab, inside their project. */}
@@ -547,15 +554,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 <BandHead name={band.name} orchestras={props.orchestras} />
               </div>
             ))}
-          <svg className="cv-edges">
-            {layout.edges
-              .filter(
-                (edge) =>
-                  edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
-              )
-              .map((edge) => drawWire(group, edge))}
-          </svg>
-          {flat(group.items).map(drawSlot)}
+          <svg className="cv-edges">{edgesOf(group).map((edge) => drawWire(group, edge))}</svg>
+          {flat(group.items).filter(drawn).map(drawSlot)}
           {group.items.map(drawGate)}
         </div>
         {group.resting.length + group.moreWork > 0 && (
@@ -579,7 +579,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
         box={{ width: layout.width, height: first?.height ?? layout.height }}
         reserved={DOCK_SPACE}
         list={false}
-        floor={READING_ZOOM}
+        floor={narrow ? PHONE_ZOOM : READING_ZOOM}
+        tall={layout.height}
       >
         {groups.map(drawGroup)}
       </Surface>

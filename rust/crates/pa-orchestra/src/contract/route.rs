@@ -116,4 +116,37 @@ pub struct Settings {
     /// Where new parts run: "" lets the app pick, "home" or "cloud".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mode: String,
+    #[serde(flatten)]
+    pub limits: Limits,
+}
+
+/// What keeps this computer usable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    /// Under this many free gigabytes no new child starts here; 0 never holds one back.
+    #[serde(default = "Limits::free_gb")]
+    pub free_gb: u32,
+    /// Conductors with a program at once.
+    #[serde(default = "Limits::conductors")]
+    pub conductors: u32,
+}
+
+impl Limits {
+    const fn free_gb() -> u32 {
+        4
+    }
+
+    const fn conductors() -> u32 {
+        crate::service::CONDUCTORS_AT_ONCE
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            free_gb: Self::free_gb(),
+            conductors: Self::conductors(),
+        }
+    }
 }

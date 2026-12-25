@@ -93,6 +93,8 @@ pub struct Launch {
     /// Without it, the program's own.
     pub model: Option<String>,
     pub extra_args: Vec<String>,
+    /// The only tool servers to start; without it, every server of the user.
+    pub tools: Option<Vec<String>>,
 }
 
 /// What a process tells.
@@ -212,8 +214,7 @@ async fn spawn(launch: Launch) -> Result<Spawned, String> {
             command.env_remove(name);
         }
     }
-    tree::die_with_app(&mut command);
-    tree::spawn_command(command).map_err(|error| match error.kind() {
+    tree::spawn_with_app(command).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => NO_PROGRAM.to_owned(),
         _ => error.to_string(),
     })
@@ -224,7 +225,8 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
     match &launch.program {
         Program::Claude { program, account } => {
             let mut command = Command::new(program);
-            let args = arguments(resume).map_err(|error| error.to_string())?;
+            let args =
+                arguments(resume, launch.tools.as_deref()).map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
             if let Some(model) = &launch.model {
                 command.args(["--model", model]);
@@ -293,13 +295,21 @@ fn is_session_variable(name: &str) -> bool {
 
 /// The command line. The permission mode is always given: the user's settings may default to one
 /// that never asks. The user's settings and hooks stay on.
-fn arguments(resume: Option<&str>) -> io::Result<Vec<String>> {
-    let settings = json!({
+fn arguments(resume: Option<&str>, tools: Option<&[String]>) -> io::Result<Vec<String>> {
+    let mut settings = json!({
         "permissions": { "ask": permission::ask_rules() },
         // A subagent's worktree starts from what is checked out, not from the remote's main.
         "worktree": { "baseRef": "head" },
-    })
-    .to_string();
+    });
+    // With none ticked, no server of the user starts at all; else only the ticked names and the
+    // app's own message box.
+    let ticked = tools.filter(|names| !names.is_empty());
+    if let Some(names) = ticked {
+        let named = names.iter().map(String::as_str).chain(["board"]);
+        let allowed: Vec<_> = named.map(|name| json!({ "serverName": name })).collect();
+        settings["allowedMcpServers"] = json!(allowed);
+    }
+    let settings = settings.to_string();
     let (flag, session) = match resume {
         Some(session) => ("--resume", session.to_owned()),
         None => ("--session-id", pa_os::system::random_uuid()?),
@@ -323,7 +333,10 @@ fn arguments(resume: Option<&str>) -> io::Result<Vec<String>> {
         flag,
         &session,
     ];
-    Ok(args.iter().map(|arg| (*arg).to_owned()).collect())
+    let strict = tools.is_some_and(<[String]>::is_empty);
+    let strict = strict.then_some("--strict-mcp-config");
+    let args = args.iter().copied().chain(strict);
+    Ok(args.map(str::to_owned).collect())
 }
 
 /// Feeds and reads the process until it ends; returns its last words.
@@ -424,6 +437,7 @@ fn lock(translator: &Mutex<Translator>) -> MutexGuard<'_, Translator> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[tokio::test]
     async fn a_chosen_model_is_named_to_either_program() {
@@ -448,6 +462,7 @@ mod tests {
                 resume: None,
                 model,
                 extra_args: Vec::new(),
+                tools: None,
             };
             let command = command_line(&launch)
                 .await
@@ -474,6 +489,7 @@ mod tests {
                 resume: None,
                 model: None,
                 extra_args: Vec::new(),
+                tools: None,
             };
             let command = command_line(&launch)
                 .await
@@ -490,6 +506,26 @@ mod tests {
             let count = logins.into_iter().filter(|name| gone(name)).count();
             assert_eq!(count, removed, "{launch:?}");
         }
+    }
+
+    #[test]
+    fn a_lean_start_names_only_the_ticked_servers() {
+        let args = |tools: Option<&[String]>| {
+            let args = arguments(None, tools).unwrap_or_else(|why| panic!("{why}"));
+            let at = args.iter().position(|arg| arg == "--settings").unwrap_or(0);
+            let settings: Value = serde_json::from_str(&args[at + 1]).unwrap_or_default();
+            let strict = args.iter().any(|arg| arg == "--strict-mcp-config");
+            (strict, settings["allowedMcpServers"].clone())
+        };
+        assert_eq!(args(None), (false, Value::Null));
+        assert_eq!(args(Some(&[])), (true, Value::Null));
+        assert_eq!(
+            args(Some(&["codegraph".to_owned()])),
+            (
+                false,
+                json!([{ "serverName": "codegraph" }, { "serverName": "board" }])
+            )
+        );
     }
 
     #[test]

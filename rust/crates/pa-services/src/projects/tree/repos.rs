@@ -24,7 +24,7 @@ pub(crate) const CHANGED_FILES_CONCURRENCY: usize = 4;
 /// Repos under a folder change rarely, and walking a large folder takes seconds.
 const REPO_LIST_REUSE_MS: i64 = 60_000;
 /// Change counts (2 git calls per dirty checkout) are re-read at most this often.
-const CHANGED_FILES_REUSE_MS: i64 = 20_000;
+const CHANGED_FILES_REUSE_MS: i64 = 60_000;
 /// New files whose lines are counted per checkout; the rest list as changed without a count.
 const UNTRACKED_COUNT_LIMIT: usize = 200;
 const NUMSTAT_OPTIONS: RunOptions<'static> = RunOptions {

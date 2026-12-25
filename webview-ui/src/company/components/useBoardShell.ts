@@ -20,7 +20,7 @@ import { buildPaletteItems, type PaletteActionId, type PaletteItem } from '../co
 import type { CompanyClient } from '../companyClient.js';
 import type { CompanyDrawerTab } from '../companyState.js';
 import { startNewChat } from '../composerRouting.js';
-import { COMPANY_NAV_MOBILE_MAX_PX, COMPANY_RAIL_WIDTH_PX } from '../constants.js';
+import { COMPANY_NAV_MOBILE_MAX_PX, COMPANY_RAIL_WIDTH_PX, fleetEvery } from '../constants.js';
 import { type DrawerPrefs, readDrawerPrefs, writeDrawerPrefs } from '../drawerPrefs.js';
 import { readDrawerTabPrefs, writeDrawerTabPrefs } from '../drawerTabPrefs.js';
 import { settleCleaned } from '../fleet/cloudClean.js';
@@ -109,7 +109,6 @@ export type ShellPage =
   | 'accounts'
   | 'changes'
   | 'openspec';
-const FLEET_REFRESH_INTERVAL_MS = 15_000;
 
 /** Apple platforms show ⌘ in shortcut hints; elsewhere the key names stay. */
 export const IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -381,6 +380,7 @@ export function useBoardShell(client: CompanyClient, sidebarStartsClosed = false
     if (activePage === 'openspec' && ledgerAvailable) ledgerStore.requestOpenSpec();
   }, [activePage, ledgerAvailable, ledger.connection]);
 
+  const every = fleetEvery(activePage);
   useEffect(() => {
     if (!fleetAvailable) return undefined;
     // A hidden tab asks for nothing: every snapshot makes the server peek cloud machines over `instabox exec`.
@@ -389,13 +389,13 @@ export function useBoardShell(client: CompanyClient, sidebarStartsClosed = false
       void fleetStore.requestFleet();
     };
     refresh();
-    const timer = window.setInterval(refresh, FLEET_REFRESH_INTERVAL_MS);
+    const timer = window.setInterval(refresh, every);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [fleetAvailable]);
+  }, [fleetAvailable, every]);
 
   useEffect(() => {
     if (

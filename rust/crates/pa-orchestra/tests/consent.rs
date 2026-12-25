@@ -1,7 +1,7 @@
 //! No child starts before the user presses run, and the press covers exactly what was shown.
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::conductor::{Conductor, Effect, hand_out};
+use pa_orchestra::conductor::{Conductor, Effect, hand_out, seat};
 use pa_orchestra::wire::{JobState, OrchestraState};
 use serde_json::{Value, json};
 
@@ -202,13 +202,12 @@ fn a_part_on_another_machine_shows_its_text_and_its_end_is_told_to_the_conductor
     assert_eq!(running.state, JobState::Run);
     assert_eq!(running.tail, ["12 test qua"]);
     assert_eq!(running.branch.as_deref(), Some("cloud/danh3-x"));
-    let words = written(&c.remote(&there(&id, JobState::Done, "xong"), 5));
+    assert_eq!(c.remote(&there(&id, JobState::Done, "xong"), 5), []);
+    let words = written(&c.tick(10_000, 60_000));
     assert!(words.contains("cloud/danh3-x"), "{words}");
     assert_eq!(job(&c, "Chạy test").state, JobState::Done);
-    assert!(
-        c.remote(&there(&id, JobState::Done, ""), 6).is_empty(),
-        "told once"
-    );
+    c.remote(&there(&id, JobState::Done, ""), 6);
+    assert_eq!(c.tick(20_000, 60_000), [], "told once");
 }
 
 #[test]
@@ -597,4 +596,227 @@ fn a_part_the_user_stops_no_longer_waits_for_a_place() {
     let id = job(&all[0], "Sửa lỗi").id;
     all[0].stop_job(&id, 5).unwrap_or_default();
     assert_eq!(hand_out(&mut all, 3, 6).len(), 0);
+}
+
+#[test]
+fn a_place_kept_for_a_child_that_never_came_is_given_back() {
+    for ends in ["turn", "process"] {
+        let (c, generation) = pressed_here();
+        let mut all = [c];
+        assert_eq!(hand_out(&mut all, 1, 4).len(), 0);
+        asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+        assert_eq!(all[0].occupied(), 1);
+        if ends == "turn" {
+            feed(&mut all[0], generation, &done());
+        } else {
+            all[0].exited(generation, "", 5);
+        }
+        assert_eq!(all[0].occupied(), 0, "after the {ends}");
+    }
+}
+
+#[test]
+fn a_closing_program_is_not_told_to_start_a_waiting_part() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    assert_eq!(hand_out(&mut all, 0, 4).len(), 0);
+    asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+    feed(&mut all[0], generation, &done());
+    assert!(!all[0].tick(10_000, 0).is_empty(), "it closes when idle");
+    assert_eq!(hand_out(&mut all, 1, 10_001).len(), 0);
+    assert_eq!(job(&all[0], "Sửa lỗi").state, JobState::Wait);
+}
+
+#[test]
+fn a_child_at_rest_is_not_woken_past_the_limit_with_the_question_off() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    all[0].set_ask_plan(false);
+    assert_eq!(hand_out(&mut all, 1, 4).len(), 0);
+    asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+    feed(&mut all[0], generation, &started("Sửa lỗi", "t1"));
+    feed(&mut all[0], generation, &finished("t1"));
+    asks_to_start(&mut all[0], generation, "Agent", &child("Chạy test"));
+    let wake = json!({ "to": "t1", "message": "làm tiếp" });
+    assert_eq!(
+        asks_to_start(&mut all[0], generation, "SendMessage", &wake),
+        "deny"
+    );
+}
+
+#[test]
+fn a_stopped_part_offers_no_push() {
+    let (mut c, _, id) = pressed();
+    let mut waiting = there(&id, JobState::Wait, "chờ");
+    waiting.consent = Some("cloud/danh3-x".to_owned());
+    c.remote(&waiting, 4);
+    assert!(job(&c, "Chạy test").consent.is_some());
+    c.stop_job(&id, 5).unwrap_or_default();
+    assert_eq!(job(&c, "Chạy test").consent, None);
+}
+
+#[test]
+fn the_chosen_model_stays_when_the_users_own_rule_asks() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    let first = job(&c, "Sửa lỗi").id;
+    let models = [(first, "haiku".to_owned())].into_iter().collect();
+    assert!(c.choose_models(&id, &models).is_ok());
+    assert!(c.approve(&id, &[], 3).is_ok());
+    let request = json!({ "type": "control_request", "request_id": "r2", "request":
+        { "subtype": "can_use_tool", "tool_name": "Agent", "input": child("Sửa lỗi"), "tool_use_id": "u2",
+          "decision_reason_type": "rule", "decision_reason_rule_source": "userSettings" } });
+    feed(&mut c, generation, &request);
+    let view = c.view();
+    let asked = view.jobs.into_iter().find_map(|job| job.ask).or(view.ask);
+    let ask = asked.unwrap_or_else(|| panic!("nothing asked"));
+    let words = written(&c.answer(&ask.id, &["allow".to_owned()]).unwrap_or_default());
+    assert!(words.contains("haiku"), "{words}");
+}
+
+// ---- sleeping while there is nothing to do here, and news from elsewhere ----
+
+/// The program left after its idle minute, with the part still at work elsewhere.
+fn asleep() -> (Conductor, String) {
+    let (mut c, generation, id) = pressed();
+    feed(&mut c, generation, &init());
+    feed(&mut c, generation, &done());
+    c.remote(&there(&id, JobState::Run, "đang test"), 4);
+    assert!(!c.tick(100_000, 60_000).is_empty(), "it closes");
+    assert_eq!(c.exited(generation, "", 100_001), []);
+    (c, id)
+}
+
+fn init() -> Value {
+    json!({ "type": "system", "subtype": "init", "session_id": "s1" })
+}
+
+#[test]
+fn it_sleeps_while_only_other_machines_work() {
+    let (c, _) = asleep();
+    let view = c.view();
+    assert!(view.asleep && !c.has_process());
+    assert_eq!(view.error, None);
+    assert_eq!(job(&c, "Chạy test").state, JobState::Run);
+    assert!(!view.chat.is_empty(), "what it said is still read");
+}
+
+#[test]
+fn a_message_wakes_it_in_the_same_conversation() {
+    let (mut c, _) = asleep();
+    let effects = c.send("Sao rồi", None, 100_002).unwrap_or_default();
+    let resumed = matches!(&effects[0], Effect::Spawn { resume: Some(s), .. } if s == "s1");
+    assert!(resumed, "{effects:?}");
+    assert!(!c.view().asleep);
+}
+
+#[test]
+fn news_that_comes_close_together_wakes_it_once() {
+    let (mut c, id) = asleep();
+    assert_eq!(c.remote(&there(&id, JobState::Done, "xong"), 100_010), []);
+    assert_eq!(c.tick(100_011, 60_000), [], "more may be on its way");
+    let effects = c.tick(110_000, 60_000);
+    assert!(
+        matches!(effects.first(), Some(Effect::Spawn { .. })),
+        "{effects:?}"
+    );
+    assert!(written(&effects).contains("cloud/danh3-x"));
+    assert_eq!(c.tick(120_000, 60_000), [], "told once");
+}
+
+#[test]
+fn news_not_yet_heard_survives_a_restart_and_heard_news_does_not_come_again() {
+    let (mut c, id) = asleep();
+    c.remote(&there(&id, JobState::Done, "xong"), 100_010);
+    let mut again = Conductor::restore(c.saved());
+    let effects = again.tick(200_000, 60_000);
+    assert!(written(&effects).contains("cloud/danh3-x"), "{effects:?}");
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    feed(&mut again, *generation, &init());
+    let mut third = Conductor::restore(again.saved());
+    assert_eq!(third.tick(300_000, 60_000), []);
+}
+
+#[test]
+fn what_the_user_stopped_does_not_wake_it() {
+    let (mut c, id) = asleep();
+    c.remote(&there(&id, JobState::Done, "xong"), 100_010);
+    c.stop(100_011);
+    assert_eq!(c.tick(200_000, 60_000), []);
+}
+
+// ---- few conductor programs at once ----
+
+fn spoken_to(all: &mut [Conductor], at: usize, now: i64) -> Vec<Effect> {
+    let effects = all[at].send("Làm đi", None, now).unwrap_or_default();
+    seat(all, 3, now);
+    effects
+}
+
+/// Four conductors, three of them with a program in the middle of a turn.
+fn four() -> Vec<Conductor> {
+    let named = |n: usize| Conductor::new(&format!("o{n}"), "Cáo", "C:/work/sporto", 0);
+    let mut all: Vec<Conductor> = (1..=4).map(named).collect();
+    seat(&mut all, 3, 0);
+    for at in 0..3 {
+        assert!(matches!(
+            spoken_to(&mut all, at, 1)[..],
+            [Effect::Spawn { .. }, _]
+        ));
+    }
+    all
+}
+
+#[test]
+fn a_fourth_program_waits_its_turn_and_says_so() {
+    let mut all = four();
+    assert_eq!(spoken_to(&mut all, 3, 2), []);
+    let view = all[3].view();
+    assert!(view.queued && !view.asleep);
+    assert_eq!(seat(&mut all, 3, 3).len(), 0, "all three work");
+}
+
+#[test]
+fn an_idle_program_sleeps_at_once_for_a_waiting_one() {
+    let mut all = four();
+    feed(&mut all[1], 1, &init());
+    feed(&mut all[1], 1, &done());
+    spoken_to(&mut all, 3, 2);
+    assert!(!all[0].view().asleep);
+    let told = seat(&mut all, 3, 3);
+    assert_eq!(told.len(), 0, "the idle one was told to leave already");
+    all[1].exited(1, "", 4);
+    let told = seat(&mut all, 3, 5);
+    assert_eq!(told.first().map(|(id, _)| id.as_str()), Some("o4"));
+    assert!(matches!(told[0].1.first(), Some(Effect::Spawn { .. })));
+    assert!(!all[3].view().queued);
+}
+
+// ---- short of memory ----
+
+#[test]
+fn short_of_memory_no_new_child_starts_here_until_there_is_some_again() {
+    let (mut c, generation) = pressed_here();
+    c.set_home_short(true);
+    let answer = asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "deny");
+    let waits = job(&c, "Sửa lỗi").reason;
+    assert_eq!(waits.as_deref(), Some("Đợi máy nhà nhẹ bớt"));
+    let mut all = [c];
+    assert_eq!(hand_out(&mut all, 3, 4).len(), 0, "still short");
+    all[0].set_home_short(false);
+    assert_eq!(hand_out(&mut all, 3, 5).len(), 1);
+}
+
+#[test]
+fn the_users_own_choice_of_this_computer_wins_over_memory() {
+    let (mut c, generation) = pressed_here();
+    let id = job(&c, "Sửa lỗi").id;
+    c.chose_home(&[id], "Bạn chọn");
+    c.set_home_short(true);
+    let answer = asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "allow");
 }

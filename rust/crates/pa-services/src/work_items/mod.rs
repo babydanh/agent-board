@@ -33,6 +33,7 @@ mod reply;
 mod service;
 mod squad_link;
 
+pub use real_ports::free_memory_bytes;
 pub(crate) use real_ports::{WorkItemsEvent, random_uuid};
 pub(crate) use squad_link::{SquadLink, WorkItemsView};
 

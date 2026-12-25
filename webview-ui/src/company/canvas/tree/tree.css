@@ -506,7 +506,7 @@
     flex-wrap: wrap;
   }
   .cv-tree-who {
-    display: none;
+    padding: 4px 10px;
   }
   .cv-tree-legend {
     right: 8px;

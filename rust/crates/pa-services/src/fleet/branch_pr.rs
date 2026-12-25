@@ -16,7 +16,7 @@ use super::snapshot::{items, text};
 use crate::ledger::process::{RunOptions, RunResult, run};
 use crate::library::jsre::re;
 
-const PR_CACHE: Duration = Duration::from_secs(75);
+const PR_CACHE: Duration = Duration::from_mins(5);
 const PR_MAX_CALLS_PER_CYCLE: usize = 12;
 const GH_TIMEOUT: Duration = Duration::from_secs(10);
 const GH_MAX_BYTES: usize = 64 * 1024;

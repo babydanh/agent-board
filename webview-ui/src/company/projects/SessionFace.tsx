@@ -47,7 +47,7 @@ export function SessionFace({
     return () => window.clearTimeout(stop);
   }, [cheering]);
 
-  const style = { '--face-hue': hue, '--face-delay': `${-((hue % 37) / 10)}s` } as CSSProperties;
+  const style = { '--face-hue': hue } as CSSProperties;
   return (
     // `cloud` swaps the body's shape for a cloud (CSS only): an agent on a cloud machine wears the same face.
     <span

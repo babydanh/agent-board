@@ -39,8 +39,10 @@ import {
   conductorFaceId,
   conductorOf,
   facesIn,
+  leadFirst,
   OTHER_GROUP_ID,
   shownProject,
+  spokenGroups,
 } from './canvasModel.js';
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
@@ -164,7 +166,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId],
   );
   const groups = useMemo(
-    () => (project === null ? every : every.filter((group) => group.id === project)),
+    () =>
+      project === null ? every : every.filter((group) => (group.project ?? group.id) === project),
     [every, project],
   );
   const projects = useMemo(
@@ -223,6 +226,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     },
     [conductorClient],
   );
+  /** Stops every child of a conductor: the button sits next to "+", so it asks first. */
+  const halt = async (id: string) => {
+    if (!window.confirm('Tắt cả đàn? Mọi con đang chạy sẽ dừng.')) return;
+    const result = await conductorClient.send({ type: 'stop', id });
+    if (!result.ok) window.alert(result.message ?? 'Chưa tắt được.');
+  };
   const openWork = useCallback(({ subject: target }: CanvasWork) => {
     const { openWorkItemCard, selectTask, selectSquad, selectSession } = latest.current;
     switch (target.kind) {
@@ -236,11 +245,15 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         return selectSession(target.sessionId);
     }
   }, []);
+  const [fullBox, setFullBox] = useState(false);
+  const [aimed, setAimed] = useState('');
   /** A project's name aims the message box at its folder, with no agent chosen. */
   const aimAt = useCallback(
     (group: CanvasGroup) => {
       latest.current.closeDrawer();
       setConductor(null);
+      setAimed(group.id);
+      setFullBox(false);
       if (group.folderPath !== null) aimAtFolder(client, client.getState(), group.folderPath);
     },
     [client],
@@ -315,7 +328,6 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const planned = orchestras.find((one) => one.plan !== undefined);
 
   // With no session chosen the canvas writes to a conductor of what it shows.
-  const [fullBox, setFullBox] = useState(false);
   useNews(orchestras, prefs.notify);
   // The plan closed without an answer; it waits under a button.
   const [shut, setShut] = useState('');
@@ -324,7 +336,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const spokenTo =
     fullBox || chosenSession || !available || conductorClient.getState().readOnly
       ? undefined
-      : conductorOf(groups, orchestras);
+      : conductorOf(spokenGroups(groups, aimed), orchestras);
 
   return (
     <FaceIdsContext value={faces}>
@@ -463,12 +475,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             />
                             <BoardCanvas
                               orchestras={orchestras}
-                              groups={groups}
+                              groups={leadFirst(
+                                groups,
+                                planned?.plan?.planId === shut ? undefined : planned?.folder,
+                              )}
                               project={project}
                               state={drawn}
                               nodes={treeNodes}
                               cloud={fleetAvailable}
                               targetPath={focusFolder(state)}
+                              addressed={spokenTo && conductorFaceId(spokenTo.id)}
                               camera={prefs.camera}
                               onCamera={keepCamera}
                               onFace={openFace}
@@ -479,7 +495,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               unfolded={unfolded}
                               onMenu={shell.openMenu}
                               onChild={actOnChild}
-                              onHalt={(id) => void conductorClient.send({ type: 'stop', id })}
+                              onHalt={(id) => void halt(id)}
                               readOnly={conductorClient.getState().readOnly}
                             />
                           </div>

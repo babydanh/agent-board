@@ -181,6 +181,43 @@ pub(super) struct Running {
     pub(super) doubt: bool,
 }
 
+/// An open terminal session, as the program records itself.
+pub(in crate::orchestra) struct Record {
+    pub(in crate::orchestra) pid: u32,
+    pub(in crate::orchestra) session_id: String,
+    pub(in crate::orchestra) name: String,
+    pub(in crate::orchestra) folder: String,
+    /// "idle", "busy" or "waiting"; empty when it does not say.
+    pub(in crate::orchestra) status: String,
+    /// Since when it is in that state.
+    pub(in crate::orchestra) since: i64,
+}
+
+/// The records of the sessions somebody typed into: not the ones a program drives.
+pub(in crate::orchestra) fn records(claude_home: &Path) -> Vec<Record> {
+    let entries = fs::read_dir(claude_home.join("sessions"));
+    let paths = entries.into_iter().flatten().flatten();
+    let record = |path: PathBuf| {
+        let value: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
+        (value["kind"] == "interactive").then_some(())?;
+        Some(Record {
+            pid: u32::try_from(value["pid"].as_u64()?).ok()?,
+            session_id: value["sessionId"].as_str()?.to_owned(),
+            name: text("name"),
+            folder: text("cwd"),
+            status: text("status"),
+            since: value["statusUpdatedAt"].as_i64()?,
+        })
+    };
+    // Only the records: the files beside them hold keys and are never opened.
+    paths
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .filter_map(record)
+        .collect()
+}
+
 /// `running` says whether a process is alive.
 pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> Running {
     let mut found = Running {

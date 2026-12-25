@@ -1,7 +1,5 @@
 //! Jobs that run on another machine: the app follows them and says what it sees.
 
-use serde_json::json;
-
 use super::{Conductor, Effect};
 use crate::wire::{JobState, LogKind};
 
@@ -65,18 +63,18 @@ impl Conductor {
         if changed {
             self.changed();
         }
-        match (&seen.branch, ended.is_empty()) {
-            (Some(branch), false) => self.tell_ended(&ended.join(", "), &seen.machine, branch),
-            _ => Vec::new(),
+        if let (Some(branch), false) = (&seen.branch, ended.is_empty()) {
+            self.ended_elsewhere(&ended.join(", "), &seen.machine, branch, now);
         }
+        Vec::new()
     }
 
-    fn tell_ended(&mut self, parts: &str, machine: &str, branch: &str) -> Vec<Effect> {
+    fn ended_elsewhere(&mut self, parts: &str, machine: &str, branch: &str, now: i64) {
         let words = format!(
             "Các phần {parts} đã xong ở máy {machine}, trên nhánh origin/{branch}. Chạy \
              `git fetch origin {branch}`, xem thay đổi, rồi gộp (app sẽ hỏi người dùng)."
         );
-        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
-        self.deliver(line.to_string())
+        self.news.add(words, now);
+        self.changed();
     }
 }

@@ -7,8 +7,6 @@
 import { gsap } from 'gsap';
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 
-import type { Orchestra } from '../../../../core/src/orchestra.js';
-
 interface Point {
   x: number;
   y: number;
@@ -50,11 +48,27 @@ export function progressOf(elapsed: number, turn: number): number {
   return own >= 1 ? 1 : ease(own);
 }
 
-/** Running dots and dashes repaint the whole layer of wires: past this many live wires they stand. */
-const FLOW_MOST = 12;
+/** More moving at once says nothing and costs frames: the rest is just shown where it ends. */
+const MOTIONS_MOST = 6;
 
-export const flowAffords = (orchestras: readonly Orchestra[]): boolean =>
-  orchestras.flatMap((one) => one.jobs).filter((job) => job.state === 'run').length <= FLOW_MOST;
+/** A place per thing in motion; `take` gives back how to free it, or null when all are busy. */
+export function motionSlots(most = MOTIONS_MOST) {
+  let busy = 0;
+  return {
+    take(): (() => void) | null {
+      if (busy >= most) return null;
+      busy += 1;
+      let held = true;
+      return () => {
+        if (held) busy -= 1;
+        held = false;
+      };
+    },
+  };
+}
+
+/** Shared by the cards that move and the things that fly. */
+export const slots = motionSlots();
 
 /** Where the cards stand and which card each one hangs from. */
 interface Picture {
@@ -193,8 +207,16 @@ export function useMotion(
     last.current = { places, parents, cards };
     if (quiet()) return undefined;
     const plan = motionPlan(before, { places, parents });
-    const moves = new Map(plan.moves.map((move) => [move.key, move]));
-    const ghosts = sendBack(cards, before.cards, plan.leaving);
+    const granted: (() => void)[] = [];
+    const free = <T>(item: T): T[] => {
+      const end = slots.take();
+      if (end === null) return [];
+      granted.push(end);
+      return [item];
+    };
+    const moves = new Map(plan.moves.flatMap(free).map((move) => [move.key, move]));
+    const ghosts = sendBack(cards, before.cards, plan.leaving.flatMap(free));
+    const release = () => granted.forEach((end) => end());
     const draw = frame(cards, moves, wiresOf(root.current, moves, parents));
     const run = { t: 0 };
     draw(0);
@@ -204,11 +226,13 @@ export function useMotion(
           duration: TOTAL_SECONDS,
           ease: 'none',
           onUpdate: () => draw(run.t),
+          onComplete: release,
         })
       : null;
     // A newer layout, or leaving the page, ends this one where it was going.
     return () => {
       tween?.kill();
+      release();
       draw(TOTAL_SECONDS);
       for (const ghost of ghosts) {
         ghost.tween.kill();

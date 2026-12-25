@@ -22,7 +22,7 @@ const shell = {
 
 /** The buttons on the rail itself: what is left once the folded menu is taken out. */
 const onRail = (html: string) =>
-  [...html.replace(/<div id="cv-more".*?<\/div>/, '').matchAll(/aria-label="([^"]*)"/g)].map(
+  [...html.replace(/<div id="cv-rail-menu".*?<\/div>/, '').matchAll(/aria-label="([^"]*)"/g)].map(
     (match) => match[1],
   );
 
@@ -48,7 +48,7 @@ describe('the rail beside the canvas', () => {
   });
 
   it('folds every other page and tool behind that button, by name', () => {
-    const menu = /<div id="cv-more".*?<\/div>/.exec(html)?.[0] ?? '';
+    const menu = /<div id="cv-rail-menu".*?<\/div>/.exec(html)?.[0] ?? '';
     for (const name of [
       'Bảng việc',
       'Nhạc trưởng',

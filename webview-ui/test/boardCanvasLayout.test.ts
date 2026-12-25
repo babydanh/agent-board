@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type Box,
+  inView,
   layoutCanvas,
   type LayoutGroup,
   type LayoutItem,
@@ -135,5 +136,23 @@ describe('layoutCanvas, a workflow from left to right', () => {
   it('gives an empty board no size to divide by', () => {
     const { width, height } = layoutCanvas([]);
     expect(Math.min(width, height)).toBeGreaterThan(0);
+  });
+});
+
+describe('what a big canvas draws', () => {
+  const size = { width: 1000, height: 800 };
+  const card = (x: number, y: number) => ({ x, y, width: 200, height: 60 });
+
+  it('is what the window shows and half a window around it', () => {
+    const camera = { x: 0, y: 0, k: 1, size };
+    expect(inView(card(100, 100), camera)).toBe(true);
+    expect(inView(card(100, 1100), camera)).toBe(true);
+    expect(inView(card(100, 1300), camera)).toBe(false);
+    expect(inView(card(-900, 100), camera)).toBe(false);
+  });
+
+  it('follows the camera', () => {
+    expect(inView(card(100, 1300), { x: 0, y: -700, k: 1, size })).toBe(true);
+    expect(inView(card(100, 1300), { x: 0, y: 0, k: 0.5, size })).toBe(true);
   });
 });

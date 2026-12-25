@@ -656,9 +656,10 @@ fn git_wt() -> Option<String> {
     })
 }
 
-/// Free memory in bytes (Node's `os.freemem()`).
+/// Free memory in bytes (Node's `os.freemem()`); `u64::MAX` when it cannot be read.
 #[cfg_attr(windows, expect(unsafe_code, reason = "Win32 GlobalMemoryStatusEx"))]
-fn free_memory_bytes() -> u64 {
+#[must_use]
+pub fn free_memory_bytes() -> u64 {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};

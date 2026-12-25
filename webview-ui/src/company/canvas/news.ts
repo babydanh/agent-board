@@ -19,6 +19,15 @@ export function finished(before: readonly Orchestra[], now: readonly Orchestra[]
   });
 }
 
+/** Chrome on Android grants notices and then refuses to build one: that is not the page's end. */
+export function tell(line: string): void {
+  try {
+    new Notification(line);
+  } catch {
+    // No notice on this browser; the card still says it.
+  }
+}
+
 /** Tells them as the browser's own notices, while the page is out of sight. */
 export function useNews(orchestras: readonly Orchestra[], on: boolean): void {
   const before = useRef(orchestras);
@@ -27,7 +36,7 @@ export function useNews(orchestras: readonly Orchestra[], on: boolean): void {
     before.current = orchestras;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     if (document.visibilityState === 'visible') return;
-    for (const line of lines) new Notification(line);
+    for (const line of lines) tell(line);
   }, [orchestras, on]);
 }
 

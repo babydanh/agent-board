@@ -101,6 +101,8 @@ fn job(job: &mut Job, folders: &Folders) {
     job.folder = None;
     job.error = None;
     job.machine = None;
+    job.consent = None;
+    job.task = None;
     job.ask.iter_mut().for_each(|one| ask(one, folders));
 }
 
@@ -113,6 +115,7 @@ pub(super) fn shown(mut orchestra: Orchestra, home: &Path) -> Orchestra {
     orchestra.error.iter_mut().for_each(hide);
     orchestra.account = None;
     orchestra.machine = None;
+    orchestra.mode = None;
     orchestra.plan = None;
     orchestra.talk.clear();
     orchestra.ask.iter_mut().for_each(|one| ask(one, &folders));

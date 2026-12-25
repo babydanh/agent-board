@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::route::{
-    Allow, Ask, Group, HOME, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
+    Allow, Ask, Group, HOME, Limits, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
 };
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
@@ -32,11 +32,14 @@ const MAX_LIMIT: u32 = 3;
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
 const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
 const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
+const MAX_FREE_GB: u32 = 64;
+const MAX_CONDUCTORS_AT_ONCE: u32 = 8;
 const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
 const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
 const SEEN_OTHER: &str = "Commit hoặc origin đã đổi từ lúc xem, xem lại";
 const NOT_SAVED: &str = "Không lưu được cài đặt máy";
 const NOT_ASKED: &str = "Nhánh cần đồng ý đã đổi, xem lại";
+const TWO_MODELS: &str = "Các việc chung một máy chỉ chạy một mẫu, chọn lại";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     let beside = context.service.beside("route.json");
@@ -45,9 +48,11 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         fleet: Box::new(Service::default()),
         parts: Parts::new(parts::file(&beside)),
         delivering: tokio::sync::Mutex::default(),
+        pace: std::sync::Mutex::default(),
         switches: beside,
     };
     routes.limit_home();
+    routes.hold_to(routes.saved().limits);
     Arc::new(routes)
 }
 
@@ -59,12 +64,46 @@ struct Routes {
     delivering: tokio::sync::Mutex<()>,
     /// `route.json`.
     switches: std::path::PathBuf,
+    pace: std::sync::Mutex<Pace>,
+}
+
+/// Every look at a part elsewhere starts programs here and there.
+const FOLLOW_EVERY: Duration = Duration::from_mins(1);
+
+#[derive(Default)]
+struct Pace {
+    looked: Option<std::time::Instant>,
+    wishes: String,
+}
+
+impl Pace {
+    /// Due when the user changed something, or a minute after the last look.
+    fn due(&mut self, wishes: String, now: std::time::Instant) -> bool {
+        let old = |at| now.duration_since(at) >= FOLLOW_EVERY;
+        let due = self.wishes != wishes || self.looked.is_none_or(old);
+        if due {
+            self.wishes = wishes;
+            self.looked = Some(now);
+        }
+        due
+    }
 }
 
 /// The branch a press pushes for the `n`th remote group of a plan, and the session's name.
 fn names(orchestra: &str, plan: &str, n: usize) -> (String, String) {
     let slug = format!("orch-{orchestra}-{plan}-{n}");
     (format!("orch/{slug}"), slug)
+}
+
+/// The one model the parts of a session ask for: a session runs one.
+fn one_model(jobs: &[String], chosen: &BTreeMap<String, String>) -> Result<Option<String>, String> {
+    let asked = jobs.iter().filter_map(|job| chosen.get(job));
+    let mut asked = asked.filter(|model| !model.is_empty());
+    let first = asked.next();
+    if asked.any(|model| Some(model) != first) {
+        return Err(TWO_MODELS.to_owned());
+    }
+    Ok(first.cloned())
 }
 
 fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
@@ -120,11 +159,33 @@ impl Routes {
         saved.unwrap_or_else(|| Settings {
             machines: Vec::new(),
             mode: String::new(),
+            limits: Limits::default(),
         })
     }
 
     fn slots(&self) -> Vec<Slot> {
         self.saved().machines
+    }
+
+    fn choose_limits(&self, limits: Limits) -> Result<(), String> {
+        if limits.free_gb > MAX_FREE_GB
+            || !(1..=MAX_CONDUCTORS_AT_ONCE).contains(&limits.conductors)
+        {
+            return Err(BAD_SWITCH.to_owned());
+        }
+        self.keep(&Settings {
+            limits,
+            ..self.saved()
+        })?;
+        self.hold_to(limits);
+        Ok(())
+    }
+
+    fn hold_to(&self, limits: Limits) {
+        let service = &self.context.service;
+        service.set_conductor_limit(limits.conductors);
+        let floor = u64::from(limits.free_gb) << 30;
+        service.set_memory_floor(floor, pa_services::work_items::free_memory_bytes);
     }
 
     /// The conductors' own children hold to this computer's limit too.
@@ -188,6 +249,7 @@ impl Routes {
         Settings {
             machines,
             mode: self.saved().mode,
+            limits: self.saved().limits,
         }
     }
 
@@ -236,6 +298,7 @@ impl Routes {
             run_at: ask.run_at,
             by_job: ask.machines,
             mode: self.mode_of(&orchestra),
+            home_short: self.context.service.home_short(),
         };
         let placed = route(&plan.parts, &self.places(&machines), &choice);
         let mut remote = 0;
@@ -276,6 +339,7 @@ impl Routes {
             run_at: None,
             by_job: chosen.clone(),
             mode: None,
+            home_short: false,
         };
         if !same_parts(plan.parts.len(), chosen) {
             return Err(CHANGED.to_owned());
@@ -293,6 +357,33 @@ impl Routes {
         } else {
             Err(CHANGED.to_owned())
         }
+    }
+
+    /// Parts the user brought to this computer while memory is short start all the same.
+    fn keep_by_hand(
+        &self,
+        orchestra: &Orchestra,
+        plan: &Plan,
+        machines: &[String],
+        chosen: &BTreeMap<String, String>,
+    ) {
+        if !self.context.service.home_short() {
+            return;
+        }
+        let by_itself = Choice {
+            mode: self.mode_of(orchestra),
+            home_short: true,
+            ..Choice::default()
+        };
+        let auto = route(&plan.parts, &self.places(machines), &by_itself);
+        let moved: Vec<String> = auto
+            .into_iter()
+            .filter(|group| group.machine.is_some())
+            .flat_map(|group| group.job_ids)
+            .filter(|job| chosen.get(job).map(String::as_str) == Some(HOME))
+            .collect();
+        let service = &self.context.service;
+        service.chose_home(&orchestra.id, &moved, "Bạn chọn");
     }
 
     async fn run(&self, run: Run) -> Result<(), String> {
@@ -328,10 +419,10 @@ impl Routes {
                 remote.push((job.clone(), machine.clone(), group.reason.clone()));
             }
             let listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
-            let model = group.job_ids.iter().find_map(|job| run.models.get(job));
+            let model = one_model(&group.job_ids, &run.models)?;
             records.push(Part {
                 listed,
-                model: model.filter(|model| !model.is_empty()).cloned(),
+                model,
                 orchestra: orchestra.id.clone(),
                 job_ids: group.job_ids.clone(),
                 machine,
@@ -349,12 +440,15 @@ impl Routes {
                 since: 0.0,
                 offset: 0,
                 reachable: false,
+                silent: false,
+                left_behind: Vec::new(),
             });
         }
         // The press is used up here: a second one is refused, and nothing was sent yet.
         self.context
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
+        self.keep_by_hand(&orchestra, &plan, &machines, &run.machines);
         self.parts.add(records);
         Ok(())
     }
@@ -369,6 +463,28 @@ impl Routes {
                 _ => Wanted::Go,
             },
             _ => Wanted::Forget,
+        }
+    }
+
+    /// The switches, and what is wanted of each part.
+    fn wishes(&self) -> String {
+        let parts = self.parts.all();
+        let wanted = parts.iter().map(|part| {
+            let jobs = part.job_ids.iter();
+            let wishes: Vec<Wanted> = jobs.map(|job| self.wanted(&part.orchestra, job)).collect();
+            (&part.job_ids, wishes)
+        });
+        format!("{:?}{:?}", self.slots(), wanted.collect::<Vec<_>>())
+    }
+
+    async fn follow_when_due(self: &Arc<Self>) {
+        let wishes = self.wishes();
+        let now = std::time::Instant::now();
+        let due = self.pace.lock().is_ok_and(|mut pace| pace.due(wishes, now));
+        if due {
+            // Its own task: closing the page must not cut a poll in the middle.
+            let routes = Arc::clone(self);
+            let _ = tokio::spawn(async move { routes.follow().await }).await;
         }
     }
 
@@ -481,6 +597,10 @@ impl Routes {
                 let github = reachable(Path::new(&folder)).await;
                 data(Readiness { github })
             }
+            "route.limits" => {
+                self.choose_limits(request.params()?)?;
+                Ok(Value::Null)
+            }
             "route.switch" => {
                 self.switch(request.params()?)?;
                 self.follow_soon();
@@ -502,9 +622,7 @@ impl Feature for Routes {
                 return Err(UNKNOWN_COMMAND.to_owned());
             }
             loop {
-                // Its own task: closing the page must not cut a poll in the middle.
-                let routes = Arc::clone(&self);
-                let _ = tokio::spawn(async move { routes.follow().await }).await;
+                self.follow_when_due().await;
                 push.send(&data(self.settings().await)?).await?;
                 tokio::time::sleep(EVERY).await;
             }
@@ -521,6 +639,35 @@ mod message_tests {
     use super::{messages, same_parts};
 
     #[test]
+    fn parts_sharing_one_session_cannot_ask_for_two_models() {
+        let jobs = ["j1".to_owned(), "j2".to_owned()];
+        let chosen = |pairs: &[(&str, &str)]| {
+            let pairs = pairs
+                .iter()
+                .map(|(job, model)| ((*job).to_owned(), (*model).to_owned()));
+            super::one_model(&jobs, &pairs.collect())
+        };
+        assert_eq!(chosen(&[]), Ok(None));
+        assert_eq!(
+            chosen(&[("j2", "opus"), ("j1", "")]),
+            Ok(Some("opus".to_owned()))
+        );
+        assert!(chosen(&[("j1", "haiku"), ("j2", "opus")]).is_err());
+    }
+
+    #[test]
+    fn parts_elsewhere_are_looked_at_once_a_minute_and_at_once_after_a_change() {
+        let mut pace = super::Pace::default();
+        let start = std::time::Instant::now();
+        let after = |seconds| start + std::time::Duration::from_secs(seconds);
+        assert!(pace.due("a".to_owned(), start));
+        assert!(!pace.due("a".to_owned(), after(20)));
+        assert!(pace.due("b".to_owned(), after(40)), "a press or a switch");
+        assert!(!pace.due("b".to_owned(), after(99)));
+        assert!(pace.due("b".to_owned(), after(100)));
+    }
+
+    #[test]
     fn a_press_naming_a_part_that_left_the_plan_is_old() {
         let chosen = [("j1", "danh3"), ("j2", "danh4")]
             .map(|(job, machine)| (job.to_owned(), machine.to_owned()));
@@ -535,3 +682,7 @@ mod message_tests {
         assert_eq!(got, [("A", "xong"), ("B", "đợi")]);
     }
 }
+
+#[cfg(test)]
+#[path = "plans_tests.rs"]
+mod tests;

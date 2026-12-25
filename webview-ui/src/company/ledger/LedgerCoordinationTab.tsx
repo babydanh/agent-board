@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Icon } from '../components/Icon.js';
 import { Chip, Group, IconButton } from '../components/ui.js';
+import { whileSeen } from '../whileSeen.js';
 import { ledgerStore } from './ledgerClient.js';
 import { LedgerFace } from './LedgerFace.js';
 import { formatLedgerStamp } from './ledgerFormat.js';
@@ -11,7 +12,10 @@ export function LedgerCoordinationTab({ ledger }: { ledger: LedgerState }) {
   const [session, setSession] = useState('');
   useEffect(() => {
     ledgerStore.requestCoordination();
-    const timer = window.setInterval(() => ledgerStore.requestCoordination(), 10_000);
+    const timer = window.setInterval(
+      whileSeen(() => ledgerStore.requestCoordination()),
+      10_000,
+    );
     return () => window.clearInterval(timer);
   }, []);
   const messages = useMemo(() => ledger.coordination?.messages ?? [], [ledger.coordination]);

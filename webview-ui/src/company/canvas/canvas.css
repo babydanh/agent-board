@@ -201,6 +201,10 @@
 .cv-group[data-target='true'] {
   border-color: var(--color-accent);
 }
+.cv-group[data-addressed='true'],
+.cv-group[data-addressed='true'] .cv-lead {
+  border-color: var(--color-accent);
+}
 .cv-node {
   position: absolute;
   border: 1.5px solid var(--color-status-active);
@@ -530,27 +534,6 @@
   stroke-dasharray: 2 8;
   opacity: 0.6;
 }
-.cv-edge--flow {
-  stroke: var(--color-text);
-  stroke-dasharray: 3 15;
-  opacity: 0.85;
-  animation: cv-flow 0.6s linear infinite;
-}
-@keyframes cv-flow {
-  to {
-    stroke-dashoffset: -18;
-  }
-}
-.cv-dot {
-  fill: var(--color-text);
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-edge--flow,
-  .cv-dot {
-    display: none;
-  }
-}
-
 /* The round ports the wires run between. */
 .cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate)::before,
 .cv-node::after {
@@ -1140,9 +1123,7 @@
 }
 .cv-child[data-state='run'] .cv-ring {
   display: grid;
-  border: 2px solid var(--color-hover);
-  border-top-color: var(--color-status-success);
-  animation: cv-turn 1s linear infinite;
+  border: 2px solid var(--color-status-success);
 }
 .cv-child[data-state='done'] .cv-ring {
   display: grid;
@@ -1158,16 +1139,6 @@
   display: grid;
   background: var(--color-danger);
   color: var(--color-bg);
-}
-@keyframes cv-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-child .cv-ring {
-    animation: none;
-  }
 }
 .board-canvas .world.far .cv-tty,
 .board-canvas .world.far .cv-child-actions {
@@ -1405,6 +1376,9 @@
   color: var(--color-text-muted);
   font-size: 12.5px;
 }
+.cv-left-note {
+  margin-bottom: 16px;
+}
 .cv-left-size {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1541,6 +1515,7 @@
 }
 .cv-plan-note {
   color: var(--color-text-muted);
+  margin-top: 12px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -1780,7 +1755,7 @@
 }
 
 /* What the rail does not show. */
-.cv-more {
+.cv-rail-menu {
   position: fixed;
   inset: auto auto 56px 56px;
   max-height: calc(100dvh - 72px);
@@ -1792,12 +1767,12 @@
   background: var(--color-panel);
   color: var(--color-text);
 }
-.cv-more:popover-open {
+.cv-rail-menu:popover-open {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.cv-rail .cv-more button {
+.cv-rail .cv-rail-menu button {
   display: flex;
   justify-content: flex-start;
   gap: 10px;
@@ -1806,7 +1781,7 @@
   height: auto;
   padding: 0 10px;
 }
-.cv-more em {
+.cv-rail-menu em {
   margin-left: auto;
   color: var(--color-danger);
   font-style: normal;
@@ -2021,4 +1996,23 @@
   .board-canvas .zoom {
     bottom: 84px;
   }
+}
+
+/* The cursor of a child that is printing. */
+.cv-wall-card[data-state='run'] .cv-wall-log > div::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  background: var(--color-status-success);
+}
+
+/* A finished child has arrived: said once, then gone. */
+.cv-tick {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--color-status-success);
+  font-weight: 700;
+  pointer-events: none;
 }

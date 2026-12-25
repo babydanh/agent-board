@@ -176,7 +176,6 @@
 /* ── Asleep: eyes shut to arcs, slow breathing, a "z" drifting up. ── */
 .session-face[data-mood='sleep'] .session-face__body {
   filter: saturate(0.45) brightness(0.82);
-  animation: face-breathe 3.6s var(--face-move) infinite var(--face-delay);
 }
 .session-face[data-mood='sleep'] .session-face__lid {
   opacity: 0;
@@ -186,37 +185,22 @@
   opacity: 1;
   transform: scaleY(1);
 }
-.session-face[data-mood='sleep'] .session-face__mark {
-  animation: face-z 3.6s ease-out infinite var(--face-delay);
-}
 
 /* ── At work: eyes glance left, then right, then back; a blink now and then. ── */
-.session-face[data-mood='work'] .session-face__eyes {
-  animation: face-glance 4.8s infinite var(--face-delay);
-}
 .session-face[data-mood='work'] .session-face__lid {
-  animation: face-blink 4.8s infinite var(--face-delay);
 }
 
 /* ── Waiting on you: eyes wide and up, a small hop to catch the eye. ── */
-.session-face[data-mood='waiting'] .session-face__body {
-  animation: face-hop 1.8s infinite var(--face-delay);
-}
 .session-face[data-mood='waiting'] .session-face__eyes {
   transform: translateY(-0.5px) scale(1.15);
 }
-.session-face[data-mood='waiting'] .session-face__lid {
-  animation: face-blink 3.6s infinite var(--face-delay);
-}
 .session-face[data-mood='waiting'] .session-face__mark {
   color: hsl(var(--face-hue) 95% 72%);
-  animation: face-bob 1.8s infinite var(--face-delay);
 }
 
 /* ── Error: dizzy "× ×" eyes, a short shiver. ── */
 .session-face[data-mood='error'] .session-face__body {
   filter: saturate(0.8);
-  animation: face-shiver 2.8s infinite var(--face-delay);
 }
 .session-face[data-mood='error'] .session-face__lid {
   opacity: 0;
@@ -232,13 +216,10 @@
 }
 
 /* ── At rest: open eyes, a slow lazy blink. ── */
-.session-face[data-mood='idle'] .session-face__lid {
-  animation: face-blink-slow 6s infinite var(--face-delay);
-}
 
 /* ── Done: happy "^ ^" eyes (the arc flipped up), one hop, and a sparkle popping beside. ── */
 .session-face[data-mood='done'] .session-face__body {
-  animation: face-cheer 700ms var(--face-pop) both;
+  animation: face-cheer 700ms var(--face-pop) backwards;
 }
 .session-face[data-mood='done'] .session-face__lid {
   opacity: 0;
@@ -251,7 +232,8 @@
 }
 .session-face[data-mood='done'] .session-face__mark {
   color: hsl(50 100% 72%);
-  animation: face-sparkle 1.6s var(--face-pop) both;
+  opacity: 0;
+  animation: face-sparkle 1.6s var(--face-pop) backwards;
 }
 .session-face[data-mood='done'] .session-face__mark::after {
   content: '✦';
@@ -291,136 +273,7 @@
   }
 }
 
-@keyframes face-glance {
-  0%,
-  26% {
-    transform: translateX(0);
-    animation-timing-function: var(--face-move);
-  }
-  31%,
-  50% {
-    transform: translateX(-1.6px);
-    animation-timing-function: var(--face-move);
-  }
-  56%,
-  74% {
-    transform: translateX(1.6px);
-    animation-timing-function: var(--face-move);
-  }
-  80%,
-  100% {
-    transform: translateX(0);
-  }
-}
-
 /* Close in ~70ms, open in ~120ms: a lid shuts faster than it lifts. */
-@keyframes face-blink {
-  0%,
-  88% {
-    transform: scaleY(1);
-    animation-timing-function: cubic-bezier(0.5, 0, 1, 1);
-  }
-  89.5% {
-    transform: scaleY(0.1);
-    animation-timing-function: cubic-bezier(0, 0, 0.3, 1);
-  }
-  92%,
-  100% {
-    transform: scaleY(1);
-  }
-}
-
-@keyframes face-blink-slow {
-  0%,
-  86% {
-    transform: scaleY(1);
-    animation-timing-function: cubic-bezier(0.5, 0, 1, 1);
-  }
-  88.5% {
-    transform: scaleY(0.1);
-    animation-timing-function: cubic-bezier(0, 0, 0.3, 1);
-  }
-  92%,
-  100% {
-    transform: scaleY(1);
-  }
-}
-
-@keyframes face-breathe {
-  0%,
-  100% {
-    transform: scale(0.94);
-  }
-  50% {
-    transform: scale(1);
-  }
-}
-
-@keyframes face-z {
-  0%,
-  35% {
-    opacity: 0;
-    transform: translate(0, 2px) scale(0.6);
-  }
-  55% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(3px, -5px) scale(1);
-  }
-}
-
-@keyframes face-hop {
-  0%,
-  62%,
-  100% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
-  }
-  72% {
-    transform: translateY(-2.5px) scale(1.04);
-    animation-timing-function: var(--face-pop);
-  }
-  84% {
-    transform: translateY(0) scale(0.98, 1.02);
-  }
-}
-
-@keyframes face-shiver {
-  0%,
-  80%,
-  100% {
-    transform: translateX(0);
-  }
-  83% {
-    transform: translateX(-1px);
-  }
-  86% {
-    transform: translateX(1px);
-  }
-  89% {
-    transform: translateX(-0.6px);
-  }
-  92% {
-    transform: translateX(0);
-  }
-}
-
-@keyframes face-bob {
-  0%,
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-    animation-timing-function: var(--face-move);
-  }
-  50% {
-    opacity: 1;
-    transform: translateY(-1.5px);
-    animation-timing-function: var(--face-move);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .session-face__body,
   .session-face__eyes,

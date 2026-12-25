@@ -380,3 +380,7 @@ export const TREE_FILTERS: readonly TreeFilter[] = [
     },
   },
 ];
+
+/** The view the user chose holds for its repository, however often that one is laid out again. */
+export const viewFor = <V>(moved: { key: string; view: V } | null, key: string, fitted: V): V =>
+  moved && moved.key === key ? moved.view : fitted;

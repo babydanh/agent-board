@@ -8,11 +8,14 @@ use crate::wire::{ChatBody, JobState};
 
 /// Why a part that may start does not yet.
 const NO_ROOM: &str = "Đợi chỗ trên máy này";
+const NO_MEMORY: &str = "Đợi máy nhà nhẹ bớt";
 
 #[derive(Debug)]
 pub(super) struct Places {
     /// Places this conductor may fill: the limit less what the others hold.
     room: u32,
+    /// Too little memory is free for one more child.
+    pub(super) short: bool,
     /// Titles of the parts that wait for a place.
     pub(super) held: Vec<String>,
     /// (tool use, title) of the children let start that are not there yet; `""` is a place kept
@@ -24,6 +27,7 @@ impl Default for Places {
     fn default() -> Self {
         Self {
             room: u32::MAX,
+            short: false,
             held: Vec::new(),
             starting: Vec::new(),
         }
@@ -39,6 +43,8 @@ impl Places {
         let free = (self.room as usize).saturating_sub(taken);
         // A call without a name still starts one child.
         if titles.len().max(1) > free {
+            // A part waits or has a place, never both.
+            self.starting.retain(|one| !kept(one));
             for title in titles {
                 if !self.held.contains(title) {
                     self.held.push(title.clone());
@@ -54,6 +60,15 @@ impl Places {
         true
     }
 
+    /// These parts wait: asked for again when there is room.
+    pub(super) fn hold(&mut self, titles: &[String]) {
+        for title in titles {
+            if !self.held.contains(title) {
+                self.held.push(title.clone());
+            }
+        }
+    }
+
     /// The child is there now, and counted as a job.
     pub(super) fn started(&mut self, title: &str) {
         let at = self.starting.iter().position(|(_, one)| one == title);
@@ -65,6 +80,11 @@ impl Places {
     /// The starting call failed.
     pub(super) fn failed(&mut self, tool_use: &str) {
         self.starting.retain(|(by, _)| by != tool_use);
+    }
+
+    /// The turn or the program is over: who has not started by now is not coming.
+    pub(super) fn release(&mut self) {
+        self.starting.clear();
     }
 
     /// The user dropped or stopped this part.
@@ -95,11 +115,42 @@ impl Conductor {
         self.here().saturating_add(starting)
     }
 
+    /// Whether memory is too short here for one more child.
+    pub fn set_home_short(&mut self, short: bool) {
+        self.places.short = short;
+    }
+
+    /// The user put these jobs on this computer themselves: memory does not hold them back.
+    pub fn chose_home(&mut self, job_ids: &[String], reason: &str) {
+        for job in &mut self.jobs {
+            if job_ids.contains(&job.wire.id) {
+                job.wire.reason = Some(reason.to_owned());
+            }
+        }
+        self.changed();
+    }
+
+    /// Whether memory keeps these parts from starting.
+    pub(super) fn held_for_memory(&self, titles: &[String]) -> bool {
+        let by_hand = |title: &String| {
+            let job = self.jobs.iter().find(|job| &job.wire.title == title);
+            let reason = job.and_then(|job| job.wire.reason.as_deref());
+            reason.is_some_and(|reason| reason.starts_with("Bạn"))
+        };
+        let chosen = self.mode.as_deref() == Some("home") || titles.iter().all(by_hand);
+        self.places.short && (titles.is_empty() || !chosen)
+    }
+
     /// A part found no place: its card says so.
     pub(super) fn show_held(&mut self) {
         for job in &mut self.jobs {
             if job.wire.state == JobState::Wait && self.places.held.contains(&job.wire.title) {
-                job.wire.reason = Some(NO_ROOM.to_owned());
+                let why = if self.places.short {
+                    NO_MEMORY
+                } else {
+                    NO_ROOM
+                };
+                job.wire.reason = Some(why.to_owned());
             }
         }
         self.changed();
@@ -107,9 +158,13 @@ impl Conductor {
 
     /// Says which waiting parts may start now; nothing when none may.
     fn call_held(&mut self, now: i64) -> Vec<Effect> {
+        // A closing program takes no more work; its exit is followed by another hand out.
+        if self.process.as_ref().is_some_and(|p| p.closing) {
+            return Vec::new();
+        }
         let free = self.places.room.saturating_sub(self.occupied()) as usize;
         let count = free.min(self.places.held.len());
-        if count == 0 {
+        if count == 0 || self.places.short {
             return Vec::new();
         }
         let next: Vec<String> = self.places.held.drain(..count).collect();

@@ -17,6 +17,7 @@ pub mod sessions;
 pub mod share;
 pub mod terminal;
 pub mod tidy;
+pub mod tools;
 pub mod tree;
 pub mod usage;
 pub mod voice;
