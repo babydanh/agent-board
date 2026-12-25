@@ -2135,3 +2135,14 @@
 .cv-gate[data-waiting='true'] b {
   color: var(--color-text-secondary);
 }
+
+/* A phone's text page: close enough together that the next conductor's name peeks in. */
+@media (max-width: 480px) {
+  .cv-wall-bar {
+    gap: 6px;
+    padding: 9px 10px;
+  }
+  .cv-wall button.cv-wall-only {
+    padding: 0 8px;
+  }
+}

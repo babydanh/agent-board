@@ -241,6 +241,8 @@ describe('the branch most work hangs from', () => {
     const tree = layoutTree(graph(4), {});
     const [stem, ...kids] = tree.limbs;
     expect(stem).toMatchObject({ cont: true, branch: { name: 'feat/all' } });
+    // The crown stands above the stem's top, with the mock-up's room for it.
+    expect(tree.top).toBe(tree.trunkTop - 190);
     expect(stem.c[1]).toBe(tree.mainY);
     expect(stem.tip).toEqual({ x: trunkX(tree.trunkTop), y: tree.trunkTop });
     expect(tree.trunkTop).toBeLessThan(tree.mainY);

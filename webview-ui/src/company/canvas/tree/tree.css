@@ -111,7 +111,8 @@
 }
 .cv-tree-wood .house .string {
   fill: none;
-  stroke: color-mix(in srgb, var(--color-accent) 50%, var(--color-bg));
+  stroke: color-mix(in srgb, var(--color-accent) 40%, var(--color-text-muted));
+  vector-effect: non-scaling-stroke;
 }
 .cv-tree-wood .house .roof {
   fill: color-mix(in srgb, var(--color-accent) 46%, var(--color-bg));

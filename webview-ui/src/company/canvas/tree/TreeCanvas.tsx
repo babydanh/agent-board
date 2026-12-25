@@ -86,10 +86,19 @@ function LeafShape({ leaf, onFile }: { leaf: Leaf; onFile: Props['onFile'] }) {
   );
 }
 
-function House({ limb }: { limb: Limb }) {
+/** How wide the house is drawn below, in its own units. */
+const HOUSE = 30;
+
+function House({ limb, z }: { limb: Limb; z: number }) {
   const { x, y, lit } = limb.house!;
+  // As large on the screen as the mock-up's: it shrinks slower than the tree.
+  const size = Math.min(40, Math.max(11, HOUSE * z ** 0.75));
   return (
-    <g className="house" data-lit={lit} transform={`translate(${x} ${y})`}>
+    <g
+      className="house"
+      data-lit={lit}
+      transform={`translate(${x} ${y}) scale(${size / HOUSE / z})`}
+    >
       <path className="string" d="M-6 0V19M6 0V19" />
       {lit && <circle className="glow" cy={32} r={34} />}
       <rect x={-11} y={22} width={23} height={21} rx={3} />
@@ -225,7 +234,9 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
             <LeafShape leaf={leaf} onFile={onFile} />
           </g>
         ))}
-        {tree.limbs.map((limb) => limb.house && <House key={limb.branch.name} limb={limb} />)}
+        {tree.limbs.map(
+          (limb) => limb.house && <House key={limb.branch.name} limb={limb} z={view.z} />,
+        )}
         <circle className="base-glow" cx={base} cy={tree.mainY} r={2 * dot} />
         <circle className="base" cx={base} cy={tree.mainY} r={dot} />
       </svg>

@@ -91,6 +91,8 @@ const MARGIN = { wide: { x: 380, y: 80 }, narrow: { x: 20, y: 170 } };
 const TWIGS = 6;
 const LEAVES_PER_TWIG = 22;
 const CROWN_TWIGS = 9;
+/** Room beyond a tip for its name. */
+const NAME_ROOM = 130;
 const MOST_ROOTS = 16;
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -321,8 +323,9 @@ export function layoutTree(
     tree.trunkTop = stem(growth, cont, tree.mainY);
     rest();
   }
-  tree.top = tree.trunkTop - 80;
-  tree.halfWidth = Math.max(300, ...tree.limbs.map((limb) => Math.abs(limb.tip.x) + 130));
+  // A crown needs more sky than a bare top.
+  tree.top = tree.trunkTop - (cont ? 190 : 80);
+  tree.halfWidth = Math.max(300, ...tree.limbs.map((limb) => Math.abs(limb.tip.x) + NAME_ROOM));
   return tree;
 }
 
