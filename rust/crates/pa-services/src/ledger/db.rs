@@ -277,7 +277,7 @@ impl Source {
             _ => {
                 let mut rows = self.walk_back(horizon, newest, |_| true);
                 // A day of events is large: held without the room a growing list leaves over.
-                rows.shrink_to_fit();
+                rows.shrink_to(rows.len() + TRIM_AT);
                 self.held = Some(Held {
                     rows: Arc::new(rows),
                     last_id: newest,
