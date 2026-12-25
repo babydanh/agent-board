@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CanvasRail } from '../src/company/canvas/CanvasRail.js';
 import { ConductorDock } from '../src/company/canvas/ConductorDock.js';
 import type { BoardShellModel } from '../src/company/components/useBoardShell.js';
+import { sessionFaceHue } from '../src/company/projects/projectTreeView.js';
 
 const shell = {
   activePage: 'board',
@@ -77,5 +78,13 @@ describe("the conductor's message box on the canvas", () => {
     expect(html).toContain('placeholder="Giao việc"');
     expect(html).toContain('>Gửi<');
     expect(html).toContain('aria-label="Nhắn phiên khác"');
+  });
+});
+
+describe('the colours of faces', () => {
+  it('tells apart children whose ids differ by one character', () => {
+    const hues = Array.from({ length: 7 }, (_, at) => sessionFaceHue(`conductor:o1:j${at}`));
+    for (const [at, hue] of hues.entries())
+      for (const other of hues.slice(at + 1)) expect(Math.abs(hue - other)).toBeGreaterThan(8);
   });
 });

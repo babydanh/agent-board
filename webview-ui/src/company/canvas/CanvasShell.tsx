@@ -315,6 +315,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
 
   // With no session chosen the canvas writes to a conductor of what it shows.
   const [fullBox, setFullBox] = useState(false);
+  // The plan closed without an answer; it waits under a button.
+  const [shut, setShut] = useState('');
   const chosenSession =
     selectedSessionId !== null || selectedPaneId !== null || shell.cloudTarget !== undefined;
   const spokenTo =
@@ -477,13 +479,23 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                           </div>
                           {available && !conductorClient.getState().readOnly && (
                             <>
-                              {planned && (
-                                <PlanPanel
-                                  key={planned.plan!.planId}
-                                  client={conductorClient}
-                                  orchestra={planned}
-                                />
-                              )}
+                              {planned &&
+                                (planned.plan!.planId === shut ? (
+                                  <button
+                                    type="button"
+                                    className="cv-plan-open"
+                                    onClick={() => setShut('')}
+                                  >
+                                    Kế hoạch của {planned.name}
+                                  </button>
+                                ) : (
+                                  <PlanPanel
+                                    key={planned.plan!.planId}
+                                    client={conductorClient}
+                                    orchestra={planned}
+                                    onClose={() => setShut(planned.plan!.planId)}
+                                  />
+                                ))}
                             </>
                           )}
                           {/* A conductor's panel has its own box: one box at a time. */}

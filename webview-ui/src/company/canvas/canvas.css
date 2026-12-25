@@ -1277,108 +1277,176 @@
   font-size: 12.5px;
 }
 /* Over the canvas: the machines at the left, a waiting plan at the right. */
-.cv-plan {
+/* The waiting plan, docked at the right of the canvas. */
+.cv-plan,
+.cv-plan-open {
   position: absolute;
-  top: 8px;
-  z-index: 5;
-  box-sizing: border-box;
-  max-height: calc(100% - 16px);
-  overflow-y: auto;
-  border: 1px solid var(--color-hairline);
-  border-radius: 12px;
-  background: var(--color-panel);
-  font-size: 12.5px;
+  z-index: 6;
+  right: 16px;
 }
-.cv-plan ol,
-.cv-plan ul {
+.cv-plan {
+  top: 14px;
+  bottom: 18px;
+  box-sizing: border-box;
+  width: min(360px, calc(100% - 32px));
+  padding: 16px;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: var(--color-panel);
+  box-shadow: var(--company-shadow-float, 0 20px 60px rgb(0 0 0 / 55%));
+}
+.cv-plan-open {
+  top: 14px;
+  min-height: 34px;
+  padding: 0 14px;
+  cursor: pointer;
+  border-radius: 10px;
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 700;
+}
+.cv-plan header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cv-plan header .session-face {
+  scale: 2.2;
+  margin: 0 12px;
+}
+.cv-plan h2 {
+  flex: 1;
   margin: 0;
+  font-size: 15px;
+}
+.cv-plan small {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.cv-x {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--color-text-muted);
+}
+.cv-x:hover {
+  background: var(--color-hover);
+}
+.cv-plan ol {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
   padding: 0;
   list-style: none;
 }
-.cv-machine-wait select,
-.cv-plan select {
-  min-height: 28px;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--company-radius-sm);
-  background: var(--color-bg);
-  color: var(--color-text);
-}
-.cv-plan {
-  right: 8px;
-  z-index: 6;
-  width: min(360px, calc(100% - 16px));
-  /* The message box floats over the bottom of the canvas. */
-  max-height: max(200px, calc(100% - 200px));
-  padding: 12px;
-}
-.cv-plan-actions {
-  position: sticky;
-  bottom: -12px;
-  padding: 8px 0 12px;
-  background: var(--color-panel);
-}
-@media (max-width: 640px) {
-  /* Below the machines' button, not over it. */
-  .cv-plan {
-    top: 52px;
-    max-height: max(200px, calc(100% - 300px));
-  }
-}
-.cv-plan h2 {
-  margin: 0 0 8px;
-  font-size: 14px;
-}
-.cv-plan ol > li {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--color-hairline);
-}
-.cv-plan ul {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.cv-plan-where {
-  display: flex;
+.cv-pr {
+  display: grid;
+  grid-template-columns: 16px 28px minmax(0, 1fr) 30px;
+  gap: 4px 10px;
   align-items: center;
-  gap: 8px;
-  margin-top: 4px;
+  padding: 10px 8px 10px 10px;
+  border-radius: 12px;
+  background: var(--color-raised);
 }
-.cv-plan-where small,
-.cv-plan-note {
+.cv-no {
   color: var(--color-text-muted);
+  font-size: 13px;
+}
+.cv-pr-face {
+  display: grid;
+  place-items: center;
+}
+.cv-pr-face .session-face {
+  scale: 1.75;
+}
+.cv-pt {
   overflow-wrap: anywhere;
 }
-.cv-plan-actions {
+.cv-pick {
+  grid-column: 3 / 5;
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
-.cv-plan-actions button {
-  min-height: 34px;
-  padding: 0 16px;
-  cursor: pointer;
-  border-radius: var(--company-radius-sm);
+.cv-pick select,
+.cv-machine-wait select {
+  min-width: 0;
+  min-height: 28px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--color-panel);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.cv-pick select {
+  flex: 1;
+  padding: 0 8px;
+}
+.cv-pick select + select {
+  flex: 0 0 104px;
+}
+.cv-pr details {
+  grid-column: 3 / 5;
   color: var(--color-text-muted);
+  font-size: 12px;
 }
-.cv-plan-actions button.primary {
-  background: var(--color-accent);
-  color: var(--color-bg);
-  font-weight: 600;
-}
-.cv-plan-actions button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.cv-plan details {
-  margin-top: 4px;
-  color: var(--color-text-muted);
-}
-.cv-plan-task {
+.cv-pr details p {
   max-height: 96px;
-  margin: 4px 0;
+  margin: 4px 0 0;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.cv-plan-note {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cv-plan-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.cv-plan-actions button {
+  min-height: 34px;
+  padding: 0 14px;
+  cursor: pointer;
+  border-radius: 10px;
+  background: var(--color-raised);
+  font-weight: 600;
+}
+.cv-plan-actions button.primary {
+  background: var(--color-accent);
+  color: var(--color-bg);
+}
+.cv-plan button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+@media (min-width: 1100px) {
+  /* The message box makes room for the plan. */
+  .cv-main :has(> .cv-plan) > .cv-dock {
+    left: calc(50% - 180px);
+    width: min(560px, calc(100% - 520px));
+  }
+}
+@media (max-width: 767px) {
+  .cv-plan {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: 56%;
+    border-radius: 18px 18px 0 0;
+  }
+}
+
 .cv-talk {
   max-height: 30%;
   overflow-y: auto;

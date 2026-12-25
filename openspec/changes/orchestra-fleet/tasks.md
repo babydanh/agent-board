@@ -149,9 +149,11 @@ and 375 (outside the repository).
   - After: nothing
   - Done: `vitest run` exit 0 (181 files, 2074 tests; rail and message box markup tests), `tsc -b` exit 0, `eslint src test` exit 0.
 
-- [ ] 7.5 Plan as the docked panel of the mock: face and number per part, machine and model select, reason, "✕" per row, "Chạy N con", close; bottom sheet at 375; the stale plan id of handoff.md fixed. Criterion: markup test, wire test for the dropped part and the model
+- [x] 7.5 Plan as the docked panel of the mock: face and number per part, machine and model select, reason, "✕" per row, "Chạy N con", close; bottom sheet at 375; the stale plan id of handoff.md fixed. Criterion: markup test, wire test for the dropped part and the model
   - Files: `C/PlanPanel.tsx`, `C/planPanel.ts`, `O`, `S`
   - After: 7.10
+  - Done: `cargo test -p pa-orchestra` exit 0 (dropped part and chosen model), `vitest run` exit 0 (182 files, 2079 tests; plan panel markup test), `tsc -b` exit 0.
+
 - [ ] 7.6 Text page: face, machine and status in each tile, footer with the buttons; press enlarges a tile; tiles fill the width. Criterion: static markup test
   - Files: `C/TextWall.tsx`, `C/wallCards.ts`
   - After: 7.2

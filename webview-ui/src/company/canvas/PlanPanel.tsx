@@ -1,25 +1,27 @@
 /**
- * PlanPanel: the waiting plan: its parts, their order, machine, model and why. Nothing has started
- * or left the computer; "Chạy" covers exactly what is listed here.
+ * PlanPanel: asks the server about the waiting plan and sends what is pressed. Nothing has started
+ * or left the computer; "Chạy" covers exactly what is listed.
  */
 
 import { useEffect, useState } from 'react';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orchestra.js';
-import type { OrchestraClient } from '../../orchestra/client.js';
-import { pressedMachines, pushLine } from './planPanel.js';
+import type { Command, OrchestraClient } from '../../orchestra/client.js';
+import { pressedMachines } from './planPanel.js';
+import { PlanView } from './PlanView.js';
 
 interface Props {
   client: OrchestraClient;
   orchestra: Orchestra;
+  onClose: () => void;
 }
 
 /** The preview for the choices made so far; asked again when the plan or a choice changes. */
-function usePreview(client: OrchestraClient, id: string, planId: string) {
+function usePreview(client: OrchestraClient, id: string, plan: string) {
   const [chosen, setChosen] = useState<Record<string, string>>({});
   // Counts the asks after a refused press: the machines have changed.
   const [again, setAgain] = useState(0);
-  const asked = `${planId} ${again} ${JSON.stringify(chosen)}`;
+  const asked = `${plan} ${again} ${JSON.stringify(chosen)}`;
   const [state, setState] = useState<{
     preview?: OrchestraRoutePreview;
     error: string;
@@ -38,114 +40,79 @@ function usePreview(client: OrchestraClient, id: string, planId: string) {
       current = false;
     };
   }, [client, id, chosen, asked]);
-  const move = (jobIds: string[], machine: string) =>
-    setChosen((old) => ({ ...old, ...Object.fromEntries(jobIds.map((job) => [job, machine])) }));
-  return { ...state, fresh: state.asked === asked, move, refresh: () => setAgain((n) => n + 1) };
+  /** `null` leaves those parts to the app again. */
+  const move = (jobIds: string[], machine: string | null) =>
+    setChosen((old) => {
+      const next = { ...old };
+      for (const job of jobIds) {
+        if (machine === null) delete next[job];
+        else next[job] = machine;
+      }
+      return next;
+    });
+  const fresh = state.asked === asked;
+  return { ...state, chosen, fresh, move, refresh: () => setAgain((n) => n + 1) };
 }
 
-export function PlanPanel({ client, orchestra }: Props) {
+/** The models picked, without the ones left as they are. */
+const picked = (models: Record<string, string>) =>
+  Object.fromEntries(Object.entries(models).filter(([, model]) => model !== ''));
+
+export function PlanPanel({ client, orchestra, onClose }: Props) {
   const plan = orchestra.plan!;
-  const { preview, error, fresh, move, refresh } = usePreview(client, orchestra.id, plan.planId);
+  // A part taken out leaves the same plan: the parts that are left are what was asked about.
+  const asked = `${plan.planId} ${plan.parts.map((part) => part.jobId).join()}`;
+  const { preview, error, chosen, fresh, move, refresh } = usePreview(client, orchestra.id, asked);
+  const [models, setModels] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
-  const titles = new Map(plan.parts.map((part) => [part.jobId, part.title]));
-  const model = orchestra.model ?? 'model mặc định';
 
-  const press = async (shown: OrchestraRoutePreview) => {
+  const refused = (message: string) => {
+    setBusy(false);
+    setFailed(message);
+    refresh();
+  };
+  const run = async (shown: OrchestraRoutePreview) => {
     setBusy(true);
     setFailed('');
-    const params = {
+    const result = await client.request('route.run', {
       id: orchestra.id,
       planId: shown.planId,
       machines: pressedMachines(shown),
       seen: shown.seen ?? '',
-    };
-    const result = await client.request('route.run', params);
+      models: picked(models),
+    });
     // A press that went through takes the panel away.
-    if (result.ok) return;
-    setBusy(false);
-    setFailed(result.message);
-    refresh();
+    if (!result.ok) refused(result.message);
   };
-  const drop = async () => {
+  const send = async (command: Command) => {
     setBusy(true);
-    const result = await client.send({ type: 'dropPlan', id: orchestra.id, planId: plan.planId });
-    if (result.ok) return;
-    setBusy(false);
-    setFailed(result.message);
+    setFailed('');
+    const result = await client.send(command);
+    if (result.ok) setBusy(false);
+    else refused(result.message);
   };
+  const about = { id: orchestra.id, planId: plan.planId };
 
   return (
-    <section className="cv-plan" aria-label={`Kế hoạch của ${orchestra.name}`}>
-      <h2>Kế hoạch của {orchestra.name}</h2>
-      {!preview && !error && <p role="status">Đang chia việc…</p>}
-      <ol>
-        {preview?.groups.map((group) => (
-          <li key={group.jobIds[0]}>
-            <ul>
-              {group.jobIds.map((job) => (
-                <li key={job}>{titles.get(job)}</li>
-              ))}
-            </ul>
-            <div className="cv-plan-where">
-              <select
-                aria-label={`Máy cho ${titles.get(group.jobIds[0])}`}
-                value={group.machine ?? ''}
-                disabled={busy}
-                onChange={(event) => move(group.jobIds, event.target.value)}
-              >
-                <option value="">Máy nhà</option>
-                {preview.machines.map((machine) => (
-                  <option key={machine} value={machine}>
-                    {machine}
-                  </option>
-                ))}
-              </select>
-              <small>
-                {model} · {group.reason}
-              </small>
-            </div>
-            {group.machine !== undefined && (
-              // What leaves this computer is read before the press, not only its title.
-              <details open>
-                <summary>Lời giao gửi sang {group.machine}</summary>
-                {plan.parts
-                  .filter((part) => group.jobIds.includes(part.jobId))
-                  .map((part) => (
-                    <p key={part.jobId} className="cv-plan-task">
-                      {part.task}
-                    </p>
-                  ))}
-              </details>
-            )}
-          </li>
-        ))}
-      </ol>
-      {preview && (
-        <p className="cv-plan-note">
-          {pushLine(preview)}
-          {preview.uncommitted > 0 && ` ${preview.uncommitted} tệp chưa commit ở lại đây.`}
-          {preview.trouble && ` ${preview.trouble}.`}
-        </p>
-      )}
-      {(error || failed) && (
-        <p className="cv-error" role="alert">
-          {failed || error}
-        </p>
-      )}
-      <div className="cv-plan-actions">
-        <button type="button" disabled={busy} onClick={() => void drop()}>
-          Bỏ
-        </button>
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || !preview || !fresh}
-          onClick={() => preview && void press(preview)}
-        >
-          Chạy
-        </button>
-      </div>
-    </section>
+    <PlanView
+      id={orchestra.id}
+      name={orchestra.name}
+      project={orchestra.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? orchestra.folder}
+      parts={plan.parts}
+      preview={preview}
+      omp={orchestra.engine === 'omp'}
+      machines={chosen}
+      models={models}
+      busy={busy}
+      ready={fresh}
+      error={failed || error}
+      onMachine={move}
+      onModel={(job, model) => setModels((old) => ({ ...old, [job]: model }))}
+      onDrop={(jobId) => void send({ type: 'dropPart', ...about, jobId })}
+      onRun={() => preview && void run(preview)}
+      onDiscard={() => void send({ type: 'dropPlan', ...about })}
+      onClose={onClose}
+    />
   );
 }

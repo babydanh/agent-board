@@ -284,7 +284,10 @@ export function sessionFaceHue(id: string): number {
   let hash = 0;
   for (let index = 0; index < id.length; index += 1)
     hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
-  return 30 + (hash % 300);
+  // Ids that differ by a character must not give colours a degree apart.
+  hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b) >>> 0;
+  hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b) >>> 0;
+  return 30 + (((hash ^ (hash >>> 16)) >>> 0) % 300);
 }
 
 /** The session or herdr pane the detail drawer shows, so the tree can point at its row. */
