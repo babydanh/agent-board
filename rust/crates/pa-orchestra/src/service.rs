@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::{self, Chosen};
-use crate::conductor::{Conductor, Effect, RemoteUpdate};
+use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out};
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
 use crate::defaults;
@@ -95,6 +95,8 @@ pub struct Service {
     keep_awake: AtomicBool,
     /// The switch "ask before splitting work".
     ask_plan: AtomicBool,
+    /// Places for children on this computer; no limit until the app sets one.
+    home_limit: AtomicU32,
     /// Where the children's message box answers, and its secret.
     mail: Mutex<Option<(String, String)>>,
     /// A process started.
@@ -150,6 +152,7 @@ impl Service {
         let service = Arc::new(Self {
             keep_awake: AtomicBool::new(switches.keep_awake),
             ask_plan: AtomicBool::new(switches.ask_plan),
+            home_limit: AtomicU32::new(u32::MAX),
             config,
             store,
             lock: Mutex::new(Some(held)),
@@ -594,18 +597,42 @@ impl Service {
         conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
         let (version, saved) = (conductor.version(), conductor.saved_version());
         let effects = step(conductor, now_ms())?;
-        let changed = conductor.version() != version;
+        let mut changed = conductor.version() != version;
         if conductor.saved_version() != saved {
             self.unsaved.notify_one();
         }
         for effect in effects {
             self.carry_out(&mut state, id, effect);
         }
+        changed |= self.share_places(&mut state);
         drop(state);
         if changed {
             self.ring();
         }
         Ok(())
+    }
+
+    /// Tells the conductors whose waiting parts found a place; `true` when any was told.
+    fn share_places(self: &Arc<Self>, state: &mut State) -> bool {
+        let limit = self.home_limit.load(Ordering::Relaxed);
+        let told = hand_out(&mut state.conductors, limit, now_ms());
+        let any = !told.is_empty();
+        for (id, effects) in told {
+            for effect in effects {
+                self.carry_out(state, &id, effect);
+            }
+        }
+        any
+    }
+
+    /// How many children may work on this computer at once.
+    pub fn set_home_limit(self: &Arc<Self>, limit: u32) {
+        self.home_limit.store(limit, Ordering::Relaxed);
+        let mut state = lock(&self.state);
+        if !state.closed && self.share_places(&mut state) {
+            drop(state);
+            self.ring();
+        }
     }
 
     fn ring(&self) {

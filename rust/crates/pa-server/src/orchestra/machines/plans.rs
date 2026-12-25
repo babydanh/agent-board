@@ -47,6 +47,7 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         delivering: tokio::sync::Mutex::default(),
         switches: beside,
     };
+    routes.limit_home();
     Arc::new(routes)
 }
 
@@ -126,6 +127,12 @@ impl Routes {
         self.saved().machines
     }
 
+    /// The conductors' own children hold to this computer's limit too.
+    fn limit_home(&self) {
+        let limit = parts::slot(&self.slots(), HOME).limit;
+        self.context.service.set_home_limit(limit);
+    }
+
     fn keep(&self, settings: &Settings) -> Result<(), String> {
         let text = serde_json::to_vec(settings).map_err(|_| NOT_SAVED.to_owned())?;
         std::fs::write(&self.switches, text).map_err(|_| NOT_SAVED.to_owned())
@@ -156,7 +163,9 @@ impl Routes {
         let mut settings = self.saved();
         settings.machines.retain(|one| one.machine != slot.machine);
         settings.machines.push(slot);
-        self.keep(&settings)
+        self.keep(&settings)?;
+        self.limit_home();
+        Ok(())
     }
 
     /// The names of the machines `InstaBox` knows, without waking one.
@@ -189,7 +198,9 @@ impl Routes {
         let here = orchestras
             .iter()
             .flat_map(|o| &o.jobs)
-            .filter(|job| job.machine.is_none() && job.state == JobState::Run)
+            .filter(|job| {
+                job.machine.is_none() && matches!(job.state, JobState::Run | JobState::Ask)
+            })
             .count();
         running.insert(HOME.to_owned(), u32::try_from(here).unwrap_or(u32::MAX));
         let place = |name: &str| {

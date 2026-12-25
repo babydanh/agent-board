@@ -23,7 +23,12 @@ export function machineRows(
     );
     return {
       slot,
-      running: here.filter(({ job }) => job.state === 'run' || job.state === 'ask').length,
+      // Elsewhere, parts that share a branch share one session: it takes one place.
+      running: new Set(
+        here
+          .filter(({ job }) => job.state === 'run' || job.state === 'ask')
+          .map(({ id, job }) => (slot.machine && job.branch) || `${id} ${job.id}`),
+      ).size,
       waiting: here
         .filter(({ job }) => job.state === 'wait' && job.machine !== undefined)
         .map(({ id, job }) => ({ id, jobId: job.id, title: job.title })),

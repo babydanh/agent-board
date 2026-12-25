@@ -19,6 +19,9 @@ use crate::wire::{
 use crate::{omp, permission, plan};
 
 mod consent;
+mod places;
+
+pub use places::hand_out;
 mod history;
 mod mail;
 mod one_job;
@@ -170,6 +173,7 @@ pub struct Conductor {
     model: Option<String>,
     mode: Option<String>,
     consent: consent::Consent,
+    places: places::Places,
 }
 
 impl Conductor {
@@ -278,6 +282,7 @@ impl Conductor {
             model: saved.model,
             mode: saved.mode,
             consent: consent::Consent::waiting(plan),
+            places: places::Places::default(),
         }
     }
 
@@ -755,6 +760,7 @@ impl Conductor {
                 // Another machine has it, or the user has not answered the plan yet.
                 _ if job.wire.machine.is_some() => continue,
                 JobState::Wait if planned => continue,
+                JobState::Wait if self.places.held.contains(&job.wire.title) => continue,
                 JobState::Run | JobState::Ask => job.end(state, now),
                 // What was asked of it still waits for the next process.
                 JobState::Wait if job.resuming && !self.queued.is_empty() => continue,
@@ -956,6 +962,8 @@ impl Conductor {
         job.task = task.map(str::to_owned);
         job.tool_use = event["tool_use_id"].as_str().map(str::to_owned);
         job.background = event["is_backgrounded"] != false;
+        job.wire.reason = None;
+        self.places.started(&job.wire.title);
         if job
             .tool_use
             .as_ref()
@@ -1107,6 +1115,9 @@ impl Conductor {
                 continue;
             };
             self.owners.remove(id);
+            if block["is_error"] == true {
+                self.places.failed(id);
+            }
             // The tool ran or was refused: nobody waits for an answer.
             self.withdraw(|ask| ask.tool_use == id);
             if let Some(at) = owner {

@@ -186,8 +186,9 @@ and 375 (outside the repository).
   - After: nothing
 - [ ] 7.15 Every child has a stable animal name from its id, shown only; the second line is the task title; ids and branches unchanged. Criterion: pure tests
   - After: nothing
-- [ ] 7.16 A machine never shows or runs more parts than its limit: find why settings showed "Máy nhà 5/3" and fix. Criterion: a test seen failing first
+- [x] 7.16 A machine never shows or runs more parts than its limit: find why settings showed "Máy nhà 5/3" and fix. Criterion: a test seen failing first
   - After: nothing
+  - Done: cause was both. Over the limit for real: the press let every part chosen for this computer start at once (`consent.rs` tests seen failing, 25 passed 3 failed, with the gate off). Counted twice elsewhere: parts in one session (`boardCanvasLoad.test.ts` seen failing 3 vs 2). `cargo test -p pa-orchestra -p pa-server` 547 passed, exit 0; clippy, tsc, eslint exit 0.
 - [ ] 7.17 The "Nhớ làm mặc định" box is drawn dark as the mock-up's. Criterion: picture
   - After: nothing
 - [ ] 7.18 A finished project folds into a row of little faces under its frame. Criterion: test and picture

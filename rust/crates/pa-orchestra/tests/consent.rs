@@ -1,7 +1,7 @@
 //! No child starts before the user presses run, and the press covers exactly what was shown.
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::conductor::{Conductor, Effect};
+use pa_orchestra::conductor::{Conductor, Effect, hand_out};
 use pa_orchestra::wire::{JobState, OrchestraState};
 use serde_json::{Value, json};
 
@@ -516,4 +516,85 @@ fn a_planned_job_keeps_what_it_is_told_to_do() {
         job(&c, "Terminal").task.as_deref(),
         Some("Viết lại lớp terminal")
     );
+}
+
+fn pressed_here() -> (Conductor, u64) {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    c.approve(&id, &[], 3).unwrap_or_default();
+    (c, generation)
+}
+
+fn started(title: &str, task: &str) -> Value {
+    json!({ "type": "system", "subtype": "task_started", "subagent_type": "general-purpose",
+        "task_id": task, "tool_use_id": "u1", "description": title, "is_backgrounded": true })
+}
+
+fn finished(task: &str) -> Value {
+    json!({ "type": "system", "subtype": "task_notification", "task_id": task,
+        "status": "completed" })
+}
+
+#[test]
+fn a_full_computer_starts_no_further_part_until_a_place_is_free() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    assert_eq!(hand_out(&mut all, 1, 4).len(), 0);
+    assert_eq!(
+        asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi")),
+        "allow"
+    );
+    // Allowed and not yet started: the place is taken all the same.
+    assert_eq!(
+        asks_to_start(&mut all[0], generation, "Agent", &child("Chạy test")),
+        "deny"
+    );
+    let waiting = job(&all[0], "Chạy test");
+    assert_eq!(
+        (waiting.state, waiting.reason.as_deref()),
+        (JobState::Wait, Some("Đợi chỗ trên máy này"))
+    );
+    feed(&mut all[0], generation, &started("Sửa lỗi", "t1"));
+    assert_eq!(hand_out(&mut all, 1, 5).len(), 0);
+    feed(&mut all[0], generation, &finished("t1"));
+    let told = hand_out(&mut all, 1, 6);
+    let words: String = told.iter().map(|(_, effects)| written(effects)).collect();
+    assert!(words.contains("Chạy test"), "{words}");
+    assert_eq!(hand_out(&mut all, 1, 7).len(), 0, "told once");
+    assert_eq!(
+        asks_to_start(&mut all[0], generation, "Agent", &child("Chạy test")),
+        "allow"
+    );
+}
+
+#[test]
+fn the_places_of_this_computer_are_shared_by_every_conductor() {
+    let (first, one) = pressed_here();
+    let (mut second, two) = pressed_here();
+    let mut all = [first, Conductor::new("o2", "Cú", "C:/work/shop", 0)];
+    assert_eq!(
+        asks_to_start(&mut all[0], one, "Agent", &child("Sửa lỗi")),
+        "allow"
+    );
+    std::mem::swap(&mut all[1], &mut second);
+    assert_eq!(hand_out(&mut all, 1, 4).len(), 0);
+    assert_eq!(
+        asks_to_start(&mut all[1], two, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+}
+
+#[test]
+fn a_part_the_user_stops_no_longer_waits_for_a_place() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    hand_out(&mut all, 0, 4);
+    assert_eq!(
+        asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    let id = job(&all[0], "Sửa lỗi").id;
+    all[0].stop_job(&id, 5).unwrap_or_default();
+    assert_eq!(hand_out(&mut all, 3, 6).len(), 0);
 }

@@ -182,3 +182,17 @@ The canvas SHALL show a change of state by motion: children leaving their conduc
 
 - **WHEN** a waiting child on a cloud machine starts
 - **THEN** a package flies from the conductor to its card, unless reduced motion is on or the window is hidden
+
+### Requirement: A machine works on no more parts than its limit
+
+The app SHALL let no more children work on this computer than its limit, over all conductors, also after a press that listed more. A part that finds no place SHALL wait, say so on its card, and be started when a place is free. The load shown for a machine SHALL count parts that share one session once.
+
+#### Scenario: A press lists more parts than there are places
+
+- **WHEN** the user presses run for more parts on this computer than it has places
+- **THEN** only as many children start as there are places and the others show "Đợi chỗ trên máy này"
+
+#### Scenario: A place becomes free
+
+- **WHEN** a child of this computer ends while a part waits for a place
+- **THEN** its conductor is told once to start that part

@@ -21,6 +21,8 @@ const STARTS: [&str; 3] = ["Agent", "Task", "task"];
 const SENDS: &str = "SendMessage";
 /// Runs a script that starts children of its own, which no plan names.
 const SCRIPTS: &str = "Workflow";
+const NO_PLACE: &str = "This computer already runs as many children as it may. Do not call \
+again now: end your turn, and you are told when there is a place.";
 const NO_SCRIPTS: &str = "Workflows are off while the user approves plans: print a ```plan block.";
 
 #[derive(Debug)]
@@ -89,6 +91,7 @@ impl Conductor {
     pub(super) fn offer_plan(&mut self, entries: &[plan::Entry], jobs: &[String]) {
         self.consent.approved.clear();
         self.consent.models.clear();
+        self.places.clear();
         if !self.consent.ask {
             return;
         }
@@ -144,6 +147,9 @@ impl Conductor {
         if let Some(why) = refusal {
             return Some(self.write(question::deny(request_id, why)));
         }
+        if !nested && let Some(full) = self.full(request_id, request, &titles(&request["input"])) {
+            return Some(full);
+        }
         let mut input = request["input"].clone();
         if !nested && let Some(model) = self.chosen_model(&input) {
             input["model"] = Value::String(model);
@@ -158,6 +164,22 @@ impl Conductor {
             return None;
         }
         Some(self.write(question::allow(request_id, &input)))
+    }
+
+    /// The refusal of a call that finds no place on this computer; `None` takes the places.
+    fn full(
+        &mut self,
+        request_id: &str,
+        request: &Value,
+        titles: &[String],
+    ) -> Option<Vec<Effect>> {
+        let tool_use = request["tool_use_id"].as_str().unwrap_or(request_id);
+        let running = self.here();
+        if self.places.take(running, tool_use, titles) {
+            return None;
+        }
+        self.show_held();
+        Some(self.write(question::deny(request_id, NO_PLACE)))
     }
 
     fn chosen_model(&self, input: &Value) -> Option<String> {
@@ -180,8 +202,17 @@ impl Conductor {
         if !allowed {
             return Some(self.write(question::deny(request_id, NOT_LISTED)));
         }
-        if let Some(title) = theirs.map(|job| job.wire.title.clone()) {
-            self.consent.approved.remove(&title);
+        // Waking one that had ended puts it to work again.
+        let title = theirs.map(|job| job.wire.title.clone());
+        let asleep = theirs.is_some_and(|job| !job.wire.state.is_active());
+        if let Some(title) = &title
+            && asleep
+            && let Some(full) = self.full(request_id, request, std::slice::from_ref(title))
+        {
+            return Some(full);
+        }
+        if let Some(title) = &title {
+            self.consent.approved.remove(title);
         }
         if permission::users_own_ask(request) {
             return None;
@@ -247,6 +278,7 @@ impl Conductor {
             }
         }
         self.consent.revoke(&title);
+        self.places.forget(&title);
         self.changed();
         Ok(Vec::new())
     }
@@ -270,6 +302,7 @@ impl Conductor {
         self.consent.pending = None;
         self.consent.approved.clear();
         self.consent.models.clear();
+        self.places.clear();
     }
 
     /// The user pressed run. `remote`: (job id, machine, why) of the parts that run elsewhere.
