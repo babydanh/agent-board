@@ -182,7 +182,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
           {model !== null && <em>{model}</em>}
           <span>
             {job.state === 'wait' && job.reason !== undefined ? (
-              job.reason
+              <i title={job.reason}>{job.reason}</i>
             ) : job.branch === undefined ? null : (
               <>
                 <Icon name="git-branch" />

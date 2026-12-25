@@ -599,7 +599,6 @@
   position: absolute;
   display: grid;
   grid-template-columns: 38px 1fr;
-  font-size: 13.5px;
   align-content: center;
   column-gap: 10px;
   padding: 10px 12px;
@@ -608,8 +607,11 @@
   background: var(--color-raised);
   text-align: left;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13.5px;
   border: 1.5px solid transparent;
+}
+.cv-gate span:not(.session-face) {
+  color: var(--color-text-secondary);
 }
 .cv-gate .session-face {
   grid-row: span 2;
@@ -2151,11 +2153,7 @@
 .cv-slot > .cv-child[data-state='wait']::before,
 .cv-slot > .cv-child[data-state='wait']::after,
 .cv-slot > .cv-gate[data-waiting='true']::before {
-  border-color: var(--color-hover);
-}
-.cv-wire[data-state='wait'] .cv-edge {
-  stroke: var(--color-text-muted);
-  opacity: 0.35;
+  border-color: color-mix(in srgb, var(--color-text-muted) 55%, var(--color-bg));
 }
 /* The ground goes on behind the panel at the side. */
 .cv-board {
@@ -2187,4 +2185,15 @@
 /* A long window is cut at its edge, as the mock-up's: a fade would let the page show through it. */
 .company-ui :is(dialog.cv-dialog, .cv-plan):is([data-fade-top], [data-fade-bottom]) {
   mask-image: none;
+}
+
+/* What a waiting one says is no output of its own. */
+.cv-wall-card[data-state='wait'] .cv-wall-log {
+  color: var(--color-text-muted);
+}
+/* A reason too long for the card's foot ends in dots. */
+.cv-foot > span > i {
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
 }
