@@ -7,8 +7,10 @@ import {
   buildCanvas,
   type CanvasInput,
   type CanvasItem,
+  conductorOf,
   leadFirst,
   ledFirst,
+  spokenGroups,
 } from '../src/company/canvas/canvasModel.js';
 import { childName } from '../src/company/canvas/childName.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
@@ -417,6 +419,46 @@ describe('buildCanvas', () => {
     ]);
     const job = groups[1]?.items[0]?.children[0];
     expect(job?.kind === 'face' && job.face).toMatchObject({ mood: 'work', live: 'npm test' });
+  });
+
+  it('says a conductor with an unanswered plan waits for that, and nothing else', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [{ id: 'l', at: 1, kind: 'text', text: 'Chia năm phần.' }],
+        plan: { planId: 'p', parts: [] },
+      },
+    ] as unknown as Orchestra[];
+    const item = build({ conductors }).flatMap((group) => group.items)[0];
+    expect(item?.kind === 'face' && item.face).toMatchObject({
+      mood: 'waiting',
+      stateLabel: 'chờ duyệt kế hoạch',
+      live: null,
+    });
+  });
+
+  it('speaks to the conductor whose plan waits, unless a project was pressed', () => {
+    const one = (id: string, extra: object = {}) =>
+      ({
+        id,
+        name: id,
+        folder: `/w/${id}`,
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+        ...extra,
+      }) as unknown as Orchestra;
+    const conductors = [one('first'), one('planned', { plan: { planId: 'p', parts: [] } })];
+    const groups = build({ conductors });
+    expect(conductorOf(spokenGroups(groups, ''), conductors)?.id).toBe('planned');
+    const first = groups.find((group) => group.name === 'first')!;
+    expect(conductorOf(spokenGroups(groups, first.id), conductors)?.id).toBe('first');
   });
 
   it('says what a waiting child waits for, and stands it with that one', () => {

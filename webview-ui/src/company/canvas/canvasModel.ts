@@ -367,8 +367,13 @@ export const CONDUCTOR_FACE: Readonly<
 function conductorMood(conductor: Orchestra): { mood: SessionFaceMood; label: string } {
   if (conductor.asleep === true) return { mood: 'sleep', label: 'ngủ' };
   if (conductor.queued === true) return { mood: 'sleep', label: 'đợi chỗ' };
+  if (awaitsApproval(conductor)) return { mood: 'waiting', label: 'chờ duyệt kế hoạch' };
   return CONDUCTOR_FACE[conductor.state];
 }
+
+/** Its plan is unanswered, and nothing louder is going on: no question, no failure. */
+const awaitsApproval = ({ plan, ask, state }: Orchestra): boolean =>
+  plan !== undefined && ask === undefined && state !== 'error' && state !== 'signed_out';
 
 export const JOB_FACE: Readonly<
   Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>
@@ -381,13 +386,14 @@ export const JOB_FACE: Readonly<
   stopped: { mood: 'sleep', label: 'đã dừng' },
 };
 
-/** The first conductor among what the canvas shows. */
+/** Among what the canvas shows: the conductor whose plan waits, else the first. */
 export function conductorOf(
   groups: readonly CanvasGroup[],
   orchestras: readonly Orchestra[],
 ): Orchestra | undefined {
   const drawn = new Set(groups.flatMap((group) => group.items.map((item) => item.key)));
-  return orchestras.find((one) => drawn.has(conductorFaceId(one.id)));
+  const shown = orchestras.filter((one) => drawn.has(conductorFaceId(one.id)));
+  return shown.find((one) => one.plan !== undefined) ?? shown[0];
 }
 
 /** The project whose name was pressed is the one the box speaks to; else any drawn one. */
@@ -421,7 +427,9 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       hue: sessionFaceHue(conductor.id),
       stateLabel: label,
       model: engineName(conductor.engine ?? 'claude'),
-      live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
+      live: awaitsApproval(conductor)
+        ? null
+        : tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
       speaks: conductor.ask !== undefined || conductor.error !== undefined,
       kids: conductor.jobs.map((job) => ({
         id: job.id,

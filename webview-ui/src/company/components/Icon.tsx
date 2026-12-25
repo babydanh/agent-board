@@ -198,6 +198,7 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <rect x="14" y="4" width="4" height="16" fill="currentColor" />
     </>
   ),
+  regrow: <path d="M5 12a7 7 0 1 0 2-5M7 3v4h4" />,
   refresh: (
     <>
       <polyline points="23 4 23 10 17 10" />

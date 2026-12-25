@@ -28,6 +28,7 @@ export type IconName =
   | 'terminal'
   | 'monitor'
   | 'refresh'
+  | 'regrow'
   | 'external'
   | 'maximize'
   | 'minimize'

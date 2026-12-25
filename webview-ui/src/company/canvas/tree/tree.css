@@ -403,27 +403,12 @@
   background: var(--color-accent);
 }
 .cv-tree-legend [data-kind='house']::before {
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 0;
-  /* The outline of a house, as the mock-up draws it. */
-  clip-path: polygon(
-    evenodd,
-    50% 0,
-    100% 45%,
-    85% 45%,
-    85% 100%,
-    15% 100%,
-    15% 45%,
-    0 45%,
-    50% 0,
-    50% 22%,
-    29% 41%,
-    29% 82%,
-    71% 82%,
-    71% 41%,
-    50% 22%
-  );
-  vertical-align: -1px;
+  /* The house with its round window, as the mock-up draws it; only its shape is used. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M3 11l9-7 9 7M6 9v11h12V9'/%3E%3Ccircle cx='12' cy='14' r='2.4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 .cv-tree-legend [data-kind='del']::before {
   background: var(--color-danger);

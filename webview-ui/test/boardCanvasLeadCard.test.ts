@@ -82,4 +82,13 @@ describe("a conductor's card", () => {
     expect(html).not.toContain('Giao thêm việc');
     expect(html).not.toContain('Tắt cả đàn');
   });
+
+  it('keeps the stop button in its place with nothing left to stop, switched off', () => {
+    const done = kids.map((kid) => ({ ...kid, state: 'done' as const }));
+    const stop = (shown: CanvasFace) =>
+      card(shown).match(/<button[^>]*aria-label="Tắt cả đàn[^>]*>/)?.[0];
+    expect(stop(face(done))).toContain('disabled=""');
+    expect(stop(face(kids))).not.toContain('disabled');
+    expect(stop(face([]))).toBeUndefined();
+  });
 });

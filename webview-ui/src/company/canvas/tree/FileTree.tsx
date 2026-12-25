@@ -384,7 +384,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
           −
         </button>
         <button type="button" aria-label="Đọc lại cây" onClick={reread}>
-          <Icon name="refresh" />
+          <Icon name="regrow" />
         </button>
       </div>
       <ul className="cv-tree-legend" aria-label="Chú thích">

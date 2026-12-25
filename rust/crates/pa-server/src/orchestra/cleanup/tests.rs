@@ -111,9 +111,9 @@ fn every_case() -> Repo {
 async fn every_leftover_says_whether_it_may_go_and_why() {
     let repo = every_case();
     for (name, state, reason) in [
-        ("clean", LeftoverState::Removable, "Đã gộp, không còn gì dở"),
-        ("cache", LeftoverState::Removable, "Đã gộp, không còn gì dở"),
-        ("dirty", LeftoverState::Kept, "Còn tệp chưa commit"),
+        ("clean", LeftoverState::Removable, "Đã gộp, sạch"),
+        ("cache", LeftoverState::Removable, "Đã gộp, sạch"),
+        ("dirty", LeftoverState::Kept, "1 file chưa commit"),
         (
             "secret",
             LeftoverState::Kept,

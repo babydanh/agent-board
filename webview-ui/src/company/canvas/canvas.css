@@ -1115,7 +1115,7 @@
   border-radius: 8px;
   background: var(--color-well);
   color: color-mix(in srgb, var(--color-status-success) 30%, var(--color-text));
-  font-family: var(--font-mono);
+  font-family: Consolas, monospace;
   font-size: 12px;
   line-height: 16px;
 }
@@ -2084,6 +2084,10 @@
 .cv-power {
   color: var(--color-status-success);
 }
+.cv-power:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
 /* The children's faces and their count stand in one dark pill. */
 .cv-kids {
   display: flex;
@@ -2188,8 +2192,8 @@
   }
 }
 
-/* A long window is cut at its edge, as the mock-up's: a fade would let the page show through it. */
-.company-ui :is(dialog.cv-dialog, .cv-plan):is([data-fade-top], [data-fade-bottom]) {
+/* A long window or log is cut at its edge, as the mock-up's: a fade would let the page show through it. */
+.company-ui :is(dialog.cv-dialog, .cv-plan, .cv-wall-log):is([data-fade-top], [data-fade-bottom]) {
   mask-image: none;
 }
 
