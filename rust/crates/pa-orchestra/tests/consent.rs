@@ -505,3 +505,15 @@ fn a_model_that_would_read_as_a_flag_is_refused() {
     let models = std::collections::BTreeMap::from([(first, "--dangerous".to_owned())]);
     assert!(c.choose_models(&id, &models).is_err());
 }
+
+#[test]
+fn a_planned_job_keeps_what_it_is_told_to_do() {
+    let (mut c, generation) = running();
+    let words = json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text",
+        "text": "```plan\n[{\"id\":\"1\",\"title\":\"Terminal\",\"task\":\"Viết lại lớp terminal\"}]\n```" }] } });
+    feed(&mut c, generation, &words);
+    assert_eq!(
+        job(&c, "Terminal").task.as_deref(),
+        Some("Viết lại lớp terminal")
+    );
+}

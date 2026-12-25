@@ -29,6 +29,7 @@
             "after": [],
             "state": "done",
             "machine": "danh3",
+            "task": "Sửa lưu đội hình khi mất mạng",
             "model": "haiku",
             "reason": "Việc nặng",
             "tail": [

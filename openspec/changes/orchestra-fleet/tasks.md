@@ -136,9 +136,10 @@ and 375 (outside the repository).
   - Files: `C/canvasLayout.ts`, `C/canvasModel.ts`, `C/BoardCanvas.tsx`
   - After: nothing
   - Done: `vitest run test/boardCanvas` exit 0 (91 tests, layout columns/frames/no overlap seen red first), `tsc -b` exit 0, `eslint src test` exit 0.
-- [ ] 7.2 Child card: coloured face (the app's models and colours), name, what it does, progress ring or tick, two-line live terminal, footer with model and branch, small stop button; waiting cards faded and saying for whom; failed cards red with "Chạy lại" and "Về máy nhà"; never the engine's English refusal on a stopped card. Criterion: static markup tests
+- [x] 7.2 Child card: coloured face (the app's models and colours), name, what it does, progress ring or tick, two-line live terminal, footer with model and branch, small stop button; waiting cards faded and saying for whom; failed cards red with "Chạy lại" and "Về máy nhà"; never the engine's English refusal on a stopped card. Criterion: static markup tests
   - Files: `C/ChildCard.tsx`, `C/canvasModel.ts`
   - After: 7.1
+  - Done: `vitest run` exit 0 (179 files, 2068 tests; card markup tests seen red first), `tsc -b` exit 0, `eslint src test` exit 0.
 - [ ] 7.3 Left side panel: projects with a green dot when active, then "Máy" with "Tự chia / Máy nhà / Cloud" and one switch per machine; always there at 768 and up, the strip of the mock at 375. Criterion: markup test; the chosen mode reaches the route preview
   - Files: new `C/SidePanel.tsx`, `S/machines`, `core/src/orchestra.ts`
   - After: 7.1

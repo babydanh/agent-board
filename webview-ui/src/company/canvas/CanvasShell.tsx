@@ -8,7 +8,7 @@ import './canvas.css';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
-import type { Orchestra } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import type { LaneExtra } from '../components/CompanyBoard.js';
@@ -44,6 +44,7 @@ import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from '
 import { CanvasRail } from './CanvasRail.js';
 import { sameCanvasState } from './canvasSame.js';
 import type { ChildAction } from './ChildCard.js';
+import { childRequest } from './childRequest.js';
 import { conductorCards } from './conductorCards.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
@@ -201,13 +202,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     [openConductor],
   );
   const actOnChild = useCallback(
-    async (id: string, jobId: string, action: ChildAction) => {
-      const result = await conductorClient.send(
-        action === 'stop'
-          ? { type: 'stopJob', id, jobId }
-          : { type: 'continueJob', id, jobId, ...(action === 'home' ? { home: true } : {}) },
-      );
-      return result.ok ? '' : result.message;
+    async (id: string, job: OrchestraJob, action: ChildAction) => {
+      const result = await childRequest(conductorClient, id, job, action);
+      return result.ok ? '' : (result.message ?? '');
     },
     [conductorClient],
   );

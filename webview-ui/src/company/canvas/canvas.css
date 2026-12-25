@@ -923,64 +923,197 @@
 }
 
 /* A child: its card is the press that opens it, with its own buttons over it. */
+/* A child: its face and what it does, its terminal, its model and branch. */
 .cv-child {
   position: absolute;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 16px;
+  background: var(--color-raised);
 }
-.cv-child .cv-child-open {
-  position: static;
+.cv-child[data-selected='true'] {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+.cv-child[data-state='wait'] {
+  background: var(--color-panel);
+}
+.cv-child[data-state='wait'] .session-face {
+  filter: saturate(0.35);
+  opacity: 0.7;
+}
+.cv-child[data-state='failed'] {
+  box-shadow: 0 0 0 1px var(--color-danger);
+}
+.cv-child-open {
+  display: grid;
   flex: 1;
-  align-items: flex-start;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 10px;
   min-height: 0;
   overflow: hidden;
+  cursor: pointer;
+  text-align: left;
 }
-.cv-child-lines {
-  display: flex;
-  flex-direction: column;
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 16px;
+.cv-child-open .cv-figure {
+  width: 30px;
+  height: 30px;
 }
-.cv-child-lines > span {
+.cv-child-open .session-face {
+  scale: 1.9;
+}
+.cv-child-open .cv-words {
+  padding-right: 24px;
+}
+.cv-name,
+.cv-job {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cv-child-lines[data-error='true'] {
+.cv-job {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.cv-child-open > :is(.cv-tty, .cv-meta) {
+  grid-column: 1 / -1;
+  align-self: center;
+  min-width: 0;
+}
+.cv-tty {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--color-well);
+  color: var(--color-status-success);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.cv-tty[data-error='true'] {
   color: var(--color-danger);
 }
+.cv-tty > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cv-child-actions {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
   display: flex;
-  gap: 4px;
+  gap: 6px;
+  padding: 4px 0;
 }
 .cv-child-actions button {
+  flex: 1;
   min-height: 24px;
-  padding: 0 8px;
   cursor: pointer;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--company-radius-sm);
-  background: var(--color-panel);
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
-.cv-child-actions button:hover {
+  border-radius: 8px;
+  background: var(--color-hover);
   color: var(--color-text);
+  font-size: 12px;
+  font-weight: 600;
 }
-.cv-child-actions button:disabled {
+.cv-child-actions button:first-child {
+  background: var(--color-accent);
+  color: var(--color-bg);
+}
+.cv-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+.cv-foot em {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+  font-style: normal;
+  font-weight: 600;
+}
+.cv-foot > span {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cv-foot svg {
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+}
+.cv-toggle {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 18px;
+  cursor: pointer;
+  border-radius: 6px;
+  background: var(--color-hover);
+}
+.cv-child button:disabled {
   opacity: 0.5;
 }
-.board-canvas .world.far .cv-child-lines,
+/* The ring at the corner: turning while it runs, a tick when done, a mark when it needs you. */
+.cv-ring {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  display: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+}
+.cv-ring svg {
+  width: 11px;
+  height: 11px;
+}
+.cv-child[data-state='run'] .cv-ring {
+  display: grid;
+  border: 2px solid var(--color-hover);
+  border-top-color: var(--color-status-success);
+  animation: cv-turn 1s linear infinite;
+}
+.cv-child[data-state='done'] .cv-ring {
+  display: grid;
+  background: var(--color-status-success);
+  color: var(--color-bg);
+}
+.cv-child[data-state='ask'] .cv-ring {
+  display: grid;
+  background: var(--color-accent);
+  color: var(--color-bg);
+}
+.cv-child[data-state='failed'] .cv-ring {
+  display: grid;
+  background: var(--color-danger);
+  color: var(--color-bg);
+}
+@keyframes cv-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-child .cv-ring {
+    animation: none;
+  }
+}
+.board-canvas .world.far .cv-tty,
 .board-canvas .world.far .cv-child-actions {
   display: none;
-}
-/* The line from the parent ends at the middle of the card: the face stands there. */
-.cv-child .cv-child-open .cv-figure {
-  align-self: center;
 }
 
 /* The canvas's own windows: a new session, the settings, the clean-up. */

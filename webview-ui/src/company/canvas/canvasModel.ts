@@ -81,6 +81,10 @@ export interface CanvasFace {
   selected: boolean;
   /** A conductor's child: it is drawn as its own card. */
   job?: OrchestraJob;
+  /** For whom or what a waiting child waits. */
+  waits?: string;
+  /** The model or program the child runs on. */
+  runsOn?: string;
 }
 
 export type WorkSubject =
@@ -385,6 +389,8 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
           model: mail(conductor, job.title),
           live: tidy(job.ask?.text ?? job.tail.at(-1)),
           job,
+          ...waiting(conductor, job),
+          ...runsOn(conductor, job),
         }),
         children: [],
         ...(band === undefined ? {} : { band }),
@@ -392,6 +398,23 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       };
     }),
   };
+}
+
+function waiting(conductor: Orchestra, job: OrchestraJob): { waits?: string } {
+  if (job.state !== 'wait') return {};
+  const before = conductor.jobs.find(
+    (one) => job.after.includes(one.id) && one.state !== 'done' && one.state !== 'stopped',
+  );
+  if (before) return { waits: `chờ ${before.title}` };
+  return { waits: job.machine ? `chờ chỗ ở ${job.machine}` : 'chờ lượt' };
+}
+
+function runsOn(conductor: Orchestra, job: OrchestraJob): { runsOn?: string } {
+  const model = modelName(job.model ?? conductor.model);
+  const family = /opus|sonnet|haiku/i.exec(model ?? '')?.[0].toLowerCase();
+  const short = family ? family[0]!.toUpperCase() + family.slice(1) : model;
+  const name = short ?? engineName(conductor.engine ?? 'claude');
+  return name === null ? {} : { runsOn: name };
 }
 
 /** How many messages a child has sent or got, for its card. */

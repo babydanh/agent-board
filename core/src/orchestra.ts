@@ -43,6 +43,8 @@ export interface OrchestraJob {
   reason?: string;
   /** A branch nothing is pushed for until the user agrees to it. */
   consent?: string;
+  /** What the plan told it to do. */
+  task?: string;
   /** The model it runs on, when that is known. */
   model?: string;
 }

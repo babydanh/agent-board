@@ -121,6 +121,7 @@ impl Entry {
             reason: None,
             consent: None,
             model: None,
+            task: None,
         })
     }
 

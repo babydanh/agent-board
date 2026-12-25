@@ -14,7 +14,7 @@ import {
 } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
-import type { Orchestra } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
 import { type Camera, camera as moveCamera, START } from '../../orchestra/camera.js';
 import { Surface } from '../../orchestra/Surface.js';
 import type { AgentMenuRequest, AgentMenuSubject } from '../agentMenu.js';
@@ -80,7 +80,7 @@ export interface BoardCanvasProps {
   project: string | null;
   onMenu: (request: AgentMenuRequest) => void;
   /** Does something to a conductor's child; resolves with why it did not go. */
-  onChild: (id: string, jobId: string, action: ChildAction) => Promise<string>;
+  onChild: (id: string, job: OrchestraJob, action: ChildAction) => Promise<string>;
   readOnly: boolean;
   /** For the load of each machine. */
   orchestras: readonly Orchestra[];
@@ -89,8 +89,9 @@ export interface BoardCanvasProps {
 function sizeOf(item: CanvasItem, depth: number): LayoutItem['size'] {
   if (item.kind === 'work') return 'work';
   if (item.face.subject.kind === 'conductor') return 'lead';
-  const state = item.face.job?.state;
-  if (state === 'ask' || state === 'failed') return 'ask';
+  const { job } = item.face;
+  const state = job?.state;
+  if (state === 'ask' || state === 'failed' || job?.consent !== undefined) return 'ask';
   if (state !== undefined) return state === 'run' ? 'live' : 'child';
   return depth === 0 ? 'face' : 'sub';
 }
@@ -405,7 +406,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           onMenu={props.onMenu}
         />
       );
-    const { job, subject, hue, selected } = item.face;
+    const { job, subject, hue, selected, waits, runsOn, model: mail } = item.face;
     if (job !== undefined && subject.kind === 'job')
       return (
         <ChildCard
@@ -414,9 +415,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
           hue={hue}
           selected={selected}
           readOnly={props.readOnly}
+          {...(waits === undefined ? {} : { waits })}
+          model={[runsOn, mail].filter(Boolean).join(' · ') || null}
           box={box}
           onOpen={() => openFace(item.face)}
-          onAct={(action) => props.onChild(subject.id, subject.jobId, action)}
+          onAct={(action) => props.onChild(subject.id, job, action)}
         />
       );
     const size = sizeOf(item, depth);

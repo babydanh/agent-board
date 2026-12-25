@@ -28,6 +28,8 @@ pub use remote::RemoteUpdate;
 
 const MAX_JOBS: usize = 40;
 const MAX_MODEL_NAME: usize = 100;
+/// Bytes of a part's task shown on its card.
+const MAX_TASK: usize = 200;
 /// Background commands remembered at once.
 const MAX_COMMANDS: usize = 100;
 const MAX_CHAT: usize = 200;
@@ -1057,8 +1059,9 @@ impl Conductor {
                 .iter()
                 .filter_map(|a| ids.get(a).cloned())
                 .collect();
-            self.jobs
-                .push(Entry::waiting(id.clone(), &entry.title, after));
+            let mut job = Entry::waiting(id.clone(), &entry.title, after);
+            job.wire.task = (!entry.task.is_empty()).then(|| clip(&entry.task, MAX_TASK));
+            self.jobs.push(job);
             jobs.push(id.clone());
             ids.insert(entry.id.clone(), id);
         }
