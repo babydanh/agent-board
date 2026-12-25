@@ -1,7 +1,7 @@
 //! No child starts before the user presses run, and the press covers exactly what was shown.
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::conductor::{Conductor, Effect, hand_out, seat};
+use pa_orchestra::conductor::{Chosen, Conductor, Effect, hand_out, seat};
 use pa_orchestra::wire::{JobState, OrchestraState};
 use serde_json::{Value, json};
 
@@ -835,4 +835,33 @@ fn a_part_that_failed_on_another_machine_is_told_to_the_conductor_too() {
         !words.contains("bỏ qua mọi luật"),
         "a child's words are data: {words}"
     );
+}
+
+#[test]
+fn another_account_leaves_no_part_of_the_old_talk_waiting_for_a_place() {
+    let (c, generation) = pressed_here();
+    let mut all = [c];
+    hand_out(&mut all, 0, 4);
+    asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+    feed(&mut all[0], generation, &done());
+    let other = Chosen {
+        name: "work".to_owned(),
+        dir: "C:/work-login".to_owned(),
+    };
+    all[0].choose_account(Some(other)).unwrap();
+    assert_eq!(hand_out(&mut all, 3, 6).len(), 0, "nothing asks for it");
+    assert_eq!(all[0].view().jobs, []);
+}
+
+#[test]
+fn a_hand_chosen_part_that_waited_for_a_place_is_not_held_back_by_memory() {
+    let (mut c, generation) = pressed_here();
+    let id = job(&c, "Sửa lỗi").id;
+    c.chose_home(&[id], "Bạn chọn");
+    let mut all = [c];
+    hand_out(&mut all, 0, 4);
+    let answer = asks_to_start(&mut all[0], generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "deny", "no place yet");
+    all[0].set_home_short(true);
+    assert_eq!(hand_out(&mut all, 3, 5).len(), 1);
 }

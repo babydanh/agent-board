@@ -18,7 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::{self, Chosen};
-use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out, seat};
+use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out, refuse_busy, seat};
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
 use crate::defaults;
@@ -634,6 +634,9 @@ impl Service {
             self.carry_out(&mut state, id, effect);
         }
         changed |= self.share_places(&mut state);
+        if state.conductors.iter().any(wants_clock) {
+            self.started.notify_one();
+        }
         drop(state);
         if changed {
             self.ring();
@@ -651,6 +654,11 @@ impl Service {
         }
         let mut told = hand_out(&mut state.conductors, limit, now);
         let most = self.conductor_limit.load(Ordering::Relaxed);
+        if let Some(sessions) = &self.config.sessions {
+            refuse_busy(&mut state.conductors, most, |session, account| {
+                sessions.is_free(session, account.map(Path::new))
+            });
+        }
         told.extend(seat(&mut state.conductors, most, now));
         let any = !told.is_empty();
         for (id, effects) in told {
@@ -929,13 +937,15 @@ fn asks_about_git(line: &[u8]) -> bool {
     has(b"\"task_started\"") || has(b"\"can_use_tool\"")
 }
 
-/// Lets time pass for the conductors while any has a process; sleeps for good otherwise.
+/// A program runs, news waits to be told, or parts wait for memory.
+fn wants_clock(conductor: &Conductor) -> bool {
+    conductor.needs_time() || conductor.waits_for_memory()
+}
+
+/// Lets time pass for the conductors while one of them wants it; sleeps otherwise.
 async fn keep_time(service: Arc<Service>) {
     loop {
-        let any = lock(&service.state)
-            .conductors
-            .iter()
-            .any(Conductor::has_process);
+        let any = lock(&service.state).conductors.iter().any(wants_clock);
         if !any {
             service.started.notified().await;
         }
