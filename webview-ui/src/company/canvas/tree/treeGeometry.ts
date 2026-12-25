@@ -53,6 +53,18 @@ export interface Tree {
   more: number;
 }
 
+/** What the foot of the tree says of the branches it has no limb for. */
+export function treeNote(tree: Tree): string {
+  if (tree.limbs.length + tree.merged + tree.more === 0)
+    return `Kho này mới chỉ có nhánh ${tree.base}`;
+  return [
+    tree.merged > 0 && `${tree.merged} nhánh đã gộp`,
+    tree.more > 0 && `${tree.more} nhánh chưa vẽ`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 export interface Size {
   width: number;
   height: number;

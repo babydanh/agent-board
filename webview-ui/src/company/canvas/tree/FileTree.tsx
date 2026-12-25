@@ -35,6 +35,7 @@ import {
   type Tree,
   TREE_FILTERS,
   type TreeFilter,
+  treeNote,
   type TreeView,
   zoomed,
 } from './treeGeometry.js';
@@ -384,16 +385,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
         <li data-kind="open">chưa commit</li>
         <li data-kind="house">worktree, sáng đèn là có phiên</li>
       </ul>
-      {tree && tree.merged + tree.more > 0 && (
-        <p className="cv-tree-more">
-          {[
-            tree.merged > 0 && `${tree.merged} nhánh đã gộp`,
-            tree.more > 0 && `${tree.more} nhánh chưa vẽ`,
-          ]
-            .filter(Boolean)
-            .join(', ')}
-        </p>
-      )}
+      {tree && treeNote(tree) !== '' && <p className="cv-tree-more">{treeNote(tree)}</p>}
       {open?.folder === folder && <Detail open={open} onFile={openFile} onClose={closeDetail} />}
     </div>
   );

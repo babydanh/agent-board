@@ -10,6 +10,7 @@ import {
   type Limb,
   shownNames,
   TREE_FILTERS,
+  treeNote,
   trunkX,
 } from '../src/company/canvas/tree/treeGeometry.js';
 import { treeRepos } from '../src/company/canvas/tree/treeRepos.js';
@@ -82,6 +83,15 @@ describe('the tree of a repository', () => {
     const tree = layoutTree({ base: 'main', branches: [branch('main'), merged], more: 3 }, {});
     expect(tree.limbs).toHaveLength(0);
     expect([tree.merged, tree.more]).toEqual([1, 3]);
+  });
+
+  it('says in one line what the foot of the tree leaves out, a bare trunk included', () => {
+    const note = (branches: Parameters<typeof layoutTree>[0]['branches'], more = 0) =>
+      treeNote(layoutTree({ base: 'main', branches, more }, {}));
+    expect(note([branch('main')])).toBe('Kho này mới chỉ có nhánh main');
+    const merged = { ...branch('old', 'main'), merged: true };
+    expect(note([branch('main'), merged], 3)).toBe('1 nhánh đã gộp, 3 nhánh chưa vẽ');
+    expect(note([branch('main'), branch('feat', 'main')])).toBe('');
   });
 
   it('hangs a house for a worktree, lit while a session works there', () => {
