@@ -1548,6 +1548,7 @@
 }
 .cv-plan-note {
   color: var(--color-text-muted);
+  margin-top: 12px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
