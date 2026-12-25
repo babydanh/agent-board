@@ -52,12 +52,14 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
           <SessionFace mood={face.mood} hue={face.hue} />
         </span>
         <span className="cv-words">
-          <span className="cv-name">{face.name}</span>
-          <span className="cv-meta">
+          <span className="cv-lead-name">
+            <span className="cv-name">{face.name}</span>
             <span className="cv-role">
               <Icon name="users" />
               Điều phối
             </span>
+          </span>
+          <span className="cv-meta">
             <span className="cv-state">
               {running > 0 ? `${running} con đang chạy` : face.stateLabel}
             </span>

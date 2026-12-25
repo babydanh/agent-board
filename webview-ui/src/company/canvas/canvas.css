@@ -2208,8 +2208,8 @@
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  margin-right: 6px;
   color: var(--color-accent);
+  font-size: 11px;
   font-weight: 700;
 }
 .cv-role svg {
@@ -2260,4 +2260,13 @@
   background: var(--color-accent);
   color: var(--color-bg);
   font-weight: 700;
+}
+.cv-lead-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cv-lead-name .cv-name {
+  min-width: 0;
 }
