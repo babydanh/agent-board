@@ -333,6 +333,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   useNews(orchestras, prefs.notify);
   // The plan closed without an answer; it waits under a button.
   const [shut, setShut] = useState('');
+  // A new array only when the order can differ: the canvas lays everything out again on one.
+  const awaited = planned?.plan?.planId === shut ? undefined : planned?.folder;
+  const ordered = useMemo(() => leadFirst(ledFirst(groups), awaited), [groups, awaited]);
   const chosenSession =
     selectedSessionId !== null || selectedPaneId !== null || shell.cloudTarget !== undefined;
   const spokenTo =
@@ -478,10 +481,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             />
                             <BoardCanvas
                               orchestras={orchestras}
-                              groups={leadFirst(
-                                ledFirst(groups),
-                                planned?.plan?.planId === shut ? undefined : planned?.folder,
-                              )}
+                              groups={ordered}
                               project={project}
                               state={drawn}
                               nodes={treeNodes}

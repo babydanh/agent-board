@@ -57,6 +57,9 @@ describe("a conductor's card", () => {
     );
     expect(rests(null)).toContain('Chưa giao việc');
     expect(rests(null)).toContain('>Giao việc</button>');
+    // One that has children was given work, whatever its talk still shows.
+    const done = kids.map((kid) => ({ ...kid, state: 'done' as const }));
+    expect(card(face(done, { mood: 'idle', live: null }))).not.toContain('Chưa giao việc');
     // While children run, the dots tell; the line stays out of the way.
     expect(card(face(kids))).not.toContain('class="cv-live"');
   });

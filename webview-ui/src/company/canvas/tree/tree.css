@@ -605,8 +605,10 @@
     background: transparent;
   }
   /* They come once the tree was moved, when "fit" is of use. */
-  .cv-tree-zoom[data-held='false'] {
-    display: none;
+  /* Not seen, yet still there for a keyboard or a screen reader. */
+  .cv-tree-zoom[data-held='false']:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 

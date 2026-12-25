@@ -126,6 +126,8 @@ describe('buildCanvas', () => {
     // Beside a conductor only what needs the user stays; the conductor comes first.
     expect(sight({ conductors })).toEqual([['conductor', 'herdr'], 1]);
     expect(sight({ conductors, unfolded: new Set(['shop']) })[1]).toBe(0);
+    // Having been seen at work before the conductors loaded does not keep its card out.
+    expect(sight({ conductors, awake: new Set(['herdr:busy']) })[1]).toBe(1);
   });
 
   it('names a herdr session by its agent, else its folder, never by its first command', () => {

@@ -823,8 +823,10 @@
     flex-direction: row;
   }
   /* The mock-up has none on a phone: they come once the picture was moved, when "fit" is of use. */
-  .board-canvas .zoom[data-held='false'] {
-    display: none;
+  /* Not seen, yet still there for a keyboard or a screen reader. */
+  .board-canvas .zoom[data-held='false']:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 

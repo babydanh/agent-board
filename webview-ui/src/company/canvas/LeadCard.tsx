@@ -22,7 +22,7 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
   const running = kids.filter((kid) => kid.state === 'run').length;
   // What it asks cannot wait to be opened; one with nothing running says what it did last.
   const resting = face.mood !== 'waiting' && running === 0;
-  const unused = resting && face.live === null;
+  const unused = resting && face.live === null && kids.length === 0;
   const line = unused ? 'Chưa giao việc' : resting || face.mood === 'waiting' ? face.live : null;
   return (
     <div
@@ -44,7 +44,9 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         className="cv-lead-open"
         data-key={face.id}
         aria-pressed={face.selected}
-        aria-label={[face.name, face.stateLabel, face.model, face.live].filter(Boolean).join(', ')}
+        aria-label={[face.name, 'Điều phối', face.stateLabel, face.model, face.live]
+          .filter(Boolean)
+          .join(', ')}
         title={face.live ?? undefined}
         onClick={() => onOpen(face)}
       >

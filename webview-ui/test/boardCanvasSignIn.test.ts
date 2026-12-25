@@ -1,8 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { OrchestraEngineInfo } from '../../core/src/orchestra.js';
+import { watchSignIn } from '../src/company/canvas/signIn.js';
 import { SignInLine } from '../src/company/canvas/SignInNote.js';
 
 const claude = (more: Partial<OrchestraEngineInfo> = {}): OrchestraEngineInfo => ({
@@ -26,5 +27,29 @@ describe('the line about signing in', () => {
   it('is not there otherwise', () => {
     expect(line([claude()])).toBe('');
     expect(line([])).toBe('');
+  });
+});
+
+describe('asking who is signed in', () => {
+  it('asks once the line to the engine opens, and again after it was lost', () => {
+    let connection = 'connecting';
+    let changed = () => {};
+    const request = vi.fn(() => Promise.resolve({ ok: false }));
+    const client = {
+      getState: () => ({ connection }),
+      subscribe: (listener: () => void) => {
+        changed = listener;
+        return () => {};
+      },
+      request,
+    } as unknown as Parameters<typeof watchSignIn>[0];
+    watchSignIn(client, () => {});
+    const at = (next: string) => {
+      connection = next;
+      changed();
+      return request.mock.calls.length;
+    };
+    expect(request).not.toHaveBeenCalled();
+    expect([at('open'), at('open'), at('closed'), at('open')]).toEqual([1, 1, 1, 2]);
   });
 });

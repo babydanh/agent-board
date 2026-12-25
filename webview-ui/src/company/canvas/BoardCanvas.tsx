@@ -260,7 +260,7 @@ function RestingStrip({
         <button
           type="button"
           className="cv-more"
-          aria-label={`Hiện thêm ${more} phiên đang nghỉ`}
+          aria-label={`Hiện thêm ${more} phiên khác`}
           onClick={() => props.onFold(group.id)}
         >
           +{more}

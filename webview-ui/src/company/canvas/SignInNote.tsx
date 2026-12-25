@@ -1,9 +1,10 @@
 /** Said as soon as the page opens: a conductor cannot work while nobody is signed in. */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { OrchestraEngineInfo } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
+import { askEngines, watchSignIn } from './signIn.js';
 
 export function SignInLine({
   engines,
@@ -28,11 +29,6 @@ export function SignInLine({
 
 export function SignInNote({ client }: { client: OrchestraClient }) {
   const [engines, setEngines] = useState<readonly OrchestraEngineInfo[]>([]);
-  const ask = useCallback(() => {
-    void client.request('engines.list', {}).then((result) => {
-      if (result.ok) setEngines(result.data.engines);
-    });
-  }, [client]);
-  useEffect(ask, [ask]);
-  return <SignInLine engines={engines} onAgain={ask} />;
+  useEffect(() => watchSignIn(client, setEngines), [client]);
+  return <SignInLine engines={engines} onAgain={() => askEngines(client, setEngines)} />;
 }
