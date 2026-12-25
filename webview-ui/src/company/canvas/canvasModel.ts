@@ -700,6 +700,16 @@ function fold(conductor: CanvasItem, resting: CanvasFace[]): void {
 const isDone = (item: CanvasItem) =>
   item.kind === 'face' && item.face.job?.state === 'done' && !item.face.selected;
 
+/** The project of `folder` before the others: the canvas frames the first one. */
+export function leadFirst<T extends { folderPath?: string | null }>(
+  groups: T[],
+  folder: string | undefined,
+): T[] {
+  if (folder === undefined) return groups;
+  const leads = (group: T) => Number(group.folderPath === folder);
+  return [...groups].sort((a, b) => leads(b) - leads(a));
+}
+
 export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   const { state, nodes, selection } = input;
   const asking = pendingQuestionSessionIds(state);

@@ -7,6 +7,7 @@ import {
   buildCanvas,
   type CanvasInput,
   type CanvasItem,
+  leadFirst,
 } from '../src/company/canvas/canvasModel.js';
 import { childName } from '../src/company/canvas/childName.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
@@ -422,6 +423,12 @@ describe('buildCanvas', () => {
     expect(inSight({ conductors: of('idle', 'done', 'failed') })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: of('idle', 'done', 'stopped') })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: of('running', 'done') })).toEqual([1, 0, 2]);
+  });
+
+  it('puts the project whose plan waits first, the one the fit frames', () => {
+    const groups = [{ folderPath: 'a' }, { folderPath: 'b' }, { folderPath: 'c' }];
+    expect(leadFirst(groups, 'c').map((one) => one.folderPath)).toEqual(['c', 'a', 'b']);
+    expect(leadFirst(groups, undefined)).toBe(groups);
   });
 
   it('groups conductors no Project holds by their own folder', () => {

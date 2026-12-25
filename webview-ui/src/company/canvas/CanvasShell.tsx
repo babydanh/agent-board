@@ -39,6 +39,7 @@ import {
   conductorFaceId,
   conductorOf,
   facesIn,
+  leadFirst,
   OTHER_GROUP_ID,
   shownProject,
 } from './canvasModel.js';
@@ -463,7 +464,10 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             />
                             <BoardCanvas
                               orchestras={orchestras}
-                              groups={groups}
+                              groups={leadFirst(
+                                groups,
+                                planned?.plan?.planId === shut ? undefined : planned?.folder,
+                              )}
                               project={project}
                               state={drawn}
                               nodes={treeNodes}

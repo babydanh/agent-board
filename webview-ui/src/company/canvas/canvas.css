@@ -2025,3 +2025,23 @@
     bottom: 84px;
   }
 }
+
+/* The cursor of a child that is printing. */
+.cv-wall-card[data-state='run'] .cv-wall-log > div::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  background: var(--color-status-success);
+  animation: cv-cursor 1s steps(2) infinite;
+}
+@keyframes cv-cursor {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-wall-card[data-state='run'] .cv-wall-log > div::after {
+    animation: none;
+  }
+}
