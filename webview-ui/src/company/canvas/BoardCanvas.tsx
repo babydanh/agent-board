@@ -76,6 +76,8 @@ export interface BoardCanvasProps {
   /** The card of the conductor the line below writes to; its project is framed. */
   addressed?: string;
   camera: CanvasPrefs['camera'];
+  /** The width the open plan takes on the right. */
+  beside?: number;
   onCamera: (camera: CanvasPrefs['camera']) => void;
   onFace: (face: CanvasFace) => void;
   onWork: (work: CanvasWork) => void;
@@ -182,8 +184,12 @@ function GroupHead({
       >
         {group.name}
       </button>
+      {group.waiting > 0 && (
+        <span className="cv-waiting" title={`${group.waiting} chờ bạn`}>
+          {group.waiting}
+        </span>
+      )}
       <span className="cv-head-tools">
-        {group.waiting > 0 && <span className="cv-waiting">{group.waiting} chờ bạn</span>}
         {(group.resting.length > 0 || unfolded) && (
           <button
             type="button"
@@ -404,7 +410,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
     isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused], camera);
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
-    <div key={entry.item.key} className="cv-slot" data-key={entry.item.key}>
+    <div
+      key={entry.item.key}
+      className="cv-slot"
+      data-key={entry.item.key}
+      style={{ '--face-hue': hues.get(entry.item.key) } as CSSProperties}
+    >
       {drawItem(entry)}
     </div>
   );
@@ -469,11 +480,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
     const children = item.children.flatMap((one) => (one.kind === 'face' ? [one.face] : []));
     const said = gateLabel(item.face, children);
     return (
-      <div key={gateKey(item.key)} className="cv-slot" data-key={gateKey(item.key)}>
+      <div
+        key={gateKey(item.key)}
+        className="cv-slot"
+        data-key={gateKey(item.key)}
+        style={{ '--face-hue': item.face.hue } as CSSProperties}
+      >
         <button
           type="button"
           className="cv-gate"
-          data-ready={children.every((face) => (face.job?.state ?? 'done') === 'done')}
           style={groupAt(box)}
           aria-label={`${item.face.name}, kiểm rồi gộp, ${said}`}
           onClick={() => openFace(item.face)}
@@ -482,6 +497,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           <b>{item.face.name}</b>
           <span>Kiểm rồi gộp</span>
           <em>{said}</em>
+          {item.face.model !== null && <small>{item.face.model}</small>}
         </button>
       </div>
     );
@@ -586,6 +602,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         move={move}
         box={{ width: layout.width, height: first?.height ?? layout.height }}
         reserved={DOCK_SPACE}
+        beside={props.beside}
         list={false}
         floor={narrow ? PHONE_ZOOM : READING_ZOOM}
         tall={layout.height}

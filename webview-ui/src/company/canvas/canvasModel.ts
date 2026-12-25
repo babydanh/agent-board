@@ -450,7 +450,7 @@ function runsOn(conductor: Orchestra, job: OrchestraJob): { runsOn?: string } {
 /** How many messages a child has sent or got, for its card. */
 function mail(conductor: Orchestra, title: string): string | null {
   const count = conductor.talk?.filter((one) => one.from === title || one.to === title).length;
-  return count ? `✉ ${count} tin` : null;
+  return count ? `${count} tin` : null;
 }
 
 /**

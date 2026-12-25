@@ -293,7 +293,7 @@
   background: var(--color-panel);
   border-radius: 12px;
 }
-.cv-tree-who span {
+.cv-tree-who > span:not(.session-face) {
   display: flex;
   flex-direction: column;
 }

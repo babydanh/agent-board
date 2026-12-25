@@ -253,11 +253,20 @@
 .cv-title:hover {
   color: var(--color-accent-bright);
 }
+/* How many wait in a project, on the corner of its node. */
 .cv-waiting {
-  white-space: nowrap;
-  color: var(--color-accent-bright);
-  font-size: 12px;
-  font-weight: 600;
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-size: 11px;
+  font-weight: 700;
 }
 .cv-tool {
   display: grid;
@@ -557,7 +566,7 @@
   width: 14px;
   height: 14px;
   translate: 0 -50%;
-  border: 2.5px solid var(--color-status-success);
+  border: 2.5px solid hsl(var(--face-hue) 45% 48%);
   border-radius: 50%;
   background: var(--color-bg);
 }
@@ -565,6 +574,9 @@
 .cv-node::after {
   right: -7px;
   left: auto;
+}
+/* A project's own port is the colour of its wire. */
+.cv-node::after {
   border-color: var(--color-status-active);
 }
 
@@ -590,9 +602,9 @@
   justify-self: center;
   scale: 2;
 }
-/* Until the children are done, the check stands back. */
-.cv-gate:not([data-ready='true']) {
-  opacity: 0.65;
+.cv-gate small {
+  grid-column: 2;
+  font-size: 11px;
 }
 .cv-gate b {
   color: var(--color-text);
@@ -1590,18 +1602,6 @@
 .cv-plan button:disabled {
   cursor: default;
   opacity: 0.5;
-}
-/* Where the two cannot stand side by side, the plan ends above the message box. */
-@media (max-width: 1099px) {
-  :has(> .cv-dock) > .cv-plan {
-    bottom: 88px;
-  }
-}
-@media (max-width: 767px) {
-  :has(> .cv-dock) > .cv-plan {
-    bottom: 72px;
-    height: 48%;
-  }
 }
 /* The full composer, with its way back to the conductor, stands taller than the one line. */
 @media (max-width: 1099px) {

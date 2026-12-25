@@ -109,6 +109,9 @@ function sessionFolders(
   return [...new Set([...projects, ...orchestras.map((one) => one.folder)])];
 }
 
+/** The open plan and its margins. */
+const PLAN_SPACE = 376;
+
 export function CanvasShell({ client }: { client: CompanyClient }) {
   const shell = useBoardShell(client, true);
   const {
@@ -480,6 +483,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               targetPath={focusFolder(state)}
                               addressed={spokenTo && conductorFaceId(spokenTo.id)}
                               camera={prefs.camera}
+                              beside={
+                                planned && planned.plan!.planId !== shut ? PLAN_SPACE : undefined
+                              }
                               onCamera={keepCamera}
                               onFace={openFace}
                               onWork={openWork}

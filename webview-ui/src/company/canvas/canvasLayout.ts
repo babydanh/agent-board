@@ -92,7 +92,7 @@ const FRAME_SIDE = 28;
 const FRAME_TOP = 30;
 const FRAME_FOOT = 30;
 const STRIP_FOOT = 68;
-const GROUP_GAP = 44;
+const GROUP_GAP = 200;
 const CURVE_MIN = 46;
 
 /** A card and what stands to the right of it. */

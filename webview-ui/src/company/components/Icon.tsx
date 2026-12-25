@@ -193,8 +193,8 @@ const GLYPHS: Record<IconName, ReactNode> = {
   stop: <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />,
   pause: (
     <>
-      <rect x="6" y="4" width="4" height="16" />
-      <rect x="14" y="4" width="4" height="16" />
+      <rect x="6" y="4" width="4" height="16" fill="currentColor" />
+      <rect x="14" y="4" width="4" height="16" fill="currentColor" />
     </>
   ),
   refresh: (

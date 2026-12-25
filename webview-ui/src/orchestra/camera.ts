@@ -6,6 +6,8 @@ const FAR_BELOW = 0.6;
 const FAR_FIT_MAX = 0.9;
 const LIST_TOP = 56;
 const LIST_MARGIN = 24;
+/** Narrower than this beside a panel, the picture stands under it instead. */
+const BESIDE_LEAST = 480;
 
 export interface Camera extends Point {
   k: number;
@@ -26,7 +28,16 @@ export type CameraAction =
   /** `list` is the phone's single column, shown from its top at reading size. */
   /** `floor` is the smallest zoom a fit may choose: what is larger starts at its corner and is panned. */
   /** `tall` is the height of all there is, when `box` is only its first part. */
-  | { type: 'fit'; box: Size; reserved: number; list: boolean; floor?: number; tall?: number }
+  /** `beside` is the width a panel takes on the right. */
+  | {
+      type: 'fit';
+      box: Size;
+      reserved: number;
+      list: boolean;
+      floor?: number;
+      tall?: number;
+      beside?: number;
+    }
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'zoom'; factor: number; at?: Point; ease: boolean };
 
@@ -44,8 +55,9 @@ export const START: Camera = {
 
 function fit(
   state: Camera,
-  { box, reserved, list, floor = 0, tall = box.height }: Extract<CameraAction, { type: 'fit' }>,
+  fitted: Extract<CameraAction, { type: 'fit' }>,
 ): Camera {
+  const { box, reserved, list, floor = 0, tall = box.height, beside = 0 } = fitted;
   const { size, far } = state;
   if (state.held || size.width === 0) return state;
   const shown = { ...state, ease: state.settled, settled: true };
@@ -53,13 +65,14 @@ function fit(
     const k = Math.max(0.8, Math.min(1, (size.width - LIST_MARGIN) / NODE_WIDTH));
     return { ...shown, k, x: (size.width - box.width * k) / 2, y: LIST_TOP };
   }
+  const width = size.width - beside >= BESIDE_LEAST ? size.width - beside : size.width;
   // A floor the caller chose stands in for the usual one, also when it is lower.
-  const zoom = fitZoom(box, size, reserved, floor || undefined);
+  const zoom = fitZoom(box, { width, height: size.height }, reserved, floor || undefined);
   // Big titles change the heights, so the caller lays out and fits again. Auto-fit never
   // switches back by itself: the two layouts could take turns for ever.
   if (!far && floor === 0 && zoom < FAR_BELOW) return { ...state, far: true };
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
-  const middle = (size.width - box.width * k) / 2;
+  const middle = (width - box.width * k) / 2;
   const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;
   // With more below, the picture starts at its top rather than around its first part.
   const room = size.height - reserved;
