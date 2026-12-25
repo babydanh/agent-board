@@ -120,6 +120,8 @@ pub struct Saved {
     /// What ended elsewhere and the conductor has not been told.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     news: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -183,6 +185,8 @@ pub struct Conductor {
     news: news::News,
     /// A place is free for its program.
     may_spawn: bool,
+    /// `None`: the program starts every tool server the user has.
+    tools: Option<Vec<String>>,
 }
 
 impl Conductor {
@@ -220,6 +224,7 @@ impl Conductor {
             mode: None,
             plan: None,
             news: Vec::new(),
+            tools: Some(Vec::new()),
         })
     }
 
@@ -295,6 +300,7 @@ impl Conductor {
             places: places::Places::default(),
             news: news::News::kept(saved.news),
             may_spawn: true,
+            tools: saved.tools,
         }
     }
 
@@ -319,6 +325,7 @@ impl Conductor {
             mode: self.mode.clone(),
             plan: self.consent.pending().cloned(),
             news: self.news.waiting.clone(),
+            tools: self.tools.clone(),
         }
     }
 
@@ -391,6 +398,39 @@ impl Conductor {
             })
             .into_iter()
             .collect())
+    }
+
+    /// The tool servers of its program from now on.
+    #[must_use]
+    pub fn tools(&self) -> Option<&[String]> {
+        self.tools.as_deref()
+    }
+
+    /// Another tool set for the next program; the conversation stays.
+    ///
+    /// # Errors
+    /// The conductor works, or a command it started still runs: a change would kill it.
+    pub fn choose_tools(
+        &mut self,
+        tools: Option<Vec<String>>,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let commands = self
+            .process
+            .as_ref()
+            .is_some_and(|p| !p.commands.is_empty());
+        if self.is_active() || commands {
+            return Err(BUSY);
+        }
+        if self.tools == tools {
+            return Ok(Vec::new());
+        }
+        self.tools = tools;
+        self.changed();
+        // An idle program still runs with the old one.
+        let kill = self.process.take().map(|p| Effect::Kill {
+            generation: p.generation,
+        });
+        Ok(kill.into_iter().collect())
     }
 
     /// The next message opens a new conversation; the name, folder and what was made stay.
@@ -497,6 +537,7 @@ impl Conductor {
             machine: None,
             mode: self.mode.clone(),
             model: self.model.clone(),
+            tools: self.tools.clone(),
             asleep: self.asleep(),
             queued: self.waits_for_seat(),
             ask: self.ask_of(None),

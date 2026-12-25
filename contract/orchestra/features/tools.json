@@ -1,0 +1,20 @@
+{
+  "requests": {
+    "tools.list": {
+      "params": {
+        "id": "o1"
+      },
+      "reply": {
+        "servers": ["codegraph", "context7"]
+      }
+    },
+    "tools.choose": {
+      "params": {
+        "id": "o1",
+        "tools": ["codegraph"]
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

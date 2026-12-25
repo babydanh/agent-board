@@ -60,6 +60,7 @@ export type FeatureName =
   | 'usage'
   | 'engines'
   | 'accounts'
+  | 'tools'
   | 'terminal'
   | 'sessions'
   | 'history'
@@ -88,6 +89,8 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
     createForm: () => import('./accounts/CreateField.js'),
     conductorTab: { label: 'Tài khoản', load: () => import('./accounts/Tab.js') },
   },
+
+  tools: { conductorTab: { label: 'Công cụ', load: () => import('./tools/Tab.js') } },
 
   // F5
   terminal: {

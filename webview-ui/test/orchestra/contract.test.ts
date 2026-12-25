@@ -17,6 +17,8 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'usage.refresh': true,
   'engines.list': true,
   'accounts.list': true,
+  'tools.list': true,
+  'tools.choose': true,
   'accounts.choose': true,
   'terminal.list': true,
   'terminal.start': true,

@@ -320,6 +320,18 @@ impl Service {
         self.with(id, |conductor, _| conductor.choose_account(account))
     }
 
+    /// Which tool servers a conductor's next program starts; see [`Conductor::choose_tools`].
+    ///
+    /// # Errors
+    /// No such conductor, or it works.
+    pub fn choose_tools(
+        self: &Arc<Self>,
+        id: &str,
+        tools: Option<Vec<String>>,
+    ) -> Result<(), String> {
+        self.with(id, |conductor, _| conductor.choose_tools(tools))
+    }
+
     /// The accounts of Claude Code the user listed; none while the list cannot be read.
     #[must_use]
     pub fn claude_accounts(&self) -> Vec<Chosen> {
@@ -768,6 +780,7 @@ impl Service {
             resume,
             model,
             extra_args,
+            tools: conductor.tools().map(<[String]>::to_vec),
         };
         // One process per conversation: the new one waits for the end of the old one.
         let previous = state.processes.remove(id).map(Handle::into_task);

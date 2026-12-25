@@ -122,6 +122,8 @@ export interface Orchestra {
   mode?: string;
   /** It has nothing to do on this computer and no program runs; a message wakes it. */
   asleep?: boolean;
+  /** The tool servers its program starts; without it, every server of the user. */
+  tools?: string[];
   /** A message waits for one of the places of the conductors' programs. */
   queued?: boolean;
   /** A question from the conductor itself; a subagent's question is on its job. */
@@ -505,6 +507,10 @@ export interface OrchestraRequests {
   };
   /** Without 'account', back to the standard one. Refused while the conductor works. */
   'accounts.choose': { params: { id: string; account?: string }; reply: null };
+  /** The names of the tool servers the user has, for the conductor's account and folder. */
+  'tools.list': { params: { id: string }; reply: { servers: string[] } };
+  /** Without 'tools', every server; empty, none but the Board's. Refused while it works. */
+  'tools.choose': { params: { id: string; tools?: string[] }; reply: null };
   'terminal.list': { params: { id: string }; reply: { terminals: OrchestraTerminal[] } };
   'terminal.start': {
     params: { id: string; cols: number; rows: number };
