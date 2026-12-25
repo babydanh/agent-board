@@ -184,8 +184,9 @@ and 375 (outside the repository).
   - After: nothing
 - [ ] 7.14 Wires as quiet as the mock-up's (weight and brightness by the palette), the canvas dot grid visible. Criterion: pictures
   - After: nothing
-- [ ] 7.15 Every child has a stable animal name from its id, shown only; the second line is the task title; ids and branches unchanged. Criterion: pure tests
+- [x] 7.15 Every child has a stable animal name from its id, shown only; the second line is the task title; ids and branches unchanged. Criterion: pure tests
   - After: nothing
+  - Done: `childName.ts`; `boardCanvasChildName.test.ts` and the card, wall and talk tests updated to the new names. Vitest all passed, `tsc -b` and eslint exit 0.
 - [x] 7.16 A machine never shows or runs more parts than its limit: find why settings showed "Máy nhà 5/3" and fix. Criterion: a test seen failing first
   - After: nothing
   - Done: cause was both. Over the limit for real: the press let every part chosen for this computer start at once (`consent.rs` tests seen failing, 25 passed 3 failed, with the gate off). Counted twice elsewhere: parts in one session (`boardCanvasLoad.test.ts` seen failing 3 vs 2). `cargo test -p pa-orchestra -p pa-server` 547 passed, exit 0; clippy, tsc, eslint exit 0.

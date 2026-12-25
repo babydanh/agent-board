@@ -417,6 +417,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         <ChildCard
           key={item.key}
           job={job}
+          name={item.face.name}
           hue={hue}
           selected={selected}
           readOnly={props.readOnly}

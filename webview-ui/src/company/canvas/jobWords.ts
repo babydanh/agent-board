@@ -1,6 +1,7 @@
 /** What is said of a conductor's child, on its card and on the page of all children. Pure. */
 
 import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import { childName } from './childName.js';
 import { plain } from './plain.js';
 
 const WORKING = 'Đang làm';
@@ -10,12 +11,15 @@ const STOPPED = 'Đã dừng, giữ việc';
 export const reasonOf = (error: string) => error.replace(/^\w*Error:\s*/, '');
 
 /** For whom or what a waiting child waits; nothing for one that does not wait. */
-export function waitsFor(jobs: Orchestra['jobs'], job: OrchestraJob): string | undefined {
+export function waitsFor(
+  { id, jobs }: Pick<Orchestra, 'id' | 'jobs'>,
+  job: OrchestraJob,
+): string | undefined {
   if (job.state !== 'wait') return undefined;
   const before = jobs.find(
     (one) => job.after.includes(one.id) && one.state !== 'done' && one.state !== 'stopped',
   );
-  if (before) return `chờ ${before.title}`;
+  if (before) return `chờ ${childName(id, before.id)}`;
   return job.machine ? `chờ chỗ ở ${job.machine}` : 'chờ lượt';
 }
 

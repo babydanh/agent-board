@@ -205,3 +205,12 @@ A conductor's program SHALL end when the app ends, also when the app is killed. 
 
 - **WHEN** the app receives SIGTERM or SIGKILL on Linux
 - **THEN** no child it started is left running
+
+### Requirement: Children are shown by name
+
+The page SHALL show each child under an animal name fixed by its ids, with its task's title as the second line. The name is for display only: ids, titles, messages and branches are unchanged.
+
+#### Scenario: Two parts with the same words
+
+- **WHEN** a child's title says all there is to say of its task
+- **THEN** its card shows its name and, below, the title once

@@ -54,6 +54,8 @@ function linesOf(job: OrchestraJob): string[] {
 
 interface Props {
   job: OrchestraJob;
+  /** The name it is shown under; its title is what it does. */
+  name: string;
   hue: number;
   selected: boolean;
   readOnly: boolean;
@@ -77,7 +79,7 @@ function sameCard(a: Props, b: Props): boolean {
 }
 
 export const ChildCard = memo(function ChildCard(props: Props) {
-  const { job, hue, selected, readOnly, waits, model, box, onOpen, onAct } = props;
+  const { job, name, hue, selected, readOnly, waits, model, box, onOpen, onAct } = props;
   const [state, setState] = useState({ busy: false, error: '', at: job.state });
   // Why it did not go is old news once the child has moved on.
   const error = state.at === job.state ? state.error : '';
@@ -92,7 +94,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
   const style: CSSProperties = { left: box.x, top: box.y, width: box.width, height: box.height };
   const lines = error ? [error] : linesOf(job);
   const meta = stateWords(job, waits);
-  const spoken = [job.title, label, waits, job.machine, job.branch, ...lines]
+  const spoken = [name, job.title, label, waits, job.machine, job.branch, ...lines]
     .filter(Boolean)
     .join(', ');
   return (
@@ -118,8 +120,10 @@ export const ChildCard = memo(function ChildCard(props: Props) {
           <SessionFace mood={mood} hue={hue} {...(job.machine ? { variant: 'cloud' } : {})} />
         </span>
         <span className="cv-words">
-          <span className="cv-name">{job.title}</span>
-          <span className="cv-job">{job.task ?? label}</span>
+          <span className="cv-name">{name}</span>
+          <span className="cv-job" title={job.task}>
+            {job.title}
+          </span>
         </span>
         {lines.length > 0 ? (
           <code className="cv-tty" data-error={error !== '' || job.state === 'failed'}>
@@ -142,7 +146,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
               key={action}
               type="button"
               disabled={state.busy}
-              aria-label={`${WORDS[action]} ${job.title}`}
+              aria-label={`${WORDS[action]} ${name}`}
               onClick={() => void act(action)}
             >
               {WORDS[action]}
@@ -167,7 +171,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
             type="button"
             className="cv-toggle"
             disabled={state.busy}
-            aria-label={`${toggle === 'stop' ? 'Dừng' : 'Chạy lại'} ${job.title}`}
+            aria-label={`${toggle === 'stop' ? 'Dừng' : 'Chạy lại'} ${name}`}
             title={toggle === 'stop' ? 'Dừng' : 'Chạy lại'}
             onClick={() => void act(toggle)}
           >

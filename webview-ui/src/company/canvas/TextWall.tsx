@@ -18,6 +18,7 @@ import { Icon } from '../components/Icon.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { conductorFaceId, JOB_FACE } from './canvasModel.js';
+import { childName } from './childName.js';
 import { stateWords, waitsFor } from './jobWords.js';
 import { HOME_NAME } from './machines.js';
 import { plain } from './plain.js';
@@ -30,8 +31,6 @@ const CARD_LINES = 60;
 interface CardProps {
   client: OrchestraClient;
   id: string;
-  /** The conductor's name. */
-  name: string;
   job: OrchestraJob;
   /** For whom or what a waiting one waits. */
   waits: string | undefined;
@@ -40,7 +39,7 @@ interface CardProps {
 }
 
 // Each card opens its own log, so one child changing state leaves the other logs as they are.
-const Card = memo(function Card({ client, id, name, job, waits, follow, onShow }: CardProps) {
+const Card = memo(function Card({ client, id, job, waits, follow, onShow }: CardProps) {
   const jobId = job.id;
   useEffect(() => {
     if (!follow) return;
@@ -69,8 +68,8 @@ const Card = memo(function Card({ client, id, name, job, waits, follow, onShow }
           <SessionFace mood={JOB_FACE[job.state].mood} hue={hue} />
         </span>
         <span className="cv-wall-name">
-          <b>{job.title}</b>
-          <small>{job.task ?? name}</small>
+          <b>{childName(id, jobId)}</b>
+          <small title={job.task}>{job.title}</small>
         </span>
         <span className="cv-wall-machine">
           <Icon name={job.machine ? 'cloud' : 'monitor'} />
@@ -83,7 +82,7 @@ const Card = memo(function Card({ client, id, name, job, waits, follow, onShow }
         className="cv-wall-log"
         role="log"
         aria-live="off"
-        aria-label={`Chữ của ${job.title}`}
+        aria-label={`Chữ của ${childName(id, jobId)}`}
         tabIndex={0}
       >
         <div>
@@ -99,7 +98,7 @@ const Card = memo(function Card({ client, id, name, job, waits, follow, onShow }
         </span>
         <button
           type="button"
-          aria-label={`Xem ${job.title} trên canvas`}
+          aria-label={`Xem ${childName(id, jobId)} trên canvas`}
           onClick={() => onShow(id, jobId)}
         >
           Canvas
@@ -107,7 +106,7 @@ const Card = memo(function Card({ client, id, name, job, waits, follow, onShow }
         {canStop && (
           <button
             type="button"
-            aria-label={`Dừng ${job.title}`}
+            aria-label={`Dừng ${childName(id, jobId)}`}
             disabled={busy}
             onClick={() => void stop()}
           >
@@ -172,9 +171,8 @@ export function TextWall({ client, orchestras, onShow }: Props) {
               key={key}
               client={client}
               id={conductor.id}
-              name={conductor.name}
               job={job}
-              waits={waitsFor(conductor.jobs, job)}
+              waits={waitsFor(conductor, job)}
               follow={followed.has(key)}
               onShow={onShow}
             />

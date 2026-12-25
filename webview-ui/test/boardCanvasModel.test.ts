@@ -8,6 +8,7 @@ import {
   type CanvasInput,
   type CanvasItem,
 } from '../src/company/canvas/canvasModel.js';
+import { childName } from '../src/company/canvas/childName.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
 import { cloudNodeId } from '../src/company/fleet/cloudNodes.js';
 import { question, session } from './companyFixtures.js';
@@ -317,7 +318,7 @@ describe('buildCanvas', () => {
     });
     expect(groups.map((group) => names(group.items))).toEqual([
       [],
-      ['Nhạc trưởng Bot', 'Nhạc trưởng Bot>Viết test'],
+      ['Nhạc trưởng Bot', `Nhạc trưởng Bot>${childName('o1', 'j1')}`],
       ['Khách'],
     ]);
     const job = groups[1]?.items[0]?.children[0];

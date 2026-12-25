@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
+import { childName } from '../src/company/canvas/childName.js';
 import { TextWall } from '../src/company/canvas/TextWall.js';
 import { followedKeys, wallCards } from '../src/company/canvas/wallCards.js';
 import { OrchestraClient } from '../src/orchestra/client.js';
@@ -70,9 +71,9 @@ describe('the page of every child', () => {
       conductor('a', [job('busy', 'run', { tail: ['$ npm test'] }), job('old', 'done')]),
     ]);
     expect(html).toContain('$ npm test');
-    expect(html).toContain('aria-label="Dừng Việc busy"');
-    expect(html).not.toContain('aria-label="Dừng Việc old"');
-    expect(html).toContain('aria-label="Xem Việc old trên canvas"');
+    expect(html).toContain(`aria-label="Dừng ${childName('a', 'busy')}"`);
+    expect(html).not.toContain(`aria-label="Dừng ${childName('a', 'old')}"`);
+    expect(html).toContain(`aria-label="Xem ${childName('a', 'old')} trên canvas"`);
     // Sixteen live regions would drown a screen reader.
     expect(html).toContain('aria-live="off"');
   });
@@ -89,7 +90,7 @@ describe('the page of every child', () => {
     expect(html).toContain('>danh<');
     expect(html).toContain('Máy nhà');
     expect(html).toContain('Đang làm');
-    expect(html).toContain('chờ Việc far');
+    expect(html).toContain(`chờ ${childName('a', 'far')}`);
     expect(html).toContain('>Chưa có kho<');
     expect(html).not.toContain('CloudControlError');
   });

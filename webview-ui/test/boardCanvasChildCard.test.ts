@@ -5,12 +5,13 @@ import { describe, expect, it } from 'vitest';
 import type { OrchestraJob } from '../../core/src/orchestra.js';
 import { ChildCard } from '../src/company/canvas/ChildCard.js';
 
-const STOP = 'aria-label="Dừng Sửa đăng nhập"';
+const STOP = 'aria-label="Dừng Hải Ly"';
 
 const markup = (more: Partial<OrchestraJob>, readOnly = false, waits?: string) =>
   renderToStaticMarkup(
     createElement(ChildCard, {
       job: { id: 'j1', title: 'Sửa đăng nhập', after: [], state: 'run', tail: [], ...more },
+      name: 'Hải Ly',
       hue: 0,
       selected: false,
       readOnly,

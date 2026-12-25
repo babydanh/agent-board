@@ -44,6 +44,7 @@ import { SUBAGENT_STATUS_LABELS } from '../sessionInsightView.js';
 import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.js';
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
+import { childName } from './childName.js';
 import { waitsFor } from './jobWords.js';
 import { plain } from './plain.js';
 
@@ -399,7 +400,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
         key: jobId,
         face: face(jobId, {
           subject: { kind: 'job', id: conductor.id, jobId: job.id },
-          name: job.title,
+          name: childName(conductor.id, job.id),
           mood: JOB_FACE[job.state].mood,
           hue: sessionFaceHue(jobId),
           stateLabel: JOB_FACE[job.state].label,
@@ -418,7 +419,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
 }
 
 function waiting(conductor: Orchestra, job: OrchestraJob): { waits?: string } {
-  const waits = waitsFor(conductor.jobs, job);
+  const waits = waitsFor(conductor, job);
   return waits === undefined ? {} : { waits };
 }
 

@@ -189,7 +189,7 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | '
       ) : (
         <>
           {main}
-          <Talk talk={o.talk} title={job?.title} />
+          <Talk talk={o.talk} of={o} title={job?.title} />
           <MessageForm
             orchestra={o}
             jobId={job?.id}
