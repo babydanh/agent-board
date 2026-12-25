@@ -869,6 +869,9 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.cv-wall-tabs button {
+  font-size: 14px;
+}
 .cv-wall button:hover {
   color: var(--color-text);
 }
