@@ -36,3 +36,20 @@ async fn claude_should_start_an_editing_run_in_the_item_worktree_and_review_a_cl
     assert_eq!(f.status(&id), "review");
     assert_eq!(f.item(&id)["result"], "Đã sửa form.");
 }
+
+/// TC-IO-05: a run reports many times a second; the folder's state, which is large, is built
+/// and published once for all of them.
+#[tokio::test]
+async fn progress_reports_should_publish_once() {
+    let f = open().await;
+    let before = f.fake.d().published.len();
+    for _ in 0..5 {
+        f.svc.st().publish_run_progress();
+    }
+    assert_eq!(f.fake.d().published.len(), before);
+    f.elapse(1000).await;
+    assert_eq!(f.fake.d().published.len(), before + 1);
+    f.svc.st().publish_run_progress();
+    f.elapse(1000).await;
+    assert_eq!(f.fake.d().published.len(), before + 2);
+}

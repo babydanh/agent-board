@@ -262,8 +262,14 @@ impl Work {
             if !newer(entry.items.as_ref(), state) {
                 return;
             }
-            entry.items = Some(state.clone());
-            state["message"].clone()
+            let mut state = state.clone();
+            // An unchanged archive is not sent again: the one held stays.
+            if let (None, Some(held)) = (state.get("archived"), &entry.items) {
+                state["archived"] = held["archived"].clone();
+            }
+            let message = state["message"].clone();
+            entry.items = Some(state);
+            message
         };
         (self.broadcast)(&message);
     }

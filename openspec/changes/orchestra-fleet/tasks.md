@@ -215,6 +215,13 @@ and 375 (outside the repository).
 - [ ] 7.25 A hidden or minimized window: nothing moves, nothing is polled; WebView2 memory level Low while minimized
   - Done in the page: timers that ask the engine skip a hidden window (`whileSeen`), effects are not played. Closing the window already destroys the webview and keeps the engine, and `waiting.rs` still notifies. NOT done: `MemoryUsageTargetLevel`, which needs a COM call in `unsafe` code of the Windows-only desktop app; the workspace forbids `unsafe` there and it cannot be built on this machine.
 
+## Engine idle on the real machine (main session, ENGINE.md, ENGINE2.md)
+
+- [x] 7.26 The ledger reads only new events, by row id; a refresh asked many times runs once; the projects tree shares the ledger's rows. Criterion: red test first; with a 160 MB activity.db written each second: engine under 10 % of a core, under 1 MB/s, no writes, RAM peak under 200 MB
+  Done: `cargo test -p pa-services` exit 0. Measured with a debug engine and a page open, 60 s: before 154 % of a core, 585 MB/s read, 153 MB/s written, 1766 MB; after 2-8 %, 0.01-0.02 MB/s, 0, 168 MB with one glibc arena (set for the engine on Linux), 247 MB without it. Windows not measured
+- [x] 7.27 The work items state is not sent again unchanged, its `archived` list is left out when unchanged, and run progress builds and sends it at most once a second. Criterion: red test first; two refreshes that change nothing send nothing
+  Done: `cargo test -p pa-services` exit 0 (TC-IO-04, TC-IO-05); conformance workItems, squad, ledger, projects: 139 pass, the 2 TC-CONF-WI-01 failures are there without this change too. The 8 MB frame of ENGINE2.md was not reproduced here: the largest one counted in the made-up scene was 10 KB
+
 ## Light on memory, sleeps by itself, works with the cloud (NGU.md)
 - [x] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
   - Done: `cargo test -p pa-orchestra` 164 passed, `cargo test -p pa-server` 396 passed, `vitest run` 191 files / 2134 tests, clippy, `tsc -b`, `eslint`, all exit 0 (6 Rust and 1 web test red first).

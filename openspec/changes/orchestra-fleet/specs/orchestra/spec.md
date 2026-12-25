@@ -325,3 +325,15 @@ The tidy screen SHALL list sessions left quiet for long with how long and how mu
 
 - **WHEN** the user ticks it and presses "Cho ngủ"
 - **THEN** it is closed and its card can reopen the same conversation
+
+### Requirement: The engine costs almost nothing while nobody works
+The engine SHALL read only what is new from the activity ledger, and SHALL NOT send over its own
+pipe a state the reader already holds.
+
+#### Scenario: A busy ledger and nobody at the board
+- WHEN another tool writes an event each second into a large ledger
+- THEN each refresh reads the new events only and writes no temporary file
+
+#### Scenario: Nothing changed
+- WHEN the work items state is published twice with the same content
+- THEN only the first is sent

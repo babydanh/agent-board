@@ -32,6 +32,7 @@ use super::ports::{
     Abort, AgentStart, CancelTimer, Catalog, PaneView, PortError, Ports, RosterView, RunKind,
     SessionView, SleepingPane,
 };
+use super::publish::Publisher;
 use super::service::WorkItemService;
 use super::{Deps, NAME, lock, mcp, reply};
 use crate::runners::{RunKind as RunnerKind, ViewSink};
@@ -108,6 +109,8 @@ pub(super) struct RealPorts {
     prepare: bool,
     replica: ReplicaCell<NodeReplica>,
     version: AtomicU64,
+    /// Where the folder's state goes out, deduplicated and spaced.
+    outgoing: Publisher,
     service: Mutex<Weak<WorkItemService>>,
     runs: Mutex<Runs>,
     run_views: mpsc::UnboundedSender<(RunKind, Value)>,
@@ -146,6 +149,8 @@ impl RealPorts {
         let (run_views, mut views) = mpsc::unbounded_channel::<(RunKind, Value)>();
         let (settle_queue, settles) = mpsc::unbounded_channel::<Value>();
         tokio::spawn(send_settles(hub.clone(), generation, settles));
+        let out = hub.clone();
+        let outgoing = Publisher::new(move |state| out.notify(&format!("{NAME}.state"), &state));
         let ports = Arc::new_cyclic(|this| Self {
             this: this.clone(),
             hub,
@@ -157,6 +162,7 @@ impl RealPorts {
             prepare: input.prepare_worktree,
             replica: ReplicaCell::default(),
             version: AtomicU64::new(0),
+            outgoing,
             service: Mutex::new(Weak::new()),
             runs: Mutex::default(),
             run_views,
@@ -267,6 +273,7 @@ impl RealPorts {
         if self.missed.swap(false, Ordering::SeqCst) {
             service.schedule_reconcile();
         }
+        self.outgoing.forget();
         self.resumed.send_modify(|n| *n += 1);
     }
 
@@ -1106,7 +1113,7 @@ impl Ports for RealPorts {
         state["version"] = json!(version);
         state["namespaceDir"] = json!(self.namespace_dir());
         if self.connected() {
-            self.hub.notify(&format!("{NAME}.state"), &state);
+            self.outgoing.publish(state);
         }
         self.tell_squad(&WorkItemsEvent::Changed);
     }

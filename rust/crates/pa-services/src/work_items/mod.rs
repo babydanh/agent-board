@@ -28,6 +28,7 @@ mod fs_sources;
 mod instance;
 mod mcp;
 mod ports;
+mod publish;
 mod real_ports;
 mod reply;
 mod service;

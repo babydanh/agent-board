@@ -169,6 +169,8 @@ pub(super) enum TimerKind {
     ClaudeProgress,
     /// The maintenance tick.
     Maintenance,
+    /// One publish covers what running sessions reported meanwhile.
+    RunProgress,
     /// The delivery check.
     Delivery,
 }

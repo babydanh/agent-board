@@ -374,7 +374,10 @@ function clientState(client: RustRpcClient): ClientState {
   client.onNotification('workItems.state', (params) => {
     const { namespaceDir, ...state } = params as FolderState & { namespaceDir: string };
     const folder = shared.folders.get(namespaceDir);
-    if (folder !== undefined) applyState(folder, state);
+    // An unchanged archive is not sent again: the one held stays.
+    if (folder !== undefined) {
+      applyState(folder, { ...state, archived: state.archived ?? folder.state?.archived ?? [] });
+    }
   });
   client.onNotification('workItems.itemSettled', (params) => {
     const { namespaceDir, ...frame } = params as SettleFrame & { namespaceDir: string };
