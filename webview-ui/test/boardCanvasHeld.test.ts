@@ -6,7 +6,7 @@ import type { ProjectTreeNode } from '../../core/src/messages.js';
 import { isDrawn } from '../src/company/canvas/canvasLayout.js';
 import { type CanvasGroup, panelProjects } from '../src/company/canvas/canvasModel.js';
 import { ConductorDock } from '../src/company/canvas/ConductorDock.js';
-import { drafts } from '../src/company/canvas/conductorDrafts.js';
+import { drafts, sendDraft } from '../src/company/canvas/conductorDrafts.js';
 
 const group = (id: string, more: Partial<CanvasGroup> = {}) =>
   ({ id, name: id, working: 0, waiting: 0, ...more }) as CanvasGroup;
@@ -54,6 +54,29 @@ describe('ConductorDock', () => {
     drafts.set('o1', 'viết dở');
     expect(dock('o1')).toContain('value="viết dở"');
     expect(dock('o2')).toContain('value=""');
+    drafts.clear();
+  });
+});
+
+describe('sending a draft', () => {
+  const typed = (words: string) => drafts.set('o1', words);
+
+  it('leaves the box at once, so a box opened again cannot send it twice', async () => {
+    typed('làm đi');
+    const sending = sendDraft('o1', 'làm đi', () => Promise.resolve({ ok: true }), typed);
+    expect(drafts.get('o1')).toBe('');
+    expect((await sending).ok).toBe(true);
+    drafts.clear();
+  });
+
+  it('comes back when it did not go, unless something else was typed meanwhile', async () => {
+    const lost = () => Promise.resolve({ ok: false });
+    await sendDraft('o1', 'làm đi', lost, typed);
+    expect(drafts.get('o1')).toBe('làm đi');
+    const sending = sendDraft('o1', 'làm đi', lost, typed);
+    typed('việc khác');
+    await sending;
+    expect(drafts.get('o1')).toBe('việc khác');
     drafts.clear();
   });
 });

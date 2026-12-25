@@ -8,7 +8,7 @@ import { type CSSProperties, type FormEvent, useState } from 'react';
 import { Icon } from '../components/Icon.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
-import { drafts } from './conductorDrafts.js';
+import { drafts, sendDraft } from './conductorDrafts.js';
 
 interface Props {
   id: string;
@@ -33,11 +33,9 @@ export function ConductorDock({ id, name, send, onOpen, onOther }: Props) {
     if (words === '' || busy) return;
     setBusy(true);
     setError('');
-    const result = await send(words);
+    const result = await sendDraft(id, words, send, setText);
     setBusy(false);
-    // What did not go stays in the field.
-    if (result.ok) setText('');
-    else setError(result.message ?? 'Chưa gửi được.');
+    if (!result.ok) setError(result.message ?? 'Chưa gửi được.');
   };
   return (
     <form className="cv-say" onSubmit={(event) => void submit(event)}>
