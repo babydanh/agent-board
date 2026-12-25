@@ -251,6 +251,13 @@ describe('the branch most work hangs from', () => {
     }
   });
 
+  it('wears its own leaves as a crown at its top', () => {
+    const tree = layoutTree(graph(4), {});
+    const crown = tree.leaves.filter((leaf) => leaf.branch.name === 'feat/all');
+    expect(crown).toHaveLength(3);
+    for (const leaf of crown) expect(leaf.y).toBeLessThan(tree.trunkTop + 40);
+  });
+
   it('is a limb like the others with three branches, or when main moved past it', () => {
     for (const tree of [layoutTree(graph(3), {}), layoutTree(graph(4, 2), {})]) {
       expect(tree.limbs.some((limb) => limb.cont)).toBe(false);

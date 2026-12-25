@@ -3,6 +3,7 @@
 import type { CSSProperties, KeyboardEvent } from 'react';
 
 import type { OrchestraTreeBranch, OrchestraTreeFile } from '../../../../../core/src/orchestra.js';
+import { sessionFaceHue } from '../../projects/projectTreeView.js';
 import {
   heading,
   type Leaf,
@@ -134,7 +135,11 @@ function Name({
         <b>{branch.name}</b>
         <small>
           {branch.merged ? 'đã gộp' : `${files} file`}{' '}
-          {limb.who === undefined ? <em>+{added(branch)}</em> : <i>{limb.who}</i>}
+          {limb.who === undefined ? (
+            <em>+{added(branch)}</em>
+          ) : (
+            <i style={{ '--who-hue': sessionFaceHue(limb.who) } as CSSProperties}>{limb.who}</i>
+          )}
         </small>
       </span>
     </button>

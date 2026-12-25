@@ -224,6 +224,20 @@
   font-style: normal;
   color: var(--color-accent);
 }
+/* The face of who works there, before their name: two eyes on a small square. */
+.cv-limb i::before {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  content: '';
+  background:
+    linear-gradient(var(--color-text), var(--color-text)) 3px 4px / 2px 4px no-repeat,
+    linear-gradient(var(--color-text), var(--color-text)) 7px 4px / 2px 4px no-repeat,
+    hsl(var(--who-hue) 70% 58%);
+  border-radius: 4px;
+}
 
 .cv-tree-repos,
 .cv-tree-corner,
@@ -334,7 +348,7 @@
   background: var(--color-status-success);
 }
 .cv-tree-filters [data-filter='idle']::before {
-  background: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 40%, var(--color-text-muted));
 }
 .cv-tree-filters [data-filter='hit']::before {
   background: var(--color-danger);
@@ -347,6 +361,10 @@
   padding: 4px;
   background: var(--color-panel);
   border-radius: 10px;
+}
+.cv-tree-zoom svg {
+  width: 14px;
+  height: 14px;
 }
 .cv-tree-zoom button {
   font-size: 18px;
@@ -385,7 +403,24 @@
 .cv-tree-legend [data-kind='house']::before {
   height: 12px;
   border-radius: 0;
-  clip-path: polygon(50% 0, 100% 45%, 85% 45%, 85% 100%, 15% 100%, 15% 45%, 0 45%);
+  /* The outline of a house, as the mock-up draws it. */
+  clip-path: polygon(
+    evenodd,
+    50% 0,
+    100% 45%,
+    85% 45%,
+    85% 100%,
+    15% 100%,
+    15% 45%,
+    0 45%,
+    50% 0,
+    50% 22%,
+    29% 41%,
+    29% 82%,
+    71% 82%,
+    71% 41%,
+    50% 22%
+  );
   vertical-align: -1px;
 }
 .cv-tree-legend [data-kind='del']::before {

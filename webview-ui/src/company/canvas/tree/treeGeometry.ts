@@ -141,15 +141,27 @@ const kindOf = (file: OrchestraTreeFile): LeafKind => {
   return file.added === 0 ? 'del' : 'mod';
 };
 
-/** Twigs along a limb, turn and turn about, and the leaves along each. */
+/** Where a twig leaves its limb and which way it goes: turn and turn about along it. */
+function sprout(limb: Limb, at: number, of: number): [number, number, number] {
+  // The stem's own files are its crown: a fan over its top.
+  if (limb.cont) {
+    const spread = of === 1 ? 0.5 : at / (of - 1);
+    return [limb.tip.x, limb.tip.y + 16, -Math.PI * (0.06 + 0.88 * spread)];
+  }
+  const t = of === 1 ? 0.8 : 0.3 + (0.62 * at) / (of - 1);
+  const [x, y] = onCurve(limb.c, t);
+  return [x, y, heading(limb.c, t) + limb.side * (at % 2 ? 0.72 : -0.86)];
+}
+
+/** Twigs along a limb, and the leaves along each. */
 function foliage(tree: Tree, limb: Limb): void {
   const groups = folderGroups(limb.branch.files, TWIGS);
   groups.forEach((files, at) => {
-    const t = groups.length === 1 ? 0.8 : 0.3 + (0.62 * at) / (groups.length - 1);
-    const [x, y] = onCurve(limb.c, t);
-    const angle = heading(limb.c, t) + limb.side * (at % 2 ? 0.72 : -0.86);
+    const [x, y, angle] = sprout(limb, at, groups.length);
     const shown = files.slice(0, LEAVES_PER_TWIG);
-    const length = 26 + Math.sqrt(shown.length) * 9.5;
+    const length = limb.cont
+      ? Math.max(40, Math.sqrt(shown.length) * 24)
+      : 26 + Math.sqrt(shown.length) * 9.5;
     const bend = (seed(limb.branch.name + String(at)) - 0.5) * 0.5;
     const end = [x + Math.cos(angle) * length, y + Math.sin(angle) * length] as const;
     const mid = [

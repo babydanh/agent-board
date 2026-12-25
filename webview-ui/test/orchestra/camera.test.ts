@@ -41,6 +41,21 @@ describe('camera', () => {
     expect(c.x + box.width * c.k).toBeLessThanOrEqual(size.width);
   });
 
+  it('keeps the whole picture left of a panel that lies over its right side', () => {
+    const at = camera(START, { type: 'resize', size: { width: 1100, height: 800 } });
+    const box = { width: 900, height: 400 };
+    const c = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3, beside: 376 });
+    expect(c.x + box.width * c.k).toBeLessThanOrEqual(1100 - 376);
+  });
+
+  it('takes the whole width where such a panel would leave no room to read', () => {
+    const at = camera(START, { type: 'resize', size: { width: 500, height: 800 } });
+    const box = { width: 400, height: 300 };
+    const whole = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3 });
+    const c = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3, beside: 376 });
+    expect(c.k).toBe(whole.k);
+  });
+
   it('leaves the picture alone after the user moved it, until asked to fit', () => {
     const moved = camera(camera(sized, small), { type: 'pan', dx: 50, dy: -20 });
     expect(camera(moved, huge)).toBe(moved);
