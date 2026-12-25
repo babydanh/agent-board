@@ -344,9 +344,12 @@ impl Inner {
         view
     }
 
-    async fn assemble(self: &Arc<Self>, now: i64, await_missing: bool) -> LedgerView {
-        let day_start = format_time(now - DAY_MS);
-        let since = day_start.clone();
+    /// The repositories of the last day with what git said of each; reads it again when due.
+    async fn scanned(
+        self: &Arc<Self>,
+        since: String,
+        await_missing: bool,
+    ) -> Vec<(String, RepoScan)> {
         let events = self
             .db(move |source| source.event_rows(&since))
             .await
@@ -366,16 +369,27 @@ impl Inner {
         for done in reads {
             wait(done).await;
         }
-        let scanned: Vec<(String, RepoScan)> = {
-            let mut state = self.state();
-            repos
-                .iter()
-                .filter_map(|repo| {
-                    let entry = state.entry_for(repo);
-                    entry.scan.clone().map(|scan| (entry.repo.clone(), scan))
-                })
-                .collect()
-        };
+        let mut state = self.state();
+        repos
+            .iter()
+            .filter_map(|repo| {
+                let entry = state.entry_for(repo);
+                entry.scan.clone().map(|scan| (entry.repo.clone(), scan))
+            })
+            .collect()
+    }
+
+    /// The overlap scans read so far, without waiting for one and without building the view.
+    pub(crate) async fn overlaps_now(self: &Arc<Self>) -> Vec<LedgerOverlapScan> {
+        self.touch();
+        let since = format_time(now_ms() - DAY_MS);
+        let scanned = self.scanned(since, false).await;
+        self.overlap_snapshots(&scanned)
+    }
+
+    async fn assemble(self: &Arc<Self>, now: i64, await_missing: bool) -> LedgerView {
+        let day_start = format_time(now - DAY_MS);
+        let scanned = self.scanned(day_start.clone(), await_missing).await;
         let overlaps = self.overlap_snapshots(&scanned);
         let merge_blocks = self.merge_blocks(&scanned, now).await;
         let rows = self.rows(day_start.clone()).await;
@@ -906,11 +920,14 @@ fn recent_repos(events: &[EventRow], extra: &[String]) -> Vec<String> {
             repos.push(normalized);
         }
     };
+    let mut spelled = HashSet::new();
     for event in events.iter().rev() {
         if repos.len() >= REPO_CAP {
             break;
         }
-        if let Some(repo) = event.repo.as_deref().filter(|repo| !repo.is_empty()) {
+        if let Some(repo) = event.repo.as_deref().filter(|repo| !repo.is_empty())
+            && spelled.insert(repo)
+        {
             add(repo, &mut repos);
         }
     }
@@ -1004,6 +1021,24 @@ mod tests {
         inner.refresh_in_background();
         tokio::time::sleep(COALESCE * 2).await;
         assert_eq!(inner.state().refresh_count, 2);
+    }
+
+    /// TC-IO-08: the projects tree asks for the overlaps every few seconds; no view is built.
+    #[tokio::test]
+    async fn the_overlaps_should_be_read_without_building_the_view() {
+        let config = LedgerConfig {
+            db: std::env::temp_dir().join("pa-ledger-svc-none/activity.db"),
+            git: Git::new(vec!["git".to_owned()]),
+            python: vec!["python".to_owned()],
+            who_script: PathBuf::new(),
+            overlap_script: PathBuf::new(),
+            tool_usage_script: PathBuf::new(),
+            tool_usage_file: PathBuf::new(),
+            poll: Duration::from_secs(10),
+        };
+        let inner = Inner::new(Hub::default(), config);
+        assert_eq!(inner.overlaps_now().await.len(), 0);
+        assert_eq!(inner.state().refresh_count, 0);
     }
 
     #[test]
