@@ -535,3 +535,41 @@ describe('asksOutOfSight', () => {
     expect(asksOutOfSight([{ sessionId: 'a' }], [held])).toBe(false);
   });
 });
+
+describe('a project that holds many repositories', () => {
+  const folder = 'D:/Du an';
+  const session = (id: string, parent: string) =>
+    node(id, 'session', parent, { name: id, state: 'running', path: `${folder}/x/${id}` });
+  const nodes = [
+    node('duan', 'project'),
+    node('duan-folder', 'folder', 'duan', { path: folder }),
+    node('web', 'repository', 'duan-folder', { path: `${folder}/web` }),
+    node('web-wt', 'checkout', 'web', { path: `${folder}/.wt/web-fix` }),
+    session('s-web', 'web-wt'),
+    node('app', 'repository', 'duan-folder', { path: `${folder}/app` }),
+    session('s-app', 'app'),
+  ];
+
+  it('draws each repository as its own group, a worktree with its origin', () => {
+    const groups = build({ nodes });
+    expect(groups.map((group) => [group.name, names(group.items)])).toEqual([
+      ['app', ['s-app']],
+      ['web', ['s-web']],
+    ]);
+    expect(groups.map((group) => [group.project, group.folderPath])).toEqual([
+      ['duan', `${folder}/app`],
+      ['duan', `${folder}/web`],
+    ]);
+  });
+
+  it('keeps the project for what belongs to no repository, and aims a pane by its path', () => {
+    const state = emptyCompanyState();
+    state.herdr.agents = [agent('p1', { cwd: `${folder}/web/src` })];
+    const groups = build({ state, nodes: [...nodes, session('loose', 'duan-folder')] });
+    expect(groups.map((group) => [group.name, group.total])).toEqual([
+      ['duan', 1],
+      ['app', 1],
+      ['web', 2],
+    ]);
+  });
+});

@@ -60,3 +60,18 @@ describe('camera', () => {
     expect(c).toMatchObject({ k: 1, y: 56, far: false });
   });
 });
+
+describe('a first picture with more below than the window holds', () => {
+  const at = camera(START, { type: 'resize', size: { width: 1600, height: 900 } });
+  const box = { width: 600, height: 300 };
+
+  it('starts at its top', () => {
+    const seen = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3, tall: 2000 });
+    expect(seen.y).toBe(24);
+  });
+
+  it('stays in the middle when all of it is in sight', () => {
+    const seen = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3, tall: 300 });
+    expect(seen.y).toBeGreaterThan(24);
+  });
+});

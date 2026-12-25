@@ -122,6 +122,8 @@ export interface CanvasGroup {
   name: string;
   /** The Project's own tree node; null for the agents outside every Project. */
   node: ProjectTreeNode | null;
+  /** The Project a repository's own group belongs to; absent on a Project's group. */
+  project?: string;
   /** Where new work for this Project goes: its first folder. */
   folderPath: string | null;
   items: CanvasItem[];
@@ -467,13 +469,12 @@ function groupFinder(drafts: readonly Draft[], nodes: readonly ProjectTreeNode[]
   const folders = nodes
     .flatMap((node) => {
       if (node.kind === 'session' || node.path === undefined) return [];
-      let root = node;
-      for (let up = node; up.parentId !== undefined;) {
-        const parent = byId.get(up.parentId);
-        if (parent === undefined) break;
-        root = up = parent;
-      }
-      const draft = byRoot.get(root.id);
+      const chain = [node];
+      for (let up = byId.get(node.parentId ?? ''); up; up = byId.get(up.parentId ?? ''))
+        chain.push(up);
+      const root = chain[chain.length - 1];
+      const own = chain.map((one) => byRoot.get(`${root.id}:${one.id}`)).find(Boolean);
+      const draft = own ?? byRoot.get(root.id);
       return draft === undefined ? [] : [{ key: pathKey(node.path), draft }];
     })
     .sort((a, b) => b.key.length - a.key.length);
@@ -719,10 +720,19 @@ export function leadFirst<T extends { folderPath?: string | null }>(
 export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   const { state, nodes, selection } = input;
   const asking = pendingQuestionSessionIds(state);
-  const drafts = buildAgentTree(nodes).map((root) => {
-    const draft = emptyDraft(root.node.id, root.node.name, root);
-    draft.families = familiesOf(state, root, asking, selection);
-    return draft;
+  const drafts = buildAgentTree(nodes).flatMap((root) => {
+    const taken = new Map<string, ProjectTreeBranch>();
+    const own = emptyDraft(root.node.id, root.node.name, root);
+    const repos = reposOf(root.node.id, nodes);
+    own.families = familiesOf(state, without(root, repos, taken), asking, selection);
+    const beside = repos.map((repo) => {
+      const branch = taken.get(repo.id) ?? { node: repo, children: [] };
+      const draft = emptyDraft(`${root.node.id}:${repo.id}`, repo.name, branch);
+      draft.group.project = root.node.id;
+      draft.families = familiesOf(state, branch, asking, selection);
+      return draft;
+    });
+    return [own, ...beside];
   });
   const other = emptyDraft(OTHER_GROUP_ID, OTHER_GROUP_NAME, null);
   const groupOf = groupFinder(drafts, nodes, other);
@@ -814,8 +824,51 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
     group.waiting = faces.filter((face) => face.mood === 'waiting').length;
     return group;
   });
-  if (input.onlyProject) return groups.filter((group) => group.id === input.onlyProject);
-  return groups.filter(
+  const shownGroups = withoutEmptyParts(groups);
+  if (input.onlyProject)
+    return shownGroups.filter((group) => (group.project ?? group.id) === input.onlyProject);
+  return shownGroups.filter(
     (group) => group.node !== null || group.items.length > 0 || group.resting.length > 0,
   );
+}
+
+const hasSome = (group: CanvasGroup) =>
+  group.items.length > 0 || group.resting.length > 0 || group.moreWork > 0;
+
+/** A repository nobody works in has no group, nor has a Project whose work is all in its repositories. */
+function withoutEmptyParts(groups: CanvasGroup[]): CanvasGroup[] {
+  const split = new Set(groups.filter((one) => one.project && hasSome(one)).map((g) => g.project));
+  return groups.filter((group) =>
+    group.project === undefined ? hasSome(group) || !split.has(group.id) : hasSome(group),
+  );
+}
+
+/** The repositories below a Project's folders, by name: each is where its own agents work. */
+function reposOf(project: string, nodes: readonly ProjectTreeNode[]): ProjectTreeNode[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  return nodes
+    .filter((node) => {
+      if (node.kind !== 'repository' || node.path === undefined) return false;
+      const folder = byId.get(node.parentId ?? '');
+      if (folder?.path !== undefined && pathKey(folder.path) === pathKey(node.path)) return false;
+      let up = node;
+      for (let next = byId.get(up.parentId ?? ''); next; next = byId.get(next.parentId ?? ''))
+        up = next;
+      return up.id === project;
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The branch without its repositories' headings, which are handed to `taken`. */
+function without(
+  branch: ProjectTreeBranch,
+  repos: readonly ProjectTreeNode[],
+  taken: Map<string, ProjectTreeBranch>,
+): ProjectTreeBranch {
+  const children = branch.children.flatMap((child) => {
+    if (!repos.some((repo) => repo.id === child.node.id)) return [without(child, repos, taken)];
+    taken.set(child.node.id, child);
+    return [];
+  });
+  return { ...branch, children };
 }

@@ -188,6 +188,15 @@ The canvas SHALL show a change of state by motion: children leaving their conduc
 - **WHEN** more than a dozen wires are live, nothing was news for a few seconds, or the window is hidden or not focused
 - **THEN** everything on the canvas keeps still
 
+### Requirement: The canvas shows where work really happens
+
+The canvas SHALL draw the sessions of each repository under a Project's folders as a group of their own, a linked worktree with its origin. Until the user moves it, a first picture too tall for the window SHALL start at its top.
+
+#### Scenario: A project holding many repositories
+
+- **WHEN** one Project's folder holds sessions of several repositories
+- **THEN** each repository has its own group, and the first of them is in sight
+
 ### Requirement: A machine works on no more parts than its limit
 
 The app SHALL let no more children work on this computer than its limit, over all conductors, also after a press that listed more. A part that finds no place SHALL wait, say so on its card, and be started when a place is free. The load shown for a machine SHALL count parts that share one session once.

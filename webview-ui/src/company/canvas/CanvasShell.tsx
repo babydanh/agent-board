@@ -166,7 +166,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId],
   );
   const groups = useMemo(
-    () => (project === null ? every : every.filter((group) => group.id === project)),
+    () =>
+      project === null ? every : every.filter((group) => (group.project ?? group.id) === project),
     [every, project],
   );
   const projects = useMemo(

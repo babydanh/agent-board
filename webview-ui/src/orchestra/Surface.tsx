@@ -42,11 +42,13 @@ interface Props {
   list: boolean;
   /** The smallest zoom that fitting may choose. */
   floor?: number;
+  /** The height of all there is, when `box` is only its first part. */
+  tall?: number;
   children: ReactNode;
 }
 
 /** The pannable, zoomable ground of both canvases. */
-export function Surface({ camera, move, box, reserved, list, floor = 0, children }: Props) {
+export function Surface({ camera, move, box, reserved, list, floor = 0, tall, children }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -66,8 +68,9 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, children
   }, [move]);
 
   useLayoutEffect(() => {
-    move({ type: 'fit', box: { width: box.width, height: box.height }, reserved, list, floor });
-  }, [move, box.width, box.height, reserved, list, floor, size, far, round]);
+    const sized = { width: box.width, height: box.height };
+    move({ type: 'fit', box: sized, reserved, list, floor, tall });
+  }, [move, box.width, box.height, reserved, list, floor, tall, size, far, round]);
 
   // React attaches wheel listeners as passive; this one has to stop the page from zooming.
   useEffect(() => {

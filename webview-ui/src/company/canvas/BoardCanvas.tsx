@@ -581,6 +581,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         reserved={DOCK_SPACE}
         list={false}
         floor={narrow ? PHONE_ZOOM : READING_ZOOM}
+        tall={layout.height}
       >
         {groups.map(drawGroup)}
       </Surface>
