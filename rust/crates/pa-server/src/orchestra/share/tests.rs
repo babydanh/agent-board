@@ -83,6 +83,60 @@ fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
     assert_eq!((&seen.jobs[0].error, &seen.jobs[0].machine), (&None, &None));
 }
 
+/// Every field is named here: a new one does not compile until it is decided whether a viewer
+/// may read it.
+#[test]
+fn a_viewer_reads_only_what_was_chosen_for_them() {
+    let mut orchestra = sample();
+    orchestra.mode = Some("cloud".to_owned());
+    orchestra.jobs[0].task = Some("fix C:/Users/An/.env".to_owned());
+    orchestra.jobs[0].consent = Some("cloud/danh-secret".to_owned());
+    let seen = shown(orchestra, Path::new("C:/Users/An"));
+    let pa_orchestra::wire::Orchestra {
+        id: _,
+        name: _,
+        folder: _,
+        look: _,
+        state: _,
+        error: _,
+        engine: _,
+        account,
+        machine,
+        mode,
+        model: _,
+        ask: _,
+        plan,
+        jobs,
+        chat: _,
+        talk,
+    } = seen;
+    assert_eq!((account, machine, mode, plan), (None, None, None, None));
+    assert!(talk.is_empty());
+    for job in jobs {
+        let pa_orchestra::wire::Job {
+            id: _,
+            title: _,
+            after: _,
+            state: _,
+            tail,
+            ask: _,
+            started_at: _,
+            ended_at: _,
+            folder,
+            branch: _,
+            error,
+            machine,
+            reason,
+            consent,
+            task,
+            model: _,
+        } = job;
+        assert!(tail.is_empty());
+        assert_eq!((folder, error, machine, reason), (None, None, None, None));
+        assert_eq!((consent, task), (None, None));
+    }
+}
+
 /// What a viewer reads of `text`, said about the project in `folder` by the user of `home`.
 fn seen(home: &str, folder: &str, text: &str) -> String {
     let mut orchestra = sample();
