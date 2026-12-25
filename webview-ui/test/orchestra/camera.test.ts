@@ -25,6 +25,13 @@ describe('camera', () => {
     expect(camera(c, { type: 'refit' }).far).toBe(false);
   });
 
+  it('with a floor of its own, shrinks the whole picture and keeps every word', () => {
+    const c = camera(sized, { ...huge, floor: 0.3 });
+    expect(c.far).toBe(false);
+    expect(c.k).toBeLessThan(0.6);
+    expect(c.k).toBeGreaterThanOrEqual(0.3);
+  });
+
   it('leaves the picture alone after the user moved it, until asked to fit', () => {
     const moved = camera(camera(sized, small), { type: 'pan', dx: 50, dy: -20 });
     expect(camera(moved, huge)).toBe(moved);

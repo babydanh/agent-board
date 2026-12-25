@@ -479,6 +479,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               unfolded={unfolded}
                               onMenu={shell.openMenu}
                               onChild={actOnChild}
+                              onHalt={(id) => void conductorClient.send({ type: 'stop', id })}
                               readOnly={conductorClient.getState().readOnly}
                             />
                           </div>

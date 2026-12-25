@@ -52,7 +52,7 @@ function fit(state: Camera, box: Size, reserved: number, list: boolean, floor = 
   const zoom = Math.max(floor, fitZoom(box, size, reserved));
   // Big titles change the heights, so the caller lays out and fits again. Auto-fit never
   // switches back by itself: the two layouts could take turns for ever.
-  if (!far && zoom < FAR_BELOW) return { ...state, far: true };
+  if (!far && floor === 0 && zoom < FAR_BELOW) return { ...state, far: true };
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
   const middle = (size.width - box.width * k) / 2;
   const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;

@@ -129,6 +129,8 @@
   min-height: 0;
 }
 .board-canvas .canvas {
+  background-image: radial-gradient(var(--color-hairline) 1.2px, transparent 1.2px);
+  background-size: 26px 26px;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -159,7 +161,8 @@
   bottom: 14px;
   left: 12px;
   display: flex;
-  flex-direction: column;
+  /* Plus on top, as the mock-up has it. */
+  flex-direction: column-reverse;
   padding: 2px;
   cursor: default;
   border-radius: var(--company-radius-md);
@@ -517,7 +520,7 @@
   stroke: hsl(var(--face-hue) 70% 58%);
   stroke-width: 3;
   stroke-linecap: round;
-  opacity: 0.75;
+  opacity: 0.6;
 }
 .cv-wire[data-project='true'] .cv-edge {
   stroke: var(--color-status-active);
@@ -583,6 +586,7 @@
   text-align: left;
   color: var(--color-text-muted);
   font-size: 12px;
+  border: 1.5px solid var(--color-hairline);
 }
 .cv-gate .session-face {
   grid-row: span 2;
@@ -1931,4 +1935,88 @@
   background: var(--color-accent-bright);
   border-radius: 4px 14px 14px;
   box-shadow: 0 10px 30px color-mix(in srgb, var(--color-well) 70%, transparent);
+}
+
+/* The conductor's card, in its own colour. */
+.cv-lead {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--color-raised);
+  border: 1.5px solid hsl(var(--face-hue) 45% 38%);
+  border-radius: 16px;
+}
+.cv-lead[data-selected='true'] {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+.cv-lead-open {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.cv-lead .cv-figure {
+  width: 46px;
+  height: 46px;
+}
+.cv-lead .cv-figure > .session-face {
+  scale: 2.8;
+}
+.cv-lead .cv-name {
+  font-size: 16px;
+}
+.cv-lead-foot {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.cv-lead-foot button {
+  flex: none;
+  min-width: 26px;
+  height: 26px;
+  cursor: pointer;
+  background: var(--color-panel);
+  border-radius: 8px;
+}
+.cv-power {
+  color: var(--color-status-success);
+}
+.cv-kids {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  align-items: center;
+  min-width: 0;
+}
+.cv-kid {
+  width: 8px;
+  height: 8px;
+  background: hsl(var(--face-hue) 70% 58%);
+  border-radius: 2px;
+}
+.cv-kid:not([data-state='run']) {
+  opacity: 0.45;
+}
+.cv-kids em {
+  margin-left: 4px;
+  font-size: 12px;
+  font-style: normal;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.board-canvas .world.far .cv-lead-foot {
+  visibility: hidden;
+}
+
+/* The box of the conductor's line covers the corner on a middling window. */
+@media (min-width: 641px) and (max-width: 1200px) {
+  .board-canvas .zoom {
+    bottom: 84px;
+  }
 }

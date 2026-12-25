@@ -1,0 +1,101 @@
+/** A conductor on the canvas: who it is, how its children fare, and the two things done to them. */
+
+import { type CSSProperties, memo } from 'react';
+
+import { SessionFace } from '../projects/SessionFace.js';
+import type { Box } from './canvasLayout.js';
+import type { CanvasFace } from './canvasModel.js';
+import { sameValue } from './canvasSame.js';
+
+interface Props {
+  face: CanvasFace;
+  box: Box;
+  readOnly: boolean;
+  onOpen: (face: CanvasFace) => void;
+  /** Stops the whole orchestra. */
+  onHalt: (face: CanvasFace) => void;
+}
+
+export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, onHalt }: Props) {
+  const kids = face.kids ?? [];
+  const running = kids.filter((kid) => kid.state === 'run').length;
+  // What it asks cannot wait to be opened.
+  const asks = face.mood === 'waiting' ? face.live : null;
+  return (
+    <div
+      className="cv-lead"
+      data-mood={face.mood}
+      data-selected={face.selected}
+      style={
+        {
+          left: box.x,
+          top: box.y,
+          width: box.width,
+          height: box.height,
+          '--face-hue': face.hue,
+        } as CSSProperties
+      }
+    >
+      <button
+        type="button"
+        className="cv-lead-open"
+        data-key={face.id}
+        aria-pressed={face.selected}
+        aria-label={[face.name, face.stateLabel, face.model, face.live].filter(Boolean).join(', ')}
+        title={face.live ?? undefined}
+        onClick={() => onOpen(face)}
+      >
+        <span className="cv-figure">
+          <SessionFace mood={face.mood} hue={face.hue} />
+        </span>
+        <span className="cv-words">
+          <span className="cv-name">{face.name}</span>
+          <span className="cv-meta">
+            <span className="cv-state">
+              {running > 0 ? `${running} con đang chạy` : face.stateLabel}
+            </span>
+          </span>
+          {asks !== null && <span className="cv-live">{asks}</span>}
+        </span>
+      </button>
+      <div className="cv-lead-foot">
+        {kids.length > 0 && (
+          <span className="cv-kids" title={`${kids.length} con`}>
+            {kids.slice(0, 6).map((kid) => (
+              <i
+                key={kid.id}
+                className="cv-kid"
+                data-state={kid.state}
+                style={{ '--face-hue': kid.hue } as CSSProperties}
+              />
+            ))}
+            <em>{kids.length} con</em>
+          </span>
+        )}
+        {!readOnly && (
+          <>
+            <button
+              type="button"
+              aria-label={`Giao thêm việc cho ${face.name}`}
+              title="Giao thêm việc"
+              onClick={() => onOpen(face)}
+            >
+              +
+            </button>
+            {running > 0 && (
+              <button
+                type="button"
+                className="cv-power"
+                aria-label={`Tắt cả đàn của ${face.name}`}
+                title="Tắt cả đàn"
+                onClick={() => onHalt(face)}
+              >
+                ⏻
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}, sameValue);

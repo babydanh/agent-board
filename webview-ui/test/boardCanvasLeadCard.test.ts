@@ -1,0 +1,60 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import type { CanvasFace } from '../src/company/canvas/canvasModel.js';
+import { LeadCard } from '../src/company/canvas/LeadCard.js';
+
+const face = (kids: CanvasFace['kids'], more: Partial<CanvasFace> = {}): CanvasFace => ({
+  id: 'conductor:o1',
+  subject: { kind: 'conductor', id: 'o1' },
+  name: 'Họa Mi',
+  mood: 'work',
+  hue: 160,
+  cloud: false,
+  stateLabel: 'đang chạy',
+  model: 'Claude Code',
+  live: 'Đang chạy.',
+  selected: false,
+  kids,
+  ...more,
+});
+
+const card = (shown: CanvasFace, readOnly = false) =>
+  renderToStaticMarkup(
+    createElement(LeadCard, {
+      face: shown,
+      box: { x: 0, y: 0, width: 216, height: 128 },
+      readOnly,
+      onOpen: () => {},
+      onHalt: () => {},
+    }),
+  );
+
+const kids = [
+  { id: 'a', hue: 10, state: 'run' as const },
+  { id: 'b', hue: 20, state: 'done' as const },
+];
+
+describe("a conductor's card", () => {
+  it('says how many children run, shows a dot for each and the total', () => {
+    const html = card(face(kids));
+    expect(html).toContain('1 con đang chạy');
+    expect(html.match(/class="cv-kid"/g)).toHaveLength(2);
+    expect(html).toContain('2 con');
+    expect(html).toContain('aria-label="Giao thêm việc cho Họa Mi"');
+    expect(html).toContain('aria-label="Tắt cả đàn của Họa Mi"');
+  });
+
+  it('keeps its state in words when nothing runs, and has no switch then', () => {
+    const html = card(face([], { mood: 'idle', stateLabel: 'đang nghỉ' }));
+    expect(html).toContain('đang nghỉ');
+    expect(html).not.toContain('Tắt cả đàn');
+  });
+
+  it('offers nothing to press but itself on a read-only page', () => {
+    const html = card(face(kids), true);
+    expect(html).not.toContain('Giao thêm việc');
+    expect(html).not.toContain('Tắt cả đàn');
+  });
+});

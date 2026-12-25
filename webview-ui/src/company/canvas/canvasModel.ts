@@ -86,6 +86,8 @@ export interface CanvasFace {
   waits?: string;
   /** The model or program the child runs on. */
   runsOn?: string;
+  /** A conductor's children, for the dots on its card. */
+  kids?: { id: string; hue: number; state: OrchestraJob['state'] }[];
 }
 
 export type WorkSubject =
@@ -383,6 +385,11 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       stateLabel: label,
       model: engineName(conductor.engine ?? 'claude'),
       live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
+      kids: conductor.jobs.map((job) => ({
+        id: job.id,
+        hue: sessionFaceHue(conductorFaceId(conductor.id, job.id)),
+        state: job.state,
+      })),
     }),
     // With every child on this computer there is nothing to tell apart.
     children: byMachine(conductor.jobs).map(({ job, band, after }): CanvasItem => {

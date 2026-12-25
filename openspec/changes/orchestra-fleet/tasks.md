@@ -176,3 +176,21 @@ and 375 (outside the repository).
   - Files: `S/machines`, `O`
   - After: nothing
   - Done: `cargo test -p pa-server` and `-p pa-orchestra` exit 0 (moved and revived parts push nothing until `route.allow`; a waiting plan survives a restart, both seen red first).
+- [ ] 7.11 Git tree shown on a throwaway repository with 14+ branches on both sides, a branch of a branch, worktrees with and without a session, added/changed/deleted/uncommitted files and a merged branch; also shot on the real agent-board repository (read only); a repository with only main says so in one short line. Criterion: side-by-side pictures at 1440, 768, 375
+  - After: nothing
+- [ ] 7.12 The conductor's card as the mock-up's: framed, "N con đang chạy", the children's little faces and the count, add and power buttons. Criterion: `boardCanvasLeadCard.test.ts` and pictures
+  - After: nothing
+- [ ] 7.13 The scene has children of a child on the same machine, so the second column shows. Criterion: pictures
+  - After: nothing
+- [ ] 7.14 Wires as quiet as the mock-up's (weight and brightness by the palette), the canvas dot grid visible. Criterion: pictures
+  - After: nothing
+- [ ] 7.15 Every child has a stable animal name from its id, shown only; the second line is the task title; ids and branches unchanged. Criterion: pure tests
+  - After: nothing
+- [ ] 7.16 A machine never shows or runs more parts than its limit: find why settings showed "Máy nhà 5/3" and fix. Criterion: a test seen failing first
+  - After: nothing
+- [ ] 7.17 The "Nhớ làm mặc định" box is drawn dark as the mock-up's. Criterion: picture
+  - After: nothing
+- [ ] 7.18 A finished project folds into a row of little faces under its frame. Criterion: test and picture
+  - After: nothing
+- [ ] 7.19 No child process outlives the app after SIGTERM or SIGKILL; Windows noted as not checked. Criterion: a test with a real process
+  - After: nothing

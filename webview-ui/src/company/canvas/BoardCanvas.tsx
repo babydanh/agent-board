@@ -44,13 +44,14 @@ import { gateLabel, wireInto } from './canvasWires.js';
 import { type ChildAction, ChildCard } from './ChildCard.js';
 import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
+import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { flowAffords, useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
-/** Fitting never shrinks cards past reading: a crowded canvas is panned instead. */
-const READING_ZOOM = 0.6;
+/** A fit shows the whole project down to this; a larger one is panned. */
+const READING_ZOOM = 0.3;
 /** Below this width of the window the camera of a phone is kept apart. */
 const NARROW_WINDOW = 640;
 /** Kept between an opened face and the edge of the window. */
@@ -82,6 +83,8 @@ export interface BoardCanvasProps {
   onMenu: (request: AgentMenuRequest) => void;
   /** Does something to a conductor's child; resolves with why it did not go. */
   onChild: (id: string, job: OrchestraJob, action: ChildAction) => Promise<string>;
+  /** Stops a conductor's whole orchestra. */
+  onHalt: (id: string) => void;
   readOnly: boolean;
   /** For the load of each machine. */
   orchestras: readonly Orchestra[];
@@ -422,6 +425,17 @@ export function BoardCanvas(props: BoardCanvasProps) {
           box={box}
           onOpen={() => openFace(item.face)}
           onAct={(action) => props.onChild(subject.id, job, action)}
+        />
+      );
+    if (subject.kind === 'conductor')
+      return (
+        <LeadCard
+          key={item.key}
+          face={item.face}
+          box={box}
+          readOnly={props.readOnly}
+          onOpen={openFace}
+          onHalt={() => props.onHalt(subject.id)}
         />
       );
     const size = sizeOf(item, depth);
