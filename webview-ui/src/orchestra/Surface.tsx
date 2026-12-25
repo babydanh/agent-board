@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type Dispatch,
   type FocusEvent,
   type KeyboardEvent,
@@ -154,6 +155,10 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
         }}
         onKeyDown={keys}
         onFocus={reveal}
+        // For a ground that is drawn to move and grow with what stands on it.
+        style={
+          { '--ground-x': `${camera.x}px`, '--ground-y': `${camera.y}px`, '--ground-k': k } as CSSProperties
+        }
       >
         <div
           className={`world${camera.ease ? ' ease' : ''}${far ? ' far' : ''}`}

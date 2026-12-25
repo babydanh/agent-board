@@ -139,7 +139,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
         }}
       >
         <span className="cv-figure">
-          <SessionFace mood={mood} hue={hue} {...(job.machine ? { variant: 'cloud' } : {})} />
+          <SessionFace mood={mood} hue={hue} />
         </span>
         <span className="cv-words">
           <span className="cv-name">{name}</span>

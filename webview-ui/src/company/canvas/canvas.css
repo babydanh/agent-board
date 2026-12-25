@@ -23,9 +23,9 @@
   flex-direction: column;
   flex-shrink: 0;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   width: 52px;
-  padding: 8px 0;
+  padding: 10px 0;
   overflow-y: auto;
   background: var(--color-panel);
   scrollbar-width: none;
@@ -36,7 +36,7 @@
   flex-shrink: 0;
   place-items: center;
   width: 36px;
-  height: 34px;
+  height: 36px;
   cursor: pointer;
   border-radius: var(--company-radius-sm);
   color: var(--color-text-muted);
@@ -79,9 +79,9 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 0 12px;
+  gap: 14px;
+  min-height: 52px;
+  padding: 0 20px;
   background: var(--color-panel);
 }
 .cv-project {
@@ -95,6 +95,10 @@
   font-size: var(--text-base);
   font-weight: 600;
   text-overflow: ellipsis;
+}
+/* The name is the control: the mock-up draws no arrow beside it. */
+.cv-project {
+  appearance: none;
 }
 .cv-project:hover {
   background: var(--color-hover);
@@ -129,8 +133,9 @@
   min-height: 0;
 }
 .board-canvas .canvas {
-  background-image: radial-gradient(var(--color-hairline) 1.2px, transparent 1.2px);
-  background-size: 26px 26px;
+  background-image: radial-gradient(var(--color-hairline) 1.1px, transparent 1.3px);
+  background-size: calc(26px * var(--ground-k, 1)) calc(26px * var(--ground-k, 1));
+  background-position: var(--ground-x, 0) var(--ground-y, 0);
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -204,6 +209,9 @@
 .cv-group[data-addressed='true'],
 .cv-group[data-addressed='true'] .cv-lead {
   border-color: var(--color-accent);
+}
+.cv-group[data-addressed='true'] .cv-lead {
+  box-shadow: 0 0 0 1px var(--color-accent);
 }
 .cv-node {
   position: absolute;
@@ -474,6 +482,9 @@
   color: var(--color-text-muted);
   font-size: 12px;
 }
+.cv-band[data-cloud='true'] .cv-band-head svg {
+  color: var(--color-status-active);
+}
 .cv-band-head b {
   color: var(--color-text);
 }
@@ -535,7 +546,8 @@
   opacity: 0.6;
 }
 /* The round ports the wires run between. */
-.cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate)::before,
+.cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate, .cv-lead)::before,
+.cv-slot > :is(.cv-child, .cv-lead)::after,
 .cv-node::after {
   content: '';
   position: absolute;
@@ -549,6 +561,7 @@
   border-radius: 50%;
   background: var(--color-bg);
 }
+.cv-slot > :is(.cv-child, .cv-lead)::after,
 .cv-node::after {
   right: -7px;
   left: auto;
@@ -576,6 +589,10 @@
   align-self: center;
   justify-self: center;
   scale: 2;
+}
+/* Until the children are done, the check stands back. */
+.cv-gate:not([data-ready='true']) {
+  opacity: 0.65;
 }
 .cv-gate b {
   color: var(--color-text);
@@ -742,7 +759,8 @@
   .cv-top {
     justify-content: flex-end;
     gap: 6px;
-    padding: 0 6px;
+    min-height: 54px;
+    padding: 0 10px;
   }
   /* The panel above the canvas picks the Project here; other views keep the drop-down. */
   .cv-shell:has(.cv-side) .cv-top .cv-project,
@@ -984,7 +1002,19 @@
   box-shadow: 0 0 0 2px var(--color-accent);
 }
 .cv-child[data-state='wait'] {
-  background: var(--color-panel);
+  background: color-mix(in srgb, var(--color-raised) 45%, var(--color-panel));
+}
+/* Taking a waiting one out of the line is rare: its button shows when the card is meant. */
+.cv-child[data-state='wait'] .cv-toggle {
+  opacity: 0;
+}
+.cv-child[data-state='wait']:is(:hover, :focus-within) .cv-toggle {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cv-child[data-state='wait'] .cv-toggle {
+    opacity: 1;
+  }
 }
 .cv-child[data-state='wait'] .session-face {
   filter: saturate(0.35);
@@ -1974,11 +2004,11 @@
   cursor: pointer;
 }
 .cv-lead .cv-figure {
-  width: 46px;
-  height: 46px;
+  width: 50px;
+  height: 50px;
 }
 .cv-lead .cv-figure > .session-face {
-  scale: 2.8;
+  scale: 3.05;
 }
 .cv-lead .cv-name {
   font-size: 16px;
@@ -2008,13 +2038,20 @@
   min-width: 0;
 }
 .cv-kid {
-  width: 8px;
-  height: 8px;
-  background: hsl(var(--face-hue) 70% 58%);
-  border-radius: 2px;
+  width: 11px;
+  height: 11px;
+  background: hsl(var(--face-hue) 78% 58%);
+  border-radius: 3.5px;
 }
 .cv-kid:not([data-state='run']) {
   opacity: 0.45;
+}
+.cv-kid[data-state='done'] {
+  margin: 0 3px;
+  opacity: 1;
+  box-shadow:
+    0 0 0 1.5px var(--color-raised),
+    0 0 0 3px var(--color-status-success);
 }
 .cv-kids em {
   margin-left: 4px;
