@@ -1,7 +1,7 @@
 //! No child starts before the user presses run, and the press covers exactly what was shown.
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::conductor::{Conductor, Effect, hand_out};
+use pa_orchestra::conductor::{Conductor, Effect, hand_out, seat};
 use pa_orchestra::wire::{JobState, OrchestraState};
 use serde_json::{Value, json};
 
@@ -746,4 +746,77 @@ fn what_the_user_stopped_does_not_wake_it() {
     c.remote(&there(&id, JobState::Done, "xong"), 100_010);
     c.stop(100_011);
     assert_eq!(c.tick(200_000, 60_000), []);
+}
+
+// ---- few conductor programs at once ----
+
+fn spoken_to(all: &mut [Conductor], at: usize, now: i64) -> Vec<Effect> {
+    let effects = all[at].send("Làm đi", None, now).unwrap_or_default();
+    seat(all, 3, now);
+    effects
+}
+
+/// Four conductors, three of them with a program in the middle of a turn.
+fn four() -> Vec<Conductor> {
+    let named = |n: usize| Conductor::new(&format!("o{n}"), "Cáo", "C:/work/sporto", 0);
+    let mut all: Vec<Conductor> = (1..=4).map(named).collect();
+    seat(&mut all, 3, 0);
+    for at in 0..3 {
+        assert!(matches!(
+            spoken_to(&mut all, at, 1)[..],
+            [Effect::Spawn { .. }, _]
+        ));
+    }
+    all
+}
+
+#[test]
+fn a_fourth_program_waits_its_turn_and_says_so() {
+    let mut all = four();
+    assert_eq!(spoken_to(&mut all, 3, 2), []);
+    let view = all[3].view();
+    assert!(view.queued && !view.asleep);
+    assert_eq!(seat(&mut all, 3, 3).len(), 0, "all three work");
+}
+
+#[test]
+fn an_idle_program_sleeps_at_once_for_a_waiting_one() {
+    let mut all = four();
+    feed(&mut all[1], 1, &init());
+    feed(&mut all[1], 1, &done());
+    spoken_to(&mut all, 3, 2);
+    assert!(!all[0].view().asleep);
+    let told = seat(&mut all, 3, 3);
+    assert_eq!(told.len(), 0, "the idle one was told to leave already");
+    all[1].exited(1, "", 4);
+    let told = seat(&mut all, 3, 5);
+    assert_eq!(told.first().map(|(id, _)| id.as_str()), Some("o4"));
+    assert!(matches!(told[0].1.first(), Some(Effect::Spawn { .. })));
+    assert!(!all[3].view().queued);
+}
+
+// ---- short of memory ----
+
+#[test]
+fn short_of_memory_no_new_child_starts_here_until_there_is_some_again() {
+    let (mut c, generation) = pressed_here();
+    c.set_home_short(true);
+    let answer = asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "deny");
+    let waits = job(&c, "Sửa lỗi").reason;
+    assert_eq!(waits.as_deref(), Some("Đợi máy nhà nhẹ bớt"));
+    let mut all = [c];
+    assert_eq!(hand_out(&mut all, 3, 4).len(), 0, "still short");
+    all[0].set_home_short(false);
+    assert_eq!(hand_out(&mut all, 3, 5).len(), 1);
+}
+
+#[test]
+fn the_users_own_choice_of_this_computer_wins_over_memory() {
+    let (mut c, generation) = pressed_here();
+    let id = job(&c, "Sửa lỗi").id;
+    c.chose_home(&[id], "Bạn chọn");
+    c.set_home_short(true);
+    let answer = asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "allow");
 }

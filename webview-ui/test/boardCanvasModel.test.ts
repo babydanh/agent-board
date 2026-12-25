@@ -449,6 +449,23 @@ describe('buildCanvas', () => {
     });
   });
 
+  it('says that a conductor waits for a place', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'running',
+        queued: true,
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    const first = build({ conductors })[0]?.items[0];
+    expect(first?.kind === 'face' && first.face.stateLabel).toBe('đợi chỗ');
+  });
+
   it('puts the project whose plan waits first, the one the fit frames', () => {
     const groups = [{ folderPath: 'a' }, { folderPath: 'b' }, { folderPath: 'c' }];
     expect(leadFirst(groups, 'c').map((one) => one.folderPath)).toEqual(['c', 'a', 'b']);

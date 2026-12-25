@@ -70,6 +70,7 @@ fn check(name: &str, sample: &Value) {
         "route.allow" => exchange::<route::Allow, ()>(sample),
         "route.ready" => exchange::<route::Ready, route::Readiness>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
+        "route.limits" => exchange::<route::Limits, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
         "library.read" => exchange::<library::Read, library::Text>(sample),
         "voice.state" => exchange::<NoParams, voice::State>(sample),

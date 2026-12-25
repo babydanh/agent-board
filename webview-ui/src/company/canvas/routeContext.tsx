@@ -5,7 +5,7 @@
 
 import { type ReactNode, useRef, useState } from 'react';
 
-import type { OrchestraMachineSlot } from '../../../../core/src/orchestra.js';
+import type { OrchestraLimits, OrchestraMachineSlot } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
 import { ClientContext, useTopic } from '../../orchestra/hooks.js';
 import { RouteContext } from './route.js';
@@ -14,6 +14,7 @@ function Ask({ client, children }: { client: OrchestraClient; children: ReactNod
   const { data, trouble, set } = useTopic('route', {});
   const [failed, setFailed] = useState('');
   const slots = data?.machines ?? [];
+  const limits = data && { freeGb: data.freeGb, conductors: data.conductors };
   const latest = useRef(slots);
   latest.current = slots;
   const say = (result: { ok: boolean; message?: string }) =>
@@ -24,18 +25,25 @@ function Ask({ client, children }: { client: OrchestraClient; children: ReactNod
       list.map((one) => (one.machine === put.machine ? put : one));
     const old = latest.current.find((one) => one.machine === slot.machine) ?? slot;
     latest.current = withSlot(latest.current, slot);
-    set({ ...data, machines: latest.current as OrchestraMachineSlot[] });
+    if (data) set({ ...data, machines: latest.current as OrchestraMachineSlot[] });
     void client.request('route.switch', slot).then((result) => {
       // Only the refused one goes back: a later press on another stays.
-      if (!result.ok) set({ ...data, machines: withSlot(latest.current, old) });
+      if (!result.ok && data) set({ ...data, machines: withSlot(latest.current, old) });
       say(result);
     });
   };
   const setMode = (mode: string) => {
     const was = data?.mode ?? '';
-    set({ machines: [...latest.current], mode });
+    if (data) set({ ...data, machines: [...latest.current], mode });
     void client.request('route.mode', { mode }).then((result) => {
-      if (!result.ok) set({ machines: [...latest.current], mode: was });
+      if (!result.ok && data) set({ ...data, machines: [...latest.current], mode: was });
+      say(result);
+    });
+  };
+  const keep = (next: OrchestraLimits) => {
+    if (data) set({ ...data, ...next });
+    void client.request('route.limits', next).then((result) => {
+      if (!result.ok && data) set(data);
       say(result);
     });
   };
@@ -48,6 +56,8 @@ function Ask({ client, children }: { client: OrchestraClient; children: ReactNod
         mode: data?.mode ?? '',
         flip,
         setMode,
+        ...(limits ? { limits } : {}),
+        keep,
         move,
         trouble: failed || trouble || '',
       }}

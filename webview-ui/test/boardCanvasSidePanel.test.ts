@@ -14,6 +14,7 @@ const route = (more: Partial<Route> = {}): Route => ({
   mode: 'cloud',
   flip: () => {},
   setMode: () => {},
+  keep: () => {},
   move: () => {},
   trouble: '',
   ...more,

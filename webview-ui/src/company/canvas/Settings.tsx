@@ -170,42 +170,85 @@ function Session({ defaults, change, machines }: SessionProps) {
 
 /** The server takes no more. */
 const MAX_AT_ONCE = 3;
+const MAX_CONDUCTORS_AT_ONCE = 8;
+const MAX_FREE_GB = 64;
 
-/** Children at once on each machine. */
+interface StepperProps {
+  name: string;
+  /** Where the number counts, as the buttons say it. */
+  on?: string;
+  value: number;
+  min: number;
+  max: number;
+  change: (value: number) => void;
+}
+
+function Stepper({ name, on = name, value, min, max, change }: StepperProps) {
+  return (
+    <div className="cv-row">
+      <span>
+        <b>{name}</b>
+      </span>
+      <button
+        type="button"
+        aria-label={`Bớt trên ${on}`}
+        disabled={value <= min}
+        onClick={() => change(value - 1)}
+      >
+        −
+      </button>
+      <output>{value}</output>
+      <button
+        type="button"
+        aria-label={`Thêm trên ${on}`}
+        disabled={value >= max}
+        onClick={() => change(value + 1)}
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+/** Children at once on each machine, conductors at once, and the memory to keep free. */
 function Limits() {
   const route = useRoute();
   if (route === null) return null;
+  const { limits, keep } = route;
   return (
     <section>
       <h3>Số con cùng lúc</h3>
-      {route.slots.map((slot) => {
-        const name = slot.machine || HOME_NAME;
-        const step = (by: number) => route.flip({ ...slot, limit: slot.limit + by });
-        return (
-          <div key={slot.machine} className="cv-row">
-            <span>
-              <b>{name}</b>
-            </span>
-            <button
-              type="button"
-              aria-label={`Bớt trên ${name}`}
-              disabled={slot.limit <= 1}
-              onClick={() => step(-1)}
-            >
-              −
-            </button>
-            <output>{slot.limit}</output>
-            <button
-              type="button"
-              aria-label={`Thêm trên ${name}`}
-              disabled={slot.limit >= MAX_AT_ONCE}
-              onClick={() => step(1)}
-            >
-              +
-            </button>
-          </div>
-        );
-      })}
+      {route.slots.map((slot) => (
+        <Stepper
+          key={slot.machine}
+          name={slot.machine || HOME_NAME}
+          value={slot.limit}
+          min={1}
+          max={MAX_AT_ONCE}
+          change={(limit) => route.flip({ ...slot, limit })}
+        />
+      ))}
+      {limits && (
+        <>
+          <h3>Giữ máy nhà nhẹ</h3>
+          <Stepper
+            name="Nhạc trưởng cùng lúc"
+            on="nhạc trưởng"
+            value={limits.conductors}
+            min={1}
+            max={MAX_CONDUCTORS_AT_ONCE}
+            change={(conductors) => keep({ ...limits, conductors })}
+          />
+          <Stepper
+            name="RAM trống tối thiểu (GB)"
+            on="RAM trống"
+            value={limits.freeGb}
+            min={0}
+            max={MAX_FREE_GB}
+            change={(freeGb) => keep({ ...limits, freeGb })}
+          />
+        </>
+      )}
     </section>
   );
 }

@@ -220,8 +220,10 @@ and 375 (outside the repository).
   - Done: `cargo test -p pa-orchestra` 164 passed, `cargo test -p pa-server` 396 passed, `vitest run` 191 files / 2134 tests, clippy, `tsc -b`, `eslint`, all exit 0 (6 Rust and 1 web test red first).
 - [x] 8.2 News from other machines: one wake, batched, kept over a restart. Criterion: red tests
   - Done: same runs; `news_that_comes_close_together_wakes_it_once`, `news_not_yet_heard_survives_a_restart_and_heard_news_does_not_come_again`. News is gathered for 5 s. If the program leaves before saying it has the news, it goes out again with the next message or after a restart. The existing test of a part ending elsewhere now lets the 5 s pass (the behaviour asked for changed).
-- [ ] 8.3 At most 3 conductor programs at once (Settings). Criterion: red tests
-- [ ] 8.4 Free memory in route.rs, threshold in Settings (4 GB). Criterion: red tests
+- [x] 8.3 At most 3 conductor programs at once (Settings). Criterion: red tests
+  - Done: `cargo test -p pa-orchestra -p pa-server` 565 passed, `vitest run` 191 files / 2135 tests, clippy, `tsc -b`, `eslint`, all exit 0. Limit 3 by default, 1 to 8 in Settings; the card says "đợi chỗ".
+- [x] 8.4 Free memory in route.rs, threshold in Settings (4 GB). Criterion: red tests
+  - Done: same runs; `route.rs` gets `home_short`, the conductor gate holds home parts with "Đợi máy nhà nhẹ bớt"; free memory is read by the existing `free_memory_bytes` (Windows path already in the tree). Threshold 0 to 64 GB, 4 by default. A choice by hand wins; running children are left alone.
 - [ ] 8.5 Lean or full tool set per conductor, names only; memory of both trees measured. Criterion: red tests and numbers
 - [ ] 8.6 One conductor, one part here and two on fake machines, messages, a lost machine, merge only on consent, nothing left running. Criterion: test
 - [ ] 8.7 Tidy: "Phiên để yên lâu" with "Cho ngủ". Criterion: red tests

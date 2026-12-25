@@ -22,6 +22,8 @@ mod consent;
 mod places;
 
 pub use places::hand_out;
+mod seats;
+pub use seats::seat;
 mod history;
 mod mail;
 mod news;
@@ -179,6 +181,8 @@ pub struct Conductor {
     consent: consent::Consent,
     places: places::Places,
     news: news::News,
+    /// A place is free for its program.
+    may_spawn: bool,
 }
 
 impl Conductor {
@@ -290,6 +294,7 @@ impl Conductor {
             consent: consent::Consent::waiting(plan),
             places: places::Places::default(),
             news: news::News::kept(saved.news),
+            may_spawn: true,
         }
     }
 
@@ -493,6 +498,7 @@ impl Conductor {
             mode: self.mode.clone(),
             model: self.model.clone(),
             asleep: self.asleep(),
+            queued: self.waits_for_seat(),
             ask: self.ask_of(None),
             plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
@@ -674,7 +680,12 @@ impl Conductor {
             }
             None => {
                 self.queued.push(line);
-                self.spawn()
+                if self.may_spawn {
+                    self.spawn()
+                } else {
+                    self.touch();
+                    Vec::new()
+                }
             }
         }
     }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::route::{
-    Allow, Ask, Group, HOME, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
+    Allow, Ask, Group, HOME, Limits, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
 };
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
@@ -32,6 +32,8 @@ const MAX_LIMIT: u32 = 3;
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
 const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
 const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
+const MAX_FREE_GB: u32 = 64;
+const MAX_CONDUCTORS_AT_ONCE: u32 = 8;
 const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
 const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
 const SEEN_OTHER: &str = "Commit hoặc origin đã đổi từ lúc xem, xem lại";
@@ -50,6 +52,7 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         switches: beside,
     };
     routes.limit_home();
+    routes.hold_to(routes.saved().limits);
     Arc::new(routes)
 }
 
@@ -156,11 +159,33 @@ impl Routes {
         saved.unwrap_or_else(|| Settings {
             machines: Vec::new(),
             mode: String::new(),
+            limits: Limits::default(),
         })
     }
 
     fn slots(&self) -> Vec<Slot> {
         self.saved().machines
+    }
+
+    fn choose_limits(&self, limits: Limits) -> Result<(), String> {
+        if limits.free_gb > MAX_FREE_GB
+            || !(1..=MAX_CONDUCTORS_AT_ONCE).contains(&limits.conductors)
+        {
+            return Err(BAD_SWITCH.to_owned());
+        }
+        self.keep(&Settings {
+            limits,
+            ..self.saved()
+        })?;
+        self.hold_to(limits);
+        Ok(())
+    }
+
+    fn hold_to(&self, limits: Limits) {
+        let service = &self.context.service;
+        service.set_conductor_limit(limits.conductors);
+        let floor = u64::from(limits.free_gb) << 30;
+        service.set_memory_floor(floor, pa_services::work_items::free_memory_bytes);
     }
 
     /// The conductors' own children hold to this computer's limit too.
@@ -224,6 +249,7 @@ impl Routes {
         Settings {
             machines,
             mode: self.saved().mode,
+            limits: self.saved().limits,
         }
     }
 
@@ -272,6 +298,7 @@ impl Routes {
             run_at: ask.run_at,
             by_job: ask.machines,
             mode: self.mode_of(&orchestra),
+            home_short: self.context.service.home_short(),
         };
         let placed = route(&plan.parts, &self.places(&machines), &choice);
         let mut remote = 0;
@@ -312,6 +339,7 @@ impl Routes {
             run_at: None,
             by_job: chosen.clone(),
             mode: None,
+            home_short: false,
         };
         if !same_parts(plan.parts.len(), chosen) {
             return Err(CHANGED.to_owned());
@@ -329,6 +357,33 @@ impl Routes {
         } else {
             Err(CHANGED.to_owned())
         }
+    }
+
+    /// Parts the user brought to this computer while memory is short start all the same.
+    fn keep_by_hand(
+        &self,
+        orchestra: &Orchestra,
+        plan: &Plan,
+        machines: &[String],
+        chosen: &BTreeMap<String, String>,
+    ) {
+        if !self.context.service.home_short() {
+            return;
+        }
+        let by_itself = Choice {
+            mode: self.mode_of(orchestra),
+            home_short: true,
+            ..Choice::default()
+        };
+        let auto = route(&plan.parts, &self.places(machines), &by_itself);
+        let moved: Vec<String> = auto
+            .into_iter()
+            .filter(|group| group.machine.is_some())
+            .flat_map(|group| group.job_ids)
+            .filter(|job| chosen.get(job).map(String::as_str) == Some(HOME))
+            .collect();
+        let service = &self.context.service;
+        service.chose_home(&orchestra.id, &moved, "Bạn chọn");
     }
 
     async fn run(&self, run: Run) -> Result<(), String> {
@@ -391,6 +446,7 @@ impl Routes {
         self.context
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
+        self.keep_by_hand(&orchestra, &plan, &machines, &run.machines);
         self.parts.add(records);
         Ok(())
     }
@@ -538,6 +594,10 @@ impl Routes {
                 let Ready { folder } = request.params()?;
                 let github = reachable(Path::new(&folder)).await;
                 data(Readiness { github })
+            }
+            "route.limits" => {
+                self.choose_limits(request.params()?)?;
+                Ok(Value::Null)
             }
             "route.switch" => {
                 self.switch(request.params()?)?;

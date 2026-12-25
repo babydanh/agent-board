@@ -18,7 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::{self, Chosen};
-use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out};
+use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out, seat};
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
 use crate::defaults;
@@ -29,6 +29,14 @@ use crate::process::{Event, Handle, Launch, Program};
 use crate::store::{Content, Store};
 use crate::wire::{Command, Engine, Orchestra, ServerMessage};
 
+#[derive(Debug, Clone, Copy)]
+struct Memory {
+    floor: u64,
+    free: fn() -> u64,
+}
+
+/// Conductors with a program at once, unless Settings says otherwise.
+pub const CONDUCTORS_AT_ONCE: u32 = 3;
 const MAX_CONDUCTORS: u32 = 50;
 /// Worktrees remembered of conductors that are gone.
 const MAX_LEFT: usize = 500;
@@ -97,6 +105,9 @@ pub struct Service {
     ask_plan: AtomicBool,
     /// Places for children on this computer; no limit until the app sets one.
     home_limit: AtomicU32,
+    conductor_limit: AtomicU32,
+    /// Bytes to keep free here, and how free memory is read.
+    memory: Mutex<Option<Memory>>,
     /// Where the children's message box answers, and its secret.
     mail: Mutex<Option<(String, String)>>,
     /// A process started.
@@ -153,6 +164,8 @@ impl Service {
             keep_awake: AtomicBool::new(switches.keep_awake),
             ask_plan: AtomicBool::new(switches.ask_plan),
             home_limit: AtomicU32::new(u32::MAX),
+            conductor_limit: AtomicU32::new(CONDUCTORS_AT_ONCE),
+            memory: Mutex::default(),
             config,
             store,
             lock: Mutex::new(Some(held)),
@@ -559,6 +572,8 @@ impl Service {
             conductor.adopt(session);
         }
         state.conductors.push(conductor);
+        // Whether its first message may start a program.
+        self.share_places(&mut state);
         drop(state);
         self.unsaved.notify_one();
         self.ring();
@@ -617,7 +632,14 @@ impl Service {
     /// Tells the conductors whose waiting parts found a place; `true` when any was told.
     fn share_places(self: &Arc<Self>, state: &mut State) -> bool {
         let limit = self.home_limit.load(Ordering::Relaxed);
-        let told = hand_out(&mut state.conductors, limit, now_ms());
+        let now = now_ms();
+        let short = self.home_short();
+        for conductor in &mut state.conductors {
+            conductor.set_home_short(short);
+        }
+        let mut told = hand_out(&mut state.conductors, limit, now);
+        let most = self.conductor_limit.load(Ordering::Relaxed);
+        told.extend(seat(&mut state.conductors, most, now));
         let any = !told.is_empty();
         for (id, effects) in told {
             for effect in effects {
@@ -630,6 +652,44 @@ impl Service {
     /// How many children may work on this computer at once.
     pub fn set_home_limit(self: &Arc<Self>, limit: u32) {
         self.home_limit.store(limit, Ordering::Relaxed);
+        let mut state = lock(&self.state);
+        if !state.closed && self.share_places(&mut state) {
+            drop(state);
+            self.ring();
+        }
+    }
+
+    /// How many conductors may have a program at once.
+    pub fn set_conductor_limit(self: &Arc<Self>, limit: u32) {
+        self.conductor_limit.store(limit, Ordering::Relaxed);
+        let mut state = lock(&self.state);
+        if !state.closed && self.share_places(&mut state) {
+            drop(state);
+            self.ring();
+        }
+    }
+
+    /// No new child starts here while less than `floor` bytes are free.
+    pub fn set_memory_floor(self: &Arc<Self>, floor: u64, free: fn() -> u64) {
+        *lock(&self.memory) = Some(Memory { floor, free });
+        self.hand_out_again();
+    }
+
+    /// Whether less memory is free than is to be kept.
+    #[must_use]
+    pub fn home_short(&self) -> bool {
+        lock(&self.memory).is_some_and(|memory| (memory.free)() < memory.floor)
+    }
+
+    /// The user put these jobs on this computer themselves.
+    pub fn chose_home(self: &Arc<Self>, id: &str, job_ids: &[String], reason: &str) {
+        let _ = self.with(id, |conductor, _| {
+            conductor.chose_home(job_ids, reason);
+            Ok(Vec::new())
+        });
+    }
+
+    fn hand_out_again(self: &Arc<Self>) {
         let mut state = lock(&self.state);
         if !state.closed && self.share_places(&mut state) {
             drop(state);
@@ -780,6 +840,10 @@ impl Service {
         };
         for id in live {
             let _ = self.with(&id, |conductor, now| Ok(conductor.tick(now, idle)));
+        }
+        // Memory frees without anyone saying so.
+        if lock(&self.memory).is_some() {
+            self.hand_out_again();
         }
     }
 

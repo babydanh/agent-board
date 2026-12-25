@@ -105,6 +105,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         mode,
         model: _,
         asleep: _,
+        queued: _,
         ask: _,
         plan,
         jobs,

@@ -48,6 +48,7 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'route.run': true,
   'route.settings': true,
   'route.switch': true,
+  'route.limits': true,
   'route.allow': true,
   'route.move': true,
   'route.mode': true,

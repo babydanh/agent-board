@@ -1,0 +1,49 @@
+//! How many conductors have a program at once on this computer. A message to one without a place
+//! waits: an idle program is told to leave for it at once, else it goes out when one ends.
+
+use super::{Conductor, Effect};
+
+/// Gives the free places to the conductors that wait, makes room by closing idle programs, and
+/// tells the others whether their next message may start one. What to write is by conductor id.
+pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effect>)> {
+    let live = all.iter().filter(|one| one.has_process()).count();
+    let mut free = (most as usize).saturating_sub(live);
+    let mut leaving = all.iter().filter(|one| one.leaving()).count();
+    let mut told = Vec::new();
+    for at in 0..all.len() {
+        if !all[at].waits_for_seat() {
+            continue;
+        }
+        if free > 0 {
+            free -= 1;
+            let effects = all[at].spawn();
+            told.push((all[at].id.clone(), effects));
+        } else if leaving > 0 {
+            leaving -= 1;
+        } else if let Some(idle) = all.iter_mut().find(|one| one.idle()) {
+            let effects = idle.close(now);
+            told.push((idle.id.clone(), effects));
+        }
+    }
+    for one in all {
+        one.may_spawn = free > 0;
+    }
+    told
+}
+
+impl Conductor {
+    /// A message waits for one of the places of the programs.
+    pub(super) fn waits_for_seat(&self) -> bool {
+        self.process.is_none() && !self.queued.is_empty()
+    }
+
+    fn leaving(&self) -> bool {
+        self.process.as_ref().is_some_and(|p| p.closing)
+    }
+
+    /// Its program only waits to be spoken to.
+    fn idle(&self) -> bool {
+        let open = |p: &super::Process| !p.closing && p.commands.is_empty();
+        self.process.as_ref().is_some_and(open) && !self.keeps_process()
+    }
+}

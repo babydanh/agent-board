@@ -122,6 +122,8 @@ export interface Orchestra {
   mode?: string;
   /** It has nothing to do on this computer and no program runs; a message wakes it. */
   asleep?: boolean;
+  /** A message waits for one of the places of the conductors' programs. */
+  queued?: boolean;
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
   /** The parts that wait for the user to press run; no child starts before. */
@@ -412,6 +414,14 @@ export interface OrchestraRoutePreview {
   seen?: string;
 }
 
+/** What keeps this computer usable. */
+export interface OrchestraLimits {
+  /** Under this many free gigabytes no new child starts here; 0 never holds one back. */
+  freeGb: number;
+  /** Conductors with a program at once. */
+  conductors: number;
+}
+
 export interface OrchestraMachineSlot {
   /** '' is this computer. */
   machine: string;
@@ -561,13 +571,14 @@ export interface OrchestraRequests {
   'route.allow': { params: { id: string; jobId: string; branch: string }; reply: null };
   'route.settings': {
     params: NoParams;
-    reply: { machines: OrchestraMachineSlot[]; mode?: string };
+    reply: { machines: OrchestraMachineSlot[]; mode?: string } & OrchestraLimits;
   };
   /** Whether the origin of the project at 'folder' answers. Asked, never pushed to. */
   'route.ready': { params: { folder: string }; reply: { github: boolean } };
   /** Where new parts run for every conductor that did not say: "", "home" or "cloud". */
   'route.mode': { params: { mode: string }; reply: null };
   'route.switch': { params: OrchestraMachineSlot; reply: null };
+  'route.limits': { params: OrchestraLimits; reply: null };
   /** The user said yes to the plan. */
   'machines.give': { params: { planId: string }; reply: null };
   'library.list': {
@@ -606,7 +617,10 @@ export interface OrchestraTopics {
   terminal: { params: { terminalId: string }; push: OrchestraTerminalPush };
   machines: { params: NoParams; push: OrchestraMachines };
   /** Follows the parts on other machines while somebody looks; pushes the switches and limits. */
-  route: { params: NoParams; push: { machines: OrchestraMachineSlot[]; mode?: string } };
+  route: {
+    params: NoParams;
+    push: { machines: OrchestraMachineSlot[]; mode?: string } & OrchestraLimits;
+  };
   /** 'null': this conductor's work is not on a machine. */
   'machines.work': { params: { id: string }; push: OrchestraMachineWork | null };
   share: { params: { id: string }; push: OrchestraShare };

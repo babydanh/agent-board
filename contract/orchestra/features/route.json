@@ -67,8 +67,17 @@
             "on": false,
             "limit": 2
           }
-        ]
+        ],
+        "freeGb": 4,
+        "conductors": 3
       }
+    },
+    "route.limits": {
+      "params": {
+        "freeGb": 4,
+        "conductors": 3
+      },
+      "reply": null
     },
     "route.switch": {
       "params": {
@@ -120,7 +129,9 @@
               "on": true,
               "limit": 3
             }
-          ]
+          ],
+          "freeGb": 4,
+          "conductors": 3
         }
       ]
     }

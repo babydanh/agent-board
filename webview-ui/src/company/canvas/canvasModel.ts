@@ -342,6 +342,13 @@ export const CONDUCTOR_FACE: Readonly<
   error: { mood: 'error', label: 'lỗi' },
   signed_out: { mood: 'error', label: 'chưa đăng nhập' },
 };
+/** A conductor without a program says why: nothing to do, or no place free. */
+function conductorMood(conductor: Orchestra): { mood: SessionFaceMood; label: string } {
+  if (conductor.asleep === true) return { mood: 'sleep', label: 'ngủ' };
+  if (conductor.queued === true) return { mood: 'sleep', label: 'đợi chỗ' };
+  return CONDUCTOR_FACE[conductor.state];
+}
+
 export const JOB_FACE: Readonly<
   Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>
 > = {
@@ -373,10 +380,7 @@ export const conductorFaceId = (id: string, jobId?: string): string =>
   jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
 
 function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
-  const { mood, label } =
-    conductor.asleep === true
-      ? { mood: 'sleep' as const, label: 'ngủ' }
-      : CONDUCTOR_FACE[conductor.state];
+  const { mood, label } = conductorMood(conductor);
   const cloud = conductor.machine !== undefined;
   const lastLine = [...conductor.chat].reverse().find((line) => line.kind !== 'job');
   const face = (id: string, extra: Omit<CanvasFace, 'id' | 'cloud' | 'selected'>): CanvasFace => ({

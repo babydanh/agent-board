@@ -185,7 +185,9 @@ impl Conductor {
     ) -> Option<Vec<Effect>> {
         let tool_use = request["tool_use_id"].as_str().unwrap_or(request_id);
         let running = self.here();
-        if self.places.take(running, tool_use, titles) {
+        if self.held_for_memory(titles) {
+            self.places.hold(titles);
+        } else if self.places.take(running, tool_use, titles) {
             return None;
         }
         self.show_held();
