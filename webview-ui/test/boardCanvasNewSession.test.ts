@@ -6,7 +6,7 @@ import {
   remembered,
   startForm,
   suggestedName,
-} from '../src/company/canvas/newSession.js';
+} from '../src/company/canvas/newSessionForm.js';
 
 const set = (field: 'name' | 'folder' | 'task' | 'engine' | 'model', value: string) =>
   ({ type: 'set', field, value }) as const;

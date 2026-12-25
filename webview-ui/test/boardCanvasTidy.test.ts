@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { OrchestraLeftover } from '../../core/src/orchestra.js';
-import { removeLabel, sizeText, splitLeftovers } from '../src/company/canvas/tidy.js';
+import { removeLabel, sizeText, splitLeftovers } from '../src/company/canvas/tidyList.js';
 
 const item = (path: string, state: OrchestraLeftover['state'], bytes?: number) => ({
   path,

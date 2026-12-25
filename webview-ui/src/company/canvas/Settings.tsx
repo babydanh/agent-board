@@ -8,7 +8,7 @@ import { useTopic } from '../../orchestra/hooks.js';
 import { Dialog } from './Dialog.js';
 import { HOME_NAME } from './machines.js';
 import { allowNotices } from './news.js';
-import { CLAUDE_MODELS } from './newSession.js';
+import { CLAUDE_MODELS } from './newSessionForm.js';
 import { useRoute } from './route.js';
 import { RouteProvider } from './routeContext.js';
 import { Seg, Toggle } from './Seg.js';

@@ -15,7 +15,7 @@ import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { conductorFaceId } from './canvasModel.js';
 import { HOME_NAME } from './machines.js';
-import { pushLine } from './planPanel.js';
+import { pushLine } from './planRows.js';
 
 /** The names Claude Code takes for its models; '' leaves the conductor's own. */
 const MODELS = [

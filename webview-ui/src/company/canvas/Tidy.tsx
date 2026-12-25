@@ -10,7 +10,7 @@ import type { OrchestraClient } from '../../orchestra/client.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { Dialog } from './Dialog.js';
-import { removeLabel, sizeText, splitLeftovers } from './tidy.js';
+import { removeLabel, sizeText, splitLeftovers } from './tidyList.js';
 
 interface Props {
   client: OrchestraClient;

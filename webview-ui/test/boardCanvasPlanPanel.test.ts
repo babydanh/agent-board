@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { OrchestraRoutePreview } from '../../core/src/orchestra.js';
-import { pressedMachines, pushLine } from '../src/company/canvas/planPanel.js';
+import { pressedMachines, pushLine } from '../src/company/canvas/planRows.js';
 
 const preview: OrchestraRoutePreview = {
   planId: 'p1',

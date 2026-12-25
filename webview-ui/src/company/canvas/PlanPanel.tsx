@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orchestra.js';
 import type { Command, OrchestraClient } from '../../orchestra/client.js';
-import { pressedMachines } from './planPanel.js';
+import { pressedMachines } from './planRows.js';
 import { PlanView } from './PlanView.js';
 
 interface Props {

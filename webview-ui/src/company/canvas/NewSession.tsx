@@ -26,7 +26,7 @@ import {
   type SessionForm,
   startForm,
   suggestedName,
-} from './newSession.js';
+} from './newSessionForm.js';
 import { Seg } from './Seg.js';
 import { whereOptions } from './where.js';
 
