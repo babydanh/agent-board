@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'cloud-giao');
 // On Windows `bash` on PATH is often WSL's launcher (System32\bash.exe), not a shell for this file.
-const BASH = process.platform === 'win32' ? (process.env.GIT_BASH ?? 'C:/Program Files/Git/bin/bash.exe') : 'bash';
+const BASH =
+  process.platform === 'win32'
+    ? (process.env.GIT_BASH ?? 'C:/Program Files/Git/bin/bash.exe')
+    : 'bash';
 const run = (...args) => spawnSync(BASH, [script, ...args], { encoding: 'utf8', input: '' });
 
 test('the script is valid bash', () => {
@@ -27,7 +30,18 @@ test('the old argument order (no flag) still reaches the repo check, and an unsa
 });
 
 test('every shell-unsafe or path-like repo name is refused with code 2 and the "Repo phai la" message', () => {
-  for (const name of ['', '.', '..', '-rf', '.hidden', 'a b', 'x;reboot', 'x$(id)', 'a\\b', 'a'.repeat(101)]) {
+  for (const name of [
+    '',
+    '.',
+    '..',
+    '-rf',
+    '.hidden',
+    'a b',
+    'x;reboot',
+    'x$(id)',
+    'a\\b',
+    'a'.repeat(101),
+  ]) {
     const result = run(name, 'viec-mot', 'danh');
     assert.equal(result.status, 2, `name ${JSON.stringify(name)}`);
     assert.match(result.stdout, /^Repo phai la/, `name ${JSON.stringify(name)}`);
@@ -60,7 +74,10 @@ test('--tail gives what the session wrote since the offset, and nothing for a na
     // Past the end, as after a new transcript: from the start again.
     assert.equal(tail('viec-mot', '999').stdout, 'FROM 0 dang-lam\nmột\nhai\n');
     assert.equal(tail('khac', '0').status, 4);
-    writeFileSync(join(home, '.cloud-viec/xong.json'), JSON.stringify({ ...job, engine: 'omp', session: null, status: 'xong' }));
+    writeFileSync(
+      join(home, '.cloud-viec/xong.json'),
+      JSON.stringify({ ...job, engine: 'omp', session: null, status: 'xong' }),
+    );
     assert.equal(tail('xong', '0').stdout, 'FROM 0 xong\n');
     writeFileSync(join(project, 'abc-1.jsonl'), `${'a'.repeat(200001)}\nhai\n`);
     assert.equal(tail('viec-mot', '0').stdout, 'FROM 200000 dang-lam\n');
@@ -71,16 +88,40 @@ test('--tail gives what the session wrote since the offset, and nothing for a na
   }
 });
 
+test('--from-branch is taken in any order with the other flags, and a bad branch or "all" is refused', () => {
+  // The unsafe repo name stops the run after the flags are read.
+  for (const flags of [
+    ['--from-branch', 'omp/handoff-x'],
+    ['--engine', 'claude', '--from-branch', 'omp/handoff-x', '--model', 'haiku'],
+    ['--from-branch', 'omp/handoff-x', '--model', 'haiku', '--engine', 'omp'],
+  ]) {
+    const result = run(...flags, 'a/b', 'viec-mot', 'danh');
+    assert.equal(result.status, 2, flags.join(' '));
+    assert.match(result.stdout, /^Repo phai la/, flags.join(' '));
+  }
+  for (const branch of ['', '../x', '-x', 'a b', 'a..b', 'a//b', 'a/', 'x;id']) {
+    const result = run('--from-branch', branch, 'web', 'viec-mot', 'danh');
+    assert.equal(result.status, 2, `branch ${JSON.stringify(branch)}`);
+    assert.match(result.stdout, /--from-branch/, `branch ${JSON.stringify(branch)}`);
+  }
+  assert.match(run('--from-branch', 'omp/x', 'all', 'viec-mot', 'danh').stdout, /mot repo/);
+});
+
 test('--check names everything a new machine still lacks, and changes nothing', () => {
   const root = mkdtempSync(join(tmpdir(), 'cloud-giao-'));
   try {
     mkdirSync(join(root, 'bin'));
-    for (const name of ['git', 'node']) writeFileSync(join(root, 'bin', name), '#!/bin/sh\n', { mode: 0o755 });
+    for (const name of ['git', 'node'])
+      writeFileSync(join(root, 'bin', name), '#!/bin/sh\n', { mode: 0o755 });
     // The narrowed PATH must not hide bash itself.
-    const result = spawnSync(process.platform === 'win32' ? BASH : '/bin/bash', [script, '--check'], {
-      encoding: 'utf8',
-      env: { HOME: root, CLOUD_ROOT: root, PATH: join(root, 'bin') },
-    });
+    const result = spawnSync(
+      process.platform === 'win32' ? BASH : '/bin/bash',
+      [script, '--check'],
+      {
+        encoding: 'utf8',
+        env: { HOME: root, CLOUD_ROOT: root, PATH: join(root, 'bin') },
+      },
+    );
     assert.equal(result.status, 6);
     assert.equal(result.stdout, 'Thieu: tmux claude cloud-xong\n');
     assert.deepEqual(readdirSync(root), ['bin']);

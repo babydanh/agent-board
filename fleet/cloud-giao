@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# cloud-giao [--engine claude|omp] [--model <ten>] <backend|web|app|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
+# cloud-giao [--engine claude|omp] [--model <ten>] [--from-branch <nhanh>] <backend|web|app|chungkhoan|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
+# --from-branch: nhánh cloud/<may>-<ten-viec> bắt đầu từ origin/<nhanh> (nhánh handoff đã đẩy) thay vì origin/main; chỉ một repo.
 # Một repo: worktree /data/home/wt/<repo>-<ten-viec>. backend/web/app là tên tắt; repo khác gọi bằng đúng tên thư mục
 # trong /data/home (phải có .git), ví dụ HethongQuanLiITService.
 # all: ba worktree /data/home/wt/<ten-viec>/{backend,web,app}, cùng nhánh, MỘT agent chạy ở thư mục cha để làm trọn
@@ -15,11 +16,12 @@ folder() {
     backend) echo HethongBackendApi_QuanlyGiaiDau ;;
     web) echo HethongFrontEndWeb_QLgiaidau ;;
     app) echo HethongFrontEndApp_QLgiaidau ;;
+    chungkhoan) echo agent-chung-khoan ;;
     *) echo "$1" ;;
   esac
 }
 # Thư mục chứa các repo; máy cloud để mặc định.
-ROOT="${CLOUD_ROOT:-/data/home}"
+ROOT="${CLOUD_ROOT:-${CLOUD_DATA_HOME:-/data/home}}"   # CLOUD_DATA_HOME: tên cũ, test của harness còn dùng
 # cloud-giao --check: máy mới còn thiếu gì. Chỉ đọc, không cài.
 if [ "${1:-}" = "--check" ]; then
   missing=""
@@ -52,28 +54,37 @@ const skipped = !whole.length && buffer.length === 200000;
 process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n`);
 process.stdout.write(whole);'
 fi
-engine=claude
-if [ "${1:-}" = "--engine" ]; then engine="${2:-}"; shift; shift 2>/dev/null || true; fi
+# --model: để trống thì chương trình tự chọn. Tên đi lên dòng lệnh nên không được trông như cờ.
+engine=claude; model=; from=
+while :; do
+  case "${1:-}" in
+    --engine) engine="${2:-}" ;;
+    --model)
+      model="${2:-}"
+      [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "Model khong hop le"; exit 2; } ;;
+    --from-branch)
+      from="${2:-}"
+      { [[ $from =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && $from != *..* && $from != *//* && $from != */ ]] && git check-ref-format "refs/heads/$from"; } \
+        || { echo "Ten nhanh --from-branch khong hop le"; exit 2; } ;;
+    *) break ;;
+  esac
+  shift; shift 2>/dev/null || true
+done
 case "$engine" in
   claude|omp) ;;
   *) echo "Engine phai la claude hoac omp"; exit 2 ;;
 esac
-# --model: để trống thì chương trình tự chọn. Tên đi lên dòng lệnh nên không được trông như cờ.
-model=
-if [ "${1:-}" = "--model" ]; then
-  model="${2:-}"; shift; shift 2>/dev/null || true
-  [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "Model khong hop le"; exit 2; }
-fi
 kind="${1:-}"; slug="${2:-}"; may="${3:-}"
 case "$kind" in
   all) parts=(backend web app) ;;
-  # backend|web|app are aliases; any other repository is its folder name directly under /data/home (checked below for .git).
+  # backend|web|app|chungkhoan are aliases; any other repository is its folder name directly under /data/home (checked below for .git).
   # The pattern allows no slash, no leading dot or dash, and no shell character, so the name is safe in every path and argv.
-  *) [[ $kind =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "Repo phai la backend, web, app, all hoac ten thu muc repo (chu, so, . _ -)"; exit 2; }
+  *) [[ $kind =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "Repo phai la backend, web, app, chungkhoan, all hoac ten thu muc repo (chu, so, . _ -)"; exit 2; }
      parts=("$kind") ;;
 esac
 [[ $slug =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { echo "Ten viec chi gom chu thuong, so, gach noi"; exit 2; }
 [[ $may =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { echo "Ten may khong hop le"; exit 2; }
+[ -z "$from" ] || [ "$kind" != all ] || { echo "--from-branch chi dung cho mot repo, khong dung voi all"; exit 2; }
 for c in tmux git "$engine" node; do
   command -v "$c" >/dev/null || { echo "May thieu lenh $c (chay lai dong-bo-cloud.ps1 cho may nay)"; exit 6; }
 done
@@ -100,9 +111,10 @@ undo() { for w in ${made[@]+"${made[@]}"}; do git -C "$(git -C "$w" rev-parse --
 for p in "${parts[@]}"; do
   root="$ROOT/$(folder "$p")"
   if [ "$kind" = all ]; then wt="$cwd/$p"; else wt="$cwd"; fi
-  git -C "$root" fetch -q origin main || { undo; echo "Khong fetch duoc origin/main cua $(folder "$p")"; exit 5; }
+  src="${from:-main}"
+  git -C "$root" fetch -q origin "+refs/heads/$src:refs/remotes/origin/$src" || { undo; echo "Khong fetch duoc origin/$src cua $(folder "$p")"; exit 5; }
   mkdir -p "$(dirname "$wt")"
-  git -C "$root" worktree add -q -b "$branch" "$wt" origin/main 2>/dev/null \
+  git -C "$root" worktree add -q -b "$branch" "$wt" "origin/$src" 2>/dev/null \
     || { undo; echo "Khong tao duoc worktree $(folder "$p") (nhanh $branch da co?)"; exit 5; }
   made+=("$wt")
   # Chép sẵn cache kiểm kiểu của bản main (nếu có): tsc chỉ kiểm lại file khác.
@@ -136,7 +148,7 @@ fi
 # Sổ việc: mã phiên Claude cố định (chạy tiếp đúng cuộc hội thoại sau khi máy khởi động lại) + trạng thái.
 # Bot giữ máy (Botkeep) chỉ đánh thức máy / mở lại phiên cho việc "dang-lam". Phiên omp tự đặt mã của nó, nên
 # ở đây `session` để trống và `engine` ghi "omp": cloud-tiep và bot phải đọc `engine` trước khi mở lại.
-session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-F' 'a-f')
+session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(require("crypto").randomUUID())')
 mkdir -p "$HOME/.cloud-viec" && chmod 700 "$HOME/.cloud-viec"
 SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
 const e = process.env, f = `${e.HOME}/.cloud-viec/${e.SLUG}.json`;
