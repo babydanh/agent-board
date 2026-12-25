@@ -13,7 +13,7 @@ import {
   treeNote,
   trunkX,
 } from '../src/company/canvas/tree/treeGeometry.js';
-import { treeRepos } from '../src/company/canvas/tree/treeRepos.js';
+import { lastWorked, treeRepos } from '../src/company/canvas/tree/treeRepos.js';
 
 const branch = (name: string, parent?: string, files = 0): OrchestraTreeBranch => ({
   name,
@@ -142,6 +142,21 @@ describe('the tree of a repository', () => {
     expect(shownNames(tree, fitTree(tree, { width: 375, height: 800 }), 375).size).toBe(0);
   });
 
+  it('leaves the room above and below that the mock-up does', () => {
+    const tree = layoutTree(big, {});
+    const tall = (width: number) =>
+      (tree.bottom - tree.top) * fitTree(tree, { width, height: 700 }).z;
+    expect(tall(3000)).toBeCloseTo(700 - 80);
+    expect(tall(700)).toBeLessThanOrEqual(700 - 170);
+  });
+
+  it('writes only the working branches on a narrow page', () => {
+    const graph = { ...big, branches: big.branches.map((b) => ({ ...b })) };
+    graph.branches[20]!.worktree = '/w/busy';
+    const tree = layoutTree(graph, { '/w/busy': ['Claude 1'] });
+    expect([...shownNames(tree, { x: 0, y: 0, z: 0.2 }, 716)]).toEqual(['feat/19']);
+  });
+
   it('filters by who works, rests, has uncommitted files or changes what another changes', () => {
     const shared = { path: 'src/same.ts', added: 1, removed: 0, uncommitted: false };
     const lock = { path: 'package-lock.json', added: 1, removed: 0, uncommitted: false };
@@ -186,6 +201,16 @@ describe('the tree of a repository', () => {
     expect(html).toContain('1 file');
     expect(html).toContain('>main<');
     expect(html).toContain('aria-label="src/0/feat/x-0.ts, +1 −0, chưa commit"');
+  });
+});
+
+describe('the card of a conductor over the tree', () => {
+  it('says how long ago its children last worked, and nothing before the first', () => {
+    const now = 100 * 3_600_000;
+    const at = (hours: number) => now - hours * 3_600_000;
+    const jobs = [{ startedAt: at(30), endedAt: at(29) }, { startedAt: at(23) }, {}];
+    expect(lastWorked(jobs, now)).toBe(', 23 giờ trước');
+    expect(lastWorked([{}], now)).toBe('');
   });
 });
 

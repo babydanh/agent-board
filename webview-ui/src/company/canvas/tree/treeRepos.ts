@@ -1,5 +1,6 @@
 /** The repositories the tree can show. */
 
+import { formatRelativeTime } from '../../ledger/ledgerFormat.js';
 import { normalizeCheckoutPath } from '../../ledger/ledgerSelection.js';
 
 export interface FileTreeRepo {
@@ -21,4 +22,14 @@ export function treeRepos(
     out.push({ path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path });
   }
   return out;
+}
+
+/** ", 23 giờ trước": when a conductor's children last started or ended; empty before the first. */
+export function lastWorked(
+  jobs: readonly { startedAt?: number; endedAt?: number }[],
+  now: number,
+): string {
+  const last = Math.max(0, ...jobs.map((job) => job.endedAt ?? job.startedAt ?? 0));
+  if (last === 0) return '';
+  return `, ${formatRelativeTime(new Date(last).toISOString(), new Date(now).toISOString())}`;
 }

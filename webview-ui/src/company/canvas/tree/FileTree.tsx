@@ -40,7 +40,7 @@ import {
   viewFor,
   zoomed,
 } from './treeGeometry.js';
-import { type FileTreeRepo, treeRepos } from './treeRepos.js';
+import { type FileTreeRepo, lastWorked, treeRepos } from './treeRepos.js';
 
 interface Props {
   client: OrchestraClient;
@@ -234,6 +234,8 @@ function useSlash() {
 
 export function FileTree({ client, repos: scanned, folders, sessions, onBranch, menu }: Props) {
   const orchestras = useSyncExternalStore(client.subscribe, () => client.getState().orchestras);
+  // Ages are counted from when the page was opened: in hours, that needs no clock of its own.
+  const [now] = useState(() => Date.now());
   const repos = treeRepos(scanned, [...folders, ...orchestras.map((one) => one.folder)]);
   const [chosen, setChosen] = useState('');
   const repo = repos.find((one) => one.path === chosen) ?? repos[0];
@@ -344,8 +346,13 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
                 <SessionFace mood="idle" hue={sessionFaceHue(one.id)} />
                 <span>
                   <b>{one.name}</b>
-                  <small>{tree.limbs.length} nhánh</small>
+                  <small>
+                    {tree.limbs.length} nhánh{lastWorked(one.jobs, now)}
+                  </small>
                 </span>
+                {(one.state === 'running' || one.state === 'asking') && (
+                  <i className="cv-tree-live" title="đang chạy" />
+                )}
               </div>
             ))}
           {TREE_FILTERS.map((one) => {

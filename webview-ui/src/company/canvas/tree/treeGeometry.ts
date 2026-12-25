@@ -86,7 +86,7 @@ const NARROW = 760;
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 1.25;
 /** Room kept at the sides and the foot of a fitted tree, on a wide and a narrow window. */
-const MARGIN = { wide: { x: 380, y: 170 }, narrow: { x: 20, y: 80 } };
+const MARGIN = { wide: { x: 380, y: 80 }, narrow: { x: 20, y: 170 } };
 /** Twigs and leaves a limb may carry. */
 const TWIGS = 6;
 const LEAVES_PER_TWIG = 22;
@@ -372,7 +372,10 @@ export function fitTree(tree: Tree, { width, height }: Size): TreeView {
 /** The room a written name takes beside its tip, in screen pixels. */
 const NAME = { letter: 7.5, edge: 44, height: 36 };
 
-/** The names that fit the window without one lying over another: working first, then the biggest. */
+/**
+ * The names that fit the window without one lying over another: working first, then the biggest.
+ * A narrow window has its controls over the tree, so only the working ones are written there.
+ */
 export function shownNames(tree: Tree, view: TreeView, window: number): Set<string> {
   const order = [...tree.limbs].sort(
     (a, b) =>
@@ -381,7 +384,8 @@ export function shownNames(tree: Tree, view: TreeView, window: number): Set<stri
   );
   const taken: { x: number; y: number; width: number }[] = [];
   const shown = new Set<string>();
-  for (const { branch, side, tip } of order) {
+  for (const { branch, side, tip, who } of order) {
+    if (window < NARROW && who === undefined) continue;
     const width = NAME.edge + NAME.letter * Math.max(branch.name.length, 8);
     const x = (tip.x - view.x) * view.z + window / 2 - (side < 0 ? width : 0);
     if (x < 0 || x + width > window) continue;

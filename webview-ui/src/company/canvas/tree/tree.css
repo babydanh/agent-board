@@ -61,6 +61,12 @@
 .cv-tree-wood stop.head {
   stop-color: var(--color-accent);
 }
+.cv-tree-wood stop.fork {
+  stop-color: var(--color-accent-bright);
+}
+.cv-tree-wood stop.tip {
+  stop-color: hsl(var(--face-hue) 60% 55%);
+}
 .cv-tree-wood stop.lit {
   stop-color: var(--color-accent);
   stop-opacity: 0.2;
@@ -74,7 +80,11 @@
   opacity: 0.26;
 }
 .cv-tree-wood .base {
+  fill: var(--color-accent-bright);
+}
+.cv-tree-wood .base-glow {
   fill: var(--color-accent);
+  opacity: 0.22;
 }
 .cv-tree-wood .leaf {
   cursor: pointer;
@@ -97,15 +107,14 @@
   filter: brightness(1.4);
 }
 .cv-tree-wood .house {
-  fill: var(--color-hairline);
-  opacity: 0.9;
+  fill: color-mix(in srgb, var(--color-accent) 32%, var(--color-bg));
 }
 .cv-tree-wood .house .string {
   fill: none;
-  stroke: var(--color-text-muted);
+  stroke: color-mix(in srgb, var(--color-accent) 50%, var(--color-bg));
 }
 .cv-tree-wood .house .roof {
-  fill: var(--color-text-muted);
+  fill: color-mix(in srgb, var(--color-accent) 46%, var(--color-bg));
 }
 .cv-tree-wood .house .hole {
   fill: var(--color-bg);
@@ -127,6 +136,7 @@
   position: absolute;
 }
 .cv-base {
+  font-size: 14px;
   padding: 1px 6px;
   font-weight: 700;
   color: var(--color-accent);
@@ -180,6 +190,13 @@
 }
 .cv-limb .face::after {
   left: 58%;
+}
+/* A branch nobody works on has its eyes shut. */
+.cv-limb[data-work='false'] .face::before,
+.cv-limb[data-work='false'] .face::after {
+  top: 49%;
+  height: 7%;
+  opacity: 0.8;
 }
 .cv-limb .words {
   display: flex;
@@ -280,6 +297,14 @@
   display: flex;
   flex-direction: column;
 }
+.cv-tree-live {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--color-status-success);
+}
 .cv-tree-who small {
   color: var(--color-text-muted);
 }
@@ -324,6 +349,8 @@
   border-radius: 10px;
 }
 .cv-tree-zoom button {
+  font-size: 18px;
+  cursor: pointer;
   display: grid;
   place-items: center;
   width: 32px;
@@ -346,13 +373,20 @@
   pointer-events: none;
 }
 .cv-tree-legend li::before {
+  width: 12px;
   margin-right: 5px;
   background: var(--color-status-success);
-  border-radius: 0 60%;
+  border-radius: 90% 0;
 }
 .cv-tree-legend [data-kind='mod']::before,
 .cv-tree-legend [data-kind='house']::before {
   background: var(--color-accent);
+}
+.cv-tree-legend [data-kind='house']::before {
+  height: 12px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 45%, 85% 45%, 85% 100%, 15% 100%, 15% 45%, 0 45%);
+  vertical-align: -1px;
 }
 .cv-tree-legend [data-kind='del']::before {
   background: var(--color-danger);
@@ -504,18 +538,36 @@
   }
   .cv-tree-filters {
     top: 108px;
-    right: 8px;
+    right: 0;
     left: 8px;
     flex-direction: row;
-    flex-wrap: wrap;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .cv-tree-filters > * {
+    flex: none;
+    white-space: nowrap;
   }
   .cv-tree-who {
+    min-width: 0;
+    margin-bottom: 0;
     padding: 4px 10px;
   }
   .cv-tree-legend {
     right: 8px;
+    bottom: 12px;
+    left: 12px;
   }
   .cv-tree-more {
-    display: none;
+    bottom: 58px;
+  }
+  /* The mock-up has no zoom buttons here; without a pointer they are still the way, so quietly. */
+  .cv-tree-zoom {
+    right: 8px;
+    bottom: 80px;
+    left: auto;
+    flex-direction: row;
+    background: transparent;
   }
 }

@@ -161,6 +161,20 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
             <stop offset="0" className="foot" />
             <stop offset="1" className="head" />
           </linearGradient>
+          {/* The stem goes on from the trunk's colour into its branch's own. */}
+          {stem && (
+            <linearGradient
+              id="cv-stem"
+              x1="0"
+              y1="1"
+              x2="0"
+              y2="0"
+              style={{ '--face-hue': stem.hue } as CSSProperties}
+            >
+              <stop offset="0" className="fork" />
+              <stop offset="1" className="tip" />
+            </linearGradient>
+          )}
           <radialGradient id="cv-ground">
             <stop offset="0" className="lit" />
             <stop offset="1" className="out" />
@@ -185,9 +199,8 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
         <path fill="url(#cv-trunk)" d={trunk(6, tree.mainY, foot, stem ? foot * 0.62 : 7)} />
         {stem && (
           <path
-            className="limb"
+            fill="url(#cv-stem)"
             data-dim={faded.has(stem.branch.name)}
-            style={{ '--face-hue': stem.hue } as CSSProperties}
             d={trunk(tree.mainY, tree.trunkTop, foot * 0.6, 7)}
           />
         )}
@@ -206,7 +219,8 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
           </g>
         ))}
         {tree.limbs.map((limb) => limb.house && <House key={limb.branch.name} limb={limb} />)}
-        <circle className="base" cx={base} cy={tree.mainY} r={9} />
+        <circle className="base-glow" cx={base} cy={tree.mainY} r={20} />
+        <circle className="base" cx={base} cy={tree.mainY} r={10} />
       </svg>
       <span className="cv-base" style={at(base + 14, tree.mainY)}>
         {tree.base}
