@@ -41,6 +41,8 @@ export interface OrchestraJob {
   machine?: string;
   /** Why it was put there. */
   reason?: string;
+  /** A branch nothing is pushed for until the user agrees to it. */
+  consent?: string;
 }
 
 /** One part of a plan the user has not answered. */
@@ -351,6 +353,8 @@ export interface OrchestraMachinePlan {
   /** Where a push goes: host and path of origin, without a login. */
   repo: string;
   branch: string;
+  /** The branch the machine pushes its work back to. */
+  back: string;
   /** Commits that are not in the remote repository yet and would be pushed. */
   commits: number;
   /** Files with changes that are not committed: they stay here. */
@@ -532,6 +536,8 @@ export interface OrchestraRequests {
     params: { id: string; planId: string; machines: Record<string, string>; seen?: string };
     reply: null;
   };
+  /** The user agrees to push this branch of a waiting child; no press listed it before. */
+  'route.allow': { params: { id: string; jobId: string; branch: string }; reply: null };
   'route.settings': { params: NoParams; reply: { machines: OrchestraMachineSlot[] } };
   'route.switch': { params: OrchestraMachineSlot; reply: null };
   /** The user said yes to the plan. */

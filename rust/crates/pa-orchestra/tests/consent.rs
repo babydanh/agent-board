@@ -189,6 +189,7 @@ fn there(id: &str, state: JobState, line: &str) -> RemoteUpdate {
         state,
         reason: None,
         branch: Some("cloud/danh3-x".to_owned()),
+        consent: None,
         lines: vec![line.to_owned()],
     }
 }
@@ -427,4 +428,18 @@ fn a_part_dropped_then_asked_for_again_still_starts_after_the_press() {
     c.approve(&plan, &[], 4).unwrap();
     let said = asks_to_start(&mut c, generation, "Agent", &child("Chạy test"));
     assert_eq!(said, "allow");
+}
+
+#[test]
+fn a_plan_that_waits_survives_a_restart_and_the_press_still_starts_it() {
+    let (c, _) = planned();
+    let before = c.view().plan;
+    let saved = serde_json::to_string(&c.saved()).unwrap();
+    let mut c = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    assert_eq!(c.view().plan, before);
+    assert_eq!(job(&c, "Sửa lỗi").state, JobState::Wait);
+    assert_eq!(job(&c, "Chạy test").state, JobState::Wait);
+    let id = plan_id(&c);
+    let effects = c.approve(&id, &[], 9);
+    assert!(matches!(effects.as_deref(), Ok([Effect::Spawn { .. }, ..])));
 }

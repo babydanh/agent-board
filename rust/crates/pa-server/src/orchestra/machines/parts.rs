@@ -28,6 +28,7 @@ const ELSEWHERE: &str = "Địa chỉ origin đã đổi từ lúc bấm Chạy"
 const LOST: &str = "Phiên trên máy đã đóng mà chưa báo xong";
 const NOWHERE: &str = "Máy đã tắt và không còn máy khác";
 const NOT_PUSHED: &str = "Không đẩy được nhánh lên origin";
+const NOT_AGREED: &str = "Cần đồng ý đẩy nhánh mới";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Stage {
@@ -62,6 +63,9 @@ pub(super) struct Part {
     #[serde(default)]
     pub(super) left_out: Vec<String>,
     pub(super) stage: Stage,
+    /// The branches the user saw and agreed to; nothing else is ever pushed.
+    #[serde(default)]
+    pub(super) listed: Vec<String>,
     /// When its session was started.
     pub(super) since: f64,
     /// How far its text was read.
@@ -81,6 +85,8 @@ pub(super) struct Update {
     pub(super) reason: Option<String>,
     /// The branch the session works on.
     pub(super) branch: Option<String>,
+    /// A branch the user has to agree to before anything is pushed.
+    pub(super) consent: Option<String>,
     pub(super) lines: Vec<String>,
 }
 
@@ -100,6 +106,19 @@ impl Part {
         jobs.filter(|job| !self.left_out.contains(job))
     }
 
+    /// The branch the machine pushes the work back to.
+    pub(super) fn back(&self) -> String {
+        format!("cloud/{}-{}", self.machine, self.slug)
+    }
+
+    /// The first branch of this part that no press has listed. What goes back comes first: it is
+    /// the one that changes when a part moves or starts again.
+    fn unlisted(&self) -> Option<String> {
+        let ours = [self.back(), self.branch.clone()];
+        ours.into_iter()
+            .find(|branch| !self.listed.contains(branch))
+    }
+
     fn update(&self, state: JobState, reason: Option<&str>) -> Update {
         Update {
             orchestra: self.orchestra.clone(),
@@ -107,8 +126,10 @@ impl Part {
             machine: self.machine.clone(),
             state,
             reason: reason.map(str::to_owned),
-            branch: (self.stage != Stage::Waiting)
-                .then(|| format!("cloud/{}-{}", self.machine, self.slug)),
+            branch: (self.stage != Stage::Waiting).then(|| self.back()),
+            consent: (self.stage == Stage::Waiting)
+                .then(|| self.unlisted())
+                .flatten(),
             lines: Vec::new(),
         }
     }
@@ -198,6 +219,20 @@ impl Parts {
         drop(all);
         self.save();
         moved.is_some()
+    }
+
+    /// The user agrees to the branch a waiting group now needs, named as it was shown to them.
+    pub(super) fn allow(&self, orchestra: &str, job: &str, branch: &str) -> bool {
+        let mut all = lock(&self.all);
+        let found = all.iter_mut().find(|part| {
+            let theirs = part.orchestra == orchestra && part.job_ids.iter().any(|j| j == job);
+            theirs && part.stage == Stage::Waiting && part.unlisted().as_deref() == Some(branch)
+        });
+        // Only the one named: a second unlisted branch is asked about on its own.
+        let agreed = found.map(|part| part.listed.push(branch.to_owned()));
+        drop(all);
+        self.save();
+        agreed.is_some()
     }
 
     fn save(&self) {
@@ -440,6 +475,10 @@ async fn start(
         };
         other.clone_into(&mut part.machine);
         moved = Some(MOVED);
+    }
+    // Asked for before a place is waited for, so the user can answer in time.
+    if part.unlisted().is_some() {
+        return Some(part.update(JobState::Wait, Some(moved.unwrap_or(NOT_AGREED))));
     }
     // After a move the count is of the old machine; the next poll counts again.
     if moved.is_some() || count >= mine.limit {

@@ -73,6 +73,15 @@ pub struct Run {
     pub seen: String,
 }
 
+/// The user agrees to push a branch no press has listed, named as the page showed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Allow {
+    pub id: String,
+    pub job_id: String,
+    pub branch: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slot {
     pub machine: String,

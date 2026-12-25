@@ -73,6 +73,8 @@ struct Planned {
     address: String,
     head: String,
     text: String,
+    /// The name of the work and of its session.
+    slug: String,
     at: Instant,
 }
 
@@ -138,10 +140,12 @@ impl Cloud {
             return Err(ON_MAIN.to_owned());
         }
         let plan_id = pa_os::system::random_uuid().map_err(|error| error.to_string())?;
+        let slug = slug(&orchestra.id);
         let wire = Plan {
             plan_id: plan_id.clone(),
             machine: machine.to_owned(),
             repo: shown(&state.address),
+            back: format!("cloud/{machine}-{slug}"),
             branch: state.branch,
             commits: state.commits,
             uncommitted: state.uncommitted,
@@ -158,6 +162,7 @@ impl Cloud {
             address: state.address,
             head: state.head,
             text: text.to_owned(),
+            slug,
             at: Instant::now(),
         };
         plans.insert(plan_id, planned);
@@ -184,7 +189,7 @@ impl Cloud {
         {
             return Err(MOVED.to_owned());
         }
-        let slug = slug(&orchestra.id);
+        let slug = planned.slug.clone();
         self.note(&planned, &slug, WorkState::Sending, None);
         let sent = self.send(orchestra, &planned, &slug, now.is_main()).await;
         let (state, message) = match &sent {

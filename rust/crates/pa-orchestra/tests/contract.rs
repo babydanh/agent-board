@@ -66,6 +66,7 @@ fn check(name: &str, sample: &Value) {
         "tree.graph" => exchange::<tree::Ask, tree::Graph>(sample),
         "tree.diff" => exchange::<tree::OfFile, tree::Diff>(sample),
         "route.move" => exchange::<route::Move, ()>(sample),
+        "route.allow" => exchange::<route::Allow, ()>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
         "library.read" => exchange::<library::Read, library::Text>(sample),

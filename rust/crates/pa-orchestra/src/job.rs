@@ -119,6 +119,7 @@ impl Entry {
             error: None,
             machine: None,
             reason: None,
+            consent: None,
         })
     }
 

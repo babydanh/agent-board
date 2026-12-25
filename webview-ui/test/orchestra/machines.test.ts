@@ -39,12 +39,14 @@ describe('the cloud machines of a conductor', () => {
         branch: 'fix/roster',
         commits: 2,
         uncommitted: 3,
+        back: 'cloud/danh3-orch-o1-1',
       },
       busy: false,
       onYes: () => {},
       onNo: () => {},
     });
-    for (const shown of ['danh3', 'sporto', 'fix/roster', '2 commit', '3 tệp chưa commit']) {
+    const shownWords = ['danh3', 'sporto', 'fix/roster', 'cloud/danh3-orch-o1-1', '2 commit'];
+    for (const shown of [...shownWords, '3 tệp chưa commit']) {
       expect(markup).toContain(shown);
     }
     expect(markup.match(/<button/g)).toHaveLength(2);

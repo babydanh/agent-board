@@ -42,6 +42,14 @@ impl Default for Consent {
 }
 
 impl Consent {
+    /// As after a restart: the plan that waited still does; nothing was agreed to.
+    pub(super) fn waiting(plan: Option<Plan>) -> Self {
+        Self {
+            pending: plan,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn pending(&self) -> Option<&Plan> {
         self.pending.as_ref()
     }

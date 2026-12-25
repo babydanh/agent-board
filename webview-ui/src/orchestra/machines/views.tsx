@@ -63,6 +63,9 @@ export function PlanCard({ plan, busy, onYes, onNo }: PlanProps) {
         Gửi lên <b>{plan.machine}</b> (máy đang ngủ sẽ được đánh thức): kho <b>{plan.repo}</b>,
         nhánh <b>{plan.branch}</b>.
       </p>
+      <p>
+        Máy đẩy kết quả về nhánh <b>{plan.back}</b>.
+      </p>
       {plan.commits > 0 && <p>Đẩy {plan.commits} commit lên origin trước.</p>}
       {plan.uncommitted > 0 && <p>{plan.uncommitted} tệp chưa commit ở lại máy này.</p>}
       <div className="btns">

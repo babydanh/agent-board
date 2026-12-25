@@ -150,6 +150,11 @@ async fn nothing_leaves_before_the_yes_and_the_yes_sends_exactly_the_plan_once()
         (&args[0], &args[1], &args[4]),
         (&json!("danh3"), &json!("sporto"), &json!("claude"))
     );
+    // What the machine pushes back was in the list the user read.
+    assert_eq!(
+        plan.back,
+        format!("cloud/danh3-{}", args[2].as_str().unwrap())
+    );
     let prompt = args[3].as_str().unwrap();
     assert!(
         prompt.contains("git merge --no-edit origin/fix/roster")

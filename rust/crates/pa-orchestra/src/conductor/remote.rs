@@ -18,6 +18,8 @@ pub struct RemoteUpdate {
     pub reason: Option<String>,
     /// The branch the machine works on.
     pub branch: Option<String>,
+    /// A branch the user has to agree to before anything is pushed.
+    pub consent: Option<String>,
     /// Newly said there.
     pub lines: Vec<String>,
 }
@@ -41,6 +43,7 @@ impl Conductor {
             job.wire.machine = Some(seen.machine.clone());
             job.wire.reason = seen.reason.clone().or_else(|| job.wire.reason.take());
             job.wire.branch = seen.branch.clone().or_else(|| job.wire.branch.take());
+            job.wire.consent.clone_from(&seen.consent);
             for line in &seen.lines {
                 job.log(LogKind::Text, line, now);
             }

@@ -117,6 +117,8 @@ impl Lab {
             steps: Vec::new(),
             left_out: Vec::new(),
             stage: Stage::Waiting,
+            // What the press listed: the branch sent and the branch the machine sends back.
+            listed: vec![format!("orch/{job}"), format!("cloud/danh3-orch-o1-{job}")],
             since: 0.0,
             offset: 0,
             reachable: false,
@@ -249,6 +251,8 @@ async fn a_machine_switched_off_finishes_what_runs_and_the_waiting_one_moves() {
             run("j2", JobState::Wait, "danh4")
         ]
     );
+    assert_eq!(lab.poll(&off).await[1], run("j2", JobState::Wait, "danh4"));
+    assert!(lab.parts.allow("o1", "j2", "cloud/danh4-orch-o1-j2"));
     assert_eq!(lab.poll(&off).await[1], run("j2", JobState::Run, "danh4"));
     lab.end();
 }
@@ -384,6 +388,8 @@ async fn a_failed_part_that_is_wanted_again_starts_under_a_new_name() {
     lab.poll_wanting(&[], Wanted::Stop).await;
     assert!(!lab.parts.busy());
     *held(&lab.fake.refuses) = None;
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+    assert!(lab.parts.allow("o1", "j1", "cloud/danh3-orch-o1-j1-r"));
     assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
     assert_eq!(lab.parts.all()[0].slug, "orch-o1-j1-r");
     lab.poll(&[]).await;
@@ -401,6 +407,75 @@ async fn only_a_part_that_waits_can_be_moved() {
     lab.poll(&one).await;
     assert!(!lab.parts.move_to("o1", "j1", "danh4"), "it runs");
     assert!(lab.parts.move_to("o1", "j2", "danh4"));
+    assert!(lab.parts.allow("o1", "j2", "cloud/danh4-orch-o1-j2"));
     assert_eq!(lab.poll(&one).await[1], run("j2", JobState::Run, "danh4"));
+    lab.end();
+}
+
+/// What the last look asked the user to agree to.
+async fn asked(lab: &Lab, slots: &[Slot]) -> Option<String> {
+    let slots = || slots.to_vec();
+    let updates = look(&lab.parts, &lab.fake, &slots, &|_, _| Wanted::Go).await;
+    updates.into_iter().find_map(|update| update.consent)
+}
+
+#[tokio::test]
+async fn a_moved_part_pushes_nothing_until_its_new_branch_is_agreed_to() {
+    let lab = Lab::new(&["j1"]);
+    assert!(lab.parts.move_to("o1", "j1", "danh4"));
+    for _ in 0..2 {
+        let branch = asked(&lab, &[]).await;
+        assert_eq!(branch.as_deref(), Some("cloud/danh4-orch-o1-j1"));
+    }
+    assert_eq!(lab.pushed(), "main", "the press never listed that branch");
+    assert_eq!(lab.fake.count("createTask"), 0);
+    // A yes to another name is no yes to this one.
+    assert!(!lab.parts.allow("o1", "j1", "cloud/danh3-orch-o1-j1"));
+    assert!(lab.parts.allow("o1", "j1", "cloud/danh4-orch-o1-j1"));
+    assert_eq!(asked(&lab, &[]).await, None);
+    assert_eq!(lab.pushed(), "main\norch/j1");
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_revived_part_starts_nothing_until_its_r_branch_is_agreed_to_over_a_restart() {
+    let mut lab = Lab::new(&["j1"]);
+    *held(&lab.fake.refuses) = Some(("Máy chưa clone", false));
+    lab.poll(&[]).await;
+    lab.poll_wanting(&[], Wanted::Stop).await;
+    *held(&lab.fake.refuses) = None;
+    assert_eq!(
+        asked(&lab, &[]).await.as_deref(),
+        Some("cloud/danh3-orch-o1-j1-r")
+    );
+    lab.parts = Parts::new(lab.root.join("remote.json"));
+    assert_eq!(
+        asked(&lab, &[]).await.as_deref(),
+        Some("cloud/danh3-orch-o1-j1-r")
+    );
+    assert_eq!(
+        lab.fake.count("createTask"),
+        1,
+        "only the one that was refused"
+    );
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_part_recorded_before_branches_were_listed_asks_first() {
+    let lab = Lab::new(&["j1"]);
+    let mut old = lab.parts.all()[0].clone();
+    old.listed = Vec::new();
+    let parts = Parts::new(lab.root.join("old.json"));
+    parts.add(vec![old]);
+    // Both branches, one question each.
+    for branch in ["cloud/danh3-orch-o1-j1", "orch/j1"] {
+        let said = look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+        assert_eq!(said[0].consent.as_deref(), Some(branch));
+        assert_eq!(lab.pushed(), "main");
+        assert!(parts.allow("o1", "j1", branch));
+    }
+    look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    assert_eq!(lab.pushed(), "main\norch/j1");
     lab.end();
 }

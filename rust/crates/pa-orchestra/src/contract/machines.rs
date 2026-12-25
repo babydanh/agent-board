@@ -56,6 +56,8 @@ pub struct Plan {
     pub machine: String,
     pub repo: String,
     pub branch: String,
+    /// The branch the machine pushes its work back to.
+    pub back: String,
     pub commits: u32,
     pub uncommitted: u32,
 }

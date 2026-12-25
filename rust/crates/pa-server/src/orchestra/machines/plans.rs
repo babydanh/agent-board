@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::contract::route::{Ask, Group, HOME, Move, Preview, Run, Settings, Slot};
+use pa_orchestra::contract::route::{Allow, Ask, Group, HOME, Move, Preview, Run, Settings, Slot};
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
 
@@ -34,6 +34,7 @@ const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
 const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
 const SEEN_OTHER: &str = "Commit hoặc origin đã đổi từ lúc xem, xem lại";
 const NOT_SAVED: &str = "Không lưu được cài đặt máy";
+const NOT_ASKED: &str = "Nhánh cần đồng ý đã đổi, xem lại";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     let beside = context.service.beside("route.json");
@@ -280,7 +281,9 @@ impl Routes {
             for job in &group.job_ids {
                 remote.push((job.clone(), machine.clone(), group.reason.clone()));
             }
+            let listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
             records.push(Part {
+                listed,
                 orchestra: orchestra.id.clone(),
                 job_ids: group.job_ids.clone(),
                 machine,
@@ -331,6 +334,7 @@ impl Routes {
                 state: update.state,
                 reason: update.reason,
                 branch: update.branch,
+                consent: update.consent,
                 lines: update.lines,
             };
             let taken = self.context.service.remote_update(&update.orchestra, &seen);
@@ -406,6 +410,14 @@ impl Routes {
                 } = request.params()?;
                 if !is_name(&machine, "-") || !self.parts.move_to(&id, &job_id, &machine) {
                     return Err(NOT_WAITING.to_owned());
+                }
+                self.follow_soon();
+                Ok(Value::Null)
+            }
+            "route.allow" => {
+                let Allow { id, job_id, branch } = request.params()?;
+                if !self.parts.allow(&id, &job_id, &branch) {
+                    return Err(NOT_ASKED.to_owned());
                 }
                 self.follow_soon();
                 Ok(Value::Null)

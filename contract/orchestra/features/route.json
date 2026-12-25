@@ -75,6 +75,14 @@
       },
       "reply": null
     },
+    "route.allow": {
+      "params": {
+        "id": "o1",
+        "jobId": "j3",
+        "branch": "cloud/danh4-orch-o1-p1-1"
+      },
+      "reply": null
+    },
     "route.move": {
       "params": {
         "id": "o1",

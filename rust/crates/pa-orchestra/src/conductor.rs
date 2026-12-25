@@ -14,7 +14,7 @@ use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
     Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
-    OrchestraState, Talk,
+    OrchestraState, Plan, Talk,
 };
 use crate::{omp, permission, plan};
 
@@ -102,6 +102,9 @@ pub struct Saved {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     talk: Vec<Talk>,
+    /// The plan that waits for the user's press.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<Plan>,
 }
 
 #[derive(Debug)]
@@ -194,6 +197,7 @@ impl Conductor {
             history: Vec::new(),
             model: None,
             talk: Vec::new(),
+            plan: None,
         })
     }
 
@@ -214,9 +218,16 @@ impl Conductor {
     #[must_use]
     pub fn restore(saved: Saved) -> Self {
         let history = history::restored(saved.history);
+        let plan = saved.plan;
+        let waits = |id: &str| {
+            let parts = plan.iter().flat_map(|plan| &plan.parts);
+            parts.into_iter().any(|part| part.job_id == id)
+        };
         let jobs = saved.jobs.into_iter().map(|mut job| {
-            // What runs on another machine goes on without this app.
+            // What runs on another machine goes on without this app, and a part of the plan that
+            // waits for the press still waits.
             if job.machine.is_none()
+                && !waits(&job.id)
                 && matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask)
             {
                 job.state = JobState::Stopped;
@@ -228,6 +239,7 @@ impl Conductor {
             entry.task = task;
             entry
         });
+        let jobs: Vec<Entry> = jobs.collect();
         Self {
             id: saved.id,
             name: saved.name,
@@ -235,7 +247,7 @@ impl Conductor {
             look: saved.look,
             session: saved.session,
             next: saved.next,
-            jobs: jobs.collect(),
+            jobs,
             chat: saved.chat.into(),
             talk: saved.talk,
             asks: VecDeque::new(),
@@ -256,7 +268,7 @@ impl Conductor {
             taken: saved.taken,
             history,
             model: saved.model,
-            consent: consent::Consent::default(),
+            consent: consent::Consent::waiting(plan),
         }
     }
 
@@ -278,6 +290,7 @@ impl Conductor {
             history: self.history.clone(),
             model: self.model.clone(),
             talk: self.talk.clone(),
+            plan: self.consent.pending().cloned(),
         }
     }
 
