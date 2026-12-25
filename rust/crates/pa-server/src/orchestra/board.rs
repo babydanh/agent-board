@@ -308,6 +308,9 @@ impl Board {
         if let Some(port) = free(self.settings.port) {
             command.args(["--port", &port.to_string()]);
         }
+        // glibc gives each thread its own heap, which held 80 MB of freed rows apart on a busy day.
+        #[cfg(target_os = "linux")]
+        command.env("MALLOC_ARENA_MAX", "1");
         #[cfg(windows)]
         {
             use windows_sys::Win32::System::Threading::{

@@ -22,7 +22,7 @@ mod tool_usage;
 mod view;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pa_rpc::{BoxFuture, Hub, RpcError, Service};
@@ -111,11 +111,10 @@ impl Ledger {
 
 /// What the projects engine reads and asks of the ledger in process (task 3.6).
 impl Ledger {
-    /// The tree's own read-only reader of the activity database and the ledger's git runner
-    /// (`LedgerTreeReader`).
-    pub(crate) fn tree_reader(&self) -> (db::Source, git::Git) {
-        let config = self.inner.config();
-        (db::Source::new(config.db.clone()), config.git.clone())
+    /// The ledger's own reader of the activity database, which holds the recent events once
+    /// for both, and its git runner (`LedgerTreeReader`).
+    pub(crate) fn tree_reader(&self) -> (Arc<Mutex<db::Source>>, git::Git) {
+        (self.inner.source(), self.inner.config().git.clone())
     }
 
     /// `ledger.getView` with its open sessions only (what the fleet reads of it).

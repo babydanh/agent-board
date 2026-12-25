@@ -45,6 +45,26 @@ export function sessionSummary(node: ProjectTreeNode): string | undefined {
   return text;
 }
 
+type Parented = Pick<ProjectTreeNode, 'id' | 'parentId'> & { readonly kind: string };
+
+/**
+ * The parent of a node. A repository and its main checkout share an id (the path), so a
+ * checkout's parent is looked up among the repositories: an id alone leads back to itself.
+ */
+export function parentFinder<T extends Parented>(
+  nodes: readonly T[],
+): (node: Parented) => T | undefined {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const repositories = new Map(
+    nodes.filter((node) => node.kind === 'repository').map((node) => [node.id, node]),
+  );
+  return (node) => {
+    if (node.parentId === undefined) return undefined;
+    const repository = node.kind === 'checkout' ? repositories.get(node.parentId) : undefined;
+    return repository ?? byId.get(node.parentId);
+  };
+}
+
 /**
  * The sidebar's tree: Project → groups → folders → repos → the sessions working
  * there, each subagent under the session that spawned it. A folder that holds
@@ -54,7 +74,7 @@ export function sessionSummary(node: ProjectTreeNode): string | undefined {
  * git and file tree lives on the Thay đổi and Cây git pages.
  */
 export function buildAgentTree(nodes: readonly ProjectTreeNode[]): ProjectTreeBranch[] {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentOf = parentFinder(nodes);
   const branches = new Map<string, ProjectTreeBranch>();
   const roots: ProjectTreeBranch[] = [];
   for (const node of nodes) {
@@ -74,11 +94,11 @@ export function buildAgentTree(nodes: readonly ProjectTreeNode[]): ProjectTreeBr
     if (node.kind !== 'session') continue;
     let checkout: ProjectTreeNode | undefined;
     let repo: ProjectTreeNode | undefined;
-    let cursor = node.parentId === undefined ? undefined : byId.get(node.parentId);
+    let cursor = parentOf(node);
     while (cursor !== undefined && !STRUCTURE_KINDS.has(cursor.kind)) {
       if (cursor.kind === 'checkout') checkout ??= cursor;
       if (cursor.kind === 'repository') repo ??= cursor;
-      cursor = cursor.parentId === undefined ? undefined : byId.get(cursor.parentId);
+      cursor = parentOf(cursor);
     }
     const folder = cursor === undefined ? undefined : branches.get(cursor.id);
     if (folder === undefined) continue;
@@ -312,12 +332,11 @@ export function selectedAncestorIds(
   nodes: readonly ProjectTreeNode[],
   selection: TreeSelection,
 ): string[] {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentOf = parentFinder(nodes);
   const ids: string[] = [];
   for (const node of nodes) {
     if (!isSelectedSession(node, selection)) continue;
-    for (let parent = node.parentId; parent !== undefined; parent = byId.get(parent)?.parentId)
-      ids.push(parent);
+    for (let up = parentOf(node); up !== undefined; up = parentOf(up)) ids.push(up.id);
   }
   return ids;
 }

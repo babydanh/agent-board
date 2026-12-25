@@ -246,7 +246,7 @@ impl State {
         if opened || pid_arrived {
             self.commit();
         } else {
-            self.publish_state();
+            self.publish_run_progress();
         }
     }
 
@@ -330,8 +330,10 @@ impl State {
         if pid_arrived {
             run.pid = pid;
         }
-        if conversation_changed || progress_changed || pid_arrived {
+        if conversation_changed || pid_arrived {
             self.publish_state();
+        } else if progress_changed {
+            self.publish_run_progress();
         }
     }
 

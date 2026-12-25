@@ -1582,6 +1582,8 @@
 
 /* The canvas with the projects and machines at its side. */
 .cv-board {
+  --cv-side-width: 212px;
+  --cv-side-gap: 16px;
   position: relative;
   display: flex;
   flex: 1;
@@ -1593,9 +1595,10 @@
   flex-shrink: 0;
   box-sizing: border-box;
   align-self: flex-start;
-  width: 212px;
-  max-height: calc(100% - 24px);
-  margin: 14px 0 0 16px;
+  width: var(--cv-side-width);
+  /* Room under it for the zoom. */
+  max-height: calc(100% - 144px);
+  margin: 14px 0 0 var(--cv-side-gap);
   padding: 10px 8px;
   overflow-y: auto;
   border-radius: 18px;
@@ -1712,6 +1715,7 @@
     flex-direction: column;
   }
   .cv-side {
+    max-height: none;
     align-self: stretch;
     width: auto;
     margin: 8px 8px 0;
@@ -1992,9 +1996,10 @@
 }
 
 /* The box of the conductor's line covers the corner on a middling window. */
-@media (min-width: 641px) and (max-width: 1200px) {
-  .board-canvas .zoom {
-    bottom: 84px;
+/* With the side panel beside the canvas, the zoom stands under it, at the window's bottom left. */
+@media (min-width: 768px) {
+  .cv-side + .board-canvas .zoom {
+    left: calc(12px - var(--cv-side-width) - var(--cv-side-gap));
   }
 }
 

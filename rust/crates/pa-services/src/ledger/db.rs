@@ -3,17 +3,19 @@
 //! failed read reports `unreadable` and closes the handle, and a missing file
 //! is reported, never created.
 
+use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use pa_protocol::messages::{LedgerDatabaseStatus, LedgerDatabaseStatusState, LedgerFileTouch};
 use rusqlite::Connection;
 use rusqlite::types::{Value, ValueRef};
 
 use super::constants::{
-    AGENT_MESSAGES_MAX, FILE_HISTORY_MAX, MAIN_WRITES_MAX, NOTICES_MAX, PENDING_MAX,
+    AGENT_MESSAGES_MAX, DAY_MS, FILE_HISTORY_MAX, MAIN_WRITES_MAX, NOTICES_MAX, PENDING_MAX,
     SQLITE_BUSY_TIMEOUT,
 };
-use super::text::path_key;
+use super::text::{format_time, now_ms, path_key};
 
 /// One `sessions` row.
 #[derive(Debug, Clone, Default)]
@@ -83,12 +85,21 @@ pub(crate) struct NoticeRow {
 const SESSIONS_SQL: &str = "SELECT session_id, pid, cwd, agent_kind, agent_name, parent_id, session_file, started_at, \
     last_seen, ended_at, state, heartbeat \
     FROM sessions ORDER BY (ended_at IS NULL) DESC, COALESCE(heartbeat, last_seen) DESC";
-const EVENTS_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
-    branch, intent FROM events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2";
-const MAIN_WRITES_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
-    branch, intent FROM events WHERE is_main_checkout = 1 AND kind IN ('edit', 'write') \
-    AND ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2";
-/// Columns of the two queries above that a filter reads before the row is built.
+/// omp's ledger has no index on time, so events are only walked by row id, which grows with time:
+/// a `WHERE ts` here would scan the table and sort it into a temporary file on every poll.
+const EVENTS_BACK_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
+    branch, intent FROM events WHERE id <= ?1 ORDER BY id DESC";
+const EVENTS_NEW_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
+    branch, intent FROM events WHERE id > ?1 ORDER BY id";
+const EVENTS_LAST_SQL: &str = "SELECT max(id) FROM events";
+/// This many older rows in a row end a walk back: writers may be a little out of order.
+const OLDER_RUN_MAX: usize = 1_000;
+/// Events this recent are held between polls, so each poll reads only what is new.
+const HELD_MS: i64 = DAY_MS + 60 * 60_000;
+/// Rows that left the held window are dropped this many at a time.
+const TRIM_AT: usize = 1_000;
+/// Columns of the event queries that a filter reads before the row is built.
+const TS: usize = 1;
 const KIND: usize = 3;
 const PATH: usize = 5;
 const CHECKOUT: usize = 8;
@@ -141,11 +152,42 @@ impl Row<'_> {
     }
 }
 
+/// A window of events, oldest first, shared with the held rows it was cut from.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Events {
+    rows: Arc<Vec<EventRow>>,
+    from: usize,
+}
+
+impl Deref for Events {
+    type Target = [EventRow];
+
+    fn deref(&self) -> &[EventRow] {
+        &self.rows[self.from..]
+    }
+}
+
+impl From<Vec<EventRow>> for Events {
+    fn from(rows: Vec<EventRow>) -> Self {
+        Self {
+            rows: Arc::new(rows),
+            from: 0,
+        }
+    }
+}
+
+/// The recent events read so far, and the last row id seen.
+struct Held {
+    rows: Arc<Vec<EventRow>>,
+    last_id: i64,
+}
+
 /// The read-only ledger source; opened on first use, reopened after a failed read.
 pub(crate) struct Source {
     path: PathBuf,
     db: Option<Connection>,
     status: LedgerDatabaseStatus,
+    held: Option<Held>,
 }
 
 fn status(state: LedgerDatabaseStatusState, error: Option<String>) -> LedgerDatabaseStatus {
@@ -158,6 +200,7 @@ impl Source {
             path,
             db: None,
             status: status(LedgerDatabaseStatusState::Missing, None),
+            held: None,
         }
     }
 
@@ -185,31 +228,117 @@ impl Source {
     }
 
     /// The newest `ROWS_MAX` events since `since`, oldest first: a busy day drops its oldest rows, never its newest.
-    pub(crate) fn event_rows(&mut self, since: &str) -> Vec<EventRow> {
-        self.events_where(since, |_| true)
+    pub(crate) fn event_rows(&mut self, since: &str) -> Events {
+        let horizon = format_time(now_ms() - HELD_MS);
+        if since < horizon.as_str() {
+            return self.walk_back(since, i64::MAX, |_| true).into();
+        }
+        self.catch_up(&horizon);
+        let Some(held) = &self.held else {
+            return Events::default();
+        };
+        Events {
+            rows: Arc::clone(&held.rows),
+            from: held.rows.partition_point(|row| row.ts.as_str() < since),
+        }
     }
 
     /// The edits of `event_rows(since)` that name a file, in `checkout` or in no known checkout.
     pub(crate) fn checkout_edits(&mut self, since: &str, checkout: &str) -> Vec<EventRow> {
         let key = path_key(checkout);
-        self.events_where(since, |row| {
+        self.walk_back(since, i64::MAX, |row| {
             matches!(row.str(KIND), Some("edit" | "write"))
                 && row.str(PATH).is_some()
                 && row.str(CHECKOUT).is_none_or(|c| path_key(c) == key)
         })
     }
 
-    /// The rows of `event_rows(since)` that `keep` accepts; the others are never built.
-    fn events_where(&mut self, since: &str, keep: impl Fn(&Row<'_>) -> bool) -> Vec<EventRow> {
-        let params = [Value::Text(since.to_owned()), limit(ROWS_MAX)];
-        let mut rows = self.read(EVENTS_SQL, &params, |row| keep(row).then(|| event_row(row)));
-        rows.reverse();
-        rows
+    /// The newest edits of a main checkout since `since`, newest first.
+    pub(crate) fn main_write_rows(&mut self, since: &str) -> Vec<EventRow> {
+        self.event_rows(since)
+            .iter()
+            .rev()
+            .filter(|row| row.is_main_checkout && matches!(row.kind.as_str(), "edit" | "write"))
+            .take(MAIN_WRITES_MAX)
+            .cloned()
+            .collect()
     }
 
-    pub(crate) fn main_write_rows(&mut self, since: &str) -> Vec<EventRow> {
-        let params = [Value::Text(since.to_owned()), limit(MAIN_WRITES_MAX)];
-        self.read(MAIN_WRITES_SQL, &params, |row| Some(event_row(row)))
+    /// Brings the held rows up to the newest row of the ledger.
+    fn catch_up(&mut self, horizon: &str) {
+        let newest = self.read(EVENTS_LAST_SQL, &[], |row| Some(row.number(0).unwrap_or(0)));
+        let Some(&newest) = newest.first() else {
+            self.held = None;
+            return;
+        };
+        match self.held.take() {
+            // Lower ids than before: the ledger was written anew.
+            Some(held) if newest >= held.last_id => self.append_new(held, horizon),
+            _ => {
+                let mut rows = self.walk_back(horizon, newest, |_| true);
+                // A day of events is large: held without the room a growing list leaves over.
+                rows.shrink_to(rows.len() + TRIM_AT);
+                self.held = Some(Held {
+                    rows: Arc::new(rows),
+                    last_id: newest,
+                });
+            }
+        }
+    }
+
+    fn append_new(&mut self, mut held: Held, horizon: &str) {
+        let params = [Value::Integer(held.last_id)];
+        let new = self.read(EVENTS_NEW_SQL, &params, |row| Some(event_row(row)));
+        if self.status.state != LedgerDatabaseStatusState::Ok {
+            return;
+        }
+        if !new.is_empty() {
+            let rows = Arc::make_mut(&mut held.rows);
+            for row in new {
+                held.last_id = held.last_id.max(row.id);
+                if row.ts.as_str() >= horizon {
+                    if rows.len() == rows.capacity() {
+                        rows.reserve_exact(TRIM_AT);
+                    }
+                    rows.push(row);
+                }
+            }
+            sort_by_time(rows);
+            let gone = rows
+                .partition_point(|row| row.ts.as_str() < horizon)
+                .max(rows.len().saturating_sub(ROWS_MAX));
+            if gone >= TRIM_AT || rows.len() > ROWS_MAX {
+                rows.drain(..gone);
+            }
+        }
+        self.held = Some(held);
+    }
+
+    /// The rows at or before row `last` that are since `since` and that `keep` accepts, oldest
+    /// first; the others are never built.
+    fn walk_back(
+        &mut self,
+        since: &str,
+        last: i64,
+        keep: impl Fn(&Row<'_>) -> bool,
+    ) -> Vec<EventRow> {
+        let mut out = Vec::new();
+        let (mut recent, mut older) = (0, 0);
+        self.visit(EVENTS_BACK_SQL, &[Value::Integer(last)], |row| {
+            if row.str(TS).is_none_or(|ts| ts < since) {
+                older += 1;
+            } else {
+                older = 0;
+                recent += 1;
+                if keep(row) {
+                    out.push(event_row(row));
+                }
+            }
+            recent < ROWS_MAX && older < OLDER_RUN_MAX
+        });
+        out.reverse();
+        sort_by_time(&mut out);
+        out
     }
 
     pub(crate) fn pending_rows(&mut self) -> Vec<PendingRow> {
@@ -266,31 +395,42 @@ impl Source {
         })
     }
 
-    /// Runs one query and keeps what `build` makes of each row; a failure closes the handle so the next call reopens it.
+    /// Runs one query and keeps what `build` makes of each row.
     fn read<T>(
         &mut self,
         sql: &str,
         params: &[Value],
-        build: impl FnMut(&Row<'_>) -> Option<T>,
+        mut build: impl FnMut(&Row<'_>) -> Option<T>,
     ) -> Vec<T> {
+        let mut out = Vec::new();
+        let ok = self.visit(sql, params, |row| {
+            out.extend(build(row));
+            out.len() < ROWS_MAX
+        });
+        if ok { out } else { Vec::new() }
+    }
+
+    /// Shows each row to `each` until it says stop; a failure closes the handle so the next call reopens it.
+    fn visit(&mut self, sql: &str, params: &[Value], each: impl FnMut(&Row<'_>) -> bool) -> bool {
         if !self.connect() {
-            return Vec::new();
+            return false;
         }
         let Some(db) = self.db.as_ref() else {
-            return Vec::new();
+            return false;
         };
-        match query(db, sql, params, build) {
-            Ok(rows) => {
+        match query(db, sql, params, each) {
+            Ok(()) => {
                 self.status = status(LedgerDatabaseStatusState::Ok, None);
-                rows
+                true
             }
             Err(error) => {
                 self.db = None;
+                self.held = None;
                 self.status = status(
                     LedgerDatabaseStatusState::Unreadable,
                     Some(error.to_string()),
                 );
-                Vec::new()
+                false
             }
         }
     }
@@ -320,26 +460,27 @@ impl Source {
     }
 }
 
+/// Puts rows that arrived late into place; a sorted slice, the usual one, costs one pass.
+fn sort_by_time(rows: &mut [EventRow]) {
+    if !rows.is_sorted_by(|a, b| (&a.ts, a.id) <= (&b.ts, b.id)) {
+        rows.sort_by(|a, b| (&a.ts, a.id).cmp(&(&b.ts, b.id)));
+    }
+}
+
 fn limit(max: usize) -> Value {
     Value::Integer(i64::try_from(max).unwrap_or(i64::MAX))
 }
 
-fn query<T>(
+fn query(
     db: &Connection,
     sql: &str,
     params: &[Value],
-    mut build: impl FnMut(&Row<'_>) -> Option<T>,
-) -> rusqlite::Result<Vec<T>> {
+    mut each: impl FnMut(&Row<'_>) -> bool,
+) -> rusqlite::Result<()> {
     let mut statement = db.prepare(sql)?;
     let columns = statement.column_count();
     let mut rows = statement.query(rusqlite::params_from_iter(params))?;
-    let mut out = Vec::new();
-    let mut read = 0;
     while let Some(row) = rows.next()? {
-        if read >= ROWS_MAX {
-            break;
-        }
-        read += 1;
         for column in 0..columns {
             // Text that is not UTF-8 is a damaged ledger, not an absent value.
             if let ValueRef::Text(text) = row.get_ref(column)? {
@@ -347,12 +488,14 @@ fn query<T>(
                     .map_err(|error| rusqlite::Error::Utf8Error(column, error))?;
             }
         }
-        out.extend(build(&Row(row)));
+        if !each(&Row(row)) {
+            break;
+        }
     }
-    Ok(out)
+    Ok(())
 }
 
-/// A row of `EVENTS_SQL` or `MAIN_WRITES_SQL`.
+/// A row of an events query.
 fn event_row(row: &Row<'_>) -> EventRow {
     EventRow {
         id: row.number(0).unwrap_or(0),
@@ -386,8 +529,113 @@ fn notice_row(row: &Row<'_>) -> NoticeRow {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::alloc_probe::heap_of;
+
+    /// `count` commands stamped now, in a ledger with no index of its own.
+    fn recent_fixture(name: &str, count: usize) -> (PathBuf, PathBuf) {
+        let (dir, file) = events_fixture(name, 1);
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(&format!(
+            "DELETE FROM events; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {count}) \
+             INSERT INTO events (id, ts, session_id, kind, intent) \
+             SELECT i, datetime('now', 'localtime'), 's1', 'bash', 'an intent' FROM n;"
+        ))
+        .unwrap();
+        (dir, file)
+    }
+
+    fn add_event(file: &Path, id: i64, minutes_ago: i64) {
+        Connection::open(file)
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO events (id, ts, session_id, kind, is_main_checkout, checkout) VALUES \
+                 ({id}, datetime('now', 'localtime', '-{minutes_ago} minutes'), 's1', 'edit', 1, 'C:/r')"
+            ))
+            .unwrap();
+    }
+
+    fn an_hour_ago() -> String {
+        format_time(now_ms() - 60 * 60_000)
+    }
+
+    /// TC-IO-01: a poll must not sort the table into a temporary file, nor read it whole.
+    #[test]
+    fn event_queries_should_walk_the_row_ids_and_never_sort() {
+        let (dir, file) = recent_fixture("events-plan", 10);
+        let db = Connection::open(&file).unwrap();
+        for sql in [EVENTS_BACK_SQL, EVENTS_NEW_SQL, EVENTS_LAST_SQL] {
+            let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let nulls = vec![Value::Null; statement.parameter_count()];
+            let plan: Vec<String> = statement
+                .query_map(rusqlite::params_from_iter(nulls), |row| row.get(3))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert!(
+                plan.iter()
+                    .all(|step| !step.contains("TEMP B-TREE") && !step.starts_with("SCAN")),
+                "{sql}: {plan:?}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// TC-IO-02: a second read builds only what was written since the first.
+    #[test]
+    fn the_next_read_should_build_only_the_new_events() {
+        let (dir, file) = recent_fixture("events-tail", 2_000);
+        let mut source = Source::new(file.clone());
+        assert_eq!(source.event_rows(&an_hour_ago()).len(), 2_000);
+        add_event(&file, 2_001, 0);
+        let since = an_hour_ago();
+        let (rows, allocated, _) = heap_of(|| source.event_rows(&since));
+        assert_eq!((rows.len(), rows.last().unwrap().id), (2_001, 2_001));
+        assert!(allocated < 40_000, "{allocated}");
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_late_event_should_sort_into_its_place_and_an_old_one_stay_out() {
+        let (dir, file) = recent_fixture("events-late", 3);
+        let mut source = Source::new(file.clone());
+        source.event_rows(&an_hour_ago());
+        add_event(&file, 4, 30);
+        add_event(&file, 5, 90);
+        let ids: Vec<i64> = source
+            .event_rows(&an_hour_ago())
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, [4, 1, 2, 3]);
+        let writes: Vec<i64> = source
+            .main_write_rows(&an_hour_ago())
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(writes, [4]);
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A ledger started over has lower row ids than the rows already held.
+    #[test]
+    fn a_ledger_written_anew_should_be_read_anew() {
+        let (dir, file) = recent_fixture("events-anew", 50);
+        let mut source = Source::new(file.clone());
+        source.event_rows(&an_hour_ago());
+        Connection::open(&file)
+            .unwrap()
+            .execute_batch("DELETE FROM events")
+            .unwrap();
+        add_event(&file, 1, 0);
+        assert_eq!(source.event_rows(&an_hour_ago()).len(), 1);
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// `count` events, one a second: every tenth is an edit in `C:/other`, the rest are commands.
     fn events_fixture(name: &str, count: usize) -> (PathBuf, PathBuf) {

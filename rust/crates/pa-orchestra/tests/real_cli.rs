@@ -460,3 +460,70 @@ async fn one_omp_subagent_is_stopped_and_the_other_goes_on() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "talks to the real API: run by hand, rarely, with PA_REAL_CLAUDE=1"]
+async fn a_real_conductor_hands_a_one_line_job_to_a_subagent() {
+    assert!(std::env::var("PA_REAL_CLAUDE").is_ok(), "only when asked");
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-lead-{id}"));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("greeting.txt"), "hello\n").unwrap();
+    let args = ["--setting-sources", "project", "--model", "sonnet"].map(str::to_owned);
+    let service = Service::start(Config {
+        file: root.join("orchestra.json"),
+        claude: "claude".into(),
+        extra_args: args.to_vec(),
+        idle: Duration::from_mins(5),
+        omp: None,
+        sessions: None,
+    });
+    let service = service.await.unwrap();
+    unasked(&service).await;
+    let mut view = service.view();
+    let folder = project.to_string_lossy().into_owned();
+    let create = json!({ "type": "create", "name": "Cáo", "folder": folder });
+    service
+        .run(serde_json::from_value(create).unwrap())
+        .await
+        .unwrap();
+    service
+        .run(send(
+            "Đổi chữ trong greeting.txt từ hello thành xin chào.".to_owned(),
+        ))
+        .await
+        .unwrap();
+    let mut changes = service.changes();
+    let end = Instant::now() + Duration::from_mins(5);
+    let done = loop {
+        let last = view
+            .poll()
+            .into_iter()
+            .rev()
+            .find_map(|message| match message {
+                ServerMessage::Update { orchestra } => Some(orchestra),
+                _ => None,
+            });
+        if let Some(found) = last.filter(|o| {
+            o.state == OrchestraState::Idle && o.jobs.iter().any(|job| !job.state.is_active())
+        }) {
+            break found;
+        }
+        let now = service.orchestra("o1").unwrap();
+        assert_ne!(
+            now.state,
+            OrchestraState::SignedOut,
+            "claude is not signed in here"
+        );
+        let next = tokio::time::timeout_at(end, changes.changed()).await;
+        assert!(next.is_ok(), "{now:#?}");
+    };
+    eprintln!("JOBS {:#?}", done.jobs);
+    eprintln!("CHAT {:#?}", done.chat);
+    assert!(done.jobs.iter().any(|job| job.state == JobState::Done));
+    let text = std::fs::read_to_string(project.join("greeting.txt")).unwrap();
+    assert!(text.contains("xin chào"), "{text}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

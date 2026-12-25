@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::ledger::db::{EventRow, PendingRow, SessionRow};
+use crate::ledger::db::{Events, PendingRow, SessionRow};
 use crate::ledger::git::{Git, RepoScan};
 use crate::ledger::process::{RunOptions, RunResult};
 
@@ -112,8 +112,8 @@ impl TreeSource for RealGit<'_> {
         Vec::new()
     }
 
-    fn event_rows(&self, _since: &str) -> Vec<EventRow> {
-        Vec::new()
+    fn event_rows(&self, _since: &str) -> Events {
+        Events::default()
     }
 
     fn pending_rows(&self) -> Vec<PendingRow> {

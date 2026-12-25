@@ -32,10 +32,12 @@ transcript="$(ls -t "$HOME"/.claude/projects/*/"$uuid".jsonl 2>/dev/null | head 
 kill -TERM "$pid"
 for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
 kill -0 "$pid" 2>/dev/null && { echo "Claude khong chiu dung (da gui SIGTERM)"; exit 3; }
+# The mark that an agent reads this pane: nothing is typed into a session without it.
+again="tmux set-option -t '$slug' @cloud_agent 1; claude --resume $uuid; tmux set-option -u -t '$slug' @cloud_agent"
 if tmux has-session -t "=$slug" 2>/dev/null; then
-  tmux send-keys -t "=$slug:" "cd '$cwd' && claude --resume $uuid" Enter
+  tmux send-keys -t "=$slug:" "cd '$cwd' && { $again; }" Enter
 else
-  tmux new-session -d -s "$slug" -c "$cwd" "claude --resume $uuid"
+  tmux new-session -d -s "$slug" -c "$cwd" "$again"
   pane_pid="$(tmux list-panes -t "=$slug:" -F '#{pane_pid}' | head -1)"
 fi
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do

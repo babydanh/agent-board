@@ -262,7 +262,10 @@ struct EditedBy {
 
 fn edited_by(source: &dyn TreeSource, now: i64) -> EditedBy {
     let mut edited = EditedBy::default();
-    for event in source.event_rows(&format_time(now - SESSION_INTENT_WINDOW_MS)) {
+    for event in source
+        .event_rows(&format_time(now - SESSION_INTENT_WINDOW_MS))
+        .iter()
+    {
         let intent = event.intent.as_deref().map_or_default(js_trim);
         if !intent.is_empty() {
             edited

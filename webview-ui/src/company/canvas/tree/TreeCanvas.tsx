@@ -8,6 +8,7 @@ import {
   type Leaf,
   type Limb,
   onCurve,
+  rootCurves,
   shownNames,
   type Size,
   type Tree,
@@ -41,12 +42,12 @@ function taper(c: Limb['c'], from: number, to: number): string {
   return `M${[...sides[0], ...sides[1]].join('L')}Z`;
 }
 
-/** The trunk from the ground to its top, swaying as `trunkX` says. */
-function trunk(top: number, foot: number, head: number): string {
+/** A piece of the trunk from `from` up to its top, swaying as `trunkX` says. */
+function trunk(from: number, top: number, foot: number, head: number): string {
   const sides: [string[], string[]] = [[], []];
   for (let i = 0; i <= STEPS; i += 1) {
     const t = i / STEPS;
-    const y = 6 + (top - 6) * t;
+    const y = from + (top - from) * t;
     const half = (foot + (head - foot) * t) / 2;
     sides[0].push(`${trunkX(y) - half} ${y}`);
     sides[1].unshift(`${trunkX(y) + half} ${y}`);
@@ -150,6 +151,8 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
   const foot = Math.min(34, Math.max(18, 16 + tree.limbs.length * 0.7));
   const written = shownNames(tree, view, width);
   const faded = new Set(tree.limbs.filter((l) => dim(l.branch)).map((l) => l.branch.name));
+  const stem = tree.limbs.find((limb) => limb.cont);
+  const base = trunkX(tree.mainY);
   return (
     <>
       <svg width={width} height={height} viewBox={box} className="cv-tree-wood">
@@ -164,16 +167,30 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
           </radialGradient>
         </defs>
         <ellipse cx={0} cy={0} rx={420} ry={67} fill="url(#cv-ground)" />
-        {tree.limbs.map((limb) => (
-          <path
-            key={limb.branch.name}
-            className="limb"
-            data-dim={faded.has(limb.branch.name)}
-            style={{ '--face-hue': limb.hue } as CSSProperties}
-            d={taper(limb.c, limb.width * 1.7, limb.width * 0.42)}
-          />
+        {rootCurves(tree.merged).map((c, i) => (
+          <path key={i} className="root" d={taper(c, 10, 1)} />
         ))}
-        <path fill="url(#cv-trunk)" d={trunk(tree.trunkTop, foot, 7)} />
+        {tree.limbs.map(
+          (limb) =>
+            !limb.cont && (
+              <path
+                key={limb.branch.name}
+                className="limb"
+                data-dim={faded.has(limb.branch.name)}
+                style={{ '--face-hue': limb.hue } as CSSProperties}
+                d={taper(limb.c, limb.width * 1.7, limb.width * 0.42)}
+              />
+            ),
+        )}
+        <path fill="url(#cv-trunk)" d={trunk(6, tree.mainY, foot, stem ? foot * 0.62 : 7)} />
+        {stem && (
+          <path
+            className="limb"
+            data-dim={faded.has(stem.branch.name)}
+            style={{ '--face-hue': stem.hue } as CSSProperties}
+            d={trunk(tree.mainY, tree.trunkTop, foot * 0.6, 7)}
+          />
+        )}
         {tree.twigs.map((twig, i) => (
           <path
             key={i}
@@ -189,9 +206,9 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
           </g>
         ))}
         {tree.limbs.map((limb) => limb.house && <House key={limb.branch.name} limb={limb} />)}
-        <circle className="base" cx={trunkX(-6)} cy={-6} r={9} />
+        <circle className="base" cx={base} cy={tree.mainY} r={9} />
       </svg>
-      <span className="cv-base" style={at(trunkX(-6) + 14, -6)}>
+      <span className="cv-base" style={at(base + 14, tree.mainY)}>
         {tree.base}
       </span>
       {tree.limbs.map((limb) => (

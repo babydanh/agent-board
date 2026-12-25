@@ -33,8 +33,8 @@ use pa_protocol::messages::{
 use serde_json::{Value, json};
 
 use super::items::{ItemRef, Items};
-use super::timers::{TimerHub, Tracker, Writer};
-use super::{Abort, Catalog, Ports, RosterView, SessionView, WorkItemService};
+use super::timers::{TimerHub, TimerKind, Tracker, Writer};
+use super::{Abort, Catalog, Ports, RUN_PROGRESS_MS, RosterView, SessionView, WorkItemService};
 
 /// What every part of the service shares and never swaps.
 pub(super) struct Core {
@@ -91,6 +91,10 @@ pub(super) struct WorkItemFields {
 }
 
 /// Everything the service holds that changes.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one fact or one armed timer"
+)]
 pub(super) struct State {
     pub core: Arc<Core>,
     pub items: Items,
@@ -119,6 +123,8 @@ pub(super) struct State {
     /// Starts selected items once; queued items here reserve their scheduler slots.
     pub in_flight: Vec<(String, SchedulerDecision)>,
     pub hold_retry_pending: bool,
+    /// A publish of run progress is armed.
+    pub run_progress_pending: bool,
     /// Judge turns in flight by item id: the run that may still apply, and the handle that aborts it.
     pub judge_runs: HashMap<String, (u64, Abort)>,
     pub judge_seq: u64,
@@ -171,6 +177,7 @@ impl State {
             held: HashMap::new(),
             in_flight: Vec::new(),
             hold_retry_pending: false,
+            run_progress_pending: false,
             judge_runs: HashMap::new(),
             judge_seq: 0,
             conflict_reports: HashMap::new(),
@@ -216,6 +223,15 @@ impl State {
     /// `ports.publish(this.snapshot())`: the folder's state as the wire carries it.
     pub(super) fn publish_state(&self) {
         self.core.ports.publish(self.state_json());
+    }
+
+    /// Publishes what running sessions report, at most once each `RUN_PROGRESS_MS`: the
+    /// state is large, so it is not even built for each report.
+    pub(super) fn publish_run_progress(&mut self) {
+        if std::mem::replace(&mut self.run_progress_pending, true) {
+            return;
+        }
+        self.core.hub.arm(RUN_PROGRESS_MS, TimerKind::RunProgress);
     }
 
     /// `{message, archived, settings}`.

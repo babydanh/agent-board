@@ -39,6 +39,9 @@ use super::timeline::{self, event_of};
 use super::tool_usage;
 use super::view::{self, ViewInput, content_digest, spam_rule};
 
+/// How long a background refresh waits for others to join it.
+const COALESCE: Duration = Duration::from_secs(1);
+
 /// Longest wait for Node's answer to a reverse call.
 const REVERSE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -89,6 +92,8 @@ struct State {
     overlap_current: Option<String>,
     /// Digest of the last view notified.
     last_content: Option<[u8; 32]>,
+    /// A background refresh is waiting to start.
+    refresh_asked: bool,
     refresh_count: u64,
     applied_count: u64,
     tool_usage_error: String,
@@ -294,9 +299,15 @@ impl Inner {
         }
     }
 
+    /// Refreshes shortly; everything that asks before it starts is served by that one.
     fn refresh_in_background(self: &Arc<Self>) {
+        if std::mem::replace(&mut self.state().refresh_asked, true) {
+            return;
+        }
         let inner = Arc::clone(self);
         tokio::spawn(async move {
+            tokio::time::sleep(COALESCE).await;
+            inner.state().refresh_asked = false;
             inner.refresh(false).await;
         });
     }
@@ -342,6 +353,8 @@ impl Inner {
             .unwrap_or_default();
         let extra = self.extra_repo_paths().await;
         let repos = recent_repos(&events, &extra);
+        // Held rows are not kept across the awaits below: the next read would copy them all.
+        drop(events);
         let mut reads = Vec::new();
         for repo in &repos {
             let pending = self.refresh_git(repo, false).await;
@@ -365,8 +378,12 @@ impl Inner {
         };
         let overlaps = self.overlap_snapshots(&scanned);
         let merge_blocks = self.merge_blocks(&scanned, now).await;
-        let rows = self.rows(day_start).await;
+        let rows = self.rows(day_start.clone()).await;
         let folder_of = self.folder_tags(&scanned).await;
+        let events = self
+            .db(move |source| source.event_rows(&day_start))
+            .await
+            .unwrap_or_default();
         view::build(ViewInput {
             now_ms: now,
             database: rows.database,
@@ -669,6 +686,11 @@ impl Inner {
 
     // ── Members ──
 
+    /// The one reader of activity.db.
+    pub(crate) fn source(&self) -> Arc<Mutex<Source>> {
+        Arc::clone(&self.source)
+    }
+
     /// Where this ledger reads and what it runs (the projects tree reads the same database).
     pub(crate) fn config(&self) -> &LedgerConfig {
         &self.config
@@ -958,6 +980,30 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["feat"]
         );
+    }
+
+    /// TC-IO-03: each repo read that finishes asks for a refresh; together they make one.
+    #[tokio::test]
+    async fn refreshes_asked_together_should_run_once() {
+        let config = LedgerConfig {
+            db: std::env::temp_dir().join("pa-ledger-svc-none/activity.db"),
+            git: Git::new(vec!["git".to_owned()]),
+            python: vec!["python".to_owned()],
+            who_script: PathBuf::new(),
+            overlap_script: PathBuf::new(),
+            tool_usage_script: PathBuf::new(),
+            tool_usage_file: PathBuf::new(),
+            poll: Duration::from_secs(10),
+        };
+        let inner = Inner::new(Hub::default(), config);
+        for _ in 0..20 {
+            inner.refresh_in_background();
+        }
+        tokio::time::sleep(COALESCE * 2).await;
+        assert_eq!(inner.state().refresh_count, 1);
+        inner.refresh_in_background();
+        tokio::time::sleep(COALESCE * 2).await;
+        assert_eq!(inner.state().refresh_count, 2);
     }
 
     #[test]

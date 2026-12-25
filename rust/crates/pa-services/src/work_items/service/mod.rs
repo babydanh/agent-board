@@ -87,6 +87,8 @@ const CLAUDE_PROGRESS_MS: u64 = 1000;
 const GRACE_MS: u64 = WORK_ITEM_GRACE_MS;
 /// The wait before a held item is tried again.
 const HOLD_RETRY_MS: u64 = WORK_ITEM_HOLD_RETRY_MS;
+/// How long a run's progress waits, so that many reports build and send the state once.
+const RUN_PROGRESS_MS: u64 = 1_000;
 
 /// The loop that runs the status pass: whether one is running and the id of the newest one.
 struct PassLoop {
@@ -339,6 +341,11 @@ impl WorkItemService {
             TimerKind::HoldRetry => {
                 self.st().hold_retry_pending = false;
                 self.kick();
+            }
+            TimerKind::RunProgress => {
+                let mut st = self.st();
+                st.run_progress_pending = false;
+                st.publish_state();
             }
             TimerKind::ClaudeProgress => {
                 self.core
