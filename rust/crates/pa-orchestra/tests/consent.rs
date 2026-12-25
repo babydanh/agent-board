@@ -865,3 +865,19 @@ fn a_hand_chosen_part_that_waited_for_a_place_is_not_held_back_by_memory() {
     all[0].set_home_short(true);
     assert_eq!(hand_out(&mut all, 3, 5).len(), 1);
 }
+
+#[test]
+fn a_part_that_stays_here_says_why_and_is_still_this_computers_to_start() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    let id = job(&c, "Chạy test").id;
+    let why = (id, String::new(), "Việc nhẹ, máy nhà còn chỗ".to_owned());
+    let words = written(&c.approve(&plan, &[why], 2).unwrap());
+    let here = job(&c, "Chạy test");
+    assert_eq!(
+        (here.machine.as_deref(), here.reason.as_deref()),
+        (None, Some("Việc nhẹ, máy nhà còn chỗ"))
+    );
+    assert!(!words.contains("máy khác"), "{words}");
+}

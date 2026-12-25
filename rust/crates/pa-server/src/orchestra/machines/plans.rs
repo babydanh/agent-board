@@ -404,6 +404,10 @@ impl Routes {
         let mut records = Vec::new();
         for group in placed {
             let Some(machine) = group.machine else {
+                // Its card says why it is here while it waits.
+                for job in group.job_ids {
+                    remote.push((job, String::new(), group.reason.clone()));
+                }
                 continue;
             };
             let project = project

@@ -557,7 +557,7 @@
   opacity: 0.6;
 }
 .cv-wire[data-project='true'] .cv-edge {
-  stroke: color-mix(in srgb, var(--color-status-active) 60%, var(--color-panel));
+  stroke: color-mix(in srgb, var(--color-status-active) 30%, var(--color-panel));
   stroke-width: 3;
   opacity: 1;
 }
@@ -2184,7 +2184,7 @@
   }
 }
 
-/* A long dialog is cut at its edge, as the mock-up's: a fade would let the page show through it. */
-.company-ui dialog.cv-dialog:is([data-fade-top], [data-fade-bottom]) {
+/* A long window is cut at its edge, as the mock-up's: a fade would let the page show through it. */
+.company-ui :is(dialog.cv-dialog, .cv-plan):is([data-fade-top], [data-fade-bottom]) {
   mask-image: none;
 }

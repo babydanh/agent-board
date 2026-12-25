@@ -332,6 +332,8 @@ impl Conductor {
 
     /// The user pressed run. `remote`: (job id, machine, why) of the parts that run elsewhere.
     ///
+    /// `remote` is where each part was put and why; an empty machine is this computer.
+    ///
     /// # Errors
     /// The plan is not the one that waits: another came, or it was already answered.
     pub fn approve(
@@ -343,11 +345,14 @@ impl Conductor {
         let plan = self.answer_plan(plan_id)?;
         for (job_id, machine, why) in remote {
             if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == *job_id) {
-                job.wire.machine = Some(machine.clone());
+                job.wire.machine = Some(machine.clone()).filter(|name| !name.is_empty());
                 job.wire.reason = Some(why.clone());
             }
         }
-        let away = |id: &str| remote.iter().any(|(job_id, ..)| job_id == id);
+        let away = |id: &str| {
+            let mut placed = remote.iter().filter(|(job_id, ..)| job_id == id);
+            placed.any(|(_, machine, _)| !machine.is_empty())
+        };
         let quoted = |here: bool| {
             let parts = plan.parts.iter().filter(|part| away(&part.job_id) != here);
             let names: Vec<String> = parts.map(|part| format!("\"{}\"", part.title)).collect();
