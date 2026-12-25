@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { OrchestraQuietSession } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
+import { whenOpen } from './signIn.js';
 import { quietText, sizeText } from './tidyList.js';
 
 interface ListProps {
@@ -60,7 +61,14 @@ export function QuietSessions({ client }: { client: OrchestraClient }) {
     setTicked(new Set());
     if (!result.ok) setMessage(result.message);
   }, [client]);
-  useEffect(() => void load(), [load]);
+  useEffect(
+    () =>
+      whenOpen(client, () => {
+        setMessage('');
+        void load();
+      }),
+    [client, load],
+  );
   const tick = (id: string) =>
     setTicked((now) => {
       const next = new Set(now);

@@ -11,6 +11,7 @@ import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { Dialog } from './Dialog.js';
 import { QuietSessions } from './QuietSessions.js';
+import { whenOpen } from './signIn.js';
 import { removeLabel, sizeText, splitLeftovers } from './tidyList.js';
 
 interface Props {
@@ -43,7 +44,7 @@ function useTidy(client: OrchestraClient) {
     },
     [client],
   );
-  useEffect(() => void load(''), [load]);
+  useEffect(() => whenOpen(client, () => void load('')), [client, load]);
   const toggle = (path: string) =>
     setState((now) => {
       const spared = new Set(now.spared);

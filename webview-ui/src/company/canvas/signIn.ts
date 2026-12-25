@@ -19,14 +19,22 @@ export function askEngines(client: Asker, tell: Tell): void {
   });
 }
 
-/** Asks each time the line to the engine opens: asked any earlier, the request is never sent. */
-export function watchSignIn(client: Asker, tell: Tell): () => void {
+/** Runs `ask` each time the line to the engine opens: asked any earlier, a request is never
+ *  sent, and one lost with the line is asked again. */
+export function whenOpen(
+  client: Pick<OrchestraClient, 'getState' | 'subscribe'>,
+  ask: () => void,
+): () => void {
   let open = false;
   const look = () => {
     const now = client.getState().connection === 'open';
-    if (now && !open) askEngines(client, tell);
+    if (now && !open) ask();
     open = now;
   };
   look();
   return client.subscribe(look);
+}
+
+export function watchSignIn(client: Asker, tell: Tell): () => void {
+  return whenOpen(client, () => askEngines(client, tell));
 }

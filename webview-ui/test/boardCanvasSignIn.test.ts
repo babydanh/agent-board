@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { OrchestraEngineInfo } from '../../core/src/orchestra.js';
-import { engineWords, watchSignIn } from '../src/company/canvas/signIn.js';
+import { engineWords, watchSignIn, whenOpen } from '../src/company/canvas/signIn.js';
 import { SignInLine } from '../src/company/canvas/SignInNote.js';
 
 const claude = (more: Partial<OrchestraEngineInfo> = {}): OrchestraEngineInfo => ({
@@ -61,5 +61,30 @@ describe('what Settings says of an engine', () => {
     expect(engineWords(claude({ version: '2.1.0' }))).toBe('2.1.0');
     expect(engineWords(claude({ signedOut: true, note: 'Chưa đăng nhập' }))).toBe('Chưa đăng nhập');
     expect(engineWords(claude({ installed: false }))).toBe('chưa cài');
+  });
+});
+
+describe('a list the clean-up window asks for', () => {
+  it('is asked each time the line opens, never while it is down, and no more once closed', () => {
+    let connection = 'lost';
+    const listeners = new Set<() => void>();
+    const client = {
+      getState: () => ({ connection }),
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    } as unknown as Parameters<typeof whenOpen>[0];
+    const ask = vi.fn();
+    const stop = whenOpen(client, ask);
+    const at = (next: string) => {
+      connection = next;
+      for (const listener of listeners) listener();
+      return ask.mock.calls.length;
+    };
+    expect(ask).not.toHaveBeenCalled();
+    expect([at('open'), at('open'), at('lost'), at('open')]).toEqual([1, 1, 1, 2]);
+    stop();
+    expect([at('lost'), at('open')]).toEqual([2, 2]);
   });
 });
