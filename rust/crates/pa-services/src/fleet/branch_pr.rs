@@ -1,5 +1,5 @@
 //! `branchPullRequests.ts` and `fleetBranchStatus.ts`: GitHub PR state per branch through
-//! `gh` (cached, a few calls per cycle) and the local branch actions, argv only.
+//! `gh` (one cached list for each repository) and the local branch actions, argv only.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::{Value, json};
-use tokio::sync::OnceCell;
 
 use super::cloud::futures_join;
 use super::js::slice_utf16;
@@ -17,10 +16,11 @@ use crate::ledger::process::{RunOptions, RunResult, run};
 use crate::library::jsre::re;
 
 const PR_CACHE: Duration = Duration::from_mins(5);
-const PR_MAX_CALLS_PER_CYCLE: usize = 12;
+const PR_LIST_LIMIT: &str = "100";
 const GH_TIMEOUT: Duration = Duration::from_secs(10);
 const GH_MAX_BYTES: usize = 64 * 1024;
-const GH_FIELDS: &str = "number,state,isDraft,reviewDecision,url,statusCheckRollup";
+const GH_FIELDS: &str = "headRefName,number,state,isDraft,reviewDecision,url,statusCheckRollup";
+const GH_LIST_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -236,105 +236,103 @@ pub(crate) fn parse_pull_request(stdout: &str) -> Option<Value> {
     }))
 }
 
-type Lookup = Arc<OnceCell<Option<Value>>>;
+/// The PR of each branch that has one, newest first as `gh` lists them.
+type Branches = Arc<HashMap<String, Value>>;
+type RepoCache = Arc<tokio::sync::Mutex<Option<(Instant, Branches)>>>;
 
-/// `createFleetPullRequestLookup`: per Rust host process.
-#[derive(Default)]
+/// `createFleetPullRequestLookup`: per Rust host process. One list for each repository, however
+/// many branches and worktrees ask about it.
 pub(crate) struct PullRequests {
-    cache: Mutex<HashMap<String, (Instant, Option<Value>)>>,
-    in_flight: Mutex<HashMap<String, Lookup>>,
+    program: String,
+    repos: Mutex<HashMap<String, RepoCache>>,
+}
+
+impl Default for PullRequests {
+    fn default() -> Self {
+        Self::with_program("gh".to_owned())
+    }
 }
 
 impl PullRequests {
-    async fn query_gh(repo: &str, branch: &str) -> Option<Value> {
+    fn with_program(program: String) -> Self {
+        Self {
+            program,
+            repos: Mutex::default(),
+        }
+    }
+
+    async fn query_gh(&self, repo: &str) -> HashMap<String, Value> {
         let argv: Vec<String> = [
-            "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", GH_FIELDS,
-            "--repo", repo,
+            "pr",
+            "list",
+            "--state",
+            "all",
+            "--limit",
+            PR_LIST_LIMIT,
+            "--json",
+            GH_FIELDS,
+            "--repo",
+            repo,
         ]
         .iter()
         .map(|word| (*word).to_owned())
         .collect();
-        let result = run_local("gh", &argv, None, GH_TIMEOUT, GH_MAX_BYTES, &[0]).await;
+        let result = run_local(
+            &self.program,
+            &argv,
+            None,
+            GH_TIMEOUT,
+            GH_LIST_MAX_BYTES,
+            &[0],
+        )
+        .await;
         if !result.ok || result.timed_out || result.truncated {
-            return None;
+            return HashMap::new();
         }
-        parse_pull_request(&result.stdout)
+        by_branch(&result.stdout)
     }
 
-    /// `lookupMany`: at most 12 new gh calls; the rest of the cycle reads as no PR.
+    /// The repository's list, read again only past `PR_CACHE`; a failure waits as long.
+    async fn branches(&self, repo: &str) -> Branches {
+        let cache = Arc::clone(lock(&self.repos).entry(repo.to_lowercase()).or_default());
+        // Held while `gh` runs: whoever asks meanwhile gets the same answer.
+        let mut held = cache.lock().await;
+        if let Some((at, branches)) = held.as_ref()
+            && at.elapsed() < PR_CACHE
+        {
+            return Arc::clone(branches);
+        }
+        let branches = Arc::new(self.query_gh(repo).await);
+        *held = Some((Instant::now(), Arc::clone(&branches)));
+        branches
+    }
+
+    /// `lookupMany`: one answer for each query, in order.
     pub(crate) async fn lookup_many(
         self: &Arc<Self>,
         queries: &[(String, String)],
     ) -> Vec<Option<Value>> {
-        let mut launched = 0;
-        let mut by_key: HashMap<String, Lookup> = HashMap::new();
-        for (repo, branch) in queries {
-            let Some((repo, branch)) = checked_query(repo, branch) else {
-                continue;
-            };
-            let key = format!("{}\u{0}{branch}", repo.to_lowercase());
-            if by_key.contains_key(&key) {
-                continue;
-            }
-            let cached = lock(&self.cache)
-                .get(&key)
-                .filter(|(at, _)| at.elapsed() < PR_CACHE)
-                .map(|(_, value)| value.clone());
-            if let Some(value) = cached {
-                by_key.insert(key, Arc::new(OnceCell::new_with(Some(value))));
-                continue;
-            }
-            if let Some(current) = lock(&self.in_flight).get(&key).cloned() {
-                by_key.insert(key, current);
-                continue;
-            }
-            if launched >= PR_MAX_CALLS_PER_CYCLE {
-                by_key.insert(key, Arc::new(OnceCell::new_with(Some(None))));
-                continue;
-            }
-            launched += 1;
-            let cell: Lookup = Arc::new(OnceCell::new());
-            lock(&self.in_flight).insert(key.clone(), Arc::clone(&cell));
-            let (me, task_cell, task_key) = (Arc::clone(self), Arc::clone(&cell), key.clone());
-            // Detached, so a caller that goes away cannot leave the key in flight forever.
-            tokio::spawn(async move {
-                let value = Self::query_gh(&repo, &branch).await;
-                lock(&me.cache).insert(task_key.clone(), (Instant::now(), value.clone()));
-                let _ = task_cell.set(value);
-                let mut in_flight = lock(&me.in_flight);
-                if in_flight
-                    .get(&task_key)
-                    .is_some_and(|current| Arc::ptr_eq(current, &task_cell))
-                {
-                    in_flight.remove(&task_key);
-                }
-            });
-            by_key.insert(key, cell);
-        }
-        let waits = queries.iter().map(|(repo, branch)| {
-            let cell = checked_query(repo, branch).and_then(|(repo, branch)| {
-                by_key
-                    .get(&format!("{}\u{0}{branch}", repo.to_lowercase()))
-                    .cloned()
-            });
-            async move {
-                match cell {
-                    Some(cell) => wait_cell(&cell).await,
-                    None => None,
-                }
-            }
-        });
-        futures_join(waits).await
+        futures_join(queries.iter().map(|(repo, branch)| async move {
+            let (repo, branch) = checked_query(repo, branch)?;
+            self.branches(&repo).await.get(&branch).cloned()
+        }))
+        .await
     }
 }
 
-async fn wait_cell(cell: &OnceCell<Option<Value>>) -> Option<Value> {
-    loop {
-        if let Some(value) = cell.get() {
-            return value.clone();
+/// The newest PR of each head branch in a `gh pr list`.
+fn by_branch(stdout: &str) -> HashMap<String, Value> {
+    let rows: Vec<Value> = serde_json::from_str(stdout).unwrap_or_default();
+    let mut found = HashMap::new();
+    for row in rows {
+        let Some(branch) = row.get("headRefName").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(pull) = parse_pull_request(&json!([row]).to_string()) {
+            found.entry(branch.to_owned()).or_insert(pull);
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    found
 }
 
 /// `collectFleetBranchPullRequests`: local branches (with their PR) and cloud branches with a PR.
@@ -617,5 +615,47 @@ pub(crate) async fn branch_action(
             .map(drop)
             .ok_or("Không xóa được nhánh remote.")
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod pr_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// TC-IO-06: one `gh pr list` for a repository however many branches, then none for a while.
+    #[tokio::test]
+    async fn branches_of_one_repository_should_be_read_with_one_call() {
+        let dir = std::env::temp_dir().join(format!(
+            "pa-fleet-gh-{}",
+            pa_os::system::random_uuid().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gh = dir.join("gh");
+        let log = dir.join("calls");
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> {}\necho '[{{\"headRefName\":\"one\",\"number\":7,\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/7\"}}]'\n",
+            log.display()
+        );
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let lookup = Arc::new(PullRequests::with_program(
+            gh.to_string_lossy().into_owned(),
+        ));
+        let queries: Vec<(String, String)> = (0..30)
+            .map(|n| ("o/r".to_owned(), format!("b{n}")))
+            .chain([("o/r".to_owned(), "one".to_owned())])
+            .collect();
+        let found = lookup.lookup_many(&queries).await;
+        assert_eq!(
+            found[30].as_ref().map(|pr| pr["number"].clone()),
+            Some(json!(7))
+        );
+        assert_eq!(found[0], None);
+        lookup.lookup_many(&queries).await;
+        let calls = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(calls.lines().count(), 1, "{calls}");
     }
 }
