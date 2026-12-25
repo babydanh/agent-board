@@ -775,7 +775,7 @@ impl Service {
         let idle = i64::try_from(self.config.idle.as_millis()).unwrap_or(i64::MAX);
         let live: Vec<String> = {
             let state = lock(&self.state);
-            let live = state.conductors.iter().filter(|c| c.has_process());
+            let live = state.conductors.iter().filter(|c| c.needs_time());
             live.map(|c| c.id().to_owned()).collect()
         };
         for id in live {

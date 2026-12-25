@@ -216,8 +216,10 @@ and 375 (outside the repository).
   - Done in the page: timers that ask the engine skip a hidden window (`whileSeen`), effects are not played. Closing the window already destroys the webview and keeps the engine, and `waiting.rs` still notifies. NOT done: `MemoryUsageTargetLevel`, which needs a COM call in `unsafe` code of the Windows-only desktop app; the workspace forbids `unsafe` there and it cannot be built on this machine.
 
 ## Light on memory, sleeps by itself, works with the cloud (NGU.md)
-- [ ] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
-- [ ] 8.2 News from other machines: one wake, batched, kept over a restart. Criterion: red tests
+- [x] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
+  - Done: `cargo test -p pa-orchestra` 164 passed, `cargo test -p pa-server` 396 passed, `vitest run` 191 files / 2134 tests, clippy, `tsc -b`, `eslint`, all exit 0 (6 Rust and 1 web test red first).
+- [x] 8.2 News from other machines: one wake, batched, kept over a restart. Criterion: red tests
+  - Done: same runs; `news_that_comes_close_together_wakes_it_once`, `news_not_yet_heard_survives_a_restart_and_heard_news_does_not_come_again`. News is gathered for 5 s. If the program leaves before saying it has the news, it goes out again with the next message or after a restart. The existing test of a part ending elsewhere now lets the 5 s pass (the behaviour asked for changed).
 - [ ] 8.3 At most 3 conductor programs at once (Settings). Criterion: red tests
 - [ ] 8.4 Free memory in route.rs, threshold in Settings (4 GB). Criterion: red tests
 - [ ] 8.5 Lean or full tool set per conductor, names only; memory of both trees measured. Criterion: red tests and numbers

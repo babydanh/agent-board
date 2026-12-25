@@ -255,6 +255,9 @@ pub struct Orchestra {
     /// The model it was started with; without it, the program's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// It has nothing to do on this computer and no program runs; a message wakes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asleep: bool,
     /// A question from the conductor itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,

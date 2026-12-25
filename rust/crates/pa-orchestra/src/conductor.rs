@@ -24,6 +24,7 @@ mod places;
 pub use places::hand_out;
 mod history;
 mod mail;
+mod news;
 mod one_job;
 mod remote;
 
@@ -114,6 +115,9 @@ pub struct Saved {
     /// The plan that waits for the user's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<Plan>,
+    /// What ended elsewhere and the conductor has not been told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    news: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -174,6 +178,7 @@ pub struct Conductor {
     mode: Option<String>,
     consent: consent::Consent,
     places: places::Places,
+    news: news::News,
 }
 
 impl Conductor {
@@ -210,6 +215,7 @@ impl Conductor {
             talk: Vec::new(),
             mode: None,
             plan: None,
+            news: Vec::new(),
         })
     }
 
@@ -283,6 +289,7 @@ impl Conductor {
             mode: saved.mode,
             consent: consent::Consent::waiting(plan),
             places: places::Places::default(),
+            news: news::News::kept(saved.news),
         }
     }
 
@@ -306,6 +313,7 @@ impl Conductor {
             talk: self.talk.clone(),
             mode: self.mode.clone(),
             plan: self.consent.pending().cloned(),
+            news: self.news.waiting.clone(),
         }
     }
 
@@ -365,6 +373,7 @@ impl Conductor {
         self.account = account;
         self.session = None;
         // The plan was made in the conversation that is left behind.
+        self.news.clear();
         self.drop_waiting_plan();
         self.error = None;
         self.signed_out = false;
@@ -400,6 +409,7 @@ impl Conductor {
         self.ended.clear();
         self.follows.clear();
         self.forget_consent();
+        self.news.clear();
         // Messages of the old talk must not reach a new child of the same name.
         self.talk.clear();
         self.changed();
@@ -482,6 +492,7 @@ impl Conductor {
             machine: None,
             mode: self.mode.clone(),
             model: self.model.clone(),
+            asleep: self.asleep(),
             ask: self.ask_of(None),
             plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
@@ -529,6 +540,20 @@ impl Conductor {
         } else {
             OrchestraState::Idle
         }
+    }
+
+    /// Whether the program here has something to do: parts elsewhere go on without it.
+    fn keeps_process(&self) -> bool {
+        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state.is_active();
+        self.process.as_ref().is_some_and(|p| p.busy)
+            || !self.queued.is_empty()
+            || !self.asks.is_empty()
+            || self.jobs.iter().any(here)
+    }
+
+    fn asleep(&self) -> bool {
+        let quiet = self.error.is_none() && !self.signed_out && !self.keeps_process();
+        self.process.is_none() && self.session.is_some() && quiet
     }
 
     fn is_active(&self) -> bool {
@@ -601,10 +626,16 @@ impl Conductor {
         }
         self.error = None;
         self.signed_out = false;
+        // News a program left without goes out with the next word of the user.
+        if self.process.is_none() {
+            self.news.again();
+        }
+        let mut effects = self.tell_news();
         let text = clip(text, MAX_CHAT_BYTES);
         self.say(ChatBody::User { text }, now);
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
-        Ok(self.deliver(line.to_string()))
+        effects.extend(self.deliver(line.to_string()));
+        Ok(effects)
     }
 
     /// Finished jobs belong to the turn before; planned ones may still come.
@@ -725,6 +756,7 @@ impl Conductor {
     pub fn stop(&mut self, now: i64) -> Vec<Effect> {
         // What the user stopped needs a new press.
         self.forget_consent();
+        self.news.clear();
         // What waits for a machine elsewhere must not start after this.
         for job in &mut self.jobs {
             if job.wire.machine.is_some() && job.wire.state == JobState::Wait {
@@ -776,7 +808,10 @@ impl Conductor {
 
     /// Time passes: closes a process idle for `idle_ms`, and stops one that does not leave.
     pub fn tick(&mut self, now: i64, idle_ms: i64) -> Vec<Effect> {
-        let active = self.is_active();
+        if self.news.due(now) {
+            return self.tell_news();
+        }
+        let active = self.keeps_process();
         let Some(process) = &mut self.process else {
             return Vec::new();
         };
@@ -811,13 +846,14 @@ impl Conductor {
         let Some(process) = self.process.take_if(|p| p.generation == generation) else {
             return Vec::new();
         };
-        let jobs_ran = self.jobs.iter().any(|job| job.wire.state.is_active());
+        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state.is_active();
+        let jobs_ran = self.jobs.iter().any(here);
         let unanswered = process.busy || !process.unconfirmed.is_empty();
         let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
         let detail = detail.trim();
         let gap = if detail.is_empty() { "" } else { ": " };
         let why = format!("{ENDED_EARLY}{gap}{detail}");
-        for job in self.jobs.iter_mut().filter(|j| j.wire.state.is_active()) {
+        for job in self.jobs.iter_mut().filter(|j| here(j)) {
             job.blame(Some(&why));
         }
         self.end_all(JobState::Failed, now);
@@ -918,6 +954,9 @@ impl Conductor {
         if let Some(process) = &mut self.process {
             process.busy = true;
             process.unconfirmed.clear();
+        }
+        if self.news.heard() {
+            self.changed();
         }
         if std::mem::take(&mut self.taken) {
             self.changed();

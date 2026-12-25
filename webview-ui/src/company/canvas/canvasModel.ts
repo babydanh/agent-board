@@ -373,7 +373,10 @@ export const conductorFaceId = (id: string, jobId?: string): string =>
   jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
 
 function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
-  const { mood, label } = CONDUCTOR_FACE[conductor.state];
+  const { mood, label } =
+    conductor.asleep === true
+      ? { mood: 'sleep' as const, label: 'ngủ' }
+      : CONDUCTOR_FACE[conductor.state];
   const cloud = conductor.machine !== undefined;
   const lastLine = [...conductor.chat].reverse().find((line) => line.kind !== 'job');
   const face = (id: string, extra: Omit<CanvasFace, 'id' | 'cloud' | 'selected'>): CanvasFace => ({

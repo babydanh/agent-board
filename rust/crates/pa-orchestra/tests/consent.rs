@@ -202,13 +202,12 @@ fn a_part_on_another_machine_shows_its_text_and_its_end_is_told_to_the_conductor
     assert_eq!(running.state, JobState::Run);
     assert_eq!(running.tail, ["12 test qua"]);
     assert_eq!(running.branch.as_deref(), Some("cloud/danh3-x"));
-    let words = written(&c.remote(&there(&id, JobState::Done, "xong"), 5));
+    assert_eq!(c.remote(&there(&id, JobState::Done, "xong"), 5), []);
+    let words = written(&c.tick(10_000, 60_000));
     assert!(words.contains("cloud/danh3-x"), "{words}");
     assert_eq!(job(&c, "Chạy test").state, JobState::Done);
-    assert!(
-        c.remote(&there(&id, JobState::Done, ""), 6).is_empty(),
-        "told once"
-    );
+    c.remote(&there(&id, JobState::Done, ""), 6);
+    assert_eq!(c.tick(20_000, 60_000), [], "told once");
 }
 
 #[test]
@@ -674,4 +673,77 @@ fn the_chosen_model_stays_when_the_users_own_rule_asks() {
     let ask = asked.unwrap_or_else(|| panic!("nothing asked"));
     let words = written(&c.answer(&ask.id, &["allow".to_owned()]).unwrap_or_default());
     assert!(words.contains("haiku"), "{words}");
+}
+
+// ---- sleeping while there is nothing to do here, and news from elsewhere ----
+
+/// The program left after its idle minute, with the part still at work elsewhere.
+fn asleep() -> (Conductor, String) {
+    let (mut c, generation, id) = pressed();
+    feed(&mut c, generation, &init());
+    feed(&mut c, generation, &done());
+    c.remote(&there(&id, JobState::Run, "đang test"), 4);
+    assert!(!c.tick(100_000, 60_000).is_empty(), "it closes");
+    assert_eq!(c.exited(generation, "", 100_001), []);
+    (c, id)
+}
+
+fn init() -> Value {
+    json!({ "type": "system", "subtype": "init", "session_id": "s1" })
+}
+
+#[test]
+fn it_sleeps_while_only_other_machines_work() {
+    let (c, _) = asleep();
+    let view = c.view();
+    assert!(view.asleep && !c.has_process());
+    assert_eq!(view.error, None);
+    assert_eq!(job(&c, "Chạy test").state, JobState::Run);
+    assert!(!view.chat.is_empty(), "what it said is still read");
+}
+
+#[test]
+fn a_message_wakes_it_in_the_same_conversation() {
+    let (mut c, _) = asleep();
+    let effects = c.send("Sao rồi", None, 100_002).unwrap_or_default();
+    let resumed = matches!(&effects[0], Effect::Spawn { resume: Some(s), .. } if s == "s1");
+    assert!(resumed, "{effects:?}");
+    assert!(!c.view().asleep);
+}
+
+#[test]
+fn news_that_comes_close_together_wakes_it_once() {
+    let (mut c, id) = asleep();
+    assert_eq!(c.remote(&there(&id, JobState::Done, "xong"), 100_010), []);
+    assert_eq!(c.tick(100_011, 60_000), [], "more may be on its way");
+    let effects = c.tick(110_000, 60_000);
+    assert!(
+        matches!(effects.first(), Some(Effect::Spawn { .. })),
+        "{effects:?}"
+    );
+    assert!(written(&effects).contains("cloud/danh3-x"));
+    assert_eq!(c.tick(120_000, 60_000), [], "told once");
+}
+
+#[test]
+fn news_not_yet_heard_survives_a_restart_and_heard_news_does_not_come_again() {
+    let (mut c, id) = asleep();
+    c.remote(&there(&id, JobState::Done, "xong"), 100_010);
+    let mut again = Conductor::restore(c.saved());
+    let effects = again.tick(200_000, 60_000);
+    assert!(written(&effects).contains("cloud/danh3-x"), "{effects:?}");
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    feed(&mut again, *generation, &init());
+    let mut third = Conductor::restore(again.saved());
+    assert_eq!(third.tick(300_000, 60_000), []);
+}
+
+#[test]
+fn what_the_user_stopped_does_not_wake_it() {
+    let (mut c, id) = asleep();
+    c.remote(&there(&id, JobState::Done, "xong"), 100_010);
+    c.stop(100_011);
+    assert_eq!(c.tick(200_000, 60_000), []);
 }

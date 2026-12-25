@@ -120,6 +120,8 @@ export interface Orchestra {
   model?: string;
   /** Where its children run: "home", "cloud" or a machine; without it, the app picks. */
   mode?: string;
+  /** It has nothing to do on this computer and no program runs; a message wakes it. */
+  asleep?: boolean;
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
   /** The parts that wait for the user to press run; no child starts before. */
