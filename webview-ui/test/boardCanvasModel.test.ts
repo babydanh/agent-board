@@ -84,6 +84,34 @@ describe('buildCanvas', () => {
     ]);
   });
 
+  it('frames a conductor by its own folder, not by the workspace above it', () => {
+    const at = (id: string, folder: string) =>
+      ({
+        id,
+        name: id,
+        folder,
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      }) as unknown as Orchestra;
+    const framed = (conductors: Orchestra[], more: ReturnType<typeof node>[] = []) =>
+      build({ nodes: [...tree, ...more], conductors })
+        .filter((group) => group.items.length > 0)
+        .map((group) => [group.name, group.project ?? group.id]);
+    // A plain folder that holds several projects: each gets a frame, under the workspace's entry.
+    expect(framed([at('a', 'V:/work/shop/LamThem'), at('b', 'V:\\work\\shop\\test')])).toEqual([
+      ['LamThem', 'shop'],
+      ['test', 'shop'],
+    ]);
+    // The workspace itself, and a linked worktree of it, stay in its own frame.
+    const own = [at('a', 'V:/work/shop'), at('b', 'V:/work/shop/.claude/worktrees/x')];
+    expect(framed(own)).toEqual([['shop', 'shop']]);
+    // A workspace that is one repository keeps its subfolders.
+    const repo = node('r', 'repository', 'shop-folder', { path: 'V:/work/shop' });
+    expect(framed([at('a', 'V:/work/shop/packages/x')], [repo])).toEqual([['shop', 'shop']]);
+  });
+
   it('draws a session with its state, model and last live line', () => {
     const state = emptyCompanyState();
     state.sessions['s1'] = session({ id: 's1', effectiveModel: 'anthropic/claude-opus-5.6:high' });

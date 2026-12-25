@@ -519,6 +519,24 @@ function emptyDraft(id: string, name: string, root: ProjectTreeBranch | null): D
   return { group, families: [], works: [] };
 }
 
+/**
+ * Whether `folder` only lies inside a Project's folder that is a plain folder: it is then a project
+ * of its own, and gets its own frame. A Project's folder that is a repository keeps its subfolders.
+ */
+function workspaceAbove(nodes: readonly ProjectTreeNode[]): (folder: string) => boolean {
+  const pathsOf = (kind: ProjectTreeNode['kind']) =>
+    nodes.flatMap((node) =>
+      node.kind === kind && node.path !== undefined ? [pathKey(node.path)] : [],
+    );
+  const repos = new Set(pathsOf('repository'));
+  const folders = pathsOf('folder').sort((a, b) => b.length - a.length);
+  return (folder) => {
+    const key = pathKey(folder);
+    const above = folders.find((one) => key === one || key.startsWith(`${one}/`));
+    return above !== undefined && above !== key && !repos.has(above);
+  };
+}
+
 /** The subagents OMP reports for a session, for when the tree has no session of theirs. */
 function reportedSubagents(session: CompanySessionSummary | undefined): Family[] {
   if (session === undefined) return [];
@@ -771,25 +789,35 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   });
   const other = emptyDraft(OTHER_GROUP_ID, OTHER_GROUP_NAME, null);
   const groupOf = groupFinder(drafts, nodes, other);
-  // A conductor or an agent no Project holds stands in a group of its own folder.
+  // A conductor or an agent no Project holds, or one in a plain workspace, stands in a group of
+  // its own folder.
+  const inWorkspace = workspaceAbove(nodes);
+  const ownFrame = (held: Draft, folder: string) =>
+    held === other || (held.group.project === undefined && inWorkspace(folder));
   const folders = new Map<string, Draft>();
-  const folderDraft = (folder: string) => {
+  const folderDraft = (folder: string, held: Draft) => {
     let draft = folders.get(pathKey(folder));
     if (draft === undefined) {
       const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
       draft = emptyDraft(`canvas:folder:${pathKey(folder)}`, name, null);
       draft.group.folderPath = folder;
+      // Under a workspace it stays with that Project's entry in the list.
+      if (held !== other) draft.group.project = held.group.id;
       folders.set(pathKey(folder), draft);
     }
     return draft;
   };
   for (const { face, path, repo } of looseFaces(state, nodes, asking, selection)) {
     const held = groupOf(path);
-    const draft = held === other && repo !== undefined ? folderDraft(repo) : held;
+    const draft = repo !== undefined && ownFrame(held, repo) ? folderDraft(repo, held) : held;
     draft.families.push({ face, children: [], works: [] });
   }
-  for (const { folder } of input.conductors) if (groupOf(folder) === other) folderDraft(folder);
-  const homeOf = (folder: string) => folders.get(pathKey(folder)) ?? groupOf(folder);
+  const rootOf = (folder: string) => repositoryOf(folder) ?? folder;
+  for (const { folder } of input.conductors) {
+    const held = groupOf(folder);
+    if (ownFrame(held, rootOf(folder))) folderDraft(rootOf(folder), held);
+  }
+  const homeOf = (folder: string) => folders.get(pathKey(rootOf(folder))) ?? groupOf(folder);
   const everyDraft = [...drafts, ...folders.values(), other];
   const holders = new Map<string, Family>();
   for (const family of everyDraft.flatMap((draft) => everyFamily(draft.families)))

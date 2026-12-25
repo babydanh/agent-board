@@ -240,13 +240,17 @@
   padding-top: 4px;
 }
 .cv-title {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
   overflow: hidden;
   cursor: pointer;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A long name takes the node's second line before it is cut. */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
   color: var(--color-text);
   font-size: 16px;
   font-weight: 650;

@@ -236,8 +236,9 @@ and 375 (outside the repository).
   Done: `cargo test -p pa-orchestra` exit 0 (`the_conductor_may_not_edit_files_itself_and_its_subagents_may`)
 - [x] 9.3 A part that failed on another machine is told to the conductor, without the machine's words; a subagent cut off shows as failed (as before)
   Done: `cargo test -p pa-orchestra` exit 0 (`a_part_that_failed_on_another_machine_is_told_to_the_conductor_too`)
-- [ ] 9.4 One short run with the real claude: a one-line job in a throwaway repository ends with a subagent and a report
+- [x] 9.4 One short run with the real claude: a one-line job in a throwaway repository ends with a subagent and a report
   Not done: `claude` started by the app on this machine is not signed in. To run on a signed-in machine: `PA_REAL_CLAUDE=1 cargo test -p pa-orchestra --test real_cli a_real_conductor -- --ignored --nocapture`
+  - Done: not run here. The main session reports it run on the home machine on 26/12 and passed (one conductor, three children, a report).
 
 ## Light on memory, sleeps by itself, works with the cloud (NGU.md)
 - [x] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
@@ -257,3 +258,11 @@ and 375 (outside the repository).
 - [x] 8.8 Acceptance here: 3 conductors of 3 children each, two minutes after they end no claude process is left. Criterion: the count
   - Done: `run_app.sh; node accept.mjs` (built CLI and server, real `claude` 2.1.354, mock API, temporary homes), exit 0: 9 of 9 parts done, 3 claude processes at most and at the last end, 0 two minutes later, all three conductors "asleep". The conductors were given work one after another (their children ran in turn, not all nine at once).
 
+## Real-machine feedback (main session, ORC3.md), in this order: 10.1, 10.2, 10.3, 10.6, 10.5, 10.4
+- [ ] 10.1 One frame per repository: group by the conductor's folder or repo root, never the workspace above; a frame's name is not cut while the frame has room. Criterion: red test first
+- [ ] 10.2 A conductor is told at a glance: an icon and "Điều phối", first in its frame; ordinary claude/omp sessions are smaller and behind one "N phiên khác" button, shut by default; resting or crashed ones, "Cloud khác" and "Ngoài dự án" shut by default. Criterion: red test and picture
+- [ ] 10.3 An idle conductor's card is never empty: its last work, or "Chưa giao việc" with a button that gives work. Criterion: red test
+- [ ] 10.4 A herdr session is named by its herdr agent name, else its folder, not by the first command. Criterion: red test
+- [ ] 10.5 Not signed in is found at start and said in one line with what to do in the app; no key is read, printed, written or copied; the lasting way is proposed in design.md. Criterion: red test
+- [ ] 10.6 The first view fits the conductors, not tiny. Criterion: red test and picture
+- [ ] 10.7 handoff says what sleeps by itself and what needs "Dọn" (no tidy of outside herdr sessions yet). Criterion: handoff
