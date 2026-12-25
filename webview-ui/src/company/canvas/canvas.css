@@ -2049,3 +2049,8 @@
     animation: none;
   }
 }
+
+/* Past a dozen at work the faces keep still too: a hundred blinking parts cost the frames. */
+.board-canvas[data-crowded='true'] .session-face :is(.session-face__eyes, .session-face__lid) {
+  animation: none;
+}

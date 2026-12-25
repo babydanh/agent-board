@@ -577,7 +577,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // The fit is for the first project: the others stand under it and are panned to.
   const first = layout.groups.values().next().value;
   return (
-    <div ref={world} className="board-canvas" data-testid="board-canvas">
+    <div ref={world} className="board-canvas" data-testid="board-canvas" data-crowded={!flowing}>
       <Surface
         camera={camera}
         move={move}

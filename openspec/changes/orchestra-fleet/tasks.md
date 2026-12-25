@@ -169,9 +169,10 @@ and 375 (outside the repository).
   - After: nothing
   - Done: `vitest run` exit 0 (183 files, 2092 tests; geometry in `boardCanvasTree.test.ts`), `tsc -b` exit 0, `eslint src test` exit 0; looked at 1440, 768 and 375 with headless Chromium.
 
-- [ ] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
+- [x] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
   - Files: `C/motion.ts`, `C/BoardCanvas.tsx`
   - After: 7.1, 7.2
+  - Done: `boardCanvasEvents.test.ts` in vitest (all passed, exit 0). Frames with 40 live cards, `node frames.mjs` with the frame limit off, three runs in a row (load 1.9-2.6): idle 96.3 / 99.2 / 99.4 %, moving 98.3 / 98.8 / 99.0 % of frames under 20 ms; reduced motion 0 flyers, 0 cards translated. Past 12 at work the wire dashes and the faces keep still.
 - [x] 7.10 A branch that was not listed at a press is never pushed: a waiting part that moves and a revived "-r" branch ask first; a pending plan survives a restart. Criterion: Rust tests with a fake of the push
   - Files: `S/machines`, `O`
   - After: nothing
