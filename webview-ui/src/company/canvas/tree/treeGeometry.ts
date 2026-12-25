@@ -90,6 +90,7 @@ const MARGIN = { wide: { x: 380, y: 80 }, narrow: { x: 20, y: 170 } };
 /** Twigs and leaves a limb may carry. */
 const TWIGS = 6;
 const LEAVES_PER_TWIG = 22;
+const CROWN_TWIGS = 9;
 const MOST_ROOTS = 16;
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -135,6 +136,16 @@ export function folderGroups(files: readonly OrchestraTreeFile[], most: number) 
   return [...groups.values()].sort((a, b) => b.length - a.length);
 }
 
+/** The stem carries most of the work: its fullest folders, one twig each. */
+function crownGroups(files: readonly OrchestraTreeFile[]): OrchestraTreeFile[][] {
+  const folders = new Map<string, OrchestraTreeFile[]>();
+  for (const file of files) {
+    const folder = file.path.split('/').slice(0, -1).join('/');
+    folders.set(folder, [...(folders.get(folder) ?? []), file]);
+  }
+  return [...folders.values()].sort((a, b) => b.length - a.length).slice(0, CROWN_TWIGS);
+}
+
 const kindOf = (file: OrchestraTreeFile): LeafKind => {
   if (file.uncommitted) return 'open';
   if (file.removed === 0) return 'add';
@@ -155,7 +166,8 @@ function sprout(limb: Limb, at: number, of: number): [number, number, number] {
 
 /** Twigs along a limb, and the leaves along each. */
 function foliage(tree: Tree, limb: Limb): void {
-  const groups = folderGroups(limb.branch.files, TWIGS);
+  const { files: changed } = limb.branch;
+  const groups = limb.cont ? crownGroups(changed) : folderGroups(changed, TWIGS);
   groups.forEach((files, at) => {
     const [x, y, angle] = sprout(limb, at, groups.length);
     const shown = files.slice(0, LEAVES_PER_TWIG);

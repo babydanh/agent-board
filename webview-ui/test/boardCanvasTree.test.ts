@@ -258,6 +258,18 @@ describe('the branch most work hangs from', () => {
     for (const leaf of crown) expect(leaf.y).toBeLessThan(tree.trunkTop + 40);
   });
 
+  it('keeps a full crown when its files lie in many folders', () => {
+    const many = graph(4);
+    many.branches[0]!.files = Array.from({ length: 200 }, (_, i) => ({
+      path: `rust/c${i % 20}/f${i}.rs`,
+      added: 1,
+      removed: 0,
+      uncommitted: false,
+    }));
+    const crown = layoutTree(many, {}).leaves.filter((leaf) => leaf.branch.name === 'feat/all');
+    expect(crown.length).toBeGreaterThan(60);
+  });
+
   it('is a limb like the others with three branches, or when main moved past it', () => {
     for (const tree of [layoutTree(graph(3), {}), layoutTree(graph(4, 2), {})]) {
       expect(tree.limbs.some((limb) => limb.cont)).toBe(false);

@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Camera, camera, START } from '../../src/orchestra/camera.js';
+import { type Camera, camera, groundStep,START } from '../../src/orchestra/camera.js';
 
 const size = { width: 1376, height: 824 };
 const small = { type: 'fit', box: { width: 888, height: 300 }, reserved: 82, list: false } as const;
 const huge = { ...small, box: { width: 3000, height: 900 } };
 const sized = camera(START, { type: 'resize', size });
+
+describe('the ground', () => {
+  it('never draws its dots closer than they can be told apart', () => {
+    expect(groundStep(1)).toBe(26);
+    expect(groundStep(0.3)).toBeCloseTo(31.2);
+    expect(groundStep(0)).toBe(0);
+  });
+});
 
 describe('camera', () => {
   it('centres what fits and does not glide on the first fit', () => {

@@ -53,10 +53,7 @@ export const START: Camera = {
   round: 0,
 };
 
-function fit(
-  state: Camera,
-  fitted: Extract<CameraAction, { type: 'fit' }>,
-): Camera {
+function fit(state: Camera, fitted: Extract<CameraAction, { type: 'fit' }>): Camera {
   const { box, reserved, list, floor = 0, tall = box.height, beside = 0 } = fitted;
   const { size, far } = state;
   if (state.held || size.width === 0) return state;
@@ -78,6 +75,17 @@ function fit(
   const room = size.height - reserved;
   const y = tall * k > room ? LIST_MARGIN : Math.max(LIST_MARGIN, (room - box.height * k) / 2);
   return { ...shown, k, x, y };
+}
+
+const GROUND_STEP = 26;
+/** Closer than this the dots of the ground would run into a grey. */
+const GROUND_LEAST = 16;
+
+/** How far apart the dots of the ground stand at a zoom. */
+export function groundStep(k: number): number {
+  let step = GROUND_STEP * k;
+  while (step > 0 && step < GROUND_LEAST) step *= 2;
+  return step;
 }
 
 export function camera(state: Camera, action: CameraAction): Camera {

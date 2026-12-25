@@ -158,6 +158,8 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
   const faded = new Set(tree.limbs.filter((l) => dim(l.branch)).map((l) => l.branch.name));
   const stem = tree.limbs.find((limb) => limb.cont);
   const base = trunkX(tree.mainY);
+  // As large on the screen as the mock-up's, however far the view is.
+  const dot = Math.min(12 / view.z, Math.max(10, 6 / view.z));
   return (
     <>
       <svg width={width} height={height} viewBox={box} className="cv-tree-wood">
@@ -224,8 +226,8 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
           </g>
         ))}
         {tree.limbs.map((limb) => limb.house && <House key={limb.branch.name} limb={limb} />)}
-        <circle className="base-glow" cx={base} cy={tree.mainY} r={20} />
-        <circle className="base" cx={base} cy={tree.mainY} r={10} />
+        <circle className="base-glow" cx={base} cy={tree.mainY} r={2 * dot} />
+        <circle className="base" cx={base} cy={tree.mainY} r={dot} />
       </svg>
       <span className="cv-base" style={at(base + 14, tree.mainY)}>
         {tree.base}

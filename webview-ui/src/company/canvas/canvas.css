@@ -134,7 +134,7 @@
 }
 .board-canvas .canvas {
   background-image: radial-gradient(var(--color-hairline) 1.1px, transparent 1.3px);
-  background-size: calc(26px * var(--ground-k, 1)) calc(26px * var(--ground-k, 1));
+  background-size: var(--ground-step, 26px) var(--ground-step, 26px);
   background-position: var(--ground-x, 0) var(--ground-y, 0);
   position: absolute;
   inset: 0;
@@ -566,7 +566,8 @@
   width: 14px;
   height: 14px;
   translate: 0 -50%;
-  border: 2.5px solid hsl(var(--face-hue) 45% 48%);
+  /* The project's node has no face: its colour is set below, the hue here only keeps a border. */
+  border: 2.5px solid hsl(var(--face-hue, 0) 45% 48%);
   border-radius: 50%;
   background: var(--color-bg);
 }
@@ -2101,4 +2102,31 @@
   color: var(--color-status-success);
   font-weight: 700;
   pointer-events: none;
+}
+
+/* What waits its turn stands back, in grey: its face, its ports and the wires into it. */
+.cv-child[data-state='wait'] .session-face,
+.cv-gate[data-waiting='true'] .session-face {
+  filter: saturate(0.35) brightness(0.7);
+}
+.cv-slot > .cv-child[data-state='wait']::before,
+.cv-slot > .cv-child[data-state='wait']::after,
+.cv-slot > .cv-gate[data-waiting='true']::before {
+  border-color: var(--color-hover);
+}
+.cv-wire[data-state='wait'] .cv-edge {
+  stroke: var(--color-text-muted);
+  opacity: 0.35;
+}
+/* The ground goes on behind the panel at the side. */
+.cv-board {
+  background-image: radial-gradient(var(--color-hairline) 1.1px, transparent 1.3px);
+  background-size: 26px 26px;
+}
+.cv-count + .cv-next {
+  margin-left: -8px;
+}
+.cv-dock input::placeholder,
+.cv-dock textarea::placeholder {
+  font-size: 14px;
 }

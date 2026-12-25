@@ -489,6 +489,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         <button
           type="button"
           className="cv-gate"
+          data-waiting={children.some((face) => (face.job?.state ?? 'done') !== 'done')}
           style={groupAt(box)}
           aria-label={`${item.face.name}, kiểm rồi gộp, ${said}`}
           onClick={() => openFace(item.face)}

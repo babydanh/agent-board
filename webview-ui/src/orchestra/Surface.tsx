@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import type { Camera, CameraAction } from './camera.js';
+import { groundStep } from './camera.js';
 import { Icon } from './Icon.js';
 import type { Size } from './layout.js';
 
@@ -51,7 +52,17 @@ interface Props {
 }
 
 /** The pannable, zoomable ground of both canvases. */
-export function Surface({ camera, move, box, reserved, beside, list, floor = 0, tall, children }: Props) {
+export function Surface({
+  camera,
+  move,
+  box,
+  reserved,
+  beside,
+  list,
+  floor = 0,
+  tall,
+  children,
+}: Props) {
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -159,7 +170,11 @@ export function Surface({ camera, move, box, reserved, beside, list, floor = 0, 
         onFocus={reveal}
         // For a ground that is drawn to move and grow with what stands on it.
         style={
-          { '--ground-x': `${camera.x}px`, '--ground-y': `${camera.y}px`, '--ground-k': k } as CSSProperties
+          {
+            '--ground-x': `${camera.x}px`,
+            '--ground-y': `${camera.y}px`,
+            '--ground-step': `${groundStep(k)}px`,
+          } as CSSProperties
         }
       >
         <div

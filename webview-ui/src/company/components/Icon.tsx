@@ -179,8 +179,9 @@ const GLYPHS: Record<IconName, ReactNode> = {
   ),
   terminal: (
     <>
-      <polyline points="4 17 10 11 4 5" />
-      <line x1="12" y1="19" x2="20" y2="19" />
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <polyline points="7 15 10 12 7 9" />
+      <line x1="12" y1="15" x2="17" y2="15" />
     </>
   ),
   monitor: (
