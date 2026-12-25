@@ -133,6 +133,8 @@
   min-height: 0;
 }
 .board-canvas .canvas {
+  /* Its own ground moves with the camera; the still one behind must not show through. */
+  background-color: var(--color-bg);
   background-image: radial-gradient(var(--color-hairline) 1.1px, transparent 1.3px);
   background-size: var(--ground-step, 26px) var(--ground-step, 26px);
   background-position: var(--ground-x, 0) var(--ground-y, 0);

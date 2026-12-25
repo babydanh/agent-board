@@ -244,13 +244,20 @@ fn fit(branch: &mut Branch, room: &mut usize) {
     branch.files.truncate(kept);
 }
 
-pub(super) async fn graph(dir: &Path) -> Result<Graph, String> {
+/// The branches the tree draws, the base first; and how many it leaves out. A diff is asked of
+/// the same ones, so both read a branch against the same parent.
+async fn listed(dir: &Path) -> Result<(Vec<Head>, Head, usize), String> {
     let mut heads = heads(dir).await?;
     let base = base_of(&heads).cloned().ok_or(NO_BRANCH)?;
     // The base and what is checked out come before the branches nobody is on.
     heads.sort_by_key(|head| (head.name != base.name, head.worktree.is_none()));
     let more = heads.len().saturating_sub(MAX_BRANCHES);
     heads.truncate(MAX_BRANCHES);
+    Ok((heads, base, more))
+}
+
+pub(super) async fn graph(dir: &Path) -> Result<Graph, String> {
+    let (heads, base, more) = listed(dir).await?;
     let parents = first_parents(dir, &heads).await?;
     let mut branches = Vec::new();
     let mut room = MAX_PATHS;
@@ -272,15 +279,14 @@ pub(super) async fn graph(dir: &Path) -> Result<Graph, String> {
 /// The diff of a file the graph lists, on a branch it lists: nothing else can be asked for.
 pub(super) async fn diff(ask: &OfFile) -> Result<Diff, String> {
     let dir = Path::new(&ask.folder);
-    let heads = heads(dir).await?;
-    let base = base_of(&heads).ok_or(NO_BRANCH)?;
+    let (heads, base, _) = listed(dir).await?;
     let head = heads
         .iter()
         .find(|head| head.name == ask.branch)
         .ok_or(NOT_THERE)?;
     let parents = first_parents(dir, &heads).await?;
     let parent = parent_of(head, &heads, &base.name, &parents);
-    let from = from_of(parent.as_deref(), &heads, base);
+    let from = from_of(parent.as_deref(), &heads, &base);
     let files = files(dir, head, from).await?;
     let file = files
         .iter()
@@ -434,6 +440,50 @@ mod tests {
         );
         write(&side, ".env");
         assert_eq!(diff(&ask("first", ".env")).await.unwrap_err(), SECRET);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_leaf_opens_when_the_parent_is_past_the_most_branches_drawn() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let root = std::env::temp_dir().join(format!("pa-tree-{id}"));
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let commit = |name: &str| {
+            std::fs::write(work.join(name), "1\n").unwrap();
+            git(&work, &["add", name]);
+            git(&work, &["commit", "-qm", name]);
+        };
+        git(&work, &["init", "-q", "-b", "main"]);
+        commit("base.txt");
+        for at in 0..MAX_BRANCHES {
+            git(&work, &["branch", &format!("m{at:02}")]);
+        }
+        git(&work, &["checkout", "-q", "-b", "zz-parent"]);
+        commit("parent.txt");
+        git(&work, &["checkout", "-q", "-b", "child"]);
+        commit("child.txt");
+        git(&work, &["checkout", "-q", "main"]);
+        let side = root.join("side");
+        git(
+            &work,
+            &["worktree", "add", "-q", side.to_str().unwrap(), "child"],
+        );
+
+        let graph = graph(&work).await.unwrap();
+        let child = graph.branches.iter().find(|b| b.name == "child").unwrap();
+        for path in paths(child) {
+            let ask = OfFile {
+                folder: work.to_string_lossy().into_owned(),
+                branch: "child".to_owned(),
+                path: path.to_owned(),
+            };
+            assert!(
+                diff(&ask).await.is_ok(),
+                "{path} is drawn and cannot be opened"
+            );
+        }
+        assert!(graph.branches.iter().all(|b| b.name != "zz-parent"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
