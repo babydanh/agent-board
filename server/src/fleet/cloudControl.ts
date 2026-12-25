@@ -500,8 +500,8 @@ export class CloudControl {
     const buffer = `board-${randomUUID()}`;
     const script =
       `tmux load-buffer -b '${buffer}' - && ` +
-      `{ tmux paste-buffer -b '${buffer}' -t '${session}'; status=$?; ` +
-      `tmux delete-buffer -b '${buffer}'; test "$status" -eq 0; } && ` +
+      `{ tmux paste-buffer -b '${buffer}' -p -t '${session}'; rc=$?; ` +
+      `tmux delete-buffer -b '${buffer}'; test "$rc" -eq 0; } && ` +
       `tmux send-keys -t '${session}' Enter`;
     const result = await this.deps.run(
       ['exec', machine, '--timeout', '30', '--stdin', '--', script],

@@ -805,7 +805,7 @@ impl CloudControl {
     ) -> Result<(), FleetError> {
         let buffer = format!("board-{}", random_uuid());
         let script = format!(
-            r#"{guard}tmux load-buffer -b '{buffer}' - && {{ tmux paste-buffer -p -b '{buffer}' -t '{session}'; rc=$?; tmux delete-buffer -b '{buffer}'; test "$rc" -eq 0; }} && tmux send-keys -t '{session}' Enter"#
+            r#"{guard}tmux load-buffer -b '{buffer}' - && {{ tmux paste-buffer -b '{buffer}' -p -t '{session}'; rc=$?; tmux delete-buffer -b '{buffer}'; test "$rc" -eq 0; }} && tmux send-keys -t '{session}' Enter"#
         );
         let answer = self
             .run(
