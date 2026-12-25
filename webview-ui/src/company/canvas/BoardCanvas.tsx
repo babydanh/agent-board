@@ -528,6 +528,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hue } as CSSProperties}
       >
         <path {...ends} className="cv-edge" />
+        {state === 'run' && edge.from !== projectKey(group.id) && (
+          <path d={edge.path} className="cv-edge-dash" />
+        )}
       </g>
     );
   };

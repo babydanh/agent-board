@@ -127,9 +127,8 @@
 .cv-tree-wood .house[data-lit='true'] .hole {
   fill: var(--color-text);
 }
-.cv-tree-wood .house .glow {
-  fill: var(--color-accent);
-  opacity: 0.18;
+.cv-tree-wood .lamp {
+  stop-color: var(--color-accent);
 }
 
 .cv-base,
@@ -215,6 +214,7 @@
   clip-path: inset(50%);
 }
 .cv-limb small {
+  font-size: 12px;
   color: var(--color-text-muted);
 }
 .cv-limb em {
@@ -256,7 +256,7 @@
   gap: 2px;
   padding: 4px;
   overflow-x: auto;
-  background: var(--color-bg);
+  background: var(--color-panel);
   border-radius: 12px;
 }
 .cv-tree-repos button {
@@ -272,7 +272,7 @@
 }
 .cv-tree-repos button[aria-pressed='true'] {
   color: var(--color-text);
-  background: var(--color-panel);
+  background: var(--color-raised);
 }
 .cv-tree-corner {
   top: 12px;
@@ -619,4 +619,9 @@
 }
 .cv-tree-who small {
   font-size: 12px;
+}
+
+/* The field stays 16px so a phone does not zoom into it; its hint is as small as the mock-up's. */
+.cv-tree-corner input::placeholder {
+  font-size: 14px;
 }

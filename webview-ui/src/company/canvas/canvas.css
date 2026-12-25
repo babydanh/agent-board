@@ -217,9 +217,9 @@
 }
 .cv-node {
   position: absolute;
-  border: 1.5px solid var(--color-status-active);
+  border: 1.5px solid color-mix(in srgb, var(--color-status-active) 60%, transparent);
   border-radius: 16px;
-  background: var(--color-raised);
+  background: var(--color-panel);
 }
 .cv-head {
   display: flex;
@@ -546,7 +546,15 @@
   stroke: hsl(var(--face-hue) 45% 48%);
   stroke-width: 2.5;
   stroke-linecap: round;
-  opacity: 0.55;
+  opacity: 0.4;
+}
+.cv-edge-dash {
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 3 15;
+  opacity: 0.6;
 }
 .cv-wire[data-project='true'] .cv-edge {
   stroke: color-mix(in srgb, var(--color-status-active) 60%, var(--color-panel));
@@ -796,12 +804,12 @@
     width: auto;
     translate: none;
   }
+  /* The mock-up has none on a phone: quiet, low on the right, clear of the frames' names. */
   .board-canvas .zoom {
-    top: 10px;
-    right: 10px;
-    bottom: auto;
+    right: 8px;
+    bottom: 72px;
     left: auto;
-    flex-direction: row;
+    background: transparent;
   }
 }
 
@@ -964,7 +972,7 @@
   border-radius: 10px;
   background: var(--color-well);
   color: color-mix(in srgb, var(--color-status-success) 30%, var(--color-text));
-  font-family: Consolas, var(--font-mono);
+  font-family: Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -975,7 +983,7 @@
   margin-bottom: auto;
 }
 .cv-wall-card footer {
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 13px;
 }
 .cv-wall-card footer > i {
@@ -1005,6 +1013,10 @@
 
 /* A child: its card is the press that opens it, with its own buttons over it. */
 /* A child: its face and what it does, its terminal, its model and branch. */
+.cv-child,
+.cv-gate {
+  box-shadow: var(--company-shadow-card, 0 6px 20px rgb(0 0 0 / 33%));
+}
 .cv-child {
   position: absolute;
   display: flex;
@@ -1397,7 +1409,7 @@
   display: flex;
   align-items: center;
   gap: 11px;
-  min-height: 40px;
+  min-height: 42px;
 }
 .cv-row > span {
   flex: 1;
@@ -1446,6 +1458,7 @@
   margin-bottom: 16px;
 }
 .cv-left-size {
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1888,6 +1901,10 @@
   background: var(--color-raised);
   font-weight: 600;
 }
+.cv-who > .session-face {
+  scale: 1.375;
+  margin: 0 3px;
+}
 .cv-who span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2045,12 +2062,17 @@
 .cv-power {
   color: var(--color-status-success);
 }
+/* The children's faces and their count stand in one dark pill. */
 .cv-kids {
   display: flex;
   flex: 1;
   gap: 3px;
   align-items: center;
   min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--color-panel);
+  border-radius: 8px;
 }
 .cv-kid {
   width: 11px;
@@ -2069,7 +2091,8 @@
     0 0 0 3px var(--color-status-success);
 }
 .cv-kids em {
-  margin-left: 4px;
+  margin-left: auto;
+  padding-left: 4px;
   font-size: 12px;
   font-style: normal;
   color: var(--color-text-muted);

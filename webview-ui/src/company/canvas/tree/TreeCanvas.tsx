@@ -102,7 +102,7 @@ function House({ limb, z }: { limb: Limb; z: number }) {
       transform={`translate(${x} ${y}) scale(${size / HOUSE / z})`}
     >
       <path className="string" d="M-6 0V19M6 0V19" />
-      {lit && <circle className="glow" cy={32} r={34} />}
+      {lit && <circle className="glow" cy={32} r={34} fill="url(#cv-lamp)" />}
       <rect x={-11} y={22} width={23} height={21} rx={3} />
       <path className="roof" d="M-17 25L0 12L17 25Z" />
       <circle className="hole" cy={33} r={5} />
@@ -175,6 +175,10 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
     <>
       <svg width={width} height={height} viewBox={box} className="cv-tree-wood">
         <defs>
+          <radialGradient id="cv-lamp">
+            <stop offset="0" className="lamp" stopOpacity="0.45" />
+            <stop offset="1" className="lamp" stopOpacity="0" />
+          </radialGradient>
           <linearGradient id="cv-trunk" x1="0" y1="1" x2="0" y2="0">
             <stop offset="0" className="foot" />
             <stop offset="1" className="head" />
