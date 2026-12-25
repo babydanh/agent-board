@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pa_protocol::messages::LedgerOverlapScan;
 
 use crate::ledger::Ledger;
-use crate::ledger::db::{EventRow, PendingRow, SessionRow, Source};
+use crate::ledger::db::{EventRow, Events, PendingRow, SessionRow, Source};
 use crate::ledger::git::{Git, RepoScan, read_repo};
 use crate::ledger::process::{RunOptions, RunResult};
 
@@ -20,7 +20,7 @@ use super::tree::{Fut, TreeSource};
 /// The ledger as the projects engine reads it.
 pub(crate) struct LedgerLink {
     pub(crate) ledger: Arc<Ledger>,
-    db: Mutex<Source>,
+    db: Arc<Mutex<Source>>,
     git: Git,
     /// Set on every program the engine runs (test seam: an isolated git config); empty in production.
     env: Vec<(String, String)>,
@@ -31,7 +31,7 @@ impl LedgerLink {
         let (db, git) = ledger.tree_reader();
         Self {
             ledger,
-            db: Mutex::new(db),
+            db,
             git,
             env,
         }
@@ -47,7 +47,7 @@ impl LedgerLink {
     }
 
     /// `eventRows(since)`, oldest first.
-    pub(crate) fn event_rows(&self, since: &str) -> Vec<EventRow> {
+    pub(crate) fn event_rows(&self, since: &str) -> Events {
         self.db().event_rows(since)
     }
 
@@ -105,7 +105,7 @@ impl TreeSource for EngineSource<'_> {
         self.link.session_rows()
     }
 
-    fn event_rows(&self, since: &str) -> Vec<EventRow> {
+    fn event_rows(&self, since: &str) -> Events {
         self.link.event_rows(since)
     }
 

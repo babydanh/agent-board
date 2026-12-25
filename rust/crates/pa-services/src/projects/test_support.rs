@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pa_protocol::messages::LedgerOverlapScan;
 
-use crate::ledger::db::{EventRow, PendingRow, SessionRow};
+use crate::ledger::db::{EventRow, Events, PendingRow, SessionRow};
 use crate::ledger::git::RepoScan;
 use crate::ledger::process::{RunOptions, RunResult};
 
@@ -127,8 +127,8 @@ impl TreeSource for FakeSource {
         self.sessions.lock().unwrap().clone()
     }
 
-    fn event_rows(&self, _since: &str) -> Vec<EventRow> {
-        self.events.clone()
+    fn event_rows(&self, _since: &str) -> Events {
+        self.events.clone().into()
     }
 
     fn pending_rows(&self) -> Vec<PendingRow> {

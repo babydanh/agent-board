@@ -20,7 +20,7 @@ use pa_protocol::messages::LedgerOverlapScan;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::ledger::db::{EventRow, PendingRow, SessionRow};
+use crate::ledger::db::{Events, PendingRow, SessionRow};
 use crate::ledger::git::RepoScan;
 use crate::ledger::process::{RunOptions, RunResult};
 
@@ -45,7 +45,7 @@ pub(crate) trait TreeSource: Send + Sync {
     /// The ledger's sessions; none when the ledger cannot be read.
     fn session_rows(&self) -> Vec<SessionRow>;
     /// The ledger's events at or after `since` (a ledger time), oldest first.
-    fn event_rows(&self, since: &str) -> Vec<EventRow>;
+    fn event_rows(&self, since: &str) -> Events;
     fn pending_rows(&self) -> Vec<PendingRow>;
     /// Runs git in `cwd` through the bounded process runner.
     fn git<'a>(
