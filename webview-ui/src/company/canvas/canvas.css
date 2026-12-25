@@ -201,6 +201,9 @@
 .cv-group[data-target='true'] {
   border-color: var(--color-accent);
 }
+.cv-group[data-target='true'] .cv-lead {
+  border-color: var(--color-accent);
+}
 .cv-node {
   position: absolute;
   border: 1.5px solid var(--color-status-active);
@@ -533,7 +536,7 @@
 .cv-edge--flow {
   stroke: var(--color-text);
   stroke-dasharray: 3 15;
-  opacity: 0.85;
+  opacity: 0.5;
   animation: cv-flow 0.6s linear infinite;
 }
 @keyframes cv-flow {

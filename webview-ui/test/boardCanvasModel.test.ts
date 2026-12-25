@@ -339,6 +339,8 @@ describe('buildCanvas', () => {
           job('b', { state: 'wait', after: ['a'] }),
           job('c', { state: 'run', after: ['a'] }),
           job('d', { state: 'wait', after: ['gone'] }),
+          job('e', { state: 'run', after: ['c'] }),
+          job('f', { state: 'done', after: ['a'], machine: 'danh3' }),
         ],
         chat: [],
       },
@@ -356,6 +358,9 @@ describe('buildCanvas', () => {
       b: ['a', 'danh3'],
       c: [undefined, 'Máy nhà'],
       d: [undefined, 'Máy nhà'],
+      // What follows another on its own machine stands after it, whatever its state.
+      e: ['c', 'Máy nhà'],
+      f: ['a', 'danh3'],
     });
   });
 

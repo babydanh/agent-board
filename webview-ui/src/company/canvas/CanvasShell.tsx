@@ -468,7 +468,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               state={drawn}
                               nodes={treeNodes}
                               cloud={fleetAvailable}
-                              targetPath={focusFolder(state)}
+                              targetPath={spokenTo?.folder ?? focusFolder(state)}
                               camera={prefs.camera}
                               onCamera={keepCamera}
                               onFace={openFace}

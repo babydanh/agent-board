@@ -445,8 +445,9 @@ function byMachine(jobs: readonly OrchestraJob[]) {
   const apart = jobs.some((job) => job.machine !== undefined);
   const byId = new Map(jobs.map((job) => [job.id, job]));
   const placed = jobs.map((job) => {
+    const first = byId.get(job.after[0] ?? '');
     const waits = job.state === 'wait' && job.machine === undefined;
-    const before = waits ? byId.get(job.after[0] ?? '') : undefined;
+    const before = waits || first?.machine === job.machine ? first : undefined;
     const machine = (before ?? job).machine ?? 'Máy nhà';
     return { job, band: apart ? machine : undefined, after: before?.id };
   });

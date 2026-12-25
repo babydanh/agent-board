@@ -76,7 +76,7 @@ const SIZES = {
   gate: { width: CARD, height: 104 },
 } as const;
 
-const PROJECT = { width: 158, height: 52 };
+const PROJECT = { width: 188, height: 52 };
 const PROJECT_GAP = 60;
 /** After a conductor, and after any other card: room for the wires. */
 const LEAD_GAP = 78;
