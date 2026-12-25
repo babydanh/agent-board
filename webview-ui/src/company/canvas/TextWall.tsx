@@ -53,12 +53,15 @@ const Card = memo(function Card({ client, id, job, waits, follow, onShow }: Card
   );
   const { busy, error, stop } = useStopJob(client, id, job);
   // A stopped child's last words are the engine's refusal, not its work.
-  const lines =
+  const printed =
     job.state === 'stopped'
       ? []
       : log?.lines.length
         ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, line.text] as const)
         : job.tail.map((text, at) => [at, plain(text)] as const);
+  // One that has not started says in its box what it waits for.
+  const lines =
+    printed.length || job.state !== 'wait' ? printed : [[0, stateWords(job, waits)] as const];
   const hue = sessionFaceHue(conductorFaceId(id, jobId));
   const canStop = isActive(job) && !client.getState().readOnly;
   return (

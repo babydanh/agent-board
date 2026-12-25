@@ -78,6 +78,12 @@ describe('the page of every child', () => {
     expect(html).toContain('aria-live="off"');
   });
 
+  it('says in the box of a waiting child what it waits for', () => {
+    const html = markup([conductor('a', [job('far', 'run'), job('near', 'wait', { after: ['far'] })])]);
+    const boxes = html.match(/role="log".*?<\/div><\/div><\/div>/g) ?? [];
+    expect(boxes.filter((box) => box.includes(`chờ ${childName('a', 'far')}`))).toHaveLength(1);
+  });
+
   it('heads a card with the child, its task and its machine, and ends it with its state', () => {
     const html = markup([
       conductor('a', [
