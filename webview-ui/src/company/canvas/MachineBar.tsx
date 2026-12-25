@@ -3,15 +3,13 @@
  * shows, the server follows the parts that run elsewhere.
  */
 
-import { useRef,useState } from 'react';
+import { useState } from 'react';
 
 import type { Orchestra, OrchestraMachineSlot } from '../../../../core/src/orchestra.js';
-import type { OrchestraClient } from '../../orchestra/client.js';
-import { ClientContext, useTopic } from '../../orchestra/hooks.js';
 import { HOME_NAME, type MachineRow, machineRows } from './machines.js';
+import { useRoute } from './route.js';
 
 interface Props {
-  client: OrchestraClient;
   orchestras: readonly Orchestra[];
 }
 
@@ -70,30 +68,12 @@ function Row({
   );
 }
 
-function Rows({ client, orchestras }: Props) {
-  const { data, trouble: error, set } = useTopic('route', {});
+export function MachineBar({ orchestras }: Props) {
+  const route = useRoute();
   const [open, setOpen] = useState(false);
-  const [failed, setFailed] = useState('');
-  const slots = data?.machines ?? [];
-  const latest = useRef(slots);
-  latest.current = slots;
   // Alone, this computer has nothing to choose between.
-  if (slots.length < 2) return null;
-  const say = (result: { ok: boolean; message?: string }) =>
-    setFailed(result.ok ? '' : (result.message ?? ''));
-  // Shown at once: the server pushes only every so often, and the next press builds on this one.
-  const flip = (slot: OrchestraMachineSlot) => {
-    const withSlot = (list: OrchestraMachineSlot[], put: OrchestraMachineSlot) =>
-      list.map((one) => (one.machine === put.machine ? put : one));
-    const old = slots.find((one) => one.machine === slot.machine) ?? slot;
-    latest.current = withSlot(slots, slot);
-    set({ machines: latest.current });
-    void client.request('route.switch', slot).then((result) => {
-      // Only the refused one goes back: a later press on another stays.
-      if (!result.ok) set({ machines: withSlot(latest.current, old) });
-      say(result);
-    });
-  };
+  if (route === null || route.slots.length < 2) return null;
+  const { slots, flip, move, trouble } = route;
   return (
     <div className="cv-machines">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -102,31 +82,15 @@ function Rows({ client, orchestras }: Props) {
       {open && (
         <ul>
           {machineRows(slots, orchestras).map((row) => (
-            <Row
-              key={row.slot.machine}
-              row={row}
-              others={slots}
-              onSwitch={flip}
-              onMove={(id, jobId, machine) =>
-                void client.request('route.move', { id, jobId, machine }).then(say)
-              }
-            />
+            <Row key={row.slot.machine} row={row} others={slots} onSwitch={flip} onMove={move} />
           ))}
         </ul>
       )}
-      {(failed || error) && (
+      {trouble && (
         <p className="cv-error" role="alert">
-          {failed || error}
+          {trouble}
         </p>
       )}
     </div>
-  );
-}
-
-export function MachineBar(props: Props) {
-  return (
-    <ClientContext value={props.client}>
-      <Rows {...props} />
-    </ClientContext>
   );
 }

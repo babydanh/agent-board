@@ -14,21 +14,22 @@ import {
 } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
+import type { Orchestra } from '../../../../core/src/orchestra.js';
 import { type Camera, camera as moveCamera, START } from '../../orchestra/camera.js';
 import { Surface } from '../../orchestra/Surface.js';
 import type { AgentMenuRequest, AgentMenuSubject } from '../agentMenu.js';
 import type { CompanyViewState } from '../companyState.js';
 import { Icon } from '../components/Icon.js';
 import { projectMenuContext } from '../projects/projectNodeTargets.js';
+import { SessionFace } from '../projects/SessionFace.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
+import { BandHead } from './BandHead.js';
 import {
   type Box,
-  GROUP_HEAD,
-  GROUP_PAD,
+  type CanvasEdge,
   layoutCanvas,
   type LayoutItem,
-  NARROW_STAGE,
-  REST_STRIP,
+  projectKey,
 } from './canvasLayout.js';
 import {
   type CanvasFace,
@@ -39,19 +40,24 @@ import {
   menuSubjectOf,
 } from './canvasModel.js';
 import type { CanvasPrefs } from './canvasPrefs.js';
+import { gateLabel, wireInto } from './canvasWires.js';
 import { type ChildAction, ChildCard } from './ChildCard.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
+import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
-/** The top line and the message box: what of the window's height is not canvas. */
-const FRAME_HEIGHT = 44 + DOCK_SPACE;
-/** Fitting never shrinks the text below its own size: a crowded canvas is panned instead. */
-const READING_ZOOM = 1;
+/** Fitting never shrinks cards past reading: a crowded canvas is panned instead. */
+const READING_ZOOM = 0.6;
+/** Below this width of the window the camera of a phone is kept apart. */
+const NARROW_WINDOW = 640;
 /** Kept between an opened face and the edge of the window. */
 const REVEAL_MARGIN = 48;
-const REST_STEP = 34;
+const REST_STEP = 30;
+const STRIP_SIDE = 28;
+const MORE_WORK = 80;
+const DOT_RADIUS = 4.5;
 
 export interface BoardCanvasProps {
   groups: readonly CanvasGroup[];
@@ -76,20 +82,28 @@ export interface BoardCanvasProps {
   /** Does something to a conductor's child; resolves with why it did not go. */
   onChild: (id: string, jobId: string, action: ChildAction) => Promise<string>;
   readOnly: boolean;
+  /** For the load of each machine. */
+  orchestras: readonly Orchestra[];
 }
 
-const sizeOf = (item: CanvasItem, depth: number): LayoutItem['size'] => {
+function sizeOf(item: CanvasItem, depth: number): LayoutItem['size'] {
   if (item.kind === 'work') return 'work';
   if (item.face.subject.kind === 'conductor') return 'lead';
-  if (item.face.job !== undefined) return 'child';
+  const state = item.face.job?.state;
+  if (state === 'ask' || state === 'failed') return 'ask';
+  if (state !== undefined) return state === 'run' ? 'live' : 'child';
   return depth === 0 ? 'face' : 'sub';
-};
+}
+
+const gateKey = (key: string) => `${key}:gate`;
 
 const toLayout = (item: CanvasItem, depth = 0): LayoutItem => ({
   key: item.key,
   size: sizeOf(item, depth),
   children: item.children.map((child) => toLayout(child, depth + 1)),
   ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
+  ...(item.kind === 'face' && item.after !== undefined ? { after: item.after } : {}),
+  ...(sizeOf(item, depth) === 'lead' ? { gate: gateKey(item.key) } : {}),
 });
 
 /** Every item, a parent before its children, which is also the order Tab goes. */
@@ -113,7 +127,7 @@ function workMenu({ subject, id }: CanvasWork): AgentMenuSubject {
 }
 
 function startCamera(saved: CanvasPrefs['camera']): Camera {
-  if (saved === null || saved.narrow !== window.innerWidth < NARROW_STAGE) return START;
+  if (saved === null || saved.narrow !== window.innerWidth < NARROW_WINDOW) return START;
   const { x, y, k } = saved;
   return { ...START, x, y, k, held: true, far: k < 0.6 };
 }
@@ -121,16 +135,6 @@ function startCamera(saved: CanvasPrefs['camera']): Camera {
 function watchWindow(changed: () => void): () => void {
   window.addEventListener('resize', changed);
   return () => window.removeEventListener('resize', changed);
-}
-
-/**
- * The size the layout is made for: the window's, not the canvas's own, because a panel that opens
- * beside the canvas must not move every agent.
- */
-function useStage() {
-  const width = useSyncExternalStore(watchWindow, () => window.innerWidth);
-  const height = useSyncExternalStore(watchWindow, () => window.innerHeight);
-  return useMemo(() => ({ width, height: Math.max(1, height - FRAME_HEIGHT) }), [width, height]);
 }
 
 function GroupHead({
@@ -155,6 +159,7 @@ function GroupHead({
   const gestures = useAgentMenuGestures<HTMLButtonElement>(subject, onMenu);
   return (
     <header className="cv-head">
+      <Icon name="folder" />
       <button
         type="button"
         className="cv-title"
@@ -166,43 +171,45 @@ function GroupHead({
       >
         {group.name}
       </button>
-      {group.waiting > 0 && <span className="cv-waiting">{group.waiting} chờ bạn</span>}
-      {(group.resting.length > 0 || unfolded) && (
-        <button
-          type="button"
-          className="cv-tool"
-          aria-expanded={unfolded}
-          aria-label={
-            unfolded ? 'Gập phiên đang nghỉ' : `Hiện ${group.resting.length} phiên đang nghỉ`
-          }
-          title={unfolded ? 'Gập phiên đang nghỉ' : 'Hiện phiên đang nghỉ'}
-          onClick={() => onFold(group.id)}
-        >
-          <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} />
-        </button>
-      )}
-      {node !== null && (
-        <button
-          type="button"
-          className="cv-tool"
-          aria-label={`Thao tác với ${group.name}`}
-          title="Phiên mới, thư mục, cài đặt"
-          onClick={(event) => {
-            // A key press has no pointer position: the menu opens at the button.
-            const box = event.currentTarget.getBoundingClientRect();
-            onMenu({
-              subject,
-              anchor:
-                event.detail === 0
-                  ? { x: box.left, y: box.bottom }
-                  : { x: event.clientX, y: event.clientY },
-              returnFocus: event.currentTarget,
-            });
-          }}
-        >
-          <Icon name="plus" />
-        </button>
-      )}
+      <span className="cv-head-tools">
+        {group.waiting > 0 && <span className="cv-waiting">{group.waiting} chờ bạn</span>}
+        {(group.resting.length > 0 || unfolded) && (
+          <button
+            type="button"
+            className="cv-tool"
+            aria-expanded={unfolded}
+            aria-label={
+              unfolded ? 'Gập phiên đang nghỉ' : `Hiện ${group.resting.length} phiên đang nghỉ`
+            }
+            title={unfolded ? 'Gập phiên đang nghỉ' : 'Hiện phiên đang nghỉ'}
+            onClick={() => onFold(group.id)}
+          >
+            <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} />
+          </button>
+        )}
+        {node !== null && (
+          <button
+            type="button"
+            className="cv-tool"
+            aria-label={`Thao tác với ${group.name}`}
+            title="Phiên mới, thư mục, cài đặt"
+            onClick={(event) => {
+              // A key press has no pointer position: the menu opens at the button.
+              const box = event.currentTarget.getBoundingClientRect();
+              onMenu({
+                subject,
+                anchor:
+                  event.detail === 0
+                    ? { x: box.left, y: box.bottom }
+                    : { x: event.clientX, y: event.clientY },
+                returnFocus: event.currentTarget,
+              });
+            }}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
+      </span>
     </header>
   );
 }
@@ -218,13 +225,13 @@ function RestingStrip({
   menus: Menus;
   props: BoardCanvasProps;
 }) {
-  const forWork = group.moreWork > 0 ? 80 : 0;
-  const room = Math.floor((width - 2 * GROUP_PAD - forWork) / REST_STEP);
+  const forWork = group.moreWork > 0 ? MORE_WORK : 0;
+  const room = Math.floor((width - 2 * STRIP_SIDE - forWork) / REST_STEP);
   const shown =
     group.resting.length > room ? group.resting.slice(0, Math.max(1, room - 1)) : group.resting;
   const more = group.resting.length - shown.length;
   return (
-    <div className="cv-strip" style={{ height: REST_STRIP }}>
+    <div className="cv-strip">
       {shown.map((face) => (
         <RestingFace
           key={face.id}
@@ -267,8 +274,8 @@ function faceMenu(
 export function BoardCanvas(props: BoardCanvasProps) {
   const { groups, unfolded, targetPath, onCamera } = props;
   const [camera, move] = useReducer(moveCamera, props.camera, startCamera);
-  const stage = useStage();
-  const narrow = stage.width < NARROW_STAGE;
+  const width0 = useSyncExternalStore(watchWindow, () => window.innerWidth);
+  const narrow = width0 < NARROW_WINDOW;
   const layout = useMemo(
     () =>
       layoutCanvas(
@@ -277,26 +284,37 @@ export function BoardCanvas(props: BoardCanvasProps) {
           strip: group.resting.length + group.moreWork > 0,
           items: group.items.map((item) => toLayout(item)),
         })),
-        stage,
       ),
-    [groups, stage],
+    [groups],
   );
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
-  const parents = useMemo(
-    () =>
-      new Map(
-        items.flatMap(({ item }) => item.children.map((child) => [child.key, item.key] as const)),
-      ),
-    [items],
-  );
   const world = useRef<HTMLDivElement>(null);
+  // A card moves out of the one a wire brings it from.
+  const parents = useMemo(
+    () => new Map(layout.edges.map((edge) => [edge.to, edge.from])),
+    [layout],
+  );
   useMotion(world, layout.items, parents);
-  const hues = useMemo(
+  const faces = useMemo(
     () =>
       new Map(
         items.flatMap(({ item }) => (item.kind === 'face' ? [[item.key, item.face] as const] : [])),
       ),
     [items],
+  );
+  // Every wire of a family has the colour of the card the family starts at.
+  const hues = useMemo(
+    () =>
+      new Map(
+        groups.flatMap((group) =>
+          group.items.flatMap((root) => {
+            const hue = root.kind === 'face' ? root.face.hue : 0;
+            const keys = [...flat([root]).map(({ item }) => item.key), gateKey(root.key)];
+            return keys.map((key) => [key, hue] as const);
+          }),
+        ),
+      ),
+    [groups],
   );
 
   // Kept while the picture moves, or every card would be drawn again at each step.
@@ -414,80 +432,135 @@ export function BoardCanvas(props: BoardCanvasProps) {
       />
     );
   };
+  const drawGate = (item: CanvasItem) => {
+    const box = layout.items.get(gateKey(item.key));
+    if (box === undefined || item.kind !== 'face') return null;
+    const children = item.children.flatMap((one) => (one.kind === 'face' ? [one.face] : []));
+    const said = gateLabel(item.face, children);
+    return (
+      <div key={gateKey(item.key)} className="cv-slot" data-key={gateKey(item.key)}>
+        <button
+          type="button"
+          className="cv-gate"
+          style={groupAt(box)}
+          aria-label={`${item.face.name}, kiểm rồi gộp, ${said}`}
+          onClick={() => openFace(item.face)}
+        >
+          <SessionFace mood={item.face.mood} hue={item.face.hue} />
+          <b>{item.face.name}</b>
+          <span>Kiểm rồi gộp</span>
+          <em>{said}</em>
+        </button>
+      </div>
+    );
+  };
+  const stateOf = (group: CanvasGroup, edge: CanvasEdge) => {
+    const gated = group.items.find((item) => gateKey(item.key) === edge.to);
+    if (gated === undefined) return wireInto(faces.get(edge.to));
+    const checking = gated.kind === 'face' && gated.face.mood === 'work';
+    return checking && gated.children.every((one) => faces.get(one.key)?.job?.state !== 'run')
+      ? 'run'
+      : 'wait';
+  };
+  const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
+    const state = stateOf(group, edge);
+    const hue = hues.get(edge.to) ?? 0;
+    const ends = { 'data-wire': edge.to, 'data-from': edge.from, d: edge.path };
+    return (
+      <g
+        key={`${edge.from}>${edge.to}`}
+        className="cv-wire"
+        data-state={state}
+        data-project={edge.from === projectKey(group.id)}
+        style={{ '--face-hue': hue } as CSSProperties}
+      >
+        <path {...ends} className="cv-edge" />
+        {state === 'run' && (
+          <>
+            <path {...ends} className="cv-edge cv-edge--flow" />
+            <circle className="cv-dot" r={DOT_RADIUS}>
+              <animateMotion dur="1.25s" repeatCount="indefinite" path={edge.path} />
+            </circle>
+          </>
+        )}
+      </g>
+    );
+  };
+  const drawGroup = (group: CanvasGroup) => {
+    const box = layout.groups.get(group.id);
+    const project = layout.projects.get(group.id);
+    if (box === undefined || project === undefined) return null;
+    const target = targetPath !== null && group.folderPath === targetPath;
+    return (
+      <section
+        key={group.id}
+        className="cv-group"
+        style={groupAt(box)}
+        aria-label={group.name}
+        data-target={target && chosen === undefined}
+      >
+        {/* The world's own places, seen from this corner of it: a project's agents are read, and
+            reached with Tab, inside their project. */}
+        <div className="cv-family" style={{ left: -box.x, top: -box.y }}>
+          <div className="cv-project" style={groupAt(project)}>
+            <GroupHead
+              group={group}
+              unfolded={unfolded.has(group.id)}
+              chosen={target}
+              nodes={props.nodes}
+              cloud={props.cloud}
+              onGroup={props.onGroup}
+              onFold={props.onFold}
+              onMenu={props.onMenu}
+            />
+          </div>
+          {layout.bands
+            .filter((band) => band.group === group.id)
+            .map((band) => (
+              <div
+                key={band.key}
+                className="cv-band"
+                style={groupAt(band.box)}
+                data-cloud={band.name !== HOME_NAME}
+              >
+                <BandHead name={band.name} orchestras={props.orchestras} />
+              </div>
+            ))}
+          <svg className="cv-edges">
+            {layout.edges
+              .filter(
+                (edge) =>
+                  edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
+              )
+              .map((edge) => drawWire(group, edge))}
+          </svg>
+          {flat(group.items).map(drawSlot)}
+          {group.items.map(drawGate)}
+        </div>
+        {group.resting.length + group.moreWork > 0 && (
+          <RestingStrip
+            group={group}
+            width={box.width}
+            menus={menus}
+            props={{ ...props, onFace: openFace }}
+          />
+        )}
+      </section>
+    );
+  };
+  // The fit is for the first project: the others stand under it and are panned to.
+  const first = layout.groups.values().next().value;
   return (
     <div ref={world} className="board-canvas" data-testid="board-canvas">
       <Surface
         camera={camera}
         move={move}
-        box={{ width: layout.width, height: layout.height }}
+        box={{ width: layout.width, height: first?.height ?? layout.height }}
         reserved={DOCK_SPACE}
-        list={narrow}
+        list={false}
         floor={READING_ZOOM}
       >
-        {groups.map((group) => {
-          const box = layout.groups.get(group.id);
-          if (box === undefined) return null;
-          const target = targetPath !== null && group.folderPath === targetPath;
-          return (
-            <section
-              key={group.id}
-              className="cv-group"
-              style={groupAt(box)}
-              aria-label={group.name}
-              data-target={target && chosen === undefined}
-            >
-              <div style={{ height: GROUP_HEAD }}>
-                <GroupHead
-                  group={group}
-                  unfolded={unfolded.has(group.id)}
-                  chosen={target}
-                  nodes={props.nodes}
-                  cloud={props.cloud}
-                  onGroup={props.onGroup}
-                  onFold={props.onFold}
-                  onMenu={props.onMenu}
-                />
-              </div>
-              {/* The world's own places, seen from this corner of it: a project's agents are read, and
-                  reached with Tab, inside their project. */}
-              <div className="cv-family" style={{ left: -box.x, top: -box.y }}>
-                {layout.bands
-                  .filter((band) => band.group === group.id)
-                  .map((band) => (
-                    <div key={band.key} className="cv-band" style={groupAt(band.box)}>
-                      <span>{band.name}</span>
-                    </div>
-                  ))}
-                <svg className="cv-edges" aria-hidden="true">
-                  {layout.edges
-                    .filter((edge) => layout.groupOf.get(edge.to) === group.id)
-                    .map((edge) => {
-                      const child = hues.get(edge.to);
-                      return (
-                        <path
-                          key={edge.to}
-                          data-wire={edge.to}
-                          d={edge.path}
-                          data-live={child?.mood === 'work'}
-                          style={{ '--face-hue': child?.hue ?? 0 } as CSSProperties}
-                          className={child === undefined ? 'cv-edge' : 'cv-edge cv-edge--face'}
-                        />
-                      );
-                    })}
-                </svg>
-                {flat(group.items).map(drawSlot)}
-              </div>
-              {group.resting.length + group.moreWork > 0 && (
-                <RestingStrip
-                  group={group}
-                  width={box.width}
-                  menus={menus}
-                  props={{ ...props, onFace: openFace }}
-                />
-              )}
-            </section>
-          );
-        })}
+        {groups.map(drawGroup)}
       </Surface>
     </div>
   );

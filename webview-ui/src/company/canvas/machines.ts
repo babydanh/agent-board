@@ -30,3 +30,9 @@ export function machineRows(
     };
   });
 }
+
+/** "2/3" while on; a machine switched off finishes what it has. */
+export function loadOf(on: boolean, running: number, limit: number): string {
+  if (on) return `${running}/${limit}`;
+  return running ? `nốt ${running} việc` : 'tắt';
+}

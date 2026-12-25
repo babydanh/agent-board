@@ -51,6 +51,7 @@ import { type ConductorTarget, useConductors } from './conductors.js';
 import { MachineBar } from './MachineBar.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
+import { RouteProvider } from './routeContext.js';
 import { Settings } from './Settings.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
@@ -408,43 +409,52 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                       />
                     ) : onCanvas ? (
                       <>
-                        <BoardCanvas
-                          groups={groups}
-                          project={project}
-                          state={drawn}
-                          nodes={treeNodes}
-                          cloud={fleetAvailable}
-                          targetPath={focusFolder(state)}
-                          camera={prefs.camera}
-                          onCamera={keepCamera}
-                          onFace={openFace}
-                          onWork={openWork}
-                          onGroup={aimAt}
-                          onFold={fold}
-                          onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
-                          unfolded={unfolded}
-                          onMenu={shell.openMenu}
-                          onChild={actOnChild}
-                          readOnly={conductorClient.getState().readOnly}
-                        />
-                        {available && !conductorClient.getState().readOnly && (
-                          <>
-                            <MachineBar client={conductorClient} orchestras={orchestras} />
-                            {planned && (
-                              <PlanPanel
-                                key={planned.plan!.planId}
-                                client={conductorClient}
-                                orchestra={planned}
-                              />
-                            )}
-                          </>
-                        )}
-                        {/* A conductor's panel has its own box: one box at a time. */}
-                        {(conductor === null || conductor === 'all') && (
-                          <div className="cv-dock">
-                            <ShellComposer client={client} shell={shell} />
-                          </div>
-                        )}
+                        <RouteProvider
+                          client={
+                            available && !conductorClient.getState().readOnly
+                              ? conductorClient
+                              : null
+                          }
+                        >
+                          <BoardCanvas
+                            orchestras={orchestras}
+                            groups={groups}
+                            project={project}
+                            state={drawn}
+                            nodes={treeNodes}
+                            cloud={fleetAvailable}
+                            targetPath={focusFolder(state)}
+                            camera={prefs.camera}
+                            onCamera={keepCamera}
+                            onFace={openFace}
+                            onWork={openWork}
+                            onGroup={aimAt}
+                            onFold={fold}
+                            onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
+                            unfolded={unfolded}
+                            onMenu={shell.openMenu}
+                            onChild={actOnChild}
+                            readOnly={conductorClient.getState().readOnly}
+                          />
+                          {available && !conductorClient.getState().readOnly && (
+                            <>
+                              <MachineBar orchestras={orchestras} />
+                              {planned && (
+                                <PlanPanel
+                                  key={planned.plan!.planId}
+                                  client={conductorClient}
+                                  orchestra={planned}
+                                />
+                              )}
+                            </>
+                          )}
+                          {/* A conductor's panel has its own box: one box at a time. */}
+                          {(conductor === null || conductor === 'all') && (
+                            <div className="cv-dock">
+                              <ShellComposer client={client} shell={shell} />
+                            </div>
+                          )}
+                        </RouteProvider>
                       </>
                     ) : (
                       <>

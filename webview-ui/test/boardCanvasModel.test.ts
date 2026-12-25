@@ -324,6 +324,40 @@ describe('buildCanvas', () => {
     expect(job?.kind === 'face' && job.face).toMatchObject({ mood: 'work', live: 'npm test' });
   });
 
+  it('says what a waiting child waits for, and stands it with that one', () => {
+    const job = (id: string, extra: object) => ({ id, title: id, after: [], tail: [], ...extra });
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'running',
+        jobs: [
+          job('a', { state: 'run', machine: 'danh3' }),
+          job('b', { state: 'wait', after: ['a'] }),
+          job('c', { state: 'run', after: ['a'] }),
+          job('d', { state: 'wait', after: ['gone'] }),
+        ],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    const children = build({ conductors })[0]!.items[0]!.children;
+    const told = Object.fromEntries(
+      children.map((one) => [
+        one.key.split(':').at(-1),
+        one.kind === 'face' ? [one.after?.split(':').at(-1), one.band] : [],
+      ]),
+    );
+    // One that already runs elsewhere stands with its own machine, not behind what it followed.
+    expect(told).toEqual({
+      a: [undefined, 'danh3'],
+      b: ['a', 'danh3'],
+      c: [undefined, 'Máy nhà'],
+      d: [undefined, 'Máy nhà'],
+    });
+  });
+
   it('counts the jobs of a conductor with the other agents', () => {
     const job = (id: string, state: string) => ({ id, title: id, state, after: [], tail: [] });
     const conductors = [

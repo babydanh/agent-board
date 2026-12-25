@@ -60,11 +60,11 @@ export function motionPlan(was: Picture, now: Picture): { moves: Move[]; leaving
   return { moves, leaving };
 }
 
-/** Where a wire of the layout starts and ends: its `M x y …` and `… x y H x`. */
+/** Where a wire of the layout starts and ends: its first and its last point. */
 export function endsOf(path: string): Ends {
   const numbers = path.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [];
   const at = (i: number) => numbers.at(i) ?? 0;
-  return { from: { x: at(0), y: at(1) }, to: { x: at(-1), y: at(-2) } };
+  return { from: { x: at(0), y: at(1) }, to: { x: at(-2), y: at(-1) } };
 }
 
 /** The transform that puts the ends of a drawn wire on `now`. */
@@ -91,7 +91,7 @@ function wiresOf(root: Element, moves: Map<string, Move>, parents: ReadonlyMap<s
   return Array.from(root.querySelectorAll<SVGPathElement>('path[data-wire]')).flatMap((path) => {
     const key = path.dataset.wire ?? '';
     const child = moves.get(key);
-    const parent = moves.get(parents.get(key) ?? '');
+    const parent = moves.get(path.dataset.from ?? parents.get(key) ?? '');
     if (!child && !parent) return [];
     return [{ path, drawn: endsOf(path.getAttribute('d') ?? ''), child, parent }];
   });

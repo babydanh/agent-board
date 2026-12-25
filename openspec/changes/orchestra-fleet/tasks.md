@@ -132,9 +132,10 @@ the page changes. A function of `board-canvas/inventory.md` that the mock-up lac
 style. Each task: geometry as pure tested functions, a test seen red, then side-by-side pictures at 1440, 768
 and 375 (outside the repository).
 
-- [ ] 7.1 Canvas as a workflow, left to right: project node, wire, conductor, wires to its children grouped in machine frames with name, "3/4" and a switch, second-level children right of the child they wait for, then the conductor's "Kiểm rồi gộp" node every branch runs into; round ports, curved wires, dots on running wires, dashed wires for waiting; projects under each other; no vertical list of children in a box. Criterion: layout tests (columns, frames, no overlap)
+- [x] 7.1 Canvas as a workflow, left to right: project node, wire, conductor, wires to its children grouped in machine frames with name, "3/4" and a switch, second-level children right of the child they wait for, then the conductor's "Kiểm rồi gộp" node every branch runs into; round ports, curved wires, dots on running wires, dashed wires for waiting; projects under each other; no vertical list of children in a box. Criterion: layout tests (columns, frames, no overlap)
   - Files: `C/canvasLayout.ts`, `C/canvasModel.ts`, `C/BoardCanvas.tsx`
   - After: nothing
+  - Done: `vitest run test/boardCanvas` exit 0 (91 tests, layout columns/frames/no overlap seen red first), `tsc -b` exit 0, `eslint src test` exit 0.
 - [ ] 7.2 Child card: coloured face (the app's models and colours), name, what it does, progress ring or tick, two-line live terminal, footer with model and branch, small stop button; waiting cards faded and saying for whom; failed cards red with "Chạy lại" and "Về máy nhà"; never the engine's English refusal on a stopped card. Criterion: static markup tests
   - Files: `C/ChildCard.tsx`, `C/canvasModel.ts`
   - After: 7.1
@@ -159,6 +160,7 @@ and 375 (outside the repository).
 - [ ] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
   - Files: `C/motion.ts`, `C/BoardCanvas.tsx`
   - After: 7.1, 7.2
-- [ ] 7.10 A branch that was not listed at a press is never pushed: a waiting part that moves and a revived "-r" branch ask first; a pending plan survives a restart. Criterion: Rust tests with a fake of the push
+- [x] 7.10 A branch that was not listed at a press is never pushed: a waiting part that moves and a revived "-r" branch ask first; a pending plan survives a restart. Criterion: Rust tests with a fake of the push
   - Files: `S/machines`, `O`
   - After: nothing
+  - Done: `cargo test -p pa-server` and `-p pa-orchestra` exit 0 (moved and revived parts push nothing until `route.allow`; a waiting plan survives a restart, both seen red first).

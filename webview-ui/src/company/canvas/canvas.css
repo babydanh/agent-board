@@ -188,21 +188,39 @@
   stroke-linejoin: round;
 }
 
-/* A project */
+/* A project: its frame, and its own node at the left of the workflow. */
 .cv-group {
   position: absolute;
-  border-radius: 18px;
-  background: var(--color-panel);
+  border: 1.5px solid var(--color-hairline);
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--color-panel) 62%, transparent);
 }
 .cv-group[data-target='true'] {
-  box-shadow: 0 0 0 1.5px var(--color-accent);
+  border-color: var(--color-accent);
+}
+.cv-project {
+  position: absolute;
+  border: 1.5px solid var(--color-status-active);
+  border-radius: 16px;
+  background: var(--color-raised);
 }
 .cv-head {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   height: 100%;
-  padding: 0 10px 0 16px;
+  padding: 0 14px;
+  color: var(--color-status-active);
+}
+/* Under the node, so its name has the whole of it. */
+.cv-head-tools {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
 }
 .cv-title {
   flex: 1;
@@ -427,7 +445,64 @@
   color: var(--color-danger);
 }
 
-/* Lines */
+/* Machines */
+.cv-band {
+  position: absolute;
+  border: 1px solid var(--color-hairline);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
+}
+.cv-band[data-cloud='true'] {
+  border-color: color-mix(in srgb, var(--color-status-active) 22%, transparent);
+  background: color-mix(in srgb, var(--color-status-active) 5%, transparent);
+}
+.cv-band-head {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.cv-band-head b {
+  color: var(--color-text);
+}
+.cv-band-head em {
+  font-style: normal;
+}
+.cv-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 32px;
+  height: 19px;
+  margin-left: auto;
+  cursor: pointer;
+  border-radius: 10px;
+  background: var(--color-hover);
+}
+.cv-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+  transition: transform 0.16s ease-out;
+}
+.cv-switch[aria-checked='true'] {
+  background: var(--color-status-success);
+}
+.cv-switch[aria-checked='true']::after {
+  background: var(--color-bg);
+  transform: translateX(13px);
+}
+
+/* The wires of the workflow */
 .cv-edges {
   position: absolute;
   top: 0;
@@ -438,17 +513,91 @@
   pointer-events: none;
 }
 .cv-edge {
-  vector-effect: non-scaling-stroke;
   fill: none;
-  stroke: var(--color-hover);
-  stroke-width: 2;
+  stroke: hsl(var(--face-hue) 70% 58%);
+  stroke-width: 3;
   stroke-linecap: round;
+  opacity: 0.75;
 }
-.cv-edge--face {
-  stroke: hsl(var(--face-hue) 30% 38%);
+.cv-wire[data-project='true'] .cv-edge {
+  stroke: var(--color-status-active);
 }
-.cv-edge--face[data-live='true'] {
-  stroke: hsl(var(--face-hue) 62% 58%);
+.cv-wire[data-state='wait'] .cv-edge {
+  stroke-width: 2;
+  stroke-dasharray: 2 8;
+  opacity: 0.6;
+}
+.cv-edge--flow {
+  stroke: var(--color-text);
+  stroke-dasharray: 3 15;
+  opacity: 0.85;
+  animation: cv-flow 0.6s linear infinite;
+}
+@keyframes cv-flow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+.cv-dot {
+  fill: var(--color-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-edge--flow,
+  .cv-dot {
+    display: none;
+  }
+}
+
+/* The round ports the wires run between. */
+.cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate)::before,
+.cv-project::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -7px;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  translate: 0 -50%;
+  border: 2.5px solid var(--color-status-success);
+  border-radius: 50%;
+  background: var(--color-bg);
+}
+.cv-project::after {
+  right: -7px;
+  left: auto;
+  border-color: var(--color-status-active);
+}
+
+/* Where a conductor's work is checked and merged */
+.cv-gate {
+  position: absolute;
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  align-content: center;
+  column-gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  border-radius: 16px;
+  background: var(--color-panel);
+  text-align: left;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.cv-gate .session-face {
+  grid-row: span 2;
+  align-self: center;
+  justify-self: center;
+  scale: 2;
+}
+.cv-gate b {
+  color: var(--color-text);
+  font-size: 14px;
+}
+.cv-gate em {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  font-style: normal;
 }
 
 /* From far away only names are read. */
@@ -1022,20 +1171,6 @@
   margin: 8px 0 0;
   font-size: 12.5px;
 }
-.cv-band {
-  position: absolute;
-  border: 1px solid var(--color-hairline);
-  border-radius: 10px;
-  pointer-events: none;
-}
-.cv-band span {
-  display: block;
-  padding: 2px 8px;
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
 /* Over the canvas: the machines at the left, a waiting plan at the right. */
 .cv-machines,
 .cv-plan {

@@ -98,7 +98,15 @@ export interface CanvasWork {
 }
 
 export type CanvasItem =
-  | { kind: 'face'; key: string; face: CanvasFace; children: CanvasItem[]; band?: string }
+  | {
+      kind: 'face';
+      key: string;
+      face: CanvasFace;
+      children: CanvasItem[];
+      band?: string;
+      /** The key of the sibling it waits for. */
+      after?: string;
+    }
   | { kind: 'work'; key: string; work: CanvasWork; children: CanvasItem[] };
 
 export interface CanvasGroup {
@@ -363,7 +371,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
     }),
     // With every child on this computer there is nothing to tell apart.
-    children: byMachine(conductor.jobs).map(({ job, band }): CanvasItem => {
+    children: byMachine(conductor.jobs).map(({ job, band, after }): CanvasItem => {
       const jobId = conductorFaceId(conductor.id, job.id);
       return {
         kind: 'face',
@@ -380,6 +388,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
         }),
         children: [],
         ...(band === undefined ? {} : { band }),
+        ...(after === undefined ? {} : { after: conductorFaceId(conductor.id, after) }),
       };
     }),
   };
@@ -391,13 +400,19 @@ function mail(conductor: Orchestra, title: string): string | null {
   return count ? `✉ ${count} tin` : null;
 }
 
-/** The jobs, those of one machine together; this computer's first. */
+/**
+ * The jobs, those of one machine together; this computer's first. One that still waits and has no
+ * machine of its own stands behind the job it waits for.
+ */
 function byMachine(jobs: readonly OrchestraJob[]) {
   const apart = jobs.some((job) => job.machine !== undefined);
-  const placed = jobs.map((job) => ({
-    job,
-    band: apart ? (job.machine ?? 'Máy nhà') : undefined,
-  }));
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  const placed = jobs.map((job) => {
+    const waits = job.state === 'wait' && job.machine === undefined;
+    const before = waits ? byId.get(job.after[0] ?? '') : undefined;
+    const machine = (before ?? job).machine ?? 'Máy nhà';
+    return { job, band: apart ? machine : undefined, after: before?.id };
+  });
   return placed.sort((a, b) => (a.job.machine ?? '').localeCompare(b.job.machine ?? ''));
 }
 

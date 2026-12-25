@@ -1,7 +1,8 @@
 /**
- * canvasLayout: where everything on the canvas stands. Sizes are fixed per kind, so nothing has to
- * be measured and nothing can overlap. A family is a tree: children hang indented under their
- * parent, each joined to it by a line from face to face. A phone gets one column of projects.
+ * canvasLayout: where everything on the canvas stands. A project is a workflow read from left to
+ * right: the project, its conductor or sessions, what each of them started, and at the far right
+ * the node where a conductor's work is checked and merged. Projects stand under each other. Sizes
+ * are fixed per kind, so nothing has to be measured and nothing can overlap.
  *
  * Pure and DOM-free.
  */
@@ -15,13 +16,17 @@ export interface Box {
 
 export interface LayoutItem {
   key: string;
-  size: keyof typeof HEIGHTS;
+  size: keyof typeof SIZES;
   children: LayoutItem[];
   /** The machine it stands under; siblings of one band follow each other. */
   band?: string;
+  /** The sibling it waits for: it stands to the right of that one. */
+  after?: string;
+  /** The key of the node that everything of this conductor runs into. */
+  gate?: string;
 }
 
-/** The ground behind the siblings of one machine, with its name. */
+/** The ground behind the children of one machine, with its name. */
 export interface CanvasBand {
   key: string;
   name: string;
@@ -46,7 +51,10 @@ export interface CanvasEdge {
 export interface CanvasLayout {
   width: number;
   height: number;
+  /** The frame of each project. */
   groups: Map<string, Box>;
+  /** The node of each project itself, at the left of its frame. */
+  projects: Map<string, Box>;
   items: Map<string, Box>;
   /** The group each item stands in. */
   groupOf: Map<string, string>;
@@ -54,211 +62,230 @@ export interface CanvasLayout {
   bands: CanvasBand[];
 }
 
-const HEIGHTS = { lead: 88, face: 76, sub: 56, child: 108, work: 48 } as const;
+export const projectKey = (group: string): string => `project:${group}`;
 
-/** Below this width the canvas is one column. */
-export const NARROW_STAGE = 640;
-export const GROUP_HEAD = 48;
-export const GROUP_PAD = 16;
-export const REST_STRIP = 44;
-/** Between a parent and its children, which belong together. */
-const ROW_GAP = 4;
-/** Room for a band's name above its first card. */
-export const BAND_HEAD = 22;
-const BAND_PAD = 4;
-const FAMILY_GAP = 12;
-const GROUP_GAP = 32;
-/** Puts a child just right of the line that comes down from the middle of its parent's face. */
-const INDENT = 46;
-const MAX_DEPTH = 2;
-/** How far into its card the middle of a face is (canvas.css sets the faces' sizes). */
-const FACE_MIDDLE = { lead: 38, face: 31, sub: 19, child: 19, work: 19 } as const;
-/** One column of faces. Projects stand on a grid of these, so their edges line up. */
-const COLUMN = 268;
-const GRID = COLUMN + 2 * GROUP_PAD + GROUP_GAP;
-/** How wide a group may grow, in faces side by side. */
-const MAX_COLUMNS = 4;
-const GROUP_ASPECT = 1.5;
+const CARD = 232;
+const SIZES = {
+  lead: { width: 216, height: 128 },
+  face: { width: CARD, height: 76 },
+  sub: { width: CARD, height: 56 },
+  work: { width: CARD, height: 48 },
+  child: { width: CARD, height: 104 },
+  live: { width: CARD, height: 134 },
+  ask: { width: CARD, height: 124 },
+  gate: { width: CARD, height: 104 },
+} as const;
 
-interface Placed {
-  key: string;
-  /** Where the line to its children starts, from its left side. */
-  middle: number;
-  box: Box;
-  parent?: string;
-  band?: string;
-}
+const PROJECT = { width: 158, height: 52 };
+const PROJECT_GAP = 60;
+/** After a conductor, and after any other card: room for the wires. */
+const LEAD_GAP = 78;
+const GAP_X = 68;
+const GAP_Y = 16;
+const GATE_GAP = 92;
+/** Room for a machine's name above its first card, and around its cards. */
+export const BAND_HEAD = 40;
+const BAND_SIDE = 16;
+const BAND_FOOT = 8;
+const BAND_AFTER = 12;
+const FRAME_SIDE = 28;
+const FRAME_TOP = 30;
+const FRAME_FOOT = 30;
+const STRIP_FOOT = 68;
+const GROUP_GAP = 44;
+const CURVE_MIN = 46;
 
-interface Block<T> {
-  value: T;
-  width: number;
+/** A card and what stands to the right of it. */
+interface Tree {
+  item: LayoutItem;
+  next: Tree[];
   height: number;
 }
 
-/** A family as an indented list, `width` wide. Returns where it ends. */
-function hang(
-  item: LayoutItem,
-  width: number,
-  y: number,
-  out: Placed[],
-  depth = 0,
-  parent?: string,
-  band?: string,
-): number {
-  const x = Math.min(depth, MAX_DEPTH) * INDENT;
-  const height = HEIGHTS[item.size];
-  out.push({
-    key: item.key,
-    middle: FACE_MIDDLE[item.size],
-    box: { x, y, width: width - x, height },
-    ...(parent === undefined ? {} : { parent }),
-    ...(band === undefined ? {} : { band }),
-  });
-  let bottom = y + height;
-  let last: string | undefined;
-  for (const child of item.children) {
-    const opens = child.band !== undefined && child.band !== last;
-    const top = bottom + ROW_GAP + (opens ? BAND_HEAD : 0);
-    bottom = hang(child, width, top, out, depth + 1, item.key, child.band);
-    last = child.band;
-  }
-  return bottom;
+/** A column of trees; a machine's run of them has a head above it. */
+interface Run {
+  band?: string;
+  trees: Tree[];
+  height: number;
 }
 
-/** One box per run of siblings of a band, around their cards and what hangs under them. */
-function bandsOf(placed: readonly Placed[], group: string, left: number, top: number) {
-  const bands: CanvasBand[] = [];
-  let open: { band: CanvasBand; parent?: string } | undefined;
-  for (const { key, box, parent, band } of placed) {
-    if (band === undefined) {
-      // What hangs under a card of the band is part of it.
-      if (open && parent !== open.parent) {
-        open.band.box.height = top + box.y + box.height + BAND_PAD - open.band.box.y;
-      } else open = undefined;
-      continue;
-    }
-    if (open?.band.name !== band || open.parent !== parent) {
-      const at = { x: left + box.x - BAND_PAD, y: top + box.y - BAND_HEAD };
-      const size = { width: box.width + 2 * BAND_PAD, height: 0 };
-      open = { band: { key, name: band, group, box: { ...at, ...size } }, parent };
-      bands.push(open.band);
-    }
-    open.band.box.height = top + box.y + box.height + BAND_PAD - open.band.box.y;
-  }
-  return bands;
+interface Placing {
+  group: string;
+  items: Map<string, Box>;
+  edges: { from: string; to: string }[];
+  bands: CanvasBand[];
 }
 
-/** Puts each block at the highest free place, then the leftmost, inside `maxWidth`. Keeps the order given. */
-function pack<T>(blocks: readonly Block<T>[], maxWidth: number, gap: number) {
-  const placed: (Box & { value: T })[] = [];
-  for (const { value, width, height } of blocks) {
-    const lefts = [0, ...placed.map((box) => box.x + box.width + gap)];
-    let best: Box | null = null;
-    for (const x of lefts) {
-      if (x > 0 && x + width > maxWidth) continue;
-      const y = placed
-        .filter((box) => box.x < x + width + gap && x < box.x + box.width + gap)
-        .reduce((top, box) => Math.max(top, box.y + box.height + gap), 0);
-      if (best === null || y < best.y || (y === best.y && x < best.x))
-        best = { x, y, width, height };
-    }
-    placed.push({ value, ...best! });
+const stack = (parts: readonly { height: number }[], gap = GAP_Y) =>
+  parts.reduce((sum, part) => sum + part.height + gap, -gap);
+
+/** The sibling a card waits for; none when the chain of waits is broken or comes round. */
+function waitsFor(item: LayoutItem, siblings: readonly LayoutItem[]): string | undefined {
+  const seen = new Set([item.key]);
+  for (let next = item.after; next !== undefined;) {
+    if (seen.has(next)) return undefined;
+    seen.add(next);
+    const other = siblings.find((one) => one.key === next);
+    if (other === undefined) return undefined;
+    next = other.after;
   }
-  return {
-    placed,
-    width: Math.max(0, ...placed.map((box) => box.x + box.width)),
-    height: Math.max(0, ...placed.map((box) => box.y + box.height)),
+  return item.after;
+}
+
+/** Who stands right of whom: its own children, and the siblings that wait for it. */
+function grow(item: LayoutItem, siblings: readonly LayoutItem[]): Tree {
+  const own = item.children.filter((child) => waitsFor(child, item.children) === undefined);
+  const waiting = siblings.filter((other) => waitsFor(other, siblings) === item.key);
+  const next = [
+    ...own.map((child) => grow(child, item.children)),
+    ...waiting.map((other) => grow(other, siblings)),
+  ];
+  const height = Math.max(SIZES[item.size].height, next.length ? stack(next) : 0);
+  return { item, next, height };
+}
+
+/** The children of a card, one run per machine. */
+function runsOf(tree: Tree): Run[] {
+  const runs: Run[] = [];
+  for (const next of tree.next) {
+    // Only a conductor's children are set apart by machine; what waits for one stands with it.
+    const band = tree.item.size === 'lead' ? next.item.band : undefined;
+    const last = runs.at(-1);
+    if (last && last.band === band) last.trees.push(next);
+    else runs.push({ ...(band === undefined ? {} : { band }), trees: [next], height: 0 });
+  }
+  for (const run of runs)
+    run.height = stack(run.trees) + (run.band === undefined ? 0 : BAND_HEAD + BAND_FOOT);
+  return runs;
+}
+
+const heightOf = (tree: Tree) => {
+  const runs = runsOf(tree);
+  return Math.max(SIZES[tree.item.size].height, runs.length ? stack(runs, BAND_AFTER) : 0);
+};
+
+const rightOf = (items: Map<string, Box>, keys: readonly string[]) =>
+  Math.max(0, ...keys.map((key) => items.get(key)!.x + items.get(key)!.width));
+
+const keysOf = (tree: Tree): string[] => [tree.item.key, ...tree.next.flatMap(keysOf)];
+
+/** Puts a card at the middle of `height`, and what follows it to its right. */
+function place(tree: Tree, x: number, top: number, height: number, out: Placing): void {
+  const { item } = tree;
+  const size = SIZES[item.size];
+  out.items.set(item.key, { x, y: top + (height - size.height) / 2, ...size });
+  const runs = runsOf(tree);
+  const childX = x + size.width + (item.size === 'lead' ? LEAD_GAP : GAP_X);
+  let y = top + (height - (runs.length ? stack(runs, BAND_AFTER) : 0)) / 2;
+  for (const run of runs) {
+    let at = y + (run.band === undefined ? 0 : BAND_HEAD);
+    for (const next of run.trees) {
+      place(next, childX, at, next.height, out);
+      out.edges.push({ from: item.key, to: next.item.key });
+      at += next.height + GAP_Y;
+    }
+    if (run.band !== undefined) {
+      const right = rightOf(out.items, run.trees.flatMap(keysOf));
+      out.bands.push({
+        key: `${item.key}:${run.band}`,
+        name: run.band,
+        group: out.group,
+        box: {
+          x: childX - BAND_SIDE,
+          y,
+          width: right - childX + 2 * BAND_SIDE,
+          height: run.height,
+        },
+      });
+    }
+    y += run.height + BAND_AFTER;
+  }
+}
+
+/** The check node, fed by every card of the conductor that nothing else follows. */
+function placeGate(tree: Tree, out: Placing): void {
+  const { gate, key } = tree.item;
+  if (gate === undefined || tree.next.length === 0) return;
+  const lead = out.items.get(key)!;
+  const size = SIZES.gate;
+  const x = rightOf(out.items, keysOf(tree)) + GATE_GAP;
+  out.items.set(gate, { x, y: lead.y + (lead.height - size.height) / 2, ...size });
+  const leaves = (node: Tree): string[] =>
+    node.next.length === 0 ? [node.item.key] : node.next.flatMap(leaves);
+  for (const from of tree.next.flatMap(leaves)) out.edges.push({ from, to: gate });
+}
+
+function boundsOf(boxes: readonly Box[]): Box {
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  const width = Math.max(...boxes.map((box) => box.x + box.width)) - x;
+  const height = Math.max(...boxes.map((box) => box.y + box.height)) - y;
+  return { x, y, width, height };
+}
+
+/** One project with its frame at 0,0. */
+function layoutGroup(group: LayoutGroup) {
+  const out: Placing = { group: group.id, items: new Map(), edges: [], bands: [] };
+  const own = group.items.filter((item) => waitsFor(item, group.items) === undefined);
+  const roots = own.map((item) => grow(item, group.items));
+  const x = PROJECT.width + PROJECT_GAP;
+  let y = 0;
+  for (const root of roots) {
+    const height = heightOf(root);
+    place(root, x, y, height, out);
+    placeGate(root, out);
+    out.edges.push({ from: projectKey(group.id), to: root.item.key });
+    y += height + GAP_Y;
+  }
+  const first = roots[0] && out.items.get(roots[0].item.key);
+  const middle = first ? first.y + first.height / 2 : PROJECT.height / 2;
+  const project: Box = { x: 0, y: middle - PROJECT.height / 2, ...PROJECT };
+  const inner = boundsOf([project, ...out.items.values(), ...out.bands.map((band) => band.box)]);
+  const frame = {
+    width: inner.width + 2 * FRAME_SIDE,
+    height: inner.height + FRAME_TOP + (group.strip ? STRIP_FOOT : FRAME_FOOT),
   };
+  return { out, project, frame, dx: FRAME_SIDE - inner.x, dy: FRAME_TOP - inner.y };
 }
 
-function groupOfColumns(group: LayoutGroup, columns: number) {
-  const width = columns * GRID - GROUP_GAP;
-  const inner = width - 2 * GROUP_PAD;
-  const column = Math.floor((inner - (columns - 1) * FAMILY_GAP) / columns);
-  const families = pack(
-    group.items.map((item): Block<Placed[]> => {
-      const value: Placed[] = [];
-      const height = hang(item, column, 0, value);
-      return { value, width: column, height };
-    }),
-    inner,
-    FAMILY_GAP,
-  );
-  const strip = group.strip ? REST_STRIP : 0;
-  return {
-    value: { id: group.id, families: families.placed },
-    width,
-    height: GROUP_HEAD + families.height + strip + GROUP_PAD,
+/** A curve from the right side of one card to the left side of another. */
+function wire(from: Box, to: Box): string {
+  const a = { x: from.x + from.width, y: from.y + from.height / 2 };
+  const b = { x: to.x, y: to.y + to.height / 2 };
+  const bend = Math.max(CURVE_MIN, Math.abs(b.x - a.x) / 2);
+  return `M${a.x} ${a.y}C${a.x + bend} ${a.y} ${b.x - bend} ${b.y} ${b.x} ${b.y}`;
+}
+
+export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
+  const layout: CanvasLayout = {
+    width: 1,
+    height: 1,
+    groups: new Map(),
+    projects: new Map(),
+    items: new Map(),
+    groupOf: new Map(),
+    edges: [],
+    bands: [],
   };
-}
-
-/** A project with as many columns as brings it nearest to a pleasant shape. */
-function layoutGroup(group: LayoutGroup, narrow: boolean) {
-  const most = narrow ? 1 : Math.min(MAX_COLUMNS, Math.max(1, group.items.length));
-  const off = ({ width, height }: { width: number; height: number }) =>
-    Math.abs(Math.log(width / height / GROUP_ASPECT));
-  return Array.from({ length: most }, (_, i) => groupOfColumns(group, i + 1)).reduce(
-    (best, next) => (off(next) < off(best) ? next : best),
-  );
-}
-
-const TURN = 14;
-
-/** A line that comes down from the parent's face and turns into the child's. */
-function edgePath(from: Box, middle: number, to: Box): string {
-  const x = from.x + middle;
-  const y = to.y + to.height / 2;
-  const turn = Math.min(TURN, to.x - x);
-  return `M${x} ${from.y + from.height / 2}V${y - turn}Q${x} ${y} ${x + turn} ${y}H${to.x}`;
-}
-
-export function layoutCanvas(
-  groups: readonly LayoutGroup[],
-  stage: { width: number; height: number },
-): CanvasLayout {
-  const narrow = stage.width < NARROW_STAGE;
-  const blocks = groups.map((group) => layoutGroup(group, narrow));
-  const columns = blocks.map((block) => (block.width + GROUP_GAP) / GRID);
-  const fewest = Math.max(1, ...columns);
-  const most = narrow ? fewest : columns.reduce((sum, count) => sum + count, 0);
-  // The width that shows the whole canvas at the closest zoom.
-  const zoom = ({ width, height }: { width: number; height: number }) =>
-    Math.min(stage.width / Math.max(1, width), stage.height / Math.max(1, height));
-  const world = Array.from({ length: Math.max(1, most - fewest + 1) }, (_, i) =>
-    pack(blocks, (fewest + i) * GRID - GROUP_GAP, GROUP_GAP),
-  ).reduce((best, next) => (zoom(next) > zoom(best) ? next : best));
-  const boxes = new Map<string, Box>();
-  const items = new Map<string, Box>();
-  const groupOf = new Map<string, string>();
-  const edges: CanvasEdge[] = [];
-  const bands: CanvasBand[] = [];
-  for (const { value, x, y, width, height } of world.placed) {
-    boxes.set(value.id, { x, y, width, height });
-    for (const family of value.families) {
-      const left = x + GROUP_PAD + family.x;
-      const top = y + GROUP_HEAD + family.y;
-      bands.push(...bandsOf(family.value, value.id, left, top));
-      const middles = new Map(family.value.map(({ key, middle }) => [key, middle]));
-      for (const { key, box } of family.value) {
-        items.set(key, { ...box, x: left + box.x, y: top + box.y });
-        groupOf.set(key, value.id);
-      }
-      for (const { key, parent } of family.value)
-        if (parent !== undefined)
-          edges.push({
-            from: parent,
-            to: key,
-            path: edgePath(items.get(parent)!, middles.get(parent)!, items.get(key)!),
-          });
+  let top = 0;
+  for (const group of groups) {
+    const { out, project, frame, dx, dy } = layoutGroup(group);
+    const move = (box: Box): Box => ({ ...box, x: box.x + dx, y: box.y + dy + top });
+    layout.groups.set(group.id, { x: 0, y: top, ...frame });
+    layout.projects.set(group.id, move(project));
+    for (const [key, box] of out.items) {
+      layout.items.set(key, move(box));
+      layout.groupOf.set(key, group.id);
     }
+    const boxOf = (key: string) =>
+      key === projectKey(group.id) ? layout.projects.get(group.id)! : layout.items.get(key)!;
+    layout.edges.push(
+      ...out.edges.map((edge) => ({ ...edge, path: wire(boxOf(edge.from), boxOf(edge.to)) })),
+    );
+    layout.bands.push(...out.bands.map((band) => ({ ...band, box: move(band.box) })));
+    layout.width = Math.max(layout.width, frame.width);
+    layout.height = top + frame.height;
+    top += frame.height + GROUP_GAP;
   }
-  return {
-    width: Math.max(1, world.width),
-    height: Math.max(1, world.height),
-    groups: boxes,
-    items,
-    groupOf,
-    edges,
-    bands,
-  };
+  return layout;
 }
