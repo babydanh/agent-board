@@ -324,3 +324,21 @@ describe('the crown of the stem', () => {
     expect(reach).toEqual([expect.closeTo(68 + 24, 0)]);
   });
 });
+
+describe('the leaves of the stem', () => {
+  it('are all there, shared among a few twigs as on any limb', () => {
+    const stem = branch('stem', 'main');
+    stem.files = Array.from({ length: 30 }, (_, i) => ({
+      path: `dir${i}/a.ts`,
+      added: 1,
+      removed: 0,
+      uncommitted: false,
+    }));
+    const kids = Array.from({ length: 4 }, (_, i) => branch(`k${i}`, 'stem', 1));
+    const tree = layoutTree(
+      { base: 'main', branches: [branch('main'), stem, ...kids], more: 0 },
+      {},
+    );
+    expect(tree.leaves.filter((leaf) => leaf.branch.name === 'stem')).toHaveLength(30);
+  });
+});
