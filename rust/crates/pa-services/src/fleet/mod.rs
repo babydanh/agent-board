@@ -595,6 +595,7 @@ impl Fleet {
                         &text(2),
                         &text(3),
                         args.get(4).unwrap_or(&Value::Null),
+                        args.get(5).unwrap_or(&Value::Null),
                     )
                     .await
                     .map(Value::from),

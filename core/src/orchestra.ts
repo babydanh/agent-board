@@ -43,6 +43,8 @@ export interface OrchestraJob {
   reason?: string;
   /** A branch nothing is pushed for until the user agrees to it. */
   consent?: string;
+  /** The model it runs on, when that is known. */
+  model?: string;
 }
 
 /** One part of a plan the user has not answered. */
@@ -114,6 +116,8 @@ export interface Orchestra {
   machine?: string;
   /** The model it was started with; without it, the program's own. */
   model?: string;
+  /** Where its children run: "home", "cloud" or a machine; without it, the app picks. */
+  mode?: string;
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
   /** The parts that wait for the user to press run; no child starts before. */
@@ -160,11 +164,15 @@ export type OrchestraClientMessage = { commandId: string } & (
       machine?: string;
       /** Such as "opus"; without it, the program's own. */
       model?: string;
+      /** Where its children run: "home", "cloud" or a machine; "" leaves it to the app. */
+      mode?: string;
     }
   | { type: 'rename'; id: string; name: string }
   | { type: 'remove'; id: string }
   /** The plan is not wanted: none of its parts starts. */
   | { type: 'dropPlan'; id: string; planId: string }
+  /** One part of the waiting plan is not wanted: it never starts. */
+  | { type: 'dropPart'; id: string; planId: string; jobId: string }
   /** With `jobId` the conductor is told the message is about that job. */
   | { type: 'send'; id: string; text: string; jobId?: string }
   | { type: 'answer'; id: string; askId: string; values: string[] }
@@ -445,6 +453,8 @@ export interface OrchestraDefaults {
   /** An id of `accounts.list`. */
   account?: string;
   model?: string;
+  /** Where a new session's children run; without it, the app picks. */
+  mode?: string;
   /** Show the plan and wait before any child starts. */
   askPlan: boolean;
   /** Keep the computer awake while a child works here. */
@@ -533,12 +543,24 @@ export interface OrchestraRequests {
   'route.move': { params: { id: string; jobId: string; machine: string }; reply: null };
   /** The press: covers exactly the parts and branches of the preview. */
   'route.run': {
-    params: { id: string; planId: string; machines: Record<string, string>; seen?: string };
+    params: {
+      id: string;
+      planId: string;
+      machines: Record<string, string>;
+      seen?: string;
+      /** By job id, the model chosen for a part. */
+      models?: Record<string, string>;
+    };
     reply: null;
   };
   /** The user agrees to push this branch of a waiting child; no press listed it before. */
   'route.allow': { params: { id: string; jobId: string; branch: string }; reply: null };
-  'route.settings': { params: NoParams; reply: { machines: OrchestraMachineSlot[] } };
+  'route.settings': {
+    params: NoParams;
+    reply: { machines: OrchestraMachineSlot[]; mode?: string };
+  };
+  /** Where new parts run for every conductor that did not say: "", "home" or "cloud". */
+  'route.mode': { params: { mode: string }; reply: null };
   'route.switch': { params: OrchestraMachineSlot; reply: null };
   /** The user said yes to the plan. */
   'machines.give': { params: { planId: string }; reply: null };

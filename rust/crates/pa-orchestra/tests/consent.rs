@@ -443,3 +443,65 @@ fn a_plan_that_waits_survives_a_restart_and_the_press_still_starts_it() {
     let effects = c.approve(&id, &[], 9);
     assert!(matches!(effects.as_deref(), Ok([Effect::Spawn { .. }, ..])));
 }
+
+#[test]
+fn a_dropped_part_starts_nothing_and_the_press_covers_the_rest() {
+    let (mut c, generation) = planned();
+    let (id, first) = (plan_id(&c), job(&c, "Sửa lỗi").id);
+    assert!(c.drop_part(&id, &first, 3).is_ok());
+    let parts = c.view().plan.map_or_else(Vec::new, |plan| plan.parts);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+        (parts[0].title.as_str(), parts[0].after.len()),
+        ("Chạy test", 0)
+    );
+    assert!(c.view().jobs.iter().all(|one| one.title != "Sửa lỗi"));
+    assert!(written(&c.approve(&id, &[], 4).unwrap()).contains("Chạy test"));
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Chạy test")),
+        "allow"
+    );
+}
+
+#[test]
+fn dropping_every_part_drops_the_plan_and_an_old_plan_takes_no_drop() {
+    let (mut c, _) = planned();
+    let id = plan_id(&c);
+    let ids = [job(&c, "Sửa lỗi").id, job(&c, "Chạy test").id];
+    assert!(c.drop_part("p0-old", &ids[0], 3).is_err());
+    assert!(c.drop_part(&id, "j99", 3).is_err());
+    for one in &ids {
+        assert!(c.drop_part(&id, one, 3).is_ok());
+    }
+    assert_eq!(c.view().plan, None);
+}
+
+#[test]
+fn the_model_chosen_in_the_plan_is_the_one_the_child_starts_with() {
+    let (mut c, generation) = planned();
+    let (id, first) = (plan_id(&c), job(&c, "Sửa lỗi").id);
+    let models = std::collections::BTreeMap::from([(first, "haiku".to_owned())]);
+    assert!(c.choose_models(&id, &models).is_ok());
+    assert!(c.approve(&id, &[], 4).is_ok());
+    assert_eq!(job(&c, "Sửa lỗi").model.as_deref(), Some("haiku"));
+    let request = json!({ "type": "control_request", "request_id": "r1", "request":
+        { "subtype": "can_use_tool", "tool_name": "Agent", "input": child("Sửa lỗi"), "tool_use_id": "u1" } });
+    let answer: Value =
+        serde_json::from_str(&written(&feed(&mut c, generation, &request))).unwrap();
+    assert_eq!(
+        answer["response"]["response"]["updatedInput"]["model"],
+        "haiku"
+    );
+}
+
+#[test]
+fn a_model_that_would_read_as_a_flag_is_refused() {
+    let (mut c, _) = planned();
+    let (id, first) = (plan_id(&c), job(&c, "Sửa lỗi").id);
+    let models = std::collections::BTreeMap::from([(first, "--dangerous".to_owned())]);
+    assert!(c.choose_models(&id, &models).is_err());
+}

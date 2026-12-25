@@ -14,7 +14,7 @@ use super::consts::{
     ACCOUNT_CACHE, ASK_CACHE, ASK_PEEK_TIMEOUT_S, DIFF_MAX_BYTES, DIFF_NEW_FILE_BYTES,
     DIFF_NEW_FILES, FORWARD_IDLE, HISTORY_LINES, HISTORY_MAX_BYTES, LAVISH_REMOTE_PORT, PROMPT_MAX,
     PROMPT_PEEK_TIMEOUT_S, TASK_ENGINES, TASK_TIMEOUT, TERMINAL_ID_BASE, is_lavish_key, is_machine,
-    is_repo_path, is_session, is_task_repo, is_task_slug,
+    is_repo_path, is_session, is_task_model, is_task_repo, is_task_slug,
 };
 use super::error::{CloudCode, FleetError};
 use super::hub::random_uuid;
@@ -417,7 +417,8 @@ impl CloudControl {
         Ok(())
     }
 
-    /// `createTask`: `cloud-giao [--engine omp] <repo> <slug> <machine>`, the prompt on stdin.
+    /// `createTask`: `cloud-giao [--engine omp] [--model m] <repo> <slug> <machine>`, the prompt
+    /// on stdin.
     pub(crate) async fn create_task(
         &self,
         machine: &str,
@@ -425,7 +426,13 @@ impl CloudControl {
         slug: &str,
         prompt: &str,
         engine: &Value,
+        model: &Value,
     ) -> Result<String, FleetError> {
+        let model = match model.as_str() {
+            Some(name) if is_task_model(name) => Some(name),
+            None if model.is_null() => None,
+            _ => return Err(FleetError::bad_input("invalid task")),
+        };
         let repo = repo.as_str().filter(|repo| is_task_repo(repo));
         let engine = if engine.is_null() {
             Some("claude")
@@ -456,6 +463,9 @@ impl CloudControl {
         ];
         if engine != "claude" {
             argv.extend(["--engine", engine]);
+        }
+        if let Some(model) = model {
+            argv.extend(["--model", model]);
         }
         argv.extend([repo, slug, machine]);
         let answer = self

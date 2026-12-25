@@ -146,6 +146,9 @@ pub struct Job {
     /// A branch nothing is pushed for until the user agrees to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<String>,
+    /// The model it runs on, when that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// One part of a plan the user has not answered.
@@ -243,6 +246,9 @@ pub struct Orchestra {
     /// The cloud machine that has its work; without it, this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// Where its children run, when not left to the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// The model it was started with; without it, the program's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -418,6 +424,9 @@ pub enum Command {
         /// The model; without it, the program's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// Where its children run: "home", "cloud" or a machine's name; without it, the app picks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
     /// Another name.
     Rename {
@@ -425,6 +434,17 @@ pub enum Command {
         id: String,
         /// Its new name.
         name: String,
+    },
+    /// Leaves one part out of the waiting plan.
+    DropPart {
+        /// The conductor.
+        id: String,
+        /// The plan as the page showed it.
+        #[serde(rename = "planId")]
+        plan_id: String,
+        /// The part's job.
+        #[serde(rename = "jobId")]
+        job_id: String,
     },
     /// Stops and forgets a conductor.
     Remove {

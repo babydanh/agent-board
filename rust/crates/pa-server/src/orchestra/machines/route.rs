@@ -16,6 +16,9 @@ const HEAVY: &str = "Việc nặng";
 const HOME_FREE: &str = "Máy này còn chỗ";
 const HOME_FULL: &str = "Máy này đã kín";
 const ALL_FULL: &str = "Đợi chỗ trống";
+const ONLY_HOME: &str = "Bạn để chỉ máy nhà";
+const ONLY_CLOUD: &str = "Bạn để chỉ cloud";
+const ONLY_THAT: &str = "Bạn để chỉ máy đó";
 const IN_ORDER: &str = " · chạy lần lượt";
 
 /// A machine as the switches and limits leave it; `""` is this computer.
@@ -33,6 +36,8 @@ pub(super) struct Choice {
     pub(super) run_at: Option<String>,
     /// By job id.
     pub(super) by_job: BTreeMap<String, String>,
+    /// "home", "cloud" or a machine's name; without it, the app picks.
+    pub(super) mode: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,6 +101,9 @@ fn decide<'a>(
     if group.iter().any(|part| part.home) {
         return (HOME, NEEDS_HOME);
     }
+    if let Some(mode) = &choice.mode {
+        return by_mode(mode, places);
+    }
     if !places.iter().any(|p| p.machine != HOME && p.on) {
         return (HOME, NOWHERE_ELSE);
     }
@@ -108,6 +116,20 @@ fn decide<'a>(
         return (HOME, HOME_FREE);
     }
     remote.map_or((HOME, ALL_FULL), |machine| (machine, HOME_FULL))
+}
+
+/// The user's standing choice; a part that needs this computer never gets here.
+fn by_mode<'a>(mode: &'a str, places: &'a [Place]) -> (&'a str, &'static str) {
+    let on = |p: &&Place| p.machine != HOME && p.on;
+    match mode {
+        "home" => (HOME, ONLY_HOME),
+        // Every machine full: it waits for the first that is on, never comes home.
+        "cloud" => roomiest(places)
+            .or_else(|| places.iter().find(on).map(|p| p.machine.as_str()))
+            .map_or((HOME, NOWHERE_ELSE), |machine| (machine, ONLY_CLOUD)),
+        name if places.iter().filter(on).any(|p| p.machine == name) => (mode, ONLY_THAT),
+        _ => (HOME, NOWHERE_ELSE),
+    }
 }
 
 pub(super) fn route(parts: &[PlanPart], places: &[Place], choice: &Choice) -> Vec<Placed> {
@@ -220,6 +242,42 @@ mod tests {
                 HOME_FULL,
             ),
             (part("a"), &none[..], Choice::default(), None, ALL_FULL),
+        ];
+        for (row, (part, places, choice, machine, reason)) in table.into_iter().enumerate() {
+            let expected = (machine.map(str::to_owned), reason.to_owned());
+            assert_eq!(one(part, places, &choice), expected, "row {row}");
+        }
+    }
+
+    #[test]
+    fn the_chosen_mode_places_every_new_part() {
+        let all = [
+            place("", true, 3),
+            place("danh3", true, 0),
+            place("danh4", true, 2),
+        ];
+        let mode = |one: &str| Choice {
+            mode: Some(one.to_owned()),
+            ..Choice::default()
+        };
+        let needs = PlanPart {
+            home: true,
+            ..part("a")
+        };
+        let off = [place("", true, 3), place("danh3", false, 2)];
+        let table = [
+            (part("a"), &all[..], mode("home"), None, ONLY_HOME),
+            (
+                part("a"),
+                &all[..],
+                mode("cloud"),
+                Some("danh4"),
+                ONLY_CLOUD,
+            ),
+            (needs, &all[..], mode("cloud"), None, NEEDS_HOME),
+            (part("a"), &off[..], mode("cloud"), None, NOWHERE_ELSE),
+            (part("a"), &all[..], mode("danh3"), Some("danh3"), ONLY_THAT),
+            (part("a"), &off[..], mode("danh3"), None, NOWHERE_ELSE),
         ];
         for (row, (part, places, choice, machine, reason)) in table.into_iter().enumerate() {
             let expected = (machine.map(str::to_owned), reason.to_owned());

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
-use pa_orchestra::contract::route::{Allow, Ask, Group, HOME, Move, Preview, Run, Settings, Slot};
+use pa_orchestra::contract::route::{
+    Allow, Ask, Group, HOME, Mode, Move, Preview, Run, Settings, Slot,
+};
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
 
@@ -111,10 +113,39 @@ impl Routes {
         found.ok_or_else(|| NO_CONDUCTOR.to_owned())
     }
 
-    fn slots(&self) -> Vec<Slot> {
+    fn saved(&self) -> Settings {
         let text = std::fs::read(&self.switches).ok();
         let saved = text.and_then(|text| serde_json::from_slice::<Settings>(&text).ok());
-        saved.map_or_else(Vec::new, |settings| settings.machines)
+        saved.unwrap_or_else(|| Settings {
+            machines: Vec::new(),
+            mode: String::new(),
+        })
+    }
+
+    fn slots(&self) -> Vec<Slot> {
+        self.saved().machines
+    }
+
+    fn keep(&self, settings: &Settings) -> Result<(), String> {
+        let text = serde_json::to_vec(settings).map_err(|_| NOT_SAVED.to_owned())?;
+        std::fs::write(&self.switches, text).map_err(|_| NOT_SAVED.to_owned())
+    }
+
+    /// Where new parts run, for every conductor that did not say.
+    fn choose_mode(&self, mode: String) -> Result<(), String> {
+        if !mode.is_empty() && !is_name(&mode, "-") {
+            return Err(BAD_SWITCH.to_owned());
+        }
+        self.keep(&Settings {
+            mode,
+            ..self.saved()
+        })
+    }
+
+    /// The press's choice, then the conductor's, then the one for all.
+    fn mode_of(&self, orchestra: &Orchestra) -> Option<String> {
+        let own = orchestra.mode.clone();
+        own.or_else(|| Some(self.saved().mode).filter(|mode| !mode.is_empty()))
     }
 
     fn switch(&self, slot: Slot) -> Result<(), String> {
@@ -122,11 +153,10 @@ impl Routes {
         if !named || slot.limit == 0 || slot.limit > MAX_LIMIT {
             return Err(BAD_SWITCH.to_owned());
         }
-        let mut machines = self.slots();
-        machines.retain(|one| one.machine != slot.machine);
-        machines.push(slot);
-        let text = serde_json::to_vec(&Settings { machines }).map_err(|_| NOT_SAVED.to_owned())?;
-        std::fs::write(&self.switches, text).map_err(|_| NOT_SAVED.to_owned())
+        let mut settings = self.saved();
+        settings.machines.retain(|one| one.machine != slot.machine);
+        settings.machines.push(slot);
+        self.keep(&settings)
     }
 
     /// The names of the machines `InstaBox` knows, without waking one.
@@ -146,7 +176,10 @@ impl Routes {
         let mut names = vec![HOME.to_owned()];
         names.extend(self.machines().await.unwrap_or_default());
         let machines = names.iter().map(|name| parts::slot(&slots, name)).collect();
-        Settings { machines }
+        Settings {
+            machines,
+            mode: self.saved().mode,
+        }
     }
 
     fn places(&self, machines: &[String]) -> Vec<Place> {
@@ -191,6 +224,7 @@ impl Routes {
         let choice = Choice {
             run_at: ask.run_at,
             by_job: ask.machines,
+            mode: self.mode_of(&orchestra),
         };
         let placed = route(&plan.parts, &self.places(&machines), &choice);
         let mut remote = 0;
@@ -230,6 +264,7 @@ impl Routes {
         let choice = Choice {
             run_at: None,
             by_job: chosen.clone(),
+            mode: None,
         };
         if !same_parts(plan.parts.len(), chosen) {
             return Err(CHANGED.to_owned());
@@ -282,8 +317,10 @@ impl Routes {
                 remote.push((job.clone(), machine.clone(), group.reason.clone()));
             }
             let listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
+            let model = group.job_ids.iter().find_map(|job| run.models.get(job));
             records.push(Part {
                 listed,
+                model: model.filter(|model| !model.is_empty()).cloned(),
                 orchestra: orchestra.id.clone(),
                 job_ids: group.job_ids.clone(),
                 machine,
@@ -306,7 +343,7 @@ impl Routes {
         // The press is used up here: a second one is refused, and nothing was sent yet.
         self.context
             .service
-            .approve_plan(&orchestra.id, &plan.plan_id, &remote)?;
+            .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.parts.add(records);
         Ok(())
     }
@@ -412,6 +449,11 @@ impl Routes {
                     return Err(NOT_WAITING.to_owned());
                 }
                 self.follow_soon();
+                Ok(Value::Null)
+            }
+            "route.mode" => {
+                let Mode { mode } = request.params()?;
+                self.choose_mode(mode)?;
                 Ok(Value::Null)
             }
             "route.allow" => {

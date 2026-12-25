@@ -73,6 +73,7 @@ impl Lab {
             account: None,
             machine: None,
             model: None,
+            mode: None,
         })
         .await
         .unwrap();
@@ -318,6 +319,7 @@ async fn removing_a_running_conductor_kills_it() {
         account: None,
         machine: None,
         model: None,
+        mode: None,
     })
     .await
     .unwrap();
@@ -462,6 +464,7 @@ async fn a_choice_that_is_not_built_yet_is_refused_not_ignored() {
         account: account.map(str::to_owned),
         machine: machine.map(str::to_owned),
         model: None,
+        mode: None,
     };
     let unknown = create(None, Some("work"), None);
     assert_eq!(
@@ -512,6 +515,7 @@ async fn a_missing_program_is_told() {
         account: None,
         machine: None,
         model: None,
+        mode: None,
     })
     .await
     .unwrap();
@@ -541,6 +545,7 @@ async fn a_folder_must_exist_be_absolute_and_have_one_conductor() {
         account: None,
         machine: None,
         model: None,
+        mode: None,
     };
     let file = lab.root.join("tệp");
     std::fs::write(&file, "").unwrap();
@@ -618,6 +623,7 @@ async fn replace_conductor(lab: &mut Lab, engine: Engine) {
         account: None,
         machine: None,
         model: None,
+        mode: None,
     })
     .await
     .unwrap();
@@ -888,6 +894,7 @@ async fn a_new_session_starts_from_the_remembered_defaults() {
         account: None,
         machine: None,
         model: model.map(str::to_owned),
+        mode: None,
     };
     assert!(lab.run(create(Some("-x"))).await.is_err());
     lab.run(create(None)).await.unwrap();
@@ -905,4 +912,37 @@ async fn a_new_session_starts_from_the_remembered_defaults() {
         Some("sonnet")
     );
     again.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_session_runs_its_children_where_it_was_told_or_where_is_usual() {
+    let lab = Lab::new(LONG).await;
+    let usual = Defaults {
+        mode: Some("cloud".to_owned()),
+        ..Defaults::default()
+    };
+    lab.service.set_defaults(usual).await.unwrap();
+    let create = |name: &str, mode: Option<&str>| {
+        let folder = lab.root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        Command::Create {
+            name: name.to_owned(),
+            folder: folder.to_string_lossy().into_owned(),
+            engine: None,
+            account: None,
+            machine: None,
+            model: None,
+            mode: mode.map(str::to_owned),
+        }
+    };
+    assert!(lab.run(create("xấu", Some("--x"))).await.is_err());
+    for (name, mode) in [("một", None), ("hai", Some("danh3")), ("ba", Some(""))] {
+        lab.run(create(name, mode)).await.unwrap();
+    }
+    let mode = |id: &str| lab.service.orchestra(id).unwrap().mode;
+    assert_eq!(mode("o2").as_deref(), Some("cloud"));
+    assert_eq!(mode("o3").as_deref(), Some("danh3"));
+    // Said to be left to the app, over what is usual.
+    assert_eq!(mode("o4"), None);
+    lab.service.shutdown().await;
 }

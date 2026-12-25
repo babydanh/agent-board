@@ -1172,3 +1172,17 @@ fn a_child_at_work_here_is_known() {
     feed(&mut c, generation, &ended("1", "completed"), 3);
     assert!(!c.working_at_home());
 }
+
+#[test]
+fn a_child_shows_the_model_it_answers_with() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &started("1", "Đẩy"), 3);
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "assistant", "parent_tool_use_id": "tool1", "message": {
+            "model": "claude-haiku", "content": [{ "type": "text", "text": "xong" }] } }),
+        4,
+    );
+    assert_eq!(c.view().jobs[0].model.as_deref(), Some("claude-haiku"));
+}

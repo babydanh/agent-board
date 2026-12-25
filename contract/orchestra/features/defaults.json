@@ -5,6 +5,7 @@
       "reply": {
         "engine": "claude",
         "model": "opus",
+        "mode": "cloud",
         "askPlan": true,
         "keepAwake": true
       }

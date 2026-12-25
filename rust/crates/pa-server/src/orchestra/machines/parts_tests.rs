@@ -118,6 +118,7 @@ impl Lab {
             left_out: Vec::new(),
             stage: Stage::Waiting,
             // What the press listed: the branch sent and the branch the machine sends back.
+            model: None,
             listed: vec![format!("orch/{job}"), format!("cloud/danh3-orch-o1-{job}")],
             since: 0.0,
             offset: 0,

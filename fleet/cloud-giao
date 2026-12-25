@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cloud-giao [--engine claude|omp] <backend|web|app|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
+# cloud-giao [--engine claude|omp] [--model <ten>] <backend|web|app|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
 # Một repo: worktree /data/home/wt/<repo>-<ten-viec>. backend/web/app là tên tắt; repo khác gọi bằng đúng tên thư mục
 # trong /data/home (phải có .git), ví dụ HethongQuanLiITService.
 # all: ba worktree /data/home/wt/<ten-viec>/{backend,web,app}, cùng nhánh, MỘT agent chạy ở thư mục cha để làm trọn
@@ -58,6 +58,12 @@ case "$engine" in
   claude|omp) ;;
   *) echo "Engine phai la claude hoac omp"; exit 2 ;;
 esac
+# --model: để trống thì chương trình tự chọn. Tên đi lên dòng lệnh nên không được trông như cờ.
+model=
+if [ "${1:-}" = "--model" ]; then
+  model="${2:-}"; shift; shift 2>/dev/null || true
+  [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "Model khong hop le"; exit 2; }
+fi
 kind="${1:-}"; slug="${2:-}"; may="${3:-}"
 case "$kind" in
   all) parts=(backend web app) ;;
@@ -139,6 +145,6 @@ require("fs").writeFileSync(f, JSON.stringify({ slug: e.SLUG, cwd: e.CWD, sessio
 printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$slug" >> "$prompt"
 
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
-tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" \
-  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude --session-id "$CLOUD_SESSION" "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
+tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" \
+  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude --session-id "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
 echo "OK $slug $cwd $branch"

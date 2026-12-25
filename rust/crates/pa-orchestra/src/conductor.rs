@@ -27,6 +27,7 @@ mod remote;
 pub use remote::RemoteUpdate;
 
 const MAX_JOBS: usize = 40;
+const MAX_MODEL_NAME: usize = 100;
 /// Background commands remembered at once.
 const MAX_COMMANDS: usize = 100;
 const MAX_CHAT: usize = 200;
@@ -102,6 +103,9 @@ pub struct Saved {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     talk: Vec<Talk>,
+    /// Where the children run, when not left to the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
     /// The plan that waits for the user's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<Plan>,
@@ -162,6 +166,7 @@ pub struct Conductor {
     history: Vec<Child>,
     /// The model the program is started with; without it, its own.
     model: Option<String>,
+    mode: Option<String>,
     consent: consent::Consent,
 }
 
@@ -197,6 +202,7 @@ impl Conductor {
             history: Vec::new(),
             model: None,
             talk: Vec::new(),
+            mode: None,
             plan: None,
         })
     }
@@ -268,6 +274,7 @@ impl Conductor {
             taken: saved.taken,
             history,
             model: saved.model,
+            mode: saved.mode,
             consent: consent::Consent::waiting(plan),
         }
     }
@@ -290,6 +297,7 @@ impl Conductor {
             history: self.history.clone(),
             model: self.model.clone(),
             talk: self.talk.clone(),
+            mode: self.mode.clone(),
             plan: self.consent.pending().cloned(),
         }
     }
@@ -313,6 +321,13 @@ impl Conductor {
     }
 
     /// Set when the conductor is made, before its first process.
+    /// Where the children run: "home", "cloud" or a machine's name.
+    pub fn set_mode(&mut self, mode: Option<String>) {
+        self.mode = mode;
+        self.changed();
+    }
+
+    /// The model the program is started with.
     pub fn set_model(&mut self, model: Option<String>) {
         self.model = model;
         self.changed();
@@ -458,6 +473,7 @@ impl Conductor {
                 name: one.name.clone(),
             }),
             machine: None,
+            mode: self.mode.clone(),
             model: self.model.clone(),
             ask: self.ask_of(None),
             plan: self.consent.pending().cloned(),
@@ -1060,6 +1076,12 @@ impl Conductor {
                 self.owners.insert(id.to_owned(), parent.to_owned());
             }
             let Some(at) = at else { continue };
+            if let Some(model) = event["message"]["model"].as_str() {
+                self.jobs[at]
+                    .wire
+                    .model
+                    .get_or_insert_with(|| clip(model, MAX_MODEL_NAME));
+            }
             match block["type"].as_str() {
                 Some("text") => {
                     self.jobs[at].log(LogKind::Text, block["text"].as_str().unwrap_or(""), now);

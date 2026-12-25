@@ -89,7 +89,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, msg: &Value) {
             done(cloud.open_terminal(&port, machine, session).await.map(|terminal| json!({ "type": "fleetTerminalOpened", "requestId": id, "terminalId": terminal })));
         }
         "fleetTaskCreate" => {
-            let created = cloud.create_task(machine, msg.get("repo").unwrap_or(&Value::Null), arg(msg, "slug"), arg(msg, "prompt"), msg.get("engine").unwrap_or(&Value::Null)).await;
+            let created = cloud.create_task(machine, msg.get("repo").unwrap_or(&Value::Null), arg(msg, "slug"), arg(msg, "prompt"), msg.get("engine").unwrap_or(&Value::Null), &Value::Null).await;
             done(created.map(|session| json!({ "type": "fleetTaskCreated", "requestId": id, "machine": machine, "session": session })));
         }
         "fleetTaskClean" => {

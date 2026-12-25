@@ -54,6 +54,9 @@ pub(super) struct Part {
     pub(super) origin: String,
     pub(super) slug: String,
     pub(super) engine: String,
+    /// The model chosen in the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) model: Option<String>,
     /// What the session is told first.
     pub(super) text: String,
     /// The parts of the group, by job: only the ones still wanted are sent.
@@ -501,7 +504,8 @@ async fn start(
         part.repo,
         part.slug,
         prompt(part),
-        part.engine
+        part.engine,
+        part.model
     ]);
     let sent = fleet.call("createTask", args).await;
     if let Err(why) = sent {

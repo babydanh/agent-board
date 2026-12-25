@@ -88,3 +88,17 @@ test('--check names everything a new machine still lacks, and changes nothing', 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a model that would read as a flag or a command is refused before anything is touched', () => {
+  for (const name of ['', '-x', '--dangerous', 'a b', 'x;reboot', 'x$(id)']) {
+    const result = run('--model', name, 'web', 'viec-mot', 'danh');
+    assert.equal(result.status, 2, `model ${JSON.stringify(name)}`);
+    assert.match(result.stdout, /^Model/, `model ${JSON.stringify(name)}`);
+  }
+});
+
+test('a good model is taken and the old checks still follow it', () => {
+  const result = run('--engine', 'claude', '--model', 'haiku', 'a/b', 'viec-mot', 'danh');
+  assert.equal(result.status, 2);
+  assert.match(result.stdout, /^Repo phai la/);
+});

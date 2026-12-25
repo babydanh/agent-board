@@ -14,6 +14,8 @@ pub struct Defaults {
     pub account: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub ask_plan: bool,
     pub keep_awake: bool,
 }
@@ -24,6 +26,7 @@ impl Default for Defaults {
             engine: None,
             account: None,
             model: None,
+            mode: None,
             ask_plan: true,
             keep_awake: true,
         }

@@ -46,7 +46,10 @@
           "j3": "danh4",
           "j1": ""
         },
-        "seen": "0123456789abcdef"
+        "seen": "0123456789abcdef",
+        "models": {
+          "j3": "haiku"
+        }
       },
       "reply": null
     },
@@ -80,6 +83,12 @@
         "id": "o1",
         "jobId": "j3",
         "branch": "cloud/danh4-orch-o1-p1-1"
+      },
+      "reply": null
+    },
+    "route.mode": {
+      "params": {
+        "mode": "cloud"
       },
       "reply": null
     },

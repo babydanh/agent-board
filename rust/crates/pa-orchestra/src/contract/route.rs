@@ -71,6 +71,9 @@ pub struct Run {
     /// The preview's mark.
     #[serde(default)]
     pub seen: String,
+    /// By job id, the model chosen for a part.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, String>,
 }
 
 /// The user agrees to push a branch no press has listed, named as the page showed it.
@@ -80,6 +83,12 @@ pub struct Allow {
     pub id: String,
     pub job_id: String,
     pub branch: String,
+}
+
+/// Where new parts run, for every conductor that did not say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mode {
+    pub mode: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,4 +102,7 @@ pub struct Slot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub machines: Vec<Slot>,
+    /// Where new parts run: "" lets the app pick, "home" or "cloud".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
 }

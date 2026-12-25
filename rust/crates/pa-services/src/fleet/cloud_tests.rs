@@ -184,3 +184,53 @@ fn a_stopped_task_is_marked_so_nothing_wakes_it_again() {
     assert!(ran.success());
     assert!(left.contains("\"status\": \"dung\""), "{left}");
 }
+
+/// The model chosen in the plan goes on the line that starts the work; none chosen says nothing.
+#[tokio::test]
+async fn a_task_starts_with_the_chosen_model_and_none_adds_nothing() {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (script, calls) = (dir.join("cli.cjs"), dir.join("calls.txt"));
+    std::fs::write(
+        &script,
+        "const [log, ...args] = process.argv.slice(2);\n\
+         require('node:fs').appendFileSync(log, args.join(' ') + '\\n');\n\
+         if (args[0] === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else console.log('OK viec /data/home/wt/viec cloud/danh1-viec');\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: [&script, &calls]
+            .map(|path| path.to_string_lossy().into_owned())
+            .to_vec(),
+    };
+    let cloud = CloudControl::new(dir.clone(), launcher);
+    let (repo, engine) = (json!("web"), json!("claude"));
+    for model in [json!("haiku"), json!(null)] {
+        let sent = cloud
+            .create_task("danh1", &repo, "viec", "làm", &engine, &model)
+            .await;
+        assert!(sent.is_ok(), "{sent:?}");
+    }
+    let bad = json!("--dangerous");
+    assert!(
+        cloud
+            .create_task("danh1", &repo, "viec", "làm", &engine, &bad)
+            .await
+            .is_err()
+    );
+    let log = std::fs::read_to_string(&calls).expect("calls");
+    let _ = std::fs::remove_dir_all(&dir);
+    let started: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("cloud-giao"))
+        .collect();
+    assert_eq!(started.len(), 2, "{log}");
+    assert!(
+        started[0].contains("cloud-giao --model haiku web viec danh1"),
+        "{log}"
+    );
+    assert!(started[1].contains("cloud-giao web viec danh1"), "{log}");
+}

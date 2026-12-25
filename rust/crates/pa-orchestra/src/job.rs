@@ -120,6 +120,7 @@ impl Entry {
             machine: None,
             reason: None,
             consent: None,
+            model: None,
         })
     }
 

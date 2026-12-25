@@ -1,14 +1,15 @@
 //! The plan waits for the user's press; until then, and beyond what it listed, no child starts.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
 use super::{Conductor, Effect};
 use crate::wire::{ChatBody, JobState, Plan};
-use crate::{job, permission, plan, question};
+use crate::{defaults, job, permission, plan, question};
 
 const NO_PLAN: &str = "Kế hoạch này không còn chờ nữa";
+const NO_PART: &str = "Kế hoạch không có phần này";
 /// Told to the model, in the place of starting a child.
 const NOT_YET: &str = "No child may start yet. Print the whole plan as one ```plan block if you have \
 not, then end your turn and wait: the user starts the parts from the app.";
@@ -29,6 +30,8 @@ pub(super) struct Consent {
     pending: Option<Plan>,
     /// Titles of the parts a press let start on this computer.
     approved: HashSet<String>,
+    /// The model the user chose for a part, by title.
+    models: HashMap<String, String>,
 }
 
 impl Default for Consent {
@@ -37,6 +40,7 @@ impl Default for Consent {
             ask: true,
             pending: None,
             approved: HashSet::new(),
+            models: HashMap::new(),
         }
     }
 }
@@ -84,6 +88,7 @@ impl Conductor {
 
     pub(super) fn offer_plan(&mut self, entries: &[plan::Entry], jobs: &[String]) {
         self.consent.approved.clear();
+        self.consent.models.clear();
         if !self.consent.ask {
             return;
         }
@@ -139,6 +144,10 @@ impl Conductor {
         if let Some(why) = refusal {
             return Some(self.write(question::deny(request_id, why)));
         }
+        let mut input = request["input"].clone();
+        if !nested && let Some(model) = self.chosen_model(&input) {
+            input["model"] = Value::String(model);
+        }
         if !nested {
             // A press lets each part start once.
             for title in titles(&request["input"]) {
@@ -148,7 +157,12 @@ impl Conductor {
         if permission::users_own_ask(request) {
             return None;
         }
-        Some(self.write(question::allow(request_id, &request["input"])))
+        Some(self.write(question::allow(request_id, &input)))
+    }
+
+    fn chosen_model(&self, input: &Value) -> Option<String> {
+        let title = titles(input).into_iter().next()?;
+        self.consent.models.get(&title).cloned()
     }
 
     /// Talking to a child at work starts nothing; waking another one needs the user's yes.
@@ -175,6 +189,68 @@ impl Conductor {
         Some(self.write(question::allow(request_id, &request["input"])))
     }
 
+    /// The models chosen for parts of the waiting plan, by job; `""` keeps the program's own.
+    ///
+    /// # Errors
+    /// The plan is not the one that waits, or a name is not a model's.
+    pub fn choose_models(
+        &mut self,
+        plan_id: &str,
+        models: &BTreeMap<String, String>,
+    ) -> Result<(), &'static str> {
+        let plan = self.consent.pending.as_ref();
+        let plan = plan.filter(|plan| plan.plan_id == plan_id).ok_or(NO_PLAN)?;
+        let mut chosen = Vec::new();
+        for part in &plan.parts {
+            let Some(name) = models.get(&part.job_id).filter(|name| !name.is_empty()) else {
+                continue;
+            };
+            chosen.push((
+                part.job_id.clone(),
+                part.title.clone(),
+                defaults::model(name)?,
+            ));
+        }
+        for (job_id, title, model) in chosen {
+            if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == job_id) {
+                job.wire.model = Some(model.clone());
+            }
+            self.consent.models.insert(title, model);
+        }
+        Ok(())
+    }
+
+    /// The user leaves one part out of the waiting plan: it never starts.
+    ///
+    /// # Errors
+    /// The plan is not the one that waits, or has no such part.
+    pub fn drop_part(
+        &mut self,
+        plan_id: &str,
+        job_id: &str,
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let plan = self.consent.pending.as_ref();
+        let plan = plan.filter(|plan| plan.plan_id == plan_id).ok_or(NO_PLAN)?;
+        let part = plan.parts.iter().find(|part| part.job_id == job_id);
+        if plan.parts.len() == 1 && part.is_some() {
+            return self.drop_plan(plan_id, now);
+        }
+        let title = part.ok_or(NO_PART)?.title.clone();
+        self.jobs.retain(|job| job.wire.id != job_id);
+        for job in &mut self.jobs {
+            job.wire.after.retain(|id| id != job_id);
+        }
+        if let Some(plan) = &mut self.consent.pending {
+            for part in &mut plan.parts {
+                part.after.retain(|id| id != job_id);
+            }
+        }
+        self.consent.revoke(&title);
+        self.changed();
+        Ok(Vec::new())
+    }
+
     /// A plan nobody answered goes, with the jobs it listed.
     pub(super) fn drop_waiting_plan(&mut self) {
         if let Some(plan) = self.consent.pending.take() {
@@ -193,6 +269,7 @@ impl Conductor {
     pub(super) fn forget_consent(&mut self) {
         self.consent.pending = None;
         self.consent.approved.clear();
+        self.consent.models.clear();
     }
 
     /// The user pressed run. `remote`: (job id, machine, why) of the parts that run elsewhere.

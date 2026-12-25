@@ -4,6 +4,7 @@
 //! Clients pull: a [`View`] compares versions when its client is ready for more, so a slow client
 //! gets fewer updates and never a queue that grows.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
@@ -206,6 +207,7 @@ impl Service {
                 account,
                 machine: None,
                 model,
+                mode,
             } => {
                 let chosen = self.starting(engine, account, model);
                 let (engine, account, model) = chosen;
@@ -213,11 +215,15 @@ impl Service {
                     return Err(NO_OMP.to_owned());
                 }
                 let model = model.as_deref().map(defaults::model).transpose()?;
+                let mode = mode.or_else(|| self.defaults().mode);
+                let mode = mode.filter(|mode| !mode.is_empty());
+                let mode = mode.as_deref().map(defaults::model).transpose()?;
                 let account = self.account(engine, account.as_deref())?;
                 let id = self.create(&name, folder, None).await?;
                 self.with(&id, |conductor, _| {
                     conductor.set_engine(engine);
                     conductor.set_model(model);
+                    conductor.set_mode(mode);
                     conductor.choose_account(account)
                 })
             }
@@ -252,6 +258,13 @@ impl Service {
                     conductor.continue_job(&job_id, home, now)
                 })
             }
+            Command::DropPart {
+                id,
+                plan_id,
+                job_id,
+            } => self.with(&id, |conductor, now| {
+                conductor.drop_part(&plan_id, &job_id, now)
+            }),
             Command::DropPlan { id, plan_id } => {
                 self.with(&id, |conductor, now| conductor.drop_plan(&plan_id, now))
             }
@@ -406,6 +419,8 @@ impl Service {
     /// The model is no model's name, or the file cannot be written.
     pub async fn set_defaults(&self, chosen: Defaults) -> Result<(), String> {
         chosen.model.as_deref().map(defaults::model).transpose()?;
+        let mode = chosen.mode.as_deref().filter(|mode| !mode.is_empty());
+        mode.map(defaults::model).transpose()?;
         let path = self.beside(defaults::FILE);
         let (keep_awake, ask_plan) = (chosen.keep_awake, chosen.ask_plan);
         let saved = tokio::task::spawn_blocking(move || defaults::save(&path, &chosen)).await;
@@ -471,8 +486,12 @@ impl Service {
         id: &str,
         plan_id: &str,
         remote: &[(String, String, String)],
+        models: &BTreeMap<String, String>,
     ) -> Result<(), String> {
-        self.with(id, |conductor, now| conductor.approve(plan_id, remote, now))
+        self.with(id, |conductor, now| {
+            conductor.choose_models(plan_id, models)?;
+            conductor.approve(plan_id, remote, now)
+        })
     }
 
     /// What was seen of jobs on another machine. A conductor that is gone takes nothing, and

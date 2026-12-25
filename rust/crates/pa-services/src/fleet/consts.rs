@@ -91,6 +91,11 @@ pub(crate) fn is_task_slug(value: &str) -> bool {
     MACHINE_NAME.is_match(value)
 }
 
+/// A model's name: the same shape, so it is never read as a flag.
+pub(crate) fn is_task_model(value: &str) -> bool {
+    TASK_REPO.is_match(value)
+}
+
 /// `FLEET_TASK_REPO`.
 pub(crate) fn is_task_repo(value: &str) -> bool {
     TASK_REPO.is_match(value)

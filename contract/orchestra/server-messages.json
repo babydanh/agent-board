@@ -29,6 +29,7 @@
             "after": [],
             "state": "done",
             "machine": "danh3",
+            "model": "haiku",
             "reason": "Việc nặng",
             "tail": [
               "12 test qua"
