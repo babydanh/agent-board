@@ -22,6 +22,10 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
   const running = kids.filter((kid) => kid.state === 'run').length;
   const open = kids.some((kid) => ['wait', 'run', 'ask'].includes(kid.state));
   // What it asks cannot wait to be opened; one with nothing running says what it did last.
+  // Its own wait first, then a child's, then how many run: the mock-up's order.
+  const stuck = kids.some((kid) => kid.state === 'ask' || kid.state === 'failed');
+  const busy = running > 0 ? `${running} con đang chạy` : face.stateLabel;
+  const said = face.mood === 'waiting' ? face.stateLabel : stuck ? 'chờ bạn' : busy;
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;
   const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
@@ -64,9 +68,7 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
             Điều phối
           </span>
           <span className="cv-meta">
-            <span className="cv-state">
-              {running > 0 ? `${running} con đang chạy` : face.stateLabel}
-            </span>
+            <span className="cv-state">{said}</span>
           </span>
           {line !== null && <span className="cv-live">{line}</span>}
         </span>

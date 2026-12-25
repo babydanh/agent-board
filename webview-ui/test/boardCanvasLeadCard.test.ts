@@ -91,4 +91,18 @@ describe("a conductor's card", () => {
     expect(stop(face(kids))).not.toContain('disabled');
     expect(stop(face([]))).toBeUndefined();
   });
+
+  it('says it waits for the user before it says how many run', () => {
+    for (const state of ['ask', 'failed'] as const) {
+      const html = card(
+        face([
+          { id: 'a', hue: 10, state: 'run' },
+          { id: 'b', hue: 20, state },
+        ]),
+      );
+      expect(html).toContain('<span class="cv-state">chờ bạn</span>');
+    }
+    const planned = card(face(kids, { mood: 'waiting', stateLabel: 'chờ duyệt kế hoạch' }));
+    expect(planned).toContain('<span class="cv-state">chờ duyệt kế hoạch</span>');
+  });
 });
