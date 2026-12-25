@@ -111,7 +111,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         talk,
     } = seen;
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
-    assert!(talk.is_empty());
+    assert_eq!(talk, []);
     for job in jobs {
         let pa_orchestra::wire::Job {
             id: _,
@@ -131,7 +131,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
             task,
             model: _,
         } = job;
-        assert!(tail.is_empty());
+        assert_eq!(tail, Vec::<String>::new());
         assert_eq!((folder, error, machine, reason), (None, None, None, None));
         assert_eq!((consent, task), (None, None));
     }

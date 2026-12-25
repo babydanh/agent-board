@@ -37,6 +37,7 @@ const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
 const SEEN_OTHER: &str = "Commit hoặc origin đã đổi từ lúc xem, xem lại";
 const NOT_SAVED: &str = "Không lưu được cài đặt máy";
 const NOT_ASKED: &str = "Nhánh cần đồng ý đã đổi, xem lại";
+const TWO_MODELS: &str = "Các việc chung một máy chỉ chạy một mẫu, chọn lại";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     let beside = context.service.beside("route.json");
@@ -89,6 +90,17 @@ impl Pace {
 fn names(orchestra: &str, plan: &str, n: usize) -> (String, String) {
     let slug = format!("orch-{orchestra}-{plan}-{n}");
     (format!("orch/{slug}"), slug)
+}
+
+/// The one model the parts of a session ask for: a session runs one.
+fn one_model(jobs: &[String], chosen: &BTreeMap<String, String>) -> Result<Option<String>, String> {
+    let asked = jobs.iter().filter_map(|job| chosen.get(job));
+    let mut asked = asked.filter(|model| !model.is_empty());
+    let first = asked.next();
+    if asked.any(|model| Some(model) != first) {
+        return Err(TWO_MODELS.to_owned());
+    }
+    Ok(first.cloned())
 }
 
 fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
@@ -352,10 +364,10 @@ impl Routes {
                 remote.push((job.clone(), machine.clone(), group.reason.clone()));
             }
             let listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
-            let model = group.job_ids.iter().find_map(|job| run.models.get(job));
+            let model = one_model(&group.job_ids, &run.models)?;
             records.push(Part {
                 listed,
-                model: model.filter(|model| !model.is_empty()).cloned(),
+                model,
                 orchestra: orchestra.id.clone(),
                 job_ids: group.job_ids.clone(),
                 machine,
@@ -563,6 +575,23 @@ impl Feature for Routes {
 #[cfg(test)]
 mod message_tests {
     use super::{messages, same_parts};
+
+    #[test]
+    fn parts_sharing_one_session_cannot_ask_for_two_models() {
+        let jobs = ["j1".to_owned(), "j2".to_owned()];
+        let chosen = |pairs: &[(&str, &str)]| {
+            let pairs = pairs
+                .iter()
+                .map(|(job, model)| ((*job).to_owned(), (*model).to_owned()));
+            super::one_model(&jobs, &pairs.collect())
+        };
+        assert_eq!(chosen(&[]), Ok(None));
+        assert_eq!(
+            chosen(&[("j2", "opus"), ("j1", "")]),
+            Ok(Some("opus".to_owned()))
+        );
+        assert!(chosen(&[("j1", "haiku"), ("j2", "opus")]).is_err());
+    }
 
     #[test]
     fn parts_elsewhere_are_looked_at_once_a_minute_and_at_once_after_a_change() {
