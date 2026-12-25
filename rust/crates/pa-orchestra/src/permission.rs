@@ -88,6 +88,15 @@ const TEXT_ENDINGS: [&str; 12] = [
     "ts", "tsx", "js", "jsx", "rs", "py", "go", "java", "dart", "md", "html", "css",
 ];
 
+/// Tools that change files.
+const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
+
+/// Whether a tool changes files.
+#[must_use]
+pub(crate) fn edits(tool: &str) -> bool {
+    EDIT_TOOLS.contains(&tool)
+}
+
 /// `ask` rules for `--settings`.
 #[must_use]
 pub fn ask_rules() -> Vec<String> {
@@ -96,6 +105,9 @@ pub fn ask_rules() -> Vec<String> {
         .flat_map(|tool| COMMAND_RULES.map(|rule| format!("{tool}({rule})")));
     shells
         .chain(OTHER_RULES.iter().map(|rule| (*rule).to_owned()))
+        // Every edit is put to the app, the user's own allow rules notwithstanding: the
+        // conductor's own are refused.
+        .chain(EDIT_TOOLS.map(str::to_owned))
         .collect()
 }
 

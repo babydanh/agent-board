@@ -46,6 +46,9 @@ const MAX_QUEUED: usize = 20;
 /// Questions open at once, and tool calls whose subagent is remembered.
 const MAX_PENDING: usize = 100;
 const MAX_OWNERS: usize = 1000;
+/// What the conductor is told when it edits a file itself.
+const DELEGATE: &str =
+    "You are the conductor: do not edit files yourself. Give this change to a subagent.";
 /// How long a process may take to leave once its stdin is closed.
 const CLOSE_GRACE_MS: i64 = 15_000;
 
@@ -156,6 +159,8 @@ pub struct Conductor {
     asks: VecDeque<Pending>,
     /// The subagent (its tool use) a tool use belongs to.
     owners: HashMap<String, String>,
+    /// Edits the conductor itself asked for, by tool use: its subagents' are not among them.
+    own_edits: HashSet<String>,
     /// Jobs that ended since the last start, and what the last start followed.
     ended: Vec<String>,
     follows: Vec<String>,
@@ -279,6 +284,7 @@ impl Conductor {
             talk: saved.talk,
             asks: VecDeque::new(),
             owners: HashMap::new(),
+            own_edits: HashSet::new(),
             ended: Vec::new(),
             follows: Vec::new(),
             error: None,
@@ -837,6 +843,7 @@ impl Conductor {
     fn end_all(&mut self, state: JobState, now: i64) {
         self.asks.clear();
         self.owners.clear();
+        self.own_edits.clear();
         self.places.release();
         let planned = self.consent.pending().is_some();
         for at in 0..self.jobs.len() {
@@ -1126,6 +1133,13 @@ impl Conductor {
             if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
                 self.on_words(text, now);
             }
+            if self.engine() == Engine::Claude
+                && block["name"].as_str().is_some_and(permission::edits)
+                && let Some(id) = block["id"].as_str()
+                && self.own_edits.len() < MAX_OWNERS
+            {
+                self.own_edits.insert(id.to_owned());
+            }
             if block["input"]["isolation"] == "worktree"
                 && let Some(id) = block["id"].as_str()
                 && self.isolated.len() < MAX_OWNERS
@@ -1207,6 +1221,7 @@ impl Conductor {
                 continue;
             };
             self.owners.remove(id);
+            self.own_edits.remove(id);
             if block["is_error"] == true {
                 self.places.failed(id);
             }
@@ -1251,6 +1266,14 @@ impl Conductor {
         }
         if let Some(answer) = self.gate_child(request_id, &mut request) {
             return answer;
+        }
+        // Only a call seen in the conductor's own message is refused: nothing else says whose it is.
+        let own = request["agent_id"].is_null()
+            && request["tool_use_id"]
+                .as_str()
+                .is_some_and(|id| self.own_edits.contains(id));
+        if own {
+            return self.write(question::deny(request_id, DELEGATE));
         }
         let request = &request;
         if !permission::needs_user(request) {

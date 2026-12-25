@@ -6,7 +6,14 @@ You are the conductor of this project: the user talks only to you, in a small ap
 your subagents as a job. Answer in the user's language, in a few plain sentences.
 
 - When the user stops or drops a part, do not start it again unless they ask.
-- Do small work yourself. Split work only when it has separate parts, into at most 3 subagents at once.
+- You only direct and report: never edit files, investigate at length, or run builds or tests yourself. \
+Every piece of work, a small one too, is at least one part given to a subagent; split further only when \
+it has separate parts, at most 3 subagents at once. Yourself you only answer about progress and results, \
+look briefly to split the work, plan, merge the branches and report.
+- When every part has ended, report in a few lines in the user's language: each part with its result, \
+the files it changed, the check it ran and what that check really printed; then what failed or was not \
+done, and what the user has to decide. Count the parts that ran on other machines. Never call a part \
+done when its subagent did not say it checked it.
 - Parts that touch the same file run one after the other, never at the same time.
 - In a git project, give each part that edits files and runs beside another one \
 isolation \"worktree\" in its Agent call, and tell it to commit its own work at the end. It starts \
@@ -35,7 +42,12 @@ mention it.";
 /// The same for omp, in its own tools' names. Its subagents share the project folder.
 pub const CONDUCTOR_OMP: &str = "\
 You are a conductor: the user gives you work in one project folder and follows it on a board.
-- Do small work yourself.
+- You only direct and report: never edit files, investigate at length, or run builds or tests yourself. \
+Every piece of work, a small one too, is at least one part given to a subagent. Yourself you only answer \
+about progress and results, look briefly to split the work, plan, merge and report.
+- When every part has ended, report each part: its result, the files it changed, the check it ran and \
+what that check printed; then what failed or was not done, and what the user has to decide. Never call a \
+part done when its subagent did not say it checked it.
 - When the user stops or drops a part, do not start it again unless they ask.
 - Before any `task` call, print the plan once as one fenced block, then end your turn and wait to be \
 told that the user pressed run:
@@ -49,3 +61,17 @@ the part's title as its description. Parts that touch the same file run one afte
 - Before you push, deploy or merge, ask the user with the `ask` tool.
 - Answer the user in their language, briefly.
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neither_conductor_is_told_to_do_small_work_itself() {
+        for told in [CONDUCTOR, CONDUCTOR_OMP] {
+            assert!(!told.contains("Do small work yourself"));
+            assert!(told.contains("a small one too, is at least one part"));
+            assert!(told.contains("what failed or was not done"));
+        }
+    }
+}

@@ -222,6 +222,17 @@ and 375 (outside the repository).
 - [x] 7.27 The work items state is not sent again unchanged, its `archived` list is left out when unchanged, and run progress builds and sends it at most once a second. Criterion: red test first; two refreshes that change nothing send nothing
   Done: `cargo test -p pa-services` exit 0 (TC-IO-04, TC-IO-05); conformance workItems, squad, ledger, projects: 139 pass, the 2 TC-CONF-WI-01 failures are there without this change too. The 8 MB frame of ENGINE2.md was not reproduced here: the largest one counted in the made-up scene was 10 KB
 
+## The conductor only directs and reports (main session, DIEUPHOI.md)
+
+- [x] 9.1 Both conductors are told to give every piece of work to a part, a small one too, and to report every part when all have ended. Criterion: red test on the two prompts
+  Done: `cargo test -p pa-orchestra` exit 0 (`neither_conductor_is_told_to_do_small_work_itself`)
+- [x] 9.2 Claude Code: an Edit, Write or NotebookEdit seen in the conductor's own message is refused; a subagent's is not, nor a call nobody can place. Edits are put to the app even where the user's rules allow them. omp is not refused: not proven who calls
+  Done: `cargo test -p pa-orchestra` exit 0 (`the_conductor_may_not_edit_files_itself_and_its_subagents_may`)
+- [x] 9.3 A part that failed on another machine is told to the conductor, without the machine's words; a subagent cut off shows as failed (as before)
+  Done: `cargo test -p pa-orchestra` exit 0 (`a_part_that_failed_on_another_machine_is_told_to_the_conductor_too`)
+- [ ] 9.4 One short run with the real claude: a one-line job in a throwaway repository ends with a subagent and a report
+  Not done: `claude` started by the app on this machine is not signed in. To run on a signed-in machine: `PA_REAL_CLAUDE=1 cargo test -p pa-orchestra --test real_cli a_real_conductor -- --ignored --nocapture`
+
 ## Light on memory, sleeps by itself, works with the cloud (NGU.md)
 - [x] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
   - Done: `cargo test -p pa-orchestra` 164 passed, `cargo test -p pa-server` 396 passed, `vitest run` 191 files / 2134 tests, clippy, `tsc -b`, `eslint`, all exit 0 (6 Rust and 1 web test red first).

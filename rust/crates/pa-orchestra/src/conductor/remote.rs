@@ -27,6 +27,7 @@ impl Conductor {
     /// conductor hears of a group that ended, once.
     pub fn remote(&mut self, seen: &RemoteUpdate, now: i64) -> Vec<Effect> {
         let mut ended = Vec::new();
+        let mut failed = Vec::new();
         let mut changed = false;
         for job in &mut self.jobs {
             let ours = seen.job_ids.contains(&job.wire.id);
@@ -54,6 +55,7 @@ impl Conductor {
                 JobState::Failed => {
                     job.blame(seen.reason.as_deref());
                     job.end(JobState::Failed, now);
+                    failed.push(format!("\"{}\"", job.wire.title));
                 }
                 JobState::Run if job.wire.state != JobState::Run => job.start(now),
                 other => job.wire.state = other,
@@ -66,6 +68,9 @@ impl Conductor {
         if let (Some(branch), false) = (&seen.branch, ended.is_empty()) {
             self.ended_elsewhere(&ended.join(", "), &seen.machine, branch, now);
         }
+        if !failed.is_empty() {
+            self.failed_elsewhere(&failed.join(", "), &seen.machine, now);
+        }
         Vec::new()
     }
 
@@ -74,6 +79,13 @@ impl Conductor {
             "Các phần {parts} đã xong ở máy {machine}, trên nhánh origin/{branch}. Chạy \
              `git fetch origin {branch}`, xem thay đổi, rồi gộp (app sẽ hỏi người dùng)."
         );
+        self.news.add(words, now);
+        self.changed();
+    }
+
+    /// Without what the machine said about it: a child's words are not passed on as news.
+    fn failed_elsewhere(&mut self, parts: &str, machine: &str, now: i64) {
+        let words = format!("Các phần {parts} hỏng ở máy {machine}. Ghi vào báo cáo là chưa làm.");
         self.news.add(words, now);
         self.changed();
     }

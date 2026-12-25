@@ -1186,3 +1186,41 @@ fn a_child_shows_the_model_it_answers_with() {
     );
     assert_eq!(c.view().jobs[0].model.as_deref(), Some("claude-haiku"));
 }
+
+fn calls(id: &str, tool: &str) -> Value {
+    json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_use", "id": id, "name": tool, "input": { "file_path": "src/a.rs" } }] } })
+}
+
+fn asks(request: &str, tool: &str, tool_use: &str, agent: Option<&str>) -> Value {
+    let mut r = json!({ "subtype": "can_use_tool", "tool_name": tool, "input": { "file_path": "src/a.rs" },
+        "tool_use_id": tool_use });
+    if let Some(agent) = agent {
+        r["agent_id"] = json!(agent);
+    }
+    json!({ "type": "control_request", "request_id": request, "request": r })
+}
+
+fn behavior(effects: &[Effect]) -> String {
+    written(effects)[0]["response"]["response"]["behavior"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn the_conductor_may_not_edit_files_itself_and_its_subagents_may() {
+    let (mut c, g) = running();
+    for (n, tool) in ["Edit", "Write", "NotebookEdit"].iter().enumerate() {
+        let id = format!("own{n}");
+        feed(&mut c, g, &calls(&id, tool), 3);
+        let effects = feed(&mut c, g, &asks(&format!("r{n}"), tool, &id, None), 4);
+        assert_eq!(behavior(&effects), "deny", "{tool}");
+        assert!(written(&effects)[0].to_string().contains("subagent"));
+    }
+    let theirs = feed(&mut c, g, &asks("r8", "Edit", "kid1", Some("task1")), 5);
+    assert_eq!(behavior(&theirs), "allow");
+    // Not known whose call it is: not refused.
+    let unknown = feed(&mut c, g, &asks("r9", "Edit", "never-seen", None), 6);
+    assert_eq!(behavior(&unknown), "allow");
+}

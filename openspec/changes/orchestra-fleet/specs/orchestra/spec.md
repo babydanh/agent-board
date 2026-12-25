@@ -337,3 +337,17 @@ pipe a state the reader already holds.
 #### Scenario: Nothing changed
 - WHEN the work items state is published twice with the same content
 - THEN only the first is sent
+
+### Requirement: The conductor directs and reports
+The conductor SHALL give every piece of work to a part, and SHALL report each part when all have
+ended. Where the app can tell the conductor's own tool call from a subagent's, it SHALL refuse the
+conductor's file edits.
+
+#### Scenario: The conductor edits a file
+- WHEN the conductor itself asks to edit or write a file
+- THEN it is refused and told to give the change to a subagent
+- AND the same request from a subagent is judged as before
+
+#### Scenario: A part fails on another machine
+- WHEN a part that runs on another machine ends as failed
+- THEN the conductor is told, so its report lists it as not done
