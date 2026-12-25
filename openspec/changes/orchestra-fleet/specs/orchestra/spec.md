@@ -108,3 +108,77 @@ The app SHALL draw the branches of a repository as a tree with changed files as 
 
 - **WHEN** the user presses a leaf
 - **THEN** the diff of that file on that branch is shown
+
+### Requirement: The canvas is a workflow
+
+The canvas SHALL draw each project from left to right: the project, its conductor, the children grouped by machine, a child that waits for another right of it, and one node where every branch is checked and merged. Projects SHALL stand under each other.
+
+#### Scenario: Children on two machines
+
+- **WHEN** a conductor has children at home and on a cloud machine
+- **THEN** each machine has its own frame with its name, how many run of how many, and a switch, and wires run from the conductor to each child and from the children to the merge node
+
+#### Scenario: A child that waits for another
+
+- **WHEN** a child follows another child
+- **THEN** it stands right of that child, joined to it by a dashed wire while it waits
+
+### Requirement: A card says what its child does and what can be done
+
+A child's card SHALL show its face, name, work, progress, newest two lines, model and branch, and the buttons its state allows. The page SHALL NOT show the engine's refusal text on a stopped card.
+
+#### Scenario: Waiting child
+
+- **WHEN** a child waits for another
+- **THEN** its card is faded and names the child it waits for
+
+#### Scenario: Stopped child
+
+- **WHEN** a stopped child's last line is the engine's refusal of a tool
+- **THEN** the card does not show that line
+
+### Requirement: Machines and projects are always in reach
+
+The canvas SHALL show a side panel with the projects and the machines, and SHALL place every new part by the chosen mode: the app's own rules, only this computer, or only a cloud machine.
+
+#### Scenario: Only this computer
+
+- **WHEN** the mode is "Máy nhà" and a plan is shown
+- **THEN** no part is placed on another machine
+
+### Requirement: The plan can be trimmed before it starts
+
+The plan panel SHALL let the user drop one part, choose its machine and its model, and SHALL name how many children the press starts.
+
+#### Scenario: A part is dropped
+
+- **WHEN** the user drops one part and presses run
+- **THEN** that child does not start and nothing is pushed for it
+
+### Requirement: No branch leaves without having been listed
+
+The app SHALL push only a branch that was listed at a press of the user. A branch that was not listed SHALL be asked about first, and a plan that waits for its press SHALL be kept over a restart of the app.
+
+#### Scenario: A waiting part moves
+
+- **WHEN** a waiting part moves to another machine whose branch was not listed
+- **THEN** nothing is pushed for it until the user agrees to that branch
+
+#### Scenario: A part is revived
+
+- **WHEN** a stopped or failed part is run again on a new "-r" branch
+- **THEN** nothing is pushed for it until the user agrees to that branch
+
+#### Scenario: Restart with a plan waiting
+
+- **WHEN** the app restarts while a plan waits for its press
+- **THEN** the plan is shown again and nothing has been pushed
+
+### Requirement: Motion tells what happened
+
+The canvas SHALL show a change of state by motion: children leaving their conductor, a package flying to a machine, branches flowing into the merge node and messages flying between cards.
+
+#### Scenario: A part leaves for a cloud machine
+
+- **WHEN** a waiting child on a cloud machine starts
+- **THEN** a package flies from the conductor to its card, unless reduced motion is on or the window is hidden

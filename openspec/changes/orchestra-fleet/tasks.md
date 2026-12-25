@@ -124,3 +124,41 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
   - Files: none
   - After: all
   - Done except the Windows installer (left to the home machine: no webkit and no Windows here, so this box stays open): `cargo fmt --check`, `cargo clippy -p pa-orchestra|pa-os|pa-server|pa-services --all-targets -- -D warnings`, `cargo test -p pa-domain|pa-os|pa-services|pa-orchestra|pa-server`, `tsc -b`, `eslint src test`, `vitest run`, `npm run build:webview`, `openspec validate orchestra-fleet --strict` all exit 0 on `7c4daf21`; reviewer, React and security reviewers report no open P0-P2 (see handoff.md).
+
+## 7. The look and behaviour of the approved mock-up (round 2)
+
+C = `webview-ui/src/company/canvas`. The mock-up is the acceptance test: where the page and the mock-up differ,
+the page changes. A function of `board-canvas/inventory.md` that the mock-up lacks stays, placed quietly in its
+style. Each task: geometry as pure tested functions, a test seen red, then side-by-side pictures at 1440, 768
+and 375 (outside the repository).
+
+- [ ] 7.1 Canvas as a workflow, left to right: project node, wire, conductor, wires to its children grouped in machine frames with name, "3/4" and a switch, second-level children right of the child they wait for, then the conductor's "Kiểm rồi gộp" node every branch runs into; round ports, curved wires, dots on running wires, dashed wires for waiting; projects under each other; no vertical list of children in a box. Criterion: layout tests (columns, frames, no overlap)
+  - Files: `C/canvasLayout.ts`, `C/canvasModel.ts`, `C/BoardCanvas.tsx`
+  - After: nothing
+- [ ] 7.2 Child card: coloured face (the app's models and colours), name, what it does, progress ring or tick, two-line live terminal, footer with model and branch, small stop button; waiting cards faded and saying for whom; failed cards red with "Chạy lại" and "Về máy nhà"; never the engine's English refusal on a stopped card. Criterion: static markup tests
+  - Files: `C/ChildCard.tsx`, `C/canvasModel.ts`
+  - After: 7.1
+- [ ] 7.3 Left side panel: projects with a green dot when active, then "Máy" with "Tự chia / Máy nhà / Cloud" and one switch per machine; always there at 768 and up, the strip of the mock at 375. Criterion: markup test; the chosen mode reaches the route preview
+  - Files: new `C/SidePanel.tsx`, `S/machines`, `core/src/orchestra.ts`
+  - After: 7.1
+- [ ] 7.4 One slim composer (conductor chip, one line, "Gửi", the other functions behind one quiet button); one "+ Phiên mới" in the bar; the rail shows the mock's icons, the rest behind one "more" button; lost connection shown once. Criterion: markup tests
+  - Files: `C/Composer.tsx`, `C/CanvasRail.tsx`, `C/CanvasShell.tsx`
+  - After: nothing
+- [ ] 7.5 Plan as the docked panel of the mock: face and number per part, machine and model select, reason, "✕" per row, "Chạy N con", close; bottom sheet at 375; the stale plan id of handoff.md fixed. Criterion: markup test, wire test for the dropped part and the model
+  - Files: `C/PlanPanel.tsx`, `C/planPanel.ts`, `O`, `S`
+  - After: 7.10
+- [ ] 7.6 Text page: face, machine and status in each tile, footer with the buttons; press enlarges a tile; tiles fill the width. Criterion: static markup test
+  - Files: `C/TextWall.tsx`, `C/wallCards.ts`
+  - After: 7.2
+- [ ] 7.7 New session with "Chạy ở" and segmented buttons, placeholders, defaults filled in; settings with readiness rows per machine and GitHub and the limits; clean-up with faces and the explaining line; styled switches, no raw checkboxes or selects. Criterion: form reducer and markup tests
+  - Files: `C/NewSession.tsx`, `C/Settings.tsx`, `C/Tidy.tsx`
+  - After: 7.3
+- [ ] 7.8 Git tree as drawn in the mock: trunk from "main" with a glow, organic branches coloured by branch, leaves on twigs (green added, amber changed, red deleted, outline uncommitted), bird houses for worktrees lit when a session works there, branch labels with file count, plus/minus and the session; branches grown from a branch hang from it; search, legend, zoom and fit; the other ledger tabs and counters reachable without taking the tree's space. Criterion: pure geometry tests
+  - Files: `C/tree/`
+  - After: nothing
+- [ ] 7.9 Motion of the mock with GSAP: children leave the conductor one after another, wires grow, a package flies to a machine, cards glide, merges flow back, messages fly as an envelope with a bubble; the motion rules of design.md stay. Criterion: pure tests of the events and reduced motion; 40 live cards, 95% of frames under 20 ms
+  - Files: `C/motion.ts`, `C/BoardCanvas.tsx`
+  - After: 7.1, 7.2
+- [ ] 7.10 A branch that was not listed at a press is never pushed: a waiting part that moves and a revived "-r" branch ask first; a pending plan survives a restart. Criterion: Rust tests with a fake of the push
+  - Files: `S/machines`, `O`
+  - After: nothing
