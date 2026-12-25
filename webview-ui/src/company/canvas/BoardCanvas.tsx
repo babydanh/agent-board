@@ -27,6 +27,7 @@ import { BandHead } from './BandHead.js';
 import {
   type Box,
   type CanvasEdge,
+  inView,
   layoutCanvas,
   type LayoutItem,
   projectKey,
@@ -37,6 +38,7 @@ import {
   type CanvasItem,
   type CanvasWork,
   facesIn,
+  LIGHT_ABOVE,
   menuSubjectOf,
 } from './canvasModel.js';
 import type { CanvasPrefs } from './canvasPrefs.js';
@@ -46,7 +48,7 @@ import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
-import { flowAffords, useLive, useMotion } from './motion.js';
+import { useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
@@ -394,6 +396,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
     width: box.width,
     height: box.height,
   });
+  // A big canvas draws only the cards near the window; the wires stay.
+  const light = items.length > LIGHT_ABOVE && placed;
+  const drawn = ({ item }: { item: CanvasItem }) => {
+    const box = layout.items.get(item.key);
+    return !light || box === undefined || item.key === chosen || inView(box, camera);
+  };
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
     <div key={entry.item.key} className="cv-slot" data-key={entry.item.key}>
@@ -489,9 +497,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
     layout.edges.filter(
       (edge) => edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
     );
-  const wires = groups.flatMap((group) => edgesOf(group).map((edge) => stateOf(group, edge)));
-  const flowing = flowAffords(wires);
-  const live = useLive(wires.join());
   const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
     const state = stateOf(group, edge);
     const hue = hues.get(edge.to) ?? 0;
@@ -505,7 +510,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hue } as CSSProperties}
       >
         <path {...ends} className="cv-edge" />
-        {state === 'run' && flowing && <path {...ends} className="cv-edge cv-edge--flow" />}
       </g>
     );
   };
@@ -551,7 +555,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
               </div>
             ))}
           <svg className="cv-edges">{edgesOf(group).map((edge) => drawWire(group, edge))}</svg>
-          {flat(group.items).map(drawSlot)}
+          {flat(group.items).filter(drawn).map(drawSlot)}
           {group.items.map(drawGate)}
         </div>
         {group.resting.length + group.moreWork > 0 && (
@@ -568,12 +572,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // The fit is for the first project: the others stand under it and are panned to.
   const first = layout.groups.values().next().value;
   return (
-    <div
-      ref={world}
-      className="board-canvas"
-      data-testid="board-canvas"
-      data-still={!flowing || !live}
-    >
+    <div ref={world} className="board-canvas" data-testid="board-canvas">
       <Surface
         camera={camera}
         move={move}

@@ -3,14 +3,14 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
+import { BUMP_SECONDS, FLY_SECONDS } from '../src/company/canvas/effects.js';
 import { arc, canvasEvents } from '../src/company/canvas/events.js';
 import {
-  flowAffords,
   motionPlan,
+  motionSlots,
   progressOf,
   TOTAL_SECONDS,
   turnsOf,
-  watched,
 } from '../src/company/canvas/motion.js';
 
 const job = (id: string, more: Partial<OrchestraJob> = {}): OrchestraJob => ({
@@ -126,27 +126,30 @@ describe('children leave their conductor one after another', () => {
   });
 });
 
-describe('what runs along a live wire', () => {
-  const wires = (run: number, rest = 0) => [
-    ...Array<string>(run).fill('run'),
-    ...Array<string>(rest).fill('wait'),
-  ];
+describe('a canvas with no news keeps still', () => {
+  const read = (file: string) =>
+    readFileSync(new URL(`../src/company/${file}`, import.meta.url), 'utf8');
 
-  it('stands still past a dozen living wires, whoever is at their ends', () => {
-    expect(flowAffords(wires(12, 30))).toBe(true);
-    expect(flowAffords(wires(13))).toBe(false);
+  it('has no effect that goes on for ever', () => {
+    for (const file of ['canvas/canvas.css', 'projects/SessionFace.css'])
+      expect(read(file), file).not.toContain('infinite');
+    for (const file of ['canvas/BoardCanvas.tsx', 'canvas/motion.ts', 'canvas/effects.ts'])
+      expect(read(file), file).not.toMatch(/animateMotion|repeat:\s*(-1|Infinity)|ticker\.add/);
   });
 
-  it('counts for nothing in a window that is hidden or not looked at', () => {
-    expect(watched({ hidden: false, hasFocus: () => true })).toBe(true);
-    expect(watched({ hidden: false, hasFocus: () => false })).toBe(false);
-    expect(watched({ hidden: true, hasFocus: () => true })).toBe(false);
+  it('moves six things at once at most, and takes the next when one has ended', () => {
+    const slots = motionSlots();
+    const held = Array.from({ length: 6 }, () => slots.take());
+    expect(held.every((end) => end !== null)).toBe(true);
+    expect(slots.take()).toBeNull();
+    held[0]?.();
+    held[0]?.();
+    expect(slots.take()).not.toBeNull();
+    expect(slots.take()).toBeNull();
   });
 
-  it('is drawn cheaply: a few pictures a second, nothing repainting at every frame', () => {
-    const read = (file: string) =>
-      readFileSync(new URL(`../src/company/canvas/${file}`, import.meta.url), 'utf8');
-    expect(read('BoardCanvas.tsx')).not.toContain('animateMotion');
-    expect(read('canvas.css')).toMatch(/animation: cv-flow [\d.]+s steps\([1-8]\) infinite/);
+  it('keeps every flight under eight tenths of a second', () => {
+    expect(TOTAL_SECONDS).toBeLessThan(0.8);
+    expect(FLY_SECONDS + BUMP_SECONDS).toBeLessThan(0.8);
   });
 });

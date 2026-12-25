@@ -8,6 +8,7 @@ import { useEffect } from 'react';
 
 import type { CompanyClient } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';
+import { whileSeen } from '../whileSeen.js';
 import { SessionActivityTab } from './SessionLog.js';
 
 const RELOAD_MS = 5000;
@@ -24,7 +25,10 @@ export function ClaudeRunLog({ client, state, sessionId, running }: ClaudeRunLog
   useEffect(() => {
     client.requestSessionLog(sessionId);
     if (!running) return undefined;
-    const timer = setInterval(() => client.requestSessionLog(sessionId), RELOAD_MS);
+    const timer = setInterval(
+      whileSeen(() => client.requestSessionLog(sessionId)),
+      RELOAD_MS,
+    );
     return () => clearInterval(timer);
   }, [client, sessionId, running]);
 

@@ -185,8 +185,23 @@ The canvas SHALL show a change of state by motion: children leaving their conduc
 
 #### Scenario: A page left open
 
-- **WHEN** more than a dozen wires are live, nothing was news for a few seconds, or the window is hidden or not focused
-- **THEN** everything on the canvas keeps still
+- **WHEN** nothing new happens
+- **THEN** no effect runs on the canvas at all, whatever is at work
+
+#### Scenario: Much happens at once
+
+- **WHEN** more than six things would move at the same moment
+- **THEN** six move and the rest are shown where they end
+
+#### Scenario: A big canvas
+
+- **WHEN** there are more than twenty cards
+- **THEN** finished children are only dots and cards far outside the window are not drawn
+
+#### Scenario: A window nobody can see
+
+- **WHEN** the window is hidden or minimized
+- **THEN** nothing moves and the page asks the engine nothing on a timer
 
 ### Requirement: The canvas shows where work really happens
 

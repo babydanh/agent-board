@@ -5,7 +5,7 @@
  */
 
 import { gsap } from 'gsap';
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useLayoutEffect, useRef } from 'react';
 
 interface Point {
   x: number;
@@ -48,51 +48,27 @@ export function progressOf(elapsed: number, turn: number): number {
   return own >= 1 ? 1 : ease(own);
 }
 
-/** Running dashes repaint the whole layer of wires: past this many live wires they stand. */
-const FLOW_MOST = 12;
-/** So long after the last news everything stands: a page left open costs nothing. */
-const CALM_MS = 5000;
+/** More moving at once says nothing and costs frames: the rest is just shown where it ends. */
+const MOTIONS_MOST = 6;
 
-/** Every living wire counts, whoever is at its end: a child of a conductor or a session. */
-export const flowAffords = (wires: readonly string[]): boolean =>
-  wires.filter((state) => state === 'run').length <= FLOW_MOST;
-
-export const watched = (page: Pick<Document, 'hidden' | 'hasFocus'>): boolean =>
-  !page.hidden && page.hasFocus();
-
-const looked = () => typeof document === 'undefined' || watched(document);
-
-/**
- * True while things may move: the window is looked at and something was news a moment ago.
- * A window nobody looks at also marks the page, for what stands outside the canvas.
- */
-export function useLive(news: string): boolean {
-  const [seen, setSeen] = useState(looked);
-  const [last, setLast] = useState({ news, calm: false });
-  if (last.news !== news) setLast({ news, calm: false });
-  useEffect(() => {
-    const look = () => {
-      const now = watched(document);
-      setSeen(now);
-      document.documentElement.toggleAttribute('data-away', !now);
-    };
-    look();
-    window.addEventListener('focus', look);
-    window.addEventListener('blur', look);
-    document.addEventListener('visibilitychange', look);
-    return () => {
-      window.removeEventListener('focus', look);
-      window.removeEventListener('blur', look);
-      document.removeEventListener('visibilitychange', look);
-      document.documentElement.removeAttribute('data-away');
-    };
-  }, []);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setLast({ news, calm: true }), CALM_MS);
-    return () => window.clearTimeout(timer);
-  }, [news]);
-  return seen && !last.calm;
+/** A place per thing in motion; `take` gives back how to free it, or null when all are busy. */
+export function motionSlots(most = MOTIONS_MOST) {
+  let busy = 0;
+  return {
+    take(): (() => void) | null {
+      if (busy >= most) return null;
+      busy += 1;
+      let held = true;
+      return () => {
+        if (held) busy -= 1;
+        held = false;
+      };
+    },
+  };
 }
+
+/** Shared by the cards that move and the things that fly. */
+export const slots = motionSlots();
 
 /** Where the cards stand and which card each one hangs from. */
 interface Picture {
@@ -231,8 +207,16 @@ export function useMotion(
     last.current = { places, parents, cards };
     if (quiet()) return undefined;
     const plan = motionPlan(before, { places, parents });
-    const moves = new Map(plan.moves.map((move) => [move.key, move]));
-    const ghosts = sendBack(cards, before.cards, plan.leaving);
+    const granted: (() => void)[] = [];
+    const free = <T>(item: T): T[] => {
+      const end = slots.take();
+      if (end === null) return [];
+      granted.push(end);
+      return [item];
+    };
+    const moves = new Map(plan.moves.flatMap(free).map((move) => [move.key, move]));
+    const ghosts = sendBack(cards, before.cards, plan.leaving.flatMap(free));
+    const release = () => granted.forEach((end) => end());
     const draw = frame(cards, moves, wiresOf(root.current, moves, parents));
     const run = { t: 0 };
     draw(0);
@@ -242,11 +226,13 @@ export function useMotion(
           duration: TOTAL_SECONDS,
           ease: 'none',
           onUpdate: () => draw(run.t),
+          onComplete: release,
         })
       : null;
     // A newer layout, or leaving the page, ends this one where it was going.
     return () => {
       tween?.kill();
+      release();
       draw(TOTAL_SECONDS);
       for (const ghost of ghosts) {
         ghost.tween.kill();

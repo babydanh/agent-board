@@ -289,3 +289,20 @@ export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
   }
   return layout;
 }
+
+/** How far outside the window a card is still drawn, as a part of the window on each side. */
+const DRAWN_BEYOND = 0.5;
+
+/** Whether a card of the world is near enough to the window to be worth drawing. */
+export function inView(
+  box: { x: number; y: number; width: number; height: number },
+  camera: { x: number; y: number; k: number; size: { width: number; height: number } },
+): boolean {
+  const near = (start: number, length: number, window: number) =>
+    start + length >= -window * DRAWN_BEYOND && start <= window * (1 + DRAWN_BEYOND);
+  const { x, y, k, size } = camera;
+  return (
+    near(box.x * k + x, box.width * k, size.width) &&
+    near(box.y * k + y, box.height * k, size.height)
+  );
+}

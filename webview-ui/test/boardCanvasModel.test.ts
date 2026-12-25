@@ -423,6 +423,10 @@ describe('buildCanvas', () => {
     expect(inSight({ conductors: of('idle', 'done', 'failed') })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: of('idle', 'done', 'stopped') })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: of('running', 'done') })).toEqual([1, 0, 2]);
+    // Past twenty cards, what is done is only a dot, even while the conductor works.
+    const many = of('running', 'run', ...Array<'done'>(21).fill('done'));
+    expect(inSight({ conductors: many })).toEqual([1, 21, 23]);
+    expect(inSight({ conductors: many, unfolded: new Set(['shop']) })).toEqual([22, 0, 23]);
   });
 
   it('puts the project whose plan waits first, the one the fit frames', () => {

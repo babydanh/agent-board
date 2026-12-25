@@ -10,6 +10,7 @@ import type { LedgerTimeline } from '../../../../core/src/messages.js';
 import { Icon } from '../components/Icon.js';
 import { Choices, Empty, Note } from '../components/ui.js';
 import { useElementWidth } from '../useElementWidth.js';
+import { whileSeen } from '../whileSeen.js';
 import { ledgerStore } from './ledgerClient.js';
 import { LedgerFace } from './LedgerFace.js';
 import { categoryLabel, LEDGER_CATEGORIES, LEDGER_WINDOWS, windowLabel } from './ledgerFormat.js';
@@ -57,7 +58,10 @@ export function LedgerTimelineTab({ ledger, selection, onSelect }: LedgerTimelin
   // Requested again after each reconnect, since the old socket may have dropped the reply.
   useEffect(() => {
     ledgerStore.requestTimeline(windowMinutes);
-    const timer = setInterval(() => ledgerStore.requestTimeline(windowMinutes), POLL_MS);
+    const timer = setInterval(
+      whileSeen(() => ledgerStore.requestTimeline(windowMinutes)),
+      POLL_MS,
+    );
     return () => clearInterval(timer);
   }, [windowMinutes, connection]);
 

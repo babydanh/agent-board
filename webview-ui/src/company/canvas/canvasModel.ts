@@ -717,6 +717,23 @@ export function leadFirst<T extends { folderPath?: string | null }>(
   return [...groups].sort((a, b) => leads(b) - leads(a));
 }
 
+/** Past this many cards what is done is only a dot, whether or not its conductor still works. */
+export const LIGHT_ABOVE = 20;
+
+function foldDone(groups: readonly CanvasGroup[], unfolded: ReadonlySet<string>): void {
+  if (groups.reduce((sum, group) => sum + group.total, 0) <= LIGHT_ABOVE) return;
+  for (const group of groups.filter((one) => !unfolded.has(one.id)))
+    for (const item of group.items) {
+      if (item.kind !== 'face' || item.face.subject.kind !== 'conductor') continue;
+      const done = item.children.filter(isDone);
+      const gone = new Set(done.map((child) => child.key));
+      item.children = item.children.filter((child) => !gone.has(child.key));
+      for (const child of item.children)
+        if (child.kind === 'face' && gone.has(child.after ?? '')) delete child.after;
+      group.resting.push(...facesIn(done));
+    }
+}
+
 export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   const { state, nodes, selection } = input;
   const asking = pendingQuestionSessionIds(state);
@@ -824,6 +841,7 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
     group.waiting = faces.filter((face) => face.mood === 'waiting').length;
     return group;
   });
+  foldDone(groups, input.unfolded);
   const shownGroups = withoutEmptyParts(groups);
   if (input.onlyProject)
     return shownGroups.filter((group) => (group.project ?? group.id) === input.onlyProject);
