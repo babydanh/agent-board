@@ -226,7 +226,8 @@ and 375 (outside the repository).
   - Done: same runs; `route.rs` gets `home_short`, the conductor gate holds home parts with "Đợi máy nhà nhẹ bớt"; free memory is read by the existing `free_memory_bytes` (Windows path already in the tree). Threshold 0 to 64 GB, 4 by default. A choice by hand wins; running children are left alone.
 - [x] 8.5 Lean or full tool set per conductor, names only; memory of both trees measured. Criterion: red tests and numbers
   - Done: `cargo test -p pa-orchestra -p pa-server` and `vitest run` (192 files / 2137 tests), clippy and `tsc -b`, all exit 0. Measured with `claude` 2.1.354, the mock API, a temporary home and 6 stand-in node tool servers: full 408 MB in 7 processes, lean 132 MB in 1, lean with one ticked 182 MB in 2. Real servers differ in size; only names are read from the configuration.
-- [ ] 8.6 One conductor, one part here and two on fake machines, messages, a lost machine, merge only on consent, nothing left running. Criterion: test
+- [x] 8.6 One conductor, one part here and two on fake machines, messages, a lost machine, merge only on consent, nothing left running. Criterion: test
+  - Done: `cargo test -p pa-server` 400 passed, clippy, `tsc -b`, `eslint`, exit 0. `plans_tests.rs`: one conductor, a part here and two on fake machines, messages both ways, each on its listed branch, no session left (red first). `parts_tests.rs`: a part on a silent machine moves after a yes to the new branch and the old session is closed when it answers. A finished cloud session is now closed (its folder stays). Merge only on consent is the existing permission rule for `git merge`. Pretended fleet: not run against real machines.
 - [ ] 8.7 Tidy: "Phiên để yên lâu" with "Cho ngủ". Criterion: red tests
 - [ ] 8.8 Acceptance here: 3 conductors of 3 children each, two minutes after they end no claude process is left. Criterion: the count
 

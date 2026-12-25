@@ -76,6 +76,12 @@ pub(super) struct Part {
     /// The last poll found its session open on an awake machine.
     #[serde(skip)]
     pub(super) reachable: bool,
+    /// Its machine said nothing at the last look: it may be moved.
+    #[serde(default)]
+    pub(super) silent: bool,
+    /// Sessions of machines it was taken from, to be closed when they answer: machine and name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) left_behind: Vec<(String, String)>,
 }
 
 /// What a poll found out about a group.
@@ -192,7 +198,9 @@ impl Parts {
     }
 
     pub(super) fn busy(&self) -> bool {
-        lock(&self.all).iter().any(|part| part.stage != Stage::Over)
+        lock(&self.all)
+            .iter()
+            .any(|part| part.stage != Stage::Over || !part.left_behind.is_empty())
     }
 
     /// Children each machine has now.
@@ -211,14 +219,22 @@ impl Parts {
         self.save();
     }
 
-    /// Moves a group that has not started; `false` when the job is in no such group.
+    /// Moves a group that has not started, or one whose machine says nothing: that one starts
+    /// again elsewhere, under a new name. `false` when the job is in no such group.
     pub(super) fn move_to(&self, orchestra: &str, job: &str, machine: &str) -> bool {
         let mut all = lock(&self.all);
         let found = all.iter_mut().find(|part| {
             let theirs = part.orchestra == orchestra && part.job_ids.iter().any(|j| j == job);
-            theirs && part.stage == Stage::Waiting && *lock(&self.busy_with) != part.job_ids
+            let lost = part.stage == Stage::Running && part.silent && part.machine != machine;
+            let free = part.stage == Stage::Waiting || lost;
+            theirs && free && *lock(&self.busy_with) != part.job_ids
         });
-        let moved = found.map(|part| machine.clone_into(&mut part.machine));
+        let moved = found.map(|part| {
+            if part.stage == Stage::Running {
+                leave(part);
+            }
+            machine.clone_into(&mut part.machine);
+        });
         drop(all);
         self.save();
         moved.is_some()
@@ -267,6 +283,7 @@ impl Parts {
         for part in lock(&self.all).iter_mut() {
             revive(part, wanted);
         }
+        self.close_left_behind(fleet, listing.as_deref()).await;
         // Running ones first: what ends now frees a place for one that waits.
         for stage in [Stage::Running, Stage::Waiting] {
             for job_ids in self.at(stage) {
@@ -291,9 +308,31 @@ impl Parts {
         lock(&self.all).retain(|part| {
             let mut jobs = part.job_ids.iter();
             part.stage == Stage::Running
+                || !part.left_behind.is_empty()
                 || jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget)
         });
         self.save();
+    }
+
+    async fn close_left_behind(&self, fleet: &dyn Fleet, listing: Option<&[Value]>) {
+        let Some(listing) = listing else { return };
+        let left: Vec<(String, String)> = lock(&self.all)
+            .iter()
+            .flat_map(|part| part.left_behind.clone())
+            .collect();
+        for session in left {
+            // Never woken for this.
+            if awake(listing, &session.0).is_none() {
+                continue;
+            }
+            let args = json!([session.0, session.1]);
+            if fleet.call("stopTask", args).await.is_err() {
+                continue;
+            }
+            for part in lock(&self.all).iter_mut() {
+                part.left_behind.retain(|one| *one != session);
+            }
+        }
     }
 
     /// The groups at one stage, by their jobs.
@@ -321,6 +360,16 @@ impl Parts {
         drop(all);
         self.save();
     }
+}
+
+/// Its running session is left where it is, and the part waits again under a new name.
+fn leave(part: &mut Part) {
+    let session = (part.machine.clone(), part.slug.clone());
+    part.left_behind.push(session);
+    part.stage = Stage::Waiting;
+    part.slug.push_str("-r");
+    part.offset = 0;
+    part.silent = false;
 }
 
 /// A part that is over and wanted again starts anew, under a new name: the old folder is there.
@@ -404,6 +453,7 @@ async fn stop(fleet: &dyn Fleet, part: &mut Part, listing: Option<&[Value]>) -> 
 /// A part is done when its session says so; one that is gone without saying so has failed.
 async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option<Update> {
     part.reachable = false;
+    part.silent = awake(listing, &part.machine).is_none();
     let Some(entry) = awake(listing, &part.machine) else {
         return Some(part.update(JobState::Run, Some(ASLEEP)));
     };
@@ -418,6 +468,15 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     };
     if state != JobState::Run {
         part.stage = Stage::Over;
+    }
+    // Its work is done and its session would idle on: closed, or asked again later. The folder
+    // stays.
+    if state == JobState::Done && !gone {
+        let args = json!([part.machine, part.slug]);
+        if fleet.call("stopTask", args).await.is_err() {
+            let session = (part.machine.clone(), part.slug.clone());
+            part.left_behind.push(session);
+        }
     }
     part.reachable = state == JobState::Run && !gone;
     let mut update = part.update(state, reason);

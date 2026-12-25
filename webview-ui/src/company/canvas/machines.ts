@@ -7,9 +7,12 @@ export const HOME_NAME = 'Máy nhà';
 export interface MachineRow {
   slot: OrchestraMachineSlot;
   running: number;
-  /** Children that wait for a machine elsewhere to have room. */
-  waiting: { id: string; jobId: string; title: string }[];
+  /** Children that can be moved: they wait for room, or their machine says nothing. */
+  waiting: { id: string; jobId: string; title: string; unknown?: true }[];
 }
+
+/** How the server starts the reason of a part whose machine says nothing. */
+const UNKNOWN_REASON = 'Chưa rõ';
 
 export function machineRows(
   slots: readonly OrchestraMachineSlot[],
@@ -30,10 +33,19 @@ export function machineRows(
           .map(({ id, job }) => (slot.machine && job.branch) || `${id} ${job.id}`),
       ).size,
       waiting: here
-        .filter(({ job }) => job.state === 'wait' && job.machine !== undefined)
-        .map(({ id, job }) => ({ id, jobId: job.id, title: job.title })),
+        .filter(({ job }) => job.machine !== undefined && (job.state === 'wait' || lost(job)))
+        .map(({ id, job }) => ({
+          id,
+          jobId: job.id,
+          title: job.title,
+          ...(lost(job) ? { unknown: true as const } : {}),
+        })),
     };
   });
+}
+
+function lost(job: Orchestra['jobs'][number]): boolean {
+  return job.state === 'run' && (job.reason?.startsWith(UNKNOWN_REASON) ?? false);
 }
 
 /** "2/3" while on; a machine switched off finishes what it has. */

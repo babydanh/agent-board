@@ -16,21 +16,21 @@ use crate::orchestra::feature::Task;
 type Machine = (&'static str, Option<Vec<String>>);
 
 #[derive(Default)]
-struct Fake {
-    calls: Mutex<Vec<(&'static str, Value)>>,
-    machines: Mutex<Vec<Machine>>,
+pub(super) struct Fake {
+    pub(super) calls: Mutex<Vec<(&'static str, Value)>>,
+    pub(super) machines: Mutex<Vec<Machine>>,
     /// `createTask` fails with this, after starting the session when the flag is set.
     refuses: Mutex<Option<(&'static str, bool)>>,
     /// The transcript on the machine.
-    text: Mutex<String>,
+    pub(super) text: Mutex<String>,
     /// The session said `cloud-xong`.
-    finished: Mutex<bool>,
+    pub(super) finished: Mutex<bool>,
     /// The session cannot be closed.
     stuck: Mutex<bool>,
 }
 
 impl Fake {
-    fn count(&self, name: &str) -> usize {
+    pub(super) fn count(&self, name: &str) -> usize {
         held(&self.calls).iter().filter(|(n, _)| *n == name).count()
     }
 }
@@ -78,6 +78,14 @@ impl Fleet for Arc<Fake> {
                 Ok(json!({ "from": from, "text": &text[from..], "status": status }))
             }
             "stopTask" if *held(&self.stuck) => Err("Không tắt được".to_owned()),
+            "stopTask" => {
+                for (name, sessions) in held(&self.machines).iter_mut() {
+                    if let (true, Some(sessions)) = (args[0] == *name, sessions) {
+                        sessions.retain(|slug| args[1] != *slug);
+                    }
+                }
+                Ok(Value::Null)
+            }
             "cleanTask" => Err("Con file chua commit".to_owned()),
             _ => Ok(Value::Null),
         };
@@ -123,6 +131,8 @@ impl Lab {
             since: 0.0,
             offset: 0,
             reachable: false,
+            silent: false,
+            left_behind: Vec::new(),
         };
         parts.add(jobs.iter().map(part).collect());
         Self {
@@ -478,5 +488,51 @@ async fn a_part_recorded_before_branches_were_listed_asks_first() {
     }
     look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
     assert_eq!(lab.pushed(), "main\norch/j1");
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_part_on_a_lost_machine_moves_when_asked_and_the_old_session_is_closed_later() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = None;
+    lab.poll(&[]).await;
+    assert!(lab.parts.move_to("o1", "j1", "danh4"), "nobody knows");
+    // The new branch was in no press.
+    let branch = "cloud/danh4-orch-o1-j1-r";
+    assert_eq!(asked(&lab, &[]).await.as_deref(), Some(branch));
+    assert_eq!(lab.fake.count("createTask"), 1);
+    assert!(lab.parts.allow("o1", "j1", branch));
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh4")]);
+    assert_eq!(lab.fake.count("stopTask"), 0, "still silent");
+    // It is back: what it was doing there is closed, once, also after a restart.
+    held(&lab.fake.machines)[0].1 = Some(vec!["orch-o1-j1".to_owned()]);
+    let again = Parts::new(lab.root.join("remote.json"));
+    for _ in 0..2 {
+        look(&again, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    }
+    let calls = held(&lab.fake.calls).clone();
+    let stopped: Vec<&Value> = calls
+        .iter()
+        .filter(|(name, _)| *name == "stopTask")
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(stopped, [&json!(["danh3", "orch-o1-j1"])]);
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_forgotten_part_stays_until_the_session_left_behind_is_closed() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = None;
+    lab.poll(&[]).await;
+    assert!(lab.parts.move_to("o1", "j1", "danh4"));
+    lab.poll_wanting(&[], Wanted::Forget).await;
+    assert!(lab.parts.busy(), "a session may still run on danh3");
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    lab.poll_wanting(&[], Wanted::Forget).await;
+    assert_eq!(lab.fake.count("stopTask"), 1);
+    assert_eq!(lab.parts.all(), []);
     lab.end();
 }

@@ -55,7 +55,9 @@ function Machine({ row, route }: { row: MachineRow; route: Route }) {
             value={slot.machine}
             onChange={(event) => route.move(one.id, one.jobId, event.target.value)}
           >
-            <option value={slot.machine}>đang đợi ở đây</option>
+            <option value={slot.machine}>
+              {one.unknown ? 'chưa rõ, máy im lặng' : 'đang đợi ở đây'}
+            </option>
             {others.map((other) => (
               <option key={other.machine} value={other.machine}>
                 chuyển sang {other.machine}

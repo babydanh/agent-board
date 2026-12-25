@@ -440,6 +440,8 @@ impl Routes {
                 since: 0.0,
                 offset: 0,
                 reachable: false,
+                silent: false,
+                left_behind: Vec::new(),
             });
         }
         // The press is used up here: a second one is refused, and nothing was sent yet.
@@ -680,3 +682,7 @@ mod message_tests {
         assert_eq!(got, [("A", "xong"), ("B", "đợi")]);
     }
 }
+
+#[cfg(test)]
+#[path = "plans_tests.rs"]
+mod tests;

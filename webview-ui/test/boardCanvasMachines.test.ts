@@ -28,3 +28,12 @@ describe('the machines', () => {
     expect(remote.waiting).toEqual([{ id: 'o1', jobId: 'd', title: 'd' }]);
   });
 });
+
+describe('a part on a machine that says nothing', () => {
+  it('can be moved, and says it is unknown', () => {
+    const lost = { ...job('a', 'run', 'danh3'), reason: 'Chưa rõ: máy đang im lặng' };
+    const orchestra = { id: 'o1', jobs: [lost] } as Orchestra;
+    const [row] = machineRows([{ machine: 'danh3', on: true, limit: 2 }], [orchestra]);
+    expect(row.waiting).toEqual([{ id: 'o1', jobId: 'a', title: 'a', unknown: true }]);
+  });
+});
