@@ -458,14 +458,14 @@ function mail(conductor: Orchestra, title: string): string | null {
  * machine of its own stands behind the job it waits for.
  */
 function byMachine(jobs: readonly OrchestraJob[]) {
-  const apart = jobs.some((job) => job.machine !== undefined);
   const byId = new Map(jobs.map((job) => [job.id, job]));
   const placed = jobs.map((job) => {
     const first = byId.get(job.after[0] ?? '');
     const waits = job.state === 'wait' && job.machine === undefined;
     const before = waits || first?.machine === job.machine ? first : undefined;
     const machine = (before ?? job).machine ?? 'Máy nhà';
-    return { job, band: apart ? machine : undefined, after: before?.id };
+    // Every child stands in the frame of a machine, this computer's included.
+    return { job, band: machine, after: before?.id };
   });
   return placed.sort((a, b) => (a.job.machine ?? '').localeCompare(b.job.machine ?? ''));
 }

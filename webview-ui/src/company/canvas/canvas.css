@@ -948,7 +948,7 @@
   border-radius: 10px;
   background: var(--color-well);
   color: color-mix(in srgb, var(--color-status-success) 30%, var(--color-text));
-  font-family: var(--font-mono);
+  font-family: Consolas, var(--font-mono);
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-wrap;

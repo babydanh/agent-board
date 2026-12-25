@@ -38,6 +38,7 @@ export type IconName =
   | 'chevron-down'
   | 'chevron-up'
   | 'git-branch'
+  | 'sprout'
   | 'send'
   | 'arrow-up'
   | 'alert-triangle'

@@ -275,6 +275,13 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <path d="M18 9a9 9 0 0 1-9 9" />
     </>
   ),
+  // The git tree's own mark on the canvas rail.
+  sprout: (
+    <>
+      <path d="M12 21V10M12 16c-4 0-6-2-6-5M12 13c4 0 6-2 6-5" />
+      <circle cx="12" cy="6" r="3" />
+    </>
+  ),
   send: (
     <>
       <line x1="22" y1="2" x2="11" y2="13" />

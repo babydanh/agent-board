@@ -5,6 +5,7 @@ import type { IconName } from '../iconNames.js';
 /** One picture per page: the rail shows no words, so no two may look alike. */
 const PAGE_ICONS: Readonly<Partial<Record<string, IconName>>> = {
   changes: 'diff',
+  ledger: 'sprout',
   openspec: 'layers',
   sessions: 'users',
   cloud: 'cloud',
