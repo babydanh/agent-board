@@ -344,7 +344,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         <div className="cv-main">
           {boardPage ? (
             <>
-              <header className="cv-top">
+              {/* The page of all children has its own bar. */}
+              <header className="cv-top" hidden={onWall}>
                 <select
                   className="cv-project"
                   aria-label="Dự án"

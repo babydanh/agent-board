@@ -12,13 +12,13 @@ import { SessionFace } from '../projects/SessionFace.js';
 import type { Box } from './canvasLayout.js';
 import { JOB_FACE } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
+import { reasonOf, stateWords } from './jobWords.js';
 import { plain } from './plain.js';
 
 export type ChildAction = 'stop' | 'continue' | 'home' | 'allow' | 'deny' | 'push';
 
 /** The newest lines a card shows. */
 const CARD_TAIL = 2;
-const STOPPED = 'Đã dừng, giữ việc';
 
 /** The buttons that carry words, in the order they stand. */
 const WORDS = {
@@ -41,9 +41,6 @@ function toggleOf(job: OrchestraJob): 'stop' | 'continue' | null {
   if (job.state === 'done' || job.state === 'failed') return null;
   return job.state === 'stopped' ? 'continue' : 'stop';
 }
-
-/** A failure's words without the name of the error class before them. */
-const reasonOf = (error: string) => error.replace(/^\w*Error:\s*/, '');
 
 /** The two lines of its terminal; none for a card that says something else there. */
 function linesOf(job: OrchestraJob): string[] {
@@ -70,14 +67,6 @@ interface Props {
   onAct: (action: ChildAction) => Promise<string>;
 }
 
-/** What a card without a terminal says in its place. */
-function metaOf(job: OrchestraJob, label: string, waits: string | undefined): string {
-  if (job.state === 'stopped') return STOPPED;
-  if (job.state === 'wait') return waits ?? label;
-  const last = job.state === 'done' ? job.tail.at(-1) : undefined;
-  return last === undefined ? label : plain(last);
-}
-
 /**
  * The two functions are new at every render of the canvas, yet always do the same for one card (its
  * key is the child), so they do not count as a change.
@@ -102,7 +91,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
   };
   const style: CSSProperties = { left: box.x, top: box.y, width: box.width, height: box.height };
   const lines = error ? [error] : linesOf(job);
-  const meta = metaOf(job, label, waits);
+  const meta = stateWords(job, waits);
   const spoken = [job.title, label, waits, job.machine, job.branch, ...lines]
     .filter(Boolean)
     .join(', ');

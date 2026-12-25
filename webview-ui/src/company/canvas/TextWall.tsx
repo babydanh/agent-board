@@ -3,11 +3,23 @@
  * followed live; the others show their last lines.
  */
 
-import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  type CSSProperties,
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
 import { draftKey, type OrchestraClient } from '../../orchestra/client.js';
-import { JOB_FACE } from './canvasModel.js';
+import { Icon } from '../components/Icon.js';
+import { sessionFaceHue } from '../projects/projectTreeView.js';
+import { SessionFace } from '../projects/SessionFace.js';
+import { conductorFaceId, JOB_FACE } from './canvasModel.js';
+import { stateWords, waitsFor } from './jobWords.js';
+import { HOME_NAME } from './machines.js';
 import { plain } from './plain.js';
 import { useStopJob } from './useStopJob.js';
 import { followedKeys, isActive, wallCards } from './wallCards.js';
@@ -21,12 +33,14 @@ interface CardProps {
   /** The conductor's name. */
   name: string;
   job: OrchestraJob;
+  /** For whom or what a waiting one waits. */
+  waits: string | undefined;
   follow: boolean;
   onShow: (id: string, jobId: string) => void;
 }
 
 // Each card opens its own log, so one child changing state leaves the other logs as they are.
-const Card = memo(function Card({ client, id, name, job, follow, onShow }: CardProps) {
+const Card = memo(function Card({ client, id, name, job, waits, follow, onShow }: CardProps) {
   const jobId = job.id;
   useEffect(() => {
     if (!follow) return;
@@ -39,16 +53,49 @@ const Card = memo(function Card({ client, id, name, job, follow, onShow }: CardP
     () => undefined,
   );
   const { busy, error, stop } = useStopJob(client, id, job);
-  const lines = log?.lines.length
-    ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, line.text] as const)
-    : job.tail.map((text, at) => [at, plain(text)] as const);
+  // A stopped child's last words are the engine's refusal, not its work.
+  const lines =
+    job.state === 'stopped'
+      ? []
+      : log?.lines.length
+        ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, line.text] as const)
+        : job.tail.map((text, at) => [at, plain(text)] as const);
+  const hue = sessionFaceHue(conductorFaceId(id, jobId));
   const canStop = isActive(job) && !client.getState().readOnly;
   return (
     <li className="cv-wall-card" data-state={job.state}>
       <header>
-        <span className="cv-wall-name">{job.title}</span>
-        <span className="cv-meta">
-          {name} · {JOB_FACE[job.state].label}
+        <span className="cv-wall-face" style={{ '--face-hue': hue } as CSSProperties}>
+          <SessionFace mood={JOB_FACE[job.state].mood} hue={hue} />
+        </span>
+        <span className="cv-wall-name">
+          <b>{job.title}</b>
+          <small>{job.task ?? name}</small>
+        </span>
+        <span className="cv-wall-machine">
+          <Icon name={job.machine ? 'cloud' : 'monitor'} />
+          <span>{job.machine ?? HOME_NAME}</span>
+        </span>
+      </header>
+      {/* Newest at the bottom, and the box stays there as lines come in. Not read out as it
+          grows: many cards print at once. */}
+      <div
+        className="cv-wall-log"
+        role="log"
+        aria-live="off"
+        aria-label={`Chữ của ${job.title}`}
+        tabIndex={0}
+      >
+        <div>
+          {lines.map(([key, text]) => (
+            <div key={key}>{text}</div>
+          ))}
+        </div>
+      </div>
+      <footer>
+        <i aria-hidden="true" />
+        <span className="cv-wall-state" role={error ? 'alert' : undefined}>
+          {error || stateWords(job, waits)}
         </span>
         <button
           type="button"
@@ -67,29 +114,7 @@ const Card = memo(function Card({ client, id, name, job, follow, onShow }: CardP
             Dừng
           </button>
         )}
-      </header>
-      {/* Newest at the bottom, and the box stays there as lines come in. Not read out as it
-          grows: many cards print at once. */}
-      <div
-        className="cv-wall-log"
-        role="log"
-        aria-live="off"
-        aria-label={`Chữ của ${job.title}`}
-        tabIndex={0}
-      >
-        <div>
-          {lines.map(([key, text]) => (
-            <div key={key}>{text}</div>
-          ))}
-        </div>
-      </div>
-      {error ? (
-        <p className="cv-wall-error" role="alert">
-          {error}
-        </p>
-      ) : (
-        job.error && <p className="cv-wall-error">{job.error}</p>
-      )}
+      </footer>
     </li>
   );
 });
@@ -115,19 +140,26 @@ export function TextWall({ client, orchestras, onShow }: Props) {
   return (
     <section className="cv-wall" aria-label="Chữ của mọi con">
       <div className="cv-wall-bar">
-        {tabs.map(({ id, name }) => (
-          <button key={id ?? ''} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>
-            {name}
-          </button>
-        ))}
-        <label>
-          <input
-            type="checkbox"
-            checked={runningOnly}
-            onChange={(event) => setRunningOnly(event.target.checked)}
-          />
+        <div className="cv-wall-tabs">
+          {tabs.map(({ id, name }) => (
+            <button
+              key={id ?? ''}
+              type="button"
+              aria-pressed={tab === id}
+              onClick={() => setTab(id)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="cv-wall-only"
+          aria-pressed={runningOnly}
+          onClick={() => setRunningOnly((old) => !old)}
+        >
           Chỉ đang chạy
-        </label>
+        </button>
       </div>
       {cards.length === 0 ? (
         <p className="cv-wall-empty">
@@ -142,6 +174,7 @@ export function TextWall({ client, orchestras, onShow }: Props) {
               id={conductor.id}
               name={conductor.name}
               job={job}
+              waits={waitsFor(conductor.jobs, job)}
               follow={followed.has(key)}
               onShow={onShow}
             />

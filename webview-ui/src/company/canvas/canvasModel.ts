@@ -44,6 +44,7 @@ import { SUBAGENT_STATUS_LABELS } from '../sessionInsightView.js';
 import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.js';
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
+import { waitsFor } from './jobWords.js';
 import { plain } from './plain.js';
 
 /** The chosen Project, or null once it is gone from the tree: a deleted one must not empty the canvas. */
@@ -410,12 +411,8 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
 }
 
 function waiting(conductor: Orchestra, job: OrchestraJob): { waits?: string } {
-  if (job.state !== 'wait') return {};
-  const before = conductor.jobs.find(
-    (one) => job.after.includes(one.id) && one.state !== 'done' && one.state !== 'stopped',
-  );
-  if (before) return { waits: `chờ ${before.title}` };
-  return { waits: job.machine ? `chờ chỗ ở ${job.machine}` : 'chờ lượt' };
+  const waits = waitsFor(conductor.jobs, job);
+  return waits === undefined ? {} : { waits };
 }
 
 function runsOn(conductor: Orchestra, job: OrchestraJob): { runsOn?: string } {

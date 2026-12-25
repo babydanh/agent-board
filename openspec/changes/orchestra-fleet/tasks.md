@@ -154,9 +154,11 @@ and 375 (outside the repository).
   - After: 7.10
   - Done: `cargo test -p pa-orchestra` exit 0 (dropped part and chosen model), `vitest run` exit 0 (182 files, 2079 tests; plan panel markup test), `tsc -b` exit 0.
 
-- [ ] 7.6 Text page: face, machine and status in each tile, footer with the buttons; press enlarges a tile; tiles fill the width. Criterion: static markup test
+- [x] 7.6 Text page: face, machine and status in each tile, footer with the buttons; press enlarges a tile; tiles fill the width. Criterion: static markup test
   - Files: `C/TextWall.tsx`, `C/wallCards.ts`
   - After: 7.2
+  - Done: `vitest run` exit 0 (182 files, 2081 tests; card markup tests seen red first), `tsc -b` exit 0, `eslint src test` exit 0.
+
 - [ ] 7.7 New session with "Chạy ở" and segmented buttons, placeholders, defaults filled in; settings with readiness rows per machine and GitHub and the limits; clean-up with faces and the explaining line; styled switches, no raw checkboxes or selects. Criterion: form reducer and markup tests
   - Files: `C/NewSession.tsx`, `C/Settings.tsx`, `C/Tidy.tsx`
   - After: 7.3

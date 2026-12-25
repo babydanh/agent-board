@@ -77,6 +77,31 @@ describe('the page of every child', () => {
     expect(html).toContain('aria-live="off"');
   });
 
+  it('heads a card with the child, its task and its machine, and ends it with its state', () => {
+    const html = markup([
+      conductor('a', [
+        job('far', 'run', { task: 'Sửa vòng chạy', machine: 'danh' }),
+        job('near', 'wait', { after: ['far'] }),
+        job('bad', 'failed', { error: 'CloudControlError: Chưa có kho' }),
+      ]),
+    ]);
+    expect(html).toContain('Sửa vòng chạy');
+    expect(html).toContain('>danh<');
+    expect(html).toContain('Máy nhà');
+    expect(html).toContain('Đang làm');
+    expect(html).toContain('chờ Việc far');
+    expect(html).toContain('>Chưa có kho<');
+    expect(html).not.toContain('CloudControlError');
+  });
+
+  it('shows no engine refusal for a stopped child', () => {
+    const html = markup([
+      conductor('a', [job('s', 'stopped', { tail: ["The user doesn't want this."] })]),
+    ]);
+    expect(html).not.toContain('The user');
+    expect(html).toContain('Đã dừng, giữ việc');
+  });
+
   it('says so when there is no child', () => {
     expect(markup([])).toContain('Chưa có con nào');
   });
