@@ -236,9 +236,14 @@ pub(crate) fn parse_pull_request(stdout: &str) -> Option<Value> {
     }))
 }
 
-/// The PR of each branch that has one, newest first as `gh` lists them.
-type Branches = Arc<HashMap<String, Value>>;
-type RepoCache = Arc<tokio::sync::Mutex<Option<(Instant, Branches)>>>;
+/// The PR of each branch asked about or listed; `None`: asked by name, and it has none.
+struct Listed {
+    at: Instant,
+    branches: HashMap<String, Option<Value>>,
+    /// The list was full: a branch it does not name may still have an older PR.
+    cut: bool,
+}
+type RepoCache = Arc<tokio::sync::Mutex<Option<Listed>>>;
 
 /// `createFleetPullRequestLookup`: per Rust host process. One list for each repository, however
 /// many branches and worktrees ask about it.
@@ -247,6 +252,7 @@ pub(crate) struct PullRequests {
     repos: Mutex<HashMap<String, RepoCache>>,
     /// Each local repository's `origin`, asked of git as seldom as GitHub is asked.
     origins: Mutex<HashMap<String, (Instant, Option<String>)>>,
+    ttl: Duration,
 }
 
 impl Default for PullRequests {
@@ -261,25 +267,18 @@ impl PullRequests {
             program,
             repos: Mutex::default(),
             origins: Mutex::default(),
+            ttl: PR_CACHE,
         }
     }
 
-    async fn query_gh(&self, repo: &str) -> HashMap<String, Value> {
-        let argv: Vec<String> = [
-            "pr",
-            "list",
-            "--state",
-            "all",
-            "--limit",
-            PR_LIST_LIMIT,
-            "--json",
-            GH_FIELDS,
-            "--repo",
-            repo,
-        ]
-        .iter()
-        .map(|word| (*word).to_owned())
-        .collect();
+    /// The repository's PRs, or those of one branch; `None` when `gh` did not answer.
+    async fn query_gh(&self, repo: &str, head: Option<&str>) -> Option<String> {
+        let mut words = vec!["pr", "list", "--state", "all", "--limit", PR_LIST_LIMIT];
+        words.extend(["--json", GH_FIELDS, "--repo", repo]);
+        if let Some(branch) = head {
+            words.extend(["--head", branch]);
+        }
+        let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
         let result = run_local(
             &self.program,
             &argv,
@@ -289,31 +288,53 @@ impl PullRequests {
             &[0],
         )
         .await;
-        if !result.ok || result.timed_out || result.truncated {
-            return HashMap::new();
-        }
-        by_branch(&result.stdout)
+        (result.ok && !result.timed_out && !result.truncated).then_some(result.stdout)
     }
 
-    /// The repository's list, read again only past `PR_CACHE`; a failure waits as long.
-    async fn branches(&self, repo: &str) -> Branches {
+    /// The repository's list, read again only past `ttl`; a failure keeps the one before and
+    /// waits as long.
+    async fn list_again(&self, repo: &str, before: Option<Listed>) -> Listed {
+        let said = self.query_gh(repo, None).await;
+        let at = Instant::now();
+        match (said, before) {
+            (Some(said), _) => {
+                let listed = by_branch(&said).into_iter();
+                Listed {
+                    at,
+                    branches: listed.map(|(branch, pull)| (branch, Some(pull))).collect(),
+                    cut: rows(&said).len().to_string() == PR_LIST_LIMIT,
+                }
+            }
+            (None, Some(before)) => Listed { at, ..before },
+            (None, None) => Listed {
+                at,
+                branches: HashMap::new(),
+                cut: false,
+            },
+        }
+    }
+
+    async fn pull_of(&self, repo: &str, branch: &str) -> Option<Value> {
         let cache = Arc::clone(lock(&self.repos).entry(repo.to_lowercase()).or_default());
         // Held while `gh` runs: whoever asks meanwhile gets the same answer.
         let mut held = cache.lock().await;
-        if let Some((at, branches)) = held.as_ref()
-            && at.elapsed() < PR_CACHE
-        {
-            return Arc::clone(branches);
+        let listed = match held.take() {
+            Some(listed) if listed.at.elapsed() < self.ttl => listed,
+            before => self.list_again(repo, before).await,
+        };
+        let listed = held.insert(listed);
+        if !listed.branches.contains_key(branch) && listed.cut {
+            let said = self.query_gh(repo, Some(branch)).await?;
+            let pull = by_branch(&said).remove(branch);
+            listed.branches.insert(branch.to_owned(), pull);
         }
-        let branches = Arc::new(self.query_gh(repo).await);
-        *held = Some((Instant::now(), Arc::clone(&branches)));
-        branches
+        listed.branches.get(branch).cloned().flatten()
     }
 
     async fn origin(&self, repo: &str) -> Option<String> {
         let held = lock(&self.origins)
             .get(repo)
-            .filter(|(at, _)| at.elapsed() < PR_CACHE)
+            .filter(|(at, _)| at.elapsed() < self.ttl)
             .map(|(_, origin)| origin.clone());
         if let Some(origin) = held {
             return origin;
@@ -330,17 +351,20 @@ impl PullRequests {
     ) -> Vec<Option<Value>> {
         futures_join(queries.iter().map(|(repo, branch)| async move {
             let (repo, branch) = checked_query(repo, branch)?;
-            self.branches(&repo).await.get(&branch).cloned()
+            self.pull_of(&repo, &branch).await
         }))
         .await
     }
 }
 
+fn rows(stdout: &str) -> Vec<Value> {
+    serde_json::from_str(stdout).unwrap_or_default()
+}
+
 /// The newest PR of each head branch in a `gh pr list`.
 fn by_branch(stdout: &str) -> HashMap<String, Value> {
-    let rows: Vec<Value> = serde_json::from_str(stdout).unwrap_or_default();
     let mut found = HashMap::new();
-    for row in rows {
+    for row in rows(stdout) {
         let Some(branch) = row.get("headRefName").and_then(Value::as_str) else {
             continue;
         };
@@ -689,5 +713,66 @@ mod pr_tests {
         let calls = std::fs::read_to_string(&log).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(calls.lines().count(), 1, "{calls}");
+    }
+
+    #[expect(clippy::unwrap_used, reason = "a test helper")]
+    fn fake_gh(body: &str) -> (std::path::PathBuf, PullRequests) {
+        let dir = std::env::temp_dir().join(format!(
+            "pa-fleet-gh-{}",
+            pa_os::system::random_uuid().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\ncd '{}'\necho \"$@\" >> calls\n{body}\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let lookup = PullRequests::with_program(gh.to_string_lossy().into_owned());
+        (dir, lookup)
+    }
+
+    /// TC-IO-10: a full list may have left older PRs out: such a branch is asked for by name, once.
+    #[tokio::test]
+    async fn a_branch_missing_from_a_full_list_should_be_asked_for_by_name() {
+        let row = |branch: &str, n: u32| json!({ "headRefName": branch, "number": n, "state": "OPEN", "url": format!("https://github.com/o/r/pull/{n}") });
+        let full: Vec<Value> = (1..=100).map(|n| row(&format!("new{n}"), n)).collect();
+        let (dir, lookup) = fake_gh(
+            "case \"$*\" in *'--head old'*) cat old;; *'--head'*) echo '[]';; *) cat full;; esac",
+        );
+        std::fs::write(dir.join("full"), Value::from(full).to_string()).unwrap();
+        std::fs::write(dir.join("old"), json!([row("old", 500)]).to_string()).unwrap();
+        let lookup = Arc::new(lookup);
+        let queries = ["old", "none", "new3"].map(|b| ("o/r".to_owned(), b.to_owned()));
+        let found = lookup.lookup_many(&queries).await;
+        lookup.lookup_many(&queries).await;
+        let numbers: Vec<_> = found
+            .iter()
+            .map(|pr| pr.as_ref().and_then(|pr| pr["number"].as_u64()))
+            .collect();
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(numbers, [Some(500), None, Some(3)]);
+        assert_eq!(calls.lines().count(), 3, "{calls}");
+    }
+
+    /// TC-IO-11: `gh` failing once does not take the badges away.
+    #[tokio::test]
+    async fn a_failed_list_should_keep_the_one_before() {
+        let (dir, mut lookup) = fake_gh(
+            "[ -e broken ] && exit 1\necho '[{\"headRefName\":\"one\",\"number\":7,\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/7\"}]'",
+        );
+        lookup.ttl = Duration::ZERO;
+        let lookup = Arc::new(lookup);
+        let queries = [("o/r".to_owned(), "one".to_owned())];
+        lookup.lookup_many(&queries).await;
+        std::fs::write(dir.join("broken"), "").unwrap();
+        let found = lookup.lookup_many(&queries).await;
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(found[0].is_some());
     }
 }
