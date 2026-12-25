@@ -88,6 +88,8 @@ function LeafShape({ leaf, onFile }: { leaf: Leaf; onFile: Props['onFile'] }) {
 
 /** How wide the house is drawn below, in its own units. */
 const HOUSE = 30;
+/** Farther away than this a house is a speck over its branch, so none is drawn. */
+const HOUSES_FROM = 0.27;
 
 function House({ limb, z }: { limb: Limb; z: number }) {
   const { x, y, lit } = limb.house!;
@@ -234,9 +236,10 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
             <LeafShape leaf={leaf} onFile={onFile} />
           </g>
         ))}
-        {tree.limbs.map(
-          (limb) => limb.house && <House key={limb.branch.name} limb={limb} z={view.z} />,
-        )}
+        {view.z > HOUSES_FROM &&
+          tree.limbs.map(
+            (limb) => limb.house && <House key={limb.branch.name} limb={limb} z={view.z} />,
+          )}
         <circle className="base-glow" cx={base} cy={tree.mainY} r={2 * dot} />
         <circle className="base" cx={base} cy={tree.mainY} r={dot} />
       </svg>

@@ -202,6 +202,27 @@ describe('the tree of a repository', () => {
     expect(html).toContain('>main<');
     expect(html).toContain('aria-label="src/0/feat/x-0.ts, +1 −0, chưa commit"');
   });
+
+  it('draws no houses on a tree too far away to tell them apart, as the mock-up does', () => {
+    const graph = {
+      ...big,
+      branches: [branch('main'), { ...branch('x', 'main', 1), worktree: '/w/x' }],
+    };
+    const tree = layoutTree(graph, {});
+    const drawn = (z: number) =>
+      renderToStaticMarkup(
+        createElement(TreeCanvas, {
+          tree,
+          size: { width: 375, height: 800 },
+          view: { z, x: 0, y: 0 },
+          dim: () => false,
+          onBranch: () => {},
+          onFile: () => {},
+        }),
+      );
+    expect(drawn(0.3)).toContain('class="house"');
+    expect(drawn(0.21)).not.toContain('class="house"');
+  });
 });
 
 describe('the card of a conductor over the tree', () => {
