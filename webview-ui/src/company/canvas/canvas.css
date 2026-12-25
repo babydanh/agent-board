@@ -1408,6 +1408,9 @@
   color: var(--color-text-muted);
   font-size: 12.5px;
 }
+.cv-left-note {
+  margin-bottom: 16px;
+}
 .cv-left-size {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
