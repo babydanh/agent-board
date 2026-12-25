@@ -31,9 +31,13 @@ function descendants(nodes: readonly ProjectTreeNode[], node: ProjectTreeNode): 
     else list.push(candidate);
   }
   const found: ProjectTreeNode[] = [];
+  // By id, not by node: a repository and its main checkout share one.
+  const opened = new Set([node.id]);
   const queue = [...(children.get(node.id) ?? [])];
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
     found.push(next);
+    if (opened.has(next.id)) continue;
+    opened.add(next.id);
     queue.push(...(children.get(next.id) ?? []));
   }
   return found;

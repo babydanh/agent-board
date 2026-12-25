@@ -32,6 +32,7 @@ import {
   isEndedNode,
   isIdName,
   isSelectedSession,
+  parentFinder,
   type ProjectTreeBranch,
   sessionDisplayName,
   sessionFaceHue,
@@ -471,14 +472,13 @@ function byMachine(jobs: readonly OrchestraJob[]) {
 
 /** Finds the group a folder belongs to: the Project whose folder holds it, the deepest one first. */
 function groupFinder(drafts: readonly Draft[], nodes: readonly ProjectTreeNode[], other: Draft) {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentOf = parentFinder(nodes);
   const byRoot = new Map(drafts.map((draft) => [draft.group.id, draft]));
   const folders = nodes
     .flatMap((node) => {
       if (node.kind === 'session' || node.path === undefined) return [];
       const chain = [node];
-      for (let up = byId.get(node.parentId ?? ''); up; up = byId.get(up.parentId ?? ''))
-        chain.push(up);
+      for (let up = parentOf(node); up; up = parentOf(up)) chain.push(up);
       const root = chain[chain.length - 1];
       const own = chain.map((one) => byRoot.get(`${root.id}:${one.id}`)).find(Boolean);
       const draft = own ?? byRoot.get(root.id);
@@ -871,14 +871,14 @@ function withoutEmptyParts(groups: CanvasGroup[]): CanvasGroup[] {
 /** The repositories below a Project's folders, by name: each is where its own agents work. */
 function reposOf(project: string, nodes: readonly ProjectTreeNode[]): ProjectTreeNode[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentOf = parentFinder(nodes);
   return nodes
     .filter((node) => {
       if (node.kind !== 'repository' || node.path === undefined) return false;
       const folder = byId.get(node.parentId ?? '');
       if (folder?.path !== undefined && pathKey(folder.path) === pathKey(node.path)) return false;
       let up = node;
-      for (let next = byId.get(up.parentId ?? ''); next; next = byId.get(next.parentId ?? ''))
-        up = next;
+      for (let next = parentOf(up); next; next = parentOf(next)) up = next;
       return up.id === project;
     })
     .sort((a, b) => a.name.localeCompare(b.name));

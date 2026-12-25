@@ -1,4 +1,5 @@
 /** Which Project-tree node (folder) started each cloud session, kept in this browser: the hub only knows machines. */
+import { parentFinder } from '../projects/projectTreeView.js';
 export type CloudFolders = Readonly<Record<string, string>>;
 
 export const CLOUD_FOLDERS_KEY = 'omp.company.cloudFolders';
@@ -66,7 +67,7 @@ function below(path: readonly string[], own: readonly string[]): readonly string
 
 /** Each folder's own name plus every directory its sessions work in below it: a repo checked out inside counts as its repo. */
 function folderNames(nodes: readonly CloudPlaceNode[]): Map<string, FolderEntry> {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentOf = parentFinder(nodes);
   const folders = new Map<string, FolderEntry>();
   for (const node of nodes) {
     if (node.kind !== 'folder' || node.path === undefined) continue;
@@ -75,13 +76,13 @@ function folderNames(nodes: readonly CloudPlaceNode[]): Map<string, FolderEntry>
   }
   for (const node of nodes) {
     if (node.path === undefined) continue;
-    let owner = node.parentId === undefined ? undefined : byId.get(node.parentId);
+    let owner = parentOf(node);
     for (
       let hops = 0;
       owner !== undefined && owner.kind !== 'folder' && hops < nodes.length;
       hops += 1
     ) {
-      owner = owner.parentId === undefined ? undefined : byId.get(owner.parentId);
+      owner = parentOf(owner);
     }
     const entry = owner === undefined ? undefined : folders.get(owner.id);
     if (entry !== undefined)
@@ -93,6 +94,7 @@ function folderNames(nodes: readonly CloudPlaceNode[]): Map<string, FolderEntry>
 /** Every name a node's folders go by: the folder itself and the directories below it, for the node and all it holds. */
 export function folderRepoNames(nodes: readonly CloudPlaceNode[], nodeId: string): Set<string> {
   const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentOf = parentFinder(nodes);
   const names = new Set<string>();
   for (const [id, entry] of folderNames(nodes)) {
     let current = byId.get(id);
@@ -101,7 +103,7 @@ export function folderRepoNames(nodes: readonly CloudPlaceNode[], nodeId: string
         for (const name of entry.names) names.add(name);
         break;
       }
-      current = current.parentId === undefined ? undefined : byId.get(current.parentId);
+      current = parentOf(current);
     }
   }
   return names;
