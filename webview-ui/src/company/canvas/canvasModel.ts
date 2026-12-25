@@ -873,6 +873,23 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   );
 }
 
+/** One entry for each Project, whatever repositories it was drawn as, and one for each folder
+ *  that no Project holds. */
+export function panelProjects(
+  groups: readonly CanvasGroup[],
+  nodes: readonly ProjectTreeNode[],
+): { id: string; name: string; active: boolean }[] {
+  const found = new Map<string, { id: string; name: string; active: boolean }>();
+  for (const group of groups) {
+    if (group.id === OTHER_GROUP_ID) continue;
+    const id = group.project ?? group.id;
+    const name = nodes.find((node) => node.id === id)?.name ?? group.name;
+    const active = group.working + group.waiting > 0 || (found.get(id)?.active ?? false);
+    found.set(id, { id, name, active });
+  }
+  return [...found.values()];
+}
+
 const hasSome = (group: CanvasGroup) =>
   group.items.length > 0 || group.resting.length > 0 || group.moreWork > 0;
 

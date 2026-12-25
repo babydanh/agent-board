@@ -293,6 +293,18 @@ export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
 /** How far outside the window a card is still drawn, as a part of the window on each side. */
 const DRAWN_BEYOND = 0.5;
 
+/** A big canvas (`light`) draws only the cards near the window, and those in use: `kept` holds
+ *  the chosen one and the one with the keyboard. */
+export function isDrawn(
+  light: boolean,
+  box: Parameters<typeof inView>[0] | undefined,
+  key: string,
+  kept: readonly (string | null | undefined)[],
+  camera: Parameters<typeof inView>[1],
+): boolean {
+  return !light || box === undefined || kept.includes(key) || inView(box, camera);
+}
+
 /** Whether a card of the world is near enough to the window to be worth drawing. */
 export function inView(
   box: { x: number; y: number; width: number; height: number },

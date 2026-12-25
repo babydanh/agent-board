@@ -10,6 +10,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
@@ -27,7 +28,7 @@ import { BandHead } from './BandHead.js';
 import {
   type Box,
   type CanvasEdge,
-  inView,
+  isDrawn,
   layoutCanvas,
   type LayoutItem,
   projectKey,
@@ -390,6 +391,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new choice or a new window size moves the picture
   }, [chosen, width, height, placed]);
 
+  const [focused, setFocused] = useState<string | null>(null);
   const groupAt = (box: Box): CSSProperties => ({
     left: box.x,
     top: box.y,
@@ -398,10 +400,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
   });
   // A big canvas draws only the cards near the window; the wires stay.
   const light = items.length > LIGHT_ABOVE && placed;
-  const drawn = ({ item }: { item: CanvasItem }) => {
-    const box = layout.items.get(item.key);
-    return !light || box === undefined || item.key === chosen || inView(box, camera);
-  };
+  const drawn = ({ item }: { item: CanvasItem }) =>
+    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused], camera);
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
     <div key={entry.item.key} className="cv-slot" data-key={entry.item.key}>
@@ -572,7 +572,14 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // The fit is for the first project: the others stand under it and are panned to.
   const first = layout.groups.values().next().value;
   return (
-    <div ref={world} className="board-canvas" data-testid="board-canvas">
+    <div
+      ref={world}
+      className="board-canvas"
+      data-testid="board-canvas"
+      onFocus={(event) =>
+        setFocused(event.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
+      }
+    >
       <Surface
         camera={camera}
         move={move}

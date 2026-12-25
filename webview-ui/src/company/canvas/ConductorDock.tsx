@@ -8,6 +8,7 @@ import { type CSSProperties, type FormEvent, useState } from 'react';
 import { Icon } from '../components/Icon.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
+import { drafts } from './conductorDrafts.js';
 
 interface Props {
   id: string;
@@ -19,7 +20,11 @@ interface Props {
 }
 
 export function ConductorDock({ id, name, send, onOpen, onOther }: Props) {
-  const [text, setText] = useState('');
+  const [text, setTyped] = useState(() => drafts.get(id) ?? '');
+  const setText = (words: string) => {
+    drafts.set(id, words);
+    setTyped(words);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submit = async (event: FormEvent) => {

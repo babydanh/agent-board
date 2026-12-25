@@ -40,7 +40,7 @@ import {
   conductorOf,
   facesIn,
   leadFirst,
-  OTHER_GROUP_ID,
+  panelProjects,
   shownProject,
   spokenGroups,
 } from './canvasModel.js';
@@ -170,13 +170,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       project === null ? every : every.filter((group) => (group.project ?? group.id) === project),
     [every, project],
   );
-  const projects = useMemo(
-    () =>
-      every
-        .filter((group) => group.id !== OTHER_GROUP_ID)
-        .map(({ id, name, working, waiting }) => ({ id, name, active: working + waiting > 0 })),
-    [every],
-  );
+  const projects = useMemo(() => panelProjects(every, treeNodes), [every, treeNodes]);
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
   // A cloud session is asked for in a box under its folder in the list, so the list has to be open.

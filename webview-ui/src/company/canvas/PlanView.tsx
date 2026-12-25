@@ -102,7 +102,7 @@ function Row(props: RowProps) {
       </span>
       {group?.machine !== undefined && (
         // What leaves this computer can be read before the press, not only its title.
-        <details>
+        <details open>
           <summary>Lời giao gửi sang {group.machine}</summary>
           <p>{part.task}</p>
         </details>
