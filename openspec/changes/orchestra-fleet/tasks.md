@@ -144,9 +144,11 @@ and 375 (outside the repository).
   - Files: new `C/SidePanel.tsx`, `S/machines`, `core/src/orchestra.ts`
   - After: 7.1
   - Done: `vitest run` exit 0 (180 files, 2071 tests; panel markup test), `tsc -b` exit 0, `eslint src test` exit 0; in the running app `route.preview` answered "Bạn để chỉ máy nhà" / "Bạn để chỉ cloud" after `route.mode`.
-- [ ] 7.4 One slim composer (conductor chip, one line, "Gửi", the other functions behind one quiet button); one "+ Phiên mới" in the bar; the rail shows the mock's icons, the rest behind one "more" button; lost connection shown once. Criterion: markup tests
+- [x] 7.4 One slim composer (conductor chip, one line, "Gửi", the other functions behind one quiet button); one "+ Phiên mới" in the bar; the rail shows the mock's icons, the rest behind one "more" button; lost connection shown once. Criterion: markup tests
   - Files: `C/Composer.tsx`, `C/CanvasRail.tsx`, `C/CanvasShell.tsx`
   - After: nothing
+  - Done: `vitest run` exit 0 (181 files, 2074 tests; rail and message box markup tests), `tsc -b` exit 0, `eslint src test` exit 0.
+
 - [ ] 7.5 Plan as the docked panel of the mock: face and number per part, machine and model select, reason, "✕" per row, "Chạy N con", close; bottom sheet at 375; the stale plan id of handoff.md fixed. Criterion: markup test, wire test for the dropped part and the model
   - Files: `C/PlanPanel.tsx`, `C/planPanel.ts`, `O`, `S`
   - After: 7.10

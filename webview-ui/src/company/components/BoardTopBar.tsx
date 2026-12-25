@@ -6,7 +6,7 @@
  * On a phone the title is kept for screen readers only and the new chat button shrinks to a plus.
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode,useEffect, useId, useRef, useState } from 'react';
 
 import type { CompanyClient } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';
@@ -40,6 +40,8 @@ export interface BoardTopBarProps {
   onOpenUsage: () => void;
   /** Drawn inside the shell's page header: only the board controls, with no row or heading of their own. */
   inHeader?: boolean;
+  /** The page has its own "Phiên mới": the omp chat button moves into the menu. */
+  chatInMenu?: boolean;
 }
 
 /** The key label of a registry shortcut, or null when the registry has none. */
@@ -65,7 +67,15 @@ interface ToolsMenuItem {
 }
 
 /** The "⋯" menu: every tool that is not needed on every visit, each labelled and with its shortcut. */
-function ToolsMenu({ items, isMac }: { items: readonly ToolsMenuItem[]; isMac: boolean }) {
+function ToolsMenu({
+  items,
+  isMac,
+  lead,
+}: {
+  items: readonly ToolsMenuItem[];
+  isMac: boolean;
+  lead?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -104,6 +114,7 @@ function ToolsMenu({ items, isMac }: { items: readonly ToolsMenuItem[]; isMac: b
           aria-label="Công cụ khác"
           className="ui-menu absolute top-full right-0 z-40 mt-1 w-60"
         >
+          {lead}
           {items.map((item) => {
             const hint = item.shortcut === undefined ? null : shortcutHint(item.shortcut, isMac);
             return (
@@ -147,6 +158,7 @@ export function BoardTopBar({
   onOpenRoles,
   onOpenUsage,
   inHeader = false,
+  chatInMenu = false,
 }: BoardTopBarProps) {
   const phone = mode === 'phone';
   const searchLabel = withShortcut('Tìm kiếm và lệnh', 'board.palette', isMac);
@@ -202,10 +214,16 @@ export function BoardTopBar({
 
   const controls = (
     <>
-      <ChatNewButton client={client} compact={phone} />
+      {!chatInMenu && <ChatNewButton client={client} compact={phone} />}
       <StatusPill client={client} state={state} />
       <IconButton icon="search" label={searchLabel} onClick={onOpenPalette} />
-      <ToolsMenu items={tools} isMac={isMac} />
+      <ToolsMenu
+        items={tools}
+        isMac={isMac}
+        {...(chatInMenu
+          ? { lead: <ChatNewButton client={client} text="+ Phiên trò chuyện omp" /> }
+          : {})}
+      />
     </>
   );
   if (inHeader) return <div className="flex shrink-0 items-center gap-1">{controls}</div>;

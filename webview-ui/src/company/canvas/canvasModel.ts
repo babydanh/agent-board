@@ -348,6 +348,15 @@ export const JOB_FACE: Readonly<
 };
 
 /** The faces' ids of a conductor and of its job. */
+/** The first conductor among what the canvas shows. */
+export function conductorOf(
+  groups: readonly CanvasGroup[],
+  orchestras: readonly Orchestra[],
+): Orchestra | undefined {
+  const drawn = new Set(groups.flatMap((group) => group.items.map((item) => item.key)));
+  return orchestras.find((one) => drawn.has(conductorFaceId(one.id)));
+}
+
 export const conductorFaceId = (id: string, jobId?: string): string =>
   jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
 

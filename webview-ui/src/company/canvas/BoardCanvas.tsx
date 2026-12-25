@@ -505,7 +505,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         {/* The world's own places, seen from this corner of it: a project's agents are read, and
             reached with Tab, inside their project. */}
         <div className="cv-family" style={{ left: -box.x, top: -box.y }}>
-          <div className="cv-project" style={groupAt(project)}>
+          <div className="cv-node" style={groupAt(project)}>
             <GroupHead
               group={group}
               unfolded={unfolded.has(group.id)}

@@ -37,6 +37,7 @@ import {
   type CanvasGroup,
   type CanvasWork,
   conductorFaceId,
+  conductorOf,
   facesIn,
   OTHER_GROUP_ID,
   shownProject,
@@ -47,6 +48,7 @@ import { sameCanvasState } from './canvasSame.js';
 import type { ChildAction } from './ChildCard.js';
 import { childRequest } from './childRequest.js';
 import { conductorCards } from './conductorCards.js';
+import { ConductorDock } from './ConductorDock.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
@@ -311,6 +313,15 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   // One plan at a time; the next shows when this one is answered.
   const planned = orchestras.find((one) => one.plan !== undefined);
 
+  // With no session chosen the canvas writes to a conductor of what it shows.
+  const [fullBox, setFullBox] = useState(false);
+  const chosenSession =
+    selectedSessionId !== null || selectedPaneId !== null || shell.cloudTarget !== undefined;
+  const spokenTo =
+    fullBox || chosenSession || !available || conductorClient.getState().readOnly
+      ? undefined
+      : conductorOf(groups, orchestras);
+
   return (
     <FaceIdsContext value={faces}>
       <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
@@ -324,7 +335,6 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   open: conductor !== null,
                   onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
                   onSettings: () => setDialog('settings'),
-                  onTidy: () => setDialog('tidy'),
                 }
               : null
           }
@@ -361,16 +371,22 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                 )}
                 <span className="min-w-0 flex-1" />
                 {available && !conductorClient.getState().readOnly && (
-                  <button
-                    type="button"
-                    className="cv-new"
-                    aria-label="Phiên mới"
-                    onClick={() => setDialog('new')}
-                  >
-                    + <span>Phiên mới</span>
-                  </button>
+                  <>
+                    <button type="button" className="cv-tidy" onClick={() => setDialog('tidy')}>
+                      Dọn
+                    </button>
+                    <button
+                      type="button"
+                      className="cv-new"
+                      aria-label="Phiên mới"
+                      onClick={() => setDialog('new')}
+                    >
+                      + <span>Phiên mới</span>
+                    </button>
+                  </>
                 )}
                 <BoardTopBar
+                  chatInMenu={available}
                   state={state}
                   client={client}
                   sidebarCollapsed={sidebarCollapsed}
@@ -473,7 +489,29 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                           {/* A conductor's panel has its own box: one box at a time. */}
                           {(conductor === null || conductor === 'all') && (
                             <div className="cv-dock">
-                              <ShellComposer client={client} shell={shell} />
+                              {fullBox && !chosenSession && (
+                                <button
+                                  type="button"
+                                  className="cv-back"
+                                  onClick={() => setFullBox(false)}
+                                >
+                                  Nhắn nhạc trưởng
+                                </button>
+                              )}
+                              {spokenTo === undefined ? (
+                                <ShellComposer client={client} shell={shell} />
+                              ) : (
+                                <ConductorDock
+                                  key={spokenTo.id}
+                                  id={spokenTo.id}
+                                  name={spokenTo.name}
+                                  send={(text) =>
+                                    conductorClient.send({ type: 'send', id: spokenTo.id, text })
+                                  }
+                                  onOpen={() => openConductor({ id: spokenTo.id })}
+                                  onOther={() => setFullBox(true)}
+                                />
+                              )}
                             </div>
                           )}
                         </RouteProvider>

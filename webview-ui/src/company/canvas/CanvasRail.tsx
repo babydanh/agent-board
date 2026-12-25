@@ -24,11 +24,25 @@ interface Props {
     open: boolean;
     onToggle: () => void;
     onSettings: () => void;
-    onTidy: () => void;
   } | null;
 }
 
-/** The narrow rail: both views, every page, and the tools that open beside or over them. */
+const MENU_ID = 'cv-more';
+
+interface Entry {
+  label: string;
+  icon: IconName;
+  run: () => void;
+  /** The page shown now. */
+  current?: boolean;
+  pressed?: boolean;
+  count?: number;
+}
+
+/**
+ * The narrow rail: the mock-up's icons on it, every other page and tool behind one button that
+ * names them.
+ */
 export function CanvasRail({ shell, view, onView, conductors }: Props) {
   const { activePage, selectPage, navItems, redGuardCount, opened, sidebarCollapsed } = shell;
   const onBoard = activePage === 'board';
@@ -36,15 +50,41 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     onView(next);
     if (!onBoard) selectPage('board');
   };
-  const views = [
-    { id: 'canvas', label: 'Canvas', icon: 'canvas' },
-    { id: 'kanban', label: 'Bảng việc', icon: 'columns' },
+  const boardView = (id: CanvasView, label: string, icon: IconName): Entry => ({
+    label,
+    icon,
+    current: onBoard && view === id,
+    run: () => show(id),
+  });
+  const page = (item: (typeof navItems)[number]): Entry => ({
+    label: item.label,
+    icon: PAGE_ICONS[item.page] ?? item.icon,
+    current: activePage === item.page,
+    ...(item.page === 'guard' && redGuardCount > 0 ? { count: redGuardCount } : {}),
+    run: () => selectPage(item.page),
+  });
+  const rail: Entry[] = [
+    boardView('canvas', 'Canvas', 'canvas'),
     // Only where there are conductors: the page shows their children.
+    ...(conductors === null ? [] : [boardView('text', 'Chữ của mọi con', 'terminal')]),
+    ...navItems.filter((item) => item.page === 'ledger').map(page),
+  ];
+  const more: Entry[] = [
+    boardView('kanban', 'Bảng việc', 'columns'),
     ...(conductors === null
       ? []
-      : [{ id: 'text', label: 'Chữ của mọi con', icon: 'terminal' } as const]),
-  ] as const;
-  const tools = [
+      : [
+          {
+            label: 'Nhạc trưởng',
+            icon: 'music',
+            pressed: onBoard && conductors.open,
+            run: () => {
+              if (!onBoard) selectPage('board');
+              if (onBoard || !conductors.open) conductors.onToggle();
+            },
+          } as const,
+        ]),
+    ...navItems.filter((item) => item.page !== 'board' && item.page !== 'ledger').map(page),
     {
       label: 'Danh sách phiên',
       icon: 'list',
@@ -64,79 +104,57 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
       },
     },
     { label: 'Vai trò & model', icon: 'settings', run: () => shell.setRolesOpen(true) },
-    ...(conductors === null
-      ? []
-      : [
-          { label: 'Dọn phiên cũ', icon: 'trash', run: conductors.onTidy } as const,
-          { label: 'Cài đặt nhạc trưởng', icon: 'sliders', run: conductors.onSettings } as const,
-        ]),
     { label: 'Phím tắt', icon: 'keyboard', run: () => shell.setShortcutsOpen(true) },
-  ] as const;
+  ];
+  const button = (entry: Entry, named: boolean) => (
+    <button
+      key={entry.label}
+      type="button"
+      title={named ? undefined : entry.label}
+      aria-label={named ? undefined : entry.label}
+      aria-current={entry.current ? 'page' : undefined}
+      aria-pressed={entry.pressed}
+      // Picking from the menu closes it.
+      {...(named ? { popoverTarget: MENU_ID, popoverTargetAction: 'hide' as const } : {})}
+      onClick={entry.run}
+    >
+      <Icon name={entry.icon} />
+      {named && <span>{entry.label}</span>}
+      {named && entry.count !== undefined && <em>{entry.count}</em>}
+    </button>
+  );
+  const risks = redGuardCount > 0 ? `Thêm, ${redGuardCount} rủi ro đỏ` : 'Thêm';
   return (
     <nav className="cv-rail" aria-label="Trang">
-      {views.map(({ id, label, icon }) => (
-        <button
-          key={id}
-          type="button"
-          title={label}
-          aria-label={label}
-          aria-current={onBoard && view === id ? 'page' : undefined}
-          onClick={() => show(id)}
-        >
-          <Icon name={icon} />
-        </button>
-      ))}
+      {rail.map((entry) => button(entry, false))}
+      <span className="cv-space" />
+      <button
+        type="button"
+        title="Thêm"
+        aria-label={risks}
+        aria-current={more.some((entry) => entry.current) ? 'page' : undefined}
+        popoverTarget={MENU_ID}
+      >
+        <Icon name="more" />
+        {redGuardCount > 0 && (
+          <span className="cv-badge" aria-hidden="true">
+            {redGuardCount}
+          </span>
+        )}
+      </button>
       {conductors !== null && (
         <button
           type="button"
-          title="Nhạc trưởng"
-          aria-label="Nhạc trưởng"
-          aria-pressed={onBoard && conductors.open}
-          onClick={() => {
-            if (!onBoard) selectPage('board');
-            if (onBoard || !conductors.open) conductors.onToggle();
-          }}
+          title="Cài đặt nhạc trưởng"
+          aria-label="Cài đặt nhạc trưởng"
+          onClick={conductors.onSettings}
         >
-          <Icon name="music" />
+          <Icon name="sliders" />
         </button>
       )}
-      <hr />
-      {navItems
-        .filter((item) => item.page !== 'board')
-        .map((item) => (
-          <button
-            key={item.page}
-            type="button"
-            title={item.label}
-            aria-label={
-              item.page === 'guard' && redGuardCount > 0
-                ? `${item.label}, ${redGuardCount} rủi ro đỏ`
-                : item.label
-            }
-            aria-current={activePage === item.page ? 'page' : undefined}
-            onClick={() => selectPage(item.page)}
-          >
-            <Icon name={PAGE_ICONS[item.page] ?? item.icon} />
-            {item.page === 'guard' && redGuardCount > 0 && (
-              <span className="cv-badge" aria-hidden="true">
-                {redGuardCount}
-              </span>
-            )}
-          </button>
-        ))}
-      <span className="cv-space" />
-      {tools.map((tool) => (
-        <button
-          key={tool.label}
-          type="button"
-          title={tool.label}
-          aria-label={tool.label}
-          aria-pressed={'pressed' in tool ? tool.pressed : undefined}
-          onClick={tool.run}
-        >
-          <Icon name={tool.icon} />
-        </button>
-      ))}
+      <div id={MENU_ID} className="cv-more" popover="auto">
+        {more.map((entry) => button(entry, true))}
+      </div>
     </nav>
   );
 }

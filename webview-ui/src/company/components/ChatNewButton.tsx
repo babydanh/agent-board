@@ -24,9 +24,16 @@ export interface ChatNewButtonProps {
   disabled?: boolean;
   /** A bare plus, named by its label, for a narrow bar. */
   compact?: boolean;
+  /** Its words, where "Phiên mới" already means something else. */
+  text?: string;
 }
 
-export function ChatNewButton({ client, disabled = false, compact = false }: ChatNewButtonProps) {
+export function ChatNewButton({
+  client,
+  disabled = false,
+  compact = false,
+  text = '+ Phiên mới',
+}: ChatNewButtonProps) {
   const state = useSyncExternalStore(client.subscribe, client.getState);
   const [notice, setNotice] = useState<string | null>(null);
   /** Whether Windows' folder dialog is open for this button, so a second press cannot stack one. */
@@ -78,7 +85,7 @@ export function ChatNewButton({ client, disabled = false, compact = false }: Cha
           disabled={blocked}
           onClick={onClick}
         >
-          {loading ? label : '+ Phiên mới'}
+          {loading ? label : text}
         </CompanyButton>
       )}
       {notice !== null && (
