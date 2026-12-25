@@ -12,7 +12,7 @@ import { SessionFace } from '../projects/SessionFace.js';
 import { Dialog } from './Dialog.js';
 import { QuietSessions } from './QuietSessions.js';
 import { whenOpen } from './signIn.js';
-import { removeLabel, sizeText, splitLeftovers } from './tidyList.js';
+import { removeLabel, sizeText, splitLeftovers, stillSpared } from './tidyList.js';
 
 interface Props {
   client: OrchestraClient;
@@ -35,12 +35,12 @@ function useTidy(client: OrchestraClient) {
   const load = useCallback(
     async (message: string) => {
       const result = await client.request('tidy.list', {});
-      setState({
+      setState((now) => ({
         items: result.ok ? result.data.items : [],
-        spared: new Set(),
+        spared: result.ok ? stillSpared(now.spared, result.data.items) : now.spared,
         busy: false,
         message: result.ok ? (result.data.trouble ?? message) : result.message,
-      });
+      }));
     },
     [client],
   );

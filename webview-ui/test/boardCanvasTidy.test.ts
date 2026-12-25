@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { OrchestraLeftover } from '../../core/src/orchestra.js';
-import { removeLabel, sizeText, splitLeftovers } from '../src/company/canvas/tidyList.js';
+import {
+  removeLabel,
+  sizeText,
+  splitLeftovers,
+  stillSpared,
+} from '../src/company/canvas/tidyList.js';
 
 const item = (path: string, state: OrchestraLeftover['state'], bytes?: number) => ({
   path,
@@ -31,5 +36,12 @@ describe('the clean-up list', () => {
     expect(sizeText(900)).toBe('1 KB');
     expect(sizeText(5 * 1024 ** 3)).toBe('5 GB');
     expect(sizeText(1536 * 1024)).toBe('1,5 MB');
+  });
+});
+
+describe('what the user unticked, when the list is read again', () => {
+  it('stays unticked while it is still listed, so a lost line cannot tick it back', () => {
+    const listed = [{ path: '/a' }, { path: '/b' }];
+    expect([...stillSpared(new Set(['/b', '/gone']), listed)]).toEqual(['/b']);
   });
 });

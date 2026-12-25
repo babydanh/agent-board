@@ -29,3 +29,11 @@ export function removeLabel(chosen: readonly OrchestraLeftover[]): string {
 export function quietText(minutes: number): string {
   return minutes < 120 ? `để yên ${minutes} phút` : `để yên ${Math.floor(minutes / 60)} giờ`;
 }
+
+/** The unticked paths that are still listed: a list read again never ticks one back. */
+export function stillSpared(
+  spared: ReadonlySet<string>,
+  items: readonly { path: string }[],
+): Set<string> {
+  return new Set(items.flatMap((item) => (spared.has(item.path) ? [item.path] : [])));
+}
