@@ -598,7 +598,8 @@
 .cv-gate {
   position: absolute;
   display: grid;
-  grid-template-columns: 32px 1fr;
+  grid-template-columns: 38px 1fr;
+  font-size: 13.5px;
   align-content: center;
   column-gap: 10px;
   padding: 10px 12px;
@@ -614,15 +615,17 @@
   grid-row: span 2;
   align-self: center;
   justify-self: center;
-  scale: 2;
+  scale: 2.4;
 }
 .cv-gate small {
   grid-column: 1 / -1;
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
 }
 .cv-gate b {
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 15.5px;
 }
 .cv-gate em {
   grid-column: 1 / -1;
@@ -1063,7 +1066,7 @@
 .cv-child-open {
   display: grid;
   flex: 1;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 38px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   column-gap: 10px;
   min-height: 0;
@@ -1072,11 +1075,11 @@
   text-align: left;
 }
 .cv-child-open .cv-figure {
-  width: 30px;
-  height: 30px;
+  width: 38px;
+  height: 38px;
 }
 .cv-child-open .session-face {
-  scale: 1.9;
+  scale: 2.4;
 }
 .cv-child-open .cv-words {
   padding-right: 24px;
@@ -1200,9 +1203,11 @@
   width: 11px;
   height: 11px;
 }
+/* A still arc, as the mock-up's: a whole green circle would read as done. */
 .cv-child[data-state='run'] .cv-ring {
   display: grid;
-  border: 2px solid var(--color-status-success);
+  border: 2px solid color-mix(in srgb, var(--color-text-muted) 40%, transparent);
+  border-top-color: var(--color-status-success);
 }
 .cv-child[data-state='done'] .cv-ring {
   display: grid;
