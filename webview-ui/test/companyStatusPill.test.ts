@@ -67,6 +67,11 @@ describe('statusPillView', () => {
     expect(view.summary).toBe('Mất kết nối');
   });
 
+  it('leaves the words about a lost link to the chip over the page', () => {
+    expect(statusPillView(TRANSPORT_STATE_DISCONNECTED, stateFrom()).words).toBe(false);
+    expect(statusPillView(TRANSPORT_STATE_CONNECTED, stateFrom()).words).toBe(false);
+  });
+
   it('draws the pill in attention when a quota window is spent', () => {
     const view = statusPillView(
       TRANSPORT_STATE_CONNECTED,

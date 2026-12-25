@@ -6,7 +6,7 @@
  * On a phone the title is kept for screen readers only and the new chat button shrinks to a plus.
  */
 
-import { type ReactNode,useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import type { CompanyClient } from '../companyClient.js';
 import type { CompanyViewState } from '../companyState.js';

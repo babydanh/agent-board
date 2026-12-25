@@ -82,7 +82,7 @@ export function StatusPill({ client, state }: { client: CompanyClient; state: Co
           }`}
         />
         {/* All well is a green dot; words are for what is not. */}
-        {attention && <span className="min-w-0 truncate max-md:hidden">{view.summary}</span>}
+        {view.words && <span className="min-w-0 truncate max-md:hidden">{view.summary}</span>}
       </button>
       {open && (
         <div

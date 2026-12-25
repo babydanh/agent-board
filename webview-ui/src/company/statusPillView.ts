@@ -28,6 +28,8 @@ export interface StatusRow {
 }
 
 export interface StatusPillView {
+  /** Whether the pill writes its summary out, beside the dot. */
+  words: boolean;
   /** Attention when the board cannot reach the server or a quota window is spent. */
   tone: 'calm' | 'attention';
   /** What the pill itself says, short enough for a phone bar. */
@@ -190,6 +192,8 @@ export function statusPillView(
   ];
   const spent = windows.some((entry) => entry.spent);
   return {
+    // A lost link has its own chip over the page: it is said once.
+    words: connected && spent,
     tone: !connected || spent ? 'attention' : 'calm',
     summary: pillSummary(connection, spent),
     rows,
