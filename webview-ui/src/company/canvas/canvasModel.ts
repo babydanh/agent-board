@@ -561,7 +561,7 @@ function looseFaces(
   nodes: readonly ProjectTreeNode[],
   asking: ReadonlySet<string>,
   selection: TreeSelection,
-): { face: CanvasFace; path: string | undefined }[] {
+): { face: CanvasFace; path: string | undefined; repo?: string }[] {
   const held = new Set(
     nodes.flatMap((node) =>
       node.kind === 'session'
@@ -575,6 +575,7 @@ function looseFaces(
       .map((agent) => ({
         face: paneFace(state, agent, selection.paneId),
         path: agent.worktreeRoot ?? agent.cwd ?? agent.workspacePath,
+        repo: repositoryOf(agent.worktreeRoot),
       })),
     ...state.herdr.sleeping
       .filter((pane) => !held.has(pane.paneId))
@@ -592,6 +593,7 @@ function looseFaces(
           selected: selection.paneId === pane.paneId,
         },
         path: pane.worktreeRoot ?? pane.cwd ?? pane.workspacePath,
+        repo: repositoryOf(pane.worktreeRoot),
       })),
     ...Object.values(state.sessions)
       .filter((session) => !held.has(session.id))
@@ -600,6 +602,14 @@ function looseFaces(
         path: session.cwd ?? state.settings?.workspacePath,
       })),
   ];
+}
+
+/** A linked worktree as the board and Claude Code make them, inside its repository. */
+const LINKED_WORKTREE = /[\\/](\.claude[\\/])?\.?worktrees[\\/][^\\/]+[\\/]?$/;
+
+/** The repository a checkout belongs to; absent when the agent is not known to be in one. */
+function repositoryOf(checkout: string | null | undefined): string | undefined {
+  return checkout?.replace(LINKED_WORKTREE, '');
 }
 
 /** Every open piece of work, with the agent that has it and the folder it is filed under. */
@@ -760,18 +770,24 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   });
   const other = emptyDraft(OTHER_GROUP_ID, OTHER_GROUP_NAME, null);
   const groupOf = groupFinder(drafts, nodes, other);
-  for (const { face, path } of looseFaces(state, nodes, asking, selection))
-    groupOf(path).families.push({ face, children: [], works: [] });
-
-  // A conductor no Project holds stands in a group of its own folder, never mixed with others.
+  // A conductor or an agent no Project holds stands in a group of its own folder.
   const folders = new Map<string, Draft>();
-  for (const { folder } of input.conductors) {
-    if (groupOf(folder) !== other || folders.has(pathKey(folder))) continue;
-    const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
-    const draft = emptyDraft(`canvas:folder:${pathKey(folder)}`, name, null);
-    draft.group.folderPath = folder;
-    folders.set(pathKey(folder), draft);
+  const folderDraft = (folder: string) => {
+    let draft = folders.get(pathKey(folder));
+    if (draft === undefined) {
+      const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
+      draft = emptyDraft(`canvas:folder:${pathKey(folder)}`, name, null);
+      draft.group.folderPath = folder;
+      folders.set(pathKey(folder), draft);
+    }
+    return draft;
+  };
+  for (const { face, path, repo } of looseFaces(state, nodes, asking, selection)) {
+    const held = groupOf(path);
+    const draft = held === other && repo !== undefined ? folderDraft(repo) : held;
+    draft.families.push({ face, children: [], works: [] });
   }
+  for (const { folder } of input.conductors) if (groupOf(folder) === other) folderDraft(folder);
   const homeOf = (folder: string) => folders.get(pathKey(folder)) ?? groupOf(folder);
   const everyDraft = [...drafts, ...folders.values(), other];
   const holders = new Map<string, Family>();

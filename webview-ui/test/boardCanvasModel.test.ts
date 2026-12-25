@@ -614,3 +614,24 @@ describe('a project that holds many repositories', () => {
     ]);
   });
 });
+
+describe('agents outside every Project', () => {
+  it('stand with their repository, its worktrees folded into it', () => {
+    const state = emptyCompanyState();
+    state.herdr = {
+      ...state.herdr,
+      available: true,
+      agents: [
+        agent('p1', { name: 'gốc', worktreeRoot: 'V:/code/api' }),
+        agent('p2', { name: 'nhánh', worktreeRoot: 'V:\\code\\api\\.worktrees\\x' }),
+        agent('p3', { name: 'của claude', worktreeRoot: 'V:/code/web/.claude/worktrees/a1' }),
+        agent('p4', { name: 'không kho', cwd: 'V:/tmp' }),
+      ],
+    };
+    expect(build({ state, nodes: [] }).map((group) => [group.name, names(group.items)])).toEqual([
+      ['api', ['gốc', 'nhánh']],
+      ['web', ['của claude']],
+      ['Ngoài dự án', ['không kho']],
+    ]);
+  });
+});
