@@ -54,7 +54,7 @@ import { useMotion } from './motion.js';
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
-const READING_ZOOM = 0.3;
+const READING_ZOOM = 0.45;
 /** On a phone the cards stay this large, and the project is panned. */
 const PHONE_ZOOM = 0.46;
 /** Below this width of the window the camera of a phone is kept apart. */

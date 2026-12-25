@@ -743,6 +743,13 @@ function fold(conductor: CanvasItem, resting: CanvasFace[]): void {
 const isDone = (item: CanvasItem) =>
   item.kind === 'face' && item.face.job?.state === 'done' && !item.face.selected;
 
+/** The first view frames the first group: what a conductor directs is drawn before the rest. */
+export function ledFirst(groups: CanvasGroup[]): CanvasGroup[] {
+  const led = (group: CanvasGroup) =>
+    Number(group.items.some((one) => one.kind === 'face' && one.face.subject.kind === 'conductor'));
+  return [...groups].sort((a, b) => led(b) - led(a));
+}
+
 /** The project of `folder` before the others: the canvas frames the first one. */
 export function leadFirst<T extends { folderPath?: string | null }>(
   groups: T[],

@@ -8,6 +8,7 @@ import {
   type CanvasInput,
   type CanvasItem,
   leadFirst,
+  ledFirst,
 } from '../src/company/canvas/canvasModel.js';
 import { childName } from '../src/company/canvas/childName.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
@@ -82,6 +83,21 @@ describe('buildCanvas', () => {
       ['shop', 0],
       ['bot', 0],
     ]);
+  });
+
+  it('puts the frames with a conductor first, where the first view looks', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/bot',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    expect(ledFirst(build({ conductors })).map((group) => group.id)).toEqual(['bot', 'shop']);
   });
 
   it('gathers ordinary sessions behind the frame once a conductor is there', () => {

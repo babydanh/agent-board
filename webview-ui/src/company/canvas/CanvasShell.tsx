@@ -40,6 +40,7 @@ import {
   conductorOf,
   facesIn,
   leadFirst,
+  ledFirst,
   panelProjects,
   shownProject,
   spokenGroups,
@@ -476,7 +477,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             <BoardCanvas
                               orchestras={orchestras}
                               groups={leadFirst(
-                                groups,
+                                ledFirst(groups),
                                 planned?.plan?.planId === shut ? undefined : planned?.folder,
                               )}
                               project={project}
