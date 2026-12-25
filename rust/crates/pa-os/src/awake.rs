@@ -24,6 +24,7 @@ mod imp {
     #[derive(Debug)]
     pub(super) struct Hold(#[expect(dead_code, reason = "held for its drop")] Sender<()>);
 
+    #[expect(unsafe_code, reason = "Win32 has no safe call to stay awake")]
     pub(super) fn hold() -> Option<Hold> {
         let (keep, dropped) = mpsc::channel::<()>();
         let wait = move || {
