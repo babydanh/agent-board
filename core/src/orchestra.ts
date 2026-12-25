@@ -477,6 +477,17 @@ export interface OrchestraDefaults {
   keepAwake: boolean;
 }
 
+export interface OrchestraQuietSession {
+  sessionId: string;
+  name: string;
+  folder: string;
+  quietMinutes: number;
+  /** The memory of its processes. */
+  bytes?: number;
+  /** Why it cannot be put to sleep. */
+  reason?: string;
+}
+
 /** A worktree a session left behind. */
 export interface OrchestraLeftover {
   path: string;
@@ -613,6 +624,13 @@ export interface OrchestraRequests {
   'tidy.remove': {
     params: { paths: string[] };
     reply: { removed: string[]; kept: { path: string; reason: string }[] };
+  };
+  /** Claude Code sessions left open and quiet for long; nothing is closed. */
+  'tidy.sessions': { params: NoParams; reply: { items: OrchestraQuietSession[] } };
+  /** Each is looked at again; one that works, asks or runs a command stays. */
+  'tidy.sleep': {
+    params: { sessionIds: string[] };
+    reply: { slept: string[]; kept: { sessionId: string; reason: string }[] };
   };
 }
 

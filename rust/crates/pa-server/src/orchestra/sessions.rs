@@ -2,7 +2,7 @@
 //! by a new conductor. One that still runs is never taken over: two programs writing one session
 //! file damage it.
 
-pub(super) mod claude;
+pub(in crate::orchestra) mod claude;
 mod files;
 mod herdr;
 mod omp;
@@ -94,7 +94,7 @@ enum Place {
 }
 
 /// The session ids of the app's own conductors, from its saved file.
-fn own(home: &Path) -> HashSet<String> {
+pub(in crate::orchestra) fn own(home: &Path) -> HashSet<String> {
     let file = home.join(SERVER_JSON_DIR).join(FILE_NAME);
     let saved = fs::read(file).ok();
     let saved: Option<Value> = saved.and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -111,7 +111,7 @@ fn millis(time: SystemTime) -> i64 {
 
 /// Where Claude Code keeps its sessions: its standard folder and those of the listed accounts, each
 /// once. Reads the disk.
-pub(super) fn homes(context: &Context) -> Vec<claude::Home> {
+pub(in crate::orchestra) fn homes(context: &Context) -> Vec<claude::Home> {
     let standard = claude::Home {
         dir: context.config.claude_home.clone(),
         account: None,

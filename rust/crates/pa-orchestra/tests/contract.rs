@@ -92,6 +92,8 @@ fn check(name: &str, sample: &Value) {
         "defaults.read" => exchange::<NoParams, defaults::Defaults>(sample),
         "defaults.write" => exchange::<defaults::Defaults, ()>(sample),
         "tidy.list" => exchange::<NoParams, tidy::List>(sample),
+        "tidy.sessions" => exchange::<NoParams, tidy::Quiet>(sample),
+        "tidy.sleep" => exchange::<tidy::Sleep, tidy::Slept>(sample),
         "tidy.remove" => exchange::<tidy::Remove, tidy::Removed>(sample),
         other => panic!("{other} has a sample and no type"),
     }

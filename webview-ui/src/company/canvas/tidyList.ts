@@ -25,3 +25,7 @@ export function removeLabel(chosen: readonly OrchestraLeftover[]): string {
   const bytes = chosen.reduce((sum, item) => sum + (item.bytes ?? 0), 0);
   return bytes === 0 ? `Dọn ${chosen.length}` : `Dọn ${chosen.length}, trả lại ${sizeText(bytes)}`;
 }
+
+export function quietText(minutes: number): string {
+  return minutes < 120 ? `để yên ${minutes} phút` : `để yên ${Math.floor(minutes / 60)} giờ`;
+}

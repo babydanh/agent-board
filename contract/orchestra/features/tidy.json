@@ -23,6 +23,36 @@
         ]
       }
     },
+    "tidy.sessions": {
+      "params": {},
+      "reply": {
+        "items": [
+          {
+            "sessionId": "s1",
+            "name": "sporto-5a",
+            "folder": "/work/sporto",
+            "quietMinutes": 95,
+            "bytes": 8388608
+          },
+          {
+            "sessionId": "s2",
+            "name": "web-1c",
+            "folder": "/work/web",
+            "quietMinutes": 40,
+            "reason": "Đang làm"
+          }
+        ]
+      }
+    },
+    "tidy.sleep": {
+      "params": {
+        "sessionIds": ["s1", "s2"]
+      },
+      "reply": {
+        "slept": ["s1"],
+        "kept": [{ "sessionId": "s2", "reason": "Đang làm" }]
+      }
+    },
     "tidy.remove": {
       "params": {
         "paths": [

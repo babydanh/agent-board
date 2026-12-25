@@ -46,6 +46,8 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'defaults.write': true,
   'tidy.list': true,
   'tidy.remove': true,
+  'tidy.sessions': true,
+  'tidy.sleep': true,
   'route.preview': true,
   'route.run': true,
   'route.settings': true,

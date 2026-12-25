@@ -10,6 +10,7 @@ import type { OrchestraClient } from '../../orchestra/client.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { Dialog } from './Dialog.js';
+import { QuietSessions } from './QuietSessions.js';
 import { removeLabel, sizeText, splitLeftovers } from './tidyList.js';
 
 interface Props {
@@ -117,6 +118,7 @@ export function Tidy({ client, running, onClose }: Props) {
           </ul>
         </section>
       )}
+      <QuietSessions client={client} />
       <p className="cv-left-note">
         Xoá worktree và nhánh đã gộp. Lịch sử chat vẫn giữ.
         {running > 0 && ` ${running} con đang chạy không bị đụng.`}
