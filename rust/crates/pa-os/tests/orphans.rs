@@ -1,4 +1,4 @@
-//! A child marked to die with the app does, however the app ends.
+//! A child started to die with the app does, however the app ends.
 #![cfg(target_os = "linux")]
 #![allow(clippy::expect_used, clippy::print_stdout)]
 
@@ -18,8 +18,7 @@ async fn parent_role() {
     }
     let mut command = tokio::process::Command::new("sleep");
     command.arg("600");
-    tree::die_with_app(&mut command);
-    let spawned = tree::spawn_command(command).expect("sleep starts");
+    let spawned = tree::spawn_with_app(command).expect("sleep starts");
     println!("child {}", spawned.child.id().unwrap_or_default());
     tokio::time::sleep(Duration::from_secs(600)).await;
 }
@@ -71,4 +70,22 @@ fn no_child_outlives_a_stopped_app() {
 #[test]
 fn no_child_outlives_a_killed_app() {
     assert!(!left_behind("-KILL"));
+}
+
+/// The signal is sent when the starting thread ends, and a runtime's threads come and go.
+#[tokio::test]
+async fn a_child_outlives_the_thread_that_asked_for_it() {
+    let runtime = tokio::runtime::Handle::current();
+    let asking = std::thread::spawn(move || {
+        let _inside = runtime.enter();
+        let mut command = tokio::process::Command::new("sleep");
+        command.arg("600");
+        tree::spawn_with_app(command).expect("sleep starts")
+    });
+    let spawned = asking.join().expect("the thread ends");
+    std::thread::sleep(Duration::from_millis(500));
+    let child = spawned.child.id().unwrap_or_default();
+    let lives = alive(child);
+    spawned.tree.kill();
+    assert!(lives);
 }

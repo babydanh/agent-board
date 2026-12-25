@@ -212,8 +212,7 @@ async fn spawn(launch: Launch) -> Result<Spawned, String> {
             command.env_remove(name);
         }
     }
-    tree::die_with_app(&mut command);
-    tree::spawn_command(command).map_err(|error| match error.kind() {
+    tree::spawn_with_app(command).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => NO_PROGRAM.to_owned(),
         _ => error.to_string(),
     })

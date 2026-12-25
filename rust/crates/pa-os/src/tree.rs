@@ -17,6 +17,8 @@ use std::io;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+#[cfg(target_os = "linux")]
+use std::sync::{LazyLock, mpsc};
 use std::time::Duration;
 
 use tokio::process::{Child, Command};
@@ -147,16 +149,43 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
     })
 }
 
-/// Has the system end the child when this app ends without stopping it (a signal, a crash).
-/// Windows needs nothing here: the job of [`spawn_command`] goes with the host.
+/// As [`spawn_command`], for a child the system must end when this app ends without stopping it
+/// (a signal, a crash). Windows needs nothing more: the job goes with the host.
 ///
-/// Call it only for a child started from a thread that lives as long as the app (a runtime worker):
-/// Linux sends the signal when the starting thread ends.
-pub fn die_with_app(command: &mut Command) {
+/// # Errors
+/// The spawn error; `NotFound` when the program is not on PATH.
+pub fn spawn_with_app(command: Command) -> io::Result<Spawned> {
     #[cfg(target_os = "linux")]
-    ask_for_signal(command);
+    return spawn_bound(command);
     #[cfg(not(target_os = "linux"))]
-    let _ = command;
+    spawn_command(command)
+}
+
+/// Linux sends the signal when the thread that started the child ends, and a runtime's threads come
+/// and go: the child is started from one thread that lives as long as the app.
+#[cfg(target_os = "linux")]
+fn spawn_bound(mut command: Command) -> io::Result<Spawned> {
+    type Start = Box<dyn FnOnce() + Send>;
+    static LASTING: LazyLock<Option<mpsc::Sender<Start>>> = LazyLock::new(|| {
+        let (starts, asked) = mpsc::channel::<Start>();
+        let run = move || asked.into_iter().for_each(|start| start());
+        let named = std::thread::Builder::new().name("pa-spawn".to_owned());
+        named.spawn(run).ok().map(|_| starts)
+    });
+    let gone = || io::Error::other("nothing can start programs any more");
+    let runtime = tokio::runtime::Handle::current();
+    let (answer, spawned) = mpsc::sync_channel(1);
+    let start: Start = Box::new(move || {
+        let _inside = runtime.enter();
+        ask_for_signal(&mut command);
+        let _ = answer.send(spawn_command(command));
+    });
+    LASTING
+        .as_ref()
+        .ok_or_else(gone)?
+        .send(start)
+        .map_err(|_| gone())?;
+    spawned.recv().map_err(|_| gone())?
 }
 
 /// SIGTERM, not SIGKILL: the child then stops what it started itself.
