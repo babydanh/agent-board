@@ -1058,6 +1058,12 @@
   font-size: 12px;
   font-weight: 600;
 }
+.cv-child-actions .cv-toggle {
+  flex: none;
+  align-self: center;
+  background: var(--color-hover);
+  color: var(--color-text);
+}
 .cv-child-actions button:first-child {
   background: var(--color-accent);
   color: var(--color-bg);

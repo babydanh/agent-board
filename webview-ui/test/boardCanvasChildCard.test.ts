@@ -142,6 +142,21 @@ describe("a child's card", () => {
     expect(html).toContain('>Máy chưa có kho<');
   });
 
+  it('gives the place of its foot to the answers, and keeps the stop among them', () => {
+    const ask = {
+      id: 'a',
+      kind: 'permission' as const,
+      text: 'Cho chạy lệnh này?',
+      detail: 'git push',
+      options: [],
+      multi: false,
+    };
+    const html = markup({ state: 'ask', ask, branch: 'worktree-agent-1' });
+    expect(html).not.toContain('cv-foot');
+    expect(html).toContain(STOP);
+    expect(markup({ state: 'run' })).toContain('cv-foot');
+  });
+
   it('has no control behind a read-only link', () => {
     expect(markup({ state: 'failed', machine: 'danh' }, true)).not.toContain('cv-child-actions');
   });
