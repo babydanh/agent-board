@@ -201,7 +201,8 @@
 .cv-group[data-target='true'] {
   border-color: var(--color-accent);
 }
-.cv-group[data-target='true'] .cv-lead {
+.cv-group[data-addressed='true'],
+.cv-group[data-addressed='true'] .cv-lead {
   border-color: var(--color-accent);
 }
 .cv-node {

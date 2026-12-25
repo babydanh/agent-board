@@ -351,7 +351,6 @@ export const JOB_FACE: Readonly<
   stopped: { mood: 'sleep', label: 'đã dừng' },
 };
 
-/** The faces' ids of a conductor and of its job. */
 /** The first conductor among what the canvas shows. */
 export function conductorOf(
   groups: readonly CanvasGroup[],
@@ -361,6 +360,7 @@ export function conductorOf(
   return orchestras.find((one) => drawn.has(conductorFaceId(one.id)));
 }
 
+/** The faces' ids of a conductor and of its job. */
 export const conductorFaceId = (id: string, jobId?: string): string =>
   jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
 

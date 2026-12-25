@@ -52,6 +52,8 @@ import { flowAffords, useMotion } from './motion.js';
 const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
 const READING_ZOOM = 0.3;
+/** On a phone the cards stay this large, and the project is panned. */
+const PHONE_ZOOM = 0.46;
 /** Below this width of the window the camera of a phone is kept apart. */
 const NARROW_WINDOW = 640;
 /** Kept between an opened face and the edge of the window. */
@@ -69,6 +71,8 @@ export interface BoardCanvasProps {
   cloud: boolean;
   /** The folder new work goes to; its project is marked while no agent is chosen. */
   targetPath: string | null;
+  /** The card of the conductor the line below writes to; its project is framed. */
+  addressed?: string;
   camera: CanvasPrefs['camera'];
   onCamera: (camera: CanvasPrefs['camera']) => void;
   onFace: (face: CanvasFace) => void;
@@ -519,6 +523,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={groupAt(box)}
         aria-label={group.name}
         data-target={target && chosen === undefined}
+        data-addressed={group.items.some((item) => item.key === props.addressed)}
       >
         {/* The world's own places, seen from this corner of it: a project's agents are read, and
             reached with Tab, inside their project. */}
@@ -579,7 +584,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         box={{ width: layout.width, height: first?.height ?? layout.height }}
         reserved={DOCK_SPACE}
         list={false}
-        floor={READING_ZOOM}
+        floor={narrow ? PHONE_ZOOM : READING_ZOOM}
       >
         {groups.map(drawGroup)}
       </Surface>
