@@ -20,8 +20,10 @@ interface Props {
 export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, onHalt }: Props) {
   const kids = face.kids ?? [];
   const running = kids.filter((kid) => kid.state === 'run').length;
-  // What it asks cannot wait to be opened.
-  const asks = face.mood === 'waiting' ? face.live : null;
+  // What it asks cannot wait to be opened; one with nothing running says what it did last.
+  const resting = face.mood !== 'waiting' && running === 0;
+  const unused = resting && face.live === null;
+  const line = unused ? 'Chưa giao việc' : resting || face.mood === 'waiting' ? face.live : null;
   return (
     <div
       className="cv-lead"
@@ -60,7 +62,7 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
               {running > 0 ? `${running} con đang chạy` : face.stateLabel}
             </span>
           </span>
-          {asks !== null && <span className="cv-live">{asks}</span>}
+          {line !== null && <span className="cv-live">{line}</span>}
         </span>
       </button>
       <div className="cv-lead-foot">
@@ -83,9 +85,10 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
               type="button"
               aria-label={`Giao thêm việc cho ${face.name}`}
               title="Giao thêm việc"
+              className={unused ? 'cv-give' : undefined}
               onClick={() => onOpen(face)}
             >
-              +
+              {unused ? 'Giao việc' : '+'}
             </button>
             {running > 0 && (
               <button

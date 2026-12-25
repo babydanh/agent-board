@@ -50,6 +50,17 @@ describe("a conductor's card", () => {
     expect(card(face(kids))).toContain('Điều phối');
   });
 
+  it('is never blank while it rests: its last words, or a button that gives work', () => {
+    const rests = (live: string | null) => card(face([], { mood: 'idle', live }));
+    expect(rests('Đã gộp xong 3 phần.')).toContain(
+      '<span class="cv-live">Đã gộp xong 3 phần.</span>',
+    );
+    expect(rests(null)).toContain('Chưa giao việc');
+    expect(rests(null)).toContain('>Giao việc</button>');
+    // While children run, the dots tell; the line stays out of the way.
+    expect(card(face(kids))).not.toContain('class="cv-live"');
+  });
+
   it('keeps its state in words when nothing runs, and has no switch then', () => {
     const html = card(face([], { mood: 'idle', stateLabel: 'đang nghỉ' }));
     expect(html).toContain('đang nghỉ');

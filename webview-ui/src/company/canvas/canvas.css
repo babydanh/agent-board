@@ -2226,3 +2226,11 @@
   white-space: nowrap;
   font-size: 12px;
 }
+
+/* One never given work offers it in words. */
+.cv-lead-foot button.cv-give {
+  width: auto;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: 12px;
+}
