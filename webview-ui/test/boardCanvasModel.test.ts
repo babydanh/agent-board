@@ -84,6 +84,34 @@ describe('buildCanvas', () => {
     ]);
   });
 
+  it('gathers ordinary sessions behind the frame once a conductor is there', () => {
+    const state = emptyCompanyState();
+    state.herdr.agents = [
+      agent('busy', { cwd: 'V:/work/shop' }),
+      agent('stuck', { cwd: 'V:/work/shop', status: 'blocked' }),
+    ];
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    const sight = (extra: Partial<CanvasInput>) => {
+      const [shop] = build({ state, ...extra });
+      return [shop?.items.map((one) => one.key.split(':')[0]), shop?.resting.length];
+    };
+    // Alone, a working session has its card, as before.
+    expect(sight({})[1]).toBe(0);
+    // Beside a conductor only what needs the user stays; the conductor comes first.
+    expect(sight({ conductors })).toEqual([['conductor', 'herdr'], 1]);
+    expect(sight({ conductors, unfolded: new Set(['shop']) })[1]).toBe(0);
+  });
+
   it('frames a conductor by its own folder, not by the workspace above it', () => {
     const at = (id: string, folder: string) =>
       ({

@@ -46,6 +46,10 @@ describe("a conductor's card", () => {
     expect(html).toContain('aria-label="Tắt cả đàn của Họa Mi"');
   });
 
+  it('says it is the one that directs', () => {
+    expect(card(face(kids))).toContain('Điều phối');
+  });
+
   it('keeps its state in words when nothing runs, and has no switch then', () => {
     const html = card(face([], { mood: 'idle', stateLabel: 'đang nghỉ' }));
     expect(html).toContain('đang nghỉ');

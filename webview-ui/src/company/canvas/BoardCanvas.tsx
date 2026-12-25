@@ -193,15 +193,13 @@ function GroupHead({
         {(group.resting.length > 0 || unfolded) && (
           <button
             type="button"
-            className="cv-tool"
+            className="cv-tool cv-others"
             aria-expanded={unfolded}
-            aria-label={
-              unfolded ? 'Gập phiên đang nghỉ' : `Hiện ${group.resting.length} phiên đang nghỉ`
-            }
-            title={unfolded ? 'Gập phiên đang nghỉ' : 'Hiện phiên đang nghỉ'}
+            title={unfolded ? 'Gập phiên khác' : 'Hiện phiên khác'}
             onClick={() => onFold(group.id)}
           >
             <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} />
+            {unfolded ? 'Gập phiên khác' : `${group.resting.length} phiên khác`}
           </button>
         )}
         {node !== null && (

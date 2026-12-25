@@ -837,14 +837,16 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
       crews.set(squadRunId, (crews.get(squadRunId) ?? new Set()).add(family));
   }
 
+  // Beside conductors, ordinary sessions wait behind their frame: only what needs the user shows.
+  const inSight =
+    input.conductors.length > 0
+      ? (face: CanvasFace) => face.mood === 'waiting'
+      : (face: CanvasFace) => !FACE_AT_REST.has(face.mood);
   const groups = everyDraft.map((draft) => {
     const { group } = draft;
     const faces = everyFamily(draft.families).map((family) => family.face);
     const keep = (face: CanvasFace) =>
-      !FACE_AT_REST.has(face.mood) ||
-      face.selected ||
-      input.awake.has(face.id) ||
-      input.unfolded.has(group.id);
+      inSight(face) || face.selected || input.awake.has(face.id) || input.unfolded.has(group.id);
     const items = new Map<Family, CanvasItem>();
     for (const family of draft.families) {
       const item = shown(family, keep, group.resting);

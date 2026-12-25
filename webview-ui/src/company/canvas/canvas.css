@@ -2201,3 +2201,28 @@
   font-style: normal;
   text-overflow: ellipsis;
 }
+
+/* What tells a conductor from every other session. */
+.cv-role {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  color: var(--color-accent);
+  font-weight: 700;
+}
+.cv-role svg {
+  width: 13px;
+  height: 13px;
+}
+/* The button that opens the other sessions says how many there are. */
+.cv-tool.cv-others {
+  display: inline-flex;
+  width: auto;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  white-space: nowrap;
+  font-size: 12px;
+}
