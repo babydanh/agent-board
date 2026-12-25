@@ -64,6 +64,13 @@ describe('camera', () => {
     expect(c.k).toBe(whole.k);
   });
 
+  it('does not grow the picture when asked to shrink one fitted under the usual least', () => {
+    const at = camera(START, { type: 'resize', size: { width: 488, height: 848 } });
+    const box = { width: 1454, height: 700 };
+    const fitted = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3 });
+    expect(camera(fitted, { type: 'zoom', factor: 0.8, ease: false }).k).toBe(0.3);
+  });
+
   it('leaves the picture alone after the user moved it, until asked to fit', () => {
     const moved = camera(camera(sized, small), { type: 'pan', dx: 50, dy: -20 });
     expect(camera(moved, huge)).toBe(moved);

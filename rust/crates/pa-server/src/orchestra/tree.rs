@@ -198,10 +198,27 @@ fn base_of(heads: &[Head]) -> Option<&Head> {
     named.or_else(|| heads.first())
 }
 
-/// The commit a branch is read against: its parent's, so a limb carries only its own files.
-fn from_of<'a>(parent: Option<&str>, heads: &'a [Head], base: &'a Head) -> &'a str {
+/// The commit a branch is read against: its parent's, so a limb carries only its own files. A
+/// parent the base has passed (merged long ago, or the base merged in since) would count the
+/// base's files as the branch's, so there the base is nearer.
+async fn from_of<'a>(
+    dir: &Path,
+    head: &Head,
+    parent: Option<&str>,
+    heads: &'a [Head],
+    base: &'a Head,
+) -> Result<&'a str, String> {
     let named = |name| heads.iter().find(|one| !one.detached && one.name == name);
-    &parent.and_then(named).unwrap_or(base).commit
+    let Some(parent) = parent.and_then(named) else {
+        return Ok(&base.commit);
+    };
+    let met = async |a: &str, b: &str| {
+        let out = text(dir, &["merge-base", a, b]).await?;
+        Ok::<_, String>(out.trim().to_owned())
+    };
+    let left = met(&parent.commit, &head.commit).await?;
+    let passed = met(&left, &met(&base.commit, &head.commit).await?).await? == left;
+    Ok(if passed { &base.commit } else { &parent.commit })
 }
 
 async fn branch(dir: &Path, head: &Head, base: &Head, from: &str) -> Result<Branch, String> {
@@ -263,7 +280,7 @@ pub(super) async fn graph(dir: &Path) -> Result<Graph, String> {
     let mut room = MAX_PATHS;
     for head in &heads {
         let parent = parent_of(head, &heads, &base.name, &parents);
-        let from = from_of(parent.as_deref(), &heads, &base);
+        let from = from_of(dir, head, parent.as_deref(), &heads, &base).await?;
         let mut found = branch(dir, head, &base, from).await?;
         found.parent = parent;
         fit(&mut found, &mut room);
@@ -286,7 +303,7 @@ pub(super) async fn diff(ask: &OfFile) -> Result<Diff, String> {
         .ok_or(NOT_THERE)?;
     let parents = first_parents(dir, &heads).await?;
     let parent = parent_of(head, &heads, &base.name, &parents);
-    let from = from_of(parent.as_deref(), &heads, &base);
+    let from = from_of(dir, head, parent.as_deref(), &heads, &base).await?;
     let files = files(dir, head, from).await?;
     let file = files
         .iter()
@@ -485,5 +502,30 @@ mod tests {
         }
         assert!(graph.branches.iter().all(|b| b.name != "zz-parent"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_branch_past_an_old_merged_one_is_read_against_the_base() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let work = std::env::temp_dir().join(format!("pa-tree-{id}"));
+        std::fs::create_dir_all(&work).unwrap();
+        let commit = |name: &str| {
+            std::fs::write(work.join(name), "1\n").unwrap();
+            git(&work, &["add", name]);
+            git(&work, &["commit", "-qm", name]);
+        };
+        git(&work, &["init", "-q", "-b", "main"]);
+        commit("base.txt");
+        git(&work, &["branch", "old"]);
+        commit("main-since.txt");
+        git(&work, &["checkout", "-q", "-b", "feature"]);
+        commit("own.txt");
+        git(&work, &["checkout", "-q", "main"]);
+        commit("main-later.txt");
+
+        let graph = graph(&work).await.unwrap();
+        let feature = graph.branches.iter().find(|b| b.name == "feature").unwrap();
+        assert_eq!(paths(feature), ["own.txt"]);
+        std::fs::remove_dir_all(work).unwrap();
     }
 }

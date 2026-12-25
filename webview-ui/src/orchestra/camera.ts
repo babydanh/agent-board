@@ -109,7 +109,9 @@ export function camera(state: Camera, action: CameraAction): Camera {
       };
     case 'zoom': {
       const at = action.at ?? { x: state.size.width / 2, y: state.size.height / 2 };
-      const k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, state.k * action.factor));
+      // A fit may stand under the usual least; shrinking from there must not grow it.
+      const least = Math.min(ZOOM_MIN, state.k);
+      const k = Math.max(least, Math.min(ZOOM_MAX, state.k * action.factor));
       return {
         ...state,
         k,
