@@ -137,9 +137,7 @@ impl TreeSource for RealGit<'_> {
                 env: &env,
                 ..*options
             };
-            let git = Git {
-                program: vec!["git".to_owned()],
-            };
+            let git = Git::new(vec!["git".to_owned()]);
             git.run(cwd, args, &options).await
         })
     }

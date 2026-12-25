@@ -27,7 +27,7 @@ pub(crate) const CALLS_SHORT_MS: i64 = 5 * 60_000;
 pub(crate) const CALLS_LONG_MS: i64 = 30 * 60_000;
 
 /// A repo an agent touched within `GIT_BUSY_WINDOW_MS` is re-read this often.
-pub(crate) const GIT_REFRESH_MS: i64 = 60_000;
+pub(crate) const GIT_REFRESH_MS: i64 = 2 * 60_000;
 /// A quiet repo is re-read this often: each read is about six git calls per checkout.
 pub(crate) const GIT_IDLE_REFRESH_MS: i64 = 5 * 60_000;
 pub(crate) const GIT_BUSY_WINDOW_MS: i64 = 10 * 60_000;

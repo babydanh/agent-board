@@ -937,9 +937,7 @@ mod tests {
         .unwrap();
         let config = LedgerConfig {
             db: common.join("activity.db"),
-            git: Git {
-                program: vec!["git".to_owned()],
-            },
+            git: Git::new(vec!["git".to_owned()]),
             python: vec!["python".to_owned()],
             who_script: PathBuf::new(),
             overlap_script: PathBuf::new(),

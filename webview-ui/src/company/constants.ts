@@ -216,3 +216,11 @@ export const BUSY_SLOW_AFTER_MS = 20_000;
 
 /** A project-tree write (create, delete, move, update, stop, wake) the server has not answered by now is reported as failed, so no wait hangs and no failure stays silent. */
 export const PROJECT_COMMAND_TIMEOUT_MS = 60_000;
+
+/** The Cloud page follows the machines closely. */
+const FLEET_REFRESH_INTERVAL_MS = 15_000;
+/** Away from it they only colour faces: each snapshot starts programs on this computer and there. */
+const FLEET_IDLE_REFRESH_MS = 60_000;
+
+export const fleetEvery = (page: string): number =>
+  page === 'cloud' ? FLEET_REFRESH_INTERVAL_MS : FLEET_IDLE_REFRESH_MS;

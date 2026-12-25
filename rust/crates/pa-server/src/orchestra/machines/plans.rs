@@ -45,6 +45,7 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         fleet: Box::new(Service::default()),
         parts: Parts::new(parts::file(&beside)),
         delivering: tokio::sync::Mutex::default(),
+        pace: std::sync::Mutex::default(),
         switches: beside,
     };
     routes.limit_home();
@@ -59,6 +60,29 @@ struct Routes {
     delivering: tokio::sync::Mutex<()>,
     /// `route.json`.
     switches: std::path::PathBuf,
+    pace: std::sync::Mutex<Pace>,
+}
+
+/// Every look at a part elsewhere starts programs here and there.
+const FOLLOW_EVERY: Duration = Duration::from_mins(1);
+
+#[derive(Default)]
+struct Pace {
+    looked: Option<std::time::Instant>,
+    wishes: String,
+}
+
+impl Pace {
+    /// Due when the user changed something, or a minute after the last look.
+    fn due(&mut self, wishes: String, now: std::time::Instant) -> bool {
+        let old = |at| now.duration_since(at) >= FOLLOW_EVERY;
+        let due = self.wishes != wishes || self.looked.is_none_or(old);
+        if due {
+            self.wishes = wishes;
+            self.looked = Some(now);
+        }
+        due
+    }
 }
 
 /// The branch a press pushes for the `n`th remote group of a plan, and the session's name.
@@ -372,6 +396,28 @@ impl Routes {
         }
     }
 
+    /// The switches, and what is wanted of each part.
+    fn wishes(&self) -> String {
+        let parts = self.parts.all();
+        let wanted = parts.iter().map(|part| {
+            let jobs = part.job_ids.iter();
+            let wishes: Vec<Wanted> = jobs.map(|job| self.wanted(&part.orchestra, job)).collect();
+            (&part.job_ids, wishes)
+        });
+        format!("{:?}{:?}", self.slots(), wanted.collect::<Vec<_>>())
+    }
+
+    async fn follow_when_due(self: &Arc<Self>) {
+        let wishes = self.wishes();
+        let now = std::time::Instant::now();
+        let due = self.pace.lock().is_ok_and(|mut pace| pace.due(wishes, now));
+        if due {
+            // Its own task: closing the page must not cut a poll in the middle.
+            let routes = Arc::clone(self);
+            let _ = tokio::spawn(async move { routes.follow().await }).await;
+        }
+    }
+
     async fn follow(&self) {
         let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
@@ -502,9 +548,7 @@ impl Feature for Routes {
                 return Err(UNKNOWN_COMMAND.to_owned());
             }
             loop {
-                // Its own task: closing the page must not cut a poll in the middle.
-                let routes = Arc::clone(&self);
-                let _ = tokio::spawn(async move { routes.follow().await }).await;
+                self.follow_when_due().await;
                 push.send(&data(self.settings().await)?).await?;
                 tokio::time::sleep(EVERY).await;
             }
@@ -519,6 +563,18 @@ impl Feature for Routes {
 #[cfg(test)]
 mod message_tests {
     use super::{messages, same_parts};
+
+    #[test]
+    fn parts_elsewhere_are_looked_at_once_a_minute_and_at_once_after_a_change() {
+        let mut pace = super::Pace::default();
+        let start = std::time::Instant::now();
+        let after = |seconds| start + std::time::Duration::from_secs(seconds);
+        assert!(pace.due("a".to_owned(), start));
+        assert!(!pace.due("a".to_owned(), after(20)));
+        assert!(pace.due("b".to_owned(), after(40)), "a press or a switch");
+        assert!(!pace.due("b".to_owned(), after(99)));
+        assert!(pace.due("b".to_owned(), after(100)));
+    }
 
     #[test]
     fn a_press_naming_a_part_that_left_the_plan_is_old() {
