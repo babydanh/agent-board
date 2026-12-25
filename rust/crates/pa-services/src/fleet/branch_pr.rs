@@ -245,6 +245,8 @@ type RepoCache = Arc<tokio::sync::Mutex<Option<(Instant, Branches)>>>;
 pub(crate) struct PullRequests {
     program: String,
     repos: Mutex<HashMap<String, RepoCache>>,
+    /// Each local repository's `origin`, asked of git as seldom as GitHub is asked.
+    origins: Mutex<HashMap<String, (Instant, Option<String>)>>,
 }
 
 impl Default for PullRequests {
@@ -258,6 +260,7 @@ impl PullRequests {
         Self {
             program,
             repos: Mutex::default(),
+            origins: Mutex::default(),
         }
     }
 
@@ -307,6 +310,19 @@ impl PullRequests {
         branches
     }
 
+    async fn origin(&self, repo: &str) -> Option<String> {
+        let held = lock(&self.origins)
+            .get(repo)
+            .filter(|(at, _)| at.elapsed() < PR_CACHE)
+            .map(|(_, origin)| origin.clone());
+        if let Some(origin) = held {
+            return origin;
+        }
+        let origin = read_origin(repo).await;
+        lock(&self.origins).insert(repo.to_owned(), (Instant::now(), origin.clone()));
+        origin
+    }
+
     /// `lookupMany`: one answer for each query, in order.
     pub(crate) async fn lookup_many(
         self: &Arc<Self>,
@@ -347,23 +363,12 @@ pub(crate) async fn collect(
         .filter(|session| session.get("open") == Some(&Value::Bool(true)))
         .map(|session| text(session, "sessionId").to_owned())
         .collect();
-    let mut origins: HashMap<String, Option<String>> = HashMap::new();
     let mut local_rows: Vec<(Value, Option<(String, String)>)> = Vec::new();
     let mut queries: Vec<(String, String)> = Vec::new();
     for repo in local_view.map_or_default(|view| items(view, "repos")) {
         let name = text(&repo, "repo").to_owned();
-        if !origins.contains_key(&name) {
-            let origin = read_origin(&name).await;
-            origins.insert(name.clone(), origin);
-        }
-        let github = github_repository(
-            origins
-                .get(&name)
-                .cloned()
-                .flatten()
-                .as_deref()
-                .unwrap_or_default(),
-        );
+        let origin = lookup.origin(&name).await;
+        let github = github_repository(origin.as_deref().unwrap_or_default());
         for worktree in items(&repo, "worktrees") {
             let branch = text(&worktree, "branch");
             if branch.is_empty() {
@@ -623,6 +628,33 @@ mod pr_tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    /// TC-IO-07: a repository's origin is asked of git once in a while, not each cycle.
+    #[tokio::test]
+    async fn an_origin_should_be_read_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "pa-fleet-origin-{}",
+            pa_os::system::random_uuid().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status();
+            assert!(status.unwrap().success());
+        };
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "https://github.com/o/r"]);
+        let lookup = PullRequests::default();
+        let repo = dir.to_string_lossy().into_owned();
+        let first = lookup.origin(&repo).await;
+        git(&["remote", "set-url", "origin", "https://github.com/o/other"]);
+        assert_eq!(lookup.origin(&repo).await, first);
+        assert_eq!(first.as_deref(), Some("https://github.com/o/r"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// TC-IO-06: one `gh pr list` for a repository however many branches, then none for a while.
     #[tokio::test]
