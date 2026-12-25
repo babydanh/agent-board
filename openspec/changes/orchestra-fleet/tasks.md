@@ -202,7 +202,8 @@ and 375 (outside the repository).
 
 ## Idle cost on the real machine (main session, LAG.md) — before everything else
 
-- [ ] 7.20 Idle paint: every living wire counts (jobs, Board sessions, remote children); the flow is cheap or still; nothing moves in an unfocused or hidden window, or a few seconds after the last news. Criterion: red test first; CPU of renderer + GPU with 15 sessions and 10 children at 1920x1080 under 10 % of a core unfocused, under 25 % focused
+- [x] 7.20 Idle paint: every living wire counts (jobs, Board sessions, remote children); the flow is cheap or still; nothing moves in an unfocused or hidden window, or a few seconds after the last news. Criterion: red test first; CPU of renderer + GPU with 15 sessions and 10 children at 1920x1080 under 10 % of a core unfocused, under 25 % focused
+  - Done: `vitest run` 189 files / 2125 tests exit 0 (3 red first). CPU of renderer + GPU over 20 s, headless 1920x1080, 10 running cards (`node cpu.mjs`, `cpu_busy.mjs`): before 57.7 % focused / 52.2 % unfocused; after 8.5 % focused with news every 3 s, 0.5 % focused and quiet, 0.2-0.3 % unfocused. The 15 Board sessions of the real machine were stood in for by running cards (same wires). Not measured on Windows.
 - [ ] 7.21 Idle engine: child processes merged and remembered, instabox/gh at most once a minute per machine, nothing without a viewing page. Criterion: fake-command counter under 15 children per 30 s, engine under 10 % of a core
 - [ ] 7.22 Real data: the first opening fits or starts at the first project's top; Board sessions are grouped by the real repository of their folder (worktrees fold into the origin). Criterion: tests
 

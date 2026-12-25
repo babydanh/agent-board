@@ -183,10 +183,10 @@ The canvas SHALL show a change of state by motion: children leaving their conduc
 - **WHEN** a waiting child on a cloud machine starts
 - **THEN** a package flies from the conductor to its card, unless reduced motion is on or the window is hidden
 
-#### Scenario: Many children at work
+#### Scenario: A page left open
 
-- **WHEN** more than a dozen children are at work
-- **THEN** the flow on the wires and the faces keep still
+- **WHEN** more than a dozen wires are live, nothing was news for a few seconds, or the window is hidden or not focused
+- **THEN** everything on the canvas keeps still
 
 ### Requirement: A machine works on no more parts than its limit
 

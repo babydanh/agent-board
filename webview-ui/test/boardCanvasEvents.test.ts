@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
@@ -8,6 +10,7 @@ import {
   progressOf,
   TOTAL_SECONDS,
   turnsOf,
+  watched,
 } from '../src/company/canvas/motion.js';
 
 const job = (id: string, more: Partial<OrchestraJob> = {}): OrchestraJob => ({
@@ -124,9 +127,26 @@ describe('children leave their conductor one after another', () => {
 });
 
 describe('what runs along a live wire', () => {
-  it('stands still when many children run at once, for the frames', () => {
-    const many = (n: number) => [one(Array.from({ length: n }, (_, i) => job(`j${i}`)))];
-    expect(flowAffords(many(7))).toBe(true);
-    expect(flowAffords(many(40))).toBe(false);
+  const wires = (run: number, rest = 0) => [
+    ...Array<string>(run).fill('run'),
+    ...Array<string>(rest).fill('wait'),
+  ];
+
+  it('stands still past a dozen living wires, whoever is at their ends', () => {
+    expect(flowAffords(wires(12, 30))).toBe(true);
+    expect(flowAffords(wires(13))).toBe(false);
+  });
+
+  it('counts for nothing in a window that is hidden or not looked at', () => {
+    expect(watched({ hidden: false, hasFocus: () => true })).toBe(true);
+    expect(watched({ hidden: false, hasFocus: () => false })).toBe(false);
+    expect(watched({ hidden: true, hasFocus: () => true })).toBe(false);
+  });
+
+  it('is drawn cheaply: a few pictures a second, nothing repainting at every frame', () => {
+    const read = (file: string) =>
+      readFileSync(new URL(`../src/company/canvas/${file}`, import.meta.url), 'utf8');
+    expect(read('BoardCanvas.tsx')).not.toContain('animateMotion');
+    expect(read('canvas.css')).toMatch(/animation: cv-flow [\d.]+s steps\([1-8]\) infinite/);
   });
 });

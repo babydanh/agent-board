@@ -46,7 +46,7 @@ import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
-import { flowAffords, useMotion } from './motion.js';
+import { flowAffords, useLive, useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
@@ -61,7 +61,6 @@ const REVEAL_MARGIN = 48;
 const REST_STEP = 30;
 const STRIP_SIDE = 28;
 const MORE_WORK = 80;
-const DOT_RADIUS = 4.5;
 
 export interface BoardCanvasProps {
   groups: readonly CanvasGroup[];
@@ -486,7 +485,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ? 'run'
       : 'wait';
   };
-  const flowing = flowAffords(props.orchestras);
+  const edgesOf = (group: CanvasGroup) =>
+    layout.edges.filter(
+      (edge) => edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
+    );
+  const wires = groups.flatMap((group) => edgesOf(group).map((edge) => stateOf(group, edge)));
+  const flowing = flowAffords(wires);
+  const live = useLive(wires.join());
   const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
     const state = stateOf(group, edge);
     const hue = hues.get(edge.to) ?? 0;
@@ -500,14 +505,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hue } as CSSProperties}
       >
         <path {...ends} className="cv-edge" />
-        {state === 'run' && flowing && (
-          <>
-            <path {...ends} className="cv-edge cv-edge--flow" />
-            <circle className="cv-dot" r={DOT_RADIUS}>
-              <animateMotion dur="1.25s" repeatCount="indefinite" path={edge.path} />
-            </circle>
-          </>
-        )}
+        {state === 'run' && flowing && <path {...ends} className="cv-edge cv-edge--flow" />}
       </g>
     );
   };
@@ -552,14 +550,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 <BandHead name={band.name} orchestras={props.orchestras} />
               </div>
             ))}
-          <svg className="cv-edges">
-            {layout.edges
-              .filter(
-                (edge) =>
-                  edge.to === projectKey(group.id) || layout.groupOf.get(edge.to) === group.id,
-              )
-              .map((edge) => drawWire(group, edge))}
-          </svg>
+          <svg className="cv-edges">{edgesOf(group).map((edge) => drawWire(group, edge))}</svg>
           {flat(group.items).map(drawSlot)}
           {group.items.map(drawGate)}
         </div>
@@ -577,7 +568,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // The fit is for the first project: the others stand under it and are panned to.
   const first = layout.groups.values().next().value;
   return (
-    <div ref={world} className="board-canvas" data-testid="board-canvas" data-crowded={!flowing}>
+    <div
+      ref={world}
+      className="board-canvas"
+      data-testid="board-canvas"
+      data-still={!flowing || !live}
+    >
       <Surface
         camera={camera}
         move={move}

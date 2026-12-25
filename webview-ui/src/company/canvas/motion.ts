@@ -5,9 +5,7 @@
  */
 
 import { gsap } from 'gsap';
-import { type RefObject, useLayoutEffect, useRef } from 'react';
-
-import type { Orchestra } from '../../../../core/src/orchestra.js';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 interface Point {
   x: number;
@@ -50,11 +48,51 @@ export function progressOf(elapsed: number, turn: number): number {
   return own >= 1 ? 1 : ease(own);
 }
 
-/** Running dots and dashes repaint the whole layer of wires: past this many live wires they stand. */
+/** Running dashes repaint the whole layer of wires: past this many live wires they stand. */
 const FLOW_MOST = 12;
+/** So long after the last news everything stands: a page left open costs nothing. */
+const CALM_MS = 5000;
 
-export const flowAffords = (orchestras: readonly Orchestra[]): boolean =>
-  orchestras.flatMap((one) => one.jobs).filter((job) => job.state === 'run').length <= FLOW_MOST;
+/** Every living wire counts, whoever is at its end: a child of a conductor or a session. */
+export const flowAffords = (wires: readonly string[]): boolean =>
+  wires.filter((state) => state === 'run').length <= FLOW_MOST;
+
+export const watched = (page: Pick<Document, 'hidden' | 'hasFocus'>): boolean =>
+  !page.hidden && page.hasFocus();
+
+const looked = () => typeof document === 'undefined' || watched(document);
+
+/**
+ * True while things may move: the window is looked at and something was news a moment ago.
+ * A window nobody looks at also marks the page, for what stands outside the canvas.
+ */
+export function useLive(news: string): boolean {
+  const [seen, setSeen] = useState(looked);
+  const [last, setLast] = useState({ news, calm: false });
+  if (last.news !== news) setLast({ news, calm: false });
+  useEffect(() => {
+    const look = () => {
+      const now = watched(document);
+      setSeen(now);
+      document.documentElement.toggleAttribute('data-away', !now);
+    };
+    look();
+    window.addEventListener('focus', look);
+    window.addEventListener('blur', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      window.removeEventListener('focus', look);
+      window.removeEventListener('blur', look);
+      document.removeEventListener('visibilitychange', look);
+      document.documentElement.removeAttribute('data-away');
+    };
+  }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLast({ news, calm: true }), CALM_MS);
+    return () => window.clearTimeout(timer);
+  }, [news]);
+  return seen && !last.calm;
+}
 
 /** Where the cards stand and which card each one hangs from. */
 interface Picture {
