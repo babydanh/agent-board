@@ -127,6 +127,22 @@ fn why_here(auto: Vec<Placed>, here: &[String]) -> Vec<(String, String, String)>
         .collect()
 }
 
+/// The app's own placing of what a press leaves here: parts sent elsewhere stay sent, so the
+/// place they freed is not taken for a move by hand.
+fn left_to_app(
+    mode: Option<String>,
+    home_short: bool,
+    chosen: &BTreeMap<String, String>,
+) -> Choice {
+    let away = chosen.iter().filter(|(_, machine)| *machine != HOME);
+    Choice {
+        by_job: away.map(|(j, m)| (j.clone(), m.clone())).collect(),
+        mode,
+        home_short,
+        run_at: None,
+    }
+}
+
 fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
     let plan = orchestra.plan.clone();
     let plan = plan.filter(|plan| plan_id.is_none_or(|id| plan.plan_id == id));
@@ -380,16 +396,6 @@ impl Routes {
         }
     }
 
-    /// Where the app would put the parts with nothing moved by hand.
-    fn by_itself(&self, orchestra: &Orchestra, plan: &Plan, machines: &[String]) -> Vec<Placed> {
-        let choice = Choice {
-            mode: self.mode_of(orchestra),
-            home_short: self.context.service.home_short(),
-            ..Choice::default()
-        };
-        route(&plan.parts, &self.places(machines), &choice)
-    }
-
     /// Parts the user brought to this computer while memory is short start all the same.
     fn keep_by_hand(&self, orchestra: &str, why: &[(String, String, String)]) {
         if !self.context.service.home_short() {
@@ -465,7 +471,10 @@ impl Routes {
                 left_behind: Vec::new(),
             });
         }
-        let kept = why_here(self.by_itself(&orchestra, &plan, &machines), &here);
+        let short = self.context.service.home_short();
+        let own = left_to_app(self.mode_of(&orchestra), short, &run.machines);
+        let auto = route(&plan.parts, &self.places(&machines), &own);
+        let kept = why_here(auto, &here);
         remote.extend(kept.iter().cloned());
         // The press is used up here: a second one is refused, and nothing was sent yet.
         self.context
@@ -660,6 +669,34 @@ impl Feature for Routes {
 #[cfg(test)]
 mod message_tests {
     use super::{messages, same_parts};
+
+    #[test]
+    fn a_part_that_took_the_place_another_left_was_not_moved_by_hand() {
+        let part = |job: &str| pa_orchestra::wire::PlanPart {
+            job_id: job.to_owned(),
+            title: job.to_owned(),
+            after: Vec::new(),
+            files: Vec::new(),
+            heavy: false,
+            home: false,
+            task: String::new(),
+        };
+        let place = |machine: &str, free: u32| super::Place {
+            machine: machine.to_owned(),
+            on: true,
+            free,
+        };
+        // One place here: the app takes j1; the user sends j1 away and the preview brings j2 here.
+        let chosen = std::collections::BTreeMap::from([
+            ("j1".to_owned(), "danh3".to_owned()),
+            ("j2".to_owned(), String::new()),
+        ]);
+        let choice = super::left_to_app(None, false, &chosen);
+        let places = [place("", 1), place("danh3", 3)];
+        let auto = super::route(&[part("j1"), part("j2")], &places, &choice);
+        let why = super::why_here(auto, &["j2".to_owned()]);
+        assert_ne!(why[0].2, "Bạn chọn", "{why:?}");
+    }
 
     #[test]
     fn a_press_never_writes_that_the_user_chose_this_computer_for_a_part_left_to_the_app() {
