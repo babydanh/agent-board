@@ -433,14 +433,14 @@
   border: 1px solid var(--color-text);
 }
 .cv-tree-more {
-  bottom: 38px;
   left: 50%;
   margin: 0;
   font-size: 12px;
   color: var(--color-text-muted);
   white-space: nowrap;
   pointer-events: none;
-  transform: translateX(-50%);
+  /* Its top is given as the line its letters stand on. */
+  transform: translate(-50%, -75%);
 }
 
 .cv-tree-detail {
@@ -595,9 +595,6 @@
     right: 8px;
     bottom: 12px;
     left: 12px;
-  }
-  .cv-tree-more {
-    bottom: 58px;
   }
   /* The mock-up has no zoom buttons here; without a pointer they are still the way, so quietly. */
   .cv-tree-zoom {

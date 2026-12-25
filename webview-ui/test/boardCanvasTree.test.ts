@@ -8,6 +8,7 @@ import {
   fitTree,
   layoutTree,
   type Limb,
+  noteBaseline,
   shownNames,
   TREE_FILTERS,
   treeNote,
@@ -140,6 +141,12 @@ describe('the tree of a repository', () => {
   it('writes no name that would run off the window', () => {
     const tree = layoutTree(big, {});
     expect(shownNames(tree, fitTree(tree, { width: 375, height: 800 }), 375).size).toBe(0);
+  });
+
+  it('writes what it left out just under the roots, never off the page', () => {
+    // As the mock-up: 14 under the world's 86, and no lower than 46 above the edge.
+    expect(noteBaseline({ x: 0, y: -900, z: 0.25 }, 800)).toBeCloseTo((86 + 900) * 0.25 + 414);
+    expect(noteBaseline({ x: 0, y: 0, z: 1 }, 200)).toBe(200 - 46);
   });
 
   it('leaves the room above and below that the mock-up does', () => {

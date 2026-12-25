@@ -31,6 +31,7 @@ import { TreeCanvas } from './TreeCanvas.js';
 import {
   fitTree,
   layoutTree,
+  noteBaseline,
   type Size,
   type Tree,
   TREE_FILTERS,
@@ -393,7 +394,11 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
         <li data-kind="open">chưa commit</li>
         <li data-kind="house">worktree, sáng đèn là có phiên</li>
       </ul>
-      {tree && treeNote(tree) !== '' && <p className="cv-tree-more">{treeNote(tree)}</p>}
+      {tree && treeNote(tree) !== '' && (
+        <p className="cv-tree-more" style={{ top: noteBaseline(view, size.height) }}>
+          {treeNote(tree)}
+        </p>
+      )}
       {open?.folder === folder && <Detail open={open} onFile={openFile} onClose={closeDetail} />}
     </div>
   );

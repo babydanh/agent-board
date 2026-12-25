@@ -57,6 +57,15 @@ export interface Tree {
   more: number;
 }
 
+/** Where the foot's line stands, as the mock-up's: below the roots, above the page's edge. */
+const NOTE = { world: 86, under: 14, edge: 46 };
+
+/** The height on the page of the text line saying what was left out. */
+export function noteBaseline(view: TreeView, height: number): number {
+  const below = (NOTE.world - view.y) * view.z + height / 2 + NOTE.under;
+  return Math.min(height - NOTE.edge, below);
+}
+
 /** What the foot of the tree says of the branches it has no limb for. */
 export function treeNote(tree: Tree): string {
   if (tree.limbs.length + tree.merged + tree.more === 0)

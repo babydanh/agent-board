@@ -417,6 +417,9 @@ describe('buildCanvas', () => {
     };
     const finished = of('idle', 'done', 'done');
     expect(inSight({ conductors: finished })).toEqual([0, 2, 3]);
+    // Asleep once it was done, which is how a finished one usually stands.
+    const slept = [{ ...of('idle', 'done', 'done')[0]!, asleep: true }];
+    expect(inSight({ conductors: slept })).toEqual([0, 2, 3]);
     expect(inSight({ conductors: finished, unfolded: new Set(['shop']) })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: finished, conductorOpen: 'job:o:j1' })).toEqual([2, 0, 3]);
     // One that still needs the user, or works, keeps every card.

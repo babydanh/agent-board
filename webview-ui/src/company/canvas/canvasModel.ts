@@ -717,7 +717,8 @@ function shown(
 /** A conductor with nothing left to do keeps its card; its children wait in the row of faces. */
 function fold(conductor: CanvasItem, resting: CanvasFace[]): void {
   if (conductor.kind !== 'face') return;
-  const done = conductor.face.mood === 'idle' && conductor.children.every(isDone);
+  const rests = conductor.face.mood === 'idle' || conductor.face.mood === 'sleep';
+  const done = rests && conductor.children.every(isDone);
   if (done && conductor.children.length > 0) resting.push(...facesIn(conductor.children.splice(0)));
 }
 
