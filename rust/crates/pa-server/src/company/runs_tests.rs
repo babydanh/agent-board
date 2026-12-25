@@ -374,7 +374,10 @@ impl Fixture {
     }
 
     async fn until(&self, what: &str, check: impl Fn(&Self) -> bool) {
-        for _ in 0..200 {
+        // By the clock, not by counting naps: on a virtual machine whose clock steps
+        // coarsely, two hundred 25 ms sleeps can end almost at once.
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
             if check(self) {
                 return;
             }
