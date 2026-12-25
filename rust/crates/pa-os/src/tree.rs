@@ -147,6 +147,40 @@ fn start(command: &mut Command) -> io::Result<Spawned> {
     })
 }
 
+/// Has the system end the child when this app ends without stopping it (a signal, a crash).
+/// Windows needs nothing here: the job of [`spawn_command`] goes with the host.
+///
+/// Call it only for a child started from a thread that lives as long as the app (a runtime worker):
+/// Linux sends the signal when the starting thread ends.
+pub fn die_with_app(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    ask_for_signal(command);
+    #[cfg(not(target_os = "linux"))]
+    let _ = command;
+}
+
+/// SIGTERM, not SIGKILL: the child then stops what it started itself.
+#[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "prctl between fork and exec")]
+fn ask_for_signal(command: &mut Command) {
+    let app = std::process::id();
+    let ask = move || {
+        // SAFETY: integer arguments only.
+        if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // The app may have ended before the request was made.
+        // SAFETY: no arguments.
+        if u32::try_from(unsafe { libc::getppid() }).ok() != Some(app) {
+            return Err(io::Error::other("the app is gone"));
+        }
+        Ok(())
+    };
+    // SAFETY: `ask` only makes system calls that are safe after fork, and allocates nothing
+    // unless it fails.
+    unsafe { command.pre_exec(ask) };
+}
+
 /// Resumes the one thread of a process created suspended.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Win32 thread snapshot and ResumeThread")]

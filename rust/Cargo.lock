@@ -2677,6 +2677,7 @@ dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
  "getrandom 0.3.4",
+ "libc",
  "pa-protocol",
  "pa-rpc",
  "portable-pty",

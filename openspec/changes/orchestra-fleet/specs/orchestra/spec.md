@@ -196,3 +196,12 @@ The app SHALL let no more children work on this computer than its limit, over al
 
 - **WHEN** a child of this computer ends while a part waits for a place
 - **THEN** its conductor is told once to start that part
+
+### Requirement: No child outlives the app
+
+A conductor's program SHALL end when the app ends, also when the app is killed. On Linux the system is asked to signal it; on Windows the job that holds its process tree closes with the app (not checked here). macOS offers no such request: there a child ends when the app is stopped normally, and may outlive a forced kill.
+
+#### Scenario: The app is killed
+
+- **WHEN** the app receives SIGTERM or SIGKILL on Linux
+- **THEN** no child it started is left running

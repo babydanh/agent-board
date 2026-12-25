@@ -24,6 +24,8 @@ getrandom.workspace = true
 [target.'cfg(unix)'.dependencies]
 # Windows uses its own ConPTY (src/conpty.rs): portable-pty hardcodes pseudo console flags node-pty does not use.
 portable-pty.workspace = true
+# prctl for a child that dies with the app (src/tree.rs).
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The owner-only pipe DACL of the ompBridge endpoint, shared with pa-rpc's own pipe (one copy).

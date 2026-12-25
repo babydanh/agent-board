@@ -193,5 +193,6 @@ and 375 (outside the repository).
   - After: nothing
 - [ ] 7.18 A finished project folds into a row of little faces under its frame. Criterion: test and picture
   - After: nothing
-- [ ] 7.19 No child process outlives the app after SIGTERM or SIGKILL; Windows noted as not checked. Criterion: a test with a real process
+- [x] 7.19 No child process outlives the app after SIGTERM or SIGKILL; Windows noted as not checked. Criterion: a test with a real process
   - After: nothing
+  - Done: Linux asks for SIGTERM when the app ends. `cargo test -p pa-os --test orphans` seen failing (2 failed) then 3 passed, exit 0; with the real `claude` against the mock API, after SIGTERM and after SIGKILL of the app no process was left under the test folders. Windows relies on the existing kill-on-close job, not checked; macOS is not covered for a forced kill.
