@@ -1369,6 +1369,14 @@
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+/* A row of the clean-up has a smaller face than a card of the wall. */
+.cv-left .cv-wall-face {
+  width: 26px;
+  height: 26px;
+}
+.cv-left .cv-wall-face .session-face {
+  scale: 1.65;
+}
 .cv-row {
   display: flex;
   align-items: center;
@@ -1471,6 +1479,7 @@
   flex: 1;
   margin: 0;
   font-size: 15px;
+  font-weight: 700;
 }
 .cv-plan small {
   display: block;
@@ -1538,10 +1547,10 @@
 }
 .cv-pick select {
   flex: 1;
-  padding: 0 8px;
+  padding: 0 4px;
 }
 .cv-pick select + select {
-  flex: 0 0 104px;
+  flex: 0 0 92px;
 }
 .cv-pr details {
   grid-column: 3 / 5;
