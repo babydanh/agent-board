@@ -46,6 +46,7 @@ import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.j
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
 import { childName } from './childName.js';
+import { drafts } from './conductorDrafts.js';
 import { waitsFor } from './jobWords.js';
 import { plain } from './plain.js';
 
@@ -363,17 +364,22 @@ export const CONDUCTOR_FACE: Readonly<
   error: { mood: 'error', label: 'lỗi' },
   signed_out: { mood: 'error', label: 'chưa đăng nhập' },
 };
-/** A conductor without a program says why: nothing to do, or no place free. */
+/** A plan that waits says so; else a conductor without a program says why it has none. */
 function conductorMood(conductor: Orchestra): { mood: SessionFaceMood; label: string } {
+  // Before the sleep: its program is closed after a quiet minute while the plan still waits.
+  if (awaitsApproval(conductor)) return { mood: 'waiting', label: 'chờ duyệt kế hoạch' };
   if (conductor.asleep === true) return { mood: 'sleep', label: 'ngủ' };
   if (conductor.queued === true) return { mood: 'sleep', label: 'đợi chỗ' };
-  if (awaitsApproval(conductor)) return { mood: 'waiting', label: 'chờ duyệt kế hoạch' };
   return CONDUCTOR_FACE[conductor.state];
 }
 
 /** Its plan is unanswered, and nothing louder is going on: no question, no failure. */
-const awaitsApproval = ({ plan, ask, state }: Orchestra): boolean =>
-  plan !== undefined && ask === undefined && state !== 'error' && state !== 'signed_out';
+const awaitsApproval = ({ plan, ask, error, state }: Orchestra): boolean =>
+  plan !== undefined &&
+  ask === undefined &&
+  error === undefined &&
+  state !== 'error' &&
+  state !== 'signed_out';
 
 export const JOB_FACE: Readonly<
   Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>
@@ -386,14 +392,20 @@ export const JOB_FACE: Readonly<
   stopped: { mood: 'sleep', label: 'đã dừng' },
 };
 
-/** Among what the canvas shows: the conductor whose plan waits, else the first. */
+/** Among what the canvas shows: the conductor with words not yet sent, else the one whose
+ *  plan waits, else the first. */
 export function conductorOf(
   groups: readonly CanvasGroup[],
   orchestras: readonly Orchestra[],
+  typed: ReadonlyMap<string, string> = drafts,
 ): Orchestra | undefined {
   const drawn = new Set(groups.flatMap((group) => group.items.map((item) => item.key)));
   const shown = orchestras.filter((one) => drawn.has(conductorFaceId(one.id)));
-  return shown.find((one) => one.plan !== undefined) ?? shown[0];
+  return (
+    shown.find((one) => typed.get(one.id)?.trim()) ??
+    shown.find((one) => one.plan !== undefined) ??
+    shown[0]
+  );
 }
 
 /** The project whose name was pressed is the one the box speaks to; else any drawn one. */

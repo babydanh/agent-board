@@ -57,6 +57,8 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         </span>
         <span className="cv-words">
           <span className="cv-name">{face.name}</span>
+          {/* Where its project is plugged in, as the mock-up draws it. */}
+          <span className="cv-plug" aria-hidden="true" />
           <span className="cv-role">
             <Icon name="users" />
             Điều phối

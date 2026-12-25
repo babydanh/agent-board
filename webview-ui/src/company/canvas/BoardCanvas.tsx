@@ -442,7 +442,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
           selected={selected}
           readOnly={props.readOnly}
           {...(waits === undefined ? {} : { waits })}
-          model={[runsOn, mail].filter(Boolean).join(' · ') || null}
+          model={runsOn ?? null}
+          note={mail}
           box={box}
           onOpen={() => openFace(item.face)}
           onAct={(action) => props.onChild(subject.id, job, action)}

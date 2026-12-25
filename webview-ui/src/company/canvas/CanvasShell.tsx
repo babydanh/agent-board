@@ -230,7 +230,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   );
   /** Stops every child of a conductor: the button sits next to "+", so it asks first. */
   const halt = async (id: string) => {
-    if (!window.confirm('Tắt cả đàn? Mọi con đang chạy sẽ dừng.')) return;
+    if (
+      !window.confirm(
+        'Tắt cả đàn? Mọi con đang chạy hoặc đang chờ sẽ dừng, kế hoạch chưa duyệt bị bỏ.',
+      )
+    )
+      return;
     const result = await conductorClient.send({ type: 'stop', id });
     if (!result.ok) window.alert(result.message ?? 'Chưa tắt được.');
   };

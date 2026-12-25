@@ -117,7 +117,7 @@
   border-radius: var(--company-radius-sm);
   background: transparent;
   white-space: nowrap;
-  color: var(--color-accent-bright);
+  color: var(--color-accent);
   font-size: 14px;
   font-weight: 600;
 }
@@ -858,7 +858,7 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 16px;
   padding: 9px 20px;
   background: var(--color-panel);
 }
@@ -1005,6 +1005,13 @@
 .cv-wall-card footer {
   color: var(--color-text-muted);
   font-size: 13px;
+}
+.cv-wall .cv-wall-card footer {
+  gap: 8px;
+}
+.cv-wall .cv-wall-card footer button {
+  min-height: 27px;
+  padding: 0 10px;
 }
 .cv-wall-card footer > i {
   width: 8px;
@@ -1474,7 +1481,7 @@
 .cv-left-note,
 .cv-left-message {
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .cv-left-note {
   margin-bottom: 16px;
@@ -2279,4 +2286,26 @@
 /* "Chạy ở" stands apart from the pair above it as in the mock-up's form. */
 .cv-dialog section > .cv-field {
   margin-top: 6px;
+}
+
+/* The plug on a project's wire, just before the conductor's port, with its two prongs. */
+.cv-plug {
+  position: absolute;
+  top: calc(50% - 8px);
+  left: -25px;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--color-status-active);
+  pointer-events: none;
+}
+.cv-plug::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 16px;
+  width: 7px;
+  height: 3px;
+  background: var(--color-status-active);
+  box-shadow: 0 8px 0 var(--color-status-active);
 }

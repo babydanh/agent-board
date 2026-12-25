@@ -93,7 +93,7 @@
   stroke-width: 6;
 }
 .cv-tree-wood .leaf.mod {
-  fill: var(--color-accent);
+  fill: var(--color-leaf-edit);
 }
 .cv-tree-wood .leaf.del {
   fill: var(--color-danger);
@@ -107,18 +107,18 @@
   filter: brightness(1.4);
 }
 .cv-tree-wood .house {
-  fill: color-mix(in srgb, var(--color-accent) 32%, var(--color-bg));
+  fill: var(--color-house);
 }
 .cv-tree-wood .house .string {
   fill: none;
-  stroke: color-mix(in srgb, var(--color-accent) 40%, var(--color-text-muted));
+  stroke: var(--color-wood);
   vector-effect: non-scaling-stroke;
 }
 .cv-tree-wood .house .roof {
-  fill: color-mix(in srgb, var(--color-accent) 46%, var(--color-bg));
+  fill: var(--color-house-roof);
 }
 .cv-tree-wood .house .hole {
-  fill: var(--color-bg);
+  fill: var(--color-house-hole);
 }
 .cv-tree-wood .house[data-lit='true'] rect,
 .cv-tree-wood .house[data-lit='true'] .roof {
@@ -139,7 +139,7 @@
   font-size: 14px;
   padding: 1px 6px;
   font-weight: 700;
-  color: var(--color-accent);
+  color: var(--color-accent-bright);
   transform: translateY(-50%);
 }
 .cv-limb {
@@ -223,7 +223,8 @@
 }
 .cv-limb i {
   font-style: normal;
-  color: var(--color-accent);
+  color: var(--color-accent-bright);
+  margin-left: 4px;
 }
 /* The face of who works there, before their name: two eyes on a small square. */
 .cv-limb i::before {
@@ -350,7 +351,7 @@
   background: var(--color-status-success);
 }
 .cv-tree-filters [data-filter='idle']::before {
-  background: color-mix(in srgb, var(--color-accent) 40%, var(--color-text-muted));
+  background: var(--color-wood);
 }
 .cv-tree-filters [data-filter='hit']::before {
   background: var(--color-danger);
@@ -398,7 +399,9 @@
   background: var(--color-status-success);
   border-radius: 90% 0;
 }
-.cv-tree-legend [data-kind='mod']::before,
+.cv-tree-legend [data-kind='mod']::before {
+  background: var(--color-leaf-edit);
+}
 .cv-tree-legend [data-kind='house']::before {
   background: var(--color-accent);
 }

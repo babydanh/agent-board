@@ -440,6 +440,13 @@ describe('buildCanvas', () => {
       stateLabel: 'chờ duyệt kế hoạch',
       live: null,
     });
+    // Its program is closed after a quiet minute; the plan still waits.
+    const slept = [{ ...conductors[0]!, asleep: true, queued: true }];
+    const dozing = build({ conductors: slept }).flatMap((group) => group.items)[0];
+    expect(dozing?.kind === 'face' && dozing.face.stateLabel).toBe('chờ duyệt kế hoạch');
+    const failed = [{ ...conductors[0]!, state: 'running' as const, error: 'Hết hạn mức' }];
+    const shown = build({ conductors: failed }).flatMap((group) => group.items)[0];
+    expect(shown?.kind === 'face' && shown.face.live).toBe('Hết hạn mức');
   });
 
   it('speaks to the conductor whose plan waits, unless a project was pressed', () => {
@@ -459,6 +466,10 @@ describe('buildCanvas', () => {
     expect(conductorOf(spokenGroups(groups, ''), conductors)?.id).toBe('planned');
     const first = groups.find((group) => group.name === 'first')!;
     expect(conductorOf(spokenGroups(groups, first.id), conductors)?.id).toBe('first');
+    // Words not yet sent keep the box where they were typed.
+    const typed = new Map([['first', 'đang gõ dở']]);
+    expect(conductorOf(groups, conductors, typed)?.id).toBe('first');
+    expect(conductorOf(groups, conductors, new Map([['first', ' ']]))?.id).toBe('planned');
   });
 
   it('says what a waiting child waits for, and stands it with that one', () => {

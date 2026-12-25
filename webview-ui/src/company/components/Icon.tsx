@@ -198,6 +198,7 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <rect x="14" y="4" width="4" height="16" fill="currentColor" />
     </>
   ),
+  house: <path d="M3 11l9-7 9 7M6 9v11h12V9" />,
   regrow: <path d="M5 12a7 7 0 1 0 2-5M7 3v4h4" />,
   refresh: (
     <>

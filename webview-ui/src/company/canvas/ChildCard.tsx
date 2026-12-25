@@ -72,6 +72,8 @@ interface Props {
   waits?: string;
   /** What it runs on. */
   model: string | null;
+  /** Said on hover of the model: how many messages the child has. */
+  note?: string | null;
   box: Box;
   onOpen: () => void;
   /** Resolves with why it did not go, or with nothing. */
@@ -88,7 +90,7 @@ function sameCard(a: Props, b: Props): boolean {
 }
 
 export const ChildCard = memo(function ChildCard(props: Props) {
-  const { job, name, hue, selected, readOnly, waits, model, box, onOpen, onAct } = props;
+  const { job, name, hue, selected, readOnly, waits, model, note, box, onOpen, onAct } = props;
   const [state, setState] = useState({ busy: false, error: '', at: job.state });
   // Why it did not go is old news once the child has moved on.
   const error = state.at === job.state ? state.error : '';
@@ -179,13 +181,13 @@ export const ChildCard = memo(function ChildCard(props: Props) {
       ) : (
         // A card with answers has no room for its foot: they stand in its place.
         <span className="cv-foot">
-          {model !== null && <em>{model}</em>}
+          {model !== null && <em title={note ?? undefined}>{model}</em>}
           <span>
             {job.state === 'wait' && job.reason !== undefined ? (
               <i title={job.reason}>{job.reason}</i>
             ) : job.branch === undefined ? null : (
               <>
-                <Icon name="git-branch" />
+                <Icon name="house" />
                 <i>{job.branch}</i>
               </>
             )}

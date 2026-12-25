@@ -223,6 +223,12 @@
     --color-border: #707080;
     --color-accent: #f2a33a;
     --color-accent-bright: #ffc266;
+    /* The git tree's wood, as the mock-up paints it: an edited leaf, and a house nobody is in. */
+    --color-leaf-edit: #f2b84a;
+    --color-wood: #8d7a5c;
+    --color-house: #5a4c3b;
+    --color-house-roof: #75634c;
+    --color-house-hole: #17130f;
     --color-text: #ebe7df;
     --color-text-secondary: #c9c6bf;
     --color-text-muted: #a3a1aa;

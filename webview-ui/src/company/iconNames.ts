@@ -29,6 +29,7 @@ export type IconName =
   | 'monitor'
   | 'refresh'
   | 'regrow'
+  | 'house'
   | 'external'
   | 'maximize'
   | 'minimize'
