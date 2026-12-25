@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orchestra.js';
 import type { Command, OrchestraClient } from '../../orchestra/client.js';
-import { pressedMachines } from './planRows.js';
+import { type PlanReasons, pressedMachines, reasonsOf } from './planRows.js';
 import { PlanView } from './PlanView.js';
 import { useRoute } from './route.js';
 
@@ -15,6 +15,8 @@ interface Props {
   client: OrchestraClient;
   orchestra: Orchestra;
   onClose: () => void;
+  /** Told what the server answered, for the cards on the canvas. */
+  onReasons: (why: PlanReasons) => void;
 }
 
 /** The preview for the choices made so far; asked again when the plan or a choice changes. */
@@ -59,7 +61,7 @@ function usePreview(client: OrchestraClient, id: string, plan: string) {
 const picked = (models: Record<string, string>) =>
   Object.fromEntries(Object.entries(models).filter(([, model]) => model !== ''));
 
-export function PlanPanel({ client, orchestra, onClose }: Props) {
+export function PlanPanel({ client, orchestra, onClose, onReasons }: Props) {
   const plan = orchestra.plan!;
   // A part taken out leaves the same plan: the parts that are left are what was asked about.
   // Nor does it outlive a change of where work runs or of a machine's switch.
@@ -67,6 +69,9 @@ export function PlanPanel({ client, orchestra, onClose }: Props) {
   const where = `${route?.mode} ${JSON.stringify(route?.slots)}`;
   const asked = `${plan.planId} ${plan.parts.map((part) => part.jobId).join()} ${where}`;
   const { preview, error, chosen, fresh, move, refresh } = usePreview(client, orchestra.id, asked);
+  useEffect(() => {
+    if (preview) onReasons(reasonsOf(preview));
+  }, [preview, onReasons]);
   const [models, setModels] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');

@@ -57,6 +57,7 @@ import { type ConductorTarget, useConductors } from './conductors.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
+import { type PlanReasons, withReasons } from './planRows.js';
 import { RouteProvider } from './routeContext.js';
 import { Settings } from './Settings.js';
 import { SidePanel } from './SidePanel.js';
@@ -138,6 +139,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
+  const [why, setWhy] = useState<PlanReasons | null>(null);
+  const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
   const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | null>(null);
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
@@ -157,7 +160,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       buildCanvas({
         state: drawn,
         nodes,
-        conductors: orchestras,
+        conductors: told,
         conductorOpen:
           conductor === null || conductor === 'all'
             ? null
@@ -166,7 +169,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         awake,
         selection: { sessionId, paneId: selectedPaneId },
       }),
-    [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId],
+    [drawn, nodes, told, conductor, unfolded, awake, sessionId, selectedPaneId],
   );
   const groups = useMemo(
     () =>
@@ -516,6 +519,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                     client={conductorClient}
                                     orchestra={planned}
                                     onClose={() => setShut(planned.plan!.planId)}
+                                    onReasons={setWhy}
                                   />
                                 ))}
                             </>

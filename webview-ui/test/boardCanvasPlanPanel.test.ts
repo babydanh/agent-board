@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { OrchestraRoutePreview } from '../../core/src/orchestra.js';
-import { pressedMachines, pushLine } from '../src/company/canvas/planRows.js';
+import type { Orchestra, OrchestraRoutePreview } from '../../core/src/orchestra.js';
+import { pressedMachines, pushLine, withReasons } from '../src/company/canvas/planRows.js';
 
 const preview: OrchestraRoutePreview = {
   planId: 'p1',
@@ -24,5 +24,29 @@ describe('the press of a plan', () => {
     expect(pushLine({ ...preview, groups: [preview.groups[0]] })).toBe(
       'Không đẩy gì ra ngoài máy này.',
     );
+  });
+});
+
+describe('the cards of a waiting plan', () => {
+  const of = (id: string, planId: string, ...reasons: (string | undefined)[]) =>
+    ({
+      id,
+      plan: { planId },
+      jobs: reasons.map((reason, at) => ({ id: `j${at + 1}`, reason })),
+    }) as unknown as Orchestra;
+  const why = { planId: 'p1', of: { j1: 'còn chỗ', j2: 'nặng' } };
+
+  it('says where each part would go and why, before the press', () => {
+    const [planned, other] = withReasons(
+      [of('a', 'p1', undefined, 'Bạn chọn'), of('b', 'p2', undefined)],
+      why,
+    );
+    expect(planned?.jobs.map((job) => job.reason)).toEqual(['còn chỗ', 'Bạn chọn']);
+    expect(other?.jobs[0]?.reason).toBeUndefined();
+  });
+
+  it('leaves everything as it is while nothing was answered', () => {
+    const all = [of('a', 'p1', undefined)];
+    expect(withReasons(all, null)).toBe(all);
   });
 });
