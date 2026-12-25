@@ -391,6 +391,34 @@ describe('buildCanvas', () => {
     expect(shop?.items[0]).toMatchObject({ face: { selected: true } });
   });
 
+  it('folds the children of a finished conductor into the row of faces under its project', () => {
+    const job = (id: string, state: string) => ({ id, title: id, state, after: [], tail: [] });
+    const of = (state: string, ...states: string[]) =>
+      [
+        {
+          id: 'o',
+          name: 'Hoa Mi',
+          folder: 'V:/work/shop',
+          look: 0,
+          state,
+          jobs: states.map((one, at) => job(`j${at + 1}`, one)),
+          chat: [],
+        },
+      ] as unknown as Orchestra[];
+    const inSight = (extra: Partial<CanvasInput>) => {
+      const [shop] = build(extra);
+      return [shop?.items[0]?.children.length, shop?.resting.length, shop?.total];
+    };
+    const finished = of('idle', 'done', 'done');
+    expect(inSight({ conductors: finished })).toEqual([0, 2, 3]);
+    expect(inSight({ conductors: finished, unfolded: new Set(['shop']) })).toEqual([2, 0, 3]);
+    expect(inSight({ conductors: finished, conductorOpen: 'job:o:j1' })).toEqual([2, 0, 3]);
+    // One that still needs the user, or works, keeps every card.
+    expect(inSight({ conductors: of('idle', 'done', 'failed') })).toEqual([2, 0, 3]);
+    expect(inSight({ conductors: of('idle', 'done', 'stopped') })).toEqual([2, 0, 3]);
+    expect(inSight({ conductors: of('running', 'done') })).toEqual([1, 0, 2]);
+  });
+
   it('groups conductors no Project holds by their own folder', () => {
     const conductor = (id: string, folder: string) =>
       ({

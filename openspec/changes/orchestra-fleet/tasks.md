@@ -192,8 +192,9 @@ and 375 (outside the repository).
   - Done: cause was both. Over the limit for real: the press let every part chosen for this computer start at once (`consent.rs` tests seen failing, 25 passed 3 failed, with the gate off). Counted twice elsewhere: parts in one session (`boardCanvasLoad.test.ts` seen failing 3 vs 2). `cargo test -p pa-orchestra -p pa-server` 547 passed, exit 0; clippy, tsc, eslint exit 0.
 - [ ] 7.17 The "Nhớ làm mặc định" box is drawn dark as the mock-up's. Criterion: picture
   - After: nothing
-- [ ] 7.18 A finished project folds into a row of little faces under its frame. Criterion: test and picture
+- [x] 7.18 A finished project folds into a row of little faces under its frame. Criterion: test and picture
   - After: nothing
+  - Done: a conductor with every child done folds them into the row the canvas already has for resting sessions; `boardCanvasModel.test.ts` seen failing, then vitest all passed, `tsc -b` and eslint exit 0. Pictures: see handoff.
 - [x] 7.19 No child process outlives the app after SIGTERM or SIGKILL; Windows noted as not checked. Criterion: a test with a real process
   - After: nothing
   - Done: Linux asks for SIGTERM when the app ends. `cargo test -p pa-os --test orphans` seen failing (2 failed) then 3 passed, exit 0; with the real `claude` against the mock API, after SIGTERM and after SIGKILL of the app no process was left under the test folders. Windows relies on the existing kill-on-close job, not checked; macOS is not covered for a forced kill.

@@ -517,13 +517,13 @@
 }
 .cv-edge {
   fill: none;
-  stroke: hsl(var(--face-hue) 70% 58%);
-  stroke-width: 3;
+  stroke: hsl(var(--face-hue) 45% 48%);
+  stroke-width: 2.5;
   stroke-linecap: round;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 .cv-wire[data-project='true'] .cv-edge {
-  stroke: var(--color-status-active);
+  stroke: color-mix(in srgb, var(--color-status-active) 60%, var(--color-panel));
 }
 .cv-wire[data-state='wait'] .cv-edge {
   stroke-width: 2;
@@ -1234,6 +1234,8 @@
   height: 17px;
   margin: 0;
   accent-color: var(--color-accent);
+  /* An unticked box too is drawn for a dark page, not as the browser's white one. */
+  color-scheme: dark;
 }
 .cv-dialog :is(input:not([type='checkbox']), select, textarea) {
   box-sizing: border-box;

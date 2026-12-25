@@ -689,6 +689,16 @@ function shown(
   return { kind: 'face', key: face.id, face, children: [...children, ...works] };
 }
 
+/** A conductor with nothing left to do keeps its card; its children wait in the row of faces. */
+function fold(conductor: CanvasItem, resting: CanvasFace[]): void {
+  if (conductor.kind !== 'face') return;
+  const done = conductor.face.mood === 'idle' && conductor.children.every(isDone);
+  if (done && conductor.children.length > 0) resting.push(...facesIn(conductor.children.splice(0)));
+}
+
+const isDone = (item: CanvasItem) =>
+  item.kind === 'face' && item.face.job?.state === 'done' && !item.face.selected;
+
 export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   const { state, nodes, selection } = input;
   const asking = pendingQuestionSessionIds(state);
@@ -774,6 +784,7 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
       .filter((conductor) => homeOf(conductor.folder) === draft)
       .map((conductor) => conductorItem(conductor, input.conductorOpen ?? null));
     faces.push(...facesIn(conductors));
+    if (!input.unfolded.has(group.id)) conductors.forEach((one) => fold(one, group.resting));
     group.items = [
       ...conductors,
       ...squads,

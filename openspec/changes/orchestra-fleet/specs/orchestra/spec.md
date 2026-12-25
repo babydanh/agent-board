@@ -214,3 +214,12 @@ The page SHALL show each child under an animal name fixed by its ids, with its t
 
 - **WHEN** a child's title says all there is to say of its task
 - **THEN** its card shows its name and, below, the title once
+
+### Requirement: Finished work folds away
+
+A conductor whose children are all done SHALL keep its own card and fold the children into the row of small faces of its project.
+
+#### Scenario: The last child finishes
+
+- **WHEN** a conductor rests and every child is done
+- **THEN** its children show as small faces under the project, and come back when the row is opened or one is chosen
