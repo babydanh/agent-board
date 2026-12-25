@@ -128,6 +128,25 @@ describe('buildCanvas', () => {
     expect(sight({ conductors, unfolded: new Set(['shop']) })[1]).toBe(0);
   });
 
+  it('names a herdr session by its agent, else its folder, never by its first command', () => {
+    const state = emptyCompanyState();
+    const title = 'Phiên mới cho dự án shop';
+    state.herdr.agents = [
+      agent('p1', { cwd: 'V:/work/shop/api', title }),
+      agent('p2', { cwd: 'V:/work/shop/web', title, name: 'thợ web' }),
+    ];
+    const [shop] = build({ state });
+    expect(names(shop?.items ?? []).sort()).toEqual(['api', 'thợ web']);
+    // The same for a session the tree lists with that pane.
+    const listed = node('n1', 'session', 'shop-folder', {
+      name: title,
+      state: 'running',
+      herdrPaneId: 'p1',
+    });
+    const [again] = build({ state, nodes: [...tree, listed] });
+    expect(names(again?.items ?? []).sort()).toEqual(['api', 'thợ web']);
+  });
+
   it('frames a conductor by its own folder, not by the workspace above it', () => {
     const at = (id: string, folder: string) =>
       ({

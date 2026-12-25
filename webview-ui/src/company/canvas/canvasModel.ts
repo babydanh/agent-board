@@ -229,6 +229,23 @@ function boardSessionOf(state: CompanyViewState, node: ProjectTreeNode) {
   return id === undefined ? undefined : state.sessions[id];
 }
 
+/**
+ * A herdr session goes by its agent's name, else its folder's: a title is mostly the first command
+ * typed into it.
+ */
+function herdrName(agent: HerdrAgent): string {
+  const folder = (agent.cwd ?? agent.worktreeRoot)?.split(/[\\/]/).filter(Boolean).at(-1);
+  return agent.name?.trim() || folder || herdrAgentLabel(agent);
+}
+
+/** The tree's name for a session, unless that is only its first command or a code. */
+function listedName(node: ProjectTreeNode, agent: HerdrAgent | undefined): string {
+  const shown = sessionDisplayName(node);
+  if (agent === undefined) return shown;
+  const given = shown !== agent.title?.trim() && !isIdName(node.name, node.sessionId);
+  return given ? shown : herdrName(agent);
+}
+
 function nodeFace(
   state: CompanyViewState,
   branch: ProjectTreeBranch,
@@ -239,13 +256,14 @@ function nodeFace(
   const pane = paneOfNode(node);
   const session = boardSessionOf(state, node);
   const asks = session !== undefined && asking.has(session.id);
+  const agent = state.herdr.agents.find((one) => one.paneId === pane);
   const live =
     (pane === undefined ? null : paneActivity(state.herdr.screens[pane]?.text)) ??
     (session === undefined ? null : latestLogLine(state.sessionLogs[session.id]?.entries ?? []));
   return {
     id: node.id,
     subject: { kind: 'node', node, ...(folderPath === undefined ? {} : { folderPath }) },
-    name: sessionDisplayName(node),
+    name: listedName(node, agent),
     mood: asks ? 'waiting' : sessionFaceMood(node),
     hue: sessionFaceHue(node.sessionId ?? node.id),
     cloud: parseCloudNodeId(node.id) !== null,
@@ -278,7 +296,7 @@ function paneFace(state: CompanyViewState, agent: HerdrAgent, chosen: string | n
   return {
     id: `herdr:${agent.paneId}`,
     subject: { kind: 'herdr', paneId: agent.paneId },
-    name: herdrAgentLabel(agent),
+    name: herdrName(agent),
     mood: MOOD_BY_TONE[tone],
     hue: sessionFaceHue(agent.sessionId ?? agent.paneId),
     cloud: false,
