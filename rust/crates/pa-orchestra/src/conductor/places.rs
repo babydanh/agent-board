@@ -143,7 +143,8 @@ impl Conductor {
             }
             let job = self.jobs.iter().find(|job| &job.wire.title == title);
             let reason = job.and_then(|job| job.wire.reason.as_deref());
-            reason.is_some_and(|reason| reason.starts_with("Bạn"))
+            // Only a part the user moved: the saved setting "only this computer" still waits.
+            reason.is_some_and(|reason| reason.starts_with("Bạn chọn"))
         };
         let chosen = self.mode.as_deref() == Some("home") || titles.iter().all(by_hand);
         self.places.short && (titles.is_empty() || !chosen)

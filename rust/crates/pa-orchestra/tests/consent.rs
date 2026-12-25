@@ -822,6 +822,19 @@ fn the_users_own_choice_of_this_computer_wins_over_memory() {
 }
 
 #[test]
+fn only_this_computer_as_the_saved_setting_does_not_pass_memory() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let plan = plan_id(&c);
+    let id = job(&c, "Sửa lỗi").id;
+    let why = (id, String::new(), "Bạn để chỉ máy nhà".to_owned());
+    c.approve(&plan, &[why], 2).unwrap();
+    c.set_home_short(true);
+    let answer = asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "deny");
+}
+
+#[test]
 fn a_part_that_failed_on_another_machine_is_told_to_the_conductor_too() {
     let (mut c, _, id) = pressed();
     c.remote(&there(&id, JobState::Run, "a"), 4);
