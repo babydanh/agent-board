@@ -184,7 +184,7 @@ export function Surface({
           {children}
         </div>
       </div>
-      <div className="zoom">
+      <div className="zoom" data-held={camera.held}>
         <button type="button" className="ic" aria-label="Thu nhỏ" onClick={() => zoomBy(ZOOM_OUT)}>
           <Icon name="minus" />
         </button>

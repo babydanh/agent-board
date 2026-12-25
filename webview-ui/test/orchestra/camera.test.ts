@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Camera, camera, groundStep,START } from '../../src/orchestra/camera.js';
+import { type Camera, camera, groundStep, START } from '../../src/orchestra/camera.js';
 
 const size = { width: 1376, height: 824 };
 const small = { type: 'fit', box: { width: 888, height: 300 }, reserved: 82, list: false } as const;

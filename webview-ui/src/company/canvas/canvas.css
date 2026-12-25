@@ -804,12 +804,16 @@
     width: auto;
     translate: none;
   }
-  /* The mock-up has none on a phone: quiet, low on the right, clear of the frames' names. */
   .board-canvas .zoom {
-    right: 8px;
-    bottom: 72px;
+    top: 10px;
+    right: 10px;
+    bottom: auto;
     left: auto;
-    background: transparent;
+    flex-direction: row;
+  }
+  /* The mock-up has none on a phone: they come once the picture was moved, when "fit" is of use. */
+  .board-canvas .zoom[data-held='false'] {
+    display: none;
   }
 }
 
