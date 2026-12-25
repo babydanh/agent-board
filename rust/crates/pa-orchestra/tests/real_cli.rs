@@ -511,7 +511,11 @@ async fn a_real_conductor_hands_a_one_line_job_to_a_subagent() {
             break found;
         }
         let now = service.orchestra("o1").unwrap();
-        assert_ne!(now.state, OrchestraState::SignedOut, "claude is not signed in here");
+        assert_ne!(
+            now.state,
+            OrchestraState::SignedOut,
+            "claude is not signed in here"
+        );
         let next = tokio::time::timeout_at(end, changes.changed()).await;
         assert!(next.is_ok(), "{now:#?}");
     };
