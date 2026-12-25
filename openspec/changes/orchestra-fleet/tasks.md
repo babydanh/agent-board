@@ -215,3 +215,13 @@ and 375 (outside the repository).
 - [ ] 7.25 A hidden or minimized window: nothing moves, nothing is polled; WebView2 memory level Low while minimized
   - Done in the page: timers that ask the engine skip a hidden window (`whileSeen`), effects are not played. Closing the window already destroys the webview and keeps the engine, and `waiting.rs` still notifies. NOT done: `MemoryUsageTargetLevel`, which needs a COM call in `unsafe` code of the Windows-only desktop app; the workspace forbids `unsafe` there and it cannot be built on this machine.
 
+## Light on memory, sleeps by itself, works with the cloud (NGU.md)
+- [ ] 8.1 A conductor with nothing to do here sleeps (also while cloud parts work), says "ngủ", reading does not wake it, a message resumes. Criterion: red tests
+- [ ] 8.2 News from other machines: one wake, batched, kept over a restart. Criterion: red tests
+- [ ] 8.3 At most 3 conductor programs at once (Settings). Criterion: red tests
+- [ ] 8.4 Free memory in route.rs, threshold in Settings (4 GB). Criterion: red tests
+- [ ] 8.5 Lean or full tool set per conductor, names only; memory of both trees measured. Criterion: red tests and numbers
+- [ ] 8.6 One conductor, one part here and two on fake machines, messages, a lost machine, merge only on consent, nothing left running. Criterion: test
+- [ ] 8.7 Tidy: "Phiên để yên lâu" with "Cho ngủ". Criterion: red tests
+- [ ] 8.8 Acceptance here: 3 conductors of 3 children each, two minutes after they end no claude process is left. Criterion: the count
+
