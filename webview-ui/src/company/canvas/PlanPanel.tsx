@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orchestra.js';
 import type { Command, OrchestraClient } from '../../orchestra/client.js';
-import { type PlanReasons, pressedMachines, reasonsOf } from './planRows.js';
+import { type PlanReasons, pressedMachines, previewKey, reasonsOf } from './planRows.js';
 import { PlanView } from './PlanView.js';
 import { useRoute } from './route.js';
 
@@ -67,7 +67,7 @@ export function PlanPanel({ client, orchestra, onClose, onReasons }: Props) {
   // Nor does it outlive a change of where work runs or of a machine's switch.
   const route = useRoute();
   const where = `${route?.mode} ${JSON.stringify(route?.slots)}`;
-  const asked = `${plan.planId} ${plan.parts.map((part) => part.jobId).join()} ${where}`;
+  const asked = previewKey(plan, where, client.getState().connection);
   const { preview, error, chosen, fresh, move, refresh } = usePreview(client, orchestra.id, asked);
   useEffect(() => {
     if (preview) onReasons(reasonsOf(preview));

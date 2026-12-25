@@ -42,3 +42,13 @@ export function pushLine({ groups }: OrchestraRoutePreview): string {
     ? 'Không đẩy gì ra ngoài máy này.'
     : `Chạy sẽ đẩy ${branches.length} nhánh: ${branches.join(', ')}. Không đụng main.`;
 }
+
+/** What a preview was asked about; a new key asks again. The line's state is part of it: an ask
+ *  lost with the line is made again when the line is back. */
+export function previewKey(
+  plan: { planId: string; parts: readonly { jobId: string }[] },
+  where: string,
+  connection: string,
+): string {
+  return `${plan.planId} ${plan.parts.map((part) => part.jobId).join()} ${where} ${connection}`;
+}

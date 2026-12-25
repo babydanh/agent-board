@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../core/src/orchestra.js';
+import { previewKey } from '../src/company/canvas/planRows.js';
 import { pressedMachines, pushLine, withReasons } from '../src/company/canvas/planRows.js';
 
 const preview: OrchestraRoutePreview = {
@@ -48,5 +49,19 @@ describe('the cards of a waiting plan', () => {
   it('leaves everything as it is while nothing was answered', () => {
     const all = [of('a', 'p1', undefined)];
     expect(withReasons(all, null)).toBe(all);
+  });
+});
+
+describe('when the plan panel asks again where the parts would run', () => {
+  const plan = { planId: 'p', parts: [{ jobId: 'a' }, { jobId: 'b' }] };
+
+  it('asks again when the line to the engine reopens after a preview was lost', () => {
+    expect(previewKey(plan, 'auto', 'lost')).not.toBe(previewKey(plan, 'auto', 'open'));
+  });
+
+  it('asks again when a part is taken out or where work runs changes', () => {
+    const fewer = { planId: 'p', parts: [{ jobId: 'a' }] };
+    expect(previewKey(fewer, 'auto', 'open')).not.toBe(previewKey(plan, 'auto', 'open'));
+    expect(previewKey(plan, 'home', 'open')).not.toBe(previewKey(plan, 'auto', 'open'));
   });
 });
