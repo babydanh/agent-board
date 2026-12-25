@@ -42,9 +42,10 @@ import {
 import type { CanvasPrefs } from './canvasPrefs.js';
 import { gateLabel, wireInto } from './canvasWires.js';
 import { type ChildAction, ChildCard } from './ChildCard.js';
+import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { HOME_NAME } from './machines.js';
-import { useMotion } from './motion.js';
+import { flowAffords, useMotion } from './motion.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
@@ -296,6 +297,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     [layout],
   );
   useMotion(world, layout.items, parents);
+  useEffectsOf(world, layout.items, props.orchestras);
   const faces = useMemo(
     () =>
       new Map(
@@ -465,6 +467,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ? 'run'
       : 'wait';
   };
+  const flowing = flowAffords(props.orchestras);
   const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
     const state = stateOf(group, edge);
     const hue = hues.get(edge.to) ?? 0;
@@ -478,7 +481,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hue } as CSSProperties}
       >
         <path {...ends} className="cv-edge" />
-        {state === 'run' && (
+        {state === 'run' && flowing && (
           <>
             <path {...ends} className="cv-edge cv-edge--flow" />
             <circle className="cv-dot" r={DOT_RADIUS}>

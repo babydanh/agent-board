@@ -1871,3 +1871,64 @@
   color: var(--color-text-muted);
   font-size: 12px;
 }
+
+/* What flies between two cards, in the world's own places. */
+.cv-flyer,
+.cv-bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.cv-flyer {
+  width: 22px;
+  height: 22px;
+  margin: -11px;
+  background: var(--color-status-active);
+  border-radius: 7px;
+  box-shadow: 0 0 24px var(--color-status-active);
+}
+.cv-flyer--back {
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  background: var(--color-status-success);
+  border-radius: 50%;
+  box-shadow: 0 0 18px var(--color-status-success);
+}
+.cv-flyer--letter {
+  height: 16px;
+  margin-top: -8px;
+  background:
+    linear-gradient(to bottom right, transparent 49%, var(--color-bg) 50%, transparent 56%),
+    linear-gradient(to bottom left, transparent 49%, var(--color-bg) 50%, transparent 56%),
+    var(--color-accent-bright);
+  background-size:
+    50% 60%,
+    50% 60%,
+    100% 100%;
+  background-position:
+    left top,
+    right top,
+    left top;
+  background-repeat: no-repeat;
+  border-radius: 4px;
+  box-shadow: 0 0 18px var(--color-accent);
+}
+.cv-bubble {
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: 300px;
+  max-height: 6.5em;
+  padding: 8px 12px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--color-bg);
+  overflow-wrap: anywhere;
+  background: var(--color-accent-bright);
+  border-radius: 4px 14px 14px;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--color-well) 70%, transparent);
+}

@@ -7,6 +7,8 @@
 import { gsap } from 'gsap';
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 
+import type { Orchestra } from '../../../../core/src/orchestra.js';
+
 interface Point {
   x: number;
   y: number;
@@ -30,6 +32,29 @@ interface Leaving {
 
 const SECONDS = 0.35;
 const EASE = 'power2.out';
+/** Children leave their conductor one after another, this far apart; past the last turn, at once. */
+const STAGGER = 0.07;
+const TURNS = 6;
+export const TOTAL_SECONDS = SECONDS + TURNS * STAGGER;
+const ease = gsap.parseEase(EASE);
+
+/** Whose turn each appearing card has. */
+export function turnsOf(moves: readonly Move[]): Map<string, number> {
+  return new Map(moves.filter((move) => move.appears).map((move, i) => [move.key, i]));
+}
+
+/** How far a card with that turn has come, `elapsed` seconds in. */
+export function progressOf(elapsed: number, turn: number): number {
+  const own = (elapsed - Math.min(turn, TURNS) * STAGGER) / SECONDS;
+  if (own <= 0) return 0;
+  return own >= 1 ? 1 : ease(own);
+}
+
+/** Running dots and dashes repaint the whole layer of wires: past this many live wires they stand. */
+const FLOW_MOST = 12;
+
+export const flowAffords = (orchestras: readonly Orchestra[]): boolean =>
+  orchestras.flatMap((one) => one.jobs).filter((job) => job.state === 'run').length <= FLOW_MOST;
 
 /** Where the cards stand and which card each one hangs from. */
 interface Picture {
@@ -81,7 +106,7 @@ export function wireTransform(drawn: Ends, now: Ends): string {
 
 export const stands = (reduced: boolean, hidden: boolean) => reduced || hidden;
 
-const quiet = () =>
+export const quiet = () =>
   stands(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, document.hidden);
 
 type Cards = Map<string, HTMLElement>;
@@ -97,25 +122,30 @@ function wiresOf(root: Element, moves: Map<string, Move>, parents: ReadonlyMap<s
   });
 }
 
-/** Puts everything `t` of the way, 0 being the old picture; returns how to take the styles off. */
+/** Puts everything where it is `elapsed` seconds in; past `TOTAL_SECONDS` no style is left. */
 function frame(cards: Cards, moves: Map<string, Move>, wires: ReturnType<typeof wiresOf>) {
-  return (t: number) => {
-    const left = 1 - t;
+  const turns = turnsOf([...moves.values()]);
+  const leftOf = (move?: Move) => (move ? 1 - progressOf(elapsedNow, turns.get(move.key) ?? 0) : 0);
+  let elapsedNow = 0;
+  return (elapsed: number) => {
+    elapsedNow = elapsed;
     for (const move of moves.values()) {
       const card = cards.get(move.key);
       if (!card) continue;
+      const left = leftOf(move);
       card.style.transform = left ? `translate(${move.dx * left}px, ${move.dy * left}px)` : '';
-      if (move.appears) card.style.opacity = left ? String(t) : '';
+      if (move.appears) card.style.opacity = left ? String(1 - left) : '';
     }
     for (const { path, drawn, child, parent } of wires) {
-      const at = (point: Point, move?: Move) => ({
-        x: point.x + (move?.dx ?? 0) * left,
-        y: point.y + (move?.dy ?? 0) * left,
-      });
+      const at = (point: Point, move?: Move) => {
+        const left = leftOf(move);
+        return { x: point.x + (move?.dx ?? 0) * left, y: point.y + (move?.dy ?? 0) * left };
+      };
       const now = { from: at(drawn.from, parent), to: at(drawn.to, child) };
-      if (left) path.setAttribute('transform', wireTransform(drawn, now));
+      const moving = leftOf(child) || leftOf(parent);
+      if (moving) path.setAttribute('transform', wireTransform(drawn, now));
       else path.removeAttribute('transform');
-      if (child?.appears) path.style.opacity = left ? String(t) : '';
+      if (child?.appears) path.style.opacity = moving ? String(1 - leftOf(child)) : '';
     }
   };
 }
@@ -169,12 +199,17 @@ export function useMotion(
     const run = { t: 0 };
     draw(0);
     const tween = moves.size
-      ? gsap.to(run, { t: 1, duration: SECONDS, ease: EASE, onUpdate: () => draw(run.t) })
+      ? gsap.to(run, {
+          t: TOTAL_SECONDS,
+          duration: TOTAL_SECONDS,
+          ease: 'none',
+          onUpdate: () => draw(run.t),
+        })
       : null;
     // A newer layout, or leaving the page, ends this one where it was going.
     return () => {
       tween?.kill();
-      draw(1);
+      draw(TOTAL_SECONDS);
       for (const ghost of ghosts) {
         ghost.tween.kill();
         ghost.remove();
