@@ -31,7 +31,6 @@ const MODES = [
   ['home', 'Máy nhà'],
   ['cloud', 'Cloud'],
 ] as const;
-const LIMITS = [1, 2, 3];
 
 function Machine({ row, route }: { row: MachineRow; route: Route }) {
   const { slot, running, waiting } = row;
@@ -44,18 +43,6 @@ function Machine({ row, route }: { row: MachineRow; route: Route }) {
       <Icon name={slot.machine ? 'cloud' : 'monitor'} />
       <b>{name}</b>
       <em>{loadOf(slot.on, running, slot.limit)}</em>
-      <select
-        className="cv-limit"
-        aria-label={`Số con cùng lúc trên ${name}`}
-        value={slot.limit}
-        onChange={(event) => route.flip({ ...slot, limit: Number(event.target.value) })}
-      >
-        {LIMITS.map((limit) => (
-          <option key={limit} value={limit}>
-            tối đa {limit}
-          </option>
-        ))}
-      </select>
       <Switch
         on={slot.on}
         label={`${slot.on ? 'Tắt' : 'Bật'} ${name}`}

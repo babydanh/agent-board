@@ -4,6 +4,7 @@ import { type ReactNode, useLayoutEffect, useRef } from 'react';
 
 import type { OrchestraClient } from '../../orchestra/client.js';
 import { ClientContext } from '../../orchestra/hooks.js';
+import { Icon } from '../components/Icon.js';
 
 interface Props {
   /** What Orchestra's own parts inside talk through. */
@@ -33,7 +34,7 @@ export function Dialog({ client, title, onClose, children }: Props) {
         <header>
           <h2>{title}</h2>
           <button type="button" aria-label="Đóng" onClick={onClose}>
-            ×
+            <Icon name="close" />
           </button>
         </header>
         {children}

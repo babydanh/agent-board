@@ -561,6 +561,8 @@ export interface OrchestraRequests {
     params: NoParams;
     reply: { machines: OrchestraMachineSlot[]; mode?: string };
   };
+  /** Whether the origin of the project at 'folder' answers. Asked, never pushed to. */
+  'route.ready': { params: { folder: string }; reply: { github: boolean } };
   /** Where new parts run for every conductor that did not say: "", "home" or "cloud". */
   'route.mode': { params: { mode: string }; reply: null };
   'route.switch': { params: OrchestraMachineSlot; reply: null };

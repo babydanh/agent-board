@@ -52,6 +52,7 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'route.move': true,
   'route.mode': true,
   'tree.graph': true,
+  'route.ready': true,
   'tree.diff': true,
 };
 const TOPICS: Record<keyof OrchestraTopics, true> = {

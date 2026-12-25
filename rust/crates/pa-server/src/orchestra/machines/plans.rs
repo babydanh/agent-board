@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::route::{
-    Allow, Ask, Group, HOME, Mode, Move, Preview, Run, Settings, Slot,
+    Allow, Ask, Group, HOME, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
 };
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
 
-use super::cloud::{Fleet, Project, Service, is_name};
+use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::parts::{self, Part, Parts, Stage, Wanted};
 use super::route::{Choice, Place, Placed, route};
 use crate::orchestra::feature::{
@@ -465,6 +465,11 @@ impl Routes {
                 Ok(Value::Null)
             }
             "route.settings" => data(self.settings().await),
+            "route.ready" => {
+                let Ready { folder } = request.params()?;
+                let github = reachable(Path::new(&folder)).await;
+                data(Readiness { github })
+            }
             "route.switch" => {
                 self.switch(request.params()?)?;
                 self.follow_soon();

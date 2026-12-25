@@ -2,7 +2,7 @@
  * NewSession: the dialog that starts a session: a project, the first task, which program and model.
  */
 
-import { type FormEvent, useEffect, useReducer, useState } from 'react';
+import { type CSSProperties, type FormEvent, useEffect, useReducer, useState } from 'react';
 
 import type {
   Orchestra,
@@ -11,8 +11,11 @@ import type {
 } from '../../../../core/src/orchestra.js';
 import { useAccounts } from '../../orchestra/accounts/useAccounts.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
+import { ClientContext, useTopic } from '../../orchestra/hooks.js';
 import { Slot } from '../../orchestra/slots.js';
 import { folderName } from '../../orchestra/view.js';
+import { Icon } from '../components/Icon.js';
+import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { Dialog } from './Dialog.js';
 import {
   CLAUDE_MODELS,
@@ -24,6 +27,8 @@ import {
   startForm,
   suggestedName,
 } from './newSession.js';
+import { Seg } from './Seg.js';
+import { whereOptions } from './where.js';
 
 interface Props {
   client: OrchestraClient;
@@ -80,7 +85,7 @@ function useCreate(props: Props, form: SessionForm, defaults: OrchestraDefaults 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (state.busy) return;
-    const command = createCommand(form);
+    const command = createCommand(form, suggestedName(orchestras));
     if (typeof command === 'string') return setState({ busy: false, error: command });
     const known = new Set(client.getState().orchestras.map((one) => one.id));
     setState({ busy: true, error: '' });
@@ -91,141 +96,170 @@ function useCreate(props: Props, form: SessionForm, defaults: OrchestraDefaults 
 }
 
 interface FieldsProps {
+  client: OrchestraClient;
   form: SessionForm;
   engines: readonly OrchestraEngineInfo[];
   dispatch: (action: FormAction) => void;
 }
 
-function Program({ form, engines, dispatch }: FieldsProps) {
+const ENGINES = [
+  { value: 'claude', label: 'Claude Code' },
+  { value: 'omp', label: 'omp' },
+];
+
+/** The program, its model and account, and where its children run. */
+function Program({ client, form, engines, dispatch }: FieldsProps) {
   const accounts = useAccounts(form.engine)?.accounts ?? [];
+  const { data } = useTopic('route', {});
   const note = engines.find((one) => one.id === form.engine)?.note;
+  const set = (field: 'engine' | 'model' | 'account' | 'mode') => (value: string) =>
+    dispatch({ type: 'set', field, value });
+  const programs = engines.map((one) => ({
+    value: one.id,
+    label: one.name,
+    disabled: !one.installed,
+  }));
+  const machines = (data?.machines ?? []).filter((slot) => slot.machine !== '' && slot.on);
   return (
-    <>
-      <div className="cv-fields">
-        <label>
-          Chạy bằng
-          <select
+    <ClientContext value={client}>
+      <div className="cv-two">
+        <div className="cv-field">
+          Agent
+          <Seg
+            label="Agent"
+            options={programs.length > 0 ? programs : ENGINES}
             value={form.engine}
-            onChange={(e) => dispatch({ type: 'set', field: 'engine', value: e.target.value })}
-          >
-            {engines.map((one) => (
-              <option key={one.id} value={one.id} disabled={!one.installed}>
-                {one.name}
+            onChange={set('engine')}
+          />
+        </div>
+        {form.engine === 'claude' && (
+          <div className="cv-field">
+            Model
+            <Seg label="Model" options={CLAUDE_MODELS} value={form.model} onChange={set('model')} />
+          </div>
+        )}
+      </div>
+      <div className="cv-field">
+        Chạy ở
+        <Seg
+          label="Chạy ở"
+          options={whereOptions(machines.map((slot) => slot.machine))}
+          value={form.mode}
+          onChange={set('mode')}
+        />
+      </div>
+      {accounts.length > 1 && (
+        <label>
+          Tài khoản
+          <select value={form.account} onChange={(e) => set('account')(e.target.value)}>
+            <option value="">Đang đăng nhập</option>
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.name}
               </option>
             ))}
           </select>
         </label>
-        {form.engine === 'claude' && (
-          <label>
-            Model
-            <select
-              value={form.model}
-              onChange={(e) => dispatch({ type: 'set', field: 'model', value: e.target.value })}
-            >
-              {CLAUDE_MODELS.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {accounts.length > 1 && (
-          <label>
-            Tài khoản
-            <select
-              value={form.account}
-              onChange={(e) => dispatch({ type: 'set', field: 'account', value: e.target.value })}
-            >
-              <option value="">Đang đăng nhập</option>
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </div>
+      )}
       {note && <small>{note}</small>}
+    </ClientContext>
+  );
+}
+
+/** The Projects to choose from, and a path for any other folder. */
+function Folders({
+  folders,
+  form,
+  dispatch,
+}: Omit<FieldsProps, 'client' | 'engines'> & {
+  folders: readonly string[];
+}) {
+  // With no Project to press, the path is the only way.
+  const [typing, setTyping] = useState(folders.length === 0);
+  const setFolder = (path: string) => dispatch({ type: 'set', field: 'folder', value: path });
+  return (
+    <>
+      <div className="cv-chips" role="group" aria-label="Dự án">
+        {folders.map((path) => (
+          <button
+            key={path}
+            type="button"
+            title={path}
+            aria-pressed={form.folder === path}
+            style={{ '--face-hue': sessionFaceHue(path) } as CSSProperties}
+            onClick={() => setFolder(path)}
+          >
+            <Icon name="folder" />
+            {folderName(path)}
+          </button>
+        ))}
+        <button type="button" aria-expanded={typing} onClick={() => setTyping((old) => !old)}>
+          + Thư mục
+        </button>
+      </div>
+      {typing && (
+        <span className="cv-beside">
+          <input
+            value={form.folder}
+            onChange={(e) => setFolder(e.target.value)}
+            aria-label="Thư mục dự án"
+            placeholder="Đường dẫn thư mục dự án"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <Slot name="folder" props={{ engine: form.engine, setFolder }} />
+        </span>
+      )}
     </>
   );
 }
 
 function Body(props: Props) {
-  const { client, orchestras, folders, folder, onClose } = props;
-  const [form, dispatch] = useReducer(formReducer, null, () =>
-    startForm(suggestedName(orchestras), folder ?? ''),
-  );
+  const { client, orchestras, folders, folder } = props;
+  const [form, dispatch] = useReducer(formReducer, null, () => startForm('', folder ?? ''));
   const { engines, defaults } = useSetup(client, dispatch);
   const create = useCreate(props, form, defaults);
-  const set = (field: 'name' | 'folder' | 'task') => (e: { target: { value: string } }) =>
+  const set = (field: 'name' | 'task') => (e: { target: { value: string } }) =>
     dispatch({ type: 'set', field, value: e.target.value });
   return (
     <form onSubmit={(event) => void create.submit(event)}>
-      {folders.length > 0 && (
-        <div className="cv-chips" role="group" aria-label="Dự án">
-          {folders.map((path) => (
-            <button
-              key={path}
-              type="button"
-              title={path}
-              aria-pressed={form.folder === path}
-              onClick={() => dispatch({ type: 'set', field: 'folder', value: path })}
-            >
-              {folderName(path)}
-            </button>
-          ))}
-        </div>
-      )}
-      <label>
-        Thư mục dự án
-        <span className="cv-beside">
-          <input
-            value={form.folder}
-            onChange={set('folder')}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Slot
-            name="folder"
-            props={{
-              engine: form.engine,
-              setFolder: (path) => dispatch({ type: 'set', field: 'folder', value: path }),
-            }}
-          />
-        </span>
-      </label>
-      <label>
-        Việc đầu tiên
-        <textarea rows={3} value={form.task} onChange={set('task')} placeholder="Có thể để trống" />
-      </label>
-      <Program form={form} engines={engines} dispatch={dispatch} />
+      <Folders folders={folders} form={form} dispatch={dispatch} />
+      <textarea
+        rows={3}
+        value={form.task}
+        onChange={set('task')}
+        aria-label="Việc đầu tiên"
+        placeholder="Ví dụ: làm trang đặt sân, có lịch và thanh toán"
+      />
+      <Program client={client} form={form} engines={engines} dispatch={dispatch} />
       <label>
         Tên
-        <input value={form.name} onChange={set('name')} maxLength={16} autoComplete="off" />
-      </label>
-      <label className="cv-check">
         <input
-          type="checkbox"
-          checked={form.remember}
-          onChange={(e) => dispatch({ type: 'remember', value: e.target.checked })}
+          value={form.name}
+          onChange={set('name')}
+          maxLength={16}
+          autoComplete="off"
+          placeholder={`Tự đặt, ví dụ ${suggestedName(orchestras)}`}
         />
-        Nhớ làm mặc định
       </label>
       {create.error && (
         <p className="cv-error" role="alert">
           {create.error}
         </p>
       )}
-      <div className="cv-dialog-actions">
-        <button type="button" onClick={onClose}>
-          Thôi
-        </button>
+      <footer>
+        <label className="cv-check">
+          <input
+            type="checkbox"
+            checked={form.remember}
+            onChange={(e) => dispatch({ type: 'remember', value: e.target.checked })}
+          />
+          Nhớ làm mặc định
+        </label>
         <button type="submit" className="primary" disabled={create.busy}>
           Tạo
         </button>
-      </div>
+      </footer>
     </form>
   );
 }

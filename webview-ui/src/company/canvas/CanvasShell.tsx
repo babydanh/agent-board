@@ -52,6 +52,7 @@ import { ConductorDock } from './ConductorDock.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
+import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
 import { RouteProvider } from './routeContext.js';
@@ -315,6 +316,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
 
   // With no session chosen the canvas writes to a conductor of what it shows.
   const [fullBox, setFullBox] = useState(false);
+  useNews(orchestras, prefs.notify);
   // The plan closed without an answer; it waits under a button.
   const [shut, setShut] = useState('');
   const chosenSession =
@@ -576,9 +578,23 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             onClose={() => setDialog(null)}
           />
         )}
-        {dialog === 'tidy' && <Tidy client={conductorClient} onClose={() => setDialog(null)} />}
+        {dialog === 'tidy' && (
+          <Tidy
+            client={conductorClient}
+            running={
+              orchestras.flatMap((one) => one.jobs).filter((job) => job.state === 'run').length
+            }
+            onClose={() => setDialog(null)}
+          />
+        )}
         {dialog === 'settings' && (
-          <Settings client={conductorClient} onClose={() => setDialog(null)} />
+          <Settings
+            client={conductorClient}
+            folder={focusFolder(state) ?? orchestras[0]?.folder ?? null}
+            notify={prefs.notify}
+            onNotify={(notify) => setPrefs((old) => ({ ...old, notify }))}
+            onClose={() => setDialog(null)}
+          />
         )}
       </div>
     </FaceIdsContext>

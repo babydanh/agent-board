@@ -68,6 +68,7 @@ fn check(name: &str, sample: &Value) {
         "route.move" => exchange::<route::Move, ()>(sample),
         "route.mode" => exchange::<route::Mode, ()>(sample),
         "route.allow" => exchange::<route::Allow, ()>(sample),
+        "route.ready" => exchange::<route::Ready, route::Readiness>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
         "library.read" => exchange::<library::Read, library::Text>(sample),

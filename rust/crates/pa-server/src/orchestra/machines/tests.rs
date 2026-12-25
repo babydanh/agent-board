@@ -380,3 +380,13 @@ fn an_address_is_shown_without_its_login() {
         assert_eq!(super::cloud::shown(address), shown, "{address}");
     }
 }
+
+#[tokio::test]
+async fn github_is_ready_only_when_the_origin_answers() {
+    let (root, origin, orchestra) = project();
+    let folder = Path::new(&orchestra.folder);
+    assert!(super::cloud::reachable(folder).await);
+    std::fs::remove_dir_all(origin).unwrap();
+    assert!(!super::cloud::reachable(folder).await);
+    std::fs::remove_dir_all(root).unwrap();
+}

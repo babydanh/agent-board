@@ -36,6 +36,16 @@ describe('the form of a new session', () => {
     expect(form.model).toBe('');
   });
 
+  it('takes the suggested name when none is typed, and says where the children run', () => {
+    expect(createCommand({ ...start, name: ' ', mode: 'cloud' }, 'Sơn ca')).toMatchObject({
+      name: 'Sơn ca',
+      mode: 'cloud',
+    });
+    expect(
+      remembered({ ...start, mode: 'home' }, { askPlan: true, keepAwake: true }),
+    ).toMatchObject({ mode: 'home' });
+  });
+
   it('makes the command, or says what is missing', () => {
     expect(createCommand({ ...start, name: ' ' })).toBe('Đặt tên cho phiên.');
     expect(createCommand({ ...start, folder: '' })).toBe('Chọn thư mục dự án.');
@@ -47,6 +57,7 @@ describe('the form of a new session', () => {
       model: 'opus',
       // "None" is sent: otherwise the server fills in what is remembered.
       account: '',
+      mode: '',
     });
   });
 

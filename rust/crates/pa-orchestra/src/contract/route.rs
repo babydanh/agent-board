@@ -85,6 +85,17 @@ pub struct Allow {
     pub branch: String,
 }
 
+/// Whether the origin of the project at `folder` answers; nothing is pushed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ready {
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Readiness {
+    pub github: bool,
+}
+
 /// Where new parts run, for every conductor that did not say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mode {

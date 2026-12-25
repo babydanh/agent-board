@@ -8,6 +8,7 @@ describe('canvas prefs', () => {
       view: 'kanban',
       camera: { x: -20, y: 4, k: 0.8, narrow: false },
       unfolded: ['a'],
+      notify: true,
     } as const;
     expect(parseCanvasPrefs(JSON.stringify(prefs))).toEqual(prefs);
   });

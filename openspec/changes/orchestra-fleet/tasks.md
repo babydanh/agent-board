@@ -159,9 +159,11 @@ and 375 (outside the repository).
   - After: 7.2
   - Done: `vitest run` exit 0 (182 files, 2081 tests; card markup tests seen red first), `tsc -b` exit 0, `eslint src test` exit 0.
 
-- [ ] 7.7 New session with "Chạy ở" and segmented buttons, placeholders, defaults filled in; settings with readiness rows per machine and GitHub and the limits; clean-up with faces and the explaining line; styled switches, no raw checkboxes or selects. Criterion: form reducer and markup tests
+- [x] 7.7 New session with "Chạy ở" and segmented buttons, placeholders, defaults filled in; settings with readiness rows per machine and GitHub and the limits; clean-up with faces and the explaining line; styled switches, no raw checkboxes or selects. Criterion: form reducer and markup tests
   - Files: `C/NewSession.tsx`, `C/Settings.tsx`, `C/Tidy.tsx`
   - After: 7.3
+  - Done: `vitest run` exit 0 (183 files, 2085 tests), `tsc -b` exit 0, `eslint src test` exit 0, `cargo test -p pa-server --lib machines` exit 0 (origin check), `cargo test -p pa-orchestra --test contract` exit 0, `cargo clippy -p pa-server -p pa-orchestra --all-targets -- -D warnings` exit 0.
+
 - [ ] 7.8 Git tree as drawn in the mock: trunk from "main" with a glow, organic branches coloured by branch, leaves on twigs (green added, amber changed, red deleted, outline uncommitted), bird houses for worktrees lit when a session works there, branch labels with file count, plus/minus and the session; branches grown from a branch hang from it; search, legend, zoom and fit; the other ledger tabs and counters reachable without taking the tree's space. Criterion: pure geometry tests
   - Files: `C/tree/`
   - After: nothing

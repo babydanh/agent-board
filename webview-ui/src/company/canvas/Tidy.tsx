@@ -3,15 +3,19 @@
  * and the server judges it again before removing.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useState } from 'react';
 
 import type { OrchestraLeftover } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
+import { sessionFaceHue } from '../projects/projectTreeView.js';
+import { SessionFace } from '../projects/SessionFace.js';
 import { Dialog } from './Dialog.js';
 import { removeLabel, sizeText, splitLeftovers } from './tidy.js';
 
 interface Props {
   client: OrchestraClient;
+  /** Children still working, which a clean-up never touches. */
+  running: number;
   onClose: () => void;
 }
 
@@ -58,19 +62,27 @@ function useTidy(client: OrchestraClient) {
 
 function Row({ item, children }: { item: OrchestraLeftover; children?: React.ReactNode }) {
   return (
-    <li title={item.path}>
+    <li
+      title={[item.project, item.branch, item.path].filter(Boolean).join('\n')}
+      data-kept={children === undefined}
+    >
       {children}
-      <span className="cv-left-title">{item.title}</span>
+      <span
+        className="cv-wall-face"
+        style={{ '--face-hue': sessionFaceHue(item.path) } as CSSProperties}
+      >
+        <SessionFace mood="idle" hue={sessionFaceHue(item.path)} />
+      </span>
+      <span className="cv-left-title">
+        <b>{item.title}</b>
+        <small>{item.reason}</small>
+      </span>
       <span className="cv-left-size">{item.bytes === undefined ? '' : sizeText(item.bytes)}</span>
-      <small>
-        {item.project}
-        {item.branch ? ` · ${item.branch}` : ''} · {item.reason}
-      </small>
     </li>
   );
 }
 
-export function Tidy({ client, onClose }: Props) {
+export function Tidy({ client, running, onClose }: Props) {
   const { items, spared, busy, message, toggle, remove } = useTidy(client);
   const { removable, kept } = splitLeftovers(items ?? []);
   const chosen = removable.filter((item) => !spared.has(item.path));
@@ -105,23 +117,22 @@ export function Tidy({ client, onClose }: Props) {
           </ul>
         </section>
       )}
+      <p className="cv-left-note">
+        Xoá worktree và nhánh đã gộp. Lịch sử chat vẫn giữ.
+        {running > 0 && ` ${running} con đang chạy không bị đụng.`}
+      </p>
       <p role="status" className="cv-left-message">
         {message}
       </p>
       <div className="cv-dialog-actions">
-        <button type="button" onClick={onClose}>
-          Đóng
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || chosen.length === 0}
+          onClick={() => void remove(chosen.map((item) => item.path))}
+        >
+          {removeLabel(chosen)}
         </button>
-        {removable.length > 0 && (
-          <button
-            type="button"
-            className="primary"
-            disabled={busy || chosen.length === 0}
-            onClick={() => void remove(chosen.map((item) => item.path))}
-          >
-            {removeLabel(chosen)}
-          </button>
-        )}
       </div>
     </Dialog>
   );

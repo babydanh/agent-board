@@ -78,6 +78,14 @@
       },
       "reply": null
     },
+    "route.ready": {
+      "params": {
+        "folder": "/work/shop"
+      },
+      "reply": {
+        "github": true
+      }
+    },
     "route.allow": {
       "params": {
         "id": "o1",

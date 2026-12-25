@@ -13,11 +13,18 @@ export interface CanvasPrefs {
    */
   camera: { x: number; y: number; k: number; narrow: boolean } | null;
   unfolded: readonly string[];
+  /** Tell of a child that ended while the page is out of sight. */
+  notify: boolean;
 }
 
 const VIEWS = ['canvas', 'kanban', 'text'] as const;
 
-export const DEFAULT_PREFS: CanvasPrefs = { view: 'canvas', camera: null, unfolded: [] };
+export const DEFAULT_PREFS: CanvasPrefs = {
+  view: 'canvas',
+  camera: null,
+  unfolded: [],
+  notify: false,
+};
 
 function parseCamera(value: unknown): CanvasPrefs['camera'] {
   if (typeof value !== 'object' || value === null) return null;
@@ -34,6 +41,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
       view: VIEWS.find((view) => view === value?.['view']) ?? 'canvas',
       camera: parseCamera(value?.['camera']),
       unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
+      notify: value?.['notify'] === true,
     };
   } catch {
     return DEFAULT_PREFS;

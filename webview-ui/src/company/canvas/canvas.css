@@ -1173,100 +1173,118 @@
 /* The canvas's own windows: a new session, the settings, the clean-up. */
 .cv-dialog {
   box-sizing: border-box;
-  width: min(520px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 40px);
   margin: auto;
-  padding: 16px;
+  padding: 18px;
   overflow-y: auto;
-  border: 1px solid var(--color-hairline);
-  border-radius: 14px;
+  border: 0;
+  border-radius: 20px;
   background: var(--color-panel);
+  box-shadow: var(--company-shadow-float, 0 30px 90px rgb(0 0 0 / 70%));
   color: var(--color-text);
 }
 .cv-dialog::backdrop {
-  background: rgb(0 0 0 / 55%);
+  background: rgb(9 9 12 / 70%);
 }
 .cv-dialog header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 14px;
 }
 .cv-dialog h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
+  font-weight: 700;
 }
 .cv-dialog h3 {
-  margin: 12px 0 6px;
+  margin: 4px 0 0;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .cv-dialog form,
 .cv-dialog section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  gap: 14px;
 }
-.cv-dialog label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+.cv-dialog section {
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.cv-dialog label,
+.cv-field {
+  display: grid;
+  gap: 6px;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .cv-dialog label.cv-check {
-  flex-direction: row;
+  display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
-  color: var(--color-text);
-  font-size: 13px;
+}
+.cv-dialog input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--color-accent);
 }
 .cv-dialog :is(input:not([type='checkbox']), select, textarea) {
   box-sizing: border-box;
   width: 100%;
-  min-height: 34px;
-  padding: 6px 10px;
+  min-width: 0;
+  padding: 10px 12px;
   border: 1px solid var(--color-hairline);
-  border-radius: var(--company-radius-sm);
-  background: var(--color-bg);
+  border-radius: 12px;
+  background: var(--color-well);
   color: var(--color-text);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
 }
 .cv-dialog textarea {
   resize: vertical;
 }
-.cv-dialog button {
+.cv-dialog button:not(.cv-switch) {
   min-height: 32px;
   padding: 0 12px;
   cursor: pointer;
-  border-radius: var(--company-radius-sm);
-  color: var(--color-text-muted);
+  border-radius: 10px;
+  color: var(--color-text-secondary);
+  font-weight: 600;
 }
-.cv-dialog button:hover {
-  background: var(--color-hover);
+.cv-dialog button:not(.cv-switch):hover {
   color: var(--color-text);
 }
 .cv-dialog button.primary {
+  min-height: 35px;
+  padding: 0 14px;
   background: var(--color-accent);
   color: var(--color-bg);
-  font-weight: 600;
+  font-weight: 700;
 }
 .cv-dialog button:disabled {
   cursor: default;
   opacity: 0.5;
 }
-.cv-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
-  gap: 10px;
+.cv-dialog .cv-seg {
+  margin: 0;
+  overflow-x: auto;
 }
-.cv-beside {
-  display: flex;
-  gap: 6px;
+.cv-dialog .cv-seg button {
+  padding: 0 6px;
+  min-height: 28px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+.cv-dialog .cv-seg button[aria-pressed='true'] {
+  color: var(--color-text);
+}
+.cv-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
 }
 .cv-chips {
   display: flex;
@@ -1274,75 +1292,121 @@
   gap: 6px;
 }
 .cv-dialog .cv-chips button {
-  border: 1px solid var(--color-hairline);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  background: var(--color-raised);
+}
+.cv-chips svg {
+  color: hsl(var(--face-hue) 60% 62%);
 }
 .cv-dialog .cv-chips button[aria-pressed='true'] {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  color: var(--color-text);
 }
+.cv-dialog footer,
 .cv-dialog-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
+}
+.cv-dialog footer .cv-check {
+  margin-right: auto;
 }
 .cv-ready {
+  display: grid;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .cv-ready li {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 12px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--color-hairline);
-  font-size: 13px;
+  align-items: center;
+  gap: 11px;
 }
-.cv-ready li[data-ready='false'] {
-  color: var(--color-danger);
+.cv-ready li::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-status-success);
+}
+.cv-ready li[data-ready='false']::before {
+  background: var(--color-hover);
+}
+.cv-ready li > span {
+  min-width: 0;
+}
+.cv-ready b {
+  display: block;
 }
 .cv-ready small {
-  width: 100%;
+  display: block;
   color: var(--color-text-muted);
-}
-.cv-error {
-  margin: 0;
-  color: var(--color-danger);
   font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.cv-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+}
+.cv-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.cv-dialog .cv-row button:not(.cv-switch) {
+  min-width: 32px;
+  background: var(--color-raised);
+}
+.cv-row output {
+  min-width: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .cv-left {
+  display: grid;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .cv-left li {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--color-hairline);
-  font-size: 13px;
+  gap: 11px;
+}
+.cv-left li[data-kept='true'] .session-face {
+  filter: saturate(0.4);
 }
 .cv-left-title {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.cv-left-title b {
+  display: block;
+}
+.cv-left-title small,
 .cv-left-size,
-.cv-left small,
+.cv-left-note,
 .cv-left-message {
   color: var(--color-text-muted);
-}
-.cv-left small {
-  width: 100%;
-  overflow-wrap: anywhere;
-}
-.cv-left-message {
-  margin: 8px 0 0;
   font-size: 12.5px;
 }
+.cv-left-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cv-left-message:empty {
+  display: none;
+}
+
 /* Over the canvas: the machines at the left, a waiting plan at the right. */
 /* The waiting plan, docked at the right of the canvas. */
 .cv-plan,
@@ -1655,19 +1719,6 @@
 .cv-machine .cv-switch {
   margin-left: 0;
 }
-/* How many at once: quiet, the mock-up sets it elsewhere. */
-.cv-limit {
-  width: 14px;
-  padding: 0;
-  appearance: none;
-  cursor: pointer;
-  border: 0;
-  background: transparent;
-  color: transparent;
-}
-.cv-limit::after {
-  content: '⋯';
-}
 .cv-machine-wait {
   display: flex;
   width: 100%;
@@ -1685,8 +1736,7 @@
     margin: 8px 8px 0;
     padding: 6px;
   }
-  .cv-side h2,
-  .cv-limit {
+  .cv-side h2 {
     display: none;
   }
   .cv-side ul,

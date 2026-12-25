@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +21,7 @@ use crate::orchestra::feature::Task;
 /// Longer than the service's own limit on one call to a machine.
 const CALL_TIMEOUT: Duration = Duration::from_secs(360);
 const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
+const ASK_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a plan the user reads stays good.
 const PLAN_LIFE: Duration = Duration::from_mins(5);
 const MAX_PLANS: usize = 20;
@@ -476,6 +478,25 @@ pub(super) async fn push(
         Ok(Ok(status)) if status.success() => Ok(()),
         _ => Err(PUSH_FAILED.to_owned()),
     }
+}
+
+/// Whether the project's origin answers. Nothing is sent, nothing asks at a terminal, and what git
+/// said stays here: it may hold the address.
+pub(super) async fn reachable(dir: &Path) -> bool {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-remote", "--quiet", "--heads", "origin"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let done = tokio::time::timeout(ASK_TIMEOUT, command.status()).await;
+    matches!(done, Ok(Ok(status)) if status.success())
 }
 
 /// `git push origin <commit>:refs/heads/<branch>`, never forced, never asking at a terminal, and
