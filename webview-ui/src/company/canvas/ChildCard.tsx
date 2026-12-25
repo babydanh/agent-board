@@ -13,7 +13,7 @@ import type { Box } from './canvasLayout.js';
 import { JOB_FACE } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 import { reasonOf, stateWords } from './jobWords.js';
-import { plain } from './plain.js';
+import { bulleted, plain } from './plain.js';
 
 export type ChildAction = 'stop' | 'continue' | 'home' | 'allow' | 'deny' | 'push';
 
@@ -58,7 +58,7 @@ function linesOf(job: OrchestraJob): string[] {
   if (job.state === 'failed') return job.error === undefined ? [] : [reasonOf(job.error)];
   if (job.ask) return [job.ask.text, ...(job.ask.detail ? [job.ask.detail] : [])].map(plain);
   if (job.state !== 'run') return [];
-  return job.tail.slice(-CARD_TAIL).map(plain);
+  return job.tail.slice(-CARD_TAIL).map((line) => bulleted(plain(line)));
 }
 
 interface Props {
@@ -186,7 +186,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
             ) : job.branch === undefined ? null : (
               <>
                 <Icon name="git-branch" />
-                {job.branch}
+                <i>{job.branch}</i>
               </>
             )}
           </span>

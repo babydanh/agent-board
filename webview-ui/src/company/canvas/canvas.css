@@ -1772,7 +1772,7 @@
   background: var(--color-well);
 }
 .cv-seg button {
-  padding: 0 4px;
+  padding: 0 7px;
   flex: 1;
   min-height: 28px;
   cursor: pointer;
@@ -2270,4 +2270,9 @@
   background: var(--color-accent);
   color: var(--color-bg);
   font-weight: 700;
+}
+
+/* "Chạy ở" stands apart from the pair above it as in the mock-up's form. */
+.cv-dialog section > .cv-field {
+  margin-top: 6px;
 }

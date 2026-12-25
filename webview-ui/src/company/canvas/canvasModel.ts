@@ -81,6 +81,8 @@ export interface CanvasFace {
   model: string | null;
   /** What it does right now, in one line. */
   live: string | null;
+  /** `live` is its own question or error, not just the last thing it said. */
+  speaks?: boolean;
   selected: boolean;
   /** A conductor's child: it is drawn as its own card. */
   job?: OrchestraJob;
@@ -420,6 +422,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       stateLabel: label,
       model: engineName(conductor.engine ?? 'claude'),
       live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
+      speaks: conductor.ask !== undefined || conductor.error !== undefined,
       kids: conductor.jobs.map((job) => ({
         id: job.id,
         hue: sessionFaceHue(conductorFaceId(conductor.id, job.id)),

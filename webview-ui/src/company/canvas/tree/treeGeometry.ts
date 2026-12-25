@@ -147,6 +147,9 @@ export function folderGroups(files: readonly OrchestraTreeFile[], most: number) 
   return [...groups.values()].sort((a, b) => b.length - a.length);
 }
 
+/** A crown twig without a leaf yet, as long as the mock-up's. */
+const CROWN_REACH = 68;
+
 /** The stem carries most of the work: its fullest folders, one twig each. */
 function crownGroups(files: readonly OrchestraTreeFile[]): OrchestraTreeFile[][] {
   const folders = new Map<string, OrchestraTreeFile[]>();
@@ -183,7 +186,7 @@ function foliage(tree: Tree, limb: Limb): void {
     const [x, y, angle] = sprout(limb, at, groups.length);
     const shown = files.slice(0, LEAVES_PER_TWIG);
     const length = limb.cont
-      ? Math.max(40, Math.sqrt(shown.length) * 24)
+      ? CROWN_REACH + Math.sqrt(shown.length) * 24
       : 26 + Math.sqrt(shown.length) * 9.5;
     const bend = (seed(limb.branch.name + String(at)) - 0.5) * 0.5;
     const end = [x + Math.cos(angle) * length, y + Math.sin(angle) * length] as const;

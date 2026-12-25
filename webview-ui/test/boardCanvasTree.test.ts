@@ -307,3 +307,20 @@ describe('the branch most work hangs from', () => {
     }
   });
 });
+
+describe('the crown of the stem', () => {
+  it('reaches as far as the mock-up has it, however few its leaves', () => {
+    const kids = Array.from({ length: 4 }, (_, i) => branch(`k${i}`, 'stem', 1));
+    const tree = layoutTree(
+      { base: 'main', branches: [branch('main'), branch('stem', 'main', 1), ...kids], more: 0 },
+      {},
+    );
+    const reach = tree.twigs
+      .filter((twig) => twig.branch === 'stem')
+      .map((twig) => {
+        const [x, y, , , toX, toY] = twig.d.match(/-?[\d.]+/g)!.map(Number);
+        return Math.hypot(toX! - x!, toY! - y!);
+      });
+    expect(reach).toEqual([expect.closeTo(68 + 24, 0)]);
+  });
+});

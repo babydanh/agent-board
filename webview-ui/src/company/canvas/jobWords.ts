@@ -33,7 +33,8 @@ export function stateWords(job: OrchestraJob, waits: string | undefined): string
     case 'wait':
       return waits ?? 'chờ lượt';
     case 'ask':
-      return job.ask ? plain(job.ask.text) : 'Chờ bạn';
+      // For a permission the command says more than the question does.
+      return job.ask ? plain(job.ask.detail ?? job.ask.text) : 'Chờ bạn';
     case 'failed':
       return job.error ? reasonOf(job.error) : 'Lỗi';
     case 'done': {

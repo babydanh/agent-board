@@ -24,6 +24,13 @@ const markup = (more: Partial<OrchestraJob>, readOnly = false, waits?: string) =
   );
 
 describe("a child's card", () => {
+  it('marks each line of its terminal, and cuts a long branch with an ellipsis', () => {
+    const html = markup({ tail: ['⎿ cây', 'Đọc a.rs'], branch: 'cloud/danh-orch-1' });
+    expect(html).toContain('● Đọc a.rs');
+    expect(html).not.toContain('● ⎿');
+    expect(html).toContain('<i>cloud/danh-orch-1</i>');
+  });
+
   it('shows its two newest lines and its branch, and can be stopped', () => {
     const html = markup({ tail: ['một', 'hai', 'ba'], branch: 'worktree-agent-1' });
     expect(html).not.toContain('một');

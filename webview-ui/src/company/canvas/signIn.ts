@@ -3,6 +3,13 @@
 import type { OrchestraEngineInfo } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
 
+/** What Settings says beside an engine. */
+export function engineWords(engine: OrchestraEngineInfo): string {
+  if (engine.note !== undefined) return engine.note;
+  if (!engine.installed) return 'chưa cài';
+  return engine.signedIn ? 'đã đăng nhập' : (engine.version ?? 'đã cài');
+}
+
 type Asker = Pick<OrchestraClient, 'getState' | 'subscribe' | 'request'>;
 type Tell = (engines: readonly OrchestraEngineInfo[]) => void;
 

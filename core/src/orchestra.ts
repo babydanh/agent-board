@@ -288,6 +288,8 @@ export interface OrchestraEngineInfo {
   installed: boolean;
   /** It is there and nobody is signed in to it. */
   signedOut?: boolean;
+  /** Set only when the check said so. */
+  signedIn?: boolean;
   version?: string;
   /** What the user should do, or what this engine cannot do here. */
   note?: string;

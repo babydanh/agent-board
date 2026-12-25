@@ -12,6 +12,7 @@ import { CLAUDE_MODELS } from './newSessionForm.js';
 import { useRoute } from './route.js';
 import { RouteProvider } from './routeContext.js';
 import { Seg, Toggle } from './Seg.js';
+import { engineWords } from './signIn.js';
 import { whereOptions } from './where.js';
 
 interface Props {
@@ -73,7 +74,7 @@ function useChecks(client: OrchestraClient, folder: string | null): Check[] | un
     ...engines.map((engine) => ({
       name: engine.name,
       ok: engine.installed && !engine.signedOut,
-      words: engine.note ?? (engine.installed ? (engine.version ?? 'đã cài') : 'chưa cài'),
+      words: engineWords(engine),
     })),
     ...(folder === null
       ? []

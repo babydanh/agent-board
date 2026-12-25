@@ -49,6 +49,7 @@ impl Programs {
             installed: omp,
             version: None,
             signed_out: false,
+            signed_in: false,
             note: Some(if omp { OMP_SHARES } else { NO_OMP }.to_owned()),
         };
         Engines {
@@ -60,7 +61,11 @@ impl Programs {
 /// Claude Code as it stands on this computer: there or not, signed in or not.
 async fn claude(program: &OsStr) -> EngineInfo {
     let version = version(program).await;
-    let signed_out = version.is_some() && signed_out(program).await;
+    let auth = match version {
+        Some(_) => auth(program).await,
+        None => None,
+    };
+    let signed_out = auth == Some(AuthState::SignedOut);
     let note = match &version {
         None => Some(NO_CLAUDE),
         Some(_) => signed_out.then_some(SIGN_IN),
@@ -70,19 +75,18 @@ async fn claude(program: &OsStr) -> EngineInfo {
         name: "Claude Code".to_owned(),
         installed: version.is_some(),
         signed_out,
+        signed_in: auth == Some(AuthState::SignedIn),
         note: note.map(str::to_owned),
         version,
     }
 }
 
-/// Whether `claude auth status` says nobody is signed in. Only `loggedIn` and `authMethod` of the
-/// answer are read; nothing of it is kept, and an answer that cannot be read accuses no one.
-async fn signed_out(program: &OsStr) -> bool {
-    let out = run(program, &AUTH_ARGS).await;
-    out.is_some_and(|out| {
-        let text = String::from_utf8_lossy(&out.stdout);
-        parse_auth_status(out.status.code(), &text) == AuthState::SignedOut
-    })
+/// What `claude auth status` says. Only `loggedIn` and `authMethod` of the answer are read;
+/// nothing of it is kept, and an answer that cannot be read accuses no one.
+async fn auth(program: &OsStr) -> Option<AuthState> {
+    let out = run(program, &AUTH_ARGS).await?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(parse_auth_status(out.status.code(), &text))
 }
 
 /// The first word `program --version` prints; `None` when it does not run.
@@ -145,6 +149,8 @@ mod tests {
             let seen = claude(program(&folder, answer).as_os_str()).await;
             assert_eq!((seen.installed, seen.signed_out), (true, out), "{name}");
             assert_eq!(seen.note.is_some(), out, "{name}");
+            // An answer that cannot be read says neither.
+            assert_eq!(seen.signed_in, name == "in", "{name}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -23,7 +23,8 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
   // What it asks cannot wait to be opened; one with nothing running says what it did last.
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;
-  const line = unused ? 'Chưa giao việc' : resting || face.mood === 'waiting' ? face.live : null;
+  const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
+  const line = unused ? 'Chưa giao việc' : resting || asks ? face.live : null;
   return (
     <div
       className="cv-lead"

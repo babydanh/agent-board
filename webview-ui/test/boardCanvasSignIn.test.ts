@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { OrchestraEngineInfo } from '../../core/src/orchestra.js';
-import { watchSignIn } from '../src/company/canvas/signIn.js';
+import { engineWords, watchSignIn } from '../src/company/canvas/signIn.js';
 import { SignInLine } from '../src/company/canvas/SignInNote.js';
 
 const claude = (more: Partial<OrchestraEngineInfo> = {}): OrchestraEngineInfo => ({
@@ -51,5 +51,15 @@ describe('asking who is signed in', () => {
     };
     expect(request).not.toHaveBeenCalled();
     expect([at('open'), at('open'), at('closed'), at('open')]).toEqual([1, 1, 1, 2]);
+  });
+});
+
+describe('what Settings says of an engine', () => {
+  it('says signed in only when that is known', () => {
+    const known = claude({ version: '2.1.0', signedIn: true });
+    expect(engineWords(known)).toBe('đã đăng nhập');
+    expect(engineWords(claude({ version: '2.1.0' }))).toBe('2.1.0');
+    expect(engineWords(claude({ signedOut: true, note: 'Chưa đăng nhập' }))).toBe('Chưa đăng nhập');
+    expect(engineWords(claude({ installed: false }))).toBe('chưa cài');
   });
 });
