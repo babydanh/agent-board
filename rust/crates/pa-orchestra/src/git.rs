@@ -45,6 +45,15 @@ pub(crate) fn apps_below(folder: &Path) -> Vec<App> {
     apps
 }
 
+/// The commit checked out in `folder`; `None` outside a repository.
+pub(crate) fn head(folder: &Path) -> Option<String> {
+    let mut git = Command::new("git");
+    git.current_dir(folder)
+        .args(["--no-optional-locks", "rev-parse", "HEAD"]);
+    let out = git.output().ok().filter(|out| out.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
 /// A new worktree of `repository` at `tree`, on a new branch from what is checked out there.
 pub(crate) fn add_worktree(repository: &Path, tree: &Path, branch: &str) -> bool {
     let mut git = Command::new("git");

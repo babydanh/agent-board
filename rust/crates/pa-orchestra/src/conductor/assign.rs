@@ -2,6 +2,8 @@
 //! kept: the job above, the work waiting or under way below. So nothing is given twice, and no
 //! report is lost over a restart.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -14,6 +16,7 @@ const REPORT_LINES: usize = 3;
 /// Bytes of a report the conductor above is told.
 const REPORT_BYTES: usize = 2000;
 const STOPPED: &str = "Bị dừng trước khi báo";
+const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
 /// One piece of work from above.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +30,9 @@ pub struct Work {
     /// The files it will change; none named is unknown.
     #[serde(default)]
     pub files: Vec<String>,
+    /// What was checked out when a worker started on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
 }
 
 /// A job given below that may start now.
@@ -67,6 +73,7 @@ impl Conductor {
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
+                head: None,
                 files: self
                     .files_below
                     .get(&job.wire.id)
@@ -144,7 +151,11 @@ impl Conductor {
         if self.doing.is_some() || self.inbox.is_empty() || !self.is_free() {
             return None;
         }
-        let work = self.inbox.remove(0);
+        let mut work = self.inbox.remove(0);
+        // To tell afterwards whether it committed anything.
+        if self.is_worker() && !self.is_checker() {
+            work.head = crate::git::head(Path::new(&self.folder));
+        }
         self.doing = Some(work.clone());
         self.error = None;
         self.start_turn();
@@ -183,7 +194,16 @@ impl Conductor {
             ChatBody::Text { text } => Some(text.clone()),
             _ => None,
         });
-        Some((work, words.ok_or_else(|| STOPPED.to_owned())))
+        let mut report = words.ok_or_else(|| STOPPED.to_owned());
+        // Its word that it is done is not enough: the commit is looked for.
+        let before = work.head.as_deref();
+        let none = before
+            .is_some_and(|head| crate::git::head(Path::new(&self.folder)).as_deref() == Some(head));
+        if let (true, Ok(words)) = (none, &mut report) {
+            words.push('\n');
+            words.push_str(NO_COMMIT);
+        }
+        Some((work, report))
     }
 
     /// The work for this job has started below.

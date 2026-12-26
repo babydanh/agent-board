@@ -1678,3 +1678,25 @@ async fn a_worker_is_off_once_it_has_reported_and_the_user_can_add_one() {
     );
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_without_a_new_commit_is_said_to_have_none() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    lab.tell("o1", planning("Web", "ECHO xong rồi")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the report", |all| reported(all, "o1", "xong rồi"))
+        .await;
+    let job = &all.iter().find(|o| o.id == "o1").unwrap().jobs[0];
+    assert!(
+        job.tail
+            .iter()
+            .any(|line| line.contains("không thấy commit mới")),
+        "{:?}",
+        job.tail
+    );
+    lab.end().await;
+}
