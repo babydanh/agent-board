@@ -1,6 +1,8 @@
 //! The fixed fields of a hand-over down and of a report up, and what is sent back when one is
 //! missing.
 
+use std::path::Path;
+
 use crate::plan;
 
 /// What every report of work with criteria names.
@@ -16,6 +18,21 @@ pub(super) fn command(check: &str) -> String {
         return String::new();
     }
     check.to_owned()
+}
+
+/// The check as it is run by one that stands in `folder`: without going there first.
+pub(super) fn from_folder(check: &str, folder: &str) -> String {
+    let folder = Path::new(folder);
+    let there = check.trim().strip_prefix("cd ");
+    let there = there.and_then(|rest| rest.split_once("&&"));
+    match there {
+        Some((dir, rest)) => {
+            let dir = dir.trim().trim_matches(['"', '\'']).trim_end_matches('/');
+            let own = !dir.is_empty() && folder.ends_with(dir.trim_start_matches("./"));
+            if own { rest.trim() } else { check }.to_owned()
+        }
+        None => check.to_owned(),
+    }
 }
 
 /// What to say to a planner whose parts for workers lack a field.
@@ -64,9 +81,24 @@ pub(super) fn report_lacks(report: &str) -> Option<String> {
     })
 }
 
+/// What to say to a worker whose check the app has not seen run.
+pub(super) fn check_unseen(check: &str) -> String {
+    format!(
+        "(App) Chưa thấy lệnh kiểm chạy. Chạy đúng nguyên lệnh này, một mình nó trong một lần \
+         gọi, không nối thêm gì sau nó: {check}\nRồi viết lại báo cáo đủ ba dòng đầu mục: {}.",
+        REPORT.map(|field| format!("\"{field}:\"")).join(", ")
+    )
+}
+
 /// What a worker is told of its work: the task, then when it counts as done.
 pub(super) fn hand_over(task: &str, done: &str, check: &str) -> String {
-    let check = if check.is_empty() { NO_CHECK } else { check };
+    let check = if check.is_empty() {
+        NO_CHECK.to_owned()
+    } else {
+        format!(
+            "{check}\n(Chạy đúng nguyên lệnh đó, một mình nó trong một lần gọi: app đọc mã thoát)"
+        )
+    };
     format!(
         "{task}\n\nTiêu chí xong: {done}\nCách kiểm: {check}\nBáo cáo đủ ba mục: {}.",
         REPORT.map(|field| format!("\"{field}:\"")).join(", ")

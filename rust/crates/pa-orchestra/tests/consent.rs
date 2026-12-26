@@ -727,6 +727,24 @@ fn news_that_comes_close_together_wakes_it_once() {
     assert_eq!(c.tick(120_000, 60_000), [], "told once");
 }
 
+/// Written into a turn under way it would be read in the next one, and what it is about would look
+/// known when this one ends.
+#[test]
+fn news_that_comes_in_the_middle_of_a_turn_waits_for_its_end() {
+    let (mut c, id) = asleep();
+    let effects = c.send("Sao rồi", None, 100_002).unwrap_or_default();
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    let generation = *generation;
+    feed(&mut c, generation, &init());
+    c.remote(&there(&id, JobState::Done, "xong"), 100_010);
+    assert_eq!(c.tick(110_000, 60_000), [], "it is still answering");
+    let end = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" });
+    feed(&mut c, generation, &end);
+    assert!(written(&c.tick(110_001, 60_000)).contains("cloud/danh3-x"));
+}
+
 #[test]
 fn news_not_yet_heard_survives_a_restart_and_heard_news_does_not_come_again() {
     let (mut c, id) = asleep();

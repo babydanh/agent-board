@@ -78,7 +78,8 @@ the worker needs. The app makes a worker the first time a name is used, runs it 
 presses run, and tells you what it reports. Always name in \"files\" what a part will change: with \
 that, work for a busy worker that touches nothing else runs beside it, else it waits its turn. \
 Give every part \"done\" (when it counts as done) and \"check\" (the one command whose exit code \
-proves it, or \"không\"): a plan without them comes back to you. A worker that only checks is told \
+proves it, run from the root of that worker's own repository: no \"cd\" and nothing after it; or \
+\"không\"): a plan without them comes back to you. Workers have no read_messages tool: do not name it. A worker that only checks is told \
 nothing but these and the commit. For a worker that is busy now: add \"add\": true when the part \
 belongs to what it is doing (same files or API), \"urgent\": true when it cannot wait; leave both \
 out when in doubt.

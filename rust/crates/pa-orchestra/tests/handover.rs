@@ -73,7 +73,8 @@ fn a_report_without_its_fields_is_sent_back_once() {
 #[test]
 fn a_whole_report_goes_up_at_once() {
     let (mut c, generation, _) = worker("Backend", "/tmp/x", "lưu không mất người");
-    assert!(!written(&say(&mut c, generation, WHOLE)).contains("thiếu"));
+    ran(&mut c, generation, "cargo test -p api");
+    assert_eq!(written(&say(&mut c, generation, WHOLE)), "");
     assert!(c.finished_work().is_some());
 }
 
@@ -117,6 +118,7 @@ fn a_hand_over_without_its_fields_is_sent_back_to_the_planner() {
 fn a_checker_with_a_full_session_still_starts_its_next_check() {
     let folder = env!("CARGO_MANIFEST_DIR");
     let (mut c, generation, _) = worker("Kiểm thử", folder, "lưu không mất người");
+    ran(&mut c, generation, "cargo test -p api");
     let full = json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
         "content": [{ "type": "text", "text": WHOLE }],
         "usage": { "input_tokens": 10, "cache_read_input_tokens": 180_000,
@@ -137,4 +139,56 @@ fn a_checker_with_a_full_session_still_starts_its_next_check() {
         effects.iter().any(|e| matches!(e, Effect::Spawn { .. })),
         "no program was started"
     );
+}
+
+fn given(folder: &str, check: &str) -> (Conductor, u64) {
+    let mut c = Conductor::new("w1", "Backend", folder, 0);
+    c.make_worker("o1");
+    let work = json!({ "from": "o1", "job": "j1", "text": "Sửa API", "done": "chạy được",
+        "check": check });
+    c.queue_work(serde_json::from_value::<Work>(work).unwrap());
+    let (_, effects) = c.next_work(1).unwrap();
+    let generation = started(&mut c, &effects);
+    (c, generation)
+}
+
+fn ran(c: &mut Conductor, generation: u64, command: &str) {
+    let call = json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": command } }] } });
+    feed(c, generation, &call);
+    let back = json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_result", "tool_use_id": "b1", "content": "ok" }] } });
+    feed(c, generation, &back);
+}
+
+/// A project says "cd backend && …" from where it stands; the worker stands in `backend` already.
+#[test]
+fn a_check_that_goes_into_the_workers_own_folder_is_the_one_run_there() {
+    let (mut c, generation) = given("/tmp/giai/backend", "cd backend && node --test");
+    ran(&mut c, generation, "node --test");
+    say(&mut c, generation, WHOLE);
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.unwrap().contains("mã thoát 0"));
+}
+
+#[test]
+fn a_check_of_another_folder_stays_as_it_is() {
+    let (mut c, generation) = given("/tmp/giai/backend", "cd web && node --test");
+    ran(&mut c, generation, "node --test");
+    say(&mut c, generation, WHOLE);
+    say(&mut c, generation, WHOLE);
+    assert!(c.finished_work().unwrap().1.is_err());
+}
+
+/// With more behind it the code is that of the last command: it is asked to run the check alone.
+#[test]
+fn a_report_without_the_check_seen_is_sent_back_once() {
+    let (mut c, generation) = given("/tmp/giai/backend", "node --test");
+    ran(&mut c, generation, "node --test | tail -5; echo $?");
+    let back = written(&say(&mut c, generation, WHOLE));
+    assert!(back.contains("node --test"), "{back}");
+    assert!(c.finished_work().is_none(), "asked to run it first");
+    ran(&mut c, generation, "node --test");
+    say(&mut c, generation, WHOLE);
+    assert!(c.finished_work().unwrap().1.is_ok());
 }

@@ -105,8 +105,8 @@ pub struct Launch {
     pub worktree: Option<Worktree>,
     /// Tools it does not get at all.
     pub denied: Option<&'static str>,
-    /// Start with [`NARROW_FLAGS`].
-    pub narrow: bool,
+    /// Start with [`NARROW_FLAGS`], and these variables.
+    pub narrow: Option<Vec<(String, String)>>,
 }
 
 /// What a process tells.
@@ -249,8 +249,8 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
             };
             let args = args.map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
-            if launch.narrow {
-                command.args(NARROW_FLAGS);
+            if let Some(variables) = &launch.narrow {
+                command.args(NARROW_FLAGS).envs(variables.iter().cloned());
             }
             if let Some(model) = &launch.model {
                 command.args(["--model", model]);
@@ -515,7 +515,7 @@ mod tests {
                 added: String::new(),
                 worktree: None,
                 denied: None,
-                narrow: false,
+                narrow: None,
             };
             let command = command_line(&launch)
                 .await
@@ -547,7 +547,7 @@ mod tests {
                 added: String::new(),
                 worktree: None,
                 denied: None,
-                narrow: false,
+                narrow: None,
             };
             let command = command_line(&launch)
                 .await

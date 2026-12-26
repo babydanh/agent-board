@@ -1467,7 +1467,8 @@ impl Conductor {
 
     /// Time passes: closes a process idle for `idle_ms`, and stops one that does not leave.
     pub fn tick(&mut self, now: i64, idle_ms: i64) -> Vec<Effect> {
-        if self.news.due(now) {
+        // Written into a turn under way, it is read only in the next one.
+        if self.news.due(now) && !self.mid_turn() {
             return self.tell_news();
         }
         let active = self.keeps_process();

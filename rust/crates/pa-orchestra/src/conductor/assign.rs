@@ -201,7 +201,8 @@ impl Conductor {
     ///
     /// # Errors
     /// The work, back, when it has to wait its turn: nothing says it may join, or in doubt.
-    pub fn join_work(&mut self, work: Work, now: i64) -> Result<Vec<Effect>, Box<Work>> {
+    pub fn join_work(&mut self, mut work: Work, now: i64) -> Result<Vec<Effect>, Box<Work>> {
+        work.check = self.own_check(&work.check);
         let told = self.told(&work);
         let Some(doing) = self.doing.as_mut() else {
             return Err(Box::new(work));
@@ -221,8 +222,18 @@ impl Conductor {
         Ok(effects)
     }
 
+    /// The check as run from where it stands: its repository, or its own copy of it.
+    fn own_check(&self, check: &str) -> String {
+        let folder = match self.worktree() {
+            Some(tree) => &tree.repository,
+            None => &self.folder,
+        };
+        fields::from_folder(check, folder)
+    }
+
     /// Queues work from above.
-    pub fn queue_work(&mut self, work: Work) {
+    pub fn queue_work(&mut self, mut work: Work) {
+        work.check = self.own_check(&work.check);
         self.inbox.push(work);
         self.changed();
     }
@@ -390,7 +401,12 @@ impl Conductor {
             if work.done.is_empty() || work.asked_again || work.broken {
                 return None;
             }
-            let words = fields::report_lacks(&self.last_words()?)?;
+            let unseen = !work.check.is_empty() && self.watch.code.is_none();
+            let words = if unseen {
+                fields::check_unseen(&work.check)
+            } else {
+                fields::report_lacks(&self.last_words()?)?
+            };
             self.doing.as_mut()?.asked_again = true;
             Some(words)
         });
