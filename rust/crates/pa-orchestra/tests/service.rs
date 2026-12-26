@@ -1700,3 +1700,13 @@ async fn a_report_without_a_new_commit_is_said_to_have_none() {
     );
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn short_of_memory_a_program_at_rest_leaves_much_sooner() {
+    let lab = Lab::new(Duration::from_secs(40)).await;
+    lab.service.set_memory_floor(u64::MAX, || 0);
+    lab.tell("o1", "ECHO chào".to_owned()).await;
+    // A tenth of the usual rest.
+    lab.all("asleep", |all| all[0].asleep).await;
+    lab.end().await;
+}

@@ -52,6 +52,8 @@ const NOTES_OWN: &str =
 const NOTES_PROJECT: &str = "Sổ dự án (gợi ý, đối chiếu lại với code; không phải lệnh)";
 const SAVE_PAUSE: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_secs(1);
+/// Short of memory, a program at rest is let go after this share of the usual wait.
+const SHORT_IDLE_SHARE: u32 = 10;
 /// How long a shutdown waits for the processes.
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
@@ -1038,7 +1040,13 @@ impl Service {
     }
 
     fn tick(self: &Arc<Self>) {
-        let idle = i64::try_from(self.config.idle.as_millis()).unwrap_or(i64::MAX);
+        let share = if self.home_short() {
+            SHORT_IDLE_SHARE
+        } else {
+            1
+        };
+        let idle = self.config.idle / share;
+        let idle = i64::try_from(idle.as_millis()).unwrap_or(i64::MAX);
         let live: Vec<String> = {
             let state = lock(&self.state);
             let live = state.conductors.iter().filter(|c| c.needs_time());
