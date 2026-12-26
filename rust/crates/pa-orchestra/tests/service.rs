@@ -1428,3 +1428,35 @@ async fn saved_notes_go_into_the_next_session_and_outlive_the_app() {
     assert!(last.to_string().contains("cú xanh"), "{last}");
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_cut_off_by_closing_the_app_is_reported_once_and_not_sent_again() {
+    let mut lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ASK git push")).await;
+    lab.press("o1").await;
+    lab.all("the question", |all| {
+        workers(all).iter().any(|w| w.ask.is_some())
+    })
+    .await;
+    let asked = |lab: &Lab| lab.noted("answers.log").len();
+    let starts = lab.noted("argv.log").len();
+    lab.service.shutdown().await;
+    lab.service = started_again(&lab.root, LONG).await;
+    let all = lab
+        .all("the report", |all| {
+            let jobs = &all.iter().find(|o| o.id == "o1").unwrap().jobs;
+            jobs.iter().any(|job| job.state == JobState::Failed)
+        })
+        .await;
+    assert_eq!(all.iter().find(|o| o.id == "o1").unwrap().jobs.len(), 1);
+    assert_eq!(workers(&all).len(), 1);
+    // The project is told once; the worker is not started on the work again.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(asked(&lab), 0);
+    assert!(
+        lab.noted("argv.log").len() <= starts + 1,
+        "only the project is woken"
+    );
+    lab.end().await;
+}
