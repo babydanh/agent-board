@@ -70,6 +70,7 @@ import { SidePanel } from './SidePanel.js';
 import { SignInNote } from './SignInNote.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
+import { projectFolders } from './tree/treeRepos.js';
 
 const AWAKE_CHECK_MS = 60_000;
 
@@ -114,7 +115,7 @@ function sessionFolders(
   const projects = nodes.flatMap((node) =>
     node.kind === 'project' && node.path !== undefined ? [node.path] : [],
   );
-  return [...new Set([...projects, ...orchestras.map((one) => one.folder)])];
+  return [...new Set([...projects, ...projectFolders(orchestras)])];
 }
 
 /** The open plan and its margins. */
@@ -666,7 +667,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         {dialog === 'settings' && (
           <Settings
             client={conductorClient}
-            folder={focusFolder(state) ?? orchestras[0]?.folder ?? null}
+            folder={focusFolder(state) ?? projectFolders(orchestras)[0] ?? null}
             notify={prefs.notify}
             onNotify={(notify) => setPrefs((old) => ({ ...old, notify }))}
             onClose={() => setDialog(null)}

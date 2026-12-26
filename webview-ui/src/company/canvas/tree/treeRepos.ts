@@ -8,6 +8,13 @@ export interface FileTreeRepo {
   name: string;
 }
 
+/** The head conductor runs in an empty folder of the app: it is no project. */
+export function projectFolders(
+  conductors: readonly { folder: string; role?: 'lead' | 'worker' }[],
+): string[] {
+  return conductors.filter((one) => one.role !== 'lead').map((one) => one.folder);
+}
+
 /** The scanned ones first, then folders of the Project and the conductors that no scan named. */
 export function treeRepos(
   scanned: readonly FileTreeRepo[],
