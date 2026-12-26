@@ -61,6 +61,8 @@ fn routes_over(
         delivering: tokio::sync::Mutex::default(),
         switches: root.join("route.json"),
         pace: std::sync::Mutex::default(),
+        added: tokio::sync::Notify::new(),
+        follower: std::sync::Mutex::default(),
     }
 }
 
@@ -71,41 +73,12 @@ fn ask(id: &str) -> Ask {
 #[tokio::test]
 async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open() {
     let (root, origin, orchestra) = project();
-    let work = std::path::PathBuf::from(&orchestra.folder);
     let file = root.join("orchestra.json");
     std::fs::write(&file, saved(&orchestra.folder).to_string()).unwrap();
     let service = Service::start(config(file)).await.unwrap();
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
-    let head = git(&work, &["rev-parse", "HEAD"]);
-    let origin_mark = mark(&git(&work, &["remote", "get-url", "--push", "origin"]));
-    let part = |job: &str, machine: &str| Part {
-        orchestra: "o1".to_owned(),
-        job_ids: vec![job.to_owned()],
-        machine: machine.to_owned(),
-        dir: work.clone(),
-        repo: "sporto".to_owned(),
-        head: head.clone(),
-        origin: origin_mark.clone(),
-        branch: format!("orch/{job}"),
-        slug: format!("orch-o1-{job}"),
-        engine: "claude".to_owned(),
-        model: None,
-        text: "Làm".to_owned(),
-        steps: Vec::new(),
-        left_out: Vec::new(),
-        stage: Stage::Waiting,
-        listed: vec![
-            format!("orch/{job}"),
-            format!("cloud/{machine}-orch-o1-{job}"),
-        ],
-        since: 0.0,
-        offset: 0,
-        reachable: false,
-        silent: false,
-        left_behind: Vec::new(),
-        tidy: None,
-    };
+    let part = |job: &str, machine: &str| sent(&orchestra.folder, job, machine);
     switch_on(&root, &["danh3", "danh4"]);
     let parts = Parts::new(root.join("remote.json"));
     parts.add(vec![part("j2", "danh3"), part("j3", "danh4")]);
@@ -147,6 +120,39 @@ async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open
     assert!(!routes.parts.busy());
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A part of the press, not started yet.
+fn sent(folder: &str, job: &str, machine: &str) -> Part {
+    let work = std::path::PathBuf::from(folder);
+    let origin = git(&work, &["remote", "get-url", "--push", "origin"]);
+    Part {
+        orchestra: "o1".to_owned(),
+        job_ids: vec![job.to_owned()],
+        machine: machine.to_owned(),
+        head: git(&work, &["rev-parse", "HEAD"]),
+        dir: work,
+        repo: "sporto".to_owned(),
+        origin: mark(&origin),
+        branch: format!("orch/{job}"),
+        slug: format!("orch-o1-{job}"),
+        engine: "claude".to_owned(),
+        model: None,
+        text: "Làm".to_owned(),
+        steps: Vec::new(),
+        left_out: Vec::new(),
+        stage: Stage::Waiting,
+        listed: vec![
+            format!("orch/{job}"),
+            format!("cloud/{machine}-orch-o1-{job}"),
+        ],
+        since: 0.0,
+        offset: 0,
+        reachable: false,
+        silent: false,
+        left_behind: Vec::new(),
+        tidy: None,
+    }
 }
 
 /// A conductor whose plan of one part waits for the press.
@@ -214,4 +220,67 @@ fn switch_on(root: &std::path::Path, machines: &[&str]) {
         .collect();
     let saved = json!({ "machines": slots, "mode": "" });
     std::fs::write(root.join("route.json"), saved.to_string()).unwrap();
+}
+
+/// A part sent elsewhere, then the app closed: the next start hears of its end with no page open.
+#[tokio::test]
+async fn after_a_restart_the_server_follows_its_parts_with_no_page_open() {
+    use crate::orchestra::feature::Feature as _;
+
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, saved(&orchestra.folder).to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let parts = Parts::new(root.join("remote.json"));
+    parts.add(vec![sent(&orchestra.folder, "j2", "danh3")]);
+    routes_over(&root, &service, &fake, parts).follow().await;
+    assert_eq!(fake.count("createTask"), 1);
+
+    *held(&fake.finished) = true;
+    let parts = Parts::new(root.join("remote.json"));
+    let routes = Arc::new(routes_over(&root, &service, &fake, parts));
+    Arc::clone(&routes).resume();
+    let done = async {
+        while state_of(&service, "j2") != "done" {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), done)
+        .await
+        .expect("nobody looked at the part");
+    // Nothing is left to follow: news of the conductors starts no program.
+    let looks = fake.count("readRunningTmux");
+    service.post("o1", "Giao diện", "API", "cổng 3000").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(fake.count("readRunningTmux"), looks);
+    Arc::clone(&routes).shutdown().await;
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn state_of(service: &Service, job: &str) -> String {
+    let orchestra = service.orchestra("o1").unwrap();
+    let job = orchestra.jobs.iter().find(|one| one.id == job).unwrap();
+    serde_json::to_value(job.state)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_failed_look_is_logged_short_and_by_name() {
+    let error = format!("{}\nsecond line", "x".repeat(300));
+    let line = super::failure("readTask", &json!(["danh3", "orch-o1-p1-1", 0]), &error);
+    assert_eq!(
+        line,
+        format!("[Orchestra] readTask danh3 failed: {}", "x".repeat(120))
+    );
+    assert_eq!(
+        super::failure("readRunningTmux", &json!([]), "Không gọi được"),
+        "[Orchestra] readRunningTmux - failed: Không gọi được"
+    );
 }

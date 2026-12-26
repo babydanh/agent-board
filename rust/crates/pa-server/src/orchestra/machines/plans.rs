@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
@@ -13,6 +13,8 @@ use pa_orchestra::contract::route::{
 };
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
+use tokio::sync::{Notify, watch};
+use tokio::task::AbortHandle;
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::parts::{self, Part, Parts, Stage, Wanted};
@@ -53,6 +55,8 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         ready: Probes::new(beside.with_file_name("ready.json")),
         delivering: tokio::sync::Mutex::default(),
         pace: std::sync::Mutex::default(),
+        added: Notify::new(),
+        follower: std::sync::Mutex::default(),
         switches: beside,
     };
     routes.limit_home();
@@ -70,6 +74,42 @@ struct Routes {
     /// `route.json`.
     switches: std::path::PathBuf,
     pace: std::sync::Mutex<Pace>,
+    /// Rings when a press added parts.
+    added: Notify,
+    follower: std::sync::Mutex<Option<AbortHandle>>,
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The most of an error that is logged.
+const LOGGED_CHARS: usize = 120;
+
+/// A look that failed is noted: nothing else would tell why a part is not heard from.
+struct Logged<'a>(&'a dyn Fleet);
+
+/// Only the call, the machine and the first line of the sentence written for the user.
+fn failure(method: &str, args: &Value, error: &str) -> String {
+    let machine = args[0].as_str().filter(|name| is_name(name, "-"));
+    let line = error.lines().next().unwrap_or_default();
+    let line: String = line.chars().take(LOGGED_CHARS).collect();
+    format!(
+        "[Orchestra] {method} {} failed: {line}",
+        machine.unwrap_or("-")
+    )
+}
+
+impl Fleet for Logged<'_> {
+    fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {
+        let asked = args.clone();
+        let answer = self.0.call(method, args);
+        Box::pin(async move {
+            answer
+                .await
+                .inspect_err(|error| eprintln!("{}", failure(method, &asked, error)))
+        })
+    }
 }
 
 /// Every look at a part elsewhere starts programs here and there.
@@ -546,6 +586,7 @@ impl Routes {
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.keep_by_hand(&orchestra.id, &kept);
         self.parts.add(records);
+        self.added.notify_one();
         Ok(())
     }
 
@@ -601,15 +642,37 @@ impl Routes {
             self.send_from(&update.orchestra, &seen);
             taken
         };
-        let tidied = self
-            .parts
-            .poll(self.fleet.as_ref(), &slots, &wanted, &tell)
-            .await;
+        let fleet = Logged(self.fleet.as_ref());
+        let tidied = self.parts.poll(&fleet, &slots, &wanted, &tell).await;
         for done in tidied {
             let service = &self.context.service;
             service.tidied(&done.orchestra, &done.job_ids, &done.machine);
         }
         self.deliver().await;
+    }
+
+    /// Looks at the parts whether or not a page is open. While none is unfinished it only waits
+    /// for news: a part to start over, or one whose work may since have been merged here.
+    async fn keep_following(self: Arc<Self>, mut changes: watch::Receiver<u64>) {
+        loop {
+            if self.parts.busy() {
+                self.follow_when_due().await;
+                tokio::time::sleep(EVERY).await;
+                continue;
+            }
+            tokio::select! {
+                () = self.added.notified() => continue,
+                news = changes.changed() => if news.is_err() { return },
+            }
+            let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
+            if self.parts.wanted_again(&wanted) {
+                self.follow_when_due().await;
+            } else if self.parts.tidy_pending() {
+                // One look after the news has settled.
+                tokio::time::sleep(FOLLOW_EVERY).await;
+                self.follow_when_due().await;
+            }
+        }
     }
 
     /// The messages a session elsewhere wrote into its own words.
@@ -743,8 +806,24 @@ impl Feature for Routes {
         })
     }
 
+    fn resume(self: Arc<Self>) {
+        let changes = self.context.service.changes();
+        let follower = tokio::spawn(Arc::clone(&self).keep_following(changes));
+        if let Some(old) = lock(&self.follower).replace(follower.abort_handle()) {
+            old.abort();
+        }
+    }
+
     fn busy(&self) -> bool {
-        self.parts.busy()
+        // The follower lives in this feature: it stays once started.
+        lock(&self.follower).is_some() || self.parts.busy()
+    }
+
+    fn shutdown(self: Arc<Self>) -> Task<()> {
+        if let Some(follower) = lock(&self.follower).take() {
+            follower.abort();
+        }
+        Box::pin(async {})
     }
 }
 

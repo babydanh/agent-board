@@ -242,6 +242,21 @@ impl Parts {
             .any(|part| part.stage != Stage::Over || !part.left_behind.is_empty())
     }
 
+    /// Whether a part that is over is wanted again.
+    pub(super) fn wanted_again(&self, wanted: &dyn Fn(&str, &str) -> Wanted) -> bool {
+        self.all().iter().any(|part| {
+            let mut jobs = part.job_ids.iter();
+            part.stage == Stage::Over && jobs.any(|job| wanted(&part.orchestra, job) == Wanted::Go)
+        })
+    }
+
+    /// Whether done work is still on its machine or on origin.
+    pub(super) fn tidy_pending(&self) -> bool {
+        lock(&self.all)
+            .iter()
+            .any(|part| part.tidy.as_ref().is_some_and(|tidy| tidy.done))
+    }
+
     /// Children each machine has now.
     pub(super) fn running(&self) -> HashMap<String, u32> {
         let mut count = HashMap::new();
