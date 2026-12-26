@@ -9,8 +9,8 @@ const MAX_ENTRIES: usize = 20;
 /// Files of one entry that are kept, and their length.
 const MAX_FILES: usize = 50;
 const MAX_FILE: usize = 200;
-/// Characters of one entry's instructions.
-const MAX_TASK: usize = 2000;
+/// Characters of one entry's instructions: far more than a task takes, since the rest would be lost.
+const MAX_TASK: usize = 20_000;
 /// Characters of why a part stays here: it is one short line on a card.
 const MAX_WHY: usize = 60;
 const MAX_LINE: usize = 300;
@@ -94,7 +94,7 @@ fn entries(block: &str) -> Vec<Entry> {
                 .take(MAX_TASK)
                 .collect(),
             why: why(item),
-            done: line(&item["done"]),
+            done: criterion(&item["done"]),
             check: line(&item["check"]),
             join: ["urgent", "add"]
                 .into_iter()
@@ -104,6 +104,12 @@ fn entries(block: &str) -> Vec<Entry> {
         });
     }
     plan
+}
+
+/// When a part is done: every line of it, as one.
+fn criterion(value: &Value) -> String {
+    let said: Vec<&str> = value.as_str().unwrap_or("").split_whitespace().collect();
+    said.join(" ").chars().take(MAX_TASK).collect()
 }
 
 /// A short line of a part, as it stands.
@@ -148,6 +154,14 @@ mod tests {
         assert_eq!(shown, "Mình chia 2 phần.\n\nBắt đầu.");
         assert_eq!(titles(&plan), ["Sửa", "Soát"]);
         assert_eq!(plan[1].after, ["1"]);
+    }
+
+    #[test]
+    fn a_criterion_of_several_lines_keeps_them_all() {
+        let (_, plan) = take(
+            "```plan\n[{\"id\":\"1\",\"title\":\"A\",\"done\":\"lưu được\\nmở lại còn\"}]\n```",
+        );
+        assert_eq!(plan[0].done, "lưu được mở lại còn");
     }
 
     #[test]

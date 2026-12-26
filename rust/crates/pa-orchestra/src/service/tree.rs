@@ -52,6 +52,7 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
 fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
     let apps: Vec<String> = giver.apps().iter().map(|a| a.name.clone()).collect();
     Terms {
+        task: part.task.clone(),
         deep: deep(&apps, &part.files),
         done: part.done.clone(),
         check: part.check.clone(),

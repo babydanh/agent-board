@@ -1408,6 +1408,28 @@ async fn one_press_at_the_head_runs_through_a_project_to_its_worker_and_back() {
     lab.end().await;
 }
 
+/// The card shows a short piece of the task; the one below gets every word of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_task_reaches_the_one_below_whole() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let head = lab.service.orchestras();
+    let head = head.iter().find(|o| o.role.is_some()).unwrap().id.clone();
+    let task = format!("ECHO {}hết lời giao", "một ý của việc, ".repeat(250));
+    lab.tell(&head, planning("Cáo", &task)).await;
+    lab.press(&head).await;
+    let all = lab
+        .all("the work below", |all| {
+            all.iter().any(|o| o.id == "o1" && !words(o).is_empty())
+        })
+        .await;
+    // It says back what it was given.
+    let below = all.iter().find(|o| o.id == "o1").unwrap();
+    let said = words(below).concat();
+    assert!(said.contains("hết lời giao"), "{said}");
+    lab.end().await;
+}
+
 /// The same chain with the worker on a machine: the router takes the project's plan, and the end
 /// still climbs to the head.
 #[tokio::test(flavor = "multi_thread")]

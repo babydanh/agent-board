@@ -77,6 +77,9 @@ pub struct Work {
 /// What a job given below carries besides its words.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Terms {
+    /// Every word of the task; the job itself keeps only what its card shows.
+    #[serde(default)]
+    pub task: String,
     /// When it counts as done.
     #[serde(default)]
     pub done: String,
@@ -175,10 +178,9 @@ impl Conductor {
                     .get(&job.wire.id)
                     .cloned()
                     .unwrap_or_default(),
-                text: job
-                    .wire
-                    .task
-                    .clone()
+                text: Some(terms.task)
+                    .filter(|task| !task.is_empty())
+                    .or_else(|| job.wire.task.clone())
                     .unwrap_or_else(|| job.wire.title.clone()),
             };
             let to = job.wire.to.clone()?;
