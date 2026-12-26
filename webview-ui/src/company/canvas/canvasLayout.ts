@@ -94,6 +94,9 @@ const FRAME_FOOT = 30;
 const STRIP_FOOT = 68;
 const GROUP_GAP = 200;
 const CURVE_MIN = 46;
+/** On a phone: how far right of its parent a card stands, and the room between the frame's sides. */
+const STEP = 24;
+const NARROW_SIDE = 14;
 
 /** A card and what stands to the right of it. */
 interface Tree {
@@ -223,6 +226,66 @@ function boundsOf(boxes: readonly Box[]): Box {
   return { x, y, width, height };
 }
 
+/** On a phone: a card, then all it started under it and a step to the right. Gives the next free
+ *  height. */
+function placeDown(tree: Tree, x: number, top: number, out: Placing): number {
+  const { item } = tree;
+  const size = SIZES[item.size];
+  out.items.set(item.key, { x, y: top, ...size });
+  let y = top + size.height + GAP_Y;
+  for (const run of runsOf(tree)) {
+    const head = y;
+    if (run.band !== undefined) y += BAND_HEAD;
+    for (const next of run.trees) {
+      y = placeDown(next, x + STEP, y, out);
+      out.edges.push({ from: item.key, to: next.item.key });
+    }
+    if (run.band === undefined) continue;
+    const right = rightOf(out.items, run.trees.flatMap(keysOf));
+    out.bands.push({
+      key: `${item.key}:${run.band}`,
+      name: run.band,
+      group: out.group,
+      box: {
+        x: x + STEP - BAND_FOOT,
+        y: head,
+        width: right - x - STEP + 2 * BAND_FOOT,
+        height: y - head - GAP_Y + BAND_FOOT,
+      },
+    });
+    y += BAND_FOOT;
+  }
+  return y;
+}
+
+/** The check node of a phone's tree: under all the conductor's cards, wired from the conductor. */
+function placeGateDown(tree: Tree, y: number, out: Placing): number {
+  const { gate, key } = tree.item;
+  if (gate === undefined || tree.next.length === 0) return y;
+  const size = SIZES.gate;
+  out.items.set(gate, { x: out.items.get(key)!.x + STEP, y, ...size });
+  out.edges.push({ from: key, to: gate });
+  return y + size.height + GAP_Y;
+}
+
+/** One project with its frame at 0,0, as a list from top to bottom. */
+function layoutDown(group: LayoutGroup) {
+  const out: Placing = { group: group.id, items: new Map(), edges: [], bands: [] };
+  const own = group.items.filter((item) => waitsFor(item, group.items) === undefined);
+  const project: Box = { x: 0, y: 0, ...PROJECT };
+  let y = PROJECT.height + GAP_Y;
+  for (const root of own.map((item) => grow(item, group.items))) {
+    y = placeGateDown(root, placeDown(root, STEP, y, out), out);
+    out.edges.push({ from: projectKey(group.id), to: root.item.key });
+  }
+  const inner = boundsOf([project, ...out.items.values(), ...out.bands.map((band) => band.box)]);
+  const frame = {
+    width: inner.width + 2 * NARROW_SIDE,
+    height: inner.height + FRAME_TOP + (group.strip ? STRIP_FOOT : FRAME_FOOT),
+  };
+  return { out, project, frame, dx: NARROW_SIDE - inner.x, dy: FRAME_TOP - inner.y };
+}
+
 /** One project with its frame at 0,0. */
 function layoutGroup(group: LayoutGroup) {
   const out: Placing = { group: group.id, items: new Map(), edges: [], bands: [] };
@@ -256,7 +319,14 @@ function wire(from: Box, to: Box): string {
   return `M${a.x} ${a.y}C${a.x + bend} ${a.y} ${b.x - bend} ${b.y} ${b.x} ${b.y}`;
 }
 
-export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
+/** Down from the parent in the gap beside the cards, then across into the child. */
+function elbow(from: Box, to: Box): string {
+  const x = from.x + STEP / 2;
+  return `M${x} ${from.y + from.height}V${to.y + to.height / 2}H${to.x}`;
+}
+
+/** `stacked`: a phone, where the tree reads from top to bottom. */
+export function layoutCanvas(groups: readonly LayoutGroup[], stacked = false): CanvasLayout {
   const layout: CanvasLayout = {
     width: 1,
     height: 1,
@@ -269,7 +339,7 @@ export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
   };
   let top = 0;
   for (const group of groups) {
-    const { out, project, frame, dx, dy } = layoutGroup(group);
+    const { out, project, frame, dx, dy } = (stacked ? layoutDown : layoutGroup)(group);
     const move = (box: Box): Box => ({ ...box, x: box.x + dx, y: box.y + dy + top });
     layout.groups.set(group.id, { x: 0, y: top, ...frame });
     layout.projects.set(group.id, move(project));
@@ -280,7 +350,10 @@ export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
     const boxOf = (key: string) =>
       key === projectKey(group.id) ? layout.projects.get(group.id)! : layout.items.get(key)!;
     layout.edges.push(
-      ...out.edges.map((edge) => ({ ...edge, path: wire(boxOf(edge.from), boxOf(edge.to)) })),
+      ...out.edges.map((edge) => ({
+        ...edge,
+        path: (stacked ? elbow : wire)(boxOf(edge.from), boxOf(edge.to)),
+      })),
     );
     layout.bands.push(...out.bands.map((band) => ({ ...band, box: move(band.box) })));
     layout.width = Math.max(layout.width, frame.width);

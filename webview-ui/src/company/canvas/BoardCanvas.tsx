@@ -202,7 +202,7 @@ function GroupHead({
             onClick={() => onFold(group.id)}
           >
             <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} />
-            {unfolded ? 'Gập phiên khác' : `${group.resting.length} phiên khác`}
+            {unfolded ? 'Gập phiên khác' : `Phiên khác ${group.resting.length}`}
           </button>
         )}
         {node !== null && (
@@ -302,8 +302,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           strip: group.resting.length + group.moreWork > 0,
           items: group.items.map((item) => toLayout(item)),
         })),
+        narrow,
       ),
-    [groups],
+    [groups, narrow],
   );
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
   const world = useRef<HTMLDivElement>(null);
@@ -551,6 +552,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         aria-label={group.name}
         data-target={target && chosen === undefined}
         data-addressed={group.items.some((item) => item.key === props.addressed)}
+        data-stacked={narrow}
       >
         {/* The world's own places, seen from this corner of it: a project's agents are read, and
             reached with Tab, inside their project. */}

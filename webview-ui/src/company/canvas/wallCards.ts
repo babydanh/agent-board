@@ -20,13 +20,27 @@ const RANK: Readonly<Record<OrchestraJob['state'], number>> = {
 
 export const isActive = (job: OrchestraJob) => RANK[job.state] < RANK.done;
 
+/** As the canvas draws them: each one, then those it directs. One whose parent is gone keeps its
+ *  place among the first. */
+export function inTreeOrder(orchestras: readonly Orchestra[]): Orchestra[] {
+  const ids = new Set(orchestras.map((one) => one.id));
+  const under = (parent: string | undefined, depth: number): Orchestra[] =>
+    orchestras
+      .filter((one) =>
+        parent === undefined ? !one.parent || !ids.has(one.parent) : one.parent === parent,
+      )
+      // Three steps: Tổng, project, worker.
+      .flatMap((one) => [one, ...(depth < 2 ? under(one.id, depth + 1) : [])]);
+  return under(undefined, 0);
+}
+
 /** `tab` is one conductor's id, or null for all of them. */
 export function wallCards(
   orchestras: readonly Orchestra[],
   tab: string | null,
   runningOnly: boolean,
 ): WallCard[] {
-  return orchestras
+  return inTreeOrder(orchestras)
     .filter((conductor) => tab === null || conductor.id === tab)
     .flatMap((conductor) =>
       conductor.jobs.map((job) => ({ key: draftKey(conductor.id, job.id), conductor, job })),

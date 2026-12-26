@@ -239,6 +239,14 @@
   gap: 4px;
   padding-top: 4px;
 }
+/* A phone's tree goes on under the node: the tools stand beside it. */
+.cv-group[data-stacked='true'] .cv-head-tools {
+  top: 0;
+  left: 100%;
+  height: 100%;
+  padding: 0 0 0 8px;
+  white-space: nowrap;
+}
 .cv-title {
   display: -webkit-box;
   flex: 1;

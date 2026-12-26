@@ -171,3 +171,41 @@ describe('layoutCanvas, projects under a head', () => {
     bands.forEach((a, i) => bands.slice(i + 1).forEach((b) => expect(apart(a, b)).toBe(true)));
   });
 });
+
+describe('layoutCanvas, a phone: the tree from top to bottom', () => {
+  const layout = layoutCanvas(scene(), true);
+  const at = (key: string) => layout.items.get(key)!;
+
+  it('puts what a card started under it, a step to the right', () => {
+    const project = layout.projects.get('a')!;
+    expect(at('lead').y).toBeGreaterThanOrEqual(project.y + project.height);
+    expect(at('lead').x).toBeGreaterThan(project.x);
+    for (const key of ['a1', 'a2', 'b1', 'b2']) {
+      expect(at(key).y).toBeGreaterThan(at('lead').y);
+      expect(at(key).x).toBeGreaterThan(at('lead').x);
+    }
+    // What waits for another stands under that one.
+    expect(at('b3').x).toBeGreaterThan(at('b1').x);
+  });
+
+  it('is narrow enough for a phone to show whole, with no card over another or out', () => {
+    // 321px of canvas at the closest zoom a phone keeps its cards at.
+    expect(layout.width).toBeLessThanOrEqual(321 / 0.8);
+    const boxes = [...layout.items.values()];
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) expect(apart(a, b)).toBe(true);
+    }
+    for (const [key, box] of layout.items) {
+      expect(inside(box, layout.groups.get(layout.groupOf.get(key)!)!)).toBe(true);
+    }
+  });
+
+  it('runs its wires down the gap beside the cards, never over one', () => {
+    for (const edge of layout.edges) {
+      const [, x] = /^M([\d.]+) [\d.]+V/.exec(edge.path)!;
+      const to = layout.items.get(edge.to)!;
+      // Left of the card it ends at, and of every card between.
+      expect(Number(x)).toBeLessThan(to.x);
+    }
+  });
+});
