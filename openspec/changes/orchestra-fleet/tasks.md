@@ -282,5 +282,6 @@ and 375 (outside the repository).
 ## Cloud first, and tidy the cloud when the work is home (main session, ORC4.md)
 - [x] 11.1 Cloud first: nothing chosen sends a part to a ready machine; home only when it must; what a machine lacks is said; a name two accounts have is not used. Criterion: red tests
   - Done: `cargo test -p pa-server --lib machines::` exit 0 (50 passed; route table, probe memory, twin names, preview), `cargo test -p pa-services --lib fleet::` exit 0 (30, the probe script run in a temporary folder), `npx vitest run test/boardCanvasPlanView.test.ts` exit 0; the route, twin, start and view tests seen failing first.
-- [ ] 11.2 The conductor is told what to push and what stays, with a short reason shown in the plan. Criterion: red tests
+- [x] 11.2 The conductor is told what to push and what stays, with a short reason shown in the plan. Criterion: red tests
+  - Done: `cargo test -p pa-orchestra` exit 0 (184 passed), `cargo test -p pa-server --lib machines::route` exit 0; the plan `why`, both prompts and the shown reason seen failing first.
 - [ ] 11.3 `cloud-giao --don <slug> <sha>` and the app's use of it: only what is done, fetched and merged; checked on the machine; no force; kept things shown with why and size. Criterion: red tests (uncommitted file, later commit, wrong sha, another's name, machine asleep midway, pressed twice)

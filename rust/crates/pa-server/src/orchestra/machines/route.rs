@@ -174,6 +174,12 @@ pub(super) fn route(parts: &[PlanPart], places: &[Place], choice: &Choice) -> Ve
         if let Some(place) = places.iter_mut().find(|p| p.machine == machine) {
             place.free = place.free.saturating_sub(1);
         }
+        let why = group
+            .iter()
+            .map(|part| part.why.as_str())
+            .find(|why| !why.is_empty());
+        let why = why.filter(|_| reason == NEEDS_HOME);
+        let reason = why.map_or_else(|| reason.to_owned(), |why| format!("{reason}: {why}"));
         answer.push(Placed {
             job_ids: group.iter().map(|part| part.job_id.clone()).collect(),
             machine: (machine != HOME).then_some(machine),
@@ -196,6 +202,7 @@ mod tests {
             heavy: false,
             home: false,
             task: String::new(),
+            why: String::new(),
         }
     }
 
@@ -317,6 +324,19 @@ mod tests {
             let expected = (machine.map(str::to_owned), reason.to_owned());
             assert_eq!(one(part, places, &choice), expected, "row {row}");
         }
+    }
+
+    #[test]
+    fn a_part_kept_here_says_why_when_the_plan_said() {
+        let needs = PlanPart {
+            home: true,
+            why: "cần khoá".to_owned(),
+            ..part("a")
+        };
+        assert_eq!(
+            one(needs, &[place("", true, 3)], &Choice::default()),
+            (None, "Cần máy này: cần khoá".to_owned())
+        );
     }
 
     #[test]

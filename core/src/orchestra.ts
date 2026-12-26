@@ -62,6 +62,8 @@ export interface OrchestraPlanPart {
   home: boolean;
   /** What a worker on another machine is told. */
   task?: string;
+  /** Why it needs this computer. */
+  why?: string;
 }
 
 export type OrchestraChatItem =

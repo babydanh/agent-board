@@ -716,6 +716,7 @@ mod message_tests {
             heavy: false,
             home: false,
             task: String::new(),
+            why: String::new(),
         };
         let place = |machine: &str, free: u32| super::Place {
             machine: machine.to_owned(),
@@ -745,6 +746,7 @@ mod message_tests {
             heavy: false,
             home,
             task: String::new(),
+            why: String::new(),
         };
         let place = |machine: &str| super::Place {
             machine: machine.to_owned(),

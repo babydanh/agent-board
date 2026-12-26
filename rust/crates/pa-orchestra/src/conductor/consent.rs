@@ -108,6 +108,7 @@ impl Conductor {
                 after: entry.after.iter().filter_map(id_of).collect(),
                 files: entry.files.clone(),
                 heavy: entry.heavy,
+                why: entry.why.clone(),
                 home: entry.home,
                 task: entry.task.clone(),
             });
