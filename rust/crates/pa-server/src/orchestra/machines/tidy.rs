@@ -109,10 +109,19 @@ async fn merged_tip(part: &Part) -> Result<String, &'static str> {
         "origin",
         &refspec,
     ];
-    let fetched = git(&part.dir, &fetch).await;
-    fetched.ok_or(NO_BRANCH)?;
-    let tip = git(&part.dir, &["rev-parse", "--verify", &tracking]).await;
-    let tip = tip.ok_or(NO_BRANCH)?;
+    let tip = if git(&part.dir, &fetch).await.is_some() {
+        let tip = git(&part.dir, &["rev-parse", "--verify", &tracking]).await;
+        tip.ok_or(NO_BRANCH)?
+    } else {
+        // Work without a commit pushes nothing back: it stands where it was sent. The machine
+        // still says no when it holds a commit of its own.
+        let full = format!("refs/heads/{back}");
+        let there = git(&part.dir, &["ls-remote", "origin", &full]).await;
+        if there != Some(String::new()) {
+            return Err(NO_BRANCH);
+        }
+        part.head.clone()
+    };
     for commit in [&tip, &part.head] {
         let inside = git(&part.dir, &["merge-base", "--is-ancestor", commit, "HEAD"]).await;
         inside.ok_or(NOT_MERGED)?;

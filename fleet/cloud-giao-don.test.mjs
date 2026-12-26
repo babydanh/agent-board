@@ -14,7 +14,7 @@ const posix = process.platform !== 'win32';
 const made = [];
 
 /** A machine of its own in a temporary folder: home, repositories and tmux server. */
-function machine({ status = 'xong', slug = SLUG } = {}) {
+function machine({ status = 'xong', slug = SLUG, commit = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pa-don-'));
   made.push(dir);
   const env = { ...process.env, HOME: dir, CLOUD_ROOT: dir, TMUX_TMPDIR: dir };
@@ -34,10 +34,13 @@ function machine({ status = 'xong', slug = SLUG } = {}) {
   git(repo, 'push', '-q', 'origin', 'HEAD:main');
   const branch = `cloud/danh3-${slug}`;
   git(repo, 'worktree', 'add', '-q', '-b', branch, tree, 'origin/main');
-  writeFileSync(join(tree, 'work.txt'), 'done\n');
-  git(tree, 'add', 'work.txt');
-  git(tree, 'commit', '-qm', 'work');
-  git(tree, 'push', '-q', 'origin', `HEAD:${branch}`);
+  // A review or a look into something makes no commit, and pushes nothing back.
+  if (commit) {
+    writeFileSync(join(tree, 'work.txt'), 'done\n');
+    git(tree, 'add', 'work.txt');
+    git(tree, 'commit', '-qm', 'work');
+    git(tree, 'push', '-q', 'origin', `HEAD:${branch}`);
+  }
   mkdirSync(join(dir, '.cloud-viec'));
   const book = join(dir, '.cloud-viec', `${slug}.json`);
   writeFileSync(book, JSON.stringify({ slug, cwd: tree, branch, kind: 'sporto', status }));
@@ -134,6 +137,14 @@ test("another's session is not touched", { skip: !posix }, () => {
   const run = m.don('site-filter', m.sha);
   assert.equal(run.code, 2, run.said);
   assert.equal(m.whole(), true);
+});
+
+test('work that made no commit is removed once origin has where it stood', { skip: !posix }, () => {
+  const m = machine({ commit: false });
+  const run = m.don(SLUG, m.sha);
+  assert.equal(run.code, 0, run.said);
+  assert.equal(existsSync(m.tree), false);
+  assert.equal(m.hasBranch(), false);
 });
 
 test('without a commit it only says the size', { skip: !posix }, () => {

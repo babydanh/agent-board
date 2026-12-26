@@ -665,6 +665,23 @@ async fn what_came_home_and_was_merged_is_tidied_once() {
     lab.end();
 }
 
+/// A review or a look into something makes no commit and pushes nothing back.
+#[tokio::test]
+async fn work_that_made_no_commit_is_tidied_at_the_commit_it_was_sent() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    *held(&lab.fake.finished) = true;
+    lab.poll(&[]).await;
+    let sent = git(&lab.work, &["rev-parse", "HEAD"]);
+    for _ in 0..2 {
+        lab.tidy().await;
+    }
+    assert_eq!(lab.asked_to_tidy().last(), Some(&sent));
+    assert_eq!(lab.pushed(), "main");
+    assert_eq!(lab.parts.all(), []);
+    lab.end();
+}
+
 #[tokio::test]
 async fn a_sleeping_machine_is_tidied_when_it_is_back_even_after_a_restart() {
     let mut lab = Lab::new(&["j1"]);

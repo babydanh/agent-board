@@ -87,9 +87,15 @@ if [ "${1:-}" = "--don" ]; then
   fi
   if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
     [ "$(git -C "$root" rev-parse "refs/heads/$branch")" = "$sha" ] || keep "nhanh tren may co commit khac"
-    GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null \
-      || keep "origin khong co nhanh cua viec"
-    git -C "$root" merge-base --is-ancestor "$sha" "refs/remotes/origin/$branch" || keep "origin chua co commit nay"
+    up="origin/$branch"
+    if ! GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null; then
+      # Việc không có commit thì không đẩy nhánh nào về: chỉ cần origin đã có đúng chỗ nó đứng.
+      GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q --prune origin 2>/dev/null || keep "khong hoi duoc origin"
+      up=$(git -C "$root" for-each-ref --contains "$sha" --format='%(refname:short)' refs/remotes/origin | head -n 1) || true
+      [ -n "$up" ] || keep "origin khong co nhanh cua viec"
+    else
+      git -C "$root" merge-base --is-ancestor "$sha" "refs/remotes/$up" || keep "origin chua co commit nay"
+    fi
   fi
   if tmux has-session -t "=$slug" 2>/dev/null; then
     tmux kill-session -t "=$slug" 2>/dev/null || keep "khong dong duoc phien"
@@ -99,7 +105,7 @@ if [ "${1:-}" = "--don" ]; then
     git -C "$root" worktree remove "$cwd" || keep "git khong go duoc worktree"
   fi
   if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
-    git -C "$root" branch --quiet --set-upstream-to="origin/$branch" "$branch" >/dev/null || keep "khong noi duoc nhanh voi origin"
+    git -C "$root" branch --quiet --set-upstream-to="${up:-origin/$branch}" "$branch" >/dev/null || keep "khong noi duoc nhanh voi origin"
     git -C "$root" branch -d "$branch" >/dev/null || keep "git khong xoa nhanh vi chua thay gop"
   fi
   rm -f -- "$book" "$HOME/.cache/cloud-giao/$slug".??????
