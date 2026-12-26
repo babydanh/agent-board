@@ -143,6 +143,12 @@ impl Entry {
         }
     }
 
+    /// Whether another conductor or machine has it and it is not over: the user pressed for it,
+    /// and nothing but the user's stop takes it away.
+    pub fn is_away(&self) -> bool {
+        (self.wire.machine.is_some() || self.wire.to.is_some()) && !self.over()
+    }
+
     /// Whether it has ended, one way or another.
     pub fn over(&self) -> bool {
         use JobState::{Done, Failed, Stopped};

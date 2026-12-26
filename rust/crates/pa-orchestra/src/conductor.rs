@@ -57,6 +57,7 @@ const CLOSE_GRACE_MS: i64 = 15_000;
 const SIGNED_OUT: &str = "Claude Code chưa đăng nhập";
 const ENDED_EARLY: &str = "Claude Code dừng giữa chừng";
 const TURN_FAILED: &str = "Lượt này gặp lỗi";
+const AWAY: &str = "Còn phần đang chờ hoặc đang chạy ở nơi khác";
 const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
 const NO_JOB: &str = "Không thấy việc này";
@@ -611,6 +612,9 @@ impl Conductor {
             .is_some_and(|p| !p.commands.is_empty());
         if self.is_active() || commands {
             return Err(BUSY);
+        }
+        if self.jobs.iter().any(Entry::is_away) {
+            return Err(AWAY);
         }
         self.session = None;
         self.taken = false;
@@ -1257,7 +1261,8 @@ impl Conductor {
             let ended =
                 |job: &Entry| !job.wire.state.is_active() && job.wire.state != JobState::Wait;
             let at = self.jobs.iter().position(ended);
-            let at = at.or_else(|| self.jobs.iter().position(|job| !job.wire.state.is_active()));
+            let spare = |job: &Entry| !job.wire.state.is_active() && !job.is_away();
+            let at = at.or_else(|| self.jobs.iter().position(spare));
             let Some(at) = at else { return };
             let gone = self.jobs.remove(at).wire.id;
             for job in &mut self.jobs {
@@ -1333,7 +1338,7 @@ impl Conductor {
 
     /// A new plan replaces what is left of the one before.
     fn on_plan(&mut self, planned: &[plan::Entry]) {
-        self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming);
+        self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
         let mut ids: HashMap<String, String> = HashMap::new();
         let mut jobs = Vec::new();
         for entry in planned {

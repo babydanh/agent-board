@@ -922,3 +922,28 @@ fn a_part_tidied_from_its_machine_says_so_once_it_is_done() {
         Some("Đã về máy, đã dọn danh3")
     );
 }
+
+/// A part that was pressed and waits for a place elsewhere is work the user asked for.
+#[test]
+fn a_part_waiting_elsewhere_outlives_a_new_plan_and_blocks_starting_over() {
+    let (mut c, generation) = planned();
+    let id = plan_id(&c);
+    let there = job(&c, "Chạy test").id;
+    let remote = [(
+        there.clone(),
+        "danh3".to_owned(),
+        "Ưu tiên cloud".to_owned(),
+    )];
+    assert!(c.approve(&id, &remote, 3).is_ok());
+    feed(&mut c, generation, &done());
+    assert_eq!(
+        c.fresh(),
+        Err("Còn phần đang chờ hoặc đang chạy ở nơi khác")
+    );
+    let words = json!({ "type": "assistant", "message": { "role": "assistant",
+        "content": [{ "type": "text", "text": "```plan\n[{\"id\":\"1\",\"title\":\"Việc mới\"}]\n```" }] } });
+    feed(&mut c, generation, &words);
+    let kept = job(&c, "Chạy test");
+    assert_eq!((kept.id, kept.state), (there, JobState::Wait));
+    assert_eq!(job(&c, "Việc mới").state, JobState::Wait);
+}
