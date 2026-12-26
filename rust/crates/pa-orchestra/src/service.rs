@@ -768,10 +768,10 @@ impl Service {
     fn remove_if(
         self: &Arc<Self>,
         id: &str,
-        still: impl FnOnce(&Conductor) -> bool,
+        still: impl FnOnce(&mut State) -> bool,
     ) -> Result<(), String> {
         let mut state = lock(&self.state);
-        if !state.find(id).is_some_and(|c| still(c)) {
+        if !still(&mut state) {
             return Err(NO_CONDUCTOR.to_owned());
         }
         let at = state.conductors.iter().position(|c| c.id() == id);
@@ -871,7 +871,10 @@ impl Service {
         for (id, tree, folder) in seconds {
             if crate::git::merged_in(&tree, Path::new(&folder)) {
                 // Work given to it while git ran keeps it.
-                let _ = self.remove_if(&id, |c| c.work_files().is_none());
+                let _ = self.remove_if(&id, |state| {
+                    let free = state.find(&id).is_some_and(|c| c.work_files().is_none());
+                    free && !beside::awaited(state, &id)
+                });
             }
         }
     }

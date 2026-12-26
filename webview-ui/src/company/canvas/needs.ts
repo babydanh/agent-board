@@ -13,7 +13,7 @@ export interface Need {
 
 /** What is never answered for the user: pushing, deploying, merging, deleting, secrets, money, scope. */
 const NEVER_FOR_THE_USER =
-  /push|deploy|merge|rebase|publish|release|delete|remove|drop|reset|revert|discard|overwrite|force|secret|token|password|api[ _-]?key|\.env|\bmain\b|master|prod|money|pay|buy|scope|đẩy|gộp|hợp nhất|triển khai|phát hành|xoá|xóa|huỷ|hủy|ghi đè|khoá|khóa|mật khẩu|tiền|phí|thanh toán|mua|phạm vi/i;
+  /push|deploy|merge|rebase|publish|release|delete|remove|drop|reset|revert|discard|overwrite|force|secret|token|password|api[ _-]?key|\brm\b|truncate|wipe|destroy|paid|cost|subscri|billing|upgrade|\$|gỡ|dọn|bỏ|\.env|\bmain\b|master|prod|money|pay|buy|scope|đẩy|gộp|hợp nhất|triển khai|phát hành|xoá|xóa|huỷ|hủy|ghi đè|khoá|khóa|mật khẩu|tiền|phí|thanh toán|mua|phạm vi/i;
 const SUGGESTED = /\((đề xuất|recommended)\)/i;
 
 /** Whether any word the user would read about it names one of those things. */

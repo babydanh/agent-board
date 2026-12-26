@@ -119,12 +119,18 @@ fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Opt
 pub(super) fn idle_seconds(state: &State, project: &str) -> Vec<(String, Worktree, String)> {
     let crew = state.conductors.iter();
     let crew = crew.filter(|c| c.parent() == Some(project) && c.work_files().is_none());
-    let crew = crew.filter(|c| !c.failed());
+    let crew = crew.filter(|c| !c.failed() && !awaited(state, c.id()));
     let seconds = crew.filter_map(|c| Some((c, c.worktree()?)));
     let seconds = seconds.filter(|(_, tree)| !tree.forked.is_empty());
     seconds
         .map(|(c, tree)| (c.id().to_owned(), tree.clone(), c.folder().to_owned()))
         .collect()
+}
+
+/// Whether a part given to `id` is not over, waiting for another one included.
+pub(super) fn awaited(state: &State, id: &str) -> bool {
+    let mut all = state.conductors.iter();
+    all.any(|c| !c.open_jobs_to(id).is_empty())
 }
 
 #[cfg(test)]

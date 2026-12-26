@@ -642,11 +642,15 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
           <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
             <NeedsList
               items={needs}
-              onSuggested={(answers) => {
-                for (const one of answers) {
-                  conductorClient.answer(one.orchestraId, one.askId, [one.value]);
-                }
-              }}
+              onSuggested={
+                conductorClient.getState().readOnly
+                  ? undefined
+                  : (answers) => {
+                      for (const one of answers) {
+                        conductorClient.answer(one.orchestraId, one.askId, [one.value]);
+                      }
+                    }
+              }
             />
             {elsewhere && (
               <button

@@ -115,7 +115,11 @@ const CHECKER_DENIED: &str = "Agent,Task,Edit,Write,NotebookEdit";
 /// A worker's model unless the user picks another.
 const WORKER_MODEL: &str = "sonnet";
 /// A worker of such a name checks the work of others.
-const CHECKER_NAMES: [&str; 4] = ["kiểm thử", "soát", "review", "test"];
+const CHECKER_STARTS: [&str; 2] = ["kiểm thử", "soát"];
+/// Whole words of a name that make a checker of it: "code-reviewer" is one, "preview" is not.
+const CHECKER_WORDS: [&str; 2] = ["review", "reviewer"];
+/// Only as the whole name: "test-writer" writes tests.
+const CHECKER_WHOLE: [&str; 2] = ["test", "tester"];
 /// A conductor saved while it was on work from above: that work is over.
 const INTERRUPTED: &str = "Bị dừng vì app đóng";
 /// What `orchestra.json` keeps of a conductor.
@@ -442,7 +446,13 @@ impl Conductor {
     /// A check is made with fresh eyes: nothing of an earlier one, and no way to change code.
     pub(crate) fn is_checker(&self) -> bool {
         let name = self.name.to_lowercase();
-        self.is_worker() && CHECKER_NAMES.iter().any(|word| name.starts_with(word))
+        // The second of a name does the same work.
+        let name = name.trim_end_matches(" 2");
+        let mut words = name.split([' ', '-', '_']);
+        let checks = CHECKER_STARTS.iter().any(|start| name.starts_with(start))
+            || words.any(|word| CHECKER_WORDS.contains(&word))
+            || CHECKER_WHOLE.contains(&name);
+        self.is_worker() && checks
     }
 
     /// What the user forbids here, as typed.
@@ -1742,4 +1752,32 @@ fn context_of(event: &serde_json::Value) -> Option<u64> {
     ];
     let counts: Vec<u64> = read.iter().filter_map(|k| usage[k].as_u64()).collect();
     (!counts.is_empty()).then(|| counts.iter().sum())
+}
+
+#[cfg(test)]
+mod checker_names {
+    use super::Conductor;
+
+    #[test]
+    fn a_role_that_writes_tests_is_no_checker_and_a_reviewer_of_any_name_is() {
+        let checks = |name: &str| {
+            let mut worker = Conductor::new("w", name, "/w", 0);
+            worker.make_worker("o1");
+            worker.is_checker()
+        };
+        for name in [
+            "Kiểm thử",
+            "Soát",
+            "review",
+            "Test",
+            "code-reviewer",
+            "Review giao diện",
+            "tester 2",
+        ] {
+            assert!(checks(name), "{name}");
+        }
+        for name in ["test-writer", "test-automator", "Web", "preview"] {
+            assert!(!checks(name), "{name}");
+        }
+    }
 }

@@ -99,7 +99,7 @@ export function NeedsList({
           </li>
         ))}
       </ul>
-      {suggested.length > 0 && (
+      {onSuggested && suggested.length > 0 && (
         <button type="button" className="b" onClick={() => setChecking(suggested)}>
           Theo đề xuất hết ({suggested.length})
         </button>

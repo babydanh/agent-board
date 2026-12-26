@@ -1588,6 +1588,58 @@ async fn the_second_worker_is_gone_once_its_branch_is_merged_and_not_before() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_merged_second_worker_with_a_part_still_waiting_for_it_stays() {
+    let lab = busy_worker().await;
+    lab.tell("o1", planning_files("Web", "ECHO trang b", &["src/b.ts"]))
+        .await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second report", |all| reported(all, "o1", "trang b"))
+        .await;
+    let tree = workers(&all)[1].folder.clone();
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?} {ran:?}");
+        String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+    };
+    std::fs::write(format!("{tree}/b.ts"), "b").unwrap();
+    git(&["add", "b.ts"]);
+    git(&["commit", "-qm", "b"]);
+    let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    // A further part for the second one, after one the busy worker has not finished.
+    let parts = json!([
+        { "id": "1", "title": "Trước", "after": [], "to": "Web", "files": ["src/a.ts"], "task": "ECHO trước" },
+        { "id": "2", "title": "Sau", "after": ["1"], "to": "Web 2", "files": ["src/c.ts"], "task": "ECHO sau" },
+    ]);
+    lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
+    lab.press("o1").await;
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    let merged = std::process::Command::new("git")
+        .current_dir(&project)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["merge", "-q", "--no-edit", &branch])
+        .status()
+        .unwrap();
+    assert!(merged.success());
+    for log in ["argv.log", "config.log", "pid.log"] {
+        std::fs::remove_file(format!("{tree}/{log}")).unwrap();
+    }
+    lab.tell("o1", "ECHO gộp xong".to_owned()).await;
+    lab.all("the turn after the merge", |all| {
+        said(all, "o1", "gộp xong")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(workers(&lab.service.orchestras()).len(), 2);
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn work_that_touches_the_same_file_or_a_shared_one_waits_its_turn() {
     for files in [&["src/a.ts"][..], &["package-lock.json"], &[]] {
         let lab = busy_worker().await;

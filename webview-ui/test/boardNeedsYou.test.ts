@@ -119,7 +119,9 @@ describe('the same question and the suggested answers', () => {
 
   it('offers all as suggested only when there is one to take', () => {
     const list = (items: ReturnType<typeof needsYou>) =>
-      renderToStaticMarkup(createElement(NeedsList, { items, answer: () => null }));
+      renderToStaticMarkup(
+        createElement(NeedsList, { items, answer: () => null, onSuggested: () => {} }),
+      );
     const some = needsYou([at('x', { ask: question('q1', 'Dùng tên nào?') })]);
     expect(list(some)).toContain('Theo đề xuất hết (1)');
     expect(list(needsYou([at('x', { ask: ask('a1', 'Chạy?') })]))).not.toContain('Theo đề xuất');
@@ -149,6 +151,17 @@ describe('words that must not be answered for the user, wherever they are', () =
       'Thanh toán ngay?',
       'Rebase lên bản mới?',
       'Nhập API key?',
+      'Gỡ bảng cũ?',
+      'Dọn thư mục tạm?',
+      'Bỏ nhánh cũ?',
+      'Run rm -rf build?',
+      'Truncate the table?',
+      'Wipe the cache folder?',
+      'Destroy the machine?',
+      'Upgrade to the paid plan ($20/month)?',
+      'It costs more, go on?',
+      'Subscribe to it?',
+      'Turn on billing?',
       'Đẩy lên nhé?'.normalize('NFD'),
     ]) {
       expect(asSuggested(question('q', text)), text).toBeUndefined();
@@ -175,5 +188,13 @@ describe('words that must not be answered for the user, wherever they are', () =
     for (const word of ['Bot', 'Tên nào?', 'A', 'ngắn', 'Gửi các câu này', 'Thôi']) {
       expect(html).toContain(word);
     }
+  });
+});
+
+describe('a list that cannot answer', () => {
+  it('offers no press to whoever may only look', () => {
+    const items = needsYou([at('x', { ask: question('q1', 'Dùng tên nào?') })]);
+    const html = renderToStaticMarkup(createElement(NeedsList, { items, answer: () => null }));
+    expect(html).not.toContain('Theo đề xuất');
   });
 });
