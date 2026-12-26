@@ -885,3 +885,49 @@ it('says a worker that is off still remembers', () => {
   const faces = facesIn(build({ conductors: [worker] }).flatMap((group) => group.items));
   expect(faces[0]).toMatchObject({ mood: 'sleep', stateLabel: 'Đã tắt, còn nhớ' });
 });
+
+describe('the tree under the head', () => {
+  const at = (id: string, extra: Partial<Orchestra> = {}): Orchestra => ({
+    id,
+    name: id,
+    folder: `V:/work/${id}`,
+    look: 0,
+    state: 'idle',
+    jobs: [],
+    chat: [],
+    ...extra,
+  });
+  const tree = [
+    at('h', { role: 'lead' }),
+    at('p', { parent: 'h' }),
+    at('w', { parent: 'p', role: 'worker' }),
+  ];
+  const faceIds = (groups: ReturnType<typeof build>) =>
+    facesIn(groups.flatMap((group) => group.items)).map((face) => face.id);
+
+  it('is taken apart by project when one project alone is asked for', () => {
+    const groups = build({ conductors: tree, apart: true });
+    const shop = groups.find((group) => group.folderPath === 'V:/work/p');
+    expect(faceIds([shop!])).toContain('conductor:p');
+    expect(faceIds(groups)).not.toContain('conductor:h');
+  });
+
+  it('opens a branch in which somebody failed', () => {
+    const broken = tree.map((one) => (one.id === 'w' ? { ...one, state: 'error' as const } : one));
+    expect(faceIds(build({ conductors: broken }))).toContain('conductor:w');
+  });
+
+  it('folds finished work once there are too many cards', () => {
+    const jobs = Array.from({ length: 24 }, (_, i) => ({
+      id: `j${i}`,
+      title: `Việc ${i}`,
+      state: i === 0 ? ('run' as const) : ('done' as const),
+      after: [],
+      tail: [],
+    }));
+    const busy = tree.map((one) =>
+      one.id === 'h' ? { ...one, state: 'running' as const, jobs } : one,
+    );
+    expect(faceIds(build({ conductors: busy })).length).toBeLessThan(10);
+  });
+});

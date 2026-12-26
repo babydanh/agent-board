@@ -44,6 +44,7 @@ import {
   panelProjects,
   shownProject,
   spokenGroups,
+  TREE_GROUP_ID,
 } from './canvasModel.js';
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
@@ -164,29 +165,34 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const sessionId =
     opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : selectedSessionId;
   // Every project: the panel lists them all, also while one alone is drawn.
-  const every = useMemo(
-    () =>
-      buildCanvas({
-        state: drawn,
-        nodes,
-        conductors: told,
-        totals,
-        conductorOpen:
-          conductor === null || conductor === 'all'
-            ? null
-            : conductorFaceId(conductor.id, conductor.jobId),
-        unfolded,
-        awake,
-        selection: { sessionId, paneId: selectedPaneId },
-      }),
+  const input = useMemo(
+    () => ({
+      state: drawn,
+      nodes,
+      conductors: told,
+      totals,
+      conductorOpen:
+        conductor === null || conductor === 'all'
+          ? null
+          : conductorFaceId(conductor.id, conductor.jobId),
+      unfolded,
+      awake,
+      selection: { sessionId, paneId: selectedPaneId },
+    }),
     [drawn, nodes, told, totals, conductor, unfolded, awake, sessionId, selectedPaneId],
+  );
+  const every = useMemo(() => buildCanvas(input), [input]);
+  // Under a head everything is one tree; the list and one project alone need them side by side.
+  const apart = useMemo(
+    () => (every[0]?.id === TREE_GROUP_ID ? buildCanvas({ ...input, apart: true }) : every),
+    [every, input],
   );
   const groups = useMemo(
     () =>
-      project === null ? every : every.filter((group) => (group.project ?? group.id) === project),
-    [every, project],
+      project === null ? every : apart.filter((group) => (group.project ?? group.id) === project),
+    [every, apart, project],
   );
-  const projects = useMemo(() => panelProjects(every, treeNodes), [every, treeNodes]);
+  const projects = useMemo(() => panelProjects(apart, treeNodes), [apart, treeNodes]);
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
   // A cloud session is asked for in a box under its folder in the list, so the list has to be open.
@@ -306,6 +312,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     .filter((face) => face.mood === 'waiting');
   const nextWaiting =
     waiting[(waiting.findIndex((face) => face.selected) + 1) % Math.max(1, waiting.length)];
+  // Waiting, but no question of a conductor: not answered in the box.
+  const elsewhere = waiting.find((face) => face.subject.kind !== 'conductor');
 
   const jobCards = useMemo(() => {
     const open =
@@ -399,11 +407,10 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   <button
                     type="button"
                     className="cv-next"
-                    aria-label={
-                      needs.length > 0
-                        ? `${needs.length} câu cần bạn, mở ô Cần bạn`
-                        : `${waiting.length} chờ bạn, mở phiên kế tiếp`
-                    }
+                    // Says the number it shows.
+                    aria-label={`${Math.max(waiting.length, needs.length)} chờ bạn, ${
+                      needs.length > 0 ? 'mở ô Cần bạn' : 'mở phiên kế tiếp'
+                    }`}
                     // What conductors ask is answered in one box; else to the next one waiting.
                     onClick={() =>
                       needs.length > 0 ? setDialog('needs') : nextWaiting && openFace(nextWaiting)
@@ -633,6 +640,18 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         {dialog === 'needs' && (
           <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
             <NeedsList items={needs} />
+            {elsewhere && (
+              <button
+                type="button"
+                className="b"
+                onClick={() => {
+                  setDialog(null);
+                  openFace(elsewhere);
+                }}
+              >
+                Đến phiên đang chờ
+              </button>
+            )}
           </Dialog>
         )}
         {dialog === 'tidy' && (

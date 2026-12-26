@@ -168,6 +168,8 @@ export interface CanvasInput {
   conductorOpen?: string | null;
   /** Shows this Project alone. */
   onlyProject?: string | null;
+  /** Projects side by side, though there is a head. */
+  apart?: boolean;
 }
 
 /**
@@ -846,9 +848,11 @@ export const LIGHT_ABOVE = 20;
 
 function foldDone(groups: readonly CanvasGroup[], unfolded: ReadonlySet<string>): void {
   if (groups.reduce((sum, group) => sum + group.total, 0) <= LIGHT_ABOVE) return;
-  for (const group of groups.filter((one) => !unfolded.has(one.id)))
-    for (const item of group.items) {
+  const fold = (group: CanvasGroup, items: readonly CanvasItem[]) => {
+    for (const item of items) {
       if (item.kind !== 'face' || item.face.subject.kind !== 'conductor') continue;
+      // Projects and workers of a tree stand under their head.
+      fold(group, item.children);
       const done = item.children.filter(isDone);
       const gone = new Set(done.map((child) => child.key));
       item.children = item.children.filter((child) => !gone.has(child.key));
@@ -856,6 +860,8 @@ function foldDone(groups: readonly CanvasGroup[], unfolded: ReadonlySet<string>)
         if (child.kind === 'face' && gone.has(child.after ?? '')) delete child.after;
       group.resting.push(...facesIn(done));
     }
+  };
+  for (const group of groups.filter((one) => !unfolded.has(one.id))) fold(group, group.items);
 }
 
 /** Puts the change counts on the faces: a job's own, a conductor's sum with all those below. */
@@ -966,9 +972,8 @@ function arrange(input: CanvasInput): CanvasGroup[] {
   // work before the conductors loaded, and would otherwise never fold.
   const directed = input.conductors.length > 0;
   // Under a head there is one tree for all of them, unless one project alone is looked at.
-  const head = input.onlyProject
-    ? undefined
-    : input.conductors.find((conductor) => conductor.role === 'lead');
+  const lead = input.conductors.find((conductor) => conductor.role === 'lead');
+  const head = input.onlyProject || input.apart ? undefined : lead;
   const inSight = directed
     ? (face: CanvasFace) => face.mood === 'waiting'
     : (face: CanvasFace) => !FACE_AT_REST.has(face.mood) || input.awake.has(face.id);
@@ -1008,8 +1013,9 @@ function arrange(input: CanvasInput): CanvasGroup[] {
         },
       ];
     });
+    // The head has a folder of its own, which is nobody's project.
     const conductors = (head ? [] : input.conductors)
-      .filter((conductor) => homeOf(conductor.folder) === draft)
+      .filter((conductor) => conductor !== lead && homeOf(conductor.folder) === draft)
       .map((conductor) => conductorItem(conductor, input.conductorOpen ?? null));
     faces.push(...facesIn(conductors));
     if (!input.unfolded.has(group.id)) conductors.forEach((one) => fold(one, group.resting));
@@ -1025,7 +1031,11 @@ function arrange(input: CanvasInput): CanvasGroup[] {
     group.waiting = faces.filter((face) => face.mood === 'waiting').length;
     return group;
   });
-  if (head) return [oneTree(head, groups, input)];
+  if (head) {
+    const tree = oneTree(head, groups, input);
+    foldDone([tree], input.unfolded);
+    return [tree];
+  }
   foldDone(groups, input.unfolded);
   const shownGroups = withoutEmptyParts(groups);
   if (input.onlyProject)
@@ -1038,7 +1048,9 @@ function arrange(input: CanvasInput): CanvasGroup[] {
 /** The one frame under the head. */
 export const TREE_GROUP_ID = 'orchestra';
 
-const isBusy = (face: CanvasFace) => face.mood === 'work' || face.mood === 'waiting';
+/** What a closed branch may not hide. */
+const isBusy = (face: CanvasFace) =>
+  face.mood === 'work' || face.mood === 'waiting' || face.mood === 'error';
 
 /** A conductor, those below it, and its own running work. A project without work is closed until
  *  it is opened. */

@@ -10,6 +10,8 @@ export default function Tab({ orchestra }: ConductorProps) {
   const readOnly = useOrchestra((s) => s.readOnly);
   const [text, setText] = useState<string>();
   const [said, setSaid] = useState<{ words: string; error?: boolean }>();
+  // Removing cannot be undone, so it is asked for twice.
+  const [removing, setRemoving] = useState(false);
   const { id } = orchestra;
   useEffect(() => {
     let gone = false;
@@ -51,12 +53,37 @@ export default function Tab({ orchestra }: ConductorProps) {
       </label>
       {!readOnly && (
         <div className="btns">
-          <button type="submit" className="b p">
-            Lưu
-          </button>
-          <button type="button" className="b d" disabled={!text} onClick={() => void write('')}>
-            Xoá sổ
-          </button>
+          {removing ? (
+            <>
+              <button
+                type="button"
+                className="b d"
+                onClick={() => {
+                  setRemoving(false);
+                  void write('');
+                }}
+              >
+                Xoá thật
+              </button>
+              <button type="button" className="b" autoFocus onClick={() => setRemoving(false)}>
+                Thôi
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="submit" className="b p">
+                Lưu
+              </button>
+              <button
+                type="button"
+                className="b d"
+                disabled={!text}
+                onClick={() => setRemoving(true)}
+              >
+                Xoá sổ
+              </button>
+            </>
+          )}
         </div>
       )}
       {said && <p role={said.error ? 'alert' : 'status'}>{said.words}</p>}
