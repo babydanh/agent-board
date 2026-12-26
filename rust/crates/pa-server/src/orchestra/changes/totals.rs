@@ -156,7 +156,7 @@ mod tests {
         let (id, job, mark) = first[0].clone();
         tally.keep(id, job, mark, None);
         let later = Instant::now() + RECOUNT;
-        assert!(tally.due(&all(&["a"]), later).is_empty());
+        assert_eq!(tally.due(&all(&["a"]), later), []);
         assert_eq!(tally.due(&all(&["a", "b"]), later).len(), 1);
     }
 
