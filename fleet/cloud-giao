@@ -207,7 +207,11 @@ reuse=
 if [ -n "$resume" ]; then
   [ "$engine" = claude ] && [ "$kind" != all ] || { echo "--resume chi dung cho mot repo va claude"; exit 2; }
   # Claude Code keeps a transcript under the folder it was started in.
-  [ -f "$HOME/.claude/projects/${cwd//[^A-Za-z0-9]/-}/$session.jsonl" ] || { echo "Khong con phien cu tren may nay"; exit 9; }
+  transcript="$HOME/.claude/projects/${cwd//[^A-Za-z0-9]/-}/$session.jsonl"
+  [ -f "$transcript" ] || { echo "Khong con phien cu tren may nay"; exit 9; }
+fi
+# A worker's folder left by an earlier session (resumed, or lost) is used again on its own branch.
+if [ -n "$session" ]; then
   if [ -d "$cwd" ]; then
     [ "$(git -C "$cwd" symbolic-ref --quiet --short HEAD)" = "$branch" ] || { echo "Thu muc cu dang o nhanh khac"; exit 3; }
     reuse=1
@@ -232,7 +236,7 @@ for p in "${parts[@]}"; do
   git -C "$root" fetch -q origin "+refs/heads/$src:refs/remotes/origin/$src" || { undo; echo "Khong fetch duoc origin/$src cua $(folder "$p")"; exit 5; }
   mkdir -p "$(dirname "$wt")"
   git -C "$root" worktree add -q -b "$branch" "$wt" "origin/$src" 2>/dev/null \
-    || { [ -n "$resume" ] && git -C "$root" worktree add -q "$wt" "$branch" 2>/dev/null; } \
+    || { [ -n "$session" ] && git -C "$root" worktree add -q "$wt" "$branch" 2>/dev/null; } \
     || { undo; echo "Khong tao duoc worktree $(folder "$p") (nhanh $branch da co?)"; exit 5; }
   made+=("$wt")
   # Chép sẵn cache kiểm kiểu của bản main (nếu có): tsc chỉ kiểm lại file khác.
@@ -274,8 +278,11 @@ require("fs").writeFileSync(f, JSON.stringify({ slug: e.SLUG, cwd: e.CWD, sessio
   branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
 printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$slug" >> "$prompt"
 
-flag=--session-id; [ -z "$resume" ] || flag=--resume
+flag=--session-id
+if [ -n "$resume" ]; then flag=--resume; transcript_end=$(wc -c < "$transcript" | tr -d ' '); fi
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
 tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" -e "CLOUD_FLAG=$flag" \
   'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude "$CLOUD_FLAG" "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
+# Where the reopened transcript stood: the board reads on from there.
+[ -z "$resume" ] || echo "TU $transcript_end"
 echo "OK $slug $cwd $branch"

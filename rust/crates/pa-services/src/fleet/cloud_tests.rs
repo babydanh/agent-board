@@ -326,7 +326,7 @@ async fn a_task_of_a_worker_names_its_session() {
          require('node:fs').appendFileSync(log, args.join(' ') + '\\n');\n\
          if (args[0] === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
          else if (args.includes('old')) { console.log('Repo phai la backend'); process.exit(2); }\n\
-         else console.log('OK done');\n",
+         else console.log(args.includes('back') ? 'TU 42\\nOK done' : 'OK done');\n",
     )
     .expect("script");
     let launcher = Launcher {
@@ -349,7 +349,9 @@ async fn a_task_of_a_worker_names_its_session() {
     let bad = give("bad", json!({ "id": "--x", "resume": true })).await;
     let log = std::fs::read_to_string(&calls).expect("calls");
     let _ = std::fs::remove_dir_all(dir);
-    assert!(new.is_ok() && back.is_ok(), "{new:?} {back:?}");
+    assert_eq!(new.ok(), Some(json!("new")));
+    // Where a reopened transcript stood, for the board to read on from there.
+    assert_eq!(back.ok(), Some(json!({ "from": 42 })));
     assert!(
         log.contains(&format!("cloud-giao --session {id} sporto new danh1")),
         "{log}"

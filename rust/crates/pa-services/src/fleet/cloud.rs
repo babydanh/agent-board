@@ -429,7 +429,7 @@ impl CloudControl {
         engine: &Value,
         model: &Value,
         session: &Value,
-    ) -> Result<String, FleetError> {
+    ) -> Result<Value, FleetError> {
         // A worker's session: `{ "id", "resume" }`; null for a part nobody comes back to.
         let session = match session["id"].as_str() {
             Some(id) if is_task_session(id) => {
@@ -508,7 +508,12 @@ impl CloudControl {
                 said.unwrap_or_else(|| format!("cloud-giao exit {}", answer.code)),
             ));
         }
-        Ok(slug.to_owned())
+        // Where a reopened transcript stood, when the script says it.
+        let from = answer.stdout.lines().find_map(|line| {
+            let number = line.strip_prefix("TU ")?;
+            number.trim().parse::<u64>().ok()
+        });
+        Ok(from.map_or_else(|| Value::from(slug), |from| json!({ "from": from })))
     }
 
     /// `readyTask`: what an awake machine lacks to take work of `repo`; empty when nothing.

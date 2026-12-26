@@ -588,18 +588,19 @@ impl Fleet {
                         .await
                         .map(Value::from)
                 }
-                "createTask" => cloud
-                    .create_task(
-                        &text(0),
-                        args.get(1).unwrap_or(&Value::Null),
-                        &text(2),
-                        &text(3),
-                        args.get(4).unwrap_or(&Value::Null),
-                        args.get(5).unwrap_or(&Value::Null),
-                        args.get(6).unwrap_or(&Value::Null),
-                    )
-                    .await
-                    .map(Value::from),
+                "createTask" => {
+                    cloud
+                        .create_task(
+                            &text(0),
+                            args.get(1).unwrap_or(&Value::Null),
+                            &text(2),
+                            &text(3),
+                            args.get(4).unwrap_or(&Value::Null),
+                            args.get(5).unwrap_or(&Value::Null),
+                            args.get(6).unwrap_or(&Value::Null),
+                        )
+                        .await
+                }
                 "cleanTask" => cloud
                     .clean_task(&text(0), &text(1), args.get(2) == Some(&Value::Bool(true)))
                     .await

@@ -141,3 +141,34 @@ test('a session number that is not one is refused', { skip: !posix }, () => {
     assert.equal(m.give('--resume', bad).code, 2, bad);
   }
 });
+
+test('a reopened session says how far its transcript went', { skip: !posix }, () => {
+  const m = machine();
+  m.keep();
+  const run = m.give('--resume', SESSION);
+  assert.equal(run.code, 0, run.said);
+  assert.match(run.said, /^TU 3$/m);
+});
+
+test('a new session takes the folder a lost one left', { skip: !posix }, async () => {
+  const m = machine();
+  assert.equal(m.give('--session', SESSION).code, 0);
+  await m.started();
+  m.end();
+  writeFileSync(join(m.tree, 'half.txt'), 'half done\n');
+  const other = SESSION.replace(/0f/g, 'ab');
+  const again = m.give('--session', other);
+  assert.equal(again.code, 0, again.said);
+  assert.match(await m.started(), new RegExp(`--session-id\\n${other}\\n`));
+  assert.equal(readFileSync(join(m.tree, 'half.txt'), 'utf8'), 'half done\n');
+});
+
+test('a new session takes the branch a lost one left', { skip: !posix }, async () => {
+  const m = machine();
+  assert.equal(m.give('--session', SESSION).code, 0);
+  await m.started();
+  m.end();
+  m.git(m.repo, 'worktree', 'remove', m.tree);
+  const again = m.give('--session', SESSION.replace(/0f/g, 'ab'));
+  assert.equal(again.code, 0, again.said);
+});
