@@ -406,3 +406,11 @@ not, SHALL count as full.
 #### Scenario: The idlest machine sleeps
 - WHEN a switched-on machine sleeps and is picked
 - THEN the plan says it will be woken, and nothing wakes it before the press
+
+### Requirement: Parts elsewhere are followed without a page
+The server SHALL look at unfinished parts by itself, with no page open and after a restart, and
+SHALL start no program for this while nothing is unfinished and nothing happens.
+
+#### Scenario: The window is closed to the tray
+- WHEN a part reports done while no page is open
+- THEN its job becomes done
