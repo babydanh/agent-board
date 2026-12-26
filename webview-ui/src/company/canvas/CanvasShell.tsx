@@ -640,7 +640,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         )}
         {dialog === 'needs' && (
           <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
-            <NeedsList items={needs} />
+            <NeedsList
+              items={needs}
+              onSuggested={(answers) => {
+                for (const one of answers) {
+                  conductorClient.answer(one.orchestraId, one.askId, [one.value]);
+                }
+              }}
+            />
             {elsewhere && (
               <button
                 type="button"

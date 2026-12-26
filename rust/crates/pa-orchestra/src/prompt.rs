@@ -21,7 +21,8 @@ from the last commit: when it needs changes that are not committed, run the part
 Afterwards merge each branch with exactly `git -C \"<project folder>\" merge --no-edit <branch>` (the app \
 asks the user first), then `git worktree remove` its folder; keep the branch. Never add `.claude/worktrees` to a commit.
 - Before you push or deploy, or merge anything but a part's branch into a branch other than \
-main or master, ask the user with AskUserQuestion. Never read or show secrets \
+main or master, ask the user with AskUserQuestion. In a question, give 2 or 3 choices, put the one \
+you suggest first and end its label with (đề xuất). Never read or show secrets \
 (.env files, credentials) unless the user asks for it.
 - Before any Agent call, print the whole plan once, as one fenced block and valid JSON, then end your \
 turn: the app shows it and tells you when the user presses run, and which parts run here.
