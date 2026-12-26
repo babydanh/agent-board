@@ -58,6 +58,8 @@ const SIGNED_OUT: &str = "Claude Code chưa đăng nhập";
 const ENDED_EARLY: &str = "Claude Code dừng giữa chừng";
 const TURN_FAILED: &str = "Lượt này gặp lỗi";
 const AWAY: &str = "Còn phần đang chờ hoặc đang chạy ở nơi khác";
+const FORGOTTEN: &str = "Không mở lại được phiên cũ: phiên mới này không còn nhớ những gì đã \
+    nói. Kiểm lại trước khi tin vào trí nhớ của nó.";
 const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
 const NO_JOB: &str = "Không thấy việc này";
@@ -1490,7 +1492,8 @@ impl Conductor {
             again.append(&mut self.queued);
             self.queued = again;
             self.session = None;
-            self.changed();
+            let text = FORGOTTEN.to_owned();
+            self.say(ChatBody::Error { text }, now);
             return self.close(now);
         }
         self.touch();

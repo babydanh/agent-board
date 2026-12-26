@@ -516,6 +516,24 @@ fn a_conversation_claude_no_longer_knows_starts_anew_with_the_same_message() {
     assert_eq!(c.view().state, OrchestraState::Running);
 }
 
+/// A new conversation knows nothing of the old one: the user must not think it does.
+#[test]
+fn a_lost_conversation_is_said_in_the_chat() {
+    let (mut c, g) = running();
+    c.stop(3);
+    c.send("tiếp", None, 4).unwrap();
+    let lost = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "errors": ["No conversation found"], "startup_failure_reason": "resume_target_not_found" });
+    feed(&mut c, g + 1, &lost, 5);
+    let view = c.view();
+    let said = view.chat.iter().any(|item| match &item.body {
+        pa_orchestra::wire::ChatBody::Error { text } => text.contains("không còn nhớ"),
+        _ => false,
+    });
+    assert!(said, "{:?}", view.chat);
+    assert_eq!(view.error, None);
+}
+
 #[test]
 fn a_plan_makes_waiting_jobs_that_their_subagents_take() {
     let (mut c, g) = running();
