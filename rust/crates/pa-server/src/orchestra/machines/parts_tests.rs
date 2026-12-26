@@ -250,6 +250,17 @@ async fn exactly_the_named_branches_are_pushed_and_main_is_not_touched() {
     lab.end();
 }
 
+/// A call that seemed to fail, or a close before the list was saved: the session is there.
+#[tokio::test]
+async fn a_session_that_runs_already_is_followed_not_made_again() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.machines)[0].1 = Some(vec!["orch-o1-j1".to_owned()]);
+    let updates = lab.poll(&[]).await;
+    assert_eq!(updates, [run("j1", JobState::Run, "danh3")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
+    lab.end();
+}
+
 #[tokio::test]
 async fn a_restart_keeps_the_parts_and_the_text_goes_on_where_it_stopped() {
     let lab = Lab::new(&["j1"]);

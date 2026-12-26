@@ -795,6 +795,14 @@ async fn start(
     listing: &[Value],
     count: u32,
 ) -> Option<Update> {
+    // Started already, by a call that seemed to fail or before a close: followed, not made twice.
+    let there = awake(listing, &part.machine).filter(|_| !twin(listing, &part.machine));
+    if there.is_some_and(|entry| has_session(entry, &part.slug)) {
+        part.pushed = true;
+        part.stage = Stage::Running;
+        part.since = now_ms().ceil();
+        return Some(part.update(JobState::Run, None));
+    }
     let mine = slot(slots, &part.machine);
     let mut moved = None;
     // A name two accounts have counts as off: which machine it would reach is a guess. Only such
@@ -847,6 +855,10 @@ async fn start(
     if let Err(why) = sent {
         // A call that ran out of time may have started the session all the same.
         let again = fleet.call("readRunningTmux", json!([])).await.ok();
+        // Nobody can look: asked again later, where the session is seen if it was made.
+        if again.is_none() {
+            return Some(part.update(JobState::Wait, Some(&why)));
+        }
         let there = again.as_ref().and_then(|answer| {
             let list = answer["machines"].as_array()?;
             awake(list, &part.machine)
