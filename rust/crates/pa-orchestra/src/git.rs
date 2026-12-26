@@ -99,8 +99,10 @@ pub(crate) fn merged_in(tree: &Worktree, folder: &Path) -> bool {
         repository,
         &["merge-base", "--is-ancestor", &tree.branch, "HEAD"],
     );
-    let left = git(folder, &["status", "--porcelain"]);
-    own && held.is_some() && left.is_some_and(|left| left.is_empty())
+    // A folder that was removed after the merge holds nothing.
+    let clean = !folder.exists()
+        || git(folder, &["status", "--porcelain"]).is_some_and(|left| left.is_empty());
+    own && held.is_some() && clean
 }
 
 /// git in `folder`, with the user's hooks off: none of them is to hold a worker's start.
