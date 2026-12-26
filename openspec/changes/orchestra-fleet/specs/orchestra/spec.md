@@ -448,8 +448,39 @@ Stopping the head SHALL stop only what it gave.
 - WHEN a project's plan would push a branch
 - THEN the user is shown the branches and presses before anything is pushed
 
+### Requirement: Lasting workers
+A project conductor SHALL give its work to workers that last: each with a name, a face, a role, a
+repository, its own session and notebook. It SHALL make one when its plan needs one and SHALL use
+the same one again for the same role and repository. A worker SHALL have a process only while it has
+work, and SHALL stay in the tree when it has none.
+
+#### Scenario: The same repository twice
+- WHEN two plans one after the other have work for the Backend repository
+- THEN one worker does both, going on with its session
+
+#### Scenario: Two works for one worker
+- WHEN a worker is given work while it works
+- THEN the second waits its turn
+
+### Requirement: A worker remembers
+What a worker, a project and the head learned SHALL be kept in notebooks on this computer, with a
+date and a source, filtered of keys and passwords, readable and editable by the user. A session
+SHALL be replaced by a new one only between two works, and only after its notes were saved.
+
+#### Scenario: Saving the notes fails
+- WHEN the notes cannot be written
+- THEN the session is kept and not cleared
+
+#### Scenario: A key in the notes
+- WHEN a worker's notes hold something that looks like a key
+- THEN it is not written
+
+#### Scenario: Another machine
+- WHEN a worker's machine is full or off
+- THEN it goes on elsewhere from its notebook and branch
+
 ### Requirement: One tree on the canvas
-The canvas SHALL show one frame with a tree of head, projects, apps and running work, SHALL show
+The canvas SHALL show one frame with a tree of head, projects, workers and running work, SHALL show
 ordinary sessions only behind one button, and SHALL fit the whole tree when opened.
 
 #### Scenario: Seven projects and twenty one other sessions

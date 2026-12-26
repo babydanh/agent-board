@@ -109,6 +109,7 @@ impl Conductor {
                 files: entry.files.clone(),
                 heavy: entry.heavy,
                 why: entry.why.clone(),
+                app: entry.app.clone(),
                 home: entry.home,
                 task: entry.task.clone(),
             });

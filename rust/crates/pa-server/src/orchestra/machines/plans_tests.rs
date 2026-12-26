@@ -283,3 +283,98 @@ fn a_failed_look_is_logged_short_and_by_name() {
         "[Orchestra] readRunningTmux - failed: Không gọi được"
     );
 }
+
+/// A workspace of two repositories, each with its own origin, and a plan with a part for each and
+/// one that names no app of it.
+fn workspace(root: &std::path::Path) -> (std::path::PathBuf, Value) {
+    let space = root.join("space");
+    let mut apps = Vec::new();
+    for name in ["Backend", "Web"] {
+        let (origin, work) = (root.join(format!("{name}.git")), space.join(name));
+        std::fs::create_dir_all(&origin).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        git(&origin, &["init", "-q", "--bare"]);
+        git(&work, &["init", "-q", "-b", "main"]);
+        let url = origin.to_str().unwrap();
+        git(&work, &["remote", "add", "origin", url]);
+        git(&work, &["commit", "-qm", "start", "--allow-empty"]);
+        git(&work, &["push", "-q", "origin", "main"]);
+        git(&work, &["checkout", "-qb", "work"]);
+        git(&work, &["commit", "-qm", name, "--allow-empty"]);
+        apps.push(json!({ "name": name, "folder": work }));
+    }
+    let wanted = [("j1", "Web"), ("j2", "Backend"), ("j3", "Nơi khác")];
+    let parts = wanted.map(|(id, app)| {
+        json!({ "jobId": id, "title": id, "after": [], "files": [], "heavy": false,
+            "home": false, "app": app })
+    });
+    let jobs = wanted
+        .map(|(id, _)| json!({ "id": id, "title": id, "after": [], "state": "wait", "tail": [] }));
+    let mut saved = saved(space.to_str().unwrap());
+    saved["orchestras"][0]["apps"] = json!(apps);
+    saved["orchestras"][0]["jobs"] = json!(jobs);
+    saved["orchestras"][0]["plan"] = json!({ "planId": "p1", "parts": parts });
+    (space, saved)
+}
+
+#[tokio::test]
+async fn each_part_of_a_workspace_is_pushed_from_the_repository_of_its_app() {
+    let (root, _origin, _orchestra) = project();
+    let (_space, saved) = workspace(&root);
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let parts = Parts::new(root.join("remote.json"));
+    let routes = routes_over(&root, &service, &fake, parts);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let placed: Vec<_> = preview
+        .groups
+        .iter()
+        .map(|g| (g.job_ids.join(" "), g.machine.clone(), g.branch.is_some()))
+        .collect();
+    let there = |job: &str| (job.to_owned(), Some("danh3".to_owned()), true);
+    // One branch for each repository; the part of no repository stays here.
+    assert!(
+        placed.contains(&there("j1")) && placed.contains(&there("j2")),
+        "{placed:?}"
+    );
+    assert!(
+        placed.contains(&("j3".to_owned(), None, false)),
+        "{placed:?}"
+    );
+    assert_eq!(preview.commits, 2);
+    let machines: serde_json::Map<String, Value> = preview
+        .groups
+        .iter()
+        .flat_map(|g| {
+            let machine = g.machine.clone().unwrap_or_default();
+            g.job_ids
+                .iter()
+                .map(move |job| (job.clone(), json!(machine)))
+        })
+        .collect();
+    let press = json!({ "id": "o1", "planId": "p1", "machines": machines, "seen": preview.seen });
+    routes
+        .run(serde_json::from_value(press).unwrap())
+        .await
+        .unwrap();
+    routes.follow().await;
+    for name in ["Web", "Backend"] {
+        let origin = root.join(format!("{name}.git"));
+        let heads = git(&origin, &["for-each-ref", "--format=%(refname:short)"]);
+        assert!(
+            heads.lines().any(|head| head.starts_with("orch/")),
+            "{name}: {heads}"
+        );
+        let pushed = heads
+            .lines()
+            .find(|head| head.starts_with("orch/"))
+            .unwrap();
+        assert_eq!(git(&origin, &["log", "-1", "--format=%s", pushed]), name);
+    }
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

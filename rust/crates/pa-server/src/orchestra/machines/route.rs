@@ -203,6 +203,7 @@ mod tests {
             home: false,
             task: String::new(),
             why: String::new(),
+            app: String::new(),
         }
     }
 

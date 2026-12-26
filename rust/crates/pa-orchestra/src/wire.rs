@@ -158,6 +158,9 @@ pub struct Job {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanPart {
+    /// The app of a workspace it works on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
     /// The job that waits for it.
     pub job_id: String,
     /// Its short name.

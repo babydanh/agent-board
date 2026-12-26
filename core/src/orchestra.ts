@@ -51,6 +51,8 @@ export interface OrchestraJob {
 
 /** One part of a plan the user has not answered. */
 export interface OrchestraPlanPart {
+  /** The app of a workspace it works on. */
+  app?: string;
   jobId: string;
   title: string;
   /** Jobs it follows. */
