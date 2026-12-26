@@ -128,7 +128,8 @@ fn a_commit_from_before_a_stop_counts_when_the_work_goes_on() {
     commit(std::path::Path::new(&folder));
     let mut c = Conductor::new("w1", "Backend", &folder, 0);
     c.make_worker("o1");
-    let work = json!({ "from": "o1", "job": "j1", "text": "Sửa API", "check": CHECK, "head": before });
+    let work =
+        json!({ "from": "o1", "job": "j1", "text": "Sửa API", "check": CHECK, "head": before });
     c.queue_work(serde_json::from_value::<Work>(work).unwrap());
     let (_, effects) = c.next_work(1).unwrap();
     let Some(Effect::Spawn { generation, .. }) = effects.first() else {

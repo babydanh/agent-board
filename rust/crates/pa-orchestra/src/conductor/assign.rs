@@ -65,7 +65,7 @@ pub struct Work {
     pub check: String,
     /// What was checked out when a worker started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    head: Option<String>,
+    pub(crate) head: Option<String>,
     /// For one that checks: where the work to check is, when not in its own folder.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
