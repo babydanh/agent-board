@@ -58,6 +58,7 @@ fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
         check: part.check.clone(),
         heavy: part.heavy,
         join: part.join.clone(),
+        head: None,
     }
 }
 
@@ -248,7 +249,7 @@ impl Service {
             match below.join_work(due.work, now) {
                 Ok(effects) => {
                     if let Some(giver) = state.find(&from) {
-                        giver.started_below(&job, now);
+                        giver.started_below(&job, None, now);
                     }
                     for effect in effects {
                         self.carry_out(state, &id, effect);
@@ -279,7 +280,7 @@ impl Service {
                 did = true;
                 self.record(&id, "giao", work.text());
                 if let Some(giver) = state.find(&work.from) {
-                    giver.started_below(&work.job, now);
+                    giver.started_below(&work.job, work.head.as_deref(), now);
                 }
                 for effect in effects {
                     self.carry_out(state, &id, effect);

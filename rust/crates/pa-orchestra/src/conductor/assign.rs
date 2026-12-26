@@ -95,6 +95,9 @@ pub(crate) struct Terms {
     /// Across repositories, or on the shape of an API.
     #[serde(default)]
     pub deep: bool,
+    /// What was checked out when a worker first started on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// Whether the next work of `all[at]` waits for a long build that already runs here.
@@ -163,7 +166,7 @@ impl Conductor {
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
-                head: None,
+                head: terms.head,
                 look: String::new(),
                 broken: false,
                 done: terms.done,
@@ -342,7 +345,9 @@ impl Conductor {
             // A worktree not made yet starts from what its repository has checked out.
             let merged = self.worktree().filter(|tree| !crate::git::unmerged(tree));
             let from = merged.map_or(self.folder.as_str(), |tree| tree.repository.as_str());
-            work.head = crate::git::head(Path::new(from));
+            // Gone on with after a stop, it still counts from its first start.
+            let first = work.head.take();
+            work.head = first.or_else(|| crate::git::head(Path::new(from)));
         }
         let model = self.model().map(str::to_owned);
         self.doing = Some(work.clone());
@@ -534,8 +539,13 @@ impl Conductor {
         any
     }
 
-    /// The work for this job has started below.
-    pub fn started_below(&mut self, job_id: &str, now: i64) {
+    /// The work for this job has started below, from the commit `head`.
+    pub fn started_below(&mut self, job_id: &str, head: Option<&str>, now: i64) {
+        if let Some(terms) = self.terms.get_mut(job_id)
+            && terms.head.is_none()
+        {
+            terms.head = head.map(str::to_owned);
+        }
         let job = self.jobs.iter_mut().find(|job| job.wire.id == job_id);
         if let Some(job) = job.filter(|job| job.wire.state == JobState::Wait) {
             job.wire.state = JobState::Run;
