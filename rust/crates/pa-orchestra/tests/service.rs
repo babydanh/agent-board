@@ -10,7 +10,7 @@ use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::defaults::Defaults;
 use pa_orchestra::service::{Config, OmpProgram, Service, SessionCheck, View};
 use pa_orchestra::wire::{
-    ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
+    App, ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
 };
 use pa_os::supervisor::{NativeOs, ProbeResult, ProcessOs};
 use serde_json::{Value, json};
@@ -1148,4 +1148,91 @@ async fn the_head_comes_with_the_first_project_and_can_change_no_file() {
             .contains(&"--strict-mcp-config".into())
     );
     lab.end().await;
+}
+
+fn repositories(under: &Path, names: &[&str]) {
+    for name in names {
+        std::fs::create_dir_all(under.join(name).join(".git")).unwrap();
+    }
+}
+
+fn apps(orchestra: &Orchestra) -> Vec<&str> {
+    orchestra.apps.iter().map(|app| app.name.as_str()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_lists_its_repositories_and_the_user_may_change_the_list() {
+    let lab = Lab::new(LONG).await;
+    let space = lab.root.join("Giải đấu");
+    let copies = [
+        "Web.worktrees",
+        "site.run",
+        "_OLD_Web",
+        "_archive",
+        "_stray2",
+        "_release-1",
+    ];
+    repositories(&space, &["Web", "Backend", "App"]);
+    repositories(&space, &copies);
+    std::fs::create_dir_all(space.join("notes")).unwrap();
+    let create = |name: &str, folder: &Path| Command::Create {
+        name: name.to_owned(),
+        folder: folder.to_string_lossy().into_owned(),
+        engine: None,
+        account: None,
+        machine: None,
+        model: None,
+        mode: None,
+    };
+    lab.run(create("Gấu", &space)).await.unwrap();
+    let made = lab.service.orchestras().remove(1);
+    assert_eq!(apps(&made), ["App", "Backend", "Web"]);
+    assert!(
+        made.apps[1].folder.ends_with("Giải đấu/Backend"),
+        "{:?}",
+        made.apps
+    );
+    // A repository is one app: none are listed below it.
+    let one = lab.root.join("one");
+    repositories(&one, &[".", "vendor"]);
+    lab.run(create("Sáo", &one)).await.unwrap();
+    assert_eq!(apps(&lab.service.orchestras()[2]), [""; 0]);
+    // Changed by the user, and kept.
+    let named = |name: &str, folder: &Path| App {
+        name: name.to_owned(),
+        folder: folder.to_string_lossy().into_owned(),
+    };
+    let set = |apps: Vec<App>| Command::Apps {
+        id: made.id.clone(),
+        apps,
+    };
+    let web = named("Trang", &space.join("Web"));
+    let no = named("Gì đó", &space.join("notes"));
+    assert!(lab.run(set(vec![web.clone(), no])).await.is_err());
+    let twice = set(vec![web.clone(), web.clone()]);
+    assert!(lab.run(twice).await.is_err());
+    lab.run(set(vec![web])).await.unwrap();
+    lab.service.shutdown().await;
+    let service = restart(&lab.root).await;
+    assert_eq!(apps(&service.orchestras()[1]), ["Trang"]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(lab.root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conductor_saved_before_there_were_apps_finds_them_at_start() {
+    let lab = Lab::new(LONG).await;
+    lab.service.shutdown().await;
+    repositories(Path::new(&lab.project()), &["Backend"]);
+    // As an earlier version wrote it.
+    let file = lab.root.join("home").join("orchestra.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: Value = serde_json::from_str(&text).unwrap();
+    let first = saved["orchestras"][0].as_object_mut().unwrap();
+    assert!(first.remove("apps").is_some(), "{text}");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = restart(&lab.root).await;
+    assert_eq!(apps(&service.orchestras()[0]), ["Backend"]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(lab.root).unwrap();
 }

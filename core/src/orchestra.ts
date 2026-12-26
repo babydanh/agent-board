@@ -104,12 +104,19 @@ export interface OrchestraTalk {
   delivered: boolean;
 }
 
+export interface OrchestraApp {
+  name: string;
+  folder: string;
+}
+
 export interface Orchestra {
   id: string;
   name: string;
   folder: string;
   /** Index into the page's palette and faces; stable for the conductor's life. */
   look: number;
+  /** The repositories below a folder that is not one itself. */
+  apps?: OrchestraApp[];
   /** Set on the head conductor, which stands above every project's. */
   role?: 'lead';
   /** The head conductor above it. */
@@ -182,6 +189,7 @@ export type OrchestraClientMessage = { commandId: string } & (
       mode?: string;
     }
   | { type: 'rename'; id: string; name: string }
+  | { type: 'apps'; id: string; apps: OrchestraApp[] }
   | { type: 'remove'; id: string }
   /** The plan is not wanted: none of its parts starts. */
   | { type: 'dropPlan'; id: string; planId: string }

@@ -13,7 +13,7 @@ pub use crate::accounts::Chosen;
 use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
-    Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
+    Account, App, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
     OrchestraState, Plan, Role, Talk,
 };
 use crate::{omp, permission, plan};
@@ -128,6 +128,9 @@ pub struct Saved {
     /// The head conductor.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lead: bool,
+    /// Its repositories; without it, not looked for yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    apps: Option<Vec<App>>,
 }
 
 #[derive(Debug)]
@@ -196,6 +199,7 @@ pub struct Conductor {
     /// `None`: the program starts every tool server the user has.
     tools: Option<Vec<String>>,
     role: Option<Role>,
+    apps: Option<Vec<App>>,
     /// The head's id, set by the service.
     parent: Option<String>,
 }
@@ -237,6 +241,7 @@ impl Conductor {
             news: Vec::new(),
             tools: Some(Vec::new()),
             lead: false,
+            apps: None,
         })
     }
 
@@ -246,6 +251,18 @@ impl Conductor {
         let mut head = Self::new(id, name, folder, look);
         head.role = Some(Role::Lead);
         head
+    }
+
+    /// Whether its repositories were never looked for.
+    #[must_use]
+    pub fn unlisted(&self) -> bool {
+        self.apps.is_none()
+    }
+
+    /// Lists its repositories.
+    pub fn set_apps(&mut self, apps: Vec<App>) {
+        self.apps = Some(apps);
+        self.changed();
     }
 
     /// Whether this is the head conductor.
@@ -342,6 +359,7 @@ impl Conductor {
             may_spawn: true,
             tools: saved.tools,
             role: saved.lead.then_some(Role::Lead),
+            apps: saved.apps,
             parent: None,
         }
     }
@@ -369,6 +387,7 @@ impl Conductor {
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
             lead: self.is_lead(),
+            apps: self.apps.clone(),
         }
     }
 
@@ -571,6 +590,7 @@ impl Conductor {
             name: self.name.clone(),
             folder: self.folder.clone(),
             look: self.look,
+            apps: self.apps.clone().unwrap_or_default(),
             role: self.role,
             parent: self.parent.clone(),
             state: self.state(),

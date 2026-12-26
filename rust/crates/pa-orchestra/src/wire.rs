@@ -235,6 +235,15 @@ pub enum Role {
     Lead,
 }
 
+/// One repository of a project that has several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct App {
+    /// Its short name; a part of the plan may carry it.
+    pub name: String,
+    /// The repository's folder.
+    pub folder: String,
+}
+
 /// One conductor, whole, without its logs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Orchestra {
@@ -246,6 +255,9 @@ pub struct Orchestra {
     pub folder: String,
     /// Index into the page's palette.
     pub look: u32,
+    /// The repositories below a folder that is not one itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<App>,
     /// Set on the head conductor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
@@ -474,6 +486,13 @@ pub enum Command {
         /// The part's job.
         #[serde(rename = "jobId")]
         job_id: String,
+    },
+    /// The repositories of a project, as the user wants them listed.
+    Apps {
+        /// The conductor.
+        id: String,
+        /// All of them.
+        apps: Vec<App>,
     },
     /// Stops and forgets a conductor.
     Remove {

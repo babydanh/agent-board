@@ -89,6 +89,10 @@ fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
 fn a_viewer_reads_only_what_was_chosen_for_them() {
     let mut orchestra = sample();
     orchestra.mode = Some("cloud".to_owned());
+    orchestra.apps = vec![pa_orchestra::wire::App {
+        name: "Web".to_owned(),
+        folder: "C:/Users/An/web".to_owned(),
+    }];
     orchestra.jobs[0].task = Some("fix C:/Users/An/.env".to_owned());
     orchestra.jobs[0].consent = Some("cloud/danh-secret".to_owned());
     let seen = shown(orchestra, Path::new("C:/Users/An"));
@@ -99,6 +103,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         look: _,
         role: _,
         parent: _,
+        apps,
         state: _,
         error: _,
         engine: _,
@@ -117,6 +122,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
     } = seen;
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
     assert_eq!(talk, []);
+    assert_eq!(apps, []);
     for job in jobs {
         let pa_orchestra::wire::Job {
             id: _,

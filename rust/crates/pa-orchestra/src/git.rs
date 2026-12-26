@@ -5,12 +5,44 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use crate::wire::App;
+
 /// The top folder of the repository `folder` is in, with forward slashes, and the branch checked
 /// out there (`None` when detached or unreadable). `None` outside a repository.
 #[must_use]
 pub fn repository(folder: &Path) -> Option<(String, Option<String>)> {
     let root = folder.ancestors().find(|dir| dir.join(".git").exists())?;
     Some((root.to_str()?.replace('\\', "/"), branch(root)))
+}
+
+/// Repositories listed for one project.
+const MAX_APPS: usize = 20;
+/// Endings of the folders of worktrees and runs.
+const COPIES: [&str; 2] = ["worktrees", "run"];
+/// Copies and leftovers beside the repositories of a workspace.
+const NOT_APPS: [&str; 4] = ["_OLD_", "_archive", "_stray", "_release"];
+
+/// The repositories directly below a folder that is in none itself, by name.
+pub(crate) fn apps_below(folder: &Path) -> Vec<App> {
+    if repository(folder).is_some() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let apps = entries.filter_map(Result::ok).filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        let kind = Path::new(&name).extension().and_then(|kind| kind.to_str());
+        let copy = kind.is_some_and(|kind| COPIES.iter().any(|one| kind.eq_ignore_ascii_case(one)));
+        let left = NOT_APPS.iter().any(|start| name.starts_with(start));
+        let path = entry.path();
+        let folder = path.to_str()?.replace('\\', "/");
+        (!copy && !left && path.join(".git").exists()).then_some(App { name, folder })
+    });
+    let mut apps: Vec<App> = apps.collect();
+    apps.sort_by(|one, other| one.name.cmp(&other.name));
+    apps.truncate(MAX_APPS);
+    apps
 }
 
 /// Files named in a merge's summary; the rest are counted.

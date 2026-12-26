@@ -27,7 +27,7 @@ use crate::job::Made;
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::store::{Content, Store};
-use crate::wire::{Command, Engine, Orchestra, ServerMessage};
+use crate::wire::{App, Command, Engine, Orchestra, ServerMessage};
 
 #[derive(Debug, Clone, Copy)]
 struct Memory {
@@ -89,6 +89,8 @@ pub struct Config {
 
 /// What the head conductor is called until the user renames it.
 const HEAD_NAME: &str = "Tổng";
+const NOT_A_REPOSITORY: &str = "Thư mục này không phải một kho git";
+const SAME_APP: &str = "Hai app trùng tên";
 const HEAD_HAS_PROJECTS: &str = "Còn dự án bên dưới: xoá các dự án trước";
 
 /// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
@@ -163,8 +165,14 @@ impl Service {
     pub async fn start(config: Config) -> io::Result<Arc<Self>> {
         let store = Arc::new(Store::new(config.file.clone()));
         let reader = Arc::clone(&store);
-        let opened = tokio::task::spawn_blocking(move || Ok((reader.lock()?, reader.load()?)));
-        let (held, content) = opened.await.map_err(io::Error::other).flatten()?;
+        let opened = tokio::task::spawn_blocking(move || {
+            let (held, content) = (reader.lock()?, reader.load()?);
+            let conductors = content.orchestras.into_iter().map(Conductor::restore);
+            let mut conductors: Vec<Conductor> = conductors.collect();
+            list_apps(&mut conductors);
+            Ok((held, conductors, content.next, content.left))
+        });
+        let (held, conductors, next, left) = opened.await.map_err(io::Error::other).flatten()?;
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
         let service = Arc::new(Self {
             keep_awake: AtomicBool::new(switches.keep_awake),
@@ -177,13 +185,9 @@ impl Service {
             head: OnceLock::new(),
             lock: Mutex::new(Some(held)),
             state: Mutex::new(State {
-                next: content.next.max(1),
-                conductors: content
-                    .orchestras
-                    .into_iter()
-                    .map(Conductor::restore)
-                    .collect(),
-                left: content.left,
+                next: next.max(1),
+                conductors,
+                left,
                 ..State::default()
             }),
             changes: watch::Sender::new(0),
@@ -296,6 +300,14 @@ impl Service {
                 let name = valid_name(&name)?;
                 self.with(&id, |conductor, _| {
                     conductor.rename(&name);
+                    Ok(Vec::new())
+                })
+            }
+            Command::Apps { id, apps } => {
+                let checked = tokio::task::spawn_blocking(move || valid_apps(apps)).await;
+                let apps = checked.map_err(|error| error.to_string())??;
+                self.with(&id, |conductor, _| {
+                    conductor.set_apps(apps);
                     Ok(Vec::new())
                 })
             }
@@ -615,8 +627,12 @@ impl Service {
         taken: Option<(&str, Option<Chosen>)>,
     ) -> Result<String, String> {
         let name = valid_name(name)?;
-        let folder = tokio::task::spawn_blocking(move || real_folder(&folder)).await;
-        let folder = folder.map_err(|error| error.to_string())??;
+        let found = tokio::task::spawn_blocking(move || {
+            let folder = real_folder(&folder)?;
+            let apps = crate::git::apps_below(Path::new(&folder));
+            Ok::<_, String>((folder, apps))
+        });
+        let (folder, apps) = found.await.map_err(|error| error.to_string())??;
         let mut state = lock(&self.state);
         if state.closed {
             return Err(CLOSING.to_owned());
@@ -636,6 +652,7 @@ impl Service {
             conductor.choose_account(account)?;
             conductor.adopt(session);
         }
+        conductor.set_apps(apps);
         state.conductors.push(conductor);
         self.crown(&mut state);
         // Whether its first message may start a program.
@@ -979,6 +996,34 @@ impl Service {
         *lock(&self.lock) = None;
         self.ring();
     }
+}
+
+/// Looks once for the repositories of those saved before there were any.
+fn list_apps(conductors: &mut [Conductor]) {
+    let new = conductors
+        .iter_mut()
+        .filter(|c| c.unlisted() && !c.is_lead());
+    for conductor in new {
+        let apps = crate::git::apps_below(Path::new(conductor.folder()));
+        conductor.set_apps(apps);
+    }
+}
+
+/// Every app a repository of this computer, under a name of its own.
+fn valid_apps(apps: Vec<App>) -> Result<Vec<App>, String> {
+    let mut good: Vec<App> = Vec::new();
+    for app in apps {
+        let name = valid_name(&app.name)?;
+        let folder = real_folder(&app.folder)?;
+        if crate::git::repository(Path::new(&folder)).is_none() {
+            return Err(NOT_A_REPOSITORY.to_owned());
+        }
+        if good.iter().any(|other| other.name == name) {
+            return Err(SAME_APP.to_owned());
+        }
+        good.push(App { name, folder });
+    }
+    Ok(good)
 }
 
 fn next_id(state: &mut State) -> String {
