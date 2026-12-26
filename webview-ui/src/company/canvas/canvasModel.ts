@@ -884,7 +884,8 @@ function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void 
     );
     return given
       .map(({ id, job }) => totals.find((one) => one.id === id && one.jobId === job))
-      .findLast((one) => one !== undefined);
+      .filter((one) => one !== undefined)
+      .at(-1);
   };
   const said = (counted: readonly OrchestraJobTotal[]) => {
     const sum = (of: (one: OrchestraJobTotal) => number) =>
