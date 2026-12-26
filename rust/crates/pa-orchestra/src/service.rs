@@ -529,6 +529,14 @@ impl Service {
         taken.is_ok()
     }
 
+    /// What came home from another machine was removed there.
+    pub fn tidied(self: &Arc<Self>, id: &str, job_ids: &[String], machine: &str) {
+        let _ = self.with(id, |conductor, _| {
+            conductor.tidied(job_ids, machine);
+            Ok(Vec::new())
+        });
+    }
+
     /// Every worktree this app had made, by conductors that are there or gone.
     #[must_use]
     pub fn made(&self) -> Vec<Made> {

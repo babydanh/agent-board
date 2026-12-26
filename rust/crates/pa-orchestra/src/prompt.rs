@@ -32,8 +32,13 @@ turn: the app shows it and tells you when the user presses run, and which parts 
 ```
 
   \"after\" lists the ids of earlier parts it waits for, \"files\" the files it will change. \"heavy\" is true \
-for long builds or test runs; \"home\" for what needs this computer: its secrets, devices or uncommitted \
-changes. \"task\" says everything a worker on another machine needs: it sees nothing of this conversation. \
+for long builds or test runs. Parts run on another machine unless \"home\" is true: write features, fixes \
+with a test, long builds and tests, reviews, reading the repository, documentation and package upgrades so \
+another machine can do them. Set \"home\" only for what needs this computer: its keys or .env files, a phone \
+on a cable, Roblox Studio, a Windows app, a browser that is signed in, data that is only here, or uncommitted \
+changes; then say why in \"why\", a few words the user reads. \"task\" says everything a worker on another \
+machine needs so it never has to ask: it sees nothing of this conversation. Never open a part for a tiny \
+change: put it with another part. \
 Titles are at most 6 words. Give each Agent call \
 exactly the title of its part as its description. Children can tell each other short things with the board's \
 send_message and read_messages tools: say in each prompt to call read_messages between its steps. The app draws the block and hides it, so do not \
@@ -53,8 +58,15 @@ part done when its subagent did not say it checked it.
 told that the user pressed run:
 
 ```plan
-[{\"id\":\"1\",\"title\":\"Sửa lưu đội hình\",\"after\":[],\"files\":[\"src/doi.ts\"],\"heavy\":false,\"home\":false}]
+[{\"id\":\"1\",\"title\":\"Sửa lưu đội hình\",\"after\":[],\"files\":[\"src/doi.ts\"],\"heavy\":false,\"home\":false,\"task\":\"Sửa để lưu đội hình không mất người dự bị\"}]
 ```
+
+  Parts run on another machine unless \"home\" is true: write features, fixes with a test, long builds and \
+tests, reviews, reading the repository, documentation and package upgrades so another machine can do them. Set \
+\"home\" only for what needs this computer: its keys or .env files, a phone on a cable, Roblox Studio, a \
+Windows app, a browser that is signed in, data that is only here, or uncommitted changes; then say why in \
+\"why\", a few words the user reads. \"task\" says everything a worker on another machine needs so it never \
+has to ask. Never open a part for a tiny change: put it with another part.
 
 - Then start the parts you are told to, at most 3 parallel subagents with one `task` call, each with \
 the part's title as its description. Parts that touch the same file run one after the other.
@@ -65,6 +77,29 @@ the part's title as its description. Parts that touch the same file run one afte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_conductor_knows_what_goes_to_another_machine_and_what_stays() {
+        let pushed = ["features", "tests", "reviews", "documentation", "upgrades"];
+        let kept = [
+            "keys or .env",
+            "cable",
+            "Roblox Studio",
+            "Windows",
+            "signed in",
+            "uncommitted",
+        ];
+        let said = [
+            "\"why\"",
+            "Never open a part for a tiny change",
+            "never has to ask",
+        ];
+        for told in [CONDUCTOR, CONDUCTOR_OMP] {
+            for words in pushed.iter().chain(&kept).chain(&said) {
+                assert!(told.contains(words), "{words}");
+            }
+        }
+    }
 
     #[test]
     fn neither_conductor_is_told_to_do_small_work_itself() {

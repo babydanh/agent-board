@@ -11,6 +11,8 @@ const MAX_FILES: usize = 50;
 const MAX_FILE: usize = 200;
 /// Characters of one entry's instructions.
 const MAX_TASK: usize = 2000;
+/// Characters of why a part stays here: it is one short line on a card.
+const MAX_WHY: usize = 60;
 
 /// One planned part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,8 @@ pub struct Entry {
     pub home: bool,
     /// What a worker elsewhere is told to do.
     pub task: String,
+    /// Why it needs this computer; empty for one that does not.
+    pub why: String,
 }
 
 /// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
@@ -77,9 +81,17 @@ fn entries(block: &str) -> Vec<Entry> {
                 .chars()
                 .take(MAX_TASK)
                 .collect(),
+            why: why(item),
         });
     }
     plan
+}
+
+/// One line, and only of a part that stays here.
+fn why(item: &Value) -> String {
+    let said = item["why"].as_str().filter(|_| item["home"] == true);
+    let words: Vec<&str> = said.unwrap_or("").split_whitespace().collect();
+    words.join(" ").chars().take(MAX_WHY).collect()
 }
 
 fn files(list: &Value) -> Vec<String> {
@@ -139,6 +151,18 @@ mod tests {
         );
         assert_eq!(titles(&plan), ["A", "C"]);
         assert_eq!(plan[1].after, ["1"]);
+    }
+
+    #[test]
+    fn why_a_part_stays_here_is_kept_short_and_only_for_one_that_does() {
+        let long = "x".repeat(200);
+        let (_, plan) = take(&format!(
+            "```plan\n[{{\"id\":1,\"title\":\"A\",\"home\":true,\"why\":\" cần khoá\\nVNPay \"}},\
+             {{\"id\":2,\"title\":\"B\",\"why\":\"thừa\"}},{{\"id\":3,\"title\":\"C\",\"home\":true,\"why\":\"{long}\"}}]\n```"
+        ));
+        assert_eq!(plan[0].why, "cần khoá VNPay");
+        assert_eq!(plan[1].why, "");
+        assert_eq!(plan[2].why.chars().count(), 60);
     }
 
     #[test]

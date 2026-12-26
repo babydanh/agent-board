@@ -66,6 +66,9 @@ pub trait Feature: Send + Sync {
         false
     }
 
+    /// Called once as the server starts, for work that goes on with no page open.
+    fn resume(self: Arc<Self>) {}
+
     /// Ends everything it started.
     fn shutdown(self: Arc<Self>) -> Task<()> {
         Box::pin(async {})

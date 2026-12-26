@@ -56,6 +56,12 @@ pub struct Preview {
     /// Marks the commit and origin that were looked at.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub seen: String,
+    /// Machines of those that sleep: giving work wakes one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asleep: Vec<String>,
+    /// By machine, what keeps the app from picking it by itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lacking: BTreeMap<String, String>,
     /// Why nothing can go to another machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
@@ -94,6 +100,22 @@ pub struct Ready {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Readiness {
     pub github: bool,
+}
+
+/// What parts that are over still hold on their machines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub items: Vec<KeptOn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptOn {
+    pub machine: String,
+    /// The task's name on the machine.
+    pub slug: String,
+    pub why: String,
+    /// The size of its folder; 0 while unknown.
+    pub kb: u64,
 }
 
 /// Where new parts run, for every conductor that did not say.

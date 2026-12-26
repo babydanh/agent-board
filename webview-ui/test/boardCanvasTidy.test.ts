@@ -52,4 +52,10 @@ describe('what stays unticked when the list is read again', () => {
     expect([...stillSpared(new Set(), list('/a'), list('/a', '/new'))]).toEqual(['/new']);
     expect([...stillSpared(new Set(), undefined, list('/a'))]).toEqual([]);
   });
+
+  it('leaves unticked what was only kept before: it had no box to tick', () => {
+    const before = [item('/a', 'removable'), item('/b', 'kept')];
+    const spared = stillSpared(new Set(), splitLeftovers(before).removable, list('/a', '/b'));
+    expect([...spared]).toEqual(['/b']);
+  });
 });

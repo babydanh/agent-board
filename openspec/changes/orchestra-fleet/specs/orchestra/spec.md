@@ -332,27 +332,155 @@ The tidy screen SHALL list sessions left quiet for long with how long and how mu
 - **THEN** it is closed and its card can reopen the same conversation
 
 ### Requirement: The engine costs almost nothing while nobody works
+
 The engine SHALL read only what is new from the activity ledger, and SHALL NOT send over its own
 pipe a state the reader already holds.
 
 #### Scenario: A busy ledger and nobody at the board
+
 - WHEN another tool writes an event each second into a large ledger
 - THEN each refresh reads the new events only and writes no temporary file
 
 #### Scenario: Nothing changed
+
 - WHEN the work items state is published twice with the same content
 - THEN only the first is sent
 
 ### Requirement: The conductor directs and reports
+
 The conductor SHALL give every piece of work to a part, and SHALL report each part when all have
 ended. Where the app can tell the conductor's own tool call from a subagent's, it SHALL refuse the
 conductor's file edits.
 
 #### Scenario: The conductor edits a file
+
 - WHEN the conductor itself asks to edit or write a file
 - THEN it is refused and told to give the change to a subagent
 - AND the same request from a subagent is judged as before
 
 #### Scenario: A part fails on another machine
+
 - WHEN a part that runs on another machine ends as failed
 - THEN the conductor is told, so its report lists it as not done
+
+### Requirement: Cloud first
+
+Where the user chose nothing, a part SHALL run on another machine. It SHALL stay on this computer
+only when it needs this computer, when no machine can take this project, or when every such machine
+is full and this computer has a free place and enough memory.
+
+#### Scenario: A new part and a free machine
+
+- WHEN nothing was chosen and a machine that is ready has room
+- THEN the part goes there with the reason "Ưu tiên cloud"
+
+### Requirement: Only a ready machine is picked
+
+The app SHALL not pick by itself a machine seen to lack the repository, a `cloud-giao` that can
+report, or over 1 GB of free disk, and SHALL say in the plan what it lacks. A name two accounts have
+SHALL not be used.
+
+#### Scenario: A machine without the repository
+
+- WHEN a machine that is awake lacks the repository
+- THEN no part is sent to it and the plan says so
+
+### Requirement: The conductor says what stays at home and why
+
+The conductor SHALL be told which kinds of work go to another machine and which stay, SHALL give a
+short reason for a part that stays, and SHALL not open a machine session for a tiny part.
+
+#### Scenario: A part that needs a secret
+
+- WHEN the plan marks a part as needing this computer and says why
+- THEN the plan shows that reason
+
+### Requirement: What came home is tidied away
+
+A part's session, worktree, local branch and record on its machine, and the two branches its press
+pushed, SHALL be removed only when the session reported it was done, its branch was fetched here,
+and that commit is part of the branch open here. The machine SHALL check the commit, the record and
+a clean worktree itself, and SHALL never force. Anything else SHALL be kept and shown with why.
+
+#### Scenario: A commit added after the work came home
+
+- WHEN the machine's worktree is past the commit that was merged
+- THEN nothing is removed and the reason is shown
+
+#### Scenario: The machine sleeps
+
+- WHEN the machine is silent
+- THEN the clean-up waits, over a restart too, and no machine is woken for it
+
+### Requirement: Which machines may take work
+
+A machine other than this computer SHALL take work only after the user switched it on. A sleeping
+machine SHALL count as free to take work, and SHALL be woken only when work is given to it. A
+machine not signed in to Claude SHALL not be picked. A machine holding three sessions, the app's or
+not, SHALL count as full.
+
+#### Scenario: The idlest machine sleeps
+
+- WHEN a switched-on machine sleeps and is picked
+- THEN the plan says it will be woken, and nothing wakes it before the press
+
+### Requirement: Parts elsewhere are followed without a page
+
+The server SHALL look at unfinished parts by itself, with no page open and after a restart, and
+SHALL start no program for this while nothing is unfinished and nothing happens.
+
+#### Scenario: The window is closed to the tray
+
+- WHEN a part reports done while no page is open
+- THEN its job becomes done
+
+### Requirement: One head conductor
+
+The app SHALL keep exactly one head conductor, above every other, once there is a project. It SHALL
+run in an empty folder of the app and SHALL have no tool that changes files or runs commands.
+
+#### Scenario: Saved conductors of an earlier version
+
+- WHEN the app opens a file that has conductors and no head
+- THEN a head is made above them and each keeps its folder, chat and settings
+
+#### Scenario: Removing the head
+
+- WHEN the head is asked to be removed while it has a project
+- THEN it is refused with the reason
+
+### Requirement: A project can hold several repositories
+
+A project SHALL list its apps, found below a folder that is not itself a repository and editable by
+the user. Work named for an app SHALL run and be pushed in that app's repository.
+
+#### Scenario: A workspace with three repositories and old copies
+
+- WHEN a project folder holds Backend, Web, App and `Web.worktrees`, `_archive`
+- THEN its apps are Backend, Web and App
+
+### Requirement: The head gives work to projects
+
+One press on the head's plan SHALL send each part to the project it names, once, also over a
+restart. A busy project SHALL take it after its present work. Each project SHALL report back.
+Stopping the head SHALL stop only what it gave.
+
+#### Scenario: A busy project
+
+- WHEN a part is given to a project that works
+- THEN it waits and starts when the project is free
+
+#### Scenario: A push
+
+- WHEN a project's plan would push a branch
+- THEN the user is shown the branches and presses before anything is pushed
+
+### Requirement: One tree on the canvas
+
+The canvas SHALL show one frame with a tree of head, projects, apps and running work, SHALL show
+ordinary sessions only behind one button, and SHALL fit the whole tree when opened.
+
+#### Scenario: Seven projects and twenty one other sessions
+
+- WHEN the canvas is opened at 375, 768 or 1440
+- THEN the tree is in view and no name is cut inside a word

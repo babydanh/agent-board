@@ -183,6 +183,18 @@ export function PlanView(props: Props) {
           {preview.trouble && ` ${preview.trouble}.`}
         </p>
       )}
+      {preview?.asleep
+        ?.filter((machine) => preview.groups.some((group) => group.machine === machine))
+        .map((machine) => (
+          <p key={machine} className="cv-plan-note cv-plan-lacking">
+            {machine} đang ngủ, sẽ đánh thức
+          </p>
+        ))}
+      {Object.entries(preview?.lacking ?? {}).map(([machine, why]) => (
+        <p key={machine} className="cv-plan-note cv-plan-lacking">
+          {machine}: {why}
+        </p>
+      ))}
       {props.error && (
         <p className="cv-error" role="alert">
           {props.error}

@@ -234,3 +234,164 @@ async fn a_task_starts_with_the_chosen_model_and_none_adds_nothing() {
     );
     assert!(started[1].contains("cloud-giao web viec danh1"), "{log}");
 }
+
+/// Two accounts may each have a machine of one name: which one a task would reach is a guess.
+#[tokio::test]
+async fn a_name_two_accounts_have_is_marked_as_a_twin() {
+    let (cloud, dir, _calls) = slow_cloud("twin");
+    std::fs::create_dir_all(dir.join(".config-instabox/second")).expect("second account");
+    let listing = cloud.read_running_tmux().await.expect("listing");
+    let _ = std::fs::remove_dir_all(dir);
+    let machines = listing["machines"].as_array().expect("machines");
+    assert_eq!(machines.len(), 1, "{listing}");
+    assert_eq!(machines[0]["twin"], json!(true), "{listing}");
+}
+
+/// What the probe says on a machine laid out in a temporary folder.
+#[cfg(unix)]
+fn probe(giao: Option<&str>, repo: bool, min_free_kb: &str) -> String {
+    probe_signed(giao, repo, min_free_kb, true)
+}
+
+#[cfg(unix)]
+fn probe_signed(giao: Option<&str>, repo: bool, min_free_kb: &str, signed_in: bool) -> String {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    static EACH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = EACH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("pa-ready-{}-{n}", std::process::id()));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    if repo {
+        std::fs::create_dir_all(dir.join("sporto/.git")).expect("repo");
+    }
+    if let Some(body) = giao {
+        let file = bin.join("cloud-giao");
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).expect("cloud-giao");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+    let claude = bin.join("claude");
+    let code = i32::from(!signed_in);
+    std::fs::write(&claude, format!("#!/bin/sh\nexit {code}\n")).expect("claude");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let mut child = std::process::Command::new("bash")
+        .args(["-s", "--", "sporto"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("CLOUD_ROOT", &dir)
+        .env("CLOUD_MIN_FREE_KB", min_free_kb)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("bash");
+    let script = crate::fleet::scripts::TASK_READY_SCRIPT;
+    let mut input = child.stdin.take().expect("stdin");
+    input.write_all(script.as_bytes()).expect("script");
+    drop(input);
+    let out = child.wait_with_output().expect("probe");
+    std::fs::remove_dir_all(dir).expect("cleanup");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_machine_says_what_it_lacks_for_a_project() {
+    const GOOD: &str = "# --check --tail --don\nexit 0";
+    assert_eq!(probe(Some(GOOD), true, "0"), "READY");
+    assert_eq!(probe(None, true, "0"), "MISS giao");
+    assert_eq!(probe(Some("# --check\nexit 0"), true, "0"), "MISS old");
+    // One that cannot tidy would leave every task on the machine.
+    assert_eq!(
+        probe(Some("# --check --tail\nexit 0"), true, "0"),
+        "MISS old"
+    );
+    assert_eq!(
+        probe(Some("# --check --tail --don\nexit 6"), true, "0"),
+        "MISS tools"
+    );
+    assert_eq!(probe(Some(GOOD), false, "0"), "MISS repo");
+    assert_eq!(probe(Some(GOOD), true, "999999999999"), "MISS disk");
+    assert_eq!(probe_signed(Some(GOOD), true, "0", false), "MISS login");
+}
+
+/// What `doneTask` sends, and how each answer of the machine reads.
+#[tokio::test]
+async fn a_done_task_is_cleaned_with_the_merged_commit_and_a_refusal_is_told() {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-done-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (script, calls) = (dir.join("cli.cjs"), dir.join("calls.txt"));
+    std::fs::write(
+        &script,
+        "const [log, ...args] = process.argv.slice(2);\n\
+         require('node:fs').appendFileSync(log, args.join(' ') + '\\n');\n\
+         if (args[0] === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else if (args.includes('orch-kept')) { console.log('KB 12\\nGIU con file chua commit'); process.exit(7); }\n\
+         else if (args.includes('orch-old')) { console.log('Repo phai la backend'); process.exit(2); }\n\
+         else if (args.includes('--don')) console.log('KB 40\\nOK done');\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: [&script, &calls]
+            .map(|path| path.to_string_lossy().into_owned())
+            .to_vec(),
+    };
+    let cloud = CloudControl::new(dir.clone(), launcher);
+    let sha = "a".repeat(40);
+    let cleaned = cloud.done_task("danh1", "orch-ok", &sha).await;
+    let kept = cloud.done_task("danh1", "orch-kept", &sha).await;
+    let old = cloud.done_task("danh1", "orch-old", "").await;
+    let other = cloud.done_task("danh1", "site-filter", &sha).await;
+    let not_a_sha = cloud.done_task("danh1", "orch-ok", "main").await;
+    let log = std::fs::read_to_string(&calls).expect("calls");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(cleaned, Ok((true, String::new(), 40)));
+    assert_eq!(kept, Ok((false, "con file chua commit".to_owned(), 12)));
+    assert_eq!(old, Ok((false, "cloud-giao còn bản cũ".to_owned(), 0)));
+    assert!(other.is_err() && not_a_sha.is_err());
+    assert!(
+        log.contains(&format!("-- cloud-giao --don orch-ok {sha}\n")),
+        "{log}"
+    );
+    assert!(log.contains("-- cloud-giao --don orch-old\n"), "{log}");
+    assert!(!log.contains("site-filter"), "{log}");
+}
+
+/// A machine that is dozing off is still listed as running but answers nothing: it stays in the
+/// list, as one that sleeps.
+#[tokio::test]
+async fn a_machine_that_does_not_answer_is_listed_asleep_not_dropped() {
+    let (cloud, dir, _calls) = slow_cloud("dozing");
+    std::fs::write(
+        dir.join("cli.cjs"),
+        "const [, command] = process.argv.slice(2);\n\
+         if (command === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else process.exit(1);\n",
+    )
+    .expect("script");
+    let listing = cloud.read_running_tmux().await.expect("listing");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(
+        listing["machines"][0]["agent_id"],
+        json!("danh1"),
+        "{listing}"
+    );
+    assert_eq!(listing["machines"][0]["received_at"], json!(0), "{listing}");
+}
+
+/// `tmux` answers with an error on a machine with no session at all; that machine is awake.
+#[cfg(unix)]
+#[test]
+fn a_machine_with_no_session_answers_the_list_as_awake() {
+    let dir = std::env::temp_dir().join(format!("pa-panes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let out = std::process::Command::new("sh")
+        .args(["-c", super::super::scripts::TMUX_PANES_SCRIPT])
+        .env("TMUX_TMPDIR", &dir)
+        .env_remove("TMUX")
+        .output()
+        .expect("shell");
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+}

@@ -215,6 +215,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
             service: Arc::clone(&service),
         },
     ));
+    features.resume(machines::plans::SPEC.name);
     let (stop, stopped) = watch::channel(false);
     let shared = Arc::new(Shared {
         token: token.clone(),

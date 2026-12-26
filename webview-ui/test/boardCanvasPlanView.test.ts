@@ -32,14 +32,14 @@ const preview: OrchestraRoutePreview = {
   ],
 };
 
-const markup = (omp = false) =>
+const markup = (omp = false, shown = preview) =>
   renderToStaticMarkup(
     createElement(PlanView, {
       id: 'o1',
       name: 'Họa Mi',
       project: 'agent-board',
       parts: [part('j1', 'Giao diện'), part('j2', 'Viết test', ['j1'])],
-      preview,
+      preview: shown,
       omp,
       machines: {},
       models: {},
@@ -56,6 +56,21 @@ const markup = (omp = false) =>
   );
 
 describe('the plan beside the canvas', () => {
+  it('says a sleeping machine that was picked will be woken', () => {
+    expect(markup(false, { ...preview, asleep: ['danh'] })).toContain(
+      'danh đang ngủ, sẽ đánh thức',
+    );
+    expect(markup()).not.toContain('đánh thức');
+  });
+
+  it('says what a machine the app did not pick lacks', () => {
+    const lacking = { danh3: 'chưa có kho agent-board', danh4: 'đĩa còn dưới 1 GB' };
+    const html = markup(false, { ...preview, lacking });
+    expect(html).toContain('danh3: chưa có kho agent-board');
+    expect(html).toContain('danh4: đĩa còn dưới 1 GB');
+    expect(markup()).not.toContain('cv-plan-lacking');
+  });
+
   it('lists every part with its number, its reason or what it follows, and a way out', () => {
     const html = markup();
     expect(html).toContain('2 con, agent-board');

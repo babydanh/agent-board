@@ -894,3 +894,31 @@ fn a_part_that_stays_here_says_why_and_is_still_this_computers_to_start() {
     );
     assert!(!words.contains("máy khác"), "{words}");
 }
+
+#[test]
+fn a_part_tidied_from_its_machine_says_so_once_it_is_done() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = plan_id(&c);
+    let second = job(&c, "Chạy test").id;
+    let remote = [(second.clone(), "danh3".to_owned(), "Việc nặng".to_owned())];
+    assert!(c.approve(&id, &remote, 3).is_ok());
+    let parts = [second.clone()];
+    c.tidied(&parts, "danh3");
+    assert_eq!(job(&c, "Chạy test").reason.as_deref(), Some("Việc nặng"));
+    let seen = pa_orchestra::RemoteUpdate {
+        job_ids: parts.to_vec(),
+        machine: "danh3".to_owned(),
+        state: JobState::Done,
+        reason: None,
+        branch: None,
+        consent: None,
+        lines: Vec::new(),
+    };
+    c.remote(&seen, 1);
+    c.tidied(&parts, "danh3");
+    assert_eq!(
+        job(&c, "Chạy test").reason.as_deref(),
+        Some("Đã về máy, đã dọn danh3")
+    );
+}

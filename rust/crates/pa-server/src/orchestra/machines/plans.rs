@@ -3,15 +3,18 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::route::{
-    Allow, Ask, Group, HOME, Limits, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
+    Allow, Ask, Group, HOME, Kept, KeptOn, Limits, Mode, Move, Preview, Readiness, Ready, Run,
+    Settings, Slot,
 };
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
+use tokio::sync::{Notify, watch};
+use tokio::task::AbortHandle;
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::parts::{self, Part, Parts, Stage, Wanted};
@@ -50,6 +53,8 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         parts: Parts::new(parts::file(&beside)),
         delivering: tokio::sync::Mutex::default(),
         pace: std::sync::Mutex::default(),
+        added: Notify::new(),
+        follower: std::sync::Mutex::default(),
         switches: beside,
     };
     routes.limit_home();
@@ -66,6 +71,43 @@ struct Routes {
     /// `route.json`.
     switches: std::path::PathBuf,
     pace: std::sync::Mutex<Pace>,
+    /// Rings when a press added parts.
+    added: Notify,
+    follower: std::sync::Mutex<Option<AbortHandle>>,
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The most of an error that is logged.
+const LOGGED_CHARS: usize = 120;
+
+/// A look that failed is noted: nothing else would tell why a part is not heard from.
+struct Logged<'a>(&'a dyn Fleet);
+
+/// Only the call, the machine and the first line of the sentence written for the user.
+fn failure(method: &str, args: &Value, error: &str) -> String {
+    let machine = args[0].as_str().filter(|name| is_name(name, "-"));
+    let line = error.lines().next().unwrap_or_default();
+    let line = line.chars().filter(|c| !c.is_control());
+    let line: String = line.take(LOGGED_CHARS).collect();
+    format!(
+        "[Orchestra] {method} {} failed: {line}",
+        machine.unwrap_or("-")
+    )
+}
+
+impl Fleet for Logged<'_> {
+    fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {
+        let asked = args.clone();
+        let answer = self.0.call(method, args);
+        Box::pin(async move {
+            answer
+                .await
+                .inspect_err(|error| eprintln!("{}", failure(method, &asked, error)))
+        })
+    }
 }
 
 /// Every look at a part elsewhere starts programs here and there.
@@ -141,6 +183,28 @@ fn left_to_app(
         home_short,
         run_at: None,
     }
+}
+
+/// What one look at the project and the machines found.
+#[derive(Default)]
+struct Elsewhere {
+    project: Option<Project>,
+    machines: Vec<String>,
+    /// By machine, why the app does not pick it by itself.
+    lacking: BTreeMap<String, String>,
+    /// Names two accounts have: never used.
+    twins: Vec<String>,
+    /// The ones switched on, and those of them that sleep.
+    on: Vec<String>,
+    asleep: Vec<String>,
+    /// By machine, the sessions it was last seen with.
+    sessions: BTreeMap<String, u32>,
+    trouble: Option<String>,
+}
+
+fn names_of<'a>(listing: impl IntoIterator<Item = &'a Value>) -> impl Iterator<Item = String> {
+    let names = listing.into_iter().filter_map(|m| m["agent_id"].as_str());
+    names.map(str::to_owned)
 }
 
 fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
@@ -266,22 +330,21 @@ impl Routes {
         Ok(())
     }
 
-    /// The names of the machines `InstaBox` knows, without waking one.
-    async fn machines(&self) -> Result<Vec<String>, String> {
+    /// The machines `InstaBox` knows, without waking one.
+    async fn listing(&self) -> Result<Vec<Value>, String> {
         let answer = self.fleet.call("readRunningTmux", json!([])).await?;
-        let list = answer["machines"].as_array().cloned().unwrap_or_default();
-        let names = list.iter().filter_map(|m| m["agent_id"].as_str());
-        Ok(names
-            .filter(|name| is_name(name, "-"))
-            .map(str::to_owned)
-            .collect())
+        let mut list = answer["machines"].as_array().cloned().unwrap_or_default();
+        let named = |m: &Value| m["agent_id"].as_str().is_some_and(|n| is_name(n, "-"));
+        list.retain(named);
+        Ok(list)
     }
 
     /// Settings of this computer and of every machine there is.
     async fn settings(&self) -> Settings {
         let slots = self.slots();
         let mut names = vec![HOME.to_owned()];
-        names.extend(self.machines().await.unwrap_or_default());
+        let listing = self.listing().await.unwrap_or_default();
+        names.extend(names_of(&listing));
         let machines = names.iter().map(|name| parts::slot(&slots, name)).collect();
         Settings {
             machines,
@@ -290,7 +353,7 @@ impl Routes {
         }
     }
 
-    fn places(&self, machines: &[String]) -> Vec<Place> {
+    fn places(&self, there: &Elsewhere) -> Vec<Place> {
         let slots = self.slots();
         let mut running: HashMap<String, u32> = self.parts.running();
         let orchestras = self.context.service.orchestras();
@@ -307,37 +370,74 @@ impl Routes {
             let used = running.get(name).copied().unwrap_or(0);
             Place {
                 machine: name.to_owned(),
-                on: slot.on,
-                free: slot.limit.saturating_sub(used),
+                on: slot.on && !there.twins.iter().any(|twin| twin == name),
+                free: slot.limit.saturating_sub(used).min(
+                    parts::MACHINE_SESSIONS
+                        .saturating_sub(there.sessions.get(name).copied().unwrap_or(0)),
+                ),
+                ready: !there.lacking.contains_key(name),
             }
         };
-        let remote = machines.iter().map(String::as_str);
+        let remote = there.machines.iter().map(String::as_str);
         std::iter::once(HOME).chain(remote).map(place).collect()
     }
 
-    /// What can be used for this project: the machines, or why there are none.
-    async fn elsewhere(&self, folder: &str) -> (Option<Project>, Vec<String>, Option<String>) {
+    /// What can be used for this project: the machines, what each lacks, or why there are none.
+    async fn elsewhere(&self, folder: &str) -> Elsewhere {
+        let mut there = Elsewhere::default();
         let project = match Project::read(Path::new(folder)).await {
             Ok(project) => project,
-            Err(why) => return (None, Vec::new(), Some(why)),
+            Err(why) => {
+                there.trouble = Some(why);
+                return there;
+            }
         };
-        match self.machines().await {
-            Ok(machines) => (Some(project), machines, None),
-            Err(why) => (Some(project), Vec::new(), Some(why)),
+        match self.listing().await {
+            Ok(listing) => {
+                there.machines = names_of(&listing).collect();
+                let twins = listing.iter().filter(|m| m["twin"] == true);
+                there.twins = names_of(twins).collect();
+                for entry in &listing {
+                    let name = entry["agent_id"].as_str().unwrap_or_default().to_owned();
+                    let count = parts::sessions(entry);
+                    there.sessions.insert(name, count);
+                }
+                let slots = self.slots();
+                let on = |m: &Value| {
+                    let name = m["agent_id"].as_str().unwrap_or_default();
+                    parts::slot(&slots, name).on
+                };
+                // Only the ones switched on are asked anything.
+                let listing: Vec<Value> = listing.into_iter().filter(on).collect();
+                let asleep = listing
+                    .iter()
+                    .filter(|m| m["received_at"].as_f64() <= Some(0.0));
+                there.asleep = names_of(asleep).collect();
+                there.on = names_of(&listing).collect();
+                let fleet = self.fleet.as_ref();
+                there.lacking = self
+                    .parts
+                    .ready
+                    .lacking(fleet, &listing, &project.repo)
+                    .await;
+            }
+            Err(why) => there.trouble = Some(why),
         }
+        there.project = Some(project);
+        there
     }
 
     async fn preview(&self, ask: Ask) -> Result<Preview, String> {
         let orchestra = self.orchestra(&ask.id)?;
         let plan = waiting_plan(&orchestra, None)?;
-        let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
+        let there = self.elsewhere(&orchestra.folder).await;
         let choice = Choice {
             run_at: ask.run_at,
             by_job: ask.machines,
             mode: self.mode_of(&orchestra),
             home_short: self.context.service.home_short(),
         };
-        let placed = route(&plan.parts, &self.places(&machines), &choice);
+        let placed = route(&plan.parts, &self.places(&there), &choice);
         let mut remote = 0;
         let groups = placed.into_iter().map(|group| {
             let named = group.machine.as_ref().map(|machine| {
@@ -354,14 +454,18 @@ impl Routes {
                 branch,
             }
         });
+        let groups = groups.collect();
+        let project = there.project.as_ref();
         Ok(Preview {
-            groups: groups.collect(),
+            groups,
             plan_id: plan.plan_id,
-            machines,
-            commits: project.as_ref().map_or(0, |p| p.commits),
-            uncommitted: project.as_ref().map_or(0, |p| p.uncommitted),
-            trouble,
-            seen: project.as_ref().map_or_else(String::new, Project::seen),
+            commits: project.map_or(0, |p| p.commits),
+            uncommitted: project.map_or(0, |p| p.uncommitted),
+            seen: project.map_or_else(String::new, Project::seen),
+            machines: there.on,
+            asleep: there.asleep,
+            lacking: there.lacking,
+            trouble: there.trouble,
         })
     }
 
@@ -369,7 +473,7 @@ impl Routes {
     fn as_pressed(
         &self,
         plan: &Plan,
-        machines: &[String],
+        there: &Elsewhere,
         chosen: &BTreeMap<String, String>,
     ) -> Result<Vec<Placed>, String> {
         let choice = Choice {
@@ -381,7 +485,7 @@ impl Routes {
         if !same_parts(plan.parts.len(), chosen) {
             return Err(CHANGED.to_owned());
         }
-        let placed = route(&plan.parts, &self.places(machines), &choice);
+        let placed = route(&plan.parts, &self.places(there), &choice);
         let agrees = |group: &Placed| {
             let machine = group.machine.as_deref().unwrap_or(HOME);
             group
@@ -414,15 +518,15 @@ impl Routes {
     async fn run(&self, run: Run) -> Result<(), String> {
         let orchestra = self.orchestra(&run.id)?;
         let plan = waiting_plan(&orchestra, Some(&run.plan_id))?;
-        let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
-        let placed = self.as_pressed(&plan, &machines, &run.machines)?;
+        let there = self.elsewhere(&orchestra.folder).await;
+        let placed = self.as_pressed(&plan, &there, &run.machines)?;
         let engine = match orchestra.engine {
             Some(Engine::Omp) => "omp",
             _ => "claude",
         };
         // What was shown is what is sent, and to where.
         let other = |p: &Project| p.seen() != run.seen;
-        if project.as_ref().is_some_and(other) {
+        if there.project.as_ref().is_some_and(other) {
             return Err(SEEN_OTHER.to_owned());
         }
         let mut remote = Vec::new();
@@ -433,9 +537,10 @@ impl Routes {
                 here.extend(group.job_ids);
                 continue;
             };
-            let project = project
+            let project = there
+                .project
                 .as_ref()
-                .ok_or_else(|| trouble.clone().unwrap_or_default())?;
+                .ok_or_else(|| there.trouble.clone().unwrap_or_default())?;
             let (branch, slug) = names(&orchestra.id, &plan.plan_id, records.len() + 1);
             let theirs: Vec<&PlanPart> = plan
                 .parts
@@ -468,12 +573,14 @@ impl Routes {
                 offset: 0,
                 reachable: false,
                 silent: false,
+                pushed: false,
                 left_behind: Vec::new(),
+                tidy: None,
             });
         }
         let short = self.context.service.home_short();
         let own = left_to_app(self.mode_of(&orchestra), short, &run.machines);
-        let auto = route(&plan.parts, &self.places(&machines), &own);
+        let auto = route(&plan.parts, &self.places(&there), &own);
         let kept = why_here(auto, &here);
         remote.extend(kept.iter().cloned());
         // The press is used up here: a second one is refused, and nothing was sent yet.
@@ -482,6 +589,7 @@ impl Routes {
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.keep_by_hand(&orchestra.id, &kept);
         self.parts.add(records);
+        self.added.notify_one();
         Ok(())
     }
 
@@ -537,10 +645,43 @@ impl Routes {
             self.send_from(&update.orchestra, &seen);
             taken
         };
-        self.parts
-            .poll(self.fleet.as_ref(), &slots, &wanted, &tell)
-            .await;
+        let fleet = Logged(self.fleet.as_ref());
+        let tidied = self.parts.poll(&fleet, &slots, &wanted, &tell).await;
+        for done in tidied {
+            let service = &self.context.service;
+            service.tidied(&done.orchestra, &done.job_ids, &done.machine);
+        }
         self.deliver().await;
+    }
+
+    /// Looks at the parts whether or not a page is open. While none is unfinished it only waits
+    /// for news: a part to start over, or one whose work may since have been merged here.
+    async fn keep_following(self: Arc<Self>, mut changes: watch::Receiver<u64>) {
+        // Work done before the app closed may have been merged since.
+        if self.parts.tidy_pending() {
+            self.follow_when_due().await;
+        }
+        loop {
+            if self.parts.busy() {
+                self.follow_when_due().await;
+                tokio::time::sleep(EVERY).await;
+                continue;
+            }
+            tokio::select! {
+                () = self.added.notified() => continue,
+                news = changes.changed() => if news.is_err() { return },
+            }
+            let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
+            if self.parts.wanted_again(&wanted) {
+                // Asked for again: looked at now, however lately the last look was.
+                *lock(&self.pace) = Pace::default();
+                self.follow_when_due().await;
+            } else if self.parts.tidy_pending() {
+                // One look after the news has settled.
+                tokio::time::sleep(FOLLOW_EVERY).await;
+                self.follow_when_due().await;
+            }
+        }
     }
 
     /// The messages a session elsewhere wrote into its own words.
@@ -590,6 +731,18 @@ impl Routes {
         tokio::spawn(async move { routes.follow().await });
     }
 
+    fn kept(&self) -> Kept {
+        let items = self.parts.kept().into_iter().map(|one| KeptOn {
+            machine: one.machine,
+            slug: one.slug,
+            why: one.why,
+            kb: one.kb,
+        });
+        Kept {
+            items: items.collect(),
+        }
+    }
+
     async fn answer(self: &Arc<Self>, request: Request) -> Answer {
         match request.name.as_str() {
             "route.preview" => data(self.preview(request.params()?).await?),
@@ -623,6 +776,7 @@ impl Routes {
                 self.follow_soon();
                 Ok(Value::Null)
             }
+            "route.kept" => data(self.kept()),
             "route.settings" => data(self.settings().await),
             "route.ready" => {
                 let Ready { folder } = request.params()?;
@@ -661,8 +815,24 @@ impl Feature for Routes {
         })
     }
 
+    fn resume(self: Arc<Self>) {
+        let changes = self.context.service.changes();
+        let follower = tokio::spawn(Arc::clone(&self).keep_following(changes));
+        if let Some(old) = lock(&self.follower).replace(follower.abort_handle()) {
+            old.abort();
+        }
+    }
+
     fn busy(&self) -> bool {
-        self.parts.busy()
+        // The follower lives in this feature: it stays once started.
+        lock(&self.follower).is_some() || self.parts.busy()
+    }
+
+    fn shutdown(self: Arc<Self>) -> Task<()> {
+        if let Some(follower) = lock(&self.follower).take() {
+            follower.abort();
+        }
+        Box::pin(async {})
     }
 }
 
@@ -680,19 +850,21 @@ mod message_tests {
             heavy: false,
             home: false,
             task: String::new(),
+            why: String::new(),
         };
         let place = |machine: &str, free: u32| super::Place {
             machine: machine.to_owned(),
             on: true,
             free,
+            ready: true,
         };
-        // One place here: the app takes j1; the user sends j1 away and the preview brings j2 here.
+        // One place elsewhere, taken by the part sent there: the app itself keeps j2 here.
         let chosen = std::collections::BTreeMap::from([
             ("j1".to_owned(), "danh3".to_owned()),
             ("j2".to_owned(), String::new()),
         ]);
         let choice = super::left_to_app(None, false, &chosen);
-        let places = [place("", 1), place("danh3", 3)];
+        let places = [place("", 1), place("danh3", 1)];
         let auto = super::route(&[part("j1"), part("j2")], &places, &choice);
         let why = super::why_here(auto, &["j2".to_owned()]);
         assert_ne!(why[0].2, "Bạn chọn", "{why:?}");
@@ -708,11 +880,13 @@ mod message_tests {
             heavy: false,
             home,
             task: String::new(),
+            why: String::new(),
         };
         let place = |machine: &str| super::Place {
             machine: machine.to_owned(),
             on: true,
             free: 3,
+            ready: true,
         };
         let short = super::Choice {
             home_short: true,

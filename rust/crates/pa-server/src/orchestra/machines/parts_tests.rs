@@ -27,6 +27,16 @@ pub(super) struct Fake {
     pub(super) finished: Mutex<bool>,
     /// The session cannot be closed.
     stuck: Mutex<bool>,
+    /// What `readyTask` says of a machine, by name; an error is a machine that does not answer.
+    pub(super) lacks: Mutex<std::collections::BTreeMap<String, Result<String, String>>>,
+    /// Names two accounts have.
+    twins: Mutex<Vec<String>>,
+    /// Why the machine keeps a done task when asked to tidy it.
+    keeps: Mutex<Option<&'static str>>,
+    /// The machine holds nothing of a task any more.
+    emptied: Mutex<bool>,
+    /// The machine's `cloud-giao` cannot tidy.
+    refuses_tidy: Mutex<bool>,
 }
 
 impl Fake {
@@ -39,6 +49,16 @@ impl Fleet for Arc<Fake> {
     fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {
         held(&self.calls).push((method, args.clone()));
         let answer = match method {
+            "doneTask" => {
+                let old = held(&self.refuses_tidy).then_some("cloud-giao còn bản cũ");
+                let why = old.or(held(&self.keeps).filter(|_| args[2] != ""));
+                let kb = if *held(&self.emptied) { 0 } else { 12 };
+                Ok(json!({ "done": why.is_none(), "why": why.unwrap_or(""), "kb": kb }))
+            }
+            "readyTask" => {
+                let said = held(&self.lacks).get(args[0].as_str().unwrap()).cloned();
+                said.unwrap_or_else(|| Ok(String::new())).map(Value::from)
+            }
             "readRunningTmux" => {
                 let list: Vec<Value> = held(&self.machines)
                     .iter()
@@ -49,7 +69,8 @@ impl Fleet for Arc<Fake> {
                             .map(|slug| json!({ "name": slug }))
                             .collect();
                         let at = if sessions.is_some() { 9e15 } else { 0.0 };
-                        json!({ "agent_id": name, "received_at": at, "tmux": tmux })
+                        let twin = held(&self.twins).iter().any(|one| one == name);
+                        json!({ "agent_id": name, "received_at": at, "tmux": tmux, "twin": twin })
                     })
                     .collect();
                 Ok(json!({ "machines": list }))
@@ -132,7 +153,9 @@ impl Lab {
             offset: 0,
             reachable: false,
             silent: false,
+            pushed: false,
             left_behind: Vec::new(),
+            tidy: None,
         };
         parts.add(jobs.iter().map(part).collect());
         Self {
@@ -179,19 +202,33 @@ fn run(job: &str, state: JobState, machine: &str) -> (String, JobState, String) 
     (job.to_owned(), state, machine.to_owned())
 }
 
-/// One look at every group, and what it told.
+/// The two machines of these tests, as a user who switched them on has them.
+fn both_on() -> Vec<Slot> {
+    vec![slot("danh3", true, 2), slot("danh4", true, 2)]
+}
+
+/// One look at every group, and what it told. A switch a test does not set is on.
 async fn look(
     parts: &Parts,
     fake: &Arc<Fake>,
     slots: &(dyn Fn() -> Vec<Slot> + Sync),
     wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
 ) -> Vec<super::parts::Update> {
+    let slots = || {
+        let mut all = slots();
+        for one in both_on() {
+            if !all.iter().any(|slot| slot.machine == one.machine) {
+                all.push(one);
+            }
+        }
+        all
+    };
     let told = Mutex::new(Vec::new());
     let tell = |update| {
         held(&told).push(update);
         true
     };
-    parts.poll(fake, slots, wanted, &tell).await;
+    parts.poll(fake, &slots, wanted, &tell).await;
     told.into_inner().unwrap()
 }
 
@@ -224,14 +261,14 @@ async fn a_restart_keeps_the_parts_and_the_text_goes_on_where_it_stopped() {
     // The second line is cut in the middle.
     let second = line("hai");
     *held(&lab.fake.text) = format!("{}\n{}", line("một"), &second[..10]);
-    let said = look(&lab.parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    let said = look(&lab.parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["một"]);
     let again = Parts::new(lab.root.join("remote.json"));
     let mut before = lab.parts.all();
     before[0].reachable = false;
     assert_eq!(again.all(), before);
     *held(&lab.fake.text) = format!("{}\n{second}\n", line("một"));
-    let said = look(&again, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    let said = look(&again, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["hai"]);
     assert_eq!(lab.fake.count("createTask"), 1, "not started a second time");
     lab.end();
@@ -265,6 +302,15 @@ async fn a_machine_switched_off_finishes_what_runs_and_the_waiting_one_moves() {
     assert_eq!(lab.poll(&off).await[1], run("j2", JobState::Wait, "danh4"));
     assert!(lab.parts.allow("o1", "j2", "cloud/danh4-orch-o1-j2"));
     assert_eq!(lab.poll(&off).await[1], run("j2", JobState::Run, "danh4"));
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_part_waiting_for_a_name_two_accounts_have_moves_and_asks_first() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.twins).push("danh3".to_owned());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh4")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
     lab.end();
 }
 
@@ -307,8 +353,7 @@ async fn a_stopped_part_is_closed_even_when_its_folder_must_stay() {
         "a stop removes nothing: ignored files would go with the folder"
     );
     assert!(!lab.parts.busy());
-    lab.poll_wanting(&[], Wanted::Forget).await;
-    assert_eq!(lab.parts.all(), []);
+    lab.forgotten_once_the_machine_holds_nothing().await;
     lab.end();
 }
 
@@ -362,7 +407,7 @@ async fn an_end_that_nobody_took_is_looked_at_again() {
     // The app is closing: the conductor takes nothing any more.
     let refused = |_| false;
     lab.parts
-        .poll(&lab.fake, &Vec::new, &|_, _| Wanted::Go, &refused)
+        .poll(&lab.fake, &both_on, &|_, _| Wanted::Go, &refused)
         .await;
     assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Done, "danh3")]);
     lab.end();
@@ -375,9 +420,9 @@ async fn a_part_of_a_removed_conductor_is_closed_once_and_gives_its_place_back()
     // A conductor that is gone takes nothing.
     let refused = |_| false;
     let gone = |_: &str, _: &str| Wanted::Forget;
-    lab.parts.poll(&lab.fake, &Vec::new, &gone, &refused).await;
-    assert_eq!(lab.parts.all(), []);
+    lab.parts.poll(&lab.fake, &both_on, &gone, &refused).await;
     assert_eq!(lab.fake.count("stopTask"), 1);
+    lab.forgotten_once_the_machine_holds_nothing().await;
     lab.end();
 }
 
@@ -387,7 +432,7 @@ async fn a_running_part_nobody_wants_is_closed_before_it_is_forgotten() {
     lab.poll(&[]).await;
     lab.poll_wanting(&[], Wanted::Forget).await;
     assert_eq!(lab.fake.count("stopTask"), 1);
-    assert_eq!(lab.parts.all(), []);
+    lab.forgotten_once_the_machine_holds_nothing().await;
     lab.end();
 }
 
@@ -481,12 +526,12 @@ async fn a_part_recorded_before_branches_were_listed_asks_first() {
     parts.add(vec![old]);
     // Both branches, one question each.
     for branch in ["cloud/danh3-orch-o1-j1", "orch/j1"] {
-        let said = look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+        let said = look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
         assert_eq!(said[0].consent.as_deref(), Some(branch));
         assert_eq!(lab.pushed(), "main");
         assert!(parts.allow("o1", "j1", branch));
     }
-    look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(lab.pushed(), "main\norch/j1");
     lab.end();
 }
@@ -509,7 +554,7 @@ async fn a_part_on_a_lost_machine_moves_when_asked_and_the_old_session_is_closed
     held(&lab.fake.machines)[0].1 = Some(vec!["orch-o1-j1".to_owned()]);
     let again = Parts::new(lab.root.join("remote.json"));
     for _ in 0..2 {
-        look(&again, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+        look(&again, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     }
     let calls = held(&lab.fake.calls).clone();
     let stopped: Vec<&Value> = calls
@@ -533,6 +578,400 @@ async fn a_forgotten_part_stays_until_the_session_left_behind_is_closed() {
     held(&lab.fake.machines)[0].1 = Some(Vec::new());
     lab.poll_wanting(&[], Wanted::Forget).await;
     assert_eq!(lab.fake.count("stopTask"), 1);
+    lab.forgotten_once_the_machine_holds_nothing().await;
+    lab.end();
+}
+
+impl Lab {
+    /// The machine does its part and pushes it back, then says it is done.
+    async fn done_elsewhere(&self, job: &str) -> String {
+        self.poll(&[]).await;
+        let clone = self.root.join(format!("machine-{job}"));
+        git(
+            &self.root,
+            &[
+                "clone",
+                "-q",
+                self.origin.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        git(&clone, &["checkout", "-q", &format!("orch/{job}")]);
+        git(&clone, &["commit", "-qm", "work", "--allow-empty"]);
+        let back = format!("HEAD:refs/heads/cloud/danh3-orch-o1-{job}");
+        git(&clone, &["push", "-q", "origin", &back]);
+        *held(&self.fake.finished) = true;
+        git(&clone, &["rev-parse", "HEAD"])
+    }
+
+    fn merge_here(&self, job: &str) {
+        let back = format!("cloud/danh3-orch-o1-{job}");
+        git(&self.work, &["fetch", "-q", "origin", &back]);
+        git(&self.work, &["merge", "-q", "--no-edit", "FETCH_HEAD"]);
+    }
+
+    /// Work that was stopped is listed while its folder is there, over restarts too.
+    async fn forgotten_once_the_machine_holds_nothing(&self) {
+        self.tidy().await;
+        assert_eq!(self.whys(), ["Đã dừng"]);
+        // Asked again at the next start of the app: the user tidied it by hand meanwhile.
+        *held(&self.fake.emptied) = true;
+        let parts = Parts::new(self.root.join("remote.json"));
+        let gone = |_: &str, _: &str| Wanted::Forget;
+        parts.poll(&self.fake, &both_on, &gone, &|_| true).await;
+        assert_eq!(parts.all(), []);
+    }
+
+    /// One look, with the job done as the conductor then holds it.
+    async fn tidy(&self) -> usize {
+        let wanted = |_: &str, _: &str| Wanted::Forget;
+        self.parts
+            .poll(&self.fake, &both_on, &wanted, &|_| true)
+            .await
+            .len()
+    }
+
+    /// The commits `doneTask` was given.
+    fn asked_to_tidy(&self) -> Vec<String> {
+        let calls = held(&self.fake.calls);
+        let tidy = calls.iter().filter(|(name, _)| *name == "doneTask");
+        tidy.map(|(_, args)| args[2].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn whys(&self) -> Vec<String> {
+        self.parts.kept().into_iter().map(|kept| kept.why).collect()
+    }
+}
+
+#[tokio::test]
+async fn what_came_home_and_was_merged_is_tidied_once() {
+    let lab = Lab::new(&["j1"]);
+    let tip = lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    assert_eq!(
+        lab.asked_to_tidy(),
+        [""],
+        "only the size is asked before the merge"
+    );
+    assert_eq!(lab.parts.kept()[0].kb, 12);
+    assert!(lab.whys()[0].starts_with("Chưa gộp"), "{:?}", lab.whys());
+    lab.merge_here("j1");
+    let (first, second) = tokio::join!(lab.tidy(), lab.tidy());
+    assert_eq!(first + second, 1);
+    assert_eq!(lab.asked_to_tidy(), [String::new(), tip]);
+    assert_eq!(lab.pushed(), "main");
     assert_eq!(lab.parts.all(), []);
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_sleeping_machine_is_tidied_when_it_is_back_even_after_a_restart() {
+    let mut lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    lab.merge_here("j1");
+    held(&lab.fake.machines)[0].1 = None;
+    assert_eq!(lab.tidy().await, 0);
+    assert_eq!(lab.asked_to_tidy(), [""]);
+    lab.parts = Parts::new(lab.root.join("remote.json"));
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    assert_eq!(lab.tidy().await, 1);
+    assert_eq!(lab.pushed(), "main");
+    lab.end();
+}
+
+#[tokio::test]
+async fn what_the_machine_keeps_stays_on_origin_and_is_listed_with_why_and_size() {
+    let lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    lab.merge_here("j1");
+    *held(&lab.fake.keeps) = Some("con file chua commit");
+    assert_eq!(lab.tidy().await, 0);
+    let kept = lab.parts.kept();
+    assert_eq!((kept[0].machine.as_str(), kept[0].kb), ("danh3", 12));
+    assert!(
+        kept[0].why.ends_with("con file chua commit"),
+        "{}",
+        kept[0].why
+    );
+    assert_eq!(lab.pushed(), "cloud/danh3-orch-o1-j1\nmain\norch/j1");
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_branch_that_moved_after_the_machine_was_tidied_is_not_deleted() {
+    let lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    lab.merge_here("j1");
+    // Someone else's commit lands on the branch that was sent, between the look and the delete.
+    let clone = lab.root.join("machine-j1");
+    git(&clone, &["commit", "-qm", "someone", "--allow-empty"]);
+    git(&clone, &["push", "-q", "origin", "HEAD:refs/heads/orch/j1"]);
+    assert_eq!(lab.tidy().await, 0);
+    assert_eq!(lab.pushed(), "main\norch/j1");
+    assert!(lab.whys()[0].contains("orch/j1"), "{:?}", lab.whys());
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_failed_part_is_never_tidied_only_listed() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Failed, "danh3")]);
+    assert_eq!(lab.tidy().await, 0);
+    assert_eq!(lab.asked_to_tidy(), [""]);
+    assert_eq!(lab.whys(), ["Việc hỏng"]);
+    assert!(lab.pushed().contains("orch/j1"));
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_record_kept_for_tidying_does_not_stand_in_for_another_conductors_job() {
+    let lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    let mut other = lab.parts.all().remove(0);
+    other.orchestra = "o2".to_owned();
+    other.stage = Stage::Waiting;
+    other.tidy = None;
+    other.since = 0.0;
+    other.pushed = false;
+    other.branch = "orch/o2".to_owned();
+    other.slug = "orch-o2-j1".to_owned();
+    other.listed = vec!["orch/o2".to_owned(), "cloud/danh3-orch-o2-j1".to_owned()];
+    lab.parts.add(vec![other]);
+    *held(&lab.fake.finished) = false;
+    lab.poll(&[]).await;
+    assert!(lab.pushed().contains("orch/o2"), "{}", lab.pushed());
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_machine_already_holding_three_sessions_is_waited_for_not_refused() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.machines)[0].1 = Some(["a", "b", "c"].map(str::to_owned).to_vec());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
+    held(&lab.fake.machines)[0].1 = Some(vec!["a".to_owned()]);
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    lab.end();
+}
+
+#[test]
+fn another_machine_is_off_until_the_user_switches_it_on() {
+    assert!(super::parts::slot(&[], "").on);
+    assert!(!super::parts::slot(&[], "chatbot").on);
+}
+
+#[cfg(unix)]
+fn hook(dir: &std::path::Path, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let file = dir.join(name);
+    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Removing a branch sends nothing: the project's push hook has no say, no tag goes along, and
+/// the conductor's last fetch stays what it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn tidying_runs_no_push_hook_sends_no_tag_and_leaves_the_last_fetch() {
+    let lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    lab.merge_here("j1");
+    hook(&lab.work.join(".git/hooks"), "pre-push", "exit 1");
+    git(&lab.work, &["config", "push.followTags", "true"]);
+    git(&lab.work, &["tag", "-a", "v1", "-m", "v1", "main"]);
+    let fetched = lab.work.join(".git/FETCH_HEAD");
+    std::fs::write(&fetched, "mine\n").unwrap();
+    assert_eq!(lab.tidy().await, 1, "{:?}", lab.whys());
+    assert_eq!(lab.pushed(), "main");
+    assert_eq!(std::fs::read_to_string(fetched).unwrap(), "mine\n");
+    lab.end();
+}
+
+/// Closing the app between the machine and origin must not lose which commit was tidied.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_the_machine_removed_is_saved_before_origin_is_touched() {
+    let lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    lab.merge_here("j1");
+    let copy = lab.root.join("at-delete.json");
+    let script = format!(
+        "cp '{}' '{}'",
+        lab.root.join("remote.json").display(),
+        copy.display()
+    );
+    hook(&lab.origin.join("hooks"), "pre-receive", &script);
+    assert_eq!(lab.tidy().await, 1);
+    assert!(
+        std::fs::read_to_string(copy)
+            .unwrap()
+            .contains("\"cleaned\"")
+    );
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_machine_that_cannot_tidy_and_a_twin_name_keep_the_record() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    lab.poll(&[]).await;
+    *held(&lab.fake.emptied) = true;
+    *held(&lab.fake.refuses_tidy) = true;
+    let parts = Parts::new(lab.root.join("remote.json"));
+    let gone = |_: &str, _: &str| Wanted::Forget;
+    parts.poll(&lab.fake, &both_on, &gone, &|_| true).await;
+    assert_eq!(
+        parts.kept().len(),
+        1,
+        "no size and not done: it is still there"
+    );
+    lab.end();
+    let lab = Lab::new(&["j1"]);
+    lab.done_elsewhere("j1").await;
+    lab.poll(&[]).await;
+    lab.merge_here("j1");
+    held(&lab.fake.twins).push("danh3".to_owned());
+    assert_eq!(lab.tidy().await, 0);
+    assert!(
+        lab.whys()[0].contains("cùng có máy tên này"),
+        "{:?}",
+        lab.whys()
+    );
+    assert!(!lab.asked_to_tidy().iter().any(|sha| !sha.is_empty()));
+    lab.end();
+}
+
+#[tokio::test]
+async fn the_folder_of_a_run_that_is_started_again_stays_listed() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    lab.poll_wanting(&[], Wanted::Forget).await;
+    // Its new name sends back on a branch no press listed: asked first.
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+    let kept = lab.parts.kept();
+    assert_eq!(kept.len(), 1, "{:?}", lab.parts.all());
+    assert_eq!(kept[0].slug, "orch-o1-j1");
+    let slugs: Vec<String> = lab.parts.all().into_iter().map(|p| p.slug).collect();
+    assert!(slugs.contains(&"orch-o1-j1-r".to_owned()), "{slugs:?}");
+    assert!(lab.parts.allow("o1", "j1", "cloud/danh3-orch-o1-j1-r"));
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    assert_eq!(
+        lab.fake.count("createTask"),
+        2,
+        "the old one never starts again"
+    );
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_second_part_waits_when_the_first_one_took_the_last_place() {
+    let lab = Lab::new(&["j1", "j2"]);
+    held(&lab.fake.machines)[0].1 = Some(["a", "b"].map(str::to_owned).to_vec());
+    let only = [slot("danh3", true, 3), slot("danh4", false, 2)];
+    assert_eq!(
+        lab.poll(&only).await,
+        [
+            run("j1", JobState::Run, "danh3"),
+            run("j2", JobState::Wait, "danh3")
+        ]
+    );
+    assert_eq!(lab.fake.count("createTask"), 1);
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_machine_that_refuses_for_now_is_waited_for() {
+    for why in [
+        "May da du 3 viec dang chay, chon may khac hoac doi mot viec xong",
+        "Máy danh3 đang bị InstaBox cho nghỉ tới 15:00 (gói miễn phí).",
+    ] {
+        let lab = Lab::new(&["j1"]);
+        *held(&lab.fake.refuses) = Some((why, false));
+        assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+        assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+        lab.end();
+    }
+}
+
+/// A new machine means a new branch to agree to: a part that is only waiting stays.
+#[tokio::test]
+async fn a_full_machine_is_waited_for_and_a_switched_off_one_is_left_for_a_ready_one() {
+    for full in [true, false] {
+        let lab = Lab::new(&["j1"]);
+        held(&lab.fake.machines).push(("danh5", Some(Vec::new())));
+        held(&lab.fake.lacks).insert("danh4".to_owned(), Ok("repo".to_owned()));
+        if full {
+            held(&lab.fake.machines)[0].1 = Some(["a", "b", "c"].map(str::to_owned).to_vec());
+        }
+        let slots = [
+            slot("danh3", full, 2),
+            slot("danh4", true, 2),
+            slot("danh5", true, 2),
+        ];
+        let stays = if full { "danh3" } else { "danh5" };
+        assert_eq!(lab.poll(&slots).await, [run("j1", JobState::Wait, stays)]);
+        lab.end();
+    }
+}
+
+#[tokio::test]
+async fn a_sleeping_machine_known_to_lack_something_is_not_moved_to() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.machines).push(("danh5", Some(Vec::new())));
+    held(&lab.fake.lacks).insert("danh4".to_owned(), Ok("login".to_owned()));
+    let slots = [
+        slot("danh3", false, 2),
+        slot("danh4", true, 2),
+        slot("danh5", false, 2),
+    ];
+    // Seen while awake, then asleep.
+    lab.poll(&slots).await;
+    held(&lab.fake.machines)[1].1 = None;
+    let slots = [
+        slot("danh3", false, 2),
+        slot("danh4", true, 2),
+        slot("danh5", true, 2),
+    ];
+    assert_eq!(lab.poll(&slots).await, [run("j1", JobState::Wait, "danh5")]);
+    lab.end();
+}
+
+/// Its session may still be coming back.
+#[tokio::test]
+async fn a_machine_that_just_came_back_has_not_lost_its_session_yet() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = None;
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    lab.end();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_part_that_waits_for_a_resting_machine_is_pushed_once() {
+    let lab = Lab::new(&["j1"]);
+    *held(&lab.fake.refuses) = Some(("May da du 3 viec dang chay", false));
+    let pushes = lab.root.join("pushes");
+    let script = format!("echo x >> '{}'", pushes.display());
+    hook(&lab.work.join(".git/hooks"), "pre-push", &script);
+    lab.poll(&[]).await;
+    lab.poll(&[]).await;
+    assert_eq!(lab.fake.count("createTask"), 2);
+    assert_eq!(std::fs::read_to_string(pushes).unwrap(), "x\n");
     lab.end();
 }

@@ -25,7 +25,14 @@ Four facts decide the shape and none is proven. Each is a small throwaway run wh
 ## Decisions
 
 - **Placement** is a pure function in `S/machines/route.rs`: child of a child, user's choice, needs home,
-  shares files with another child, switches and mode, heavy, free place. It returns machine and reason.
+  shares files with another child, switches and mode, then the cloud first (ORC4): the roomiest
+  ready machine; this computer only when no machine is ready, or every one is full and it has a free
+  place and memory. It returns machine and reason.
+- **Ready** is asked of awake machines only (`S/machines/ready.rs`: repository, a `cloud-giao` that
+  can report, over 1 GB free), kept for while a machine sleeps; a name two accounts have is used by
+  neither. The user can still pick an unready machine by hand. Only switched-on
+  machines count (off until then); a sleeping one is taken for ready; 3 sessions is full
+  (`cloud-giao`'s own limit).
   Shared files also means one after the other, because worktrees do not serialise edits.
 - **Record** of children is stored by (conductor, child) with machine, branch, text offset and state, and
   survives a restart. A silent machine is shown as unknown, never as failed or free.
@@ -66,12 +73,12 @@ under `/var/tmp`, with `--setting-sources project --strict-mcp-config --no-sessi
 Three of the eight allowed runs were used; the first only said "Not logged in" (the probe had
 removed the login variable). omp was not run.
 
-| Question | Command | What it answered |
-| --- | --- | --- |
-| Does `stop_task` stop one child and leave the others? | `claude -p --input-format stream-json --output-format stream-json --verbose --forward-subagent-text …`, two background `Agent` calls `alpha` and `beta`, then on stdin `{"type":"control_request","request_id":"stop-1","request":{"subtype":"stop_task","task_id":<alpha's>}}` | **Yes.** `control_response` `success`; `task_updated` `killed` and `task_notification` `stopped` for alpha and for its running command; beta ran on and ended `completed`. The `task_id` comes from `system/task_started`. |
-| Do subagents see the app's MCP tools? | same run with `--mcp-config` naming a stdio server with one tool | **Yes.** Both children found it (through `ToolSearch`) and called it. The server gets `params._meta["claudecode/toolUseId"]`, the id of the call in the stream, whose `parent_tool_use_id` names the child: the app can tell who sent. |
-| Does stream-json in tmux give text the parser reads, and can it be asked questions? | `tmux new-session -d "tail -n +1 -f inbox.jsonl \| claude -p … --permission-prompt-tool stdio >> out.jsonl"`; turns appended to `inbox.jsonl` | **Yes.** Second turn answered in the same process; a `can_use_tool` request for Bash and one for `AskUserQuestion` came out and the appended `control_response` was taken; reading `out.jsonl` from a stored byte offset gave only what came after it. |
-| Has the Mac the agent, a login and a sleep setting? | already checked on 2026-12-25, below | No agent and no login: the Mac is delivered as code and a readiness check. |
+| Question                                                                            | Command                                                                                                                                                                                                                                                                         | What it answered                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Does `stop_task` stop one child and leave the others?                               | `claude -p --input-format stream-json --output-format stream-json --verbose --forward-subagent-text …`, two background `Agent` calls `alpha` and `beta`, then on stdin `{"type":"control_request","request_id":"stop-1","request":{"subtype":"stop_task","task_id":<alpha's>}}` | **Yes.** `control_response` `success`; `task_updated` `killed` and `task_notification` `stopped` for alpha and for its running command; beta ran on and ended `completed`. The `task_id` comes from `system/task_started`.                             |
+| Do subagents see the app's MCP tools?                                               | same run with `--mcp-config` naming a stdio server with one tool                                                                                                                                                                                                                | **Yes.** Both children found it (through `ToolSearch`) and called it. The server gets `params._meta["claudecode/toolUseId"]`, the id of the call in the stream, whose `parent_tool_use_id` names the child: the app can tell who sent.                 |
+| Does stream-json in tmux give text the parser reads, and can it be asked questions? | `tmux new-session -d "tail -n +1 -f inbox.jsonl \| claude -p … --permission-prompt-tool stdio >> out.jsonl"`; turns appended to `inbox.jsonl`                                                                                                                                   | **Yes.** Second turn answered in the same process; a `can_use_tool` request for Bash and one for `AskUserQuestion` came out and the appended `control_response` was taken; reading `out.jsonl` from a stored byte offset gave only what came after it. |
+| Has the Mac the agent, a login and a sleep setting?                                 | already checked on 2026-12-25, below                                                                                                                                                                                                                                            | No agent and no login: the Mac is delivered as code and a readiness check.                                                                                                                                                                             |
 
 No fallback is needed for the first three.
 

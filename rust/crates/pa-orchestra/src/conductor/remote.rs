@@ -74,6 +74,20 @@ impl Conductor {
         Vec::new()
     }
 
+    /// A finished part is gone from the machine it ran on.
+    pub fn tidied(&mut self, job_ids: &[String], machine: &str) {
+        let mut changed = false;
+        for job in &mut self.jobs {
+            if job_ids.contains(&job.wire.id) && job.wire.state == JobState::Done {
+                job.wire.reason = Some(format!("Đã về máy, đã dọn {machine}"));
+                changed = true;
+            }
+        }
+        if changed {
+            self.changed();
+        }
+    }
+
     fn ended_elsewhere(&mut self, parts: &str, machine: &str, branch: &str, now: i64) {
         let words = format!(
             "Các phần {parts} đã xong ở máy {machine}, trên nhánh origin/{branch}. Chạy \

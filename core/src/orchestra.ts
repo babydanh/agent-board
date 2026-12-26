@@ -62,6 +62,8 @@ export interface OrchestraPlanPart {
   home: boolean;
   /** What a worker on another machine is told. */
   task?: string;
+  /** Why it needs this computer. */
+  why?: string;
 }
 
 export type OrchestraChatItem =
@@ -414,10 +416,23 @@ export interface OrchestraRoutePreview {
   /** Commits and uncommitted files of the project; the latter stay here. */
   commits: number;
   uncommitted: number;
+  /** Machines of those that sleep: giving work wakes one. */
+  asleep?: string[];
+  /** By machine, what keeps the app from picking it by itself. */
+  lacking?: Record<string, string>;
   /** Why nothing can go to another machine. */
   trouble?: string;
   /** Marks the commit and origin that were looked at. */
   seen?: string;
+}
+
+/** A part that is over and still on its machine. */
+export interface OrchestraCloudKept {
+  machine: string;
+  slug: string;
+  why: string;
+  /** The size of its folder; 0 while unknown. */
+  kb: number;
 }
 
 /** What keeps this computer usable. */
@@ -594,6 +609,8 @@ export interface OrchestraRequests {
     params: NoParams;
     reply: { machines: OrchestraMachineSlot[]; mode?: string } & OrchestraLimits;
   };
+  /** What parts that are over still hold on their machines, and why. */
+  'route.kept': { params: NoParams; reply: { items: OrchestraCloudKept[] } };
   /** Whether the origin of the project at 'folder' answers. Asked, never pushed to. */
   'route.ready': { params: { folder: string }; reply: { github: boolean } };
   /** Where new parts run for every conductor that did not say: "", "home" or "cloud". */

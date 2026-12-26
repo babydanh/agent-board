@@ -54,6 +54,57 @@ const skipped = !whole.length && buffer.length === 200000;
 process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n`);
 process.stdout.write(whole);'
 fi
+# cloud-giao --don <ten-viec> [<sha>]: dọn một việc do Orchestra giao khi nó đã về và đã gộp. <sha> là commit đã gộp ở
+# máy nhà: máy này tự kiểm (đã báo xong, HEAD đúng commit đó và origin có nó, không còn gì chưa commit ngoài cache dựng
+# lại được) rồi mới đóng phiên, gỡ worktree, xoá nhánh và sổ việc; không bao giờ ép. Sai một điều kiện thì giữ hết,
+# in "KB <n>" và "GIU <ly do>", mã 7. Không có <sha>: chỉ in dung lượng.
+if [ "${1:-}" = "--don" ]; then
+  slug="${2:-}"; sha="${3:-}"
+  [[ $slug =~ ^orch-[a-z0-9-]{1,35}$ ]] || { echo "Chi don viec do Orchestra giao"; exit 2; }
+  [[ -z $sha || $sha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "Commit khong hop le"; exit 2; }
+  book="$HOME/.cloud-viec/$slug.json"
+  [ -f "$book" ] || { echo "KB 0"; echo "OK khong con gi de don"; exit 0; }
+  field() { node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]] ?? ""))' "$book" "$1"; }
+  cwd=$(field cwd); branch=$(field branch); kind=$(field kind); status=$(field status)
+  kb=0; [ -d "$cwd" ] && kb=$(du -sk "$cwd" 2>/dev/null | cut -f1)
+  echo "KB ${kb:-0}"
+  [ -n "$sha" ] || { echo "OK $slug"; exit 0; }
+  keep() { echo "GIU $1"; exit 7; }
+  [ "$status" = xong ] || keep "phien chua bao xong"
+  [[ $kind =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ && $kind != all ]] || keep "so viec khong phai viec mot repo"
+  root="$ROOT/$(folder "$kind")"
+  [ "$cwd" = "$ROOT/wt/$kind-$slug" ] || keep "thu muc viec khong dung cho"
+  [[ $branch =~ ^cloud/[a-z0-9-]+$ && $branch == *-"$slug" ]] || keep "nhanh cua viec khong dung"
+  [ -d "$root/.git" ] || keep "khong thay kho cua viec"
+  if [ -d "$cwd" ]; then
+    [ "$(git -C "$cwd" rev-parse HEAD)" = "$sha" ] || keep "may co commit khac voi commit da gop"
+    [ "$(git -C "$cwd" symbolic-ref --quiet --short HEAD)" = "$branch" ] || keep "worktree dang o nhanh khac"
+    # Chỉ bỏ qua cache dựng lại được (.tsc-cache do cloud-giao tự chép vào).
+    left=$(git -C "$cwd" status --porcelain --ignored --untracked-files=normal) || keep "khong doc duoc worktree"
+    # Được git bỏ qua mới là cache; thư mục chưa commit trùng tên thì không.
+    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|target|dist|build|coverage|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$' | head -n 1) || true
+    [ -z "$left" ] || keep "con file chua commit hoac khong dung lai duoc: ${left:3}"
+  fi
+  if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
+    [ "$(git -C "$root" rev-parse "refs/heads/$branch")" = "$sha" ] || keep "nhanh tren may co commit khac"
+    GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null \
+      || keep "origin khong co nhanh cua viec"
+    git -C "$root" merge-base --is-ancestor "$sha" "refs/remotes/origin/$branch" || keep "origin chua co commit nay"
+  fi
+  if tmux has-session -t "=$slug" 2>/dev/null; then
+    tmux kill-session -t "=$slug" 2>/dev/null || keep "khong dong duoc phien"
+  fi
+  if [ -d "$cwd" ]; then
+    rm -rf -- "$cwd/.tsc-cache"
+    git -C "$root" worktree remove "$cwd" || keep "git khong go duoc worktree"
+  fi
+  if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
+    git -C "$root" branch --quiet --set-upstream-to="origin/$branch" "$branch" >/dev/null || keep "khong noi duoc nhanh voi origin"
+    git -C "$root" branch -d "$branch" >/dev/null || keep "git khong xoa nhanh vi chua thay gop"
+  fi
+  rm -f -- "$book" "$HOME/.cache/cloud-giao/$slug".??????
+  echo "OK $slug"; exit 0
+fi
 # --model: để trống thì chương trình tự chọn. Tên đi lên dòng lệnh nên không được trông như cờ.
 engine=claude; model=; from=
 while :; do

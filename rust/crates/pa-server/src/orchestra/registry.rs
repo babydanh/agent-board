@@ -7,6 +7,8 @@ use std::time::Duration;
 use super::feature::{Context, Feature, Spec, UNKNOWN_COMMAND};
 
 const NOT_BUILT: &str = "Chưa có";
+/// Client numbers start at 1.
+const NO_CLIENT: u64 = 0;
 const CLOSING: &str = "Ứng dụng đang tắt";
 /// How long one feature may take to end with the app.
 const SHUTDOWN: Duration = Duration::from_secs(3);
@@ -40,6 +42,14 @@ impl Registry {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Builds `name` now and lets it go on with what it left unfinished.
+    pub(super) fn resume(&self, name: &str) {
+        // No client holds it: `busy` is what keeps it.
+        if let Ok((_, feature)) = self.feature(name, NO_CLIENT) {
+            feature.resume();
+        }
     }
 
     /// A number for a new client.

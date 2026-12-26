@@ -173,6 +173,9 @@ pub struct PlanPart {
     /// What a worker on another machine is told.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub task: String,
+    /// Why it needs this computer, in a few words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
 }
 
 /// A plan that waits for the press.

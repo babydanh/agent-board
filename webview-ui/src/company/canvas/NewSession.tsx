@@ -28,7 +28,7 @@ import {
   suggestedName,
 } from './newSessionForm.js';
 import { Seg } from './Seg.js';
-import { whereOptions } from './where.js';
+import { savedOrOn, whereOptions } from './where.js';
 
 interface Props {
   client: OrchestraClient;
@@ -119,7 +119,7 @@ function Program({ client, form, engines, dispatch }: FieldsProps) {
     label: one.name,
     disabled: !one.installed,
   }));
-  const machines = (data?.machines ?? []).filter((slot) => slot.machine !== '' && slot.on);
+  const machines = savedOrOn(data?.machines ?? [], form.mode);
   return (
     <ClientContext value={client}>
       <div className="cv-two">
@@ -143,7 +143,7 @@ function Program({ client, form, engines, dispatch }: FieldsProps) {
         Chạy ở
         <Seg
           label="Chạy ở"
-          options={whereOptions(machines.map((slot) => slot.machine))}
+          options={whereOptions(machines)}
           value={form.mode}
           onChange={set('mode')}
         />
