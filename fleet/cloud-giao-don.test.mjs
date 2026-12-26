@@ -139,6 +139,33 @@ test("another's session is not touched", { skip: !posix }, () => {
   assert.equal(m.whole(), true);
 });
 
+/** `build/` is ignored on this machine only, so an untracked one of another test stays untracked. */
+const ignoreBuild = (m) => writeFileSync(join(m.repo, '.git', 'info', 'exclude'), 'build/\n');
+
+kept(
+  'an ignored folder named build with no build file beside it',
+  (m) => {
+    ignoreBuild(m);
+    mkdirSync(join(m.tree, 'build'));
+    writeFileSync(join(m.tree, 'build', 'notes.md'), 'x');
+  },
+  /^GIU .*build/m,
+);
+
+test('a build folder beside its build file is thrown away', { skip: !posix }, () => {
+  const m = machine();
+  ignoreBuild(m);
+  mkdirSync(join(m.tree, 'app', 'build'), { recursive: true });
+  writeFileSync(join(m.tree, 'app', 'package.json'), '{}');
+  writeFileSync(join(m.tree, 'app', 'build', 'out.js'), 'x');
+  m.git(m.tree, 'add', 'app/package.json');
+  m.git(m.tree, 'commit', '-qm', 'app');
+  m.git(m.tree, 'push', '-q', 'origin', `HEAD:${m.branch}`);
+  const run = m.don(SLUG, m.git(m.tree, 'rev-parse', 'HEAD'));
+  assert.equal(run.code, 0, run.said);
+  assert.equal(existsSync(m.tree), false);
+});
+
 test('work that made no commit is removed once origin has where it stood', { skip: !posix }, () => {
   const m = machine({ commit: false });
   const run = m.don(SLUG, m.sha);

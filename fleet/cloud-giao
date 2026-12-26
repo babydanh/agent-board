@@ -82,7 +82,21 @@ if [ "${1:-}" = "--don" ]; then
     # Chỉ bỏ qua cache dựng lại được (.tsc-cache do cloud-giao tự chép vào).
     left=$(git -C "$cwd" status --porcelain --ignored --untracked-files=normal) || keep "khong doc duoc worktree"
     # Được git bỏ qua mới là cache; thư mục chưa commit trùng tên thì không.
-    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|target|dist|build|coverage|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$' | head -n 1) || true
+    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$') || true
+    # Tên build/dist/coverage/target ai cũng đặt được: chỉ là đồ dựng lại khi nằm cạnh file khai báo việc dựng.
+    rest=
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      if [[ $line =~ ^'!! '(.*)(build|dist|coverage|target)/$ ]]; then
+        made=
+        for f in package.json Cargo.toml pubspec.yaml build.gradle build.gradle.kts pom.xml pyproject.toml setup.py CMakeLists.txt; do
+          [ -f "$cwd/${BASH_REMATCH[1]}$f" ] && { made=1; break; }
+        done
+        [ -n "$made" ] && continue
+      fi
+      rest=$line; break
+    done <<< "$left"
+    left=$rest
     [ -z "$left" ] || keep "con file chua commit hoac khong dung lai duoc: ${left:3}"
   fi
   if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
