@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # cloud-giao [--engine claude|omp] [--model <ten>] [--from-branch <nhanh>] <backend|web|app|chungkhoan|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
 # --from-branch: nhánh cloud/<may>-<ten-viec> bắt đầu từ origin/<nhanh> (nhánh handoff đã đẩy) thay vì origin/main; chỉ một repo.
+# --session <uuid>: phiên Claude mới mang đúng mã app chọn. --resume <uuid>: thợ quay lại máy này: mở lại đúng phiên đó ở
+# đúng đường dẫn cũ (worktree chưa gỡ thì dùng lại); không còn tệp phiên thì mã 9, app mở phiên mới.
 # Một repo: worktree /data/home/wt/<repo>-<ten-viec>. backend/web/app là tên tắt; repo khác gọi bằng đúng tên thư mục
 # trong /data/home (phải có .git), ví dụ HethongQuanLiITService.
 # all: ba worktree /data/home/wt/<ten-viec>/{backend,web,app}, cùng nhánh, MỘT agent chạy ở thư mục cha để làm trọn
@@ -126,7 +128,7 @@ if [ "${1:-}" = "--don" ]; then
   echo "OK $slug"; exit 0
 fi
 # --model: để trống thì chương trình tự chọn. Tên đi lên dòng lệnh nên không được trông như cờ.
-engine=claude; model=; from=
+engine=claude; model=; from=; session=; resume=
 while :; do
   case "${1:-}" in
     --engine) engine="${2:-}" ;;
@@ -137,6 +139,10 @@ while :; do
       from="${2:-}"
       { [[ $from =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && $from != *..* && $from != *//* && $from != */ ]] && git check-ref-format "refs/heads/$from"; } \
         || { echo "Ten nhanh --from-branch khong hop le"; exit 2; } ;;
+    --session|--resume)
+      [ "$1" = --resume ] && resume=1
+      session="${2:-}"
+      [[ $session =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "Ma phien khong hop le"; exit 2; } ;;
     *) break ;;
   esac
   shift; shift 2>/dev/null || true
@@ -168,7 +174,17 @@ running=$( { tmux list-sessions 2>/dev/null || true; } | wc -l)   # chưa có ph
 tmux has-session -t "=$slug" 2>/dev/null && { echo "Da co phien tmux $slug tren may nay"; exit 3; }
 branch="cloud/$may-$slug"
 if [ "$kind" = all ]; then cwd="$ROOT/wt/$slug"; else cwd="$ROOT/wt/$kind-$slug"; fi
-[ -e "$cwd" ] && { echo "Da co thu muc $cwd"; exit 3; }
+reuse=
+if [ -n "$resume" ]; then
+  [ "$engine" = claude ] && [ "$kind" != all ] || { echo "--resume chi dung cho mot repo va claude"; exit 2; }
+  # Claude Code keeps a transcript under the folder it was started in.
+  [ -f "$HOME/.claude/projects/${cwd//[^A-Za-z0-9]/-}/$session.jsonl" ] || { echo "Khong con phien cu tren may nay"; exit 9; }
+  if [ -d "$cwd" ]; then
+    [ "$(git -C "$cwd" symbolic-ref --quiet --short HEAD)" = "$branch" ] || { echo "Thu muc cu dang o nhanh khac"; exit 3; }
+    reuse=1
+  fi
+fi
+[ -z "$reuse" ] && [ -e "$cwd" ] && { echo "Da co thu muc $cwd"; exit 3; }
 
 mkdir -p "$HOME/.cache/cloud-giao" && chmod 700 "$HOME/.cache/cloud-giao"
 prompt=$(mktemp "$HOME/.cache/cloud-giao/$slug.XXXXXX")   # riêng mỗi lần giao: hai lần giao trùng tên không xoá file của nhau
@@ -180,12 +196,14 @@ head -c 80001 > "$prompt"
 made=()
 undo() { for w in ${made[@]+"${made[@]}"}; do git -C "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/.." worktree remove "$w" 2>/dev/null; done; rm -f "$prompt"; }
 for p in "${parts[@]}"; do
+  [ -z "$reuse" ] || continue
   root="$ROOT/$(folder "$p")"
   if [ "$kind" = all ]; then wt="$cwd/$p"; else wt="$cwd"; fi
   src="${from:-main}"
   git -C "$root" fetch -q origin "+refs/heads/$src:refs/remotes/origin/$src" || { undo; echo "Khong fetch duoc origin/$src cua $(folder "$p")"; exit 5; }
   mkdir -p "$(dirname "$wt")"
   git -C "$root" worktree add -q -b "$branch" "$wt" "origin/$src" 2>/dev/null \
+    || { [ -n "$resume" ] && git -C "$root" worktree add -q "$wt" "$branch" 2>/dev/null; } \
     || { undo; echo "Khong tao duoc worktree $(folder "$p") (nhanh $branch da co?)"; exit 5; }
   made+=("$wt")
   # Chép sẵn cache kiểm kiểu của bản main (nếu có): tsc chỉ kiểm lại file khác.
@@ -219,7 +237,7 @@ fi
 # Sổ việc: mã phiên Claude cố định (chạy tiếp đúng cuộc hội thoại sau khi máy khởi động lại) + trạng thái.
 # Bot giữ máy (Botkeep) chỉ đánh thức máy / mở lại phiên cho việc "dang-lam". Phiên omp tự đặt mã của nó, nên
 # ở đây `session` để trống và `engine` ghi "omp": cloud-tiep và bot phải đọc `engine` trước khi mở lại.
-session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(require("crypto").randomUUID())')
+[ -n "$session" ] || session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(require("crypto").randomUUID())')
 mkdir -p "$HOME/.cloud-viec" && chmod 700 "$HOME/.cloud-viec"
 SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
 const e = process.env, f = `${e.HOME}/.cloud-viec/${e.SLUG}.json`;
@@ -227,7 +245,8 @@ require("fs").writeFileSync(f, JSON.stringify({ slug: e.SLUG, cwd: e.CWD, sessio
   branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
 printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$slug" >> "$prompt"
 
+flag=--session-id; [ -z "$resume" ] || flag=--resume
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
-tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" \
-  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude --session-id "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
+tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" -e "CLOUD_FLAG=$flag" \
+  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude "$CLOUD_FLAG" "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
 echo "OK $slug $cwd $branch"
