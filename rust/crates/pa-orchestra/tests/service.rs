@@ -1056,3 +1056,96 @@ async fn a_part_ending_elsewhere_wakes_a_sleeping_conductor() {
     assert_eq!(lab.noted("argv.log").len(), 2, "woken once to be told");
     lab.end().await;
 }
+
+fn shape(service: &Service) -> Vec<(String, bool, Option<String>)> {
+    let all = service.orchestras();
+    all.into_iter()
+        .map(|o| (o.name, o.role.is_some(), o.parent))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_head_stands_above_every_project_and_is_made_once() {
+    let lab = Lab::new(LONG).await;
+    let chat = lab.service.orchestras()[0].clone();
+    assert_eq!(shape(&lab.service), [("Cáo".to_owned(), false, None)]);
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let all = lab.service.orchestras();
+    let head = all[1].id.clone();
+    let child = ("Cáo".to_owned(), false, Some(head.clone()));
+    let both = [child, ("Tổng".to_owned(), true, None)];
+    assert_eq!(shape(&lab.service), both);
+    assert!(all[1].folder.ends_with("tổng"), "{}", all[1].folder);
+    // What was there is as it was.
+    let mut kept = all[0].clone();
+    kept.parent = None;
+    assert_eq!(kept, chat);
+    // Kept over a restart, and not made a second time.
+    lab.service.shutdown().await;
+    let service = restart(&lab.root).await;
+    service.keep_head(lab.root.join("tổng")).await.unwrap();
+    assert_eq!(shape(&service), both);
+    // It leaves only after its projects.
+    let remove = |id: &str| service.run(Command::Remove { id: id.to_owned() });
+    assert!(remove(&head).await.unwrap_err().contains("dự án"));
+    remove("o1").await.unwrap();
+    remove(&head).await.unwrap();
+    assert_eq!(shape(&service), []);
+    service.shutdown().await;
+    std::fs::remove_dir_all(lab.root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_head_comes_with_the_first_project_and_can_change_no_file() {
+    let lab = Lab::new(LONG).await;
+    let remove = Command::Remove {
+        id: "o1".to_owned(),
+    };
+    lab.run(remove).await.unwrap();
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    assert_eq!(shape(&lab.service), []);
+    lab.run(Command::Create {
+        name: "Sáo".to_owned(),
+        folder: lab.project(),
+        engine: None,
+        account: None,
+        machine: None,
+        model: None,
+        mode: None,
+    })
+    .await
+    .unwrap();
+    let all = lab.service.orchestras();
+    let head = all.into_iter().find(|o| o.role.is_some()).unwrap();
+    lab.run(Command::Send {
+        id: head.id,
+        text: "ECHO một".to_owned(),
+        job_id: None,
+    })
+    .await
+    .unwrap();
+    let log = lab.root.join("tổng").join("argv.log");
+    let started = async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&log)
+                && let Some(line) = text.lines().next()
+            {
+                return serde_json::from_str::<Value>(line).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let args = tokio::time::timeout(LONG, started).await.unwrap();
+    let denied = value_after(&args, "--disallowed-tools").unwrap();
+    for tool in ["Bash", "Edit", "Write", "NotebookEdit", "Agent", "Task"] {
+        assert!(denied.split(',').any(|one| one == tool), "{tool}");
+    }
+    let told = value_after(&args, "--append-system-prompt").unwrap();
+    assert!(told.contains("head conductor"), "{told}");
+    assert!(
+        args.as_array()
+            .unwrap()
+            .contains(&"--strict-mcp-config".into())
+    );
+    lab.end().await;
+}

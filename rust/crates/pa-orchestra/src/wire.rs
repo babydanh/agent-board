@@ -227,6 +227,14 @@ pub enum ChatBody {
     },
 }
 
+/// A conductor's place among the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// The head conductor, above every project's.
+    Lead,
+}
+
 /// One conductor, whole, without its logs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Orchestra {
@@ -238,6 +246,12 @@ pub struct Orchestra {
     pub folder: String,
     /// Index into the page's palette.
     pub look: u32,
+    /// Set on the head conductor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    /// The head conductor above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     /// What it is doing.
     pub state: OrchestraState,
     /// Why it stopped.

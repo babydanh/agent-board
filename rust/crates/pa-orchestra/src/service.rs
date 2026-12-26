@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Notify, watch};
@@ -87,11 +87,17 @@ pub struct Config {
     pub sessions: Option<Arc<dyn SessionCheck>>,
 }
 
+/// What the head conductor is called until the user renames it.
+const HEAD_NAME: &str = "Tổng";
+const HEAD_HAS_PROJECTS: &str = "Còn dự án bên dưới: xoá các dự án trước";
+
 /// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
 #[derive(Debug)]
 pub struct Service {
     config: Config,
     store: Arc<Store>,
+    /// Where the head conductor runs; without it there is none.
+    head: OnceLock<String>,
     /// Keeps other apps off the file until the shutdown.
     lock: Mutex<Option<File>>,
     state: Mutex<State>,
@@ -168,6 +174,7 @@ impl Service {
             memory: Mutex::default(),
             config,
             store,
+            head: OnceLock::new(),
             lock: Mutex::new(Some(held)),
             state: Mutex::new(State {
                 next: content.next.max(1),
@@ -192,6 +199,46 @@ impl Service {
         ];
         *lock(&service.tasks) = tasks;
         Ok(service)
+    }
+
+    /// Keeps one head conductor above the projects, run in `folder`; see [`Conductor::head`].
+    ///
+    /// # Errors
+    /// The folder cannot be made.
+    pub async fn keep_head(self: &Arc<Self>, folder: PathBuf) -> Result<(), String> {
+        let made = move || {
+            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            real_folder(folder.to_str().ok_or(NO_FOLDER)?)
+        };
+        let made = tokio::task::spawn_blocking(made).await;
+        let folder = made.map_err(|error| error.to_string())??;
+        // Set once: a second call asks for the same.
+        let _ = self.head.set(folder);
+        self.crown(&mut lock(&self.state));
+        self.unsaved.notify_one();
+        self.ring();
+        Ok(())
+    }
+
+    /// Makes the head when a project is there and it is not, and puts every project below it.
+    fn crown(&self, state: &mut State) {
+        let Some(folder) = self.head.get() else {
+            return;
+        };
+        let head = state.conductors.iter().position(Conductor::is_lead);
+        if head.is_none() && state.conductors.is_empty() {
+            return;
+        }
+        // Last: the projects keep their places in the list.
+        let at = head.unwrap_or_else(|| {
+            let head = Conductor::head(&next_id(state), HEAD_NAME, folder, free_look(state));
+            state.conductors.push(head);
+            state.conductors.len() - 1
+        });
+        state.conductors[at].move_to(folder);
+        let id = state.conductors[at].id().to_owned();
+        let projects = state.conductors.iter_mut().filter(|c| !c.is_lead());
+        projects.for_each(|project| project.set_parent(&id));
     }
 
     /// Rings after every change.
@@ -574,17 +621,15 @@ impl Service {
         if state.closed {
             return Err(CLOSING.to_owned());
         }
-        if state.conductors.len() >= MAX_CONDUCTORS as usize {
+        let projects = state.conductors.iter().filter(|c| !c.is_lead());
+        if projects.count() >= MAX_CONDUCTORS as usize {
             return Err(TOO_MANY.to_owned());
         }
         if let Some(other) = state.conductors.iter().find(|c| c.folder() == folder) {
             return Err(format!("Dự án này đã có {}", other.name()));
         }
-        let used = |look: &u32| state.conductors.iter().any(|c| c.look() == *look);
-        // One more look than conductors: one is always free.
-        let look = (0..=MAX_CONDUCTORS).find(|look| !used(look)).unwrap_or(0);
-        let id = format!("o{}", state.next);
-        state.next += 1;
+        let look = free_look(&state);
+        let id = next_id(&mut state);
         let mut conductor = Conductor::new(&id, &name, &folder, look);
         if let Some((session, account)) = taken {
             // First: another account forgets the session.
@@ -592,6 +637,7 @@ impl Service {
             conductor.adopt(session);
         }
         state.conductors.push(conductor);
+        self.crown(&mut state);
         // Whether its first message may start a program.
         self.share_places(&mut state);
         drop(state);
@@ -604,6 +650,9 @@ impl Service {
         let mut state = lock(&self.state);
         let at = state.conductors.iter().position(|c| c.id() == id);
         let at = at.filter(|_| !state.closed).ok_or(NO_CONDUCTOR)?;
+        if state.conductors[at].is_lead() && state.conductors.len() > 1 {
+            return Err(HEAD_HAS_PROJECTS.to_owned());
+        }
         let gone = state.conductors.remove(at);
         state.left.extend(made_by(&gone));
         let excess = state.left.len().saturating_sub(MAX_LEFT);
@@ -787,7 +836,8 @@ impl Service {
             },
         };
         let mut extra_args = self.config.extra_args.clone();
-        if matches!(program, Program::Claude { .. }) {
+        // The head has no children to talk to.
+        if matches!(program, Program::Claude { .. }) && !conductor.is_lead() {
             extra_args.extend(self.mail_argument(id));
         }
         let launch = Launch {
@@ -797,6 +847,7 @@ impl Service {
             model,
             extra_args,
             tools: conductor.tools().map(<[String]>::to_vec),
+            lead: conductor.is_lead(),
         };
         // One process per conversation: the new one waits for the end of the old one.
         let previous = state.processes.remove(id).map(Handle::into_task);
@@ -928,6 +979,20 @@ impl Service {
         *lock(&self.lock) = None;
         self.ring();
     }
+}
+
+fn next_id(state: &mut State) -> String {
+    let id = format!("o{}", state.next);
+    state.next += 1;
+    id
+}
+
+/// One more look than projects and the head: one is always free.
+fn free_look(state: &State) -> u32 {
+    let used = |look: &u32| state.conductors.iter().any(|c| c.look() == *look);
+    (0..=MAX_CONDUCTORS + 1)
+        .find(|look| !used(look))
+        .unwrap_or(0)
 }
 
 fn made_by(conductor: &Conductor) -> impl Iterator<Item = Made> {

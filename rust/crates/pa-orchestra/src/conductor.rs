@@ -14,7 +14,7 @@ use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
     Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
-    OrchestraState, Plan, Talk,
+    OrchestraState, Plan, Role, Talk,
 };
 use crate::{omp, permission, plan};
 
@@ -125,6 +125,9 @@ pub struct Saved {
     news: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<String>>,
+    /// The head conductor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lead: bool,
 }
 
 #[derive(Debug)]
@@ -192,6 +195,9 @@ pub struct Conductor {
     may_spawn: bool,
     /// `None`: the program starts every tool server the user has.
     tools: Option<Vec<String>>,
+    role: Option<Role>,
+    /// The head's id, set by the service.
+    parent: Option<String>,
 }
 
 impl Conductor {
@@ -230,7 +236,35 @@ impl Conductor {
             plan: None,
             news: Vec::new(),
             tools: Some(Vec::new()),
+            lead: false,
         })
+    }
+
+    /// The head conductor: no tool server of the user, and no way to change anything.
+    #[must_use]
+    pub fn head(id: &str, name: &str, folder: &str, look: u32) -> Self {
+        let mut head = Self::new(id, name, folder, look);
+        head.role = Some(Role::Lead);
+        head
+    }
+
+    /// Whether this is the head conductor.
+    #[must_use]
+    pub fn is_lead(&self) -> bool {
+        self.role.is_some()
+    }
+
+    /// Where the head works; the app's own data folder may have moved.
+    pub fn move_to(&mut self, folder: &str) {
+        folder.clone_into(&mut self.folder);
+    }
+
+    /// Puts it below the head.
+    pub fn set_parent(&mut self, head: &str) {
+        if self.parent.as_deref() != Some(head) {
+            self.parent = Some(head.to_owned());
+            self.changed();
+        }
     }
 
     /// Goes on with a session that was started elsewhere, from the next message on.
@@ -307,6 +341,8 @@ impl Conductor {
             news: news::News::kept(saved.news),
             may_spawn: true,
             tools: saved.tools,
+            role: saved.lead.then_some(Role::Lead),
+            parent: None,
         }
     }
 
@@ -332,6 +368,7 @@ impl Conductor {
             plan: self.consent.pending().cloned(),
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
+            lead: self.is_lead(),
         }
     }
 
@@ -534,6 +571,8 @@ impl Conductor {
             name: self.name.clone(),
             folder: self.folder.clone(),
             look: self.look,
+            role: self.role,
+            parent: self.parent.clone(),
             state: self.state(),
             error: self.error.clone(),
             engine: self.engine,

@@ -95,6 +95,8 @@ pub struct Launch {
     pub extra_args: Vec<String>,
     /// The only tool servers to start; without it, every server of the user.
     pub tools: Option<Vec<String>>,
+    /// The head conductor: told its own job, and without the tools that change things.
+    pub lead: bool,
 }
 
 /// What a process tells.
@@ -225,8 +227,8 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
     match &launch.program {
         Program::Claude { program, account } => {
             let mut command = Command::new(program);
-            let args =
-                arguments(resume, launch.tools.as_deref()).map_err(|error| error.to_string())?;
+            let args = arguments(resume, launch.tools.as_deref(), launch.lead);
+            let args = args.map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
             if let Some(model) = &launch.model {
                 command.args(["--model", model]);
@@ -293,9 +295,16 @@ fn is_session_variable(name: &str) -> bool {
     SESSION_VARIABLES.iter().any(|known| matches(known))
 }
 
+/// What the head conductor cannot do at all: it only splits, follows and sums up.
+const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task";
+
 /// The command line. The permission mode is always given: the user's settings may default to one
 /// that never asks. The user's settings and hooks stay on.
-fn arguments(resume: Option<&str>, tools: Option<&[String]>) -> io::Result<Vec<String>> {
+fn arguments(
+    resume: Option<&str>,
+    tools: Option<&[String]>,
+    lead: bool,
+) -> io::Result<Vec<String>> {
     let mut settings = json!({
         "permissions": { "ask": permission::ask_rules() },
         // A subagent's worktree starts from what is checked out, not from the remote's main.
@@ -329,13 +338,19 @@ fn arguments(resume: Option<&str>, tools: Option<&[String]>) -> io::Result<Vec<S
         "--settings",
         &settings,
         "--append-system-prompt",
-        prompt::CONDUCTOR,
+        if lead {
+            prompt::HEAD
+        } else {
+            prompt::CONDUCTOR
+        },
         flag,
         &session,
     ];
     let strict = tools.is_some_and(<[String]>::is_empty);
     let strict = strict.then_some("--strict-mcp-config");
-    let args = args.iter().copied().chain(strict);
+    let denied = lead.then_some(["--disallowed-tools", HEAD_DENIED]);
+    let denied = denied.into_iter().flatten();
+    let args = args.iter().copied().chain(strict).chain(denied);
     Ok(args.map(str::to_owned).collect())
 }
 
@@ -463,6 +478,7 @@ mod tests {
                 model,
                 extra_args: Vec::new(),
                 tools: None,
+                lead: false,
             };
             let command = command_line(&launch)
                 .await
@@ -490,6 +506,7 @@ mod tests {
                 model: None,
                 extra_args: Vec::new(),
                 tools: None,
+                lead: false,
             };
             let command = command_line(&launch)
                 .await
@@ -511,7 +528,7 @@ mod tests {
     #[test]
     fn a_lean_start_names_only_the_ticked_servers() {
         let args = |tools: Option<&[String]>| {
-            let args = arguments(None, tools).unwrap_or_else(|why| panic!("{why}"));
+            let args = arguments(None, tools, false).unwrap_or_else(|why| panic!("{why}"));
             let at = args.iter().position(|arg| arg == "--settings").unwrap_or(0);
             let settings: Value = serde_json::from_str(&args[at + 1]).unwrap_or_default();
             let strict = args.iter().any(|arg| arg == "--strict-mcp-config");

@@ -110,6 +110,10 @@ export interface Orchestra {
   folder: string;
   /** Index into the page's palette and faces; stable for the conductor's life. */
   look: number;
+  /** Set on the head conductor, which stands above every project's. */
+  role?: 'lead';
+  /** The head conductor above it. */
+  parent?: string;
   state: OrchestraState;
   error?: string;
   /** Without it, Claude Code (F3). */

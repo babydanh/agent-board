@@ -97,6 +97,8 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         name: _,
         folder: _,
         look: _,
+        role: _,
+        parent: _,
         state: _,
         error: _,
         engine: _,

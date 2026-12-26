@@ -84,6 +84,8 @@ const FEATURES: [Spec; 17] = [
     voice::SPEC,
 ];
 
+/// The empty folder the head conductor runs in, beside `orchestra.json`.
+const HEAD_FOLDER: &str = "orchestra-head";
 /// Open sockets at once.
 pub const MAX_SOCKETS: usize = 16;
 const FILE_NAME: &str = "orchestra.json";
@@ -199,6 +201,11 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         })),
     })
     .await?;
+    // Without it the projects still work; they only have no head above them.
+    let head = config.home.join(SERVER_JSON_DIR).join(HEAD_FOLDER);
+    if let Err(error) = service.keep_head(head).await {
+        eprintln!("[Orchestra] no head conductor: {error}");
+    }
     let board = config
         .board
         .clone()
