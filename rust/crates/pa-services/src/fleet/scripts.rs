@@ -14,7 +14,7 @@ use super::js::{number, round, slice_utf16};
 use crate::library::jsre::{WS, re, trim_js};
 
 /// `TMUX_PANES_SCRIPT`.
-pub(crate) const TMUX_PANES_SCRIPT: &str = "tmux list-panes -a -F '#{session_name}|#{session_attached}|#{session_activity}|#{pane_current_path}' 2>/dev/null";
+pub(crate) const TMUX_PANES_SCRIPT: &str = "tmux list-panes -a -F '#{session_name}|#{session_attached}|#{session_activity}|#{pane_current_path}' 2>/dev/null || true";
 /// `PANE_PEEK_SCRIPT`.
 pub(crate) const PANE_PEEK_SCRIPT: &str = r#"tmux list-sessions -F '#{session_name}' 2>/dev/null | while IFS= read -r s; do echo "@@BOARD-PEEK@@ $s"; tmux capture-pane -p -t "=$s:" 2>/dev/null | tail -n 60; done"#;
 /// `PANE_PROMPTS_SCRIPT`.
@@ -114,7 +114,7 @@ pub(crate) const TASK_READY_SCRIPT: &str = r#"set -u
 root="${CLOUD_ROOT:-/data/home}"
 miss() { echo "MISS $1"; exit 0; }
 giao=$(command -v cloud-giao) || miss giao
-grep -q -- '--check' "$giao" && grep -q -- '--tail' "$giao" || miss old
+grep -q -- '--check' "$giao" && grep -q -- '--tail' "$giao" && grep -q -- '--don' "$giao" || miss old
 cloud-giao --check >/dev/null 2>&1 || miss tools
 # Only the exit code: what it prints names the account.
 claude auth status >/dev/null 2>&1 || miss login

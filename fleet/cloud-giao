@@ -81,7 +81,8 @@ if [ "${1:-}" = "--don" ]; then
     [ "$(git -C "$cwd" symbolic-ref --quiet --short HEAD)" = "$branch" ] || keep "worktree dang o nhanh khac"
     # Chỉ bỏ qua cache dựng lại được (.tsc-cache do cloud-giao tự chép vào).
     left=$(git -C "$cwd" status --porcelain --ignored --untracked-files=normal) || keep "khong doc duoc worktree"
-    left=$(printf '%s\n' "$left" | grep -Ev '^(!!|\?\?) ([^ ]*/)?(node_modules|target|dist|build|coverage|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/$' | head -n 1) || true
+    # Được git bỏ qua mới là cache; thư mục chưa commit trùng tên thì không.
+    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|target|dist|build|coverage|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$' | head -n 1) || true
     [ -z "$left" ] || keep "con file chua commit hoac khong dung lai duoc: ${left:3}"
   fi
   if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then

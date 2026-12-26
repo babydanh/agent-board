@@ -295,12 +295,17 @@ fn probe_signed(giao: Option<&str>, repo: bool, min_free_kb: &str, signed_in: bo
 #[cfg(unix)]
 #[test]
 fn a_machine_says_what_it_lacks_for_a_project() {
-    const GOOD: &str = "# --check --tail\nexit 0";
+    const GOOD: &str = "# --check --tail --don\nexit 0";
     assert_eq!(probe(Some(GOOD), true, "0"), "READY");
     assert_eq!(probe(None, true, "0"), "MISS giao");
     assert_eq!(probe(Some("# --check\nexit 0"), true, "0"), "MISS old");
+    // One that cannot tidy would leave every task on the machine.
     assert_eq!(
-        probe(Some("# --check --tail\nexit 6"), true, "0"),
+        probe(Some("# --check --tail\nexit 0"), true, "0"),
+        "MISS old"
+    );
+    assert_eq!(
+        probe(Some("# --check --tail --don\nexit 6"), true, "0"),
         "MISS tools"
     );
     assert_eq!(probe(Some(GOOD), false, "0"), "MISS repo");
@@ -372,4 +377,21 @@ async fn a_machine_that_does_not_answer_is_listed_asleep_not_dropped() {
         "{listing}"
     );
     assert_eq!(listing["machines"][0]["received_at"], json!(0), "{listing}");
+}
+
+/// `tmux` answers with an error on a machine with no session at all; that machine is awake.
+#[cfg(unix)]
+#[test]
+fn a_machine_with_no_session_answers_the_list_as_awake() {
+    let dir = std::env::temp_dir().join(format!("pa-panes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let out = std::process::Command::new("sh")
+        .args(["-c", super::super::scripts::TMUX_PANES_SCRIPT])
+        .env("TMUX_TMPDIR", &dir)
+        .env_remove("TMUX")
+        .output()
+        .expect("shell");
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }

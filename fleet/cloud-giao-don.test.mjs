@@ -102,6 +102,14 @@ kept(
   },
   /^GIU /m,
 );
+kept(
+  'an untracked folder that is only named like a cache',
+  (m) => {
+    mkdirSync(join(m.tree, 'build'));
+    writeFileSync(join(m.tree, 'build', 'deploy.sh'), 'x');
+  },
+  /^GIU .*build/m,
+);
 kept('the wrong commit', () => '0'.repeat(40), /^GIU /m);
 kept(
   'work still going',
