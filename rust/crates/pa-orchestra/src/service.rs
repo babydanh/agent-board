@@ -618,6 +618,21 @@ impl Service {
         });
     }
 
+    /// Writes the conductors now, without waiting for the usual pause. Whether it worked.
+    pub async fn flush(&self) -> bool {
+        self.save().await
+    }
+
+    /// Ends the cards of work on other machines that `known` has no record of.
+    pub fn lost_contact(self: &Arc<Self>, known: &dyn Fn(&str, &str) -> bool) {
+        for id in self.orchestras().iter().map(|one| one.id.clone()) {
+            let _ = self.with(&id, |conductor, now| {
+                conductor.lost_contact(|job| known(&id, job), now);
+                Ok(Vec::new())
+            });
+        }
+    }
+
     /// Whether the user removed this conductor: not merely unknown.
     #[must_use]
     pub fn was_removed(&self, id: &str) -> bool {

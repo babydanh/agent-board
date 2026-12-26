@@ -61,6 +61,7 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     };
     routes.limit_home();
     routes.hold_to(routes.saved().limits);
+    routes.reconcile();
     Arc::new(routes)
 }
 
@@ -597,6 +598,18 @@ impl Routes {
             .chose_home(orchestra, &moved, MOVED_HERE);
     }
 
+    /// A press saves the conductors before the list of parts, so a close between the two leaves a
+    /// card with nothing behind it: it is said, not left waiting for ever. Only at start, when no
+    /// press can be halfway.
+    fn reconcile(&self) {
+        let parts = self.parts.all();
+        let known = |orchestra: &str, job: &str| {
+            let mut theirs = parts.iter().filter(|part| part.orchestra == orchestra);
+            theirs.any(|part| part.job_ids.iter().any(|one| one == job))
+        };
+        self.context.service.lost_contact(&known);
+    }
+
     async fn run(&self, run: Run) -> Result<(), String> {
         let orchestra = self.orchestra(&run.id)?;
         let plan = waiting_plan(&orchestra, Some(&run.plan_id))?;
@@ -671,6 +684,8 @@ impl Routes {
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.keep_by_hand(&orchestra.id, &kept);
+        // Before the list of parts: a close in between then shows, instead of running twice.
+        self.context.service.flush().await;
         self.parts.add(records);
         self.added.notify_one();
         Ok(())

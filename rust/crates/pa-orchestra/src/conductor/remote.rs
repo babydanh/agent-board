@@ -125,6 +125,28 @@ impl Conductor {
         self.news.add(words, now);
     }
 
+    /// A card of work elsewhere that nothing follows any more is failed and said. It comes back
+    /// here: going on with it must not wait for a machine nobody will ask.
+    pub fn lost_contact(&mut self, known: impl Fn(&str) -> bool, now: i64) {
+        let mut lost = false;
+        for job in &mut self.jobs {
+            let Some(machine) = job.wire.machine.clone().filter(|_| !job.over()) else {
+                continue;
+            };
+            if known(&job.wire.id) {
+                continue;
+            }
+            let why = format!("Mất liên lạc với {machine}: kiểm máy đó rồi bấm Tiếp để chạy lại");
+            job.blame(Some(&why));
+            job.wire.machine = None;
+            job.end(JobState::Failed, now);
+            lost = true;
+        }
+        if lost {
+            self.changed();
+        }
+    }
+
     /// Without what the machine said about it: a child's words are not passed on as news.
     fn failed_elsewhere(&mut self, parts: &str, machine: &str, now: i64) {
         let words = format!("Các phần {parts} hỏng ở máy {machine}. Ghi vào báo cáo là chưa làm.");

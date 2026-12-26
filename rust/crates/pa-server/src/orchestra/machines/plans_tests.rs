@@ -464,3 +464,25 @@ fn a_damaged_list_of_parts_is_put_aside_and_said_never_written_over() {
     assert_eq!(Parts::new(file).damage(), None);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// The app closed between saving the conductors and the list of parts: nothing would ever be
+/// heard of such a card again.
+#[tokio::test]
+async fn a_card_for_another_machine_without_a_record_says_contact_was_lost() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, saved(&orchestra.folder).to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    let parts = Parts::new(root.join("remote.json"));
+    parts.add(vec![sent(&orchestra.folder, "j2", "danh3")]);
+    routes_over(&root, &service, &fake, parts).reconcile();
+    let jobs = service.orchestra("o1").unwrap().jobs;
+    let job = |id: &str| jobs.iter().find(|job| job.id == id).unwrap().clone();
+    assert_eq!(job("j2").state, pa_orchestra::wire::JobState::Run);
+    assert_eq!(job("j3").state, pa_orchestra::wire::JobState::Failed);
+    assert_eq!(job("j3").machine, None);
+    assert!(job("j3").error.unwrap().contains("Mất liên lạc với danh4"));
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
