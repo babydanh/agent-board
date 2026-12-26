@@ -6,16 +6,16 @@ use std::path::PathBuf;
 
 use pa_orchestra::contract::{
     Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, history,
-    library, machines, route, sessions, share, terminal, tidy, tools, tree, usage, voice,
+    library, machines, notes, route, sessions, share, terminal, tidy, tools, tree, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 17] = [
+const FEATURES: [&str; 18] = [
     "accounts", "changes", "defaults", "desktop", "engines", "history", "library", "machines",
-    "route", "sessions", "share", "terminal", "tidy", "tools", "tree", "usage", "voice",
+    "notes", "route", "sessions", "share", "terminal", "tidy", "tools", "tree", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -45,6 +45,8 @@ where
 fn check(name: &str, sample: &Value) {
     match name {
         "changes.diff" => exchange::<changes::Diff, changes::DiffPage>(sample),
+        "notes.read" => exchange::<notes::Named, notes::Notes>(sample),
+        "notes.write" => exchange::<notes::Write, ()>(sample),
         "engines.list" => exchange::<NoParams, engines::Engines>(sample),
         "tools.list" => exchange::<tools::List, tools::Servers>(sample),
         "tools.choose" => exchange::<tools::Choose, ()>(sample),
@@ -85,6 +87,7 @@ fn check(name: &str, sample: &Value) {
         "desktop.startWithSystem" => exchange::<desktop::StartWithSystem, ()>(sample),
         "desktop.saveImage" => exchange::<desktop::SaveImage, desktop::SavedImage>(sample),
         "changes" => exchange::<changes::Open, changes::Changes>(sample),
+        "changes.totals" => exchange::<NoParams, changes::Totals>(sample),
         "usage" | "usage.refresh" => exchange::<NoParams, usage::Usage>(sample),
         "terminal" => exchange::<terminal::Named, terminal::Push>(sample),
         "machines" => exchange::<NoParams, machines::Machines>(sample),

@@ -8,6 +8,7 @@ import {
   type CanvasInput,
   type CanvasItem,
   conductorOf,
+  facesIn,
   leadFirst,
   ledFirst,
   spokenGroups,
@@ -782,5 +783,172 @@ describe('agents outside every Project', () => {
       ['web', ['của claude']],
       ['Ngoài dự án', ['không kho']],
     ]);
+  });
+});
+
+describe('one frame under the head', () => {
+  const at = (id: string, over: Partial<Orchestra> = {}): Orchestra => ({
+    id,
+    name: id,
+    folder: `V:/work/${id}`,
+    look: 0,
+    state: 'idle',
+    jobs: [],
+    chat: [],
+    ...over,
+  });
+  const working = { id: 'j1', title: 'Sửa', after: [], state: 'run' as const, tail: [] };
+  const given = { ...working, id: 'j2', to: 'w' };
+  const conductors = [
+    at('p', { name: 'Giải đấu', parent: 'h', folder: 'V:/work/shop', jobs: [given] }),
+    at('q', { name: 'Bot', parent: 'h', folder: 'V:/work/bot' }),
+    at('w', { name: 'Backend', role: 'worker', parent: 'p', state: 'running', jobs: [working] }),
+    at('h', { name: 'Tổng', role: 'lead' }),
+  ];
+
+  it('draws head, projects, workers and running work as one tree', () => {
+    const groups = build({ conductors });
+    expect(groups).toHaveLength(1);
+    expect(names(groups[0]?.items ?? [])).toEqual([
+      'Tổng',
+      'Tổng>Giải đấu',
+      'Tổng>Giải đấu>Backend',
+      `Tổng>Giải đấu>Backend>${childName('w', 'j1')}`,
+      'Tổng>Bot',
+    ]);
+  });
+
+  it('keeps a branch without work closed until it is opened', () => {
+    const quiet = conductors.map((one) =>
+      one.id === 'w' ? { ...one, state: 'idle' as const, jobs: [] } : { ...one, jobs: [] },
+    );
+    const shut = build({ conductors: quiet })[0];
+    expect(names(shut?.items ?? [])).toEqual(['Tổng', 'Tổng>Giải đấu', 'Tổng>Bot']);
+    const open = build({ conductors: quiet, unfolded: new Set(['conductor:p']) })[0];
+    expect(names(open?.items ?? [])).toContain('Tổng>Giải đấu>Backend');
+  });
+});
+
+describe('what changed, on the cards', () => {
+  const at = (id: string, over: Partial<Orchestra> = {}): Orchestra => ({
+    id,
+    name: id,
+    folder: 'V:/work/shop',
+    look: 0,
+    state: 'running',
+    jobs: [],
+    chat: [],
+    ...over,
+  });
+  const job = (id: string) => ({ id, title: 'Sửa', after: [], state: 'run' as const, tail: [] });
+  const total = (id: string, jobId: string, added: number) => ({
+    id,
+    jobId,
+    added,
+    removed: 1,
+    files: 2,
+    worktree: `agent-${jobId}`,
+    branch: `b-${jobId}`,
+  });
+
+  it('gives a job its numbers and worktree, and a project the sum without the list', () => {
+    const groups = build({
+      conductors: [
+        at('h', { role: 'lead' }),
+        at('p', { parent: 'h' }),
+        at('w', { role: 'worker', parent: 'p', jobs: [job('j1'), job('j2')] }),
+      ],
+      totals: [total('w', 'j1', 100), total('w', 'j2', 33)],
+    });
+    const changes = new Map(
+      facesIn(groups.flatMap((group) => group.items)).map((face) => [face.id, face.changes]),
+    );
+    expect(changes.get('job:w:j1')).toBe('+100 −1 · 2 file · agent-j1');
+    expect(changes.get('conductor:w')).toBe('+133 −2 · 4 file');
+    expect(changes.get('conductor:p')).toBe('+133 −2 · 4 file');
+    expect(changes.get('conductor:h')).toBeUndefined();
+  });
+
+  it('says when old numbers of a silent machine were counted, never zero for them', () => {
+    const at5 = new Date().setHours(9, 5, 0, 0);
+    const groups = build({
+      conductors: [at('w', { role: 'worker', jobs: [job('j1')] })],
+      totals: [{ ...total('w', 'j1', 7), worktree: '', at: at5 }],
+    });
+    const faces = facesIn(groups.flatMap((group) => group.items));
+    const said = faces.find((face) => face.id === 'job:w:j1')?.changes;
+    expect(said).toBe('+7 −1 · 2 file · lúc 09:05');
+  });
+
+  it('says the day of a count that is not of today', () => {
+    const old = new Date(2026, 0, 2, 9, 5).getTime();
+    const groups = build({
+      conductors: [at('w', { role: 'worker', jobs: [job('j1')] })],
+      totals: [{ ...total('w', 'j1', 7), worktree: '', at: old }],
+    });
+    const faces = facesIn(groups.flatMap((group) => group.items));
+    expect(faces.find((face) => face.id === 'job:w:j1')?.changes).toContain('09:05 02/01');
+  });
+});
+
+it('says a worker that is off still remembers', () => {
+  const worker: Orchestra = {
+    id: 'w',
+    name: 'Web',
+    role: 'worker',
+    folder: 'V:/work/shop',
+    look: 0,
+    state: 'idle',
+    asleep: true,
+    jobs: [],
+    chat: [],
+  };
+  const faces = facesIn(build({ conductors: [worker] }).flatMap((group) => group.items));
+  expect(faces[0]).toMatchObject({ mood: 'sleep', stateLabel: 'Đã tắt, còn nhớ' });
+});
+
+describe('the tree under the head', () => {
+  const at = (id: string, extra: Partial<Orchestra> = {}): Orchestra => ({
+    id,
+    name: id,
+    folder: `V:/work/${id}`,
+    look: 0,
+    state: 'idle',
+    jobs: [],
+    chat: [],
+    ...extra,
+  });
+  const tree = [
+    at('h', { role: 'lead' }),
+    at('p', { parent: 'h' }),
+    at('w', { parent: 'p', role: 'worker' }),
+  ];
+  const faceIds = (groups: ReturnType<typeof build>) =>
+    facesIn(groups.flatMap((group) => group.items)).map((face) => face.id);
+
+  it('is taken apart by project when one project alone is asked for', () => {
+    const groups = build({ conductors: tree, apart: true });
+    const shop = groups.find((group) => group.folderPath === 'V:/work/p');
+    expect(faceIds([shop!])).toContain('conductor:p');
+    expect(faceIds(groups)).not.toContain('conductor:h');
+  });
+
+  it('opens a branch in which somebody failed', () => {
+    const broken = tree.map((one) => (one.id === 'w' ? { ...one, state: 'error' as const } : one));
+    expect(faceIds(build({ conductors: broken }))).toContain('conductor:w');
+  });
+
+  it('folds finished work once there are too many cards', () => {
+    const jobs = Array.from({ length: 24 }, (_, i) => ({
+      id: `j${i}`,
+      title: `Việc ${i}`,
+      state: i === 0 ? ('run' as const) : ('done' as const),
+      after: [],
+      tail: [],
+    }));
+    const busy = tree.map((one) =>
+      one.id === 'h' ? { ...one, state: 'running' as const, jobs } : one,
+    );
+    expect(faceIds(build({ conductors: busy })).length).toBeLessThan(10);
   });
 });

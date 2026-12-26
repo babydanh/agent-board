@@ -31,6 +31,7 @@ import {
   isDrawn,
   layoutCanvas,
   type LayoutItem,
+  PHONE_ZOOM,
   projectKey,
 } from './canvasLayout.js';
 import {
@@ -55,8 +56,6 @@ import { useMotion } from './motion.js';
 const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
 const READING_ZOOM = 0.45;
-/** On a phone the cards stay this large, and the project is panned. */
-const PHONE_ZOOM = 0.46;
 /** Below this width of the window the camera of a phone is kept apart. */
 const NARROW_WINDOW = 640;
 /** Kept between an opened face and the edge of the window. */
@@ -116,7 +115,10 @@ const toLayout = (item: CanvasItem, depth = 0): LayoutItem => ({
   children: item.children.map((child) => toLayout(child, depth + 1)),
   ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
   ...(item.kind === 'face' && item.after !== undefined ? { after: item.after } : {}),
-  ...(sizeOf(item, depth) === 'lead' ? { gate: gateKey(item.key) } : {}),
+  // The head of all changes no code: it has nothing to check and merge.
+  ...(sizeOf(item, depth) === 'lead' && !(item.kind === 'face' && item.face.head)
+    ? { gate: gateKey(item.key) }
+    : {}),
 });
 
 /** Every item, a parent before its children, which is also the order Tab goes. */
@@ -199,7 +201,7 @@ function GroupHead({
             onClick={() => onFold(group.id)}
           >
             <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} />
-            {unfolded ? 'Gập phiên khác' : `${group.resting.length} phiên khác`}
+            {unfolded ? 'Gập phiên khác' : `Phiên khác ${group.resting.length}`}
           </button>
         )}
         {node !== null && (
@@ -299,8 +301,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           strip: group.resting.length + group.moreWork > 0,
           items: group.items.map((item) => toLayout(item)),
         })),
+        narrow,
       ),
-    [groups],
+    [groups, narrow],
   );
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
   const world = useRef<HTMLDivElement>(null);
@@ -442,6 +445,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           selected={selected}
           readOnly={props.readOnly}
           {...(waits === undefined ? {} : { waits })}
+          {...(item.face.changes === undefined ? {} : { changes: item.face.changes })}
           model={runsOn ?? null}
           note={mail}
           box={box}
@@ -458,6 +462,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           readOnly={props.readOnly}
           onOpen={openFace}
           onHalt={() => props.onHalt(subject.id)}
+          onToggle={() => props.onFold(item.face.id)}
         />
       );
     const size = sizeOf(item, depth);
@@ -546,6 +551,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         aria-label={group.name}
         data-target={target && chosen === undefined}
         data-addressed={group.items.some((item) => item.key === props.addressed)}
+        data-stacked={narrow}
       >
         {/* The world's own places, seen from this corner of it: a project's agents are read, and
             reached with Tab, inside their project. */}

@@ -516,6 +516,24 @@ fn a_conversation_claude_no_longer_knows_starts_anew_with_the_same_message() {
     assert_eq!(c.view().state, OrchestraState::Running);
 }
 
+/// A new conversation knows nothing of the old one: the user must not think it does.
+#[test]
+fn a_lost_conversation_is_said_in_the_chat() {
+    let (mut c, g) = running();
+    c.stop(3);
+    c.send("tiếp", None, 4).unwrap();
+    let lost = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "errors": ["No conversation found"], "startup_failure_reason": "resume_target_not_found" });
+    feed(&mut c, g + 1, &lost, 5);
+    let view = c.view();
+    let said = view.chat.iter().any(|item| match &item.body {
+        pa_orchestra::wire::ChatBody::Error { text } => text.contains("không còn nhớ"),
+        _ => false,
+    });
+    assert!(said, "{:?}", view.chat);
+    assert_eq!(view.error, None);
+}
+
 #[test]
 fn a_plan_makes_waiting_jobs_that_their_subagents_take() {
     let (mut c, g) = running();
@@ -1223,4 +1241,160 @@ fn the_conductor_may_not_edit_files_itself_and_its_subagents_may() {
     // Not known whose call it is: not refused.
     let unknown = feed(&mut c, g, &asks("r9", "Edit", "never-seen", None), 6);
     assert_eq!(behavior(&unknown), "allow");
+}
+
+#[test]
+fn a_worker_edits_its_files_itself() {
+    let (mut c, g) = running();
+    c.make_worker("o1");
+    feed(&mut c, g, &calls("own", "Edit"), 3);
+    let effects = feed(&mut c, g, &asks("r1", "Edit", "own", None), 4);
+    assert_eq!(behavior(&effects), "allow");
+}
+
+/// A worker on one piece of work from above, with its program's generation.
+fn working() -> (Conductor, u64) {
+    let mut c = conductor();
+    c.make_worker("o9");
+    let work = json!({ "from": "o9", "job": "j1", "text": "làm" });
+    c.queue_work(serde_json::from_value(work).unwrap());
+    let (_, effects) = c.next_work(1).unwrap();
+    let generation = effects.iter().find_map(|e| match e {
+        Effect::Spawn { generation, .. } => Some(*generation),
+        _ => None,
+    });
+    let generation = generation.unwrap();
+    feed(&mut c, generation, &init("s1"), 2);
+    (c, generation)
+}
+
+#[test]
+fn a_stopped_worker_does_not_report_its_work_as_done() {
+    let (mut c, g) = working();
+    feed(&mut c, g, &say("Tôi đọc mã trước"), 3);
+    c.stop(4);
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.is_err(), "{report:?}");
+}
+
+#[test]
+fn a_full_session_hands_over_its_report_before_it_is_tidied() {
+    let (mut c, g) = working();
+    let full = json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+        "usage": { "input_tokens": 190_000, "output_tokens": 10 },
+        "content": [{ "type": "text", "text": "đã sửa xong" }] } });
+    feed(&mut c, g, &full, 3);
+    let effects = feed(&mut c, g, &result(), 4);
+    assert!(
+        written(&effects).is_empty(),
+        "asked before the report: {effects:?}"
+    );
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.unwrap().contains("đã sửa xong"));
+    let asked = c.tidy_if_full(5);
+    assert!(
+        written(&asked)[0].to_string().contains("notes"),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn bans_given_mid_work_are_in_the_program_of_the_next_turn() {
+    let (mut c, g) = running();
+    assert_eq!(c.set_rules("Để yên kho-cu", None), []);
+    feed(&mut c, g, &result(), 3);
+    let effects = c.send("Tiếp", None, 4).unwrap();
+    assert!(
+        matches!(
+            effects[..],
+            [
+                Effect::Kill { .. },
+                Effect::Spawn { .. },
+                Effect::Write { .. }
+            ]
+        ),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn what_is_said_while_notes_are_written_waits_for_the_new_session() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &result(), 3);
+    c.tidy_session(false, 4).unwrap();
+    let effects = c.send("Việc mới", None, 5).unwrap();
+    assert!(written(&effects).is_empty(), "{effects:?}");
+    // Refused notes keep the session, and the words go to it then.
+    let effects = feed(&mut c, g, &result(), 6);
+    assert!(
+        written(&effects)
+            .iter()
+            .any(|line| line.to_string().contains("Việc mới")),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_ban_reaches_a_program_that_cannot_leave_for_its_background_command() {
+    let (mut c, g) = running();
+    let command = json!({ "type": "system", "subtype": "task_started", "task_id": "dev",
+        "tool_use_id": "u1", "description": "dev server", "is_backgrounded": true });
+    feed(&mut c, g, &command, 3);
+    feed(&mut c, g, &result(), 4);
+    c.set_rules("Để yên kho-cu", None);
+    let effects = c.send("Tiếp", None, 5).unwrap();
+    assert!(
+        written(&effects)[0].to_string().contains("kho-cu"),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_notes_turn_that_fails_still_passes_on_what_was_said() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &result(), 3);
+    c.tidy_session(false, 4).unwrap();
+    c.send("Việc mới", None, 5).unwrap();
+    let failed = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "result": "API Error: 529" });
+    let effects = feed(&mut c, g, &failed, 6);
+    assert!(
+        written(&effects)
+            .iter()
+            .any(|line| line.to_string().contains("Việc mới")),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_ban_told_to_a_running_program_holds_every_level_and_also_after_a_command_starts() {
+    let (mut c, g) = running();
+    c.set_rules("Không đẩy lên GitHub", Some("Để yên kho-cu"));
+    let command = json!({ "type": "system", "subtype": "task_started", "task_id": "dev",
+        "tool_use_id": "u1", "description": "dev server", "is_backgrounded": true });
+    feed(&mut c, g, &command, 3);
+    feed(&mut c, g, &result(), 4);
+    let effects = c.send("Tiếp", None, 5).unwrap();
+    let told = written(&effects)[0].to_string();
+    assert!(told.contains("kho-cu") && told.contains("GitHub"), "{told}");
+}
+
+#[test]
+fn a_ban_goes_with_a_message_sent_while_it_works() {
+    let (mut c, g) = running();
+    c.set_rules("Để yên kho-cu", None);
+    let effects = c.send("Làm tiếp", None, 3).unwrap();
+    assert!(
+        written(&effects)[0].to_string().contains("kho-cu"),
+        "{effects:?}"
+    );
+    // Told once; at rest its program still leaves for one with the new words.
+    let again = c.send("Nữa", None, 4).unwrap();
+    assert!(
+        !written(&again)[0].to_string().contains("kho-cu"),
+        "{again:?}"
+    );
+    feed(&mut c, g, &result(), 5);
+    let next = c.send("Sau", None, 6).unwrap();
+    assert!(matches!(next[0], Effect::Kill { .. }), "{next:?}");
 }

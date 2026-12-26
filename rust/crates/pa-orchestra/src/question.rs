@@ -5,8 +5,10 @@ use serde_json::{Map, Value, json};
 use crate::job::clip;
 use crate::wire::{Ask, AskKind, AskOption};
 
-const ALLOW: &str = "allow";
+pub(crate) const ALLOW: &str = "allow";
 const DENY: &str = "deny";
+/// What a conductor puts before a question whose choices are all harmless.
+const PLAIN_MARK: &str = "[chọn]";
 /// Bytes of a command shown to the user; past them the length is told.
 const MAX_DETAIL_BYTES: usize = 8 * 1024;
 const MAX_TEXT_BYTES: usize = 2048;
@@ -30,8 +32,8 @@ pub struct Pending {
 /// What an answer leads to.
 #[derive(Debug)]
 pub enum Answered {
-    /// The request is done: write this line.
-    Reply(String),
+    /// The request is done: write this line. With what the user decided, if it asked.
+    Reply(String, Vec<String>),
     /// The same request has another question.
     Next(Box<Pending>),
 }
@@ -58,18 +60,18 @@ impl Pending {
 
     /// Whether `values` answers the question.
     pub fn accepts(&self, values: &[String]) -> bool {
-        let known = |value: &String| self.ask.options.iter().any(|o| o.value == *value);
-        !values.is_empty() && (self.ask.multi || values.len() == 1) && values.iter().all(known)
+        answers(&self.ask, values)
     }
 
     /// Takes an accepted answer; `next_id` names the next question if there is one.
     pub fn answer(mut self, values: &[String], next_id: String) -> Answered {
         if self.ask.kind == AskKind::Permission {
-            return Answered::Reply(if values[0] == ALLOW {
+            let line = if values[0] == ALLOW {
                 allow(&self.request_id, &self.input)
             } else {
                 deny(&self.request_id, "The user said no.")
-            });
+            };
+            return Answered::Reply(line, Vec::new());
         }
         let asked = self.input["questions"][self.at]["question"]
             .as_str()
@@ -81,9 +83,27 @@ impl Pending {
             self.ask = ask;
             return Answered::Next(Box::new(self));
         }
+        let decided = self.answers.iter().map(|(asked, answer)| {
+            let asked = asked.trim_start().trim_start_matches(PLAIN_MARK).trim();
+            format!("{asked} → {}", answer.as_str().unwrap_or_default())
+        });
+        let decided = decided.collect();
         self.input["answers"] = Value::Object(self.answers);
-        Answered::Reply(allow(&self.request_id, &self.input))
+        Answered::Reply(allow(&self.request_id, &self.input), decided)
     }
+}
+
+/// Whether `values` answers `ask`: its choices, or for a question one answer in the user's words.
+pub(crate) fn answers(ask: &Ask, values: &[String]) -> bool {
+    let known = |value: &String| ask.options.iter().any(|o| o.value == *value);
+    let own = values.iter().filter(|value| !known(value));
+    let written = |value: &String| !value.trim().is_empty() && value.len() <= MAX_TEXT_BYTES;
+    let allowed = if ask.kind == AskKind::Question {
+        own.clone().count() <= 1 && own.clone().all(written)
+    } else {
+        own.clone().next().is_none()
+    };
+    !values.is_empty() && (ask.multi || values.len() == 1) && allowed
 }
 
 fn question(question: &Value, id: String) -> Option<Ask> {
@@ -100,10 +120,13 @@ fn question(question: &Value, id: String) -> Option<Ask> {
             })
         })
         .collect();
+    let asked = question["question"].as_str()?;
+    let marked = asked.trim_start().strip_prefix(PLAIN_MARK);
     (!options.is_empty()).then_some(Ask {
         id,
         kind: AskKind::Question,
-        text: clip(question["question"].as_str()?, MAX_TEXT_BYTES),
+        text: clip(marked.map_or(asked, str::trim_start), MAX_TEXT_BYTES),
+        plain: marked.is_some(),
         detail: None,
         options,
         multi: question["multiSelect"] == true,
@@ -131,6 +154,7 @@ fn permission(request: &Value, id: String) -> Ask {
         detail: Some(shown(&detail)),
         options: vec![option(ALLOW, "Cho phép"), option(DENY, "Không")],
         multi: false,
+        plain: false,
     }
 }
 

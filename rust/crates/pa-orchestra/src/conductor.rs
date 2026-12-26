@@ -4,7 +4,7 @@
 //! Every process has a generation. An event of another generation than the live one is ignored, so
 //! a process that was stopped can say what it wants.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,14 +13,25 @@ pub use crate::accounts::Chosen;
 use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
-    Account, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
-    OrchestraState, Plan, Talk,
+    Account, App, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
+    OrchestraState, Plan, Role, Talk,
 };
-use crate::{omp, permission, plan};
+use crate::{omp, permission, plan, prompt};
 
+mod assign;
 mod consent;
+mod memory;
+pub(crate) use memory::filtered;
+pub(crate) use memory::kept as kept_notes;
+pub use memory::{ask_notes_at_end, notes_in};
+mod fields;
 mod places;
+pub(crate) mod points;
+mod watch;
 
+pub(crate) use crate::git::Worktree;
+pub(crate) use assign::Terms;
+pub use assign::{Work, heavy_waits};
 pub use places::hand_out;
 mod seats;
 pub use seats::{refuse_busy, seat};
@@ -30,7 +41,7 @@ mod news;
 mod one_job;
 mod remote;
 
-pub use remote::RemoteUpdate;
+pub use remote::{RemoteUpdate, TOOL_MARK};
 
 const MAX_JOBS: usize = 40;
 const MAX_MODEL_NAME: usize = 100;
@@ -55,6 +66,9 @@ const CLOSE_GRACE_MS: i64 = 15_000;
 const SIGNED_OUT: &str = "Claude Code chưa đăng nhập";
 const ENDED_EARLY: &str = "Claude Code dừng giữa chừng";
 const TURN_FAILED: &str = "Lượt này gặp lỗi";
+const AWAY: &str = "Còn phần đang chờ hoặc đang chạy ở nơi khác";
+const FORGOTTEN: &str = "Không mở lại được phiên cũ: phiên mới này không còn nhớ những gì đã \
+    nói. Kiểm lại trước khi tin vào trí nhớ của nó.";
 const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
 const NO_JOB: &str = "Không thấy việc này";
@@ -89,6 +103,44 @@ pub enum Effect {
         /// The process.
         generation: u64,
     },
+    /// Write the notes of the session, then say whether it worked.
+    Notes {
+        /// The filtered notes.
+        text: String,
+    },
+    /// What the user decided: it goes into the project's notebook.
+    Decided {
+        /// Each question with its answer.
+        points: Vec<String>,
+    },
+}
+
+/// What the head conductor cannot do at all: it only splits, follows and sums up.
+const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task";
+/// A worker is the last step: it gives nothing further down.
+const WORKER_DENIED: &str = "Agent,Task";
+/// The head and a project only direct.
+const PROJECT_DENIED: &str = "Edit,Write,NotebookEdit";
+/// Who checks reads and runs, and changes nothing.
+const CHECKER_DENIED: &str = "Agent,Task,Edit,Write,NotebookEdit";
+/// A worker's model unless the user picks another.
+const WORKER_MODEL: &str = "sonnet";
+/// What a worker takes for work across repositories or on the shape of an API.
+const DEEP_MODEL: &str = "opus";
+/// A worker of such a name checks the work of others.
+const CHECKER_STARTS: [&str; 2] = ["kiểm thử", "soát"];
+/// Whole words of a name that make a checker of it: "code-reviewer" is one, "preview" is not.
+const CHECKER_WORDS: [&str; 2] = ["review", "reviewer"];
+/// Only as the whole name: "test-writer" writes tests.
+const CHECKER_WHOLE: [&str; 2] = ["test", "tester"];
+/// A conductor saved while it was on work from above: that work is over.
+const INTERRUPTED: &str = "Bị dừng vì app đóng";
+/// Work of a worker on another machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Elsewhere {
+    pub(crate) machine: String,
+    /// None named is unknown.
+    pub(crate) files: Vec<String>,
 }
 
 /// What `orchestra.json` keeps of a conductor.
@@ -117,6 +169,9 @@ pub struct Saved {
     /// Where the children run, when not left to the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
+    /// Sessions replaced by a new one after their notes were saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    old: Vec<String>,
     /// The plan that waits for the user's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<Plan>,
@@ -125,10 +180,47 @@ pub struct Saved {
     news: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<String>>,
+    /// The head conductor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lead: bool,
+    /// For a worker: the project's conductor it works for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    below: Option<String>,
+    /// Work given to it from above that has not started, and the one it is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inbox: Vec<Work>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rules: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    files_below: BTreeMap<String, Vec<String>>,
+    /// The worker of each job here that went to another machine.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    away: BTreeMap<String, String>,
+    /// For a worker: the machine that has its work, and the files that work changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elsewhere: Option<Elsewhere>,
+    /// By job given below, when it counts as done and the command that proves it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    terms: BTreeMap<String, assign::Terms>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tree: Option<Worktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doing: Option<Work>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<consent::Waiting>,
+    /// Its repositories; without it, not looked for yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    apps: Option<Vec<App>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    held: Vec<crate::wire::Ask>,
 }
 
 #[derive(Debug)]
 struct Process {
+    /// Its instructions changed since its start.
+    stale: bool,
+    /// What is forbidden it now, until a message has carried it there.
+    untold: Option<String>,
     generation: u64,
     /// A turn runs, or a message was just written.
     busy: bool,
@@ -190,15 +282,45 @@ pub struct Conductor {
     news: news::News,
     /// A place is free for its program.
     may_spawn: bool,
+    /// A worker's own worktree: the repository it is of, and its branch.
+    tree: Option<Worktree>,
+    /// Tokens the last answer read.
+    context: Option<u64>,
+    old: Vec<String>,
+    noting: memory::Noting,
     /// `None`: the program starts every tool server the user has.
     tools: Option<Vec<String>>,
+    role: Option<Role>,
+    inbox: Vec<Work>,
+    away: BTreeMap<String, String>,
+    elsewhere: Option<Elsewhere>,
+    /// The files each job given below named, by job.
+    rules: Option<String>,
+    files_below: BTreeMap<String, Vec<String>>,
+    doing: Option<Work>,
+    apps: Option<Vec<App>>,
+    /// The head's id, set by the service.
+    parent: Option<String>,
+    terms: BTreeMap<String, assign::Terms>,
+    /// Questions asked before the app last closed, still waiting.
+    held: Vec<crate::wire::Ask>,
+    /// What is to be sent back to the program once its turn ends.
+    send_back: Option<String>,
+    /// Plans sent back in a row.
+    sent_back: u8,
+    /// What is seen of the work under way.
+    watch: watch::Watch,
+    /// When the last answer ended.
+    rested_at: Option<i64>,
 }
 
 impl Conductor {
     /// A child runs on this computer now.
     #[must_use]
     pub fn working_at_home(&self) -> bool {
-        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state == JobState::Run;
+        let here = |job: &Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state == JobState::Run
+        };
         self.jobs.iter().any(here)
     }
 
@@ -230,7 +352,326 @@ impl Conductor {
             plan: None,
             news: Vec::new(),
             tools: Some(Vec::new()),
+            lead: false,
+            apps: None,
+            below: None,
+            inbox: Vec::new(),
+            files_below: BTreeMap::new(),
+            terms: BTreeMap::new(),
+            held: Vec::new(),
+            rules: None,
+            tree: None,
+            doing: None,
+            away: BTreeMap::new(),
+            elsewhere: None,
+            waiting: None,
+            old: Vec::new(),
         })
+    }
+
+    /// The head conductor: no tool server of the user, and no way to change anything.
+    #[must_use]
+    pub fn head(id: &str, name: &str, folder: &str, look: u32) -> Self {
+        let mut head = Self::new(id, name, folder, look);
+        head.role = Some(Role::Lead);
+        head
+    }
+
+    /// Whether its repositories were never looked for.
+    #[must_use]
+    pub fn unlisted(&self) -> bool {
+        self.apps.is_none()
+    }
+
+    /// Lists its repositories.
+    pub fn set_apps(&mut self, apps: Vec<App>) {
+        self.apps = Some(apps);
+        self.changed();
+    }
+
+    /// Whether this is the head conductor.
+    #[must_use]
+    pub fn is_lead(&self) -> bool {
+        self.role == Some(Role::Lead)
+    }
+
+    /// Where the head works; the app's own data folder may have moved.
+    pub fn move_to(&mut self, folder: &str) {
+        folder.clone_into(&mut self.folder);
+    }
+
+    /// The one it is below.
+    #[must_use]
+    pub fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+
+    /// Its place among the others; a project's conductor has none.
+    #[must_use]
+    pub fn role(&self) -> Option<Role> {
+        self.role
+    }
+
+    #[must_use]
+    pub(crate) fn is_worker(&self) -> bool {
+        self.role == Some(Role::Worker)
+    }
+
+    /// Makes it a lasting worker of a project.
+    pub fn make_worker(&mut self, project: &str) {
+        self.role = Some(Role::Worker);
+        self.model = Some(WORKER_MODEL.to_owned());
+        self.apps = Some(Vec::new());
+        self.set_parent(project);
+    }
+
+    /// A job here went to another machine with this worker.
+    pub(crate) fn set_away(&mut self, job: &str, worker: &str, files: &[String], terms: Terms) {
+        self.away.insert(job.to_owned(), worker.to_owned());
+        self.files_below.insert(job.to_owned(), files.to_vec());
+        // Kept for when it is brought home: it goes to its worker again, on the same terms.
+        self.terms.insert(job.to_owned(), terms);
+        self.changed();
+    }
+
+    /// By job, the worker that has it elsewhere.
+    pub(crate) fn away(&self) -> &BTreeMap<String, String> {
+        &self.away
+    }
+
+    /// The jobs `worker` has on another machine that are not over.
+    pub(crate) fn away_jobs(&self, worker: &str) -> Vec<String> {
+        let theirs = self.jobs.iter().filter(|job| {
+            job.wire.machine.is_some()
+                && !job.over()
+                && self.away.get(&job.wire.id).is_some_and(|one| one == worker)
+        });
+        theirs.map(|job| job.wire.id.clone()).collect()
+    }
+
+    /// The workers whose parts `job` comes after.
+    pub(crate) fn workers_before(&self, job: &str) -> Vec<String> {
+        let find = |id: &str| self.jobs.iter().find(|one| one.wire.id == id);
+        let after = find(job).into_iter().flat_map(|one| &one.wire.after);
+        after.filter_map(|id| find(id)?.wire.to.clone()).collect()
+    }
+
+    pub(crate) fn busy_here(&self) -> bool {
+        // Not what waits in the box: that is opened only once its part elsewhere is over.
+        let works = self.doing.is_some() || self.is_active();
+        self.is_worker() && works
+    }
+
+    pub(crate) fn elsewhere_machine(&self) -> Option<&str> {
+        self.elsewhere.as_ref().map(|there| there.machine.as_str())
+    }
+
+    /// Whether any of its jobs still is on another machine.
+    pub(crate) fn waits_elsewhere(&self) -> bool {
+        let mut jobs = self.jobs.iter();
+        jobs.any(|job| job.wire.machine.is_some() && !job.over())
+    }
+
+    /// The machine and files of what `worker` has elsewhere, among the jobs here.
+    pub(crate) fn held_away(&self, worker: &str) -> Option<Elsewhere> {
+        let theirs = self.jobs.iter().filter(|job| {
+            !job.over() && self.away.get(&job.wire.id).is_some_and(|one| one == worker)
+        });
+        let mut found: Option<Elsewhere> = None;
+        let mut unknown = false;
+        for job in theirs {
+            let Some(machine) = &job.wire.machine else {
+                continue;
+            };
+            let files = self.files_below.get(&job.wire.id);
+            unknown |= files.is_none_or(Vec::is_empty);
+            let held = found.get_or_insert_with(|| Elsewhere {
+                machine: machine.clone(),
+                files: Vec::new(),
+            });
+            held.files.extend(files.into_iter().flatten().cloned());
+        }
+        if unknown && let Some(held) = &mut found {
+            held.files.clear();
+        }
+        found
+    }
+
+    /// What a worker has on another machine now.
+    pub(crate) fn set_elsewhere(&mut self, elsewhere: Option<Elsewhere>) -> bool {
+        if self.elsewhere == elsewhere {
+            return false;
+        }
+        self.elsewhere = elsewhere;
+        self.changed();
+        true
+    }
+
+    /// Gives a worker a worktree of its own, made before its program first starts.
+    pub(crate) fn set_worktree(&mut self, tree: Worktree) {
+        self.tree = Some(tree);
+    }
+
+    #[must_use]
+    pub(crate) fn worktree(&self) -> Option<&Worktree> {
+        self.tree.as_ref()
+    }
+
+    /// Whether another program may be started for it now.
+    pub(crate) fn allow_spawn(&mut self, allowed: bool) {
+        self.may_spawn = allowed;
+    }
+
+    /// Its repositories.
+    #[must_use]
+    pub fn apps(&self) -> &[App] {
+        self.apps.as_deref().unwrap_or_default()
+    }
+
+    /// The account it was given.
+    #[must_use]
+    pub fn account(&self) -> Option<&Chosen> {
+        self.account.as_ref()
+    }
+
+    /// The jobs given below that are not over: conductor and job.
+    pub fn open_below(&self) -> impl Iterator<Item = (String, String)> {
+        let open = self
+            .jobs
+            .iter()
+            .filter(|j| j.wire.to.is_some() && !j.over());
+        open.map(|job| (self.id.clone(), job.wire.id.clone()))
+    }
+
+    /// A plan made for work from above that only hands work further down.
+    #[must_use]
+    pub fn plan_from_above(&self) -> Option<Plan> {
+        self.doing.as_ref()?;
+        let plan = self.consent.pending()?;
+        let all_below = plan.parts.iter().all(|part| !part.to.is_empty());
+        all_below.then(|| plan.clone())
+    }
+
+    /// The system prompt of its program, and the tools it does not get.
+    #[must_use]
+    pub fn brief(&self) -> (String, Option<&'static str>) {
+        match self.role {
+            Some(Role::Lead) => (prompt::HEAD.to_owned(), Some(HEAD_DENIED)),
+            Some(Role::Worker) => {
+                let who = format!("Your name in the app: {}.\n", self.name);
+                let denied = if self.is_checker() {
+                    CHECKER_DENIED
+                } else {
+                    WORKER_DENIED
+                };
+                (format!("{}{who}", prompt::WORKER), Some(denied))
+            }
+            None if self.parent.is_some() => (
+                format!("{}{}", prompt::CONDUCTOR, prompt::WITH_WORKERS),
+                Some(PROJECT_DENIED),
+            ),
+            None => (prompt::CONDUCTOR.to_owned(), None),
+        }
+    }
+
+    /// A check is made with fresh eyes: nothing of an earlier one, and no way to change code.
+    pub(crate) fn is_checker(&self) -> bool {
+        let name = self.name.to_lowercase();
+        // The second of a name does the same work.
+        let name = name.trim_end_matches(" 2");
+        let mut words = name.split([' ', '-', '_']);
+        let checks = CHECKER_STARTS.iter().any(|start| name.starts_with(start))
+            || words.any(|word| CHECKER_WORDS.contains(&word))
+            || CHECKER_WHOLE.contains(&name);
+        self.is_worker() && checks
+    }
+
+    /// What the user forbids here, as typed.
+    #[must_use]
+    pub fn rules(&self) -> Option<&str> {
+        self.rules.as_deref()
+    }
+
+    /// Keeps the user's words; a program at rest leaves, so that its next start has them.
+    /// `above` is what those over this one forbid.
+    pub fn set_rules(&mut self, text: &str, above: Option<&str>) -> Vec<Effect> {
+        let text = text.trim();
+        self.rules = (!text.is_empty()).then(|| text.to_owned());
+        self.changed();
+        let held: Vec<&str> = above.into_iter().chain(self.rules.as_deref()).collect();
+        self.renew(&held.join("\n"))
+    }
+
+    /// Its program's instructions changed: it leaves now if at rest, else before its next turn.
+    /// `rules` is all that is forbidden it now.
+    pub(crate) fn renew(&mut self, rules: &str) -> Vec<Effect> {
+        if let Some(process) = &mut self.process {
+            process.stale = true;
+            process.untold = Some(rules.to_owned());
+        }
+        self.restart_at_rest()
+    }
+
+    /// The next message to a program that stays for now takes the new words with it.
+    fn with_new_rules(&mut self, line: String) -> String {
+        let held = self.process.as_mut().filter(|p| !p.closing);
+        let Some(rules) = held.and_then(|p| p.untold.take()) else {
+            return line;
+        };
+        let rules = if rules.is_empty() {
+            "(không còn)"
+        } else {
+            &rules
+        };
+        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+            return line;
+        };
+        if let Some(said) = message["message"]["content"].as_str() {
+            let said = format!("Người dùng vừa đổi điều cấm, nay là:\n{rules}\n\n{said}");
+            message["message"]["content"] = said.into();
+        }
+        message.to_string()
+    }
+
+    /// What waited for a notes turn that is over goes to the program there is.
+    fn send_held(&mut self) -> Vec<Effect> {
+        if self.noting.asked {
+            return Vec::new();
+        }
+        let held = std::mem::take(&mut self.queued);
+        held.into_iter()
+            .flat_map(|line| self.deliver(line))
+            .collect()
+    }
+
+    /// Ends a program that has nothing running; the session goes on at its next start.
+    pub(crate) fn restart_at_rest(&mut self) -> Vec<Effect> {
+        let commands = self
+            .process
+            .as_ref()
+            .is_some_and(|p| !p.commands.is_empty());
+        if self.is_active() || commands {
+            return Vec::new();
+        }
+        let process = self.process.take();
+        let kill = process.map(|p| Effect::Kill {
+            generation: p.generation,
+        });
+        kill.into_iter().collect()
+    }
+
+    /// The project's conductor a worker works for.
+    #[must_use]
+    pub fn project(&self) -> Option<&str> {
+        self.parent.as_deref().filter(|_| self.is_worker())
+    }
+
+    /// Puts it below the head.
+    pub fn set_parent(&mut self, head: &str) {
+        if self.parent.as_deref() != Some(head) {
+            self.parent = Some(head.to_owned());
+            self.changed();
+        }
     }
 
     /// Goes on with a session that was started elsewhere, from the next message on.
@@ -255,11 +696,15 @@ impl Conductor {
             let parts = plan.iter().flat_map(|plan| &plan.parts);
             parts.into_iter().any(|part| part.job_id == id)
         };
+        let (queued, consent) = saved.waiting.unwrap_or_default().restore(plan.clone());
+        let pressed = !queued.is_empty();
         let jobs = saved.jobs.into_iter().map(|mut job| {
             // What runs on another machine goes on without this app, and a part of the plan that
             // waits for the press still waits.
             if job.machine.is_none()
+                && job.to.is_none()
                 && !waits(&job.id)
+                && !(pressed && job.state == JobState::Wait)
                 && matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask)
             {
                 job.state = JobState::Stopped;
@@ -287,11 +732,11 @@ impl Conductor {
             own_edits: HashSet::new(),
             ended: Vec::new(),
             follows: Vec::new(),
-            error: None,
+            error: saved.doing.as_ref().map(|_| INTERRUPTED.to_owned()),
             signed_out: false,
             process: None,
             generation: 0,
-            queued: Vec::new(),
+            queued,
             version: 1,
             saved_version: 1,
             repository: None,
@@ -302,11 +747,34 @@ impl Conductor {
             history,
             model: saved.model,
             mode: saved.mode,
-            consent: consent::Consent::waiting(plan),
+            consent,
             places: places::Places::default(),
             news: news::News::kept(saved.news),
             may_spawn: true,
+            context: None,
+            old: saved.old,
+            noting: memory::Noting::default(),
             tools: saved.tools,
+            role: match (saved.lead, &saved.below) {
+                (true, _) => Some(Role::Lead),
+                (false, Some(_)) => Some(Role::Worker),
+                (false, None) => None,
+            },
+            inbox: saved.inbox,
+            files_below: saved.files_below,
+            terms: saved.terms,
+            held: saved.held,
+            send_back: None,
+            sent_back: 0,
+            watch: watch::Watch::default(),
+            rested_at: None,
+            rules: saved.rules,
+            tree: saved.tree,
+            doing: saved.doing,
+            away: saved.away,
+            elsewhere: saved.elsewhere,
+            apps: saved.apps,
+            parent: saved.below,
         }
     }
 
@@ -332,6 +800,20 @@ impl Conductor {
             plan: self.consent.pending().cloned(),
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
+            lead: self.is_lead(),
+            apps: self.apps.clone(),
+            below: self.parent.clone().filter(|_| self.is_worker()),
+            inbox: self.inbox.clone(),
+            files_below: self.files_below.clone(),
+            terms: self.terms.clone(),
+            held: self.waiting_questions(),
+            tree: self.tree.clone(),
+            rules: self.rules.clone(),
+            doing: self.doing.clone(),
+            away: self.away.clone(),
+            elsewhere: self.elsewhere.clone(),
+            waiting: self.consent.keeping(&self.queued),
+            old: self.old.clone(),
         }
     }
 
@@ -350,7 +832,13 @@ impl Conductor {
     /// The model the program is started with.
     #[must_use]
     pub fn model(&self) -> Option<&str> {
-        self.model.as_deref()
+        let model = self.model.as_deref();
+        // Only the usual one is raised: what the user chose stays.
+        let deep = self.doing.iter().any(assign::Work::is_deep);
+        if deep && !self.is_checker() && model == Some(WORKER_MODEL) {
+            return Some(DEEP_MODEL);
+        }
+        model
     }
 
     /// Set when the conductor is made, before its first process.
@@ -370,6 +858,11 @@ impl Conductor {
     #[must_use]
     pub fn account_dir(&self) -> Option<&str> {
         self.account.as_ref().map(|account| account.dir.as_str())
+    }
+
+    /// The conversation its next program continues.
+    pub(crate) fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 
     /// The account for the messages from now on. A conversation lives in its account's folder,
@@ -451,6 +944,9 @@ impl Conductor {
             .is_some_and(|p| !p.commands.is_empty());
         if self.is_active() || commands {
             return Err(BUSY);
+        }
+        if self.jobs.iter().any(Entry::is_away) {
+            return Err(AWAY);
         }
         self.session = None;
         self.taken = false;
@@ -534,6 +1030,9 @@ impl Conductor {
             name: self.name.clone(),
             folder: self.folder.clone(),
             look: self.look,
+            apps: self.apps.clone().unwrap_or_default(),
+            role: self.role,
+            parent: self.parent.clone(),
             state: self.state(),
             error: self.error.clone(),
             engine: self.engine,
@@ -541,13 +1040,15 @@ impl Conductor {
                 id: one.name.clone(),
                 name: one.name.clone(),
             }),
-            machine: None,
+            machine: self.elsewhere.as_ref().map(|one| one.machine.clone()),
             mode: self.mode.clone(),
             model: self.model.clone(),
             tools: self.tools.clone(),
+            rules: self.rules.clone(),
             asleep: self.asleep(),
             queued: self.waits_for_seat(),
-            ask: self.ask_of(None),
+            context: self.context,
+            ask: self.ask_of(None).or_else(|| self.held.first().cloned()),
             plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),
@@ -583,9 +1084,10 @@ impl Conductor {
 
     fn state(&self) -> OrchestraState {
         let busy = self.process.as_ref().is_some_and(|p| p.busy) || !self.queued.is_empty();
-        if !self.asks.is_empty() || (self.consent.pending().is_some() && !busy) {
+        let waits = !self.asks.is_empty() || !self.held.is_empty();
+        if waits || (self.consent.pending().is_some() && !busy) {
             OrchestraState::Asking
-        } else if self.is_active() {
+        } else if self.is_active() || self.elsewhere.is_some() {
             OrchestraState::Running
         } else if self.signed_out {
             OrchestraState::SignedOut
@@ -598,7 +1100,9 @@ impl Conductor {
 
     /// Whether the program here has something to do: parts elsewhere go on without it.
     fn keeps_process(&self) -> bool {
-        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state.is_active();
+        let here = |job: &Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
+        };
         self.process.as_ref().is_some_and(|p| p.busy)
             || !self.queued.is_empty()
             || !self.asks.is_empty()
@@ -675,7 +1179,11 @@ impl Conductor {
             entry.log(LogKind::User, text, now);
             words = format!("(Về việc \"{}\") {text}", entry.wire.title);
         }
+        let mut effects = Vec::new();
         if !self.is_active() {
+            if self.cold(now) {
+                effects = self.tidy_if_big(now);
+            }
             self.start_turn();
         }
         self.error = None;
@@ -684,7 +1192,7 @@ impl Conductor {
         if self.process.is_none() {
             self.news.again();
         }
-        let mut effects = self.tell_news();
+        effects.extend(self.tell_news());
         let text = clip(text, MAX_CHAT_BYTES);
         self.say(ChatBody::User { text }, now);
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
@@ -695,8 +1203,8 @@ impl Conductor {
     /// Finished jobs belong to the turn before; planned ones may still come.
     fn start_turn(&mut self) {
         self.keep_jobs(|job| {
-            job.wire.state == JobState::Wait
-                || (job.wire.machine.is_some() && job.wire.state.is_active())
+            let elsewhere = job.wire.machine.is_some() || job.wire.to.is_some();
+            job.wire.state == JobState::Wait || (elsewhere && job.wire.state.is_active())
         });
         self.ended.clear();
         self.follows.clear();
@@ -712,6 +1220,23 @@ impl Conductor {
     }
 
     fn deliver(&mut self, line: String) -> Vec<Effect> {
+        // Told something new mid-work: the program with the old words leaves first.
+        let quiet = !self.keeps_process();
+        let kill = self
+            .process
+            .take_if(|p| p.stale && quiet && p.commands.is_empty());
+        if let Some(process) = kill {
+            let generation = process.generation;
+            self.queued.push(line);
+            let mut effects = vec![Effect::Kill { generation }];
+            effects.extend(self.spawn());
+            return effects;
+        }
+        if self.noting.asked {
+            self.queued.push(line);
+            return Vec::new();
+        }
+        let line = self.with_new_rules(line);
         match &mut self.process {
             Some(process) if !process.closing => {
                 process.busy = true;
@@ -752,6 +1277,8 @@ impl Conductor {
             line: line.clone(),
         }));
         self.process = Some(Process {
+            stale: false,
+            untold: None,
             generation,
             busy: true,
             since: 0,
@@ -763,11 +1290,67 @@ impl Conductor {
         effects
     }
 
+    /// The questions that wait, those of this run and of the one before.
+    fn waiting_questions(&self) -> Vec<crate::wire::Ask> {
+        let live = self.asks.iter().map(|pending| &pending.ask);
+        let live = live.filter(|ask| ask.kind == crate::wire::AskKind::Question);
+        self.held.iter().chain(live).cloned().collect()
+    }
+
+    /// Keeps the open questions, before the app closes and their program goes.
+    pub fn hold_questions(&mut self) {
+        self.held = self.waiting_questions();
+        self.asks.clear();
+    }
+
+    /// An answer to a question of an earlier run: its program is gone, so it goes as a message.
+    /// It leaves the list first, so it is never sent twice.
+    fn answer_held(
+        &mut self,
+        at: usize,
+        values: &[String],
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let asked = &self.held[at];
+        if !question::answers(asked, values) {
+            return Err(BAD_ANSWER);
+        }
+        let asked = self.held.remove(at);
+        self.changed();
+        let decided = format!("{} → {}", asked.text, values.join(", "));
+        let words = format!(
+            "(App) Trả lời câu đã hỏi trước khi app đóng — «{}»: {}",
+            asked.text,
+            values.join(", ")
+        );
+        let mut effects = self.send(&words, None, now)?;
+        effects.push(Effect::Decided {
+            points: vec![decided],
+        });
+        Ok(effects)
+    }
+
+    /// The same as [`Self::answer_at`], without a clock.
+    ///
+    /// # Errors
+    /// As there.
+    pub fn answer(&mut self, ask: &str, values: &[String]) -> Result<Vec<Effect>, &'static str> {
+        self.answer_at(ask, values, self.rested_at.unwrap_or_default())
+    }
+
     /// The user answers a question.
     ///
     /// # Errors
     /// The question is gone (answered, or withdrawn) or the values are not among its choices.
-    pub fn answer(&mut self, ask: &str, values: &[String]) -> Result<Vec<Effect>, &'static str> {
+    pub fn answer_at(
+        &mut self,
+        ask: &str,
+        values: &[String],
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        if let Some(at) = self.held.iter().position(|held| held.id == ask) {
+            return self.answer_held(at, values, now);
+        }
         let at = self.asks.iter().position(|pending| pending.ask.id == ask);
         let at = at.ok_or(ANSWERED)?;
         if !self.asks[at].accepts(values) {
@@ -777,9 +1360,18 @@ impl Conductor {
         let Some(pending) = self.asks.remove(at) else {
             return Err(ANSWERED);
         };
+        if pending.ask.kind == crate::wire::AskKind::Permission && values[0] == question::ALLOW {
+            self.watch.go_on();
+        }
         let job = pending.job.clone();
         let effects = match pending.answer(values, next_id) {
-            Answered::Reply(line) => self.write(line),
+            Answered::Reply(line, decided) => {
+                let mut effects = self.write(line);
+                if !decided.is_empty() {
+                    effects.push(Effect::Decided { points: decided });
+                }
+                effects
+            }
             Answered::Next(pending) => {
                 let pending = *pending;
                 self.asks.insert(at, pending);
@@ -815,10 +1407,15 @@ impl Conductor {
     pub fn stop(&mut self, now: i64) -> Vec<Effect> {
         // What the user stopped needs a new press.
         self.forget_consent();
+        self.held.clear();
+        self.work_broken();
         self.news.clear();
+        self.queued.clear();
         // What waits for a machine elsewhere must not start after this.
         for job in &mut self.jobs {
-            if job.wire.machine.is_some() && job.wire.state == JobState::Wait {
+            let waits = job.wire.machine.is_some() && job.wire.state == JobState::Wait;
+            // What was given below is taken back by the service.
+            if waits || (job.wire.to.is_some() && !job.over()) {
                 job.end(JobState::Stopped, now);
             }
         }
@@ -828,7 +1425,9 @@ impl Conductor {
     /// Ends what runs on this computer, as closing the app does; parts waiting for another
     /// machine and the user's press stay.
     pub fn halt(&mut self, now: i64) -> Vec<Effect> {
-        self.queued.clear();
+        if self.process.as_ref().is_some_and(|p| p.busy) {
+            self.work_broken();
+        }
         self.end_all(JobState::Stopped, now);
         let Some(process) = self.process.take() else {
             self.changed();
@@ -851,12 +1450,12 @@ impl Conductor {
             let job = &mut self.jobs[at];
             match job.wire.state {
                 // Another machine has it, or the user has not answered the plan yet.
-                _ if job.wire.machine.is_some() => continue,
+                _ if job.wire.machine.is_some() || job.wire.to.is_some() => continue,
                 JobState::Wait if planned => continue,
                 JobState::Wait if self.places.held.contains(&job.wire.title) => continue,
                 JobState::Run | JobState::Ask => job.end(state, now),
-                // What was asked of it still waits for the next process.
-                JobState::Wait if job.resuming && !self.queued.is_empty() => continue,
+                // What was asked or pressed still waits for the next process.
+                JobState::Wait if !self.queued.is_empty() => continue,
                 JobState::Wait => job.end(JobState::Stopped, now),
                 _ => continue,
             }
@@ -906,7 +1505,9 @@ impl Conductor {
         let Some(process) = self.process.take_if(|p| p.generation == generation) else {
             return Vec::new();
         };
-        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state.is_active();
+        let here = |job: &Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
+        };
         let jobs_ran = self.jobs.iter().any(here);
         let unanswered = process.busy || !process.unconfirmed.is_empty();
         let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
@@ -1088,7 +1689,8 @@ impl Conductor {
             let ended =
                 |job: &Entry| !job.wire.state.is_active() && job.wire.state != JobState::Wait;
             let at = self.jobs.iter().position(ended);
-            let at = at.or_else(|| self.jobs.iter().position(|job| !job.wire.state.is_active()));
+            let spare = |job: &Entry| !job.wire.state.is_active() && !job.is_away();
+            let at = at.or_else(|| self.jobs.iter().position(spare));
             let Some(at) = at else { return };
             let gone = self.jobs.remove(at).wire.id;
             for job in &mut self.jobs {
@@ -1130,11 +1732,27 @@ impl Conductor {
         if event["error"].is_string() {
             return;
         }
+        if let Some(tokens) = context_of(event) {
+            self.context = Some(tokens);
+        }
+        if self.works() {
+            let check = self.check();
+            for block in Self::blocks(event) {
+                if block["type"] == "tool_use"
+                    && let Some(words) = self.watch.call(block, &check)
+                {
+                    let text = words.to_owned();
+                    self.say(ChatBody::Error { text }, now);
+                }
+            }
+        }
         for block in Self::blocks(event) {
             if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
+                self.hear_notes(text);
                 self.on_words(text, now);
             }
             if self.engine() == Engine::Claude
+                && !self.is_worker()
                 && block["name"].as_str().is_some_and(permission::edits)
                 && let Some(id) = block["id"].as_str()
                 && self.own_edits.len() < MAX_OWNERS
@@ -1164,7 +1782,18 @@ impl Conductor {
 
     /// A new plan replaces what is left of the one before.
     fn on_plan(&mut self, planned: &[plan::Entry]) {
-        self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming);
+        // One that gives to workers says when each part is done and how that is proven.
+        if self.role.is_none()
+            && self.parent.is_some()
+            && self.sent_back < fields::MAX_SENT_BACK
+            && let Some(words) = fields::lacking(planned)
+        {
+            self.sent_back += 1;
+            self.send_back = Some(words);
+            return;
+        }
+        self.sent_back = 0;
+        self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
         let mut ids: HashMap<String, String> = HashMap::new();
         let mut jobs = Vec::new();
         for entry in planned {
@@ -1228,6 +1857,13 @@ impl Conductor {
             }
             // The tool ran or was refused: nobody waits for an answer.
             self.withdraw(|ask| ask.tool_use == id);
+            if owner.is_none() && self.works() {
+                let text = job::result_text(&block["content"]);
+                if let Some(words) = self.watch.result(block, &text) {
+                    let text = words.to_owned();
+                    self.say(ChatBody::Error { text }, now);
+                }
+            }
             if let Some(at) = owner {
                 let text = job::result_text(&block["content"]);
                 self.jobs[at].log(LogKind::Result, &text, now);
@@ -1277,7 +1913,7 @@ impl Conductor {
             return self.write(question::deny(request_id, DELEGATE));
         }
         let request = &request;
-        if !permission::needs_user(request) {
+        if !self.watch.stuck && !permission::needs_user(request) {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);
@@ -1289,6 +1925,8 @@ impl Conductor {
                 "This cannot be shown to the user.",
             ));
         };
+        // Asked again: the one kept from before is answered by this one.
+        self.held.retain(|held| held.text != pending.ask.text);
         self.asks.push_back(pending);
         self.settle_ask(job.as_deref());
         Vec::new()
@@ -1309,6 +1947,7 @@ impl Conductor {
         };
         process.busy = false;
         process.since = now;
+        self.rested_at = Some(now);
         self.places.release();
         if event["startup_failure_reason"] == "resume_target_not_found" {
             // Claude forgot the conversation: the same messages open a new one.
@@ -1316,14 +1955,22 @@ impl Conductor {
             again.append(&mut self.queued);
             self.queued = again;
             self.session = None;
-            self.changed();
+            let text = FORGOTTEN.to_owned();
+            self.say(ChatBody::Error { text }, now);
             return self.close(now);
         }
         self.touch();
-        if event["is_error"] != true {
+        let ok = event["is_error"] != true;
+        let mut notes = self.after_turn(ok, now);
+        if ok && notes.is_empty() {
+            notes = self.ask_for_missing();
+        }
+        if ok {
             self.error = None;
             self.signed_out = false;
-            return Vec::new();
+            let mut effects = notes;
+            effects.extend(self.send_held());
+            return effects;
         }
         let reason = event["result"].as_str().filter(|text| !text.is_empty());
         let reason = reason
@@ -1340,7 +1987,7 @@ impl Conductor {
         if event["startup_failure_reason"] == omp::NO_GATE {
             return self.close(now);
         }
-        Vec::new()
+        self.send_held()
     }
 }
 
@@ -1353,4 +2000,60 @@ fn worktree(root: &str, task: &str) -> Option<(String, String)> {
             format!("worktree-agent-{task}"),
         )
     })
+}
+
+/// What an answer read and was given to read: the size of the conversation now.
+fn context_of(event: &serde_json::Value) -> Option<u64> {
+    let usage = &event["message"]["usage"];
+    let read = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ];
+    let counts: Vec<u64> = read.iter().filter_map(|k| usage[k].as_u64()).collect();
+    (!counts.is_empty()).then(|| counts.iter().sum())
+}
+
+#[cfg(test)]
+mod checker_names {
+    use super::Conductor;
+
+    #[test]
+    fn a_role_that_writes_tests_is_no_checker_and_a_reviewer_of_any_name_is() {
+        let checks = |name: &str| {
+            let mut worker = Conductor::new("w", name, "/w", 0);
+            worker.make_worker("o1");
+            worker.is_checker()
+        };
+        for name in [
+            "Kiểm thử",
+            "Soát",
+            "review",
+            "Test",
+            "code-reviewer",
+            "Review giao diện",
+            "tester 2",
+        ] {
+            assert!(checks(name), "{name}");
+        }
+        for name in ["test-writer", "test-automator", "Web", "preview"] {
+            assert!(!checks(name), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::Conductor;
+
+    /// What only waits in its box must not hold its part on a machine: that part would in turn
+    /// keep the box from being opened.
+    #[test]
+    fn work_that_only_waits_is_not_work_under_way() {
+        let mut worker = Conductor::new("w1", "Backend", "/tmp/x", 0);
+        worker.make_worker("o1");
+        let work = serde_json::json!({ "from": "o1", "job": "j1", "text": "Sửa" });
+        worker.queue_work(serde_json::from_value(work).unwrap());
+        assert!(!worker.busy_here());
+    }
 }

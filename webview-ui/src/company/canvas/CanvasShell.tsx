@@ -8,7 +8,7 @@ import './canvas.css';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
-import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob, OrchestraJobTotal } from '../../../../core/src/orchestra.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import type { LaneExtra } from '../components/CompanyBoard.js';
@@ -44,10 +44,12 @@ import {
   panelProjects,
   shownProject,
   spokenGroups,
+  TREE_GROUP_ID,
 } from './canvasModel.js';
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
 import { sameCanvasState } from './canvasSame.js';
+import { ChangeTotals } from './ChangeTotals.js';
 import type { ChildAction } from './ChildCard.js';
 import { childRequest } from './childRequest.js';
 import { conductorCards } from './conductorCards.js';
@@ -55,6 +57,10 @@ import { ConductorDock } from './ConductorDock.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
+import { Dialog } from './Dialog.js';
+import { needsYou } from './needs.js';
+import { NeedsPage } from './NeedsPage.js';
+import { NeedsList } from './NeedsYou.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
@@ -65,6 +71,7 @@ import { SidePanel } from './SidePanel.js';
 import { SignInNote } from './SignInNote.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
+import { projectFolders } from './tree/treeRepos.js';
 
 const AWAKE_CHECK_MS = 60_000;
 
@@ -109,7 +116,7 @@ function sessionFolders(
   const projects = nodes.flatMap((node) =>
     node.kind === 'project' && node.path !== undefined ? [node.path] : [],
   );
-  return [...new Set([...projects, ...orchestras.map((one) => one.folder)])];
+  return [...new Set([...projects, ...projectFolders(orchestras)])];
 }
 
 /** The open plan and its margins. */
@@ -142,9 +149,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
   const [why, setWhy] = useState<PlanReasons | null>(null);
+  const needs = useMemo(() => needsYou(orchestras), [orchestras]);
+  const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
+  const counts = orchestras.some((one) => one.jobs.some((job) => job.branch !== undefined));
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
-  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'needs' | 'needsPage' | null>(
+    null,
+  );
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -157,28 +169,34 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const sessionId =
     opened?.kind === 'cloud' ? cloudNodeId(opened.machine, opened.session) : selectedSessionId;
   // Every project: the panel lists them all, also while one alone is drawn.
-  const every = useMemo(
-    () =>
-      buildCanvas({
-        state: drawn,
-        nodes,
-        conductors: told,
-        conductorOpen:
-          conductor === null || conductor === 'all'
-            ? null
-            : conductorFaceId(conductor.id, conductor.jobId),
-        unfolded,
-        awake,
-        selection: { sessionId, paneId: selectedPaneId },
-      }),
-    [drawn, nodes, told, conductor, unfolded, awake, sessionId, selectedPaneId],
+  const input = useMemo(
+    () => ({
+      state: drawn,
+      nodes,
+      conductors: told,
+      totals,
+      conductorOpen:
+        conductor === null || conductor === 'all'
+          ? null
+          : conductorFaceId(conductor.id, conductor.jobId),
+      unfolded,
+      awake,
+      selection: { sessionId, paneId: selectedPaneId },
+    }),
+    [drawn, nodes, told, totals, conductor, unfolded, awake, sessionId, selectedPaneId],
+  );
+  const every = useMemo(() => buildCanvas(input), [input]);
+  // Under a head everything is one tree; the list and one project alone need them side by side.
+  const apart = useMemo(
+    () => (every[0]?.id === TREE_GROUP_ID ? buildCanvas({ ...input, apart: true }) : every),
+    [every, input],
   );
   const groups = useMemo(
     () =>
-      project === null ? every : every.filter((group) => (group.project ?? group.id) === project),
-    [every, project],
+      project === null ? every : apart.filter((group) => (group.project ?? group.id) === project),
+    [every, apart, project],
   );
-  const projects = useMemo(() => panelProjects(every, treeNodes), [every, treeNodes]);
+  const projects = useMemo(() => panelProjects(apart, treeNodes), [apart, treeNodes]);
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
   // A cloud session is asked for in a box under its folder in the list, so the list has to be open.
@@ -289,7 +307,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   // A folder only a conductor knows is no Project of the tree: it takes the message box's aim.
   const pickProject = (id: string) => {
     if (treeNodes.some((node) => node.id === id)) return chooseProject(project === id ? '' : id);
-    const group = every.find((one) => one.id === id);
+    const group = apart.find((one) => one.id === id);
     if (group) aimAt(group);
   };
   const working = groups.reduce((sum, group) => sum + group.working, 0);
@@ -298,6 +316,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     .filter((face) => face.mood === 'waiting');
   const nextWaiting =
     waiting[(waiting.findIndex((face) => face.selected) + 1) % Math.max(1, waiting.length)];
+  // Waiting, but no question of a conductor: not answered in the box.
+  const elsewhere = waiting.find((face) => face.subject.kind !== 'conductor');
 
   const jobCards = useMemo(() => {
     const open =
@@ -350,6 +370,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
 
   return (
     <FaceIdsContext value={faces}>
+      {counts && <ChangeTotals client={conductorClient} onTotals={setTotals} />}
       <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
         <CanvasRail
           shell={shell}
@@ -386,14 +407,20 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     ))}
                 </select>
                 <span className="cv-count">{working} đang chạy</span>
-                {nextWaiting !== undefined && (
+                {(nextWaiting !== undefined || needs.length > 0) && (
                   <button
                     type="button"
                     className="cv-next"
-                    aria-label={`${waiting.length} chờ bạn, mở phiên kế tiếp`}
-                    onClick={() => openFace(nextWaiting)}
+                    // Says the number it shows.
+                    aria-label={`${Math.max(waiting.length, needs.length)} chờ bạn, ${
+                      needs.length > 0 ? 'mở ô Cần bạn' : 'mở phiên kế tiếp'
+                    }`}
+                    // What conductors ask is answered in one box; else to the next one waiting.
+                    onClick={() =>
+                      needs.length > 0 ? setDialog('needs') : nextWaiting && openFace(nextWaiting)
+                    }
                   >
-                    {waiting.length} <span>chờ bạn</span>
+                    {Math.max(waiting.length, needs.length)} <span>chờ bạn</span>
                   </button>
                 )}
                 <span className="min-w-0 flex-1" />
@@ -551,6 +578,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                   key={spokenTo.id}
                                   id={spokenTo.id}
                                   name={spokenTo.name}
+                                  head={spokenTo.role === 'lead'}
                                   send={(text) =>
                                     conductorClient.send({ type: 'send', id: spokenTo.id, text })
                                   }
@@ -613,6 +641,52 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             onClose={() => setDialog(null)}
           />
         )}
+        {dialog === 'needs' && (
+          <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
+            <NeedsList
+              items={needs}
+              onSuggested={
+                conductorClient.getState().readOnly
+                  ? undefined
+                  : (answers) => {
+                      for (const one of answers) {
+                        conductorClient.answer(one.orchestraId, one.askId, [one.value]);
+                      }
+                    }
+              }
+            />
+            {needs.length > 0 && (
+              <button type="button" className="b" onClick={() => setDialog('needsPage')}>
+                Mở trang
+              </button>
+            )}
+            {elsewhere && (
+              <button
+                type="button"
+                className="b"
+                onClick={() => {
+                  setDialog(null);
+                  openFace(elsewhere);
+                }}
+              >
+                Đến phiên đang chờ
+              </button>
+            )}
+          </Dialog>
+        )}
+        {dialog === 'needsPage' && (
+          <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
+            <NeedsPage
+              items={needs}
+              onRemark={
+                conductorClient.getState().readOnly
+                  ? undefined
+                  : ({ orchestraId: id, jobId }, text) =>
+                      conductorClient.send({ type: 'send', id, jobId, text: `Góp ý: ${text}` })
+              }
+            />
+          </Dialog>
+        )}
         {dialog === 'tidy' && (
           <Tidy
             client={conductorClient}
@@ -625,7 +699,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         {dialog === 'settings' && (
           <Settings
             client={conductorClient}
-            folder={focusFolder(state) ?? orchestras[0]?.folder ?? null}
+            folder={focusFolder(state) ?? projectFolders(orchestras)[0] ?? null}
             notify={prefs.notify}
             onNotify={(notify) => setPrefs((old) => ({ ...old, notify }))}
             onClose={() => setDialog(null)}

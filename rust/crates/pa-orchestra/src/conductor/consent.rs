@@ -1,5 +1,6 @@
 //! The plan waits for the user's press; until then, and beyond what it listed, no child starts.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
@@ -47,7 +48,37 @@ impl Default for Consent {
     }
 }
 
+/// Messages that wait for a place, and what a press among them agreed to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Waiting {
+    lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    approved: HashSet<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    models: HashMap<String, String>,
+}
+
+impl Waiting {
+    /// The lines, and the consent as they need it: a restart alone agrees to nothing.
+    pub(super) fn restore(self, plan: Option<Plan>) -> (Vec<String>, Consent) {
+        let mut consent = Consent::waiting(plan);
+        if !self.lines.is_empty() {
+            consent.approved = self.approved;
+            consent.models = self.models;
+        }
+        (self.lines, consent)
+    }
+}
+
 impl Consent {
+    pub(super) fn keeping(&self, lines: &[String]) -> Option<Waiting> {
+        (!lines.is_empty()).then(|| Waiting {
+            lines: lines.to_vec(),
+            approved: self.approved.clone(),
+            models: self.models.clone(),
+        })
+    }
+
     /// As after a restart: the plan that waited still does; nothing was agreed to.
     pub(super) fn waiting(plan: Option<Plan>) -> Self {
         Self {
@@ -109,6 +140,11 @@ impl Conductor {
                 files: entry.files.clone(),
                 heavy: entry.heavy,
                 why: entry.why.clone(),
+                done: entry.done.clone(),
+                check: super::fields::command(&entry.check),
+                join: entry.join.clone(),
+                app: entry.app.clone(),
+                to: entry.to.clone(),
                 home: entry.home,
                 task: entry.task.clone(),
             });
@@ -350,7 +386,17 @@ impl Conductor {
                 job.wire.reason = Some(why.clone());
             }
         }
+        let given = |job: &crate::job::Entry| job.wire.to.is_some();
+        let below: Vec<String> = self
+            .jobs
+            .iter()
+            .filter(|job| given(job))
+            .map(|j| j.wire.id.clone())
+            .collect();
         let away = |id: &str| {
+            if below.iter().any(|one| one == id) {
+                return true;
+            }
             let mut placed = remote.iter().filter(|(job_id, ..)| job_id == id);
             placed.any(|(_, machine, _)| !machine.is_empty())
         };

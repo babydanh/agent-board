@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import type { Box } from './canvasLayout.js';
 import type { CanvasFace } from './canvasModel.js';
+import { faceLook } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 
 interface Props {
@@ -15,9 +16,13 @@ interface Props {
   onOpen: (face: CanvasFace) => void;
   /** Stops the whole orchestra. */
   onHalt: (face: CanvasFace) => void;
+  /** Opens or closes the branch below a project. */
+  onToggle?: (face: CanvasFace) => void;
 }
 
-export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, onHalt }: Props) {
+export const LeadCard = memo(function LeadCard(props: Props) {
+  const { face, box, readOnly, onOpen, onHalt, onToggle } = props;
+  const tier = face.tier ?? 'Điều phối';
   const kids = face.kids ?? [];
   const running = kids.filter((kid) => kid.state === 'run').length;
   const open = kids.some((kid) => ['wait', 'run', 'ask'].includes(kid.state));
@@ -33,7 +38,9 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;
   const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
-  const line = unused ? 'Chưa giao việc' : resting || asks ? face.live : null;
+  // What it asks comes first; else what its work changed, else what it said last.
+  const saidLast = unused ? 'Chưa giao việc' : resting || asks ? face.live : null;
+  const line = asks ? saidLast : (face.changes ?? saidLast);
   return (
     <div
       className="cv-lead"
@@ -54,23 +61,23 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         className="cv-lead-open"
         data-key={face.id}
         aria-pressed={face.selected}
-        aria-label={[face.name, 'Điều phối', said, face.model, face.live]
-          .filter(Boolean)
-          .join(', ')}
+        aria-label={[face.name, tier, said, face.model, face.live].filter(Boolean).join(', ')}
         title={face.live ?? undefined}
         onClick={() => onOpen(face)}
       >
         <span className="cv-figure">
-          <SessionFace mood={face.mood} hue={face.hue} />
+          <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         </span>
         <span className="cv-words">
           <span className="cv-name">{face.name}</span>
           {/* Where its project is plugged in, as the mock-up draws it. */}
           <span className="cv-plug" aria-hidden="true" />
-          <span className="cv-role">
-            <Icon name="users" />
-            Điều phối
-          </span>
+          {tier !== '' && (
+            <span className="cv-role">
+              <Icon name="users" />
+              {tier}
+            </span>
+          )}
           <span className="cv-meta">
             <span className="cv-state">{said}</span>
           </span>
@@ -78,6 +85,17 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         </span>
       </button>
       <div className="cv-lead-foot">
+        {face.branch !== undefined && (
+          <button
+            type="button"
+            className="cv-branch"
+            aria-expanded={face.branch.open}
+            aria-label={`${face.branch.open ? 'Thu' : 'Mở'} nhánh ${face.name}`}
+            onClick={() => onToggle?.(face)}
+          >
+            {face.branch.count} thợ
+          </button>
+        )}
         {kids.length > 0 && (
           <span className="cv-kids" title={`${kids.length} con`}>
             {kids.slice(0, 6).map((kid) => (

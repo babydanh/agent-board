@@ -107,7 +107,7 @@ impl Conductor {
     /// Children that work on this computer now.
     pub(super) fn here(&self) -> u32 {
         let here = self.jobs.iter().filter(|job| {
-            job.wire.machine.is_none() && matches!(job.wire.state, JobState::Run | JobState::Ask)
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
         });
         u32::try_from(here.count()).unwrap_or(u32::MAX)
     }
@@ -159,7 +159,7 @@ impl Conductor {
     /// The parts that wait on this computer go: the conversation that would start them is left.
     pub(super) fn drop_waiting_here(&mut self) {
         self.jobs
-            .retain(|job| job.wire.machine.is_some() || job.wire.state != JobState::Wait);
+            .retain(|job| job.is_away() || job.wire.state != JobState::Wait);
         self.places.clear();
     }
 

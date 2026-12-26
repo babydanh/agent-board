@@ -103,6 +103,7 @@ fn job(job: &mut Job, folders: &Folders) {
     job.machine = None;
     job.consent = None;
     job.task = None;
+    job.report = None;
     job.ask.iter_mut().for_each(|one| ask(one, folders));
 }
 
@@ -114,10 +115,13 @@ pub(super) fn shown(mut orchestra: Orchestra, home: &Path) -> Orchestra {
     orchestra.folder = folder_name(&orchestra.folder);
     orchestra.error.iter_mut().for_each(hide);
     orchestra.account = None;
+    // The user's own words, not for who only looks.
+    orchestra.rules = None;
     orchestra.machine = None;
     orchestra.mode = None;
     orchestra.plan = None;
     orchestra.talk.clear();
+    orchestra.apps.clear();
     orchestra.ask.iter_mut().for_each(|one| ask(one, &folders));
     orchestra.jobs.iter_mut().for_each(|one| job(one, &folders));
     for item in &mut orchestra.chat {

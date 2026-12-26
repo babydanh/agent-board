@@ -13,6 +13,7 @@ const MAX_FILE: usize = 200;
 const MAX_TASK: usize = 2000;
 /// Characters of why a part stays here: it is one short line on a card.
 const MAX_WHY: usize = 60;
+const MAX_LINE: usize = 300;
 
 /// One planned part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,10 @@ pub struct Entry {
     pub id: String,
     /// The part's short name.
     pub title: String,
+    /// The app of a workspace it works on.
+    pub app: String,
+    /// Whom it is for, below this conductor.
+    pub to: String,
     /// Ids of the earlier entries it follows.
     pub after: Vec<String>,
     /// Files it says it will change.
@@ -33,6 +38,11 @@ pub struct Entry {
     pub task: String,
     /// Why it needs this computer; empty for one that does not.
     pub why: String,
+    /// When it counts as done, and the one command that proves it.
+    pub done: String,
+    pub check: String,
+    /// `add` or `urgent` for work that belongs into what its worker is doing now.
+    pub join: String,
 }
 
 /// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
@@ -71,6 +81,8 @@ fn entries(block: &str) -> Vec<Entry> {
         plan.push(Entry {
             id,
             title: title.to_owned(),
+            app: item["app"].as_str().unwrap_or("").trim().to_owned(),
+            to: item["to"].as_str().unwrap_or("").trim().to_owned(),
             after,
             files: files(&item["files"]),
             heavy: item["heavy"] == true,
@@ -82,9 +94,23 @@ fn entries(block: &str) -> Vec<Entry> {
                 .take(MAX_TASK)
                 .collect(),
             why: why(item),
+            done: line(&item["done"]),
+            check: line(&item["check"]),
+            join: ["urgent", "add"]
+                .into_iter()
+                .find(|flag| item[*flag] == true)
+                .unwrap_or_default()
+                .to_owned(),
         });
     }
     plan
+}
+
+/// A short line of a part, as it stands.
+fn line(value: &Value) -> String {
+    let said = value.as_str().unwrap_or("").trim();
+    let said = said.lines().next().unwrap_or("");
+    said.chars().take(MAX_LINE).collect()
 }
 
 /// One line, and only of a part that stays here.

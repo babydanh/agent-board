@@ -2666,7 +2666,9 @@ dependencies = [
 name = "pa-orchestra"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "pa-os",
+ "regex",
  "serde",
  "serde_json",
  "tokio",

@@ -68,7 +68,9 @@ export type FeatureName =
   | 'library'
   | 'voice'
   | 'share'
-  | 'desktop';
+  | 'desktop'
+  | 'rules'
+  | 'notes';
 
 /**
  * The registry. A feature lives in `./<name>/` and takes its places here, on its own lines only;
@@ -114,6 +116,10 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
 
   // F11
   share: { conductorTab: { label: 'Chia sẻ', load: () => import('./share/ShareTab.js') } },
+
+  rules: { conductorTab: { label: 'Cấm', load: () => import('./rules/Tab.js') } },
+
+  notes: { conductorTab: { label: 'Sổ nhớ', load: () => import('./notes/Tab.js') } },
 
   // F12
   desktop: {

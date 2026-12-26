@@ -19,9 +19,17 @@ export interface OrchestraAsk {
   detail?: string;
   options: { value: string; label: string; hint?: string }[];
   multi: boolean;
+  /** The conductor marked it as a plain choice. */
+  plain?: boolean;
 }
 
 export interface OrchestraJob {
+  /** The last thing a child on another machine said. */
+  report?: string;
+  /** What it changed, as last counted. */
+  changes?: { added: number; removed: number; files: number; at: number; stale: boolean };
+  /** The conductor below it was given to. */
+  to?: string;
   id: string;
   title: string;
   /** Ids of the jobs this one follows. */
@@ -51,6 +59,10 @@ export interface OrchestraJob {
 
 /** One part of a plan the user has not answered. */
 export interface OrchestraPlanPart {
+  /** Whom it is for: a project below the head, or a worker of a project. */
+  to?: string;
+  /** The app of a workspace it works on. */
+  app?: string;
   jobId: string;
   title: string;
   /** Jobs it follows. */
@@ -64,6 +76,12 @@ export interface OrchestraPlanPart {
   task?: string;
   /** Why it needs this computer. */
   why?: string;
+  /** When it counts as done. */
+  done?: string;
+  /** The one command whose exit code proves it. */
+  check?: string;
+  /** `add` or `urgent`: it belongs into what its worker is doing now. */
+  join?: 'add' | 'urgent';
 }
 
 export type OrchestraChatItem =
@@ -104,12 +122,25 @@ export interface OrchestraTalk {
   delivered: boolean;
 }
 
+export interface OrchestraApp {
+  name: string;
+  folder: string;
+}
+
 export interface Orchestra {
+  /** Tokens in the conversation, as the last answer counted them. */
+  context?: number;
   id: string;
   name: string;
   folder: string;
   /** Index into the page's palette and faces; stable for the conductor's life. */
   look: number;
+  /** The repositories below a folder that is not one itself. */
+  apps?: OrchestraApp[];
+  /** Set on the head conductor, which stands above every project's. */
+  role?: 'lead' | 'worker';
+  /** The head conductor above it. */
+  parent?: string;
   state: OrchestraState;
   error?: string;
   /** Without it, Claude Code (F3). */
@@ -123,6 +154,8 @@ export interface Orchestra {
   /** Where its children run: "home", "cloud" or a machine; without it, the app picks. */
   mode?: string;
   /** It has nothing to do on this computer and no program runs; a message wakes it. */
+  /** What the user forbids here, word for word. */
+  rules?: string;
   asleep?: boolean;
   /** The tool servers its program starts; without it, every server of the user. */
   tools?: string[];
@@ -178,6 +211,7 @@ export type OrchestraClientMessage = { commandId: string } & (
       mode?: string;
     }
   | { type: 'rename'; id: string; name: string }
+  | { type: 'apps'; id: string; apps: OrchestraApp[] }
   | { type: 'remove'; id: string }
   /** The plan is not wanted: none of its parts starts. */
   | { type: 'dropPlan'; id: string; planId: string }
@@ -193,6 +227,12 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'continueJob'; id: string; jobId: string; home?: boolean }
   /** The same conductor with an empty conversation from the next message on. */
   | { type: 'fresh'; id: string }
+  /** A worker the user adds to a project. */
+  | { type: 'hire'; id: string; name: string }
+  /** What the user forbids this conductor and all below it; empty takes it back. */
+  | { type: 'rules'; id: string; text: string }
+  /** Compacts the session (`keep`), or saves its notes and opens a new one. */
+  | { type: 'tidy'; id: string; keep?: boolean }
   | { type: 'openLog'; id: string; jobId: string }
   | { type: 'closeLog'; id: string; jobId: string }
 );
@@ -246,6 +286,20 @@ export interface OrchestraChanges {
   files: OrchestraChangedFile[];
   /** There are more files than are listed. */
   truncated: boolean;
+}
+
+/** What one job changed, in short, for its card. */
+export interface OrchestraJobTotal {
+  id: string;
+  jobId: string;
+  added: number;
+  removed: number;
+  files: number;
+  /** The name of its worktree's folder. */
+  worktree: string;
+  branch: string;
+  /** When old numbers were counted: the machine says nothing now. */
+  at?: number;
 }
 
 export interface OrchestraDiffHunk {
@@ -522,6 +576,9 @@ export interface OrchestraLeftover {
 
 /** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
 export interface OrchestraRequests {
+  /** A conductor's notebook; writing empty text removes it. */
+  'notes.read': { params: { id: string }; reply: { text: string } };
+  'notes.write': { params: { id: string; text: string }; reply: null };
   'changes.diff': {
     params: { id: string; jobId: string; path: string; after?: string };
     /** 'binary' has no hunks. 'truncated': the last page, and there was more than is read. */
@@ -658,6 +715,8 @@ export interface OrchestraRequests {
 /** Every topic of a feature: what 'open' takes, and what each 'push' brings. */
 export interface OrchestraTopics {
   changes: { params: { id: string; jobId: string }; push: OrchestraChanges };
+  /** Counted while a page looks, for work that moves; a job without changes is not listed. */
+  'changes.totals': { params: NoParams; push: { jobs: OrchestraJobTotal[] } };
   usage: { params: NoParams; push: OrchestraUsage };
   terminal: { params: { terminalId: string }; push: OrchestraTerminalPush };
   machines: { params: NoParams; push: OrchestraMachines };

@@ -89,14 +89,23 @@ fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
 fn a_viewer_reads_only_what_was_chosen_for_them() {
     let mut orchestra = sample();
     orchestra.mode = Some("cloud".to_owned());
+    orchestra.apps = vec![pa_orchestra::wire::App {
+        name: "Web".to_owned(),
+        folder: "C:/Users/An/web".to_owned(),
+    }];
     orchestra.jobs[0].task = Some("fix C:/Users/An/.env".to_owned());
     orchestra.jobs[0].consent = Some("cloud/danh-secret".to_owned());
+    orchestra.jobs[0].report = Some("khoá ở C:/Users/An/.env".to_owned());
+    orchestra.rules = Some("đừng đụng C:/Users/An/.env".to_owned());
     let seen = shown(orchestra, Path::new("C:/Users/An"));
     let pa_orchestra::wire::Orchestra {
         id: _,
         name: _,
         folder: _,
         look: _,
+        role: _,
+        parent: _,
+        apps,
         state: _,
         error: _,
         engine: _,
@@ -112,11 +121,16 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         jobs,
         chat: _,
         talk,
+        context: _,
+        rules,
     } = seen;
+    assert_eq!(rules, None);
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
     assert_eq!(talk, []);
+    assert_eq!(apps, []);
     for job in jobs {
         let pa_orchestra::wire::Job {
+            to: _,
             id: _,
             title: _,
             after: _,
@@ -133,7 +147,10 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
             consent,
             task,
             model: _,
+            report,
+            changes: _,
         } = job;
+        assert_eq!(report, None);
         assert_eq!(tail, Vec::<String>::new());
         assert_eq!((folder, error, machine, reason), (None, None, None, None));
         assert_eq!((consent, task), (None, None));

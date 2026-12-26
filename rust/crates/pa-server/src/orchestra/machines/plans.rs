@@ -1,7 +1,7 @@
 //! The waiting plan: where its parts would run, the press that starts them, the switches of the
 //! machines, and the following of the parts that run elsewhere.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -11,14 +11,15 @@ use pa_orchestra::contract::route::{
     Allow, Ask, Group, HOME, Kept, KeptOn, Limits, Mode, Move, Preview, Readiness, Ready, Run,
     Settings, Slot,
 };
-use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
+use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart, Role};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use tokio::task::AbortHandle;
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
+use super::homes::Home;
 use super::parts::{self, Part, Parts, Stage, Wanted};
-use super::route::{Choice, Place, Placed, route};
+use super::route::{Choice, Place, Placed, groups, joined, route};
 use crate::orchestra::feature::{
     Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
 };
@@ -29,6 +30,10 @@ pub(in crate::orchestra) const SPEC: Spec = Spec {
 };
 
 /// How often the parts on other machines are looked at.
+const PROJECTS_PART: &str = "Trưởng dự án làm ở máy này";
+const BACK_HOME: &str = "Thợ về máy cũ";
+const HOME_BUSY: &str = "Máy cũ bận hoặc tắt, sang máy khác";
+const NO_REPOSITORY: &str = "Không rõ kho của phần này";
 const EVERY: Duration = Duration::from_secs(20);
 /// Children at once a user can set.
 const MAX_LIMIT: u32 = 3;
@@ -59,7 +64,10 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     };
     routes.limit_home();
     routes.hold_to(routes.saved().limits);
-    Arc::new(routes)
+    routes.reconcile();
+    let routes = Arc::new(routes);
+    Routes::watch_plans_below(&routes, context);
+    routes
 }
 
 struct Routes {
@@ -138,6 +146,21 @@ fn names(orchestra: &str, plan: &str, n: usize) -> (String, String) {
     (format!("orch/{slug}"), slug)
 }
 
+/// The program the sessions of a conductor's parts run.
+fn engine_of(orchestra: &Orchestra) -> &'static str {
+    match orchestra.engine {
+        Some(Engine::Omp) => "omp",
+        _ => "claude",
+    }
+}
+
+/// The one worker every part of a group is for.
+fn one_worker<'a>(jobs: &[String], workers: &'a BTreeMap<String, String>) -> Option<&'a String> {
+    let first = workers.get(jobs.first()?)?;
+    let all = jobs.iter().all(|job| workers.get(job) == Some(first));
+    all.then_some(first)
+}
+
 /// The one model the parts of a session ask for: a session runs one.
 fn one_model(jobs: &[String], chosen: &BTreeMap<String, String>) -> Result<Option<String>, String> {
     let asked = jobs.iter().filter_map(|job| chosen.get(job));
@@ -185,10 +208,138 @@ fn left_to_app(
     }
 }
 
+/// The repositories a plan works on, by app name; "" for a project that is one itself.
+fn repositories(orchestra: &Orchestra, plan: &Plan) -> Vec<(String, String)> {
+    if orchestra.apps.is_empty() {
+        return vec![(String::new(), orchestra.folder.clone())];
+    }
+    let used = orchestra.apps.iter();
+    let used = used.filter(|app| plan.parts.iter().any(|part| part.app == app.name));
+    used.map(|app| (app.name.clone(), app.folder.clone()))
+        .collect()
+}
+
+/// The plan's parts as they can be placed: one of no repository of a workspace stays here.
+fn placeable(orchestra: &Orchestra, plan: &Plan, there: &Elsewhere) -> Vec<PlanPart> {
+    let mut parts = plan.parts.clone();
+    // The head only directs, and so does a project's conductor, which is light: it stays here.
+    // A worker's part is placed like any other.
+    let head = orchestra.role == Some(Role::Lead);
+    for part in &mut parts {
+        if head && !part.to.is_empty() {
+            part.home = true;
+            PROJECTS_PART.clone_into(&mut part.why);
+        }
+        let known = orchestra.apps.is_empty() || there.projects.contains_key(&part.app);
+        if !known && !part.home {
+            part.home = true;
+            NO_REPOSITORY.clone_into(&mut part.why);
+        }
+    }
+    parts
+}
+
+fn app_of(orchestra: &Orchestra, parts: &[PlanPart], job: &str) -> String {
+    let part = parts.iter().find(|part| part.job_id == job);
+    let app = part.filter(|_| !orchestra.apps.is_empty());
+    app.map_or_else(String::new, |part| part.app.clone())
+}
+
+fn folder_of(orchestra: &Orchestra, app: &str) -> String {
+    let found = orchestra.apps.iter().find(|one| one.name == app);
+    found.map_or_else(|| orchestra.folder.clone(), |one| one.folder.clone())
+}
+
+/// The jobs with each one after those it comes after; otherwise as they stand.
+fn in_order(jobs: &[String], parts: &[PlanPart]) -> Vec<String> {
+    let mut left = jobs.to_vec();
+    let mut ordered = Vec::new();
+    while !left.is_empty() {
+        let ready = left.iter().position(|job| {
+            let part = parts.iter().find(|part| part.job_id == *job);
+            part.is_none_or(|part| part.after.iter().all(|one| !left.contains(one)))
+        });
+        ordered.push(left.remove(ready.unwrap_or(0)));
+    }
+    ordered
+}
+
+/// A session works in one repository for one worker: a machine's group is split where the apps
+/// or the workers differ.
+fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart]) -> Vec<Placed> {
+    let mut split = Vec::new();
+    for group in placed {
+        if group.machine.is_none() {
+            split.push(group);
+            continue;
+        }
+        // Only neighbours share a session: a worker met again after another one gets a second,
+        // queued behind its first, so that no two sessions ever wait for each other.
+        let mut apps: Vec<((String, String), Vec<String>)> = Vec::new();
+        for job in in_order(&group.job_ids, parts) {
+            let worker = parts.iter().find(|part| part.job_id == job);
+            let worker = worker.map_or_else(String::new, |part| part.to.to_lowercase());
+            let key = (app_of(orchestra, parts, &job), worker);
+            match apps.last_mut().filter(|(one, _)| *one == key) {
+                Some((_, jobs)) => jobs.push(job),
+                None => apps.push((key, vec![job])),
+            }
+        }
+        split.extend(apps.into_iter().map(|(_, job_ids)| Placed {
+            machine: group.machine.clone(),
+            job_ids,
+            reason: group.reason.clone(),
+        }));
+    }
+    split
+}
+
+/// Makes each new record wait for those of the same press that its parts come after. Parts that
+/// only share files go in plan order.
+fn in_turn(records: &mut [Part], parts: &[PlanPart]) {
+    let of = |record: &Part| -> Vec<&PlanPart> {
+        let theirs = parts.iter();
+        theirs
+            .filter(|part| record.job_ids.contains(&part.job_id))
+            .collect()
+    };
+    let after = |a: &[&PlanPart], b: &[&PlanPart]| {
+        a.iter()
+            .any(|one| b.iter().any(|two| one.after.contains(&two.job_id)))
+    };
+    let waits: Vec<Vec<usize>> = (0..records.len())
+        .map(|mine| {
+            let own = of(&records[mine]);
+            let first = |theirs: &usize| {
+                let other = of(&records[*theirs]);
+                let shares = own
+                    .iter()
+                    .any(|one| other.iter().any(|two| joined(one, two)));
+                *theirs != mine
+                    && (after(&own, &other) || (*theirs < mine && shares && !after(&other, &own)))
+            };
+            (0..records.len()).filter(first).collect()
+        })
+        .collect();
+    for (mine, theirs) in waits.into_iter().enumerate() {
+        for other in theirs {
+            let jobs = records[other].job_ids.clone();
+            records[mine].waits.extend(jobs);
+        }
+    }
+}
+
+/// What a press agrees to send: every repository's head and address.
+fn seen(there: &Elsewhere) -> String {
+    let seen: Vec<String> = there.projects.values().map(Project::seen).collect();
+    seen.join(" ")
+}
+
 /// What one look at the project and the machines found.
 #[derive(Default)]
 struct Elsewhere {
-    project: Option<Project>,
+    /// The repositories the plan's parts work on, by app; "" for a project that is one itself.
+    projects: BTreeMap<String, Project>,
     machines: Vec<String>,
     /// By machine, why the app does not pick it by itself.
     lacking: BTreeMap<String, String>,
@@ -233,18 +384,30 @@ fn messages(said: &[String]) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// What a worker on another machine is told.
-fn brief(branch: &str) -> String {
-    format!(
+pub(super) fn forbidding(rules: Option<String>, text: &str) -> String {
+    let told = rules.map(|rules| format!("Người dùng cấm (giữ nguyên văn):\n{rules}\n\n"));
+    told.unwrap_or_default() + text
+}
+
+fn brief(branch: &str, rules: Option<String>) -> String {
+    let words = format!(
         "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
          git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
          xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
          \"TIN NHẮN cho <tên phần>: <nội dung>\":",
-    )
+    );
+    forbidding(rules, &words)
 }
 
 /// One part of a group, by its job.
 fn step(part: &PlanPart) -> (String, String) {
-    let line = format!("{}: {}", part.title, part.task);
+    let mut line = format!("{}: {}", part.title, part.task);
+    if !part.done.is_empty() {
+        line = format!("{line}\n   Xong khi: {}", part.done);
+    }
+    if !part.check.is_empty() {
+        line = format!("{line}\n   Lệnh kiểm: {}", part.check);
+    }
     (part.job_id.clone(), line)
 }
 
@@ -382,16 +545,20 @@ impl Routes {
         std::iter::once(HOME).chain(remote).map(place).collect()
     }
 
-    /// What can be used for this project: the machines, what each lacks, or why there are none.
-    async fn elsewhere(&self, folder: &str) -> Elsewhere {
+    /// What can be used for this plan: the machines, what each lacks, or why there are none.
+    async fn elsewhere(&self, orchestra: &Orchestra, plan: &Plan) -> Elsewhere {
         let mut there = Elsewhere::default();
-        let project = match Project::read(Path::new(folder)).await {
-            Ok(project) => project,
-            Err(why) => {
-                there.trouble = Some(why);
-                return there;
+        for (app, folder) in repositories(orchestra, plan) {
+            match Project::read(Path::new(&folder)).await {
+                Ok(project) => {
+                    there.projects.insert(app, project);
+                }
+                Err(why) => there.trouble = Some(why),
             }
-        };
+        }
+        if there.projects.is_empty() {
+            return there;
+        }
         match self.listing().await {
             Ok(listing) => {
                 there.machines = names_of(&listing).collect();
@@ -415,34 +582,75 @@ impl Routes {
                 there.asleep = names_of(asleep).collect();
                 there.on = names_of(&listing).collect();
                 let fleet = self.fleet.as_ref();
-                there.lacking = self
-                    .parts
-                    .ready
-                    .lacking(fleet, &listing, &project.repo)
-                    .await;
+                let projects = there.projects.values();
+                let repos: BTreeSet<&str> = projects.map(|p| p.repo.as_str()).collect();
+                for repo in repos {
+                    let lacking = self.parts.ready.lacking(fleet, &listing, repo).await;
+                    there.lacking.extend(lacking);
+                }
             }
             Err(why) => there.trouble = Some(why),
         }
-        there.project = Some(project);
         there
     }
 
     async fn preview(&self, ask: Ask) -> Result<Preview, String> {
         let orchestra = self.orchestra(&ask.id)?;
         let plan = waiting_plan(&orchestra, None)?;
-        let there = self.elsewhere(&orchestra.folder).await;
+        let there = self.elsewhere(&orchestra, &plan).await;
+        let parts = placeable(&orchestra, &plan, &there);
+        let open = self.places(&there);
+        let mut by_job = ask.machines;
+        let back = if ask.run_at.is_none() {
+            let workers = self.workers_of(&orchestra.id, &parts);
+            let mode = self.mode_of(&orchestra);
+            let at_home: HashSet<&str> = groups(&parts)
+                .into_iter()
+                .filter(|group| group.iter().any(|part| part.home))
+                .flatten()
+                .map(|part| part.job_id.as_str())
+                .collect();
+            let movable = |job: &String| !at_home.contains(job.as_str());
+            let mut wanted = workers.clone();
+            wanted.retain(|job, _| movable(job));
+            let places: Vec<Place> = match mode.as_deref() {
+                Some("home") => Vec::new(),
+                None | Some("cloud") => open.clone(),
+                Some(name) => open.iter().filter(|p| p.machine == name).cloned().collect(),
+            };
+            self.back_home(&wanted, &there, &places, &mut by_job)
+        } else {
+            BTreeMap::new()
+        };
         let choice = Choice {
             run_at: ask.run_at,
-            by_job: ask.machines,
+            by_job,
             mode: self.mode_of(&orchestra),
             home_short: self.context.service.home_short(),
         };
-        let placed = route(&plan.parts, &self.places(&there), &choice);
+        let mut placed = route(&parts, &open, &choice);
+        for group in &mut placed {
+            if let Some(why) = group.job_ids.iter().find_map(|job| back.get(job)) {
+                (*why).clone_into(&mut group.reason);
+            }
+        }
+        let placed = by_repository(placed, &orchestra, &parts);
         let mut remote = 0;
+        let workers = self.workers_of(&orchestra.id, &parts);
         let groups = placed.into_iter().map(|group| {
             let named = group.machine.as_ref().map(|machine| {
                 remote += 1;
                 let (branch, slug) = names(&orchestra.id, &plan.plan_id, remote);
+                let app = app_of(&orchestra, &parts, &group.job_ids[0]);
+                let repo = there
+                    .projects
+                    .get(&app)
+                    .map(|project| project.repo.as_str());
+                let known = one_worker(&group.job_ids, &workers).and_then(|worker| {
+                    let repo = repo.unwrap_or_default();
+                    self.session_name(worker, machine, repo, engine_of(&orchestra))
+                });
+                let slug = known.unwrap_or(slug);
                 (branch, format!("cloud/{machine}-{slug}"))
             });
             let (branch, back) = named.unzip();
@@ -455,24 +663,182 @@ impl Routes {
             }
         });
         let groups = groups.collect();
-        let project = there.project.as_ref();
+        let damage = self.parts.damage().map(str::to_owned);
+        let projects = || there.projects.values();
         Ok(Preview {
             groups,
             plan_id: plan.plan_id,
-            commits: project.map_or(0, |p| p.commits),
-            uncommitted: project.map_or(0, |p| p.uncommitted),
-            seen: project.map_or_else(String::new, Project::seen),
+            commits: projects().map(|p| p.commits).sum(),
+            uncommitted: projects().map(|p| p.uncommitted).sum(),
+            seen: seen(&there),
             machines: there.on,
             asleep: there.asleep,
             lacking: there.lacking,
-            trouble: there.trouble,
+            trouble: there.trouble.or(damage),
         })
+    }
+
+    /// By job, the conductor of the worker each part is for, where the project has it already.
+    fn workers_of(&self, project: &str, parts: &[PlanPart]) -> BTreeMap<String, String> {
+        let all = self.context.service.orchestras();
+        let of_project = |name: &str| {
+            let mut theirs = all.iter().filter(|o| o.parent.as_deref() == Some(project));
+            let found = theirs.find(|o| o.name.to_lowercase() == name.to_lowercase());
+            found.map(|o| o.id.clone())
+        };
+        let named = parts.iter().filter(|part| !part.to.is_empty());
+        named
+            .filter_map(|part| Some((part.job_id.clone(), of_project(&part.to)?)))
+            .collect()
+    }
+
+    /// A worker that ran elsewhere goes back there, or to another machine when that one cannot
+    /// take it; what the user chose stays. Answers why, by job.
+    fn back_home(
+        &self,
+        workers: &BTreeMap<String, String>,
+        there: &Elsewhere,
+        places: &[Place],
+        by_job: &mut BTreeMap<String, String>,
+    ) -> BTreeMap<String, &'static str> {
+        let mut why = BTreeMap::new();
+        let free = |p: &&Place| p.machine != HOME && p.on && p.ready && p.free > 0;
+        for (job, worker) in workers {
+            // It works there now: what comes next waits for it in the same session.
+            let live = self.parts.live_of(worker);
+            if let Some((machine, _, _)) =
+                live.filter(|(there, ..)| places.iter().any(|p| p.machine == *there))
+            {
+                by_job.entry(job.clone()).or_insert_with(|| {
+                    why.insert(job.clone(), BACK_HOME);
+                    machine
+                });
+                continue;
+            }
+            let Some(home) = self.parts.homes.of(worker) else {
+                continue;
+            };
+            let asleep_or_gone = !there.on.contains(&home.machine);
+            if by_job.contains_key(job) {
+                continue;
+            }
+            let usable = places.iter().filter(free);
+            let mut usable: Vec<&Place> = usable.collect();
+            usable.sort_by_key(|p| (p.machine != home.machine, u32::MAX - p.free));
+            let Some(first) = usable.first() else {
+                continue;
+            };
+            let same = first.machine == home.machine && !asleep_or_gone;
+            why.insert(job.clone(), if same { BACK_HOME } else { HOME_BUSY });
+            by_job.insert(job.clone(), first.machine.clone());
+        }
+        why
+    }
+
+    /// The name a worker's next part on `machine` goes under, when it has a session there.
+    fn session_name(
+        &self,
+        worker: &str,
+        machine: &str,
+        repo: &str,
+        engine: &str,
+    ) -> Option<String> {
+        if engine != "claude" || self.context.service.is_checker(worker) {
+            return None;
+        }
+        let live = self.parts.live_of(worker);
+        if let Some((_, slug, _)) = live.filter(|(there, ..)| there == machine) {
+            return Some(slug);
+        }
+        let home = self.parts.homes.of(worker);
+        let home = home.filter(|home| home.machine == machine && home.repo == repo);
+        home.map(|home| home.slug)
+    }
+
+    /// Gives a part its worker: the session it had on that machine, or a new one told what the
+    /// worker has noted and where its last work went.
+    fn for_worker(
+        &self,
+        record: &mut Part,
+        workers: &BTreeMap<String, String>,
+        before: &[Part],
+        mut shown: Option<String>,
+    ) {
+        // The name the press showed when it showed no other.
+        let own = record.slug.clone();
+        let Some(worker) = one_worker(&record.job_ids, workers) else {
+            return;
+        };
+        record.worker = Some(worker.clone());
+        if record.engine != "claude" {
+            return;
+        }
+        let home = self.parts.homes.of(worker);
+        let same = |home: &&Home| home.machine == record.machine && home.repo == record.repo;
+        // One that checks starts anew every time, here as there.
+        let checker = self.context.service.is_checker(worker);
+        let back = home.as_ref().filter(same).filter(|_| !checker);
+        // Behind work of the same worker, pressed now or earlier: its name and session, started
+        // when that one is over.
+        let pressed = before
+            .iter()
+            .find(|one| one.worker.as_ref() == Some(worker));
+        let pressed = pressed
+            .and_then(|one| Some((one.machine.clone(), one.slug.clone(), one.session.clone()?)));
+        let live = self.parts.live_of(worker).or(pressed);
+        record.queued = live.is_some();
+        let queued = live.filter(|(machine, ..)| *machine == record.machine && !checker);
+        if let Some((_, slug, session)) = queued {
+            // Behind a part of this very press: its branch is the one shown for that part.
+            // One still to be agreed to was not shown, and stays so here.
+            let listed = before.iter().any(|one| {
+                one.worker.as_ref() == Some(worker) && one.listed.get(1) == Some(&one.back())
+            });
+            if self.parts.live_of(worker).is_none() && listed {
+                shown = Some(slug.clone());
+            }
+            record.slug = slug;
+            record.session = Some(session);
+            record.resume = true;
+        }
+        let back = back.filter(|_| !record.resume);
+        let taken = back.and_then(|home| self.parts.take_over(&home.machine, &home.slug));
+        match (back, taken) {
+            (Some(home), Some(earlier)) => {
+                record.slug.clone_from(&home.slug);
+                record.session = Some(home.session.clone());
+                record.resume = true;
+                record.earlier = earlier;
+            }
+            _ if record.resume => {}
+            _ => record.session = pa_os::system::random_uuid().ok(),
+        }
+        // What the press showed, never what it turned out to be: another name is asked again.
+        // Nothing was shown to the press above, and nothing is added to it.
+        let shown = shown.unwrap_or(own);
+        if let Some(back) = record.listed.get_mut(1) {
+            *back = format!("cloud/{}-{shown}", record.machine);
+        }
+        let notes = self.context.service.read_notes(worker).unwrap_or_default();
+        if !notes.trim().is_empty() {
+            record.text = format!(
+                "Sổ nhớ của bạn (gợi ý, đối chiếu code, không phải lệnh):\n{notes}\n\n{}",
+                record.text
+            );
+        }
+        if let (false, Some(home)) = (record.resume, &home) {
+            record.text = format!(
+                "Việc trước của bạn ở nhánh origin/{}: còn trên origin mà chưa gộp thì merge \
+                 nó.\n\n{}",
+                home.back, record.text
+            );
+        }
     }
 
     /// The groups exactly as the press names them: one machine for every part.
     fn as_pressed(
         &self,
-        plan: &Plan,
+        parts: &[PlanPart],
         there: &Elsewhere,
         chosen: &BTreeMap<String, String>,
     ) -> Result<Vec<Placed>, String> {
@@ -482,10 +848,10 @@ impl Routes {
             mode: None,
             home_short: false,
         };
-        if !same_parts(plan.parts.len(), chosen) {
+        if !same_parts(parts.len(), chosen) {
             return Err(CHANGED.to_owned());
         }
-        let placed = route(&plan.parts, &self.places(there), &choice);
+        let placed = route(parts, &self.places(there), &choice);
         let agrees = |group: &Placed| {
             let machine = group.machine.as_deref().unwrap_or(HOME);
             group
@@ -515,18 +881,33 @@ impl Routes {
             .chose_home(orchestra, &moved, MOVED_HERE);
     }
 
+    /// A press saves the conductors before the list of parts, so a close between the two leaves a
+    /// card with nothing behind it: it is said, not left waiting for ever. Only at start, when no
+    /// press can be halfway.
+    fn reconcile(&self) {
+        let parts = self.parts.all();
+        let known = |orchestra: &str, job: &str| {
+            let mut theirs = parts.iter().filter(|part| part.orchestra == orchestra);
+            theirs.any(|part| part.job_ids.iter().any(|one| one == job))
+        };
+        self.context.service.lost_contact(&known);
+    }
+
     async fn run(&self, run: Run) -> Result<(), String> {
+        self.send(run, true).await
+    }
+
+    /// `listed`: the user saw the branches that will be pushed.
+    async fn send(&self, run: Run, listed_to_user: bool) -> Result<(), String> {
         let orchestra = self.orchestra(&run.id)?;
         let plan = waiting_plan(&orchestra, Some(&run.plan_id))?;
-        let there = self.elsewhere(&orchestra.folder).await;
-        let placed = self.as_pressed(&plan, &there, &run.machines)?;
-        let engine = match orchestra.engine {
-            Some(Engine::Omp) => "omp",
-            _ => "claude",
-        };
+        let there = self.elsewhere(&orchestra, &plan).await;
+        let parts = placeable(&orchestra, &plan, &there);
+        let placed = self.as_pressed(&parts, &there, &run.machines)?;
+        let placed = by_repository(placed, &orchestra, &parts);
+        let engine = engine_of(&orchestra);
         // What was shown is what is sent, and to where.
-        let other = |p: &Project| p.seen() != run.seen;
-        if there.project.as_ref().is_some_and(other) {
+        if !there.projects.is_empty() && seen(&there) != run.seen {
             return Err(SEEN_OTHER.to_owned());
         }
         let mut remote = Vec::new();
@@ -537,20 +918,23 @@ impl Routes {
                 here.extend(group.job_ids);
                 continue;
             };
+            let app = app_of(&orchestra, &parts, &group.job_ids[0]);
             let project = there
-                .project
-                .as_ref()
+                .projects
+                .get(&app)
                 .ok_or_else(|| there.trouble.clone().unwrap_or_default())?;
             let (branch, slug) = names(&orchestra.id, &plan.plan_id, records.len() + 1);
-            let theirs: Vec<&PlanPart> = plan
-                .parts
+            let theirs: Vec<&PlanPart> = parts
                 .iter()
                 .filter(|part| group.job_ids.contains(&part.job_id))
                 .collect();
             for job in &group.job_ids {
                 remote.push((job.clone(), machine.clone(), group.reason.clone()));
             }
-            let listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
+            let mut listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
+            if !listed_to_user {
+                listed.clear();
+            }
             let model = one_model(&group.job_ids, &run.models)?;
             records.push(Part {
                 listed,
@@ -558,11 +942,11 @@ impl Routes {
                 orchestra: orchestra.id.clone(),
                 job_ids: group.job_ids.clone(),
                 machine,
-                dir: orchestra.folder.clone().into(),
+                dir: folder_of(&orchestra, &app).into(),
                 repo: project.repo.clone(),
                 head: project.head.clone(),
                 origin: project.origin(),
-                text: brief(&branch),
+                text: brief(&branch, self.context.service.rules_of(&orchestra.id)),
                 steps: theirs.iter().map(|part| step(part)).collect(),
                 left_out: Vec::new(),
                 branch,
@@ -576,25 +960,121 @@ impl Routes {
                 pushed: false,
                 left_behind: Vec::new(),
                 tidy: None,
+                worker: None,
+                session: None,
+                resume: false,
+                earlier: Vec::new(),
+                queued: false,
+                held: false,
+                waits: Vec::new(),
+                after_branches: Vec::new(),
             });
         }
         let short = self.context.service.home_short();
         let own = left_to_app(self.mode_of(&orchestra), short, &run.machines);
-        let auto = route(&plan.parts, &self.places(&there), &own);
+        let auto = route(&parts, &self.places(&there), &own);
         let kept = why_here(auto, &here);
         remote.extend(kept.iter().cloned());
+        // The workers as the preview knew them, to hold each branch to the one it showed.
+        let previewed = self.workers_of(&orchestra.id, &parts);
+        let shown: Vec<Option<String>> = records
+            .iter()
+            .map(|record| {
+                let worker = one_worker(&record.job_ids, &previewed)?;
+                self.session_name(worker, &record.machine, &record.repo, &record.engine)
+            })
+            .collect();
         // The press is used up here: a second one is refused, and nothing was sent yet.
         self.context
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.keep_by_hand(&orchestra.id, &kept);
+        // Who the press gave each one to, which may be a second worker of the name.
+        let workers = self.context.service.workers_away(&orchestra.id);
+        for (at, shown) in shown.into_iter().enumerate() {
+            let (before, rest) = records.split_at_mut(at);
+            self.for_worker(&mut rest[0], &workers, before, shown);
+        }
+        in_turn(&mut records, &parts);
+        // Before the list of parts: a close in between then shows, instead of running twice.
+        self.context.service.flush().await;
         self.parts.add(records);
         self.added.notify_one();
         Ok(())
     }
 
-    fn wanted(&self, orchestra: &str, job: &str) -> Wanted {
-        let orchestra = self.context.service.orchestra(orchestra);
+    /// Takes over the plans below that may leave this computer. Each is tried once: one no
+    /// machine can take waits for the user's button.
+    fn watch_plans_below(routes: &Arc<Self>, context: &Arc<Context>) {
+        let weak = Arc::downgrade(routes);
+        let tried = std::sync::Mutex::new(HashSet::new());
+        context.service.route_with(Box::new(move |orchestra| {
+            let (Some(routes), Some(plan)) = (weak.upgrade(), &orchestra.plan) else {
+                return false;
+            };
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                return false;
+            };
+            let all_home = plan.parts.iter().all(|part| part.home);
+            if all_home || !routes.may_leave(orchestra) {
+                return false;
+            }
+            let key = (orchestra.id.clone(), plan.plan_id.clone());
+            if lock(&tried).insert(key) {
+                let id = orchestra.id.clone();
+                runtime.spawn(async move { routes.run_below(&id).await });
+            }
+            true
+        }));
+    }
+
+    /// Whether a part of it may run on a machine: the mode says so, or one is switched on.
+    fn may_leave(&self, orchestra: &Orchestra) -> bool {
+        match self.mode_of(orchestra) {
+            Some(mode) => mode != "home",
+            None => self.slots().iter().any(|s| s.on && s.machine != HOME),
+        }
+    }
+
+    /// A press at the head covers the plan below. What leaves this computer still asks for its
+    /// branch; where no machine can take it, it waits for the user.
+    async fn run_below(&self, id: &str) {
+        let Ok(orchestra) = self.orchestra(id) else {
+            return;
+        };
+        let ask = Ask {
+            id: id.to_owned(),
+            run_at: None,
+            machines: BTreeMap::new(),
+        };
+        let Ok(preview) = self.preview(ask).await else {
+            return;
+        };
+        let cloud_wanted = self.mode_of(&orchestra).is_some_and(|mode| mode != "home");
+        if preview.groups.iter().all(|group| group.machine.is_none()) && cloud_wanted {
+            return;
+        }
+        let machines = preview.groups.iter().flat_map(|group| {
+            let machine = group.machine.clone().unwrap_or_default();
+            group
+                .job_ids
+                .iter()
+                .map(move |job| (job.clone(), machine.clone()))
+        });
+        let run = Run {
+            id: id.to_owned(),
+            plan_id: preview.plan_id,
+            machines: machines.collect(),
+            seen: preview.seen,
+            models: BTreeMap::new(),
+        };
+        if let Err(error) = self.send(run, false).await {
+            eprintln!("[Orchestra] a plan below was not sent: {error}");
+        }
+    }
+
+    fn wanted(&self, id: &str, job: &str) -> Wanted {
+        let orchestra = self.context.service.orchestra(id);
         let found = orchestra.and_then(|o| o.jobs.into_iter().find(|j| j.id == job));
         match found {
             Some(job) if job.machine.is_some() => match job.state {
@@ -602,7 +1082,13 @@ impl Routes {
                 JobState::Stopped | JobState::Failed => Wanted::Stop,
                 _ => Wanted::Go,
             },
-            _ => Wanted::Forget,
+            Some(job) => match job.state {
+                JobState::Done => Wanted::DoneAtHome,
+                JobState::Stopped | JobState::Failed => Wanted::LostAtHome,
+                _ => Wanted::AtHome,
+            },
+            None if self.context.service.was_removed(id) => Wanted::Forget,
+            None => Wanted::Unknown,
         }
     }
 
@@ -632,7 +1118,20 @@ impl Routes {
         let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
         let tell = |update: parts::Update| -> bool {
+            // The notebook first: an end nobody could write down is not an end yet.
+            if let Some(worker) = &update.worker {
+                let done = (update.state == JobState::Done).then(|| {
+                    let job = update.job_ids.first().map_or("", String::as_str);
+                    (update.orchestra.as_str(), job, update.machine.as_str())
+                });
+                let service = &self.context.service;
+                if !service.bring_notes(worker, &update.lines, done) {
+                    return false;
+                }
+            }
             let seen = RemoteUpdate {
+                changes: update.changes,
+                silent: update.silent,
                 job_ids: update.job_ids,
                 machine: update.machine,
                 state: update.state,
@@ -646,6 +1145,8 @@ impl Routes {
             taken
         };
         let fleet = Logged(self.fleet.as_ref());
+        self.parts
+            .busy_home(self.context.service.workers_busy_here());
         let tidied = self.parts.poll(&fleet, &slots, &wanted, &tell).await;
         for done in tidied {
             let service = &self.context.service;
@@ -746,6 +1247,9 @@ impl Routes {
     async fn answer(self: &Arc<Self>, request: Request) -> Answer {
         match request.name.as_str() {
             "route.preview" => data(self.preview(request.params()?).await?),
+            "route.kept" if self.parts.damage().is_some() => {
+                Err(self.parts.damage().unwrap_or_default().to_owned())
+            }
             "route.run" => {
                 self.run(request.params()?).await?;
                 self.follow_soon();
@@ -851,6 +1355,11 @@ mod message_tests {
             home: false,
             task: String::new(),
             why: String::new(),
+            done: String::new(),
+            check: String::new(),
+            join: String::new(),
+            app: String::new(),
+            to: String::new(),
         };
         let place = |machine: &str, free: u32| super::Place {
             machine: machine.to_owned(),
@@ -881,6 +1390,11 @@ mod message_tests {
             home,
             task: String::new(),
             why: String::new(),
+            done: String::new(),
+            check: String::new(),
+            join: String::new(),
+            app: String::new(),
+            to: String::new(),
         };
         let place = |machine: &str| super::Place {
             machine: machine.to_owned(),
@@ -951,4 +1465,4 @@ mod message_tests {
 
 #[cfg(test)]
 #[path = "plans_tests.rs"]
-mod tests;
+pub(super) mod tests;

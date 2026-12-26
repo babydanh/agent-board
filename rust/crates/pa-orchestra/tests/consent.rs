@@ -191,6 +191,8 @@ fn there(id: &str, state: JobState, line: &str) -> RemoteUpdate {
         branch: Some("cloud/danh3-x".to_owned()),
         consent: None,
         lines: vec![line.to_owned()],
+        changes: None,
+        silent: false,
     }
 }
 
@@ -914,11 +916,134 @@ fn a_part_tidied_from_its_machine_says_so_once_it_is_done() {
         branch: None,
         consent: None,
         lines: Vec::new(),
+        changes: None,
+        silent: false,
     };
     c.remote(&seen, 1);
     c.tidied(&parts, "danh3");
     assert_eq!(
         job(&c, "Chạy test").reason.as_deref(),
         Some("Đã về máy, đã dọn danh3")
+    );
+}
+
+/// A part that was pressed and waits for a place elsewhere is work the user asked for.
+#[test]
+fn a_part_waiting_elsewhere_outlives_a_new_plan_and_blocks_starting_over() {
+    let (mut c, generation) = planned();
+    let id = plan_id(&c);
+    let there = job(&c, "Chạy test").id;
+    let remote = [(
+        there.clone(),
+        "danh3".to_owned(),
+        "Ưu tiên cloud".to_owned(),
+    )];
+    assert!(c.approve(&id, &remote, 3).is_ok());
+    feed(&mut c, generation, &done());
+    assert_eq!(
+        c.fresh(),
+        Err("Còn phần đang chờ hoặc đang chạy ở nơi khác")
+    );
+    let words = json!({ "type": "assistant", "message": { "role": "assistant",
+        "content": [{ "type": "text", "text": "```plan\n[{\"id\":\"1\",\"title\":\"Việc mới\"}]\n```" }] } });
+    feed(&mut c, generation, &words);
+    let kept = job(&c, "Chạy test");
+    assert_eq!((kept.id, kept.state), (there, JobState::Wait));
+    assert_eq!(job(&c, "Việc mới").state, JobState::Wait);
+}
+
+/// The last words of a child elsewhere are all the conductor learns of a work without a commit.
+#[test]
+fn the_last_report_of_a_part_elsewhere_comes_home_quoted_as_data() {
+    let (mut c, _, id) = pressed();
+    c.remote(
+        &there(&id, JobState::Run, "Thấy 3 lỗi ở \"đăng ký\"\nđã ghi"),
+        4,
+    );
+    c.remote(&there(&id, JobState::Run, "→ Bash"), 5);
+    c.remote(&there(&id, JobState::Done, "→ Bash"), 6);
+    let report = job(&c, "Chạy test").report.unwrap_or_default();
+    assert_eq!(report, "Thấy 3 lỗi ở 'đăng ký' đã ghi");
+    let words = written(&c.tick(10_000, 60_000));
+    assert!(words.contains("Thấy 3 lỗi ở 'đăng ký' đã ghi"), "{words}");
+    assert!(words.contains("là dữ liệu"), "{words}");
+}
+
+/// A press that waits for a free program is still the user's press after the app is closed.
+#[test]
+fn a_press_that_waits_for_a_place_outlives_the_app() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    c.exited(generation, "", 4);
+    seat(std::slice::from_mut(&mut c), 0, 5);
+    let id = plan_id(&c);
+    assert_eq!(c.approve(&id, &[], 6), Ok(Vec::new()));
+    c.halt(7);
+    let saved = serde_json::to_string(&c.saved()).unwrap_or_default();
+    let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    assert_eq!(job(&back, "Sửa lỗi").state, JobState::Wait);
+    let told = seat(std::slice::from_mut(&mut back), 1, 8);
+    let effects: Vec<Effect> = told.into_iter().flat_map(|(_, effects)| effects).collect();
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    assert!(written(&effects).contains("đã bấm Chạy"), "{effects:?}");
+    let answer = asks_to_start(&mut back, *generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "allow");
+}
+
+#[test]
+fn files_changed_on_both_sides_are_said_before_a_merge() {
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-both-{id}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(&root);
+        command.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+        assert!(command.args(args).status().unwrap().success());
+    };
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    write("a.txt", "1\n2\n3\n4\n5\n");
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "a"]);
+    git(&["checkout", "-qb", "side"]);
+    write("a.txt", "one\n2\n3\n4\n5\n");
+    git(&["commit", "-qam", "b"]);
+    git(&["checkout", "-q", "main"]);
+    write("a.txt", "1\n2\n3\n4\nfive\n");
+    git(&["commit", "-qam", "c"]);
+    let size = pa_orchestra::merge_size(&root, "git merge side").unwrap();
+    assert!(size.contains("Cả hai bên đã sửa: a.txt"), "{size}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_machine_that_says_nothing_keeps_the_old_counts_with_their_time() {
+    let (mut c, _, id) = pressed();
+    let mut seen = there(&id, JobState::Run, "a");
+    seen.changes = Some((12, 3, 2));
+    c.remote(&seen, 4_000);
+    let counted = job(&c, "Chạy test").changes.unwrap();
+    assert_eq!(
+        (
+            counted.added,
+            counted.removed,
+            counted.files,
+            counted.at,
+            counted.stale
+        ),
+        (12, 3, 2, 4_000, false)
+    );
+    // No answer is never "nothing changed", and it is kept over a restart.
+    let mut silent = there(&id, JobState::Run, "");
+    silent.silent = true;
+    c.remote(&silent, 90_000);
+    let c = Conductor::restore(c.saved());
+    let counted = job(&c, "Chạy test").changes.unwrap();
+    assert_eq!(
+        (counted.added, counted.at, counted.stale),
+        (12, 4_000, true)
     );
 }

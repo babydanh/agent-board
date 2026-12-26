@@ -13,13 +13,15 @@ import { drafts, sendDraft } from './conductorDrafts.js';
 interface Props {
   id: string;
   name: string;
+  /** The head conductor, whose face is its own. */
+  head?: boolean;
   /** Resolves with whether it went, and why not. */
   send: (text: string) => Promise<{ ok: boolean; message?: string }>;
   onOpen: () => void;
   onOther: () => void;
 }
 
-export function ConductorDock({ id, name, send, onOpen, onOther }: Props) {
+export function ConductorDock({ id, name, head, send, onOpen, onOther }: Props) {
   const [text, setTyped] = useState(() => drafts.get(id) ?? '');
   const setText = (words: string) => {
     drafts.set(id, words);
@@ -45,7 +47,7 @@ export function ConductorDock({ id, name, send, onOpen, onOther }: Props) {
         style={{ '--face-hue': sessionFaceHue(id) } as CSSProperties}
         onClick={onOpen}
       >
-        <SessionFace mood="idle" hue={sessionFaceHue(id)} />
+        <SessionFace mood="idle" hue={sessionFaceHue(id)} variant={head ? 'head' : undefined} />
         <span>{name}</span>
       </button>
       <button type="button" className="cv-other" aria-label="Nhắn phiên khác" onClick={onOther}>

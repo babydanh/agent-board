@@ -14,7 +14,7 @@ import {
   treeNote,
   trunkX,
 } from '../src/company/canvas/tree/treeGeometry.js';
-import { lastWorked, treeRepos } from '../src/company/canvas/tree/treeRepos.js';
+import { lastWorked, projectFolders, treeRepos } from '../src/company/canvas/tree/treeRepos.js';
 
 const branch = (name: string, parent?: string, files = 0): OrchestraTreeBranch => ({
   name,
@@ -340,5 +340,16 @@ describe('the leaves of the stem', () => {
       {},
     );
     expect(tree.leaves.filter((leaf) => leaf.branch.name === 'stem')).toHaveLength(30);
+  });
+});
+
+describe('the folders of projects', () => {
+  it('leaves out the empty folder the head conductor runs in', () => {
+    const folders = projectFolders([
+      { folder: '/work/a', role: 'worker' },
+      { folder: '/home/.pixel-agents/orchestra-head', role: 'lead' },
+      { folder: '/work/b' },
+    ]);
+    expect(folders).toEqual(['/work/a', '/work/b']);
   });
 });

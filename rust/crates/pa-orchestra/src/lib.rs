@@ -7,6 +7,7 @@
 mod accounts;
 pub mod conductor;
 pub mod contract;
+mod copies;
 mod defaults;
 mod git;
 mod job;
@@ -17,12 +18,13 @@ mod plan;
 mod process;
 mod prompt;
 mod question;
+pub mod redact;
 pub mod service;
 pub mod store;
 pub mod wire;
 
 pub mod tools;
-pub use conductor::RemoteUpdate;
+pub use conductor::{RemoteUpdate, ask_notes_at_end};
 
 /// The list and size of what the `git merge` in `command` would bring into `folder`.
 #[must_use]
@@ -31,4 +33,4 @@ pub fn merge_size(folder: &std::path::Path, command: &str) -> Option<String> {
 }
 pub use git::repository;
 pub use job::{Child, Made};
-pub use process::is_parents_variable;
+pub use process::{NARROW_FLAGS, guard_settings, is_parents_variable};

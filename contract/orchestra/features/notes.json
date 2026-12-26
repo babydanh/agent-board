@@ -1,0 +1,20 @@
+{
+  "requests": {
+    "notes.read": {
+      "params": {
+        "id": "o1"
+      },
+      "reply": {
+        "text": "## Đã quyết\nDùng pnpm"
+      }
+    },
+    "notes.write": {
+      "params": {
+        "id": "o1",
+        "text": ""
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

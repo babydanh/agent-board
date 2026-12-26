@@ -25,6 +25,9 @@ pub struct Content {
     pub next: u64,
     /// The conductors.
     pub orchestras: Vec<Saved>,
+    /// Conductors the user removed: what they had elsewhere may be closed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
     /// Worktrees of conductors that are gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<Made>,

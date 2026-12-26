@@ -60,6 +60,15 @@ pub fn title_of(text: &str) -> String {
     clip(&words.join(" ").replace('"', "'"), MAX_TITLE_BYTES)
 }
 
+/// A child's words as one line that cannot close its quote, capped.
+pub(crate) fn report_of(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    clip(&words.join(" ").replace('"', "'"), MAX_LINE_BYTES)
+}
+
 /// A job and what the wire does not show.
 #[derive(Debug)]
 pub struct Entry {
@@ -111,6 +120,9 @@ impl Entry {
             after,
             state: JobState::Wait,
             tail: Vec::new(),
+            to: None,
+            report: None,
+            changes: None,
             ask: None,
             started_at: None,
             ended_at: None,
@@ -140,6 +152,18 @@ impl Entry {
         if let Some(why) = why {
             self.wire.error = Some(clip(why, TAIL_BYTES));
         }
+    }
+
+    /// Whether another conductor or machine has it and it is not over: the user pressed for it,
+    /// and nothing but the user's stop takes it away.
+    pub fn is_away(&self) -> bool {
+        (self.wire.machine.is_some() || self.wire.to.is_some()) && !self.over()
+    }
+
+    /// Whether it has ended, one way or another.
+    pub fn over(&self) -> bool {
+        use JobState::{Done, Failed, Stopped};
+        matches!(self.wire.state, Done | Failed | Stopped)
     }
 
     pub fn end(&mut self, state: JobState, now: i64) {

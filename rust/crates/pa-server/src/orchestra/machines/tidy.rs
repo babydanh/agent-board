@@ -109,10 +109,19 @@ async fn merged_tip(part: &Part) -> Result<String, &'static str> {
         "origin",
         &refspec,
     ];
-    let fetched = git(&part.dir, &fetch).await;
-    fetched.ok_or(NO_BRANCH)?;
-    let tip = git(&part.dir, &["rev-parse", "--verify", &tracking]).await;
-    let tip = tip.ok_or(NO_BRANCH)?;
+    let tip = if git(&part.dir, &fetch).await.is_some() {
+        let tip = git(&part.dir, &["rev-parse", "--verify", &tracking]).await;
+        tip.ok_or(NO_BRANCH)?
+    } else {
+        // Work without a commit pushes nothing back: it stands where it was sent. The machine
+        // still says no when it holds a commit of its own.
+        let full = format!("refs/heads/{back}");
+        let there = git(&part.dir, &["ls-remote", "origin", &full]).await;
+        if there != Some(String::new()) {
+            return Err(NO_BRANCH);
+        }
+        part.head.clone()
+    };
     for commit in [&tip, &part.head] {
         let inside = git(&part.dir, &["merge-base", "--is-ancestor", commit, "HEAD"]).await;
         inside.ok_or(NOT_MERGED)?;
@@ -181,9 +190,12 @@ async fn size(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy) -> bool {
 
 /// Removes what a done part left on origin, after its machine.
 async fn clear_origin(part: &Part, tip: String) -> Result<(), String> {
-    for (branch, commit) in [(part.back(), tip), (part.branch.clone(), part.head.clone())] {
-        let ours = part.listed.contains(&branch);
-        if ours && !delete_branch(&part.dir, &branch, &commit).await {
+    let mine = [(part.back(), tip), (part.branch.clone(), part.head.clone())];
+    let mine = mine
+        .into_iter()
+        .filter(|(branch, _)| part.listed.contains(branch));
+    for (branch, commit) in mine.chain(part.earlier.clone()) {
+        if !delete_branch(&part.dir, &branch, &commit).await {
             return Err(format!(
                 "Còn nhánh {branch} trên origin: đã đổi hoặc chưa xoá được"
             ));

@@ -417,8 +417,9 @@ impl CloudControl {
         Ok(())
     }
 
-    /// `createTask`: `cloud-giao [--engine omp] [--model m] <repo> <slug> <machine>`, the prompt
-    /// on stdin.
+    /// `createTask`: `cloud-giao [--engine omp] [--model m] [--session|--resume id] <repo> <slug>
+    /// <machine>`, the prompt on stdin.
+    #[expect(clippy::too_many_arguments, reason = "one per value of the fleet call")]
     pub(crate) async fn create_task(
         &self,
         machine: &str,
@@ -427,7 +428,17 @@ impl CloudControl {
         prompt: &str,
         engine: &Value,
         model: &Value,
+        session: &Value,
     ) -> Result<String, FleetError> {
+        // A worker's session: `{ "id", "resume" }`; null for a part nobody comes back to.
+        let session = match session["id"].as_str() {
+            Some(id) if is_task_session(id) => {
+                let resume = session["resume"] == true;
+                Some((if resume { "--resume" } else { "--session" }, id))
+            }
+            None if session.is_null() => None,
+            _ => return Err(FleetError::bad_input("invalid task")),
+        };
         let model = match model.as_str() {
             Some(name) if is_task_model(name) => Some(name),
             None if model.is_null() => None,
@@ -467,6 +478,9 @@ impl CloudControl {
         if let Some(model) = model {
             argv.extend(["--model", model]);
         }
+        if let Some((flag, id)) = session {
+            argv.extend([flag, id]);
+        }
         argv.extend([repo, slug, machine]);
         let answer = self
             .launcher
@@ -474,14 +488,20 @@ impl CloudControl {
             .await;
         if answer.code != 0 || !ok_line(&answer.stdout) {
             let said = last_said(&answer);
-            if engine != "claude"
+            // Only an old script takes a flag for the name of a repository.
+            if (engine != "claude" || session.is_some())
                 && answer.code == 2
                 && said
                     .as_deref()
                     .is_some_and(|said| said.starts_with("Repo phai la"))
             {
+                let what = if session.is_some() {
+                    "mở lại phiên"
+                } else {
+                    engine
+                };
                 return Err(FleetError::failed(format!(
-                    "Máy {machine} chưa hỗ trợ {engine}: cloud-giao còn bản cũ, cần đẩy bản mới (fleet/cloud-giao) lên máy bằng dong-bo-cloud"
+                    "Máy {machine} chưa hỗ trợ {what}: cloud-giao còn bản cũ, cần đẩy bản mới (fleet/cloud-giao) lên máy bằng dong-bo-cloud"
                 )));
             }
             return Err(FleetError::failed(
@@ -923,7 +943,7 @@ impl CloudControl {
         machine: &str,
         slug: &str,
         offset: u64,
-    ) -> Result<(u64, String, String), FleetError> {
+    ) -> Result<Tail, FleetError> {
         if !is_machine(machine) || !is_task_slug(slug) {
             return Err(FleetError::bad_input("invalid task"));
         }
@@ -943,7 +963,13 @@ impl CloudControl {
         let answer = self.run(&argv, &home, None).await;
         let parsed = answer.stdout.split_once('\n').and_then(|(head, text)| {
             let (from, status) = head.strip_prefix("FROM ")?.split_once(' ')?;
-            Some((from.parse().ok()?, text.to_owned(), status.to_owned()))
+            let (changes, text) = counted(text);
+            Some(Tail {
+                from: from.parse().ok()?,
+                text: text.to_owned(),
+                status: status.to_owned(),
+                changes,
+            })
         });
         parsed
             .filter(|_| answer.code == 0)
@@ -1129,3 +1155,29 @@ fn stop_script(slug: &str) -> String {
 #[cfg(test)]
 #[path = "cloud_tests.rs"]
 mod tests;
+
+/// A session number as Claude Code writes it.
+fn is_task_session(id: &str) -> bool {
+    let groups: Vec<usize> = id.split('-').map(str::len).collect();
+    groups == [8, 4, 4, 4, 12] && id.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+}
+
+/// What `cloud-giao --tail` answered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Tail {
+    pub from: u64,
+    pub text: String,
+    pub status: String,
+    /// Lines added, removed and files changed, from a machine new enough to count.
+    pub changes: Option<[u32; 3]>,
+}
+
+/// Takes the line of counts off the front of the text, when there is one.
+fn counted(text: &str) -> (Option<[u32; 3]>, &str) {
+    let Some(rest) = text.strip_prefix("DEM ") else {
+        return (None, text);
+    };
+    let (line, text) = rest.split_once('\n').unwrap_or((rest, ""));
+    let numbers: Vec<u32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
+    (numbers.try_into().ok(), text)
+}

@@ -1,52 +1,81 @@
 # Handoff: orchestra-fleet
 
-Branch `cloud/danh-orchestra-fleet`, base `5a51b840`; round 2 starts after `d101b147`. Nothing was
-pushed and no PR was opened (GOAL.md forbids it). The home machine fetches these commits.
+Branch `cloud/danh-orchestra-fleet`, base `5a51b840`; round 2 starts after `d101b147`, round 3
+(ORC5g, ORC5h) after `b5280252`. Nothing was pushed and no PR was opened (GOAL.md forbids it). The
+home machine fetches these commits.
 
 ## Goal
 
-The OpenSpec change `orchestra-fleet`, round 2: the app looks and behaves like the approved mock-up
-(GOAL2.md), then the follow-up files LAG, NHE, NGU, FEEDBACK, ENGINE, ENGINE2, DIEUPHOI and ORC3 of
-`/data/home/orch-fleet/`.
+Round 3: `/data/home/orch-fleet/ORC5g.md` (finish group 12) and `ORC5h.md` (12.17, a worker's first
+work goes to the cloud). Rounds 1 and 2: the app looks and behaves like the approved mock-up.
 
 ## State per task
 
 `tasks.md` holds the state and the command behind each tick. Left open, and why:
 
-| Task | Why                                                                                                                                                                                                             |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 6.3  | the Windows installer (no webkit and no Windows here)                                                                                                                                                           |
-| 7.25 | WebView2 memory level: a COM call in `unsafe` code of the Windows app; `unsafe` is forbidden in the workspace and it cannot be built here                                                                       |
-| 9.4  | one real `claude` run: the one the app starts on this machine is not signed in. On a signed-in machine: `PA_REAL_CLAUDE=1 cargo test -p pa-orchestra --test real_cli a_real_conductor -- --ignored --nocapture` |
+| Task          | Why                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6.3           | the Windows installer (no webkit and no Windows here)                                                                                                                     |
+| 7.25          | WebView2 memory level: a COM call in `unsafe` code of the Windows app; `unsafe` is forbidden in the workspace and it cannot be built here                                 |
+| 12.8          | everything built; `responsive-check` not run: `~/.omp/scripts/responsive-check.ts` is not on this machine. At home: `bun ~/.omp/scripts/responsive-check.ts <canvas url>` |
+| 12.7 (ticked) | the real Claude run is for home: `cargo test -p pa-orchestra --test real -- --ignored --nocapture`                                                                        |
 
-## Pictures (GOAL2 item 2)
+9.4 ran on the home machine and passed (told by the main session).
 
-`/var/tmp/orch-shots/pairs/` on the cloud machine, 21 files, outside the repository: mock left,
-app right, taken at `a053f06e`. The one later code commit (`a97ca991`) changes which rows of a
-re-read clean-up list are ticked, not how anything looks. A fresh reviewer subagent that had not
-written the code, given only the pairs, the task list, FEEDBACK.md, ORC3.md and a list of what is
-not a design difference (sample data, camera zoom, still motion, quiet app-only controls, "▶ Chạy
-thử", true wording, the mock's own faults, ORC3 changes), answered "same design" for all 21 (tenth
-round). It noted, without failing a pair: the bird-house icon of the git legend sits 2-3 px high,
-the crown label touches the right edge at 375, and on canvas-768 the first view cuts the right-hand
-child cards.
+## Pictures, round 3 (against `orc5f.html`)
 
-Shooting: a fresh app per scene with `mock_api.py`, a fake instabox and seeded sessions. Headless
-Chromium on this machine now and then drops every socket at once (a Node client beside it stays
-connected), so a shot waits 5 s after the last drop. The drops found three real faults, now fixed:
-a plan preview, the clean-up lists and their ticks did not survive a lost line.
+In `/var/tmp/orch-shots/` when this was written (outside the repository). A fresh subagent that had
+not written the code compared the app (`r4`) with the mock (`m5`). Fixed after it: at 375 the cards
+were about 100 px wide and unreadable (now read at 0.8 and panned); every card had a yellow edge
+because the message box addresses the head (now grey). Retaken in `r5` and looked at by the writer.
+
+Left, each with its reason:
+
+| Difference                                                                                | Why it stays                                                                                   |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| At 1440 and 768 the cards are small (about 144 px)                                        | 12.8 asks that the whole tree fits at open; the zoom buttons enlarge                           |
+| "Tổng" is the same flat card as a project, not a tall one with a large face               | one card for every conductor, so buttons and states are the same; a tall variant was not built |
+| No dimmed "Đang ngủ" workers                                                              | the seeded ones were idle, not off; an off one is the low card "Đã tắt, còn nhớ" (12.8)        |
+| A "Dự án của tôi" node before "Tổng"                                                      | the project frame of the app's tree                                                            |
+| "Phiên khác N" and a row of small faces                                                   | ordinary sessions folded once a conductor exists (ORC3 item 2)                                 |
+| On a phone, wires and plugs down the left edge, not one bare line                         | the same wire drawing as on the desktop; not changed                                           |
+| "Dự án" tag, "+" and "Giao việc" buttons, ports on the cards                              | functions of the app                                                                           |
+| Wires take the family's colour with blue plugs, not grey                                  | earlier approved design                                                                        |
+| On a phone the top strip scrolls sideways (p4, "0/3" cut) and has no "Tất cả dự án" title | room on 375 px                                                                                 |
+| A project's folder colour differs from its face colour                                    | folder colour goes by repository, face colour by conductor                                     |
+
+Not compared, because the seeded scene showed no running worker: worker states, "+a −b" lines,
+machine chips, the side panel, motion.
+
+## Pictures, round 2 (GOAL2 item 2): NOT MET
+
+21 pairs in `/var/tmp/orch-shots/pairs/` (cloud machine, outside the repository), taken at
+`aa9aade0`. A fresh judge subagent that had not written the code opened all 21 and answered
+**"not same design" for all 21**. The round-2 verdict of 21 "same design" (at `a053f06e`) no longer
+holds: the user's later files changed the design.
+
+- Asked for after the mock-up: the "Tổng" tier and project frame (ORC5), flat faces in place of the
+  mock's squares (ORC5f).
+- In the app only: "⋯", search and the status dot in the top bar, "⋯" in the rail, the "Mặc định"
+  model, the words sent to another machine in a plan, the list of branches under a plan.
+- In the mock only: "▶ Chạy thử".
+- A real gap: with work running the canvas is cut at the right at 768 and 375 on opening. The tree
+  is wider since "Tổng", and the first view does not go below a zoom of 0.45 (names stay readable).
+
+The later commits change the "Cần bạn" box, which is in none of the seven screens, and one fix:
+`dd60af0f` came after the pictures: the head's empty folder `orchestra-head` showed as a repository
+tab on the git page (seen in the git pairs) and as a folder for a new session.
+
+Shooting: a fresh app per scene with `mock_api.py`, a fake instabox and seeded sessions.
 
 ## Commits
 
 `git log --oneline 5a51b840..HEAD`; round 2 is `d101b147..HEAD`.
 
-## Checks (on `a97ca991`, before group 11)
+## Checks
 
-`cargo fmt --check` 0; `cargo clippy -p pa-orchestra|pa-server|pa-services|pa-os --all-targets --
--D warnings` 0; `cargo test`: pa-domain 675, pa-os 126 (1 ignored), pa-services 728 (1 ignored),
-pa-orchestra 182 (6 ignored), pa-server 409 (1 ignored), 0 failed; `tsc -b` 0; `eslint src test` 0;
-vitest 2200/2200; `format:check` 0; `build:webview` 0; `openspec validate orchestra-fleet --strict`
-0; `node --test fleet/cloud-giao.test.mjs` 9/9.
+The commands, exit codes and counts of the run on the last commit are in
+`/data/home/orch-fleet/ORC5.done`.
 
 ## Consent (GOAL2 item 3)
 
@@ -58,18 +87,39 @@ vitest 2200/2200; `format:check` 0; `build:webview` 0; `openspec validate orches
 
 ## Reviews
 
-A general, a React and a security reviewer saw `d101b147..044d1bac`: no P0, 1 P1 and 13 P2.
-Fixed in `d866ec33`, `6440127f`, `aff008de`, `97f3b835`. One P2 did not happen when measured: the
-app's bare `ask` for Edit/Write does not hide the user's own path rule (Claude Code 2.1.354 reports
-`userSettings` for it, and `safetyCheck` under `.git/`), so nothing was changed there.
+Round 3: general, React and security reviewers saw the diff since `b5280252`; their P1 and P2 were
+fixed and re-checked. The verdicts on the last commits are in `/data/home/orch-fleet/ORC5.done`.
 
-The same three saw what came after, up to `a97ca991`. Found and fixed: a waiting plan read as
-asleep once its program closed; the message box changing its addressee while one types; a failed
-child hiding the conductor's own error; a preview that was not of the plan on screen could be
-pressed; a re-read clean-up list ticking back what was unticked (P1) and ticking what had only been
-kept (P2). Last verdicts: no open P0, P1 or P2. P3 left: a lost clean-up or sleep command's notice
-is cleared when the list is read again; the message box can change its addressee while it has the
-caret but no text; a tree of more than 198 files drops leaves (the server sends at most 150).
+Left, P3: the "Cần bạn" send button stays enabled while waiting and the form clears text typed
+meanwhile (`NeedsPage.tsx`); heavy-work waits count the project's own jobs; a held answer is lost on
+"too many"; twins are not merged on the needs page; the head's tool buttons overflow on a phone; a
+checker's read-only rule cannot be enforced on a cloud machine; a reopened `cloud-giao --session`
+takes a folder by its name alone; a part that fails because the one before it did can leave that
+one's folder off the clean-up list; a cloud job stopped and then spoken to before the next look
+(about 20 s) can stay open there (from before this round).
+
+For the user to decide: "Theo đề xuất hết" guards merge, push, deploy, delete, secrets, money and
+scope with a word list. A dangerous question worded otherwise can still be in the list, which is
+read and pressed once more before anything is sent. The spec says such things are answered one by
+one.
+
+P3 left: closing the app while a project answers can end its report as "Bị dừng trước khi báo"; a
+lost clean-up or sleep command's notice is cleared when the list is read again; the message box can
+change its addressee while it has the caret but no text; a tree of more than 198 files drops
+leaves.
+
+## Workers and the head (ORC5, group 12)
+
+Done: one head "Tổng", several apps to a project, work handed down and reported up, workers that are
+resumed, words forbidden by the user, no work lost, the user reads and edits notebooks. In part: a
+second worker goes once merged, a repeated question shows once, suggested answers, a worker is told
+the user's role file.
+
+Since round 3 a worker goes back to its cloud machine, and memory has its four tiers. Narrow starts
+deny the Skill tool instead of all commands, so `/compact` works (checked with claude 2.1.354 against
+the mock API; two `--disallowed-tools` flags on one line add up).
+
+`fleet/cloud-giao` changed: run `dong-bo-cloud` before using remote parts.
 
 ## Engine load (ENGINE.md, ENGINE2.md)
 
@@ -199,4 +249,4 @@ into a session that carries the `@cloud_agent` mark, and reads text with `--tail
 
 ## Current constraints
 
-No change to the constraints of GOAL.md and GOAL2.md (compared).
+No change to the constraints of GOAL.md, ORC5g.md and ORC5h.md (compared).

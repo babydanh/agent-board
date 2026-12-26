@@ -475,12 +475,106 @@ Stopping the head SHALL stop only what it gave.
 - WHEN a project's plan would push a branch
 - THEN the user is shown the branches and presses before anything is pushed
 
+### Requirement: Lasting workers
+
+A project conductor SHALL give its work to workers that last: each with a name, a face, a role, a
+repository, its own session and notebook. It SHALL make one when its plan needs one and SHALL use
+the same one again for the same role and repository. A worker SHALL have a process only while it has
+work, and SHALL stay in the tree when it has none.
+
+#### Scenario: The same repository twice
+
+- WHEN two plans one after the other have work for the Backend repository
+- THEN one worker does both, going on with its session
+
+#### Scenario: Two works for one worker
+
+- WHEN a worker is given work while it works
+- THEN the second waits its turn
+
+### Requirement: A worker remembers
+
+What a worker, a project and the head learned SHALL be kept in notebooks on this computer, with a
+date and a source, filtered of keys and passwords, readable and editable by the user. A session
+SHALL be replaced by a new one only between two works, and only after its notes were saved.
+
+#### Scenario: Saving the notes fails
+
+- WHEN the notes cannot be written
+- THEN the session is kept and not cleared
+
+#### Scenario: A key in the notes
+
+- WHEN a worker's notes hold something that looks like a key
+- THEN it is not written
+
+#### Scenario: Another machine
+
+- WHEN a worker's machine is full or off
+- THEN it goes on elsewhere from its notebook and branch
+
 ### Requirement: One tree on the canvas
 
-The canvas SHALL show one frame with a tree of head, projects, apps and running work, SHALL show
+The canvas SHALL show one frame with a tree of head, projects, workers and running work, SHALL show
 ordinary sessions only behind one button, and SHALL fit the whole tree when opened.
 
 #### Scenario: Seven projects and twenty one other sessions
 
 - WHEN the canvas is opened at 375, 768 or 1440
 - THEN the tree is in view and no name is cut inside a word
+
+### Requirement: No work is lost
+
+The app SHALL NOT drop, close or forget work it does not know the user gave up. A record it cannot
+read SHALL be kept aside and said.
+
+#### Scenario: A part waits while a new plan comes
+
+- WHEN a pressed part waits for a machine and the conductor writes a new plan
+- THEN the part still waits
+
+#### Scenario: The list of conductors is lost
+
+- WHEN a part's conductor is unknown to the app
+- THEN its session is left running
+
+### Requirement: What the user forbids stays
+
+The user's bans and limits SHALL be kept word for word apart from any summary, given to a conductor
+or worker at every start and handed down to every child. Only the user SHALL change them.
+
+#### Scenario: After compacting and a new session
+
+- WHEN the user said to leave a folder alone and the session is compacted or replaced
+- THEN the same words are in its input
+
+### Requirement: A check is made by one who did not do the work
+
+Each check of a work SHALL run in a new session given the criteria, the commit and how to test, and
+SHALL count only with the command and its exit code.
+
+#### Scenario: A worker says it is done
+
+- WHEN there is no commit or the check did not end with code 0
+- THEN the work is not shown as done
+
+### Requirement: One box asks the user
+
+Questions from below SHALL be gathered in one box at the head, kept over a close of the app, and
+each SHALL count one answer. Merge, push, deploy, secrets, deletion, money and a change of scope
+SHALL be answered only by the user, one by one.
+
+#### Scenario: All as suggested
+
+- WHEN the user takes all suggestions while a push is asked for
+- THEN the push still waits for its own answer
+
+### Requirement: Work side by side only when apart
+
+A new work for a busy worker SHALL run beside it only when it touches other files and needs no
+result of it; else, and in doubt, it SHALL wait.
+
+#### Scenario: The same file
+
+- WHEN the new work changes a file the running one changes
+- THEN it waits

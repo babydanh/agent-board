@@ -37,6 +37,8 @@ pub(super) struct Fake {
     emptied: Mutex<bool>,
     /// The machine's `cloud-giao` cannot tidy.
     refuses_tidy: Mutex<bool>,
+    /// The most bytes one look at a transcript answers; 0 is all of it.
+    pub(super) window: Mutex<usize>,
 }
 
 impl Fake {
@@ -96,7 +98,13 @@ impl Fleet for Arc<Fake> {
                 } else {
                     "dang-lam"
                 };
-                Ok(json!({ "from": from, "text": &text[from..], "status": status }))
+                let window = *held(&self.window);
+                let end = if window == 0 {
+                    text.len()
+                } else {
+                    text.len().min(from + window)
+                };
+                Ok(json!({ "from": from, "text": &text[from..end], "status": status }))
             }
             "stopTask" if *held(&self.stuck) => Err("Không tắt được".to_owned()),
             "stopTask" => {
@@ -129,16 +137,30 @@ impl Lab {
         let fake = Arc::new(Fake::default());
         *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
         let parts = Parts::new(root.join("remote.json"));
-        let head = git(&work, &["rev-parse", "HEAD"]);
-        let origin_mark = mark(&git(&work, &["remote", "get-url", "--push", "origin"]));
-        let part = |job: &&str| Part {
+        let lab = Self {
+            root,
+            origin,
+            fake,
+            parts,
+            work,
+        };
+        lab.parts
+            .add(jobs.iter().map(|job| lab.part(job)).collect());
+        lab
+    }
+
+    /// A part of the press for `job`, on danh3.
+    fn part(&self, job: &str) -> Part {
+        let work = &self.work;
+        let origin_mark = mark(&git(work, &["remote", "get-url", "--push", "origin"]));
+        Part {
             orchestra: "o1".to_owned(),
-            job_ids: vec![(*job).to_owned()],
+            job_ids: vec![job.to_owned()],
             machine: "danh3".to_owned(),
             dir: work.clone(),
             repo: "sporto".to_owned(),
-            head: head.clone(),
-            origin: origin_mark.clone(),
+            head: git(work, &["rev-parse", "HEAD"]),
+            origin: origin_mark,
             branch: format!("orch/{job}"),
             slug: format!("orch-o1-{job}"),
             engine: "claude".to_owned(),
@@ -156,14 +178,14 @@ impl Lab {
             pushed: false,
             left_behind: Vec::new(),
             tidy: None,
-        };
-        parts.add(jobs.iter().map(part).collect());
-        Self {
-            root,
-            origin,
-            fake,
-            parts,
-            work,
+            worker: None,
+            session: None,
+            resume: false,
+            earlier: Vec::new(),
+            queued: false,
+            held: false,
+            waits: Vec::new(),
+            after_branches: Vec::new(),
         }
     }
 
@@ -247,6 +269,17 @@ async fn exactly_the_named_branches_are_pushed_and_main_is_not_touched() {
     assert_eq!(lab.pushed(), "main\norch/j1\norch/j2");
     assert_eq!(git(&lab.origin, &["rev-parse", "main"]), main);
     assert_eq!(lab.fake.count("createTask"), 2);
+    lab.end();
+}
+
+/// A call that seemed to fail, or a close before the list was saved: the session is there.
+#[tokio::test]
+async fn a_session_that_runs_already_is_followed_not_made_again() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.machines)[0].1 = Some(vec!["orch-o1-j1".to_owned()]);
+    let updates = lab.poll(&[]).await;
+    assert_eq!(updates, [run("j1", JobState::Run, "danh3")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
     lab.end();
 }
 
@@ -665,6 +698,23 @@ async fn what_came_home_and_was_merged_is_tidied_once() {
     lab.end();
 }
 
+/// A review or a look into something makes no commit and pushes nothing back.
+#[tokio::test]
+async fn work_that_made_no_commit_is_tidied_at_the_commit_it_was_sent() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    *held(&lab.fake.finished) = true;
+    lab.poll(&[]).await;
+    let sent = git(&lab.work, &["rev-parse", "HEAD"]);
+    for _ in 0..2 {
+        lab.tidy().await;
+    }
+    assert_eq!(lab.asked_to_tidy().last(), Some(&sent));
+    assert_eq!(lab.pushed(), "main");
+    assert_eq!(lab.parts.all(), []);
+    lab.end();
+}
+
 #[tokio::test]
 async fn a_sleeping_machine_is_tidied_when_it_is_back_even_after_a_restart() {
     let mut lab = Lab::new(&["j1"]);
@@ -974,4 +1024,48 @@ async fn a_part_that_waits_for_a_resting_machine_is_pushed_once() {
     assert_eq!(lab.fake.count("createTask"), 2);
     assert_eq!(std::fs::read_to_string(pushes).unwrap(), "x\n");
     lab.end();
+}
+
+/// The session to return to is gone from the machine: a new one, not a part that fails.
+#[tokio::test]
+async fn a_session_that_is_gone_is_replaced_by_a_new_one() {
+    let lab = Lab::new(&[]);
+    let mut part = lab.part("j1");
+    part.session = Some("0f0f0f0f-1111-2222-3333-444444444444".to_owned());
+    part.resume = true;
+    lab.parts.add(vec![part]);
+    *held(&lab.fake.refuses) = Some(("Khong con phien cu tren may nay", false));
+    let updates = lab.poll(&[]).await;
+    assert_eq!(updates, [run("j1", JobState::Wait, "danh3")]);
+    *held(&lab.fake.refuses) = None;
+    let updates = lab.poll(&[]).await;
+    assert_eq!(updates, [run("j1", JobState::Run, "danh3")]);
+    let calls = held(&lab.fake.calls).clone();
+    let asked: Vec<&Value> = calls
+        .iter()
+        .filter(|(name, _)| *name == "createTask")
+        .map(|(_, args)| &args[6])
+        .collect();
+    assert_eq!(asked[0]["resume"], true);
+    assert_eq!(asked[1]["resume"], false);
+    assert_ne!(asked[1]["id"], asked[0]["id"]);
+    lab.end();
+}
+
+/// A new session on another machine knows where the last work went, as at the press.
+#[test]
+fn a_resumed_part_moved_at_its_start_is_told_the_earlier_branch() {
+    let (root, _origin, orchestra) = project();
+    let mut part = super::plans::tests::sent(&orchestra.folder, "j1", "danh3");
+    part.session = Some("s".to_owned());
+    part.resume = true;
+    let old = part.back();
+    part.machine = "danh4".to_owned();
+    super::parts::new_session(&mut part, &old);
+    assert!(
+        part.text.contains(&format!("origin/{old}")),
+        "{}",
+        part.text
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

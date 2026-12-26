@@ -57,6 +57,17 @@ function Row(props: RowProps) {
       <span className="cv-pt">
         <b>{part.title}</b>
         <small>{props.after ? `sau ${props.after}` : group?.reason}</small>
+        {part.join && (
+          <small className="cv-pr-join">
+            {part.join === 'urgent' ? 'Chen vào việc đang làm' : 'Thêm vào việc đang làm'}
+          </small>
+        )}
+        {part.done && <small>Xong khi: {part.done}</small>}
+        {part.check && (
+          <small>
+            Lệnh kiểm: <code>{part.check}</code>
+          </small>
+        )}
       </span>
       <button
         type="button"

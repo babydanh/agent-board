@@ -44,6 +44,8 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'desktop.saveImage': true,
   'defaults.read': true,
   'defaults.write': true,
+  'notes.read': true,
+  'notes.write': true,
   'tidy.list': true,
   'tidy.remove': true,
   'tidy.sessions': true,
@@ -62,6 +64,7 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'tree.diff': true,
 };
 const TOPICS: Record<keyof OrchestraTopics, true> = {
+  'changes.totals': true,
   changes: true,
   usage: true,
   terminal: true,

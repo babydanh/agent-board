@@ -61,6 +61,8 @@
   {"commandId": "k10", "type": "stopJob", "id": "o1", "jobId": "j1"},
   {"commandId": "k11", "type": "continueJob", "id": "o1", "jobId": "j1", "home": true},
   {"commandId": "k12", "type": "fresh", "id": "o1"},
+  {"commandId": "k13h", "type": "hire", "id": "o1", "name": "Web"},
+  {"commandId": "k13r", "type": "rules", "id": "o1", "text": "để yên thư mục X"},
   {"commandId": "k13", "type": "create", "name": "Sơn Ca", "folder": "C:/work/shop", "model": "sonnet", "mode": "cloud"},
   {"commandId": "k14", "type": "dropPlan", "id": "o1", "planId": "p1"},
   {"commandId": "k15", "type": "dropPart", "id": "o1", "planId": "p1", "jobId": "j3"}

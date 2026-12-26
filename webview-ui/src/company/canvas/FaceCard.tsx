@@ -7,6 +7,7 @@ import { SessionHoverCard } from '../projects/SessionHoverCard.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
 import type { Box } from './canvasLayout.js';
 import type { CanvasFace, CanvasWork } from './canvasModel.js';
+import { faceLook } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 
 const at = (box: Box): CSSProperties => ({
@@ -80,11 +81,7 @@ export const FaceCard = memo(function FaceCard({
         {...hover.bind}
       >
         <span className="cv-figure">
-          <SessionFace
-            mood={face.mood}
-            hue={face.hue}
-            {...(face.cloud ? { variant: 'cloud' as const } : {})}
-          />
+          <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         </span>
         <span className="cv-words">
           <span className="cv-name">{face.name}</span>
@@ -116,11 +113,7 @@ export const RestingFace = memo(function RestingFace({ face, menu, onOpen, onMen
         {...hover.bind}
       >
         <span className="cv-figure">
-          <SessionFace
-            mood={face.mood}
-            hue={face.hue}
-            {...(face.cloud ? { variant: 'cloud' as const } : {})}
-          />
+          <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         </span>
       </button>
       <HoverCard face={face} anchor={hover.anchor} />

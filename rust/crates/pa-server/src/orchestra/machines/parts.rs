@@ -1,17 +1,20 @@
 //! The parts of approved plans that run on other machines: kept on disk, started while their
 //! machine has room, and followed. A silent machine is unknown, never free and never failed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use pa_orchestra::conductor::TOOL_MARK;
 use pa_orchestra::contract::route::{HOME, Slot};
 use pa_orchestra::wire::JobState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::cloud::{Fleet, mark, now_ms, push, push_address};
+use super::homes::{Home, Homes};
 use super::ready::Probes;
 use super::tidy::{self, Look, There, Tidy};
 
@@ -26,6 +29,7 @@ const MAX_LINES: usize = 50;
 
 const TOGETHER: &str = "Dừng cùng nhóm: một phiên làm chung các phần này";
 const WAITING: &str = "Đợi máy còn chỗ";
+const ITS_TURN: &str = "Thợ đang làm việc trước, xếp sau";
 const ASLEEP: &str = "Chưa rõ: máy đang im lặng";
 const MOVED: &str = "Máy cũ đã tắt, chuyển sang máy này";
 const ELSEWHERE: &str = "Địa chỉ origin đã đổi từ lúc bấm Chạy";
@@ -33,11 +37,17 @@ const LOST: &str = "Phiên trên máy đã đóng mà chưa báo xong";
 const NOWHERE: &str = "Máy đã tắt và không còn máy khác";
 const NONE_READY: &str = "Đợi một máy sẵn sàng";
 /// How long after a machine is back its sessions may still be missing.
+const BEFORE_AT_HOME: &str = "Phần trước làm ở máy nhà: đưa phần này về máy nhà";
+const BEFORE_FAILED: &str = "Phần trước không xong";
+/// The most looks at one finished transcript in one go; the rest is read at the next.
+const MAX_LOOKS: usize = 50;
 const BOOT_GRACE_MS: f64 = 180_000.0;
 /// What `cloud-giao` and `InstaBox` say when they refuse only for now.
 const FOR_NOW: [&str; 2] = ["May da du", "đang bị InstaBox cho nghỉ"];
 const NOT_PUSHED: &str = "Không đẩy được nhánh lên origin";
 const NOT_AGREED: &str = "Cần đồng ý đẩy nhánh mới";
+/// What `cloud-giao` says when the session to return to is not on the machine.
+const SESSION_GONE: &str = "Khong con phien cu";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Stage {
@@ -48,6 +58,7 @@ pub(super) enum Stage {
 
 /// One group of parts on one machine: one session, one branch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 pub(super) struct Part {
     pub(super) orchestra: String,
     pub(super) job_ids: Vec<String>,
@@ -97,6 +108,29 @@ pub(super) struct Part {
     /// Set when it is over after it ran: what of it is left, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tidy: Option<Tidy>,
+    /// The conductor of the worker whose part this is: its notebook and its session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) worker: Option<String>,
+    /// The number of the worker's Claude session, and whether it is one opened before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) session: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) resume: bool,
+    /// It comes after work of the same worker, which is never started twice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) queued: bool,
+    /// Its turn has not come, as of this look.
+    #[serde(skip)]
+    pub(super) held: bool,
+    /// The jobs of other parts of its press that are over before it starts.
+    #[serde(default)]
+    pub(super) waits: Vec<String>,
+    /// Where those parts left their work, told when it starts.
+    #[serde(default)]
+    pub(super) after_branches: Vec<String>,
+    /// Branches that earlier parts in the same folder pushed, with their commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) earlier: Vec<(String, String)>,
 }
 
 /// A group whose work came home and is gone from its machine.
@@ -142,6 +176,9 @@ pub(super) struct Update {
     /// A branch the user has to agree to before anything is pushed.
     pub(super) consent: Option<String>,
     pub(super) lines: Vec<String>,
+    pub(super) worker: Option<String>,
+    pub changes: Counts,
+    pub silent: bool,
 }
 
 /// What the user wants of a job now, as the conductor holds it.
@@ -149,8 +186,26 @@ pub(super) struct Update {
 pub(super) enum Wanted {
     Go,
     Stop,
-    /// Gone, brought home or done with: the record goes.
+    /// Gone or done with: the record goes.
     Forget,
+    /// Done on this computer, where no machine can read it.
+    DoneAtHome,
+    /// Brought to this computer and not done there yet: the record goes, what comes after waits.
+    AtHome,
+    /// Brought to this computer and ended there without being done.
+    LostAtHome,
+    /// Nothing is known of its job: it is left alone, never closed on a guess.
+    Unknown,
+}
+
+impl Wanted {
+    /// Nothing of it is left to do on another machine.
+    fn gone(self) -> bool {
+        matches!(
+            self,
+            Self::Forget | Self::DoneAtHome | Self::AtHome | Self::LostAtHome
+        )
+    }
 }
 
 impl Part {
@@ -185,6 +240,9 @@ impl Part {
                 .then(|| self.unlisted())
                 .flatten(),
             lines: Vec::new(),
+            changes: None,
+            silent: self.silent,
+            worker: self.worker.clone(),
         }
     }
 }
@@ -224,6 +282,23 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The saved parts. A list that cannot be read is put aside, so no save writes over it.
+fn load(file: &Path) -> (Vec<Part>, Option<String>) {
+    let Ok(text) = std::fs::read(file) else {
+        return (Vec::new(), None);
+    };
+    if let Ok(all) = serde_json::from_slice(&text) {
+        return (all, None);
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let aside = format!("{name}.damaged-{:.0}", now_ms());
+    let kept = std::fs::rename(file, file.with_file_name(&aside)).is_ok();
+    let at = if kept { aside } else { name.into_owned() };
+    let why = format!("Danh sách phần cloud bị hỏng, đã cất riêng ({at})");
+    eprintln!("[Orchestra] the list of remote parts could not be read");
+    (Vec::new(), Some(why))
+}
+
 pub(super) struct Parts {
     file: PathBuf,
     all: Mutex<Vec<Part>>,
@@ -231,21 +306,34 @@ pub(super) struct Parts {
     busy_with: Mutex<Vec<String>>,
     /// One poll at a time: two would start a waiting part twice.
     polling: tokio::sync::Mutex<()>,
+    /// Workers at work on this computer: nothing of theirs starts on a machine meanwhile.
+    busy_home: Mutex<BTreeSet<String>>,
     /// What each machine was seen to lack.
     pub(super) ready: Probes,
+    /// Set when the list could not be read, with where it was put.
+    damage: Option<String>,
+    /// Where each worker last ran.
+    pub(super) homes: Homes,
 }
 
 impl Parts {
     pub(super) fn new(file: PathBuf) -> Self {
-        let text = std::fs::read(&file).ok();
-        let all = text.and_then(|text| serde_json::from_slice(&text).ok());
+        let (all, damage) = load(&file);
         Self {
+            damage,
             ready: Probes::new(file.with_file_name("ready.json")),
+            homes: Homes::new(file.with_file_name("workers.json")),
             file,
-            all: Mutex::new(all.unwrap_or_default()),
+            all: Mutex::new(all),
             busy_with: Mutex::default(),
             polling: tokio::sync::Mutex::default(),
+            busy_home: Mutex::default(),
         }
+    }
+
+    /// Why parts of an earlier run are missing.
+    pub(super) fn damage(&self) -> Option<&str> {
+        self.damage.as_deref()
     }
 
     pub(super) fn all(&self) -> Vec<Part> {
@@ -300,7 +388,11 @@ impl Parts {
             theirs && free && *lock(&self.busy_with) != part.job_ids
         });
         let moved = found.map(|part| {
+            let old = part.back();
             let left = (part.stage == Stage::Running).then(|| leave(part));
+            if part.machine != machine {
+                new_session(part, &old);
+            }
             machine.clone_into(&mut part.machine);
             left
         });
@@ -328,8 +420,16 @@ impl Parts {
         let Ok(text) = serde_json::to_vec(&*lock(&self.all)) else {
             return;
         };
-        let next = self.file.with_extension("tmp");
-        if std::fs::write(&next, text).is_ok() && std::fs::rename(&next, &self.file).is_err() {
+        // A name of its own: two saves at once must not share one.
+        let ending = pa_os::system::random_uuid().unwrap_or_default();
+        let next = self.file.with_extension(format!("{ending}.tmp"));
+        let written = std::fs::File::create(&next)
+            .and_then(|mut file| file.write_all(&text).and_then(|()| file.sync_all()));
+        if written
+            .and_then(|()| std::fs::rename(&next, &self.file))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&next);
             eprintln!("[Orchestra] the list of remote parts was not saved");
         }
     }
@@ -363,6 +463,8 @@ impl Parts {
                     continue;
                 };
                 let slots = slots();
+                let ordered = part.queued || !part.waits.is_empty() || self.at_home(&part);
+                part.held = part.stage == Stage::Waiting && ordered && !self.turn(&mut part);
                 let before = part.clone();
                 let started_from = part.stage;
                 let ready = &self.ready;
@@ -375,7 +477,7 @@ impl Parts {
                 // An end nobody took is not saved: it is seen again at the next start. One whose
                 // conductor is gone has nobody left to take it.
                 let mut jobs = part.job_ids.iter();
-                let kept = jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget);
+                let kept = jobs.any(|job| !wanted(&part.orchestra, job).gone());
                 if refused && kept && part.stage == Stage::Over {
                     part = before;
                 } else if part.stage == Stage::Over && before.stage == Stage::Running {
@@ -386,6 +488,7 @@ impl Parts {
                     });
                 }
                 if part.stage == Stage::Running && started_from == Stage::Waiting {
+                    self.keep_home(&part);
                     // The listing was taken before this session: it holds a place all the same.
                     count_session(listing.as_deref_mut(), &part);
                 }
@@ -394,14 +497,121 @@ impl Parts {
         }
         let tidied = self.tidy(fleet, listing.as_deref()).await;
         lock(&self.all).retain(|part| {
-            let mut jobs = part.job_ids.iter();
+            let held = |job: &String| match wanted(&part.orchestra, job) {
+                Wanted::Forget | Wanted::DoneAtHome | Wanted::AtHome | Wanted::LostAtHome => false,
+                Wanted::Unknown => part.stage != Stage::Over,
+                Wanted::Go | Wanted::Stop => true,
+            };
             part.stage == Stage::Running
                 || !part.left_behind.is_empty()
                 || part.tidy.is_some()
-                || jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget)
+                || part.job_ids.iter().any(held)
         });
         self.save();
         tidied
+    }
+
+    /// Whether a queued part may start: nothing of its worker before it still runs or has a
+    /// session to be closed. What is over in the same folder is then its own: the records go and
+    /// their branches are removed with it.
+    fn turn(&self, part: &mut Part) -> bool {
+        if self.at_home(part) {
+            return false;
+        }
+        let mut all = lock(&self.all);
+        let own = part.key();
+        let first = |one: &Part| {
+            one.orchestra == part.orchestra
+                && one.stage != Stage::Over
+                && one.job_ids.iter().any(|job| part.waits.contains(job))
+        };
+        if all.iter().any(first) {
+            return false;
+        }
+        let done = all.iter().filter(|one| {
+            one.orchestra == part.orchestra
+                && one.key() != own
+                && one.job_ids.iter().any(|job| part.waits.contains(job))
+        });
+        let done: Vec<String> = done.map(Part::back).collect();
+        // Records tidied away meanwhile: what was seen before is kept.
+        if !done.is_empty() {
+            part.after_branches = done;
+        }
+        let theirs =
+            |one: &&Part| part.worker.is_some() && one.worker == part.worker && one.key() != own;
+        let mut before = all.iter().take_while(|one| one.key() != own).filter(theirs);
+        if before.any(|one| one.stage != Stage::Over || !one.left_behind.is_empty()) {
+            return false;
+        }
+        let same =
+            |one: &Part| one.key() != own && one.machine == part.machine && one.slug == part.slug;
+        let over: Vec<Part> = all.iter().filter(|one| same(one)).cloned().collect();
+        all.retain(|one| !same(one));
+        for one in over {
+            part.earlier.extend(one.earlier);
+            part.earlier.push((one.branch, one.head));
+        }
+        true
+    }
+
+    /// The workers at work on this computer right now.
+    pub(super) fn busy_home(&self, workers: BTreeSet<String>) {
+        *lock(&self.busy_home) = workers;
+    }
+
+    fn at_home(&self, part: &Part) -> bool {
+        let busy = lock(&self.busy_home);
+        part.worker.as_ref().is_some_and(|one| busy.contains(one))
+    }
+
+    /// A worker's session is there now: its next work goes back to it.
+    fn keep_home(&self, part: &Part) {
+        let (Some(worker), Some(session)) = (&part.worker, &part.session) else {
+            return;
+        };
+        let home = Home {
+            machine: part.machine.clone(),
+            slug: part.slug.clone(),
+            session: session.clone(),
+            repo: part.repo.clone(),
+            back: part.back(),
+        };
+        self.homes.keep(worker, home);
+    }
+
+    /// The machine, task and session of what this worker runs or is about to run.
+    pub(super) fn live_of(&self, worker: &str) -> Option<(String, String, String)> {
+        let all = lock(&self.all);
+        let live = all
+            .iter()
+            .find(|part| part.worker.as_deref() == Some(worker) && part.stage != Stage::Over);
+        live.and_then(|part| {
+            let session = part.session.clone()?;
+            Some((part.machine.clone(), part.slug.clone(), session))
+        })
+    }
+
+    /// Takes the folder of an earlier part for a new one: its records go, and the branches they
+    /// pushed come back to be removed with the new one. `None` while one of them still runs or
+    /// still has a session to be closed.
+    pub(super) fn take_over(&self, machine: &str, slug: &str) -> Option<Vec<(String, String)>> {
+        let mut all = lock(&self.all);
+        let same = |part: &Part| part.machine == machine && part.slug == slug;
+        let held = all.iter().filter(|part| same(part));
+        let mut busy = held.filter(|p| p.stage != Stage::Over || !p.left_behind.is_empty());
+        if busy.next().is_some() {
+            return None;
+        }
+        let mut branches = Vec::new();
+        for part in all.iter().filter(|part| same(part)) {
+            branches.extend(part.earlier.iter().cloned());
+            branches.push((part.branch.clone(), part.head.clone()));
+        }
+        all.retain(|part| !same(part));
+        drop(all);
+        self.save();
+        Some(branches)
     }
 
     /// Looks at what is over: tidies what came home, keeps the rest with why.
@@ -576,10 +786,32 @@ async fn step(
         .iter()
         .map(|job| wanted(&part.orchestra, job))
         .collect();
-    let forgotten = wishes.iter().all(|wish| *wish == Wanted::Forget);
+    let forgotten = wishes.iter().all(|wish| wish.gone());
     // One that still runs is closed before it is forgotten.
     if forgotten && part.stage != Stage::Running {
         return None;
+    }
+    if wishes.contains(&Wanted::Unknown) {
+        return None;
+    }
+    if part.stage == Stage::Waiting {
+        let before: Vec<Wanted> = part
+            .waits
+            .iter()
+            .map(|job| wanted(&part.orchestra, job))
+            .collect();
+        let lost = |wish: &Wanted| matches!(wish, Wanted::Stop | Wanted::LostAtHome);
+        if before.iter().any(lost) {
+            part.stage = Stage::Over;
+            return Some(part.update(JobState::Failed, Some(BEFORE_FAILED)));
+        }
+        if before.contains(&Wanted::DoneAtHome) {
+            part.stage = Stage::Over;
+            return Some(part.update(JobState::Failed, Some(BEFORE_AT_HOME)));
+        }
+        if before.contains(&Wanted::AtHome) {
+            return Some(part.update(JobState::Wait, Some(ITS_TURN)));
+        }
     }
     // Stopped, or brought home: either way it must not be worked on there any more.
     let dropped =
@@ -605,7 +837,32 @@ fn prompt(part: &Part) -> String {
     let lines = wanted
         .enumerate()
         .map(|(n, (_, line))| format!("\n{}. {line}", n + 1));
-    format!("{}{}", part.text, lines.collect::<String>())
+    let mut text = format!("{}{}", part.text, lines.collect::<String>());
+    for branch in &part.after_branches {
+        text = format!(
+            "Phần trước ở nhánh origin/{branch}: fetch rồi merge nó trước khi làm.\n\n{text}"
+        );
+    }
+    if part.worker.is_some() {
+        text = format!("{text}\n\n{}", pa_orchestra::ask_notes_at_end());
+    }
+    text
+}
+
+/// What was to be resumed cannot be: a new session, which starts from the notebook it is told,
+/// and from the branch its work on `old` went to.
+pub(super) fn new_session(part: &mut Part, old: &str) {
+    if part.resume {
+        part.text = format!(
+            "Việc trước của bạn ở nhánh origin/{old}: còn trên origin mà chưa gộp thì merge \
+             nó.\n\n{}",
+            part.text
+        );
+    }
+    if part.session.is_some() {
+        part.resume = false;
+        part.session = pa_os::system::random_uuid().ok();
+    }
 }
 
 /// The group does not go on. A running session is closed and its folder stays, with everything in
@@ -636,7 +893,7 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
         // Its sessions are reopened a while after it boots: none yet is not one lost.
         part.since = (now_ms() + BOOT_GRACE_MS).ceil();
     }
-    let (lines, finished) = tail(fleet, part).await;
+    let (lines, finished, changes) = tail(fleet, part).await;
     let gone = !has_session(entry, &part.slug);
     // The fleet keeps a listing for a while: one taken before the session knows nothing of it.
     // `since` is ahead of the clock while a machine that is back reopens its sessions.
@@ -662,25 +919,46 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     part.reachable = state == JobState::Run && !gone;
     let mut update = part.update(state, reason);
     update.lines = lines;
+    update.changes = changes;
     Some(update)
 }
 
-/// What the session said since the last poll, and whether it said it is finished; `None` where the
-/// machine cannot tell.
-async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>) {
-    let args = json!([part.machine, part.slug, part.offset]);
-    let Ok(answer) = fleet.call("tailTask", args).await else {
-        return (Vec::new(), None);
-    };
-    let finished = Some(answer["status"] == "xong");
-    let text = answer["text"].as_str().unwrap_or_default();
-    // Only whole lines count: a cut one is read again from its start.
-    let whole = text.rfind('\n').map_or(0, |end| end + 1);
-    let next = answer["from"].as_u64().unwrap_or(part.offset);
-    part.offset = next + u64::try_from(whole).unwrap_or(0);
-    let mut lines: Vec<String> = text[..whole].lines().filter_map(said).collect();
-    let skip = lines.len().saturating_sub(MAX_LINES);
-    (lines.split_off(skip), finished)
+/// What a machine counted of its work: lines added, removed, and files.
+type Counts = Option<(u32, u32, u32)>;
+
+fn counts(said: &Value) -> Counts {
+    let one = |key: &str| said[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    Some((one("added")?, one("removed")?, one("files")?))
+}
+
+/// What the session said since the last poll, whether it said it is finished (`None` where the
+/// machine cannot tell), and what it counted.
+async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>, Counts) {
+    let (mut lines, mut changes) = (Vec::new(), None);
+    for _ in 0..MAX_LOOKS {
+        let args = json!([part.machine, part.slug, part.offset]);
+        let Ok(answer) = fleet.call("tailTask", args).await else {
+            // What is left of a finished one is read the next time.
+            return (lines, None, changes);
+        };
+        let finished = Some(answer["status"] == "xong");
+        changes = counts(&answer["changes"]);
+        let text = answer["text"].as_str().unwrap_or_default();
+        // Only whole lines count: a cut one is read again from its start.
+        let whole = text.rfind('\n').map_or(0, |end| end + 1);
+        let from = answer["from"].as_u64().unwrap_or(part.offset);
+        let next = from + u64::try_from(whole).unwrap_or(0);
+        let moved = next != part.offset;
+        part.offset = next;
+        lines.extend(text[..whole].lines().filter_map(said));
+        let skip = lines.len().saturating_sub(MAX_LINES);
+        lines.drain(..skip);
+        // One look answers only so much: a finished session is read to its end.
+        if finished != Some(true) || !moved {
+            return (lines, finished, changes);
+        }
+    }
+    (lines, None, changes)
 }
 
 /// One line of a Claude Code transcript as the card shows it.
@@ -694,7 +972,9 @@ fn said(line: &str) -> Option<String> {
         .iter()
         .filter_map(|block| match block["type"].as_str() {
             Some("text") => block["text"].as_str().map(str::to_owned),
-            Some("tool_use") => block["name"].as_str().map(|name| format!("→ {name}")),
+            Some("tool_use") => block["name"]
+                .as_str()
+                .map(|name| format!("{TOOL_MARK}{name}")),
             _ => None,
         });
     let shown = shown.collect::<Vec<_>>().join(" ");
@@ -750,6 +1030,21 @@ async fn start(
     listing: &[Value],
     count: u32,
 ) -> Option<Update> {
+    if part.held {
+        return Some(part.update(JobState::Wait, Some(ITS_TURN)));
+    }
+    // Started already, by a call that seemed to fail or before a close: followed, not made twice.
+    let there = awake(listing, &part.machine).filter(|_| !twin(listing, &part.machine));
+    if there.is_some_and(|entry| has_session(entry, &part.slug)) {
+        // The listing still shows the work before this one, under the same name.
+        if (part.queued || part.resume) && !part.pushed {
+            return Some(part.update(JobState::Wait, Some(ITS_TURN)));
+        }
+        part.pushed = true;
+        part.stage = Stage::Running;
+        part.since = now_ms().ceil();
+        return Some(part.update(JobState::Run, None));
+    }
     let mine = slot(slots, &part.machine);
     let mut moved = None;
     // A name two accounts have counts as off: which machine it would reach is a guess. Only such
@@ -764,7 +1059,20 @@ async fn start(
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(NOWHERE)));
         };
+        let old = part.back();
         part.machine = other;
+        new_session(part, &old);
+        moved = Some(MOVED);
+    }
+    // A worker does not wait for its old machine while another has room.
+    if part.resume
+        && moved.is_none()
+        && (count >= mine.limit || full(listing, &part.machine))
+        && let Some(other) = other_ready(fleet, ready, part, slots, listing).await
+    {
+        let old = part.back();
+        part.machine = other;
+        new_session(part, &old);
         moved = Some(MOVED);
     }
     // Asked for before a place is waited for, so the user can answer in time.
@@ -790,23 +1098,35 @@ async fn start(
         }
         part.pushed = true;
     }
+    let session = part.session.as_ref();
+    let session = session.map(|id| json!({ "id": id, "resume": part.resume }));
     let args = json!([
         part.machine,
         part.repo,
         part.slug,
         prompt(part),
         part.engine,
-        part.model
+        part.model,
+        session
     ]);
     let sent = fleet.call("createTask", args).await;
     if let Err(why) = sent {
         // A call that ran out of time may have started the session all the same.
         let again = fleet.call("readRunningTmux", json!([])).await.ok();
+        // Nobody can look: asked again later, where the session is seen if it was made.
+        if again.is_none() {
+            return Some(part.update(JobState::Wait, Some(&why)));
+        }
         let there = again.as_ref().and_then(|answer| {
             let list = answer["machines"].as_array()?;
             awake(list, &part.machine)
         });
         if !there.is_some_and(|entry| has_session(entry, &part.slug)) {
+            if part.resume && why.contains(SESSION_GONE) {
+                let old = part.back();
+                new_session(part, &old);
+                return Some(part.update(JobState::Wait, Some(&why)));
+            }
             if FOR_NOW.iter().any(|words| why.contains(words)) {
                 return Some(part.update(JobState::Wait, Some(&why)));
             }

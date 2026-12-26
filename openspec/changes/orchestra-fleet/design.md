@@ -94,3 +94,42 @@ page or any terminal). Claude Code then keeps the login in its own store, which 
 that user reads, however it was started. A user who must use a key variable can set it for their
 Windows account, so the Start menu passes it on. The app itself does not ask for, read, copy or
 store any key.
+
+## A worker on another machine (12.6)
+
+A worker's part is placed like any other, from its first one (12.17, the user's "cloud first"):
+the mode, else the cloud when a machine is ready; only the head's parts to projects stay here.
+The app keeps, per worker, the machine, the task's name (its folder, so its path), the session
+number and the branch sent back (`workers.json` beside `remote.json`). The next part defaults there.
+The session number is chosen by the app (`cloud-giao --session`, `--resume`). A move for any reason
+opens a new session, told the notebook and the old branch. The notebook comes home from the
+`notes` block of the session's last answer, else its report is put at the top; a part is not over
+until that is written.
+
+## Limits, session copies and narrow starts (12.10)
+
+- "Done" for work that names a check: the app must see that very command run (perhaps after a `cd`) and end with code 0, and a new commit. Anything after the command would hide its code, so it does not count.
+- Stops: 3 failed runs of the check, the same error 3 times, or 150 tool calls. From then on every request is put to the user; one "allow" starts the counts anew.
+- A session over 180k tokens in the middle of work gets `/compact`; one over 100k is turned into notes before other work, or after an hour at rest.
+- Copies: `sessions/<id>.jsonl.gz` in the app's data folder, mode 0600, 200 MB in all, oldest removed; written when a program ends and before notes drop a session; put back only when the original is gone.
+- Narrow start (workers on Claude only): `--setting-sources project,local --disallowed-tools Skill` (not `--disable-slash-commands`: that also takes `/compact`, checked with claude 2.1.354 against the mock API) with the app's own `ask` and `deny` rules. What it costs: a worker does not get the user's own hooks, permission rules, `~/.claude/CLAUDE.md` or skills. The rules match command text and are not a sandbox. Settings that hold `env` or `apiKeyHelper` keep the start whole. The guard test is `cargo test -p pa-orchestra --test guard -- --ignored` against the mock API.
+
+## A worker's first work goes to the cloud (12.17)
+
+Chosen without asking:
+
+- The project's plan made from work above is no longer run here by itself when a machine may take
+  it: the server routes it. What leaves this computer asks for its branch first, listed and pressed
+  by the user, so a chain with cloud work takes the press at Tổng plus the branch agreement.
+- Mode `cloud` or a machine's name with no machine usable: the plan stays waiting with its button.
+- New work for a worker already on a machine is queued behind it under the same name and session.
+  Words cannot be put into its running work there, so `add` and `urgent` queue too and the card says
+  "Thợ đang làm việc trước, xếp sau".
+
+## Order between sessions on other machines (12.17, after review)
+
+- One press gives one session to each run of neighbouring parts of one worker. A worker met again after another one gets a second session, queued behind its first, so no two sessions wait for each other.
+- A part that comes after a stopped or failed one does not start: it fails with "Phần trước không xong".
+- The branch of the part before is read when the next one starts, not at the press.
+- A group with a part that needs this computer stays here as a whole.
+- A reopened session is read from where its transcript stood: `cloud-giao` keeps that place in the job's record and `--tail` gives nothing before it.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # cloud-giao [--engine claude|omp] [--model <ten>] [--from-branch <nhanh>] <backend|web|app|chungkhoan|all|ten-thu-muc-repo> <ten-viec> <may>   (lời giao việc đọc từ stdin)
 # --from-branch: nhánh cloud/<may>-<ten-viec> bắt đầu từ origin/<nhanh> (nhánh handoff đã đẩy) thay vì origin/main; chỉ một repo.
+# --session <uuid>: phiên Claude mới mang đúng mã app chọn. --resume <uuid>: thợ quay lại máy này: mở lại đúng phiên đó ở
+# đúng đường dẫn cũ (worktree chưa gỡ thì dùng lại); không còn tệp phiên thì mã 9, app mở phiên mới.
 # Một repo: worktree /data/home/wt/<repo>-<ten-viec>. backend/web/app là tên tắt; repo khác gọi bằng đúng tên thư mục
 # trong /data/home (phải có .git), ví dụ HethongQuanLiITService.
 # all: ba worktree /data/home/wt/<ten-viec>/{backend,web,app}, cùng nhánh, MỘT agent chạy ở thư mục cha để làm trọn
@@ -38,20 +40,50 @@ const fs = require("fs"), e = process.env;
 let job;
 try { job = JSON.parse(fs.readFileSync(`${e.HOME}/.cloud-viec/${e.SLUG}.json`, "utf8")); } catch { process.exit(4); }
 const status = job.status === "xong" ? "xong" : "dang-lam";
-const none = () => { process.stdout.write(`FROM ${e.FROM} ${status}\n`); process.exit(0); };
+// What the work changed, counted here: commits and uncommitted since it left the remote main.
+// A file that may hold a secret is counted as a file only, never opened.
+const counted = () => {
+  if (!job.cwd) return "";
+  const git = (...args) => require("child_process").execFileSync("git", ["--no-optional-locks", "-C", job.cwd, ...args],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000, maxBuffer: 4194304 });
+  try {
+    let base = "HEAD";
+    try { base = git("merge-base", "HEAD", "refs/remotes/origin/main").trim(); } catch {}
+    let added = 0, removed = 0, files = 0;
+    for (const line of git("diff", "--numstat", "--no-renames", base).split("\n").filter(Boolean)) {
+      const [plus, minus] = line.split("\t");
+      added += Number(plus) || 0; removed += Number(minus) || 0; files++;
+    }
+    const secret = /(^|\/)(\.env|[^/]*credentials|[^/]*\.(pem|key)$|id_rsa)/i;
+    for (const name of git("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean).slice(0, 500)) {
+      files++;
+      if (secret.test(name)) continue;
+      const path = `${job.cwd}/${name}`;
+      const stat = fs.lstatSync(path);
+      if (!stat.isFile() || stat.size > 1048576) continue;
+      const text = fs.readFileSync(path);
+      if (text.includes(0)) continue;
+      for (const byte of text) if (byte === 10) added++;
+    }
+    return `DEM ${added} ${removed} ${files}\n`;
+  } catch { return ""; }
+};
+const changes = counted();
+const none = () => { process.stdout.write(`FROM ${e.FROM} ${status}\n${changes}`); process.exit(0); };
 if (!job.session || !job.cwd) none();
 const file = `${e.HOME}/.claude/projects/${job.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${String(job.session).replace(/[^A-Za-z0-9-]/g, "")}.jsonl`;
 let fd;
 try { fd = fs.openSync(file, "r"); } catch { none(); }
 const size = fs.fstatSync(fd).size;
-const from = Number(e.FROM) <= size ? Number(e.FROM) : 0;
+const asked = Math.max(Number(e.FROM), Number(job.start) || 0);
+const from = asked <= size ? asked : 0;
 const buffer = Buffer.alloc(Math.min(size - from, 200000));
 fs.readSync(fd, buffer, 0, buffer.length, from);
 // Only whole lines: the rest is read again next time.
 const whole = buffer.subarray(0, buffer.lastIndexOf(10) + 1);
 // A line longer than the window is skipped, or the reader would never get past it.
 const skipped = !whole.length && buffer.length === 200000;
-process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n`);
+process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n${changes}`);
 process.stdout.write(whole);'
 fi
 # cloud-giao --don <ten-viec> [<sha>]: dọn một việc do Orchestra giao khi nó đã về và đã gộp. <sha> là commit đã gộp ở
@@ -82,14 +114,34 @@ if [ "${1:-}" = "--don" ]; then
     # Chỉ bỏ qua cache dựng lại được (.tsc-cache do cloud-giao tự chép vào).
     left=$(git -C "$cwd" status --porcelain --ignored --untracked-files=normal) || keep "khong doc duoc worktree"
     # Được git bỏ qua mới là cache; thư mục chưa commit trùng tên thì không.
-    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|target|dist|build|coverage|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$' | head -n 1) || true
+    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$') || true
+    # Tên build/dist/coverage/target ai cũng đặt được: chỉ là đồ dựng lại khi nằm cạnh file khai báo việc dựng.
+    rest=
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      if [[ $line =~ ^'!! '(.*)(build|dist|coverage|target)/$ ]]; then
+        made=
+        for f in package.json Cargo.toml pubspec.yaml build.gradle build.gradle.kts pom.xml pyproject.toml setup.py CMakeLists.txt; do
+          [ -f "$cwd/${BASH_REMATCH[1]}$f" ] && { made=1; break; }
+        done
+        [ -n "$made" ] && continue
+      fi
+      rest=$line; break
+    done <<< "$left"
+    left=$rest
     [ -z "$left" ] || keep "con file chua commit hoac khong dung lai duoc: ${left:3}"
   fi
   if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
     [ "$(git -C "$root" rev-parse "refs/heads/$branch")" = "$sha" ] || keep "nhanh tren may co commit khac"
-    GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null \
-      || keep "origin khong co nhanh cua viec"
-    git -C "$root" merge-base --is-ancestor "$sha" "refs/remotes/origin/$branch" || keep "origin chua co commit nay"
+    up="origin/$branch"
+    if ! GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null; then
+      # Việc không có commit thì không đẩy nhánh nào về: chỉ cần origin đã có đúng chỗ nó đứng.
+      GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q --prune origin 2>/dev/null || keep "khong hoi duoc origin"
+      up=$(git -C "$root" for-each-ref --contains "$sha" --format='%(refname:short)' refs/remotes/origin | head -n 1) || true
+      [ -n "$up" ] || keep "origin khong co nhanh cua viec"
+    else
+      git -C "$root" merge-base --is-ancestor "$sha" "refs/remotes/$up" || keep "origin chua co commit nay"
+    fi
   fi
   if tmux has-session -t "=$slug" 2>/dev/null; then
     tmux kill-session -t "=$slug" 2>/dev/null || keep "khong dong duoc phien"
@@ -99,14 +151,14 @@ if [ "${1:-}" = "--don" ]; then
     git -C "$root" worktree remove "$cwd" || keep "git khong go duoc worktree"
   fi
   if git -C "$root" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
-    git -C "$root" branch --quiet --set-upstream-to="origin/$branch" "$branch" >/dev/null || keep "khong noi duoc nhanh voi origin"
+    git -C "$root" branch --quiet --set-upstream-to="${up:-origin/$branch}" "$branch" >/dev/null || keep "khong noi duoc nhanh voi origin"
     git -C "$root" branch -d "$branch" >/dev/null || keep "git khong xoa nhanh vi chua thay gop"
   fi
   rm -f -- "$book" "$HOME/.cache/cloud-giao/$slug".??????
   echo "OK $slug"; exit 0
 fi
 # --model: để trống thì chương trình tự chọn. Tên đi lên dòng lệnh nên không được trông như cờ.
-engine=claude; model=; from=
+engine=claude; model=; from=; session=; resume=
 while :; do
   case "${1:-}" in
     --engine) engine="${2:-}" ;;
@@ -117,6 +169,10 @@ while :; do
       from="${2:-}"
       { [[ $from =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && $from != *..* && $from != *//* && $from != */ ]] && git check-ref-format "refs/heads/$from"; } \
         || { echo "Ten nhanh --from-branch khong hop le"; exit 2; } ;;
+    --session|--resume)
+      [ "$1" = --resume ] && resume=1
+      session="${2:-}"
+      [[ $session =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "Ma phien khong hop le"; exit 2; } ;;
     *) break ;;
   esac
   shift; shift 2>/dev/null || true
@@ -148,7 +204,21 @@ running=$( { tmux list-sessions 2>/dev/null || true; } | wc -l)   # chưa có ph
 tmux has-session -t "=$slug" 2>/dev/null && { echo "Da co phien tmux $slug tren may nay"; exit 3; }
 branch="cloud/$may-$slug"
 if [ "$kind" = all ]; then cwd="$ROOT/wt/$slug"; else cwd="$ROOT/wt/$kind-$slug"; fi
-[ -e "$cwd" ] && { echo "Da co thu muc $cwd"; exit 3; }
+reuse=
+if [ -n "$resume" ]; then
+  [ "$engine" = claude ] && [ "$kind" != all ] || { echo "--resume chi dung cho mot repo va claude"; exit 2; }
+  # Claude Code keeps a transcript under the folder it was started in.
+  transcript="$HOME/.claude/projects/${cwd//[^A-Za-z0-9]/-}/$session.jsonl"
+  [ -f "$transcript" ] || { echo "Khong con phien cu tren may nay"; exit 9; }
+fi
+# A worker's folder left by an earlier session (resumed, or lost) is used again on its own branch.
+if [ -n "$session" ]; then
+  if [ -d "$cwd" ]; then
+    [ "$(git -C "$cwd" symbolic-ref --quiet --short HEAD)" = "$branch" ] || { echo "Thu muc cu dang o nhanh khac"; exit 3; }
+    reuse=1
+  fi
+fi
+[ -z "$reuse" ] && [ -e "$cwd" ] && { echo "Da co thu muc $cwd"; exit 3; }
 
 mkdir -p "$HOME/.cache/cloud-giao" && chmod 700 "$HOME/.cache/cloud-giao"
 prompt=$(mktemp "$HOME/.cache/cloud-giao/$slug.XXXXXX")   # riêng mỗi lần giao: hai lần giao trùng tên không xoá file của nhau
@@ -160,12 +230,14 @@ head -c 80001 > "$prompt"
 made=()
 undo() { for w in ${made[@]+"${made[@]}"}; do git -C "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/.." worktree remove "$w" 2>/dev/null; done; rm -f "$prompt"; }
 for p in "${parts[@]}"; do
+  [ -z "$reuse" ] || continue
   root="$ROOT/$(folder "$p")"
   if [ "$kind" = all ]; then wt="$cwd/$p"; else wt="$cwd"; fi
   src="${from:-main}"
   git -C "$root" fetch -q origin "+refs/heads/$src:refs/remotes/origin/$src" || { undo; echo "Khong fetch duoc origin/$src cua $(folder "$p")"; exit 5; }
   mkdir -p "$(dirname "$wt")"
   git -C "$root" worktree add -q -b "$branch" "$wt" "origin/$src" 2>/dev/null \
+    || { [ -n "$session" ] && git -C "$root" worktree add -q "$wt" "$branch" 2>/dev/null; } \
     || { undo; echo "Khong tao duoc worktree $(folder "$p") (nhanh $branch da co?)"; exit 5; }
   made+=("$wt")
   # Chép sẵn cache kiểm kiểu của bản main (nếu có): tsc chỉ kiểm lại file khác.
@@ -199,15 +271,18 @@ fi
 # Sổ việc: mã phiên Claude cố định (chạy tiếp đúng cuộc hội thoại sau khi máy khởi động lại) + trạng thái.
 # Bot giữ máy (Botkeep) chỉ đánh thức máy / mở lại phiên cho việc "dang-lam". Phiên omp tự đặt mã của nó, nên
 # ở đây `session` để trống và `engine` ghi "omp": cloud-tiep và bot phải đọc `engine` trước khi mở lại.
-session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(require("crypto").randomUUID())')
+[ -n "$session" ] || session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(require("crypto").randomUUID())')
+# Where a reopened transcript stood: --tail starts there, what was said before is not news.
+start=0; [ -z "$resume" ] || start=$(wc -c < "$transcript" | tr -d ' ')
 mkdir -p "$HOME/.cloud-viec" && chmod 700 "$HOME/.cloud-viec"
-SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
+START="$start" SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
 const e = process.env, f = `${e.HOME}/.cloud-viec/${e.SLUG}.json`;
 require("fs").writeFileSync(f, JSON.stringify({ slug: e.SLUG, cwd: e.CWD, session: e.ENGINE === "claude" ? e.SESSION : null, engine: e.ENGINE,
-  branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
+  branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", start: Number(e.START), createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
 printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$slug" >> "$prompt"
 
+flag=--session-id; [ -z "$resume" ] || flag=--resume
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
-tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" \
-  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude --session-id "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
+tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" -e "CLOUD_FLAG=$flag" \
+  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude "$CLOUD_FLAG" "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
 echo "OK $slug $cwd $branch"

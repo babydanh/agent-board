@@ -210,10 +210,10 @@
 }
 .cv-group[data-addressed='true'],
 .cv-group[data-addressed='true'] .cv-lead {
-  border-color: var(--color-accent);
+  border-color: var(--color-text-muted);
 }
 .cv-group[data-addressed='true'] .cv-lead {
-  box-shadow: 0 0 0 1px var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-text-muted);
 }
 .cv-node {
   position: absolute;
@@ -238,6 +238,14 @@
   align-items: center;
   gap: 4px;
   padding-top: 4px;
+}
+/* A phone's tree goes on under the node: the tools stand beside it. */
+.cv-group[data-stacked='true'] .cv-head-tools {
+  top: 0;
+  left: 100%;
+  height: 100%;
+  padding: 0 0 0 8px;
+  white-space: nowrap;
 }
 .cv-title {
   display: -webkit-box;
@@ -559,6 +567,18 @@
   stroke-linecap: round;
   stroke-dasharray: 3 15;
   opacity: 0.6;
+  /* Twice when the work is new, then still. */
+  animation: cv-dash 700ms linear 2;
+}
+@keyframes cv-dash {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-edge-dash {
+    animation: none;
+  }
 }
 .cv-wire[data-project='true'] .cv-edge {
   stroke: color-mix(in srgb, var(--color-status-active) 30%, var(--color-panel));
@@ -1591,6 +1611,9 @@
 .cv-pt {
   overflow-wrap: anywhere;
 }
+.cv-pr-join {
+  color: var(--color-accent-bright);
+}
 .cv-pick {
   grid-column: 3 / 5;
   display: flex;
@@ -2319,4 +2342,17 @@
   height: 3px;
   background: var(--color-status-active);
   box-shadow: 0 8px 0 var(--color-status-active);
+}
+
+/* "Cần bạn": one question after the other, each with who asks. */
+.cv-needs {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-needs li > b {
+  display: block;
+  overflow-wrap: anywhere;
 }

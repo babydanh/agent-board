@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-pub(in crate::orchestra) const HIDDEN: &str = "[đã che]";
+/// What takes the place of a hidden value.
+pub const HIDDEN: &str = "[đã che]";
 
 /// Each pattern with what stays of a match; applied in this order.
 static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {

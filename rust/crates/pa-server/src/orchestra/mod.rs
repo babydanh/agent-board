@@ -22,6 +22,7 @@ mod history;
 mod library;
 mod machines;
 mod mailbox;
+mod notes;
 mod omp;
 mod relay;
 mod sessions;
@@ -64,7 +65,7 @@ use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 
 /// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
-const FEATURES: [Spec; 17] = [
+const FEATURES: [Spec; 18] = [
     accounts::SPEC,
     changes::SPEC,
     defaults::SPEC,
@@ -76,6 +77,7 @@ const FEATURES: [Spec; 17] = [
     library::SPEC,
     machines::SPEC,
     machines::plans::SPEC,
+    notes::SPEC,
     sessions::SPEC,
     share::SPEC,
     terminal::SPEC,
@@ -84,6 +86,8 @@ const FEATURES: [Spec; 17] = [
     voice::SPEC,
 ];
 
+/// The empty folder the head conductor runs in, beside `orchestra.json`.
+const HEAD_FOLDER: &str = "orchestra-head";
 /// Open sockets at once.
 pub const MAX_SOCKETS: usize = 16;
 const FILE_NAME: &str = "orchestra.json";
@@ -92,7 +96,7 @@ const CANVAS: &str = "canvas.html";
 /// How long open requests get to finish after a shutdown is asked.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// How long an idle Claude process stays, so a quick follow-up does not wait for a new start.
-const IDLE: Duration = Duration::from_mins(1);
+const IDLE: Duration = Duration::from_mins(10);
 /// No inline script; inline style attributes place the nodes of the canvas.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -199,6 +203,12 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         })),
     })
     .await?;
+    service.keep_roles(config.home.join(".claude").join("agents"));
+    // Without it the projects still work; they only have no head above them.
+    let head = config.home.join(SERVER_JSON_DIR).join(HEAD_FOLDER);
+    if let Err(error) = service.keep_head(head).await {
+        eprintln!("[Orchestra] no head conductor: {error}");
+    }
     let board = config
         .board
         .clone()

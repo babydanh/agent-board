@@ -1,289 +1,86 @@
 /*
- * Session face. Only transform and opacity animate (GPU-composited, no layout). Moves use
- * easeInOutCubic, pops easeOutBack, blinks close fast and open slower, like a real eyelid.
+ * Session face: a flat shape and two eyes. Only transform and opacity change, a moment at a time, and
+ * nothing animates for ever, so a wall of faces costs nearly nothing.
  */
 .session-face {
-  --face-move: cubic-bezier(0.65, 0, 0.35, 1);
-  --face-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
-  position: relative;
+  --face-eye: #15151a;
   display: inline-grid;
   flex-shrink: 0;
   width: 16px;
   height: 16px;
 }
 
-/* The chip face in the sidebar: 20px. The eyes grow with the `scale` property, which composes with
- * the `transform` the glance and blink animate, so every mood keeps its motion at the larger size. */
 .session-face--lg {
   width: 20px;
   height: 20px;
 }
-.session-face--lg .session-face__body {
-  border-radius: 6px;
-}
-.session-face--lg .session-face__eyes {
-  scale: 1.3;
-}
-.session-face--lg .session-face__mark {
-  top: -6px;
-  right: -5px;
-  font-size: 8px;
-}
 
-/* The text-size face that stands in for a spinner: it follows the font, eyes shrunk to match. */
+/* The text-size face that stands in for a spinner: it follows the font. */
 .session-face--sm {
   width: 1.05em;
   height: 1.05em;
   vertical-align: middle;
 }
-.session-face--sm .session-face__body {
-  border-radius: 4px;
-  box-shadow:
-    inset 0 1px 0 hsl(var(--face-hue) 90% 80% / 0.5),
-    inset 0 -1px 0 hsl(var(--face-hue) 60% 36% / 0.7);
-}
-.session-face--sm .session-face__eyes {
-  scale: 0.8;
-}
 
-/* A cloud machine's agent: the same face on a cloud-shaped body (a low dome with two bumps on top). The bumps
- * inherit the body's background, so every mood's colour carries over; they sit in the top fifth, clear of the eyes. */
-.session-face--cloud .session-face__body {
-  position: relative;
-  height: calc(100% - 4px);
-  margin-top: 4px;
-  border-radius: 50% 50% 40% 40% / 60% 60% 40% 40%;
-}
-.session-face--cloud .session-face__body::before,
-.session-face--cloud .session-face__body::after {
-  content: '';
-  position: absolute;
-  border-radius: 50%;
-  background: inherit;
-  box-shadow: inset 0 1px 0 hsl(var(--face-hue) 90% 80% / 0.55);
-}
-.session-face--cloud .session-face__body::before {
-  top: -28%;
-  left: 12%;
-  width: 40%;
-  height: 50%;
-}
-.session-face--cloud .session-face__body::after {
-  top: -40%;
-  right: 12%;
-  width: 48%;
-  height: 60%;
+.session-face > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
 .session-face__body {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  border-radius: 5px;
-  background: linear-gradient(
-    180deg,
-    hsl(var(--face-hue) 72% 66%) 0%,
-    hsl(var(--face-hue) 64% 52%) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 hsl(var(--face-hue) 90% 80% / 0.55),
-    inset 0 -1.5px 0 hsl(var(--face-hue) 60% 36% / 0.7),
-    0 1px 2px rgb(0 0 0 / 0.35);
+  fill: hsl(var(--face-hue) 80% 66%);
+}
+
+/* The head of all. */
+.session-face--head .session-face__body {
+  fill: #f6f3ea;
 }
 
 .session-face__eyes {
-  display: flex;
-  gap: 3px;
-  margin-top: -1px;
+  fill: var(--face-eye);
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
-.session-face__eye {
-  position: relative;
-  width: 3.5px;
-  height: 5px;
+.session-face__stroke {
+  fill: none;
+  stroke: var(--face-eye);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-/* The open eye: a white lid that blinks by squashing towards its lower edge. */
-.session-face__lid {
-  position: absolute;
-  inset: 0;
-  border-radius: 1.5px 1.5px 1px 1px;
-  background: #fff;
-  transform-origin: 50% 80%;
-  transition:
-    transform 220ms var(--face-move),
-    opacity 160ms ease-out;
+/* Asleep it is dim. */
+.session-face[data-mood='sleep'] {
+  opacity: 0.55;
 }
 
-/* The shut eye: a soft downward arc, faded in when the eye closes for good. */
-.session-face__shut {
-  position: absolute;
-  left: -0.5px;
-  right: -0.5px;
-  top: 2px;
-  height: 2.5px;
-  border-bottom: 1.4px solid rgb(255 255 255 / 0.92);
-  border-radius: 0 0 4px 4px;
-  opacity: 0;
-  transform: scaleY(0.4);
-  transition:
-    transform 260ms var(--face-pop),
-    opacity 200ms ease-out;
+/* The one clock (faceClock.ts) marks a face for a moment: that face alone moves. */
+.session-face > svg,
+.session-face__eyes {
+  transition: transform 120ms ease-out;
 }
 
-/* The mood's mark beside the face: "z" asleep, "?" waiting on you; hidden otherwise. */
-.session-face__mark {
-  position: absolute;
-  top: -5px;
-  right: -4px;
-  font:
-    800 7px/1 ui-rounded,
-    system-ui,
-    sans-serif;
-  color: hsl(var(--face-hue) 70% 82%);
-  opacity: 0;
-  pointer-events: none;
-}
-.session-face[data-mood='sleep'] .session-face__mark::after {
-  content: 'z';
-}
-.session-face[data-mood='waiting'] .session-face__mark::after {
-  content: '?';
+.session-face[data-beat='left'] .session-face__eyes {
+  transform: translateX(-4px);
 }
 
-/* The error eye: a small "×", two bars crossing, shown in place of the lid. */
-.session-face__eye::before,
-.session-face__eye::after {
-  content: '';
-  position: absolute;
-  left: -0.25px;
-  top: 1.9px;
-  width: 4px;
-  height: 1.3px;
-  border-radius: 1px;
-  background: #fff;
-  opacity: 0;
-  transform: rotate(45deg) scale(0.4);
-  transition:
-    transform 260ms var(--face-pop),
-    opacity 180ms ease-out;
-}
-.session-face__eye::after {
-  transform: rotate(-45deg) scale(0.4);
+.session-face[data-beat='right'] .session-face__eyes {
+  transform: translateX(4px);
 }
 
-/* ── Asleep: eyes shut to arcs, slow breathing, a "z" drifting up. ── */
-.session-face[data-mood='sleep'] .session-face__body {
-  filter: saturate(0.45) brightness(0.82);
-}
-.session-face[data-mood='sleep'] .session-face__lid {
-  opacity: 0;
-  transform: scaleY(0.1);
-}
-.session-face[data-mood='sleep'] .session-face__shut {
-  opacity: 1;
-  transform: scaleY(1);
+.session-face[data-beat='blink'] .session-face__eyes {
+  transform: scaleY(0.12);
 }
 
-/* ── At work: eyes glance left, then right, then back; a blink now and then. ── */
-.session-face[data-mood='work'] .session-face__lid {
+.session-face[data-beat='hop'] > svg {
+  transform: translateY(-12%);
 }
 
-/* ── Waiting on you: eyes wide and up, a small hop to catch the eye. ── */
-.session-face[data-mood='waiting'] .session-face__eyes {
-  transform: translateY(-0.5px) scale(1.15);
-}
-.session-face[data-mood='waiting'] .session-face__mark {
-  color: hsl(var(--face-hue) 95% 72%);
-}
-
-/* ── Error: dizzy "× ×" eyes, a short shiver. ── */
-.session-face[data-mood='error'] .session-face__body {
-  filter: saturate(0.8);
-}
-.session-face[data-mood='error'] .session-face__lid {
-  opacity: 0;
-  transform: scaleY(0.1);
-}
-.session-face[data-mood='error'] .session-face__eye::before {
-  opacity: 1;
-  transform: rotate(45deg) scale(1);
-}
-.session-face[data-mood='error'] .session-face__eye::after {
-  opacity: 1;
-  transform: rotate(-45deg) scale(1);
-}
-
-/* ── At rest: open eyes, a slow lazy blink. ── */
-
-/* ── Done: happy "^ ^" eyes (the arc flipped up), one hop, and a sparkle popping beside. ── */
-.session-face[data-mood='done'] .session-face__body {
-  animation: face-cheer 700ms var(--face-pop) backwards;
-}
-.session-face[data-mood='done'] .session-face__lid {
-  opacity: 0;
-  transform: scaleY(0.1);
-}
-.session-face[data-mood='done'] .session-face__shut {
-  top: 1px;
-  opacity: 1;
-  transform: scaleY(-1);
-}
-.session-face[data-mood='done'] .session-face__mark {
-  color: hsl(50 100% 72%);
-  opacity: 0;
-  animation: face-sparkle 1.6s var(--face-pop) backwards;
-}
-.session-face[data-mood='done'] .session-face__mark::after {
-  content: '✦';
-}
-
-@keyframes face-cheer {
-  0% {
-    transform: translateY(0) scale(1);
-  }
-  35% {
-    transform: translateY(-3px) scale(1.08);
-  }
-  65% {
-    transform: translateY(0) scale(1.04, 0.96);
-  }
-  100% {
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes face-sparkle {
-  0% {
-    opacity: 0;
-    transform: scale(0.3) rotate(0deg);
-  }
-  30% {
-    opacity: 1;
-    transform: scale(1.2) rotate(30deg);
-  }
-  70% {
-    opacity: 1;
-    transform: scale(1) rotate(60deg);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.8) rotate(90deg);
-  }
-}
-
-/* Close in ~70ms, open in ~120ms: a lid shuts faster than it lifts. */
 @media (prefers-reduced-motion: reduce) {
-  .session-face__body,
-  .session-face__eyes,
-  .session-face__lid,
-  .session-face__mark {
-    animation: none !important;
-  }
-  /* Still, the marks stay readable: "z" asleep, "?" waiting. */
-  .session-face[data-mood='sleep'] .session-face__mark,
-  .session-face[data-mood='waiting'] .session-face__mark {
-    opacity: 1;
+  .session-face > svg,
+  .session-face__eyes {
+    transition: none;
   }
 }

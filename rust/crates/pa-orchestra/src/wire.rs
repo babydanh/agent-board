@@ -103,12 +103,33 @@ pub struct Ask {
     pub options: Vec<AskOption>,
     /// Whether several choices may be taken.
     pub multi: bool,
+    /// The conductor marked it as a plain choice: the suggested one may be taken with others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
+}
+
+/// Lines and files a job changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changed {
+    /// Lines added.
+    pub added: u32,
+    /// Lines removed.
+    pub removed: u32,
+    /// Files changed.
+    pub files: u32,
+    /// When it was counted, in milliseconds.
+    pub at: i64,
+    /// The machine says nothing now: these are the old numbers.
+    pub stale: bool,
 }
 
 /// One subagent's work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
+    /// The conductor below it was given to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// The job's id.
     pub id: String,
     /// Its short name.
@@ -152,12 +173,24 @@ pub struct Job {
     /// The model it runs on, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// What it changed on another machine, as that machine last counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Changed>,
+    /// The last thing a child on another machine said: data, never an order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
 }
 
 /// One part of a plan the user has not answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanPart {
+    /// Whom it is for: a project below the head, or a worker of a project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub to: String,
+    /// The app of a workspace it works on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
     /// The job that waits for it.
     pub job_id: String,
     /// Its short name.
@@ -176,6 +209,15 @@ pub struct PlanPart {
     /// Why it needs this computer, in a few words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// When it counts as done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub done: String,
+    /// The one command whose exit code proves it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
+    /// `add` or `urgent`: it belongs into what its worker is doing now.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub join: String,
 }
 
 /// A plan that waits for the press.
@@ -227,6 +269,25 @@ pub enum ChatBody {
     },
 }
 
+/// A conductor's place among the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// The head conductor, above every project's.
+    Lead,
+    /// A lasting worker below a project's conductor.
+    Worker,
+}
+
+/// One repository of a project that has several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct App {
+    /// Its short name; a part of the plan may carry it.
+    pub name: String,
+    /// The repository's folder.
+    pub folder: String,
+}
+
 /// One conductor, whole, without its logs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Orchestra {
@@ -238,6 +299,15 @@ pub struct Orchestra {
     pub folder: String,
     /// Index into the page's palette.
     pub look: u32,
+    /// The repositories below a folder that is not one itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<App>,
+    /// Set on the head conductor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    /// The head conductor above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     /// What it is doing.
     pub state: OrchestraState,
     /// Why it stopped.
@@ -261,6 +331,9 @@ pub struct Orchestra {
     /// The tool servers its program starts; without it, every server of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    /// What the user forbids here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<String>,
     /// It has nothing to do on this computer and no program runs; a message wakes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asleep: bool,
@@ -280,6 +353,9 @@ pub struct Orchestra {
     /// What its children told each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub talk: Vec<Talk>,
+    /// Tokens in the conversation, as the last answer counted them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
 }
 
 /// A message from one child to another.
@@ -461,6 +537,13 @@ pub enum Command {
         #[serde(rename = "jobId")]
         job_id: String,
     },
+    /// The repositories of a project, as the user wants them listed.
+    Apps {
+        /// The conductor.
+        id: String,
+        /// All of them.
+        apps: Vec<App>,
+    },
     /// Stops and forgets a conductor.
     Remove {
         /// The conductor.
@@ -514,6 +597,28 @@ pub enum Command {
         id: String,
         /// The plan that was on the screen.
         plan_id: String,
+    },
+    /// Compacts a conductor's session, or has it write its notes and opens a new one.
+    Tidy {
+        /// The conductor.
+        id: String,
+        /// Keep the session and only compact it.
+        #[serde(default)]
+        keep: bool,
+    },
+    /// A worker the user adds to a project.
+    Hire {
+        /// The project's conductor.
+        id: String,
+        /// Its role or repository.
+        name: String,
+    },
+    /// What the user forbids this conductor and all below it, word for word.
+    Rules {
+        /// The conductor.
+        id: String,
+        /// Empty takes the ban back.
+        text: String,
     },
     /// The next message opens a new conversation.
     Fresh {

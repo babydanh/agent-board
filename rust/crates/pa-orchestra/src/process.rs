@@ -16,6 +16,7 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::git::{self, Worktree};
 use crate::lines::read_lines;
 use crate::omp::{self, Translator};
 use crate::{permission, prompt, store};
@@ -31,6 +32,7 @@ const DRAIN: Duration = Duration::from_secs(1);
 /// How long a new process waits for the end of the one before it.
 const PREVIOUS: Duration = Duration::from_secs(10);
 
+const NO_WORKTREE: &str = "Không tạo được thư mục làm việc riêng cho thợ này";
 const NO_FOLDER: &str = "Không thấy thư mục dự án";
 const NO_PROGRAM: &str = "Không tìm thấy Claude Code trên máy";
 
@@ -95,6 +97,16 @@ pub struct Launch {
     pub extra_args: Vec<String>,
     /// The only tool servers to start; without it, every server of the user.
     pub tools: Option<Vec<String>>,
+    /// What Claude Code is told on top of its own instructions.
+    pub prompt: String,
+    /// What the user forbids and what was noted: for either engine, after its instructions.
+    pub added: String,
+    /// The worktree to make or bring up to date before the start.
+    pub worktree: Option<Worktree>,
+    /// Tools it does not get at all.
+    pub denied: Option<&'static str>,
+    /// Start with [`NARROW_FLAGS`].
+    pub narrow: bool,
 }
 
 /// What a process tells.
@@ -201,6 +213,11 @@ async fn run(
 }
 
 async fn spawn(launch: Launch) -> Result<Spawned, String> {
+    if let Some(tree) = &launch.worktree
+        && !git::prepare_worktree(tree, &launch.folder).await
+    {
+        return Err(NO_WORKTREE.to_owned());
+    }
     if !tokio::fs::metadata(&launch.folder)
         .await
         .is_ok_and(|m| m.is_dir())
@@ -225,9 +242,16 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
     match &launch.program {
         Program::Claude { program, account } => {
             let mut command = Command::new(program);
-            let args =
-                arguments(resume, launch.tools.as_deref()).map_err(|error| error.to_string())?;
+            let tools = launch.tools.as_deref();
+            let args = {
+                let prompt = format!("{}{}", launch.prompt, launch.added);
+                arguments(resume, tools, &prompt, launch.denied)
+            };
+            let args = args.map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
+            if launch.narrow {
+                command.args(NARROW_FLAGS);
+            }
             if let Some(model) = &launch.model {
                 command.args(["--model", model]);
             }
@@ -260,7 +284,8 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
                 .arg(gate)
                 .arg("--config")
                 .arg(settings)
-                .args(["--append-system-prompt", prompt::CONDUCTOR_OMP]);
+                .arg("--append-system-prompt")
+                .arg(format!("{}{}", prompt::CONDUCTOR_OMP, launch.added));
             if let Some(session) = resume {
                 command.args(["--resume", session]);
             }
@@ -293,14 +318,35 @@ fn is_session_variable(name: &str) -> bool {
     SESSION_VARIABLES.iter().any(|known| matches(known))
 }
 
-/// The command line. The permission mode is always given: the user's settings may default to one
-/// that never asks. The user's settings and hooks stay on.
-fn arguments(resume: Option<&str>, tools: Option<&[String]>) -> io::Result<Vec<String>> {
-    let mut settings = json!({
-        "permissions": { "ask": permission::ask_rules() },
+/// Leaves the user's own settings and skills out of a start, so it reads far less. Only with
+/// [`guard_settings`], which keeps what must be asked and what is never done.
+pub const NARROW_FLAGS: [&str; 4] = [
+    "--setting-sources",
+    "project,local",
+    // The skills, not every command: `/compact` stays.
+    "--disallowed-tools",
+    "Skill",
+];
+
+/// The app's own settings of every Claude Code it starts.
+#[must_use]
+pub fn guard_settings() -> serde_json::Value {
+    json!({
+        "permissions": { "ask": permission::ask_rules(), "deny": permission::deny_rules() },
         // A subagent's worktree starts from what is checked out, not from the remote's main.
         "worktree": { "baseRef": "head" },
-    });
+    })
+}
+
+/// The command line. The permission mode is always given: the user's settings may default to one
+/// that never asks. The user's settings and hooks stay on.
+fn arguments(
+    resume: Option<&str>,
+    tools: Option<&[String]>,
+    prompt: &str,
+    denied: Option<&str>,
+) -> io::Result<Vec<String>> {
+    let mut settings = guard_settings();
     // With none ticked, no server of the user starts at all; else only the ticked names and the
     // app's own message box.
     let ticked = tools.filter(|names| !names.is_empty());
@@ -329,13 +375,15 @@ fn arguments(resume: Option<&str>, tools: Option<&[String]>) -> io::Result<Vec<S
         "--settings",
         &settings,
         "--append-system-prompt",
-        prompt::CONDUCTOR,
+        prompt,
         flag,
         &session,
     ];
     let strict = tools.is_some_and(<[String]>::is_empty);
     let strict = strict.then_some("--strict-mcp-config");
-    let args = args.iter().copied().chain(strict);
+    let denied = denied.map(|tools| ["--disallowed-tools", tools]);
+    let denied = denied.into_iter().flatten();
+    let args = args.iter().copied().chain(strict).chain(denied);
     Ok(args.map(str::to_owned).collect())
 }
 
@@ -463,6 +511,11 @@ mod tests {
                 model,
                 extra_args: Vec::new(),
                 tools: None,
+                prompt: String::new(),
+                added: String::new(),
+                worktree: None,
+                denied: None,
+                narrow: false,
             };
             let command = command_line(&launch)
                 .await
@@ -490,6 +543,11 @@ mod tests {
                 model: None,
                 extra_args: Vec::new(),
                 tools: None,
+                prompt: String::new(),
+                added: String::new(),
+                worktree: None,
+                denied: None,
+                narrow: false,
             };
             let command = command_line(&launch)
                 .await
@@ -511,7 +569,8 @@ mod tests {
     #[test]
     fn a_lean_start_names_only_the_ticked_servers() {
         let args = |tools: Option<&[String]>| {
-            let args = arguments(None, tools).unwrap_or_else(|why| panic!("{why}"));
+            let args = arguments(None, tools, prompt::CONDUCTOR, None)
+                .unwrap_or_else(|why| panic!("{why}"));
             let at = args.iter().position(|arg| arg == "--settings").unwrap_or(0);
             let settings: Value = serde_json::from_str(&args[at + 1]).unwrap_or_default();
             let strict = args.iter().any(|arg| arg == "--strict-mcp-config");

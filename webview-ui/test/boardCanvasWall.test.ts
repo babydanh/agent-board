@@ -43,6 +43,18 @@ describe('the page of every child', () => {
     expect(ids(wallCards(everyone, null, true))).toEqual(['busy', 'q']);
   });
 
+  it('reads in the order of the tree: the head, each project, then its workers', () => {
+    const tree: Orchestra[] = [
+      { ...conductor('w', [job('of-w', 'run')]), role: 'worker', parent: 'p2' },
+      { ...conductor('p1', [job('of-p1', 'run')]), parent: 'h' },
+      { ...conductor('p2', [job('of-p2', 'run')]), parent: 'h' },
+      { ...conductor('h', [job('of-h', 'run')]), role: 'lead' },
+    ];
+    expect(ids(wallCards(tree, null, false))).toEqual(['of-h', 'of-p1', 'of-p2', 'of-w']);
+    const tabs = [...markup(tree).matchAll(/aria-pressed="(?:true|false)">(Nhóm \w+|Tất cả)</g)];
+    expect(tabs.map((tab) => tab[1])).toEqual(['Tất cả', 'Nhóm h', 'Nhóm p1', 'Nhóm p2', 'Nhóm w']);
+  });
+
   it('follows fewer logs than the server allows, so the panel can still open one', () => {
     const many = conductor(
       'a',

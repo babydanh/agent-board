@@ -55,14 +55,14 @@ pub(super) struct Placed {
 }
 
 /// Whether two parts have to share a machine.
-fn joined(a: &PlanPart, b: &PlanPart) -> bool {
+pub(super) fn joined(a: &PlanPart, b: &PlanPart) -> bool {
     a.after.contains(&b.job_id)
         || b.after.contains(&a.job_id)
         || a.files.iter().any(|file| b.files.contains(file))
 }
 
 /// The parts that go together, each group in plan order.
-fn groups(parts: &[PlanPart]) -> Vec<Vec<&PlanPart>> {
+pub(super) fn groups(parts: &[PlanPart]) -> Vec<Vec<&PlanPart>> {
     let mut groups: Vec<Vec<&PlanPart>> = Vec::new();
     for part in parts {
         let (with, apart): (Vec<_>, Vec<_>) = groups
@@ -167,10 +167,22 @@ fn by_mode<'a>(mode: &'a str, places: &'a [Place]) -> (&'a str, &'static str) {
 pub(super) fn route(parts: &[PlanPart], places: &[Place], choice: &Choice) -> Vec<Placed> {
     let mut places = places.to_vec();
     let mut answer = Vec::new();
+    // Machines that already got a long build.
+    let mut building: Vec<String> = Vec::new();
     for group in groups(parts) {
-        let (machine, reason) = decide(&group, &places, choice);
+        let heavy = group.iter().any(|part| part.heavy);
+        let mut open = places.clone();
+        for place in &mut open {
+            if heavy && building.contains(&place.machine) {
+                place.free = 0;
+            }
+        }
+        let (machine, reason) = decide(&group, &open, choice);
         let machine = machine.to_owned();
         let order = if group.len() > 1 { IN_ORDER } else { "" };
+        if heavy && machine != HOME {
+            building.push(machine.clone());
+        }
         if let Some(place) = places.iter_mut().find(|p| p.machine == machine) {
             place.free = place.free.saturating_sub(1);
         }
@@ -203,6 +215,11 @@ mod tests {
             home: false,
             task: String::new(),
             why: String::new(),
+            done: String::new(),
+            check: String::new(),
+            join: String::new(),
+            app: String::new(),
+            to: String::new(),
         }
     }
 
@@ -258,6 +275,18 @@ mod tests {
         };
         assert_eq!(one(part("a"), &places, &told).0, None);
         assert_eq!(one(part("a"), &places, &told).1, "Bạn để chỉ máy nhà");
+    }
+
+    #[test]
+    fn one_heavy_build_on_a_computer_while_another_has_room() {
+        let places = [place("danh3", true, 3), place("danh4", true, 1)];
+        let heavy = |id| PlanPart {
+            heavy: true,
+            ..part(id)
+        };
+        let two = route(&[heavy("a"), heavy("b")], &places, &Choice::default());
+        let machines: Vec<_> = two.iter().map(|one| one.machine.as_deref()).collect();
+        assert_eq!(machines, [Some("danh3"), Some("danh4")]);
     }
 
     #[test]

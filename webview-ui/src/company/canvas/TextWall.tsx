@@ -23,7 +23,7 @@ import { stateWords, waitsFor } from './jobWords.js';
 import { HOME_NAME } from './machines.js';
 import { bulleted, plain } from './plain.js';
 import { useStopJob } from './useStopJob.js';
-import { followedKeys, wallCards } from './wallCards.js';
+import { followedKeys, inTreeOrder, wallCards } from './wallCards.js';
 
 /** The newest lines a card draws; the whole log is in the child's panel. */
 const CARD_LINES = 60;
@@ -139,7 +139,7 @@ export function TextWall({ client, orchestras, onShow }: Props) {
     [orchestras, tab, runningOnly],
   );
   const followed = followedKeys(cards);
-  const tabs = [{ id: null, name: 'Tất cả' }, ...orchestras];
+  const tabs = [{ id: null, name: 'Tất cả' }, ...inTreeOrder(orchestras)];
   return (
     <section className="cv-wall" aria-label="Chữ của mọi con">
       <div className="cv-wall-bar">

@@ -6,6 +6,7 @@ import {
   layoutCanvas,
   type LayoutGroup,
   type LayoutItem,
+  PHONE_ZOOM,
 } from '../src/company/canvas/canvasLayout.js';
 
 const face = (key: string, children: LayoutItem[] = []): LayoutItem => ({
@@ -154,5 +155,63 @@ describe('what a big canvas draws', () => {
   it('follows the camera', () => {
     expect(inView(card(100, 1300), { x: 0, y: -700, k: 1, size })).toBe(true);
     expect(inView(card(100, 1300), { x: 0, y: 0, k: 0.5, size })).toBe(true);
+  });
+});
+
+describe('layoutCanvas, projects under a head', () => {
+  it('keeps the machines of one project clear of the next one', () => {
+    const project = (id: string) =>
+      lead(id, [
+        child(`${id}1`, { band: 'Máy nhà' }),
+        child(`${id}2`, { band: 'danh' }),
+        child(`${id}3`, { band: 'danh' }),
+      ]);
+    const layout = layoutCanvas([group('a', [lead('head', [project('p'), project('q')])])]);
+    const bands = layout.bands.map((band) => band.box);
+    expect(bands).toHaveLength(4);
+    bands.forEach((a, i) => bands.slice(i + 1).forEach((b) => expect(apart(a, b)).toBe(true)));
+  });
+});
+
+describe('layoutCanvas, a phone: the tree from top to bottom', () => {
+  const layout = layoutCanvas(scene(), true);
+  const at = (key: string) => layout.items.get(key)!;
+
+  it('puts what a card started under it, a step to the right', () => {
+    const project = layout.projects.get('a')!;
+    expect(at('lead').y).toBeGreaterThanOrEqual(project.y + project.height);
+    expect(at('lead').x).toBeGreaterThan(project.x);
+    for (const key of ['a1', 'a2', 'b1', 'b2']) {
+      expect(at(key).y).toBeGreaterThan(at('lead').y);
+      expect(at(key).x).toBeGreaterThan(at('lead').x);
+    }
+    // What waits for another stands under that one.
+    expect(at('b3').x).toBeGreaterThan(at('b1').x);
+  });
+
+  it('is read at a size a phone can read, not shrunk to fit', () => {
+    // Cards shrunk below this have text under 11px.
+    expect(PHONE_ZOOM).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('is narrow enough for a phone to show whole, with no card over another or out', () => {
+    // 321px of canvas at the closest zoom a phone keeps its cards at.
+    expect(layout.width).toBeLessThanOrEqual(321 / 0.8);
+    const boxes = [...layout.items.values()];
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) expect(apart(a, b)).toBe(true);
+    }
+    for (const [key, box] of layout.items) {
+      expect(inside(box, layout.groups.get(layout.groupOf.get(key)!)!)).toBe(true);
+    }
+  });
+
+  it('runs its wires down the gap beside the cards, never over one', () => {
+    for (const edge of layout.edges) {
+      const [, x] = /^M([\d.]+) [\d.]+V/.exec(edge.path)!;
+      const to = layout.items.get(edge.to)!;
+      // Left of the card it ends at, and of every card between.
+      expect(Number(x)).toBeLessThan(to.x);
+    }
   });
 });
