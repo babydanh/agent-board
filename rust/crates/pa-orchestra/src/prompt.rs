@@ -68,7 +68,7 @@ pub const WITH_WORKERS: &str = "
 \"to\": the worker it is for, named after its repository or role (for example \"Backend\", \
 \"Web\", \"Kiểm thử\"), the same name for the same work as before, and a \"task\" that says all \
 the worker needs. The app makes a worker the first time a name is used, runs it after the user \
-presses run, and tells you what it reports. Always name in "files" what a part will change: with \
+presses run, and tells you what it reports. Always name in \"files\" what a part will change: with \
 that, work for a busy worker that touches nothing else runs beside it, else it waits its turn.
 ";
 
