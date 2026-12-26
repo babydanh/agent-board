@@ -379,9 +379,9 @@ impl Service {
                     conductor.send(&text, job_id.as_deref(), now)
                 })
             }
-            Command::Answer { id, ask_id, values } => {
-                self.with(&id, |conductor, _| conductor.answer(&ask_id, &values))
-            }
+            Command::Answer { id, ask_id, values } => self.with(&id, |conductor, now| {
+                conductor.answer_at(&ask_id, &values, now)
+            }),
             Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
             Command::StopJob { id, job_id } => {
                 self.with(&id, |conductor, now| conductor.stop_job(&job_id, now))
@@ -1352,6 +1352,7 @@ impl Service {
             state.closed = true;
             let now = now_ms();
             for conductor in &mut state.conductors {
+                conductor.hold_questions();
                 conductor.halt(now);
             }
             let mut ending = std::mem::take(&mut state.ending);

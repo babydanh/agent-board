@@ -26,7 +26,8 @@ function risky(ask: OrchestraAsk): boolean {
 
 /** The choice marked as suggested, when the app may take it for the user. */
 export function asSuggested(ask: OrchestraAsk): string | undefined {
-  if (ask.kind !== 'question' || ask.multi || risky(ask)) return undefined;
+  // A question not marked as plain stays with the user, whatever its words are.
+  if (ask.kind !== 'question' || !ask.plain || ask.multi || risky(ask)) return undefined;
   return ask.options.find((option) => SUGGESTED.test(option.label))?.value;
 }
 

@@ -533,7 +533,16 @@ async fn worker_plan(root: &std::path::Path, folder: &str, plan: &str, job: &str
     project["jobs"].as_array_mut().unwrap().push(waiting);
     project["plan"] = json!({ "planId": plan, "parts": [part] });
     std::fs::write(&file, saved.to_string()).unwrap();
-    let service = Service::start(config(file)).await.unwrap();
+    // A child another test is starting can hold the lock for a moment after it was let go.
+    let mut tries = 0;
+    let service = loop {
+        match Service::start(config(file.clone())).await {
+            Ok(service) => break service,
+            Err(error) => assert!(tries < 100, "{error}"),
+        }
+        tries += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
     service.keep_head(root.join("head")).await.unwrap();
     service
 }

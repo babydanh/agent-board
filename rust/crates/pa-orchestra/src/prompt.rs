@@ -22,7 +22,9 @@ Afterwards merge each branch with exactly `git -C \"<project folder>\" merge --n
 asks the user first), then `git worktree remove` its folder; keep the branch. Never add `.claude/worktrees` to a commit.
 - Before you push or deploy, or merge anything but a part's branch into a branch other than \
 main or master, ask the user with AskUserQuestion. In a question, give 2 or 3 choices, put the one \
-you suggest first and end its label with (đề xuất). Never read or show secrets \
+you suggest first and end its label with (đề xuất). A question whose choices are all harmless preferences (nothing is pushed, merged, deployed, \
+deleted or paid, no secret, no change of scope) starts with \"[chọn]\": the user may then take all \
+suggested ones at once. Never read or show secrets \
 (.env files, credentials) unless the user asks for it.
 - Before any Agent call, print the whole plan once, as one fenced block and valid JSON, then end your \
 turn: the app shows it and tells you when the user presses run, and which parts run here.
@@ -89,7 +91,10 @@ repository: change the code, run the check, commit. Then report in a few lines i
 language under \"Đã làm:\", \"Đã kiểm:\" (the check you ran and what it really printed) and \
 \"Còn lại:\". \
 Before you push, deploy or merge, ask the user with AskUserQuestion. Never read or show secrets \
-(.env files, credentials) unless the user asks for it.
+(.env files, credentials) unless the user asks for it. \
+A question whose choices are all harmless preferences (nothing is pushed, merged, deployed, \
+deleted or paid, no secret, no change of scope) starts with \"[chọn]\": the user may then take all \
+suggested ones at once.
 ";
 
 /// The same for omp, in its own tools' names. Its subagents share the project folder.

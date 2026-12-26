@@ -65,6 +65,7 @@ const question = (id: string, text: string, labels = ['A (đề xuất)', 'B']) 
   text,
   options: labels.map((label) => ({ value: label, label })),
   multi: false,
+  plain: true,
 });
 
 describe('the same question and the suggested answers', () => {
@@ -196,5 +197,13 @@ describe('a list that cannot answer', () => {
     const items = needsYou([at('x', { ask: question('q1', 'Dùng tên nào?') })]);
     const html = renderToStaticMarkup(createElement(NeedsList, { items, answer: () => null }));
     expect(html).not.toContain('Theo đề xuất');
+  });
+});
+
+describe('a question the conductor did not mark as plain', () => {
+  it('stays with the user, however harmless its words read', () => {
+    const marked = question('q1', 'Dùng tên nào?');
+    expect(asSuggested(marked)).toBe('A (đề xuất)');
+    expect(asSuggested({ ...marked, plain: undefined })).toBeUndefined();
   });
 });

@@ -190,6 +190,8 @@ pub struct Saved {
     /// Its repositories; without it, not looked for yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     apps: Option<Vec<App>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    held: Vec<crate::wire::Ask>,
 }
 
 #[derive(Debug)]
@@ -277,6 +279,8 @@ pub struct Conductor {
     /// The head's id, set by the service.
     parent: Option<String>,
     terms: BTreeMap<String, assign::Terms>,
+    /// Questions asked before the app last closed, still waiting.
+    held: Vec<crate::wire::Ask>,
     /// What is to be sent back to the program once its turn ends.
     send_back: Option<String>,
     /// Plans sent back in a row.
@@ -331,6 +335,7 @@ impl Conductor {
             inbox: Vec::new(),
             files_below: BTreeMap::new(),
             terms: BTreeMap::new(),
+            held: Vec::new(),
             rules: None,
             tree: None,
             doing: None,
@@ -651,6 +656,7 @@ impl Conductor {
             inbox: saved.inbox,
             files_below: saved.files_below,
             terms: saved.terms,
+            held: saved.held,
             send_back: None,
             sent_back: 0,
             watch: watch::Watch::default(),
@@ -691,6 +697,7 @@ impl Conductor {
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
             terms: self.terms.clone(),
+            held: self.waiting_questions(),
             tree: self.tree.clone(),
             rules: self.rules.clone(),
             doing: self.doing.clone(),
@@ -924,7 +931,7 @@ impl Conductor {
             asleep: self.asleep(),
             queued: self.waits_for_seat(),
             context: self.context,
-            ask: self.ask_of(None),
+            ask: self.ask_of(None).or_else(|| self.held.first().cloned()),
             plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),
@@ -960,7 +967,8 @@ impl Conductor {
 
     fn state(&self) -> OrchestraState {
         let busy = self.process.as_ref().is_some_and(|p| p.busy) || !self.queued.is_empty();
-        if !self.asks.is_empty() || (self.consent.pending().is_some() && !busy) {
+        let waits = !self.asks.is_empty() || !self.held.is_empty();
+        if waits || (self.consent.pending().is_some() && !busy) {
             OrchestraState::Asking
         } else if self.is_active() {
             OrchestraState::Running
@@ -1165,11 +1173,63 @@ impl Conductor {
         effects
     }
 
+    /// The questions that wait, those of this run and of the one before.
+    fn waiting_questions(&self) -> Vec<crate::wire::Ask> {
+        let live = self.asks.iter().map(|pending| &pending.ask);
+        let live = live.filter(|ask| ask.kind == crate::wire::AskKind::Question);
+        self.held.iter().chain(live).cloned().collect()
+    }
+
+    /// Keeps the open questions, before the app closes and their program goes.
+    pub fn hold_questions(&mut self) {
+        self.held = self.waiting_questions();
+        self.asks.clear();
+    }
+
+    /// An answer to a question of an earlier run: its program is gone, so it goes as a message.
+    /// It leaves the list first, so it is never sent twice.
+    fn answer_held(
+        &mut self,
+        at: usize,
+        values: &[String],
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let asked = &self.held[at];
+        let known = |value: &String| asked.options.iter().any(|o| o.value == *value);
+        if values.is_empty() || (!asked.multi && values.len() > 1) || !values.iter().all(known) {
+            return Err(BAD_ANSWER);
+        }
+        let asked = self.held.remove(at);
+        self.changed();
+        let words = format!(
+            "(App) Trả lời câu đã hỏi trước khi app đóng — «{}»: {}",
+            asked.text,
+            values.join(", ")
+        );
+        self.send(&words, None, now)
+    }
+
+    /// The same as [`Self::answer_at`], without a clock.
+    ///
+    /// # Errors
+    /// As there.
+    pub fn answer(&mut self, ask: &str, values: &[String]) -> Result<Vec<Effect>, &'static str> {
+        self.answer_at(ask, values, self.rested_at.unwrap_or_default())
+    }
+
     /// The user answers a question.
     ///
     /// # Errors
     /// The question is gone (answered, or withdrawn) or the values are not among its choices.
-    pub fn answer(&mut self, ask: &str, values: &[String]) -> Result<Vec<Effect>, &'static str> {
+    pub fn answer_at(
+        &mut self,
+        ask: &str,
+        values: &[String],
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        if let Some(at) = self.held.iter().position(|held| held.id == ask) {
+            return self.answer_held(at, values, now);
+        }
         let at = self.asks.iter().position(|pending| pending.ask.id == ask);
         let at = at.ok_or(ANSWERED)?;
         if !self.asks[at].accepts(values) {
@@ -1220,6 +1280,7 @@ impl Conductor {
     pub fn stop(&mut self, now: i64) -> Vec<Effect> {
         // What the user stopped needs a new press.
         self.forget_consent();
+        self.held.clear();
         self.work_broken();
         self.news.clear();
         self.queued.clear();
@@ -1737,6 +1798,8 @@ impl Conductor {
                 "This cannot be shown to the user.",
             ));
         };
+        // Asked again: the one kept from before is answered by this one.
+        self.held.retain(|held| held.text != pending.ask.text);
         self.asks.push_back(pending);
         self.settle_ask(job.as_deref());
         Vec::new()

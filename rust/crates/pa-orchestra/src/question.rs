@@ -7,6 +7,8 @@ use crate::wire::{Ask, AskKind, AskOption};
 
 pub(crate) const ALLOW: &str = "allow";
 const DENY: &str = "deny";
+/// What a conductor puts before a question whose choices are all harmless.
+const PLAIN_MARK: &str = "[chọn]";
 /// Bytes of a command shown to the user; past them the length is told.
 const MAX_DETAIL_BYTES: usize = 8 * 1024;
 const MAX_TEXT_BYTES: usize = 2048;
@@ -100,10 +102,13 @@ fn question(question: &Value, id: String) -> Option<Ask> {
             })
         })
         .collect();
+    let asked = question["question"].as_str()?;
+    let marked = asked.trim_start().strip_prefix(PLAIN_MARK);
     (!options.is_empty()).then_some(Ask {
         id,
         kind: AskKind::Question,
-        text: clip(question["question"].as_str()?, MAX_TEXT_BYTES),
+        text: clip(marked.map_or(asked, str::trim_start), MAX_TEXT_BYTES),
+        plain: marked.is_some(),
         detail: None,
         options,
         multi: question["multiSelect"] == true,
@@ -131,6 +136,7 @@ fn permission(request: &Value, id: String) -> Ask {
         detail: Some(shown(&detail)),
         options: vec![option(ALLOW, "Cho phép"), option(DENY, "Không")],
         multi: false,
+        plain: false,
     }
 }
 

@@ -103,6 +103,9 @@ pub struct Ask {
     pub options: Vec<AskOption>,
     /// Whether several choices may be taken.
     pub multi: bool,
+    /// The conductor marked it as a plain choice: the suggested one may be taken with others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
 }
 
 /// One subagent's work.

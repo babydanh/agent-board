@@ -19,6 +19,8 @@ export interface OrchestraAsk {
   detail?: string;
   options: { value: string; label: string; hint?: string }[];
   multi: boolean;
+  /** The conductor marked it as a plain choice. */
+  plain?: boolean;
 }
 
 export interface OrchestraJob {
