@@ -103,6 +103,7 @@ fn job(job: &mut Job, folders: &Folders) {
     job.machine = None;
     job.consent = None;
     job.task = None;
+    job.report = None;
     job.ask.iter_mut().for_each(|one| ask(one, folders));
 }
 

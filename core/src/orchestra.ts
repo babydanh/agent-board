@@ -22,6 +22,8 @@ export interface OrchestraAsk {
 }
 
 export interface OrchestraJob {
+  /** The last thing a child on another machine said. */
+  report?: string;
   /** The conductor below it was given to. */
   to?: string;
   id: string;

@@ -32,7 +32,7 @@ mod news;
 mod one_job;
 mod remote;
 
-pub use remote::RemoteUpdate;
+pub use remote::{RemoteUpdate, TOOL_MARK};
 
 const MAX_JOBS: usize = 40;
 const MAX_MODEL_NAME: usize = 100;

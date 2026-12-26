@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use pa_orchestra::conductor::TOOL_MARK;
 use pa_orchestra::contract::route::{HOME, Slot};
 use pa_orchestra::wire::JobState;
 use serde::{Deserialize, Serialize};
@@ -736,7 +737,9 @@ fn said(line: &str) -> Option<String> {
         .iter()
         .filter_map(|block| match block["type"].as_str() {
             Some("text") => block["text"].as_str().map(str::to_owned),
-            Some("tool_use") => block["name"].as_str().map(|name| format!("→ {name}")),
+            Some("tool_use") => block["name"]
+                .as_str()
+                .map(|name| format!("{TOOL_MARK}{name}")),
             _ => None,
         });
     let shown = shown.collect::<Vec<_>>().join(" ");

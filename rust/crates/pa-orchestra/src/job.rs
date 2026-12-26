@@ -60,6 +60,15 @@ pub fn title_of(text: &str) -> String {
     clip(&words.join(" ").replace('"', "'"), MAX_TITLE_BYTES)
 }
 
+/// A child's words as one line that cannot close its quote, capped.
+pub(crate) fn report_of(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    clip(&words.join(" ").replace('"', "'"), MAX_LINE_BYTES)
+}
+
 /// A job and what the wire does not show.
 #[derive(Debug)]
 pub struct Entry {
@@ -112,6 +121,7 @@ impl Entry {
             state: JobState::Wait,
             tail: Vec::new(),
             to: None,
+            report: None,
             ask: None,
             started_at: None,
             ended_at: None,

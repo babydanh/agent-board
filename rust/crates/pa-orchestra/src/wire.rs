@@ -155,6 +155,9 @@ pub struct Job {
     /// The model it runs on, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The last thing a child on another machine said: data, never an order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
 }
 
 /// One part of a plan the user has not answered.

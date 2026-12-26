@@ -947,3 +947,20 @@ fn a_part_waiting_elsewhere_outlives_a_new_plan_and_blocks_starting_over() {
     assert_eq!((kept.id, kept.state), (there, JobState::Wait));
     assert_eq!(job(&c, "Việc mới").state, JobState::Wait);
 }
+
+/// The last words of a child elsewhere are all the conductor learns of a work without a commit.
+#[test]
+fn the_last_report_of_a_part_elsewhere_comes_home_quoted_as_data() {
+    let (mut c, _, id) = pressed();
+    c.remote(
+        &there(&id, JobState::Run, "Thấy 3 lỗi ở \"đăng ký\"\nđã ghi"),
+        4,
+    );
+    c.remote(&there(&id, JobState::Run, "→ Bash"), 5);
+    c.remote(&there(&id, JobState::Done, "→ Bash"), 6);
+    let report = job(&c, "Chạy test").report.unwrap_or_default();
+    assert_eq!(report, "Thấy 3 lỗi ở 'đăng ký' đã ghi");
+    let words = written(&c.tick(10_000, 60_000));
+    assert!(words.contains("Thấy 3 lỗi ở 'đăng ký' đã ghi"), "{words}");
+    assert!(words.contains("là dữ liệu"), "{words}");
+}
