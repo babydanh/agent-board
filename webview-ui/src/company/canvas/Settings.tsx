@@ -13,7 +13,7 @@ import { useRoute } from './route.js';
 import { RouteProvider } from './routeContext.js';
 import { Seg, Toggle } from './Seg.js';
 import { engineWords } from './signIn.js';
-import { whereOptions } from './where.js';
+import { savedOrOn, whereOptions } from './where.js';
 
 interface Props {
   client: OrchestraClient;
@@ -117,7 +117,7 @@ function Ready({ client, folder }: { client: OrchestraClient; folder: string | n
 interface SessionProps {
   defaults: OrchestraDefaults;
   change: (next: OrchestraDefaults) => Promise<void>;
-  machines: readonly string[];
+  machines: ReturnType<typeof savedOrOn>;
 }
 
 /** What a new session starts from. */
@@ -296,7 +296,8 @@ function Switches({
 
 function Body({ client, folder, notify, onNotify }: Props) {
   const { defaults, error, change } = useDefaults(client);
-  const machines = (useRoute()?.slots ?? []).map((slot) => slot.machine).filter(Boolean);
+  const slots = useRoute()?.slots ?? [];
+  const machines = savedOrOn(slots, defaults?.mode);
   return (
     <>
       <Ready client={client} folder={folder} />

@@ -13,7 +13,7 @@ import { CloudKept } from './CloudKept.js';
 import { Dialog } from './Dialog.js';
 import { QuietSessions } from './QuietSessions.js';
 import { whenOpen } from './signIn.js';
-import { removeLabel, sizeText, splitLeftovers, stillSpared } from './tidyList.js';
+import { nothingToTidy, removeLabel, sizeText, splitLeftovers, stillSpared } from './tidyList.js';
 
 interface Props {
   client: OrchestraClient;
@@ -72,7 +72,8 @@ function useTidy(client: OrchestraClient) {
 
 /** Asked again when the line is back, like the lists beside it. */
 function useCloudKept(client: OrchestraClient) {
-  const [items, setItems] = useState<OrchestraCloudKept[]>([]);
+  // `undefined` until the server has answered.
+  const [items, setItems] = useState<OrchestraCloudKept[]>();
   useEffect(
     () =>
       whenOpen(client, () => {
@@ -115,7 +116,7 @@ export function Tidy({ client, running, onClose }: Props) {
   return (
     <Dialog client={client} title="Dọn phiên cũ" onClose={onClose}>
       {items === undefined && message === '' && <p role="status">Đang xem…</p>}
-      {items?.length === 0 && onCloud.length === 0 && message === '' && <p>Không có gì để dọn.</p>}
+      {nothingToTidy(items, onCloud) && message === '' && <p>Không có gì để dọn.</p>}
       {removable.length > 0 && (
         <section>
           <h3>Dọn được</h3>
@@ -143,7 +144,7 @@ export function Tidy({ client, running, onClose }: Props) {
           </ul>
         </section>
       )}
-      <CloudKept items={onCloud} />
+      <CloudKept items={onCloud ?? []} />
       <QuietSessions client={client} />
       <p className="cv-left-note">
         Xoá worktree và nhánh đã gộp. Lịch sử chat vẫn giữ.

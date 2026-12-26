@@ -41,3 +41,9 @@ export function stillSpared(
   const stays = (path: string) => spared.has(path) || (seen !== undefined && !seen.has(path));
   return new Set(items.map((item) => item.path).filter(stays));
 }
+
+/** "Nothing to tidy" is only true once git and the machines have both answered. */
+export const nothingToTidy = (
+  here: readonly unknown[] | undefined,
+  elsewhere: readonly unknown[] | undefined,
+) => here?.length === 0 && elsewhere?.length === 0;
