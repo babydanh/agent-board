@@ -75,7 +75,8 @@ const file = `${e.HOME}/.claude/projects/${job.cwd.replace(/[^A-Za-z0-9]/g, "-")
 let fd;
 try { fd = fs.openSync(file, "r"); } catch { none(); }
 const size = fs.fstatSync(fd).size;
-const from = Number(e.FROM) <= size ? Number(e.FROM) : 0;
+const asked = Math.max(Number(e.FROM), Number(job.start) || 0);
+const from = asked <= size ? asked : 0;
 const buffer = Buffer.alloc(Math.min(size - from, 200000));
 fs.readSync(fd, buffer, 0, buffer.length, from);
 // Only whole lines: the rest is read again next time.
@@ -271,18 +272,17 @@ fi
 # Bot giữ máy (Botkeep) chỉ đánh thức máy / mở lại phiên cho việc "dang-lam". Phiên omp tự đặt mã của nó, nên
 # ở đây `session` để trống và `engine` ghi "omp": cloud-tiep và bot phải đọc `engine` trước khi mở lại.
 [ -n "$session" ] || session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(require("crypto").randomUUID())')
+# Where a reopened transcript stood: --tail starts there, what was said before is not news.
+start=0; [ -z "$resume" ] || start=$(wc -c < "$transcript" | tr -d ' ')
 mkdir -p "$HOME/.cloud-viec" && chmod 700 "$HOME/.cloud-viec"
-SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
+START="$start" SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="$may" KIND="$kind" ENGINE="$engine" node -e '
 const e = process.env, f = `${e.HOME}/.cloud-viec/${e.SLUG}.json`;
 require("fs").writeFileSync(f, JSON.stringify({ slug: e.SLUG, cwd: e.CWD, session: e.ENGINE === "claude" ? e.SESSION : null, engine: e.ENGINE,
-  branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
+  branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", start: Number(e.START), createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
 printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$slug" >> "$prompt"
 
-flag=--session-id
-if [ -n "$resume" ]; then flag=--resume; transcript_end=$(wc -c < "$transcript" | tr -d ' '); fi
+flag=--session-id; [ -z "$resume" ] || flag=--resume
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
 tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" -e "CLOUD_FLAG=$flag" \
   'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude "$CLOUD_FLAG" "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
-# Where the reopened transcript stood: the board reads on from there.
-[ -z "$resume" ] || echo "TU $transcript_end"
 echo "OK $slug $cwd $branch"

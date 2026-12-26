@@ -111,3 +111,16 @@ fn the_guard_of_a_narrow_start_still_blocks() {
     assert!(root.join("mine.txt").is_file());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A narrow start reads less, yet the program can still make its own session smaller: turning
+/// off every command would take `/compact` with it.
+#[test]
+fn a_narrow_start_keeps_the_commands_and_drops_the_skills() {
+    let flags = pa_orchestra::NARROW_FLAGS;
+    assert!(!flags.contains(&"--disable-slash-commands"), "{flags:?}");
+    assert!(
+        flags
+            .windows(2)
+            .any(|two| two == ["--disallowed-tools", "Skill"])
+    );
+}

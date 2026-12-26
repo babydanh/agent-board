@@ -62,7 +62,7 @@ pub(super) fn joined(a: &PlanPart, b: &PlanPart) -> bool {
 }
 
 /// The parts that go together, each group in plan order.
-fn groups(parts: &[PlanPart]) -> Vec<Vec<&PlanPart>> {
+pub(super) fn groups(parts: &[PlanPart]) -> Vec<Vec<&PlanPart>> {
     let mut groups: Vec<Vec<&PlanPart>> = Vec::new();
     for part in parts {
         let (with, apart): (Vec<_>, Vec<_>) = groups

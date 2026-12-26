@@ -19,7 +19,7 @@ use tokio::task::AbortHandle;
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::homes::Home;
 use super::parts::{self, Part, Parts, Stage, Wanted};
-use super::route::{Choice, Place, Placed, joined, route};
+use super::route::{Choice, Place, Placed, groups, joined, route};
 use crate::orchestra::feature::{
     Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
 };
@@ -250,6 +250,20 @@ fn folder_of(orchestra: &Orchestra, app: &str) -> String {
     found.map_or_else(|| orchestra.folder.clone(), |one| one.folder.clone())
 }
 
+/// The jobs with each one after those it comes after; otherwise as they stand.
+fn in_order(jobs: &[String], parts: &[PlanPart]) -> Vec<String> {
+    let mut left = jobs.to_vec();
+    let mut ordered = Vec::new();
+    while !left.is_empty() {
+        let ready = left.iter().position(|job| {
+            let part = parts.iter().find(|part| part.job_id == *job);
+            part.is_none_or(|part| part.after.iter().all(|one| !left.contains(one)))
+        });
+        ordered.push(left.remove(ready.unwrap_or(0)));
+    }
+    ordered
+}
+
 /// A session works in one repository for one worker: a machine's group is split where the apps
 /// or the workers differ.
 fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart]) -> Vec<Placed> {
@@ -259,14 +273,16 @@ fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart])
             split.push(group);
             continue;
         }
+        // Only neighbours share a session: a worker met again after another one gets a second,
+        // queued behind its first, so that no two sessions ever wait for each other.
         let mut apps: Vec<((String, String), Vec<String>)> = Vec::new();
-        for job in &group.job_ids {
-            let worker = parts.iter().find(|part| part.job_id == *job);
+        for job in in_order(&group.job_ids, parts) {
+            let worker = parts.iter().find(|part| part.job_id == job);
             let worker = worker.map_or_else(String::new, |part| part.to.to_lowercase());
-            let key = (app_of(orchestra, parts, job), worker);
-            match apps.iter_mut().find(|(one, _)| *one == key) {
-                Some((_, jobs)) => jobs.push(job.clone()),
-                None => apps.push((key, vec![job.clone()])),
+            let key = (app_of(orchestra, parts, &job), worker);
+            match apps.last_mut().filter(|(one, _)| *one == key) {
+                Some((_, jobs)) => jobs.push(job),
+                None => apps.push((key, vec![job])),
             }
         }
         split.extend(apps.into_iter().map(|(_, job_ids)| Placed {
@@ -278,8 +294,8 @@ fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart])
     split
 }
 
-/// Makes each new record wait for those of the same press that its parts come after, and tells it
-/// where their work is. Parts that only share files go in plan order.
+/// Makes each new record wait for those of the same press that its parts come after. Parts that
+/// only share files go in plan order.
 fn in_turn(records: &mut [Part], parts: &[PlanPart]) {
     let of = |record: &Part| -> Vec<&PlanPart> {
         let theirs = parts.iter();
@@ -307,13 +323,8 @@ fn in_turn(records: &mut [Part], parts: &[PlanPart]) {
         .collect();
     for (mine, theirs) in waits.into_iter().enumerate() {
         for other in theirs {
-            let (jobs, branch) = (records[other].job_ids.clone(), records[other].back());
-            let record = &mut records[mine];
-            record.waits.extend(jobs);
-            record.text = format!(
-                "Phần trước ở nhánh origin/{branch}: fetch rồi merge nó trước khi làm.\n\n{}",
-                record.text
-            );
+            let jobs = records[other].job_ids.clone();
+            records[mine].waits.extend(jobs);
         }
     }
 }
@@ -593,7 +604,13 @@ impl Routes {
         let back = if ask.run_at.is_none() {
             let workers = self.workers_of(&orchestra.id, &parts);
             let mode = self.mode_of(&orchestra);
-            let movable = |job: &String| parts.iter().any(|p| p.job_id == *job && !p.home);
+            let at_home: HashSet<&str> = groups(&parts)
+                .into_iter()
+                .filter(|group| group.iter().any(|part| part.home))
+                .flatten()
+                .map(|part| part.job_id.as_str())
+                .collect();
+            let movable = |job: &String| !at_home.contains(job.as_str());
             let mut wanted = workers.clone();
             wanted.retain(|job, _| movable(job));
             let places: Vec<Place> = match mode.as_deref() {
@@ -740,7 +757,13 @@ impl Routes {
 
     /// Gives a part its worker: the session it had on that machine, or a new one told what the
     /// worker has noted and where its last work went.
-    fn for_worker(&self, record: &mut Part, workers: &BTreeMap<String, String>, before: &[Part]) {
+    fn for_worker(
+        &self,
+        record: &mut Part,
+        workers: &BTreeMap<String, String>,
+        before: &[Part],
+        mut shown: Option<String>,
+    ) {
         let Some(worker) = one_worker(&record.job_ids, workers) else {
             return;
         };
@@ -748,7 +771,6 @@ impl Routes {
         if record.engine != "claude" {
             return;
         }
-        let mut shown = self.session_name(worker, &record.machine, &record.repo, &record.engine);
         let home = self.parts.homes.of(worker);
         let same = |home: &&Home| home.machine == record.machine && home.repo == record.repo;
         // One that checks starts anew every time, here as there.
@@ -765,7 +787,10 @@ impl Routes {
         record.queued = live.is_some();
         let queued = live.filter(|(machine, ..)| *machine == record.machine && !checker);
         if let Some((_, slug, session)) = queued {
-            shown = Some(slug.clone());
+            // Behind a part of this very press: its branch is the one shown for that part.
+            if self.parts.live_of(worker).is_none() {
+                shown = Some(slug.clone());
+            }
             record.slug = slug;
             record.session = Some(session);
             record.resume = true;
@@ -936,6 +961,7 @@ impl Routes {
                 queued: false,
                 held: false,
                 waits: Vec::new(),
+                after_branches: Vec::new(),
             });
         }
         let short = self.context.service.home_short();
@@ -943,6 +969,15 @@ impl Routes {
         let auto = route(&parts, &self.places(&there), &own);
         let kept = why_here(auto, &here);
         remote.extend(kept.iter().cloned());
+        // The workers as the preview knew them, to hold each branch to the one it showed.
+        let previewed = self.workers_of(&orchestra.id, &parts);
+        let shown: Vec<Option<String>> = records
+            .iter()
+            .map(|record| {
+                let worker = one_worker(&record.job_ids, &previewed)?;
+                self.session_name(worker, &record.machine, &record.repo, &record.engine)
+            })
+            .collect();
         // The press is used up here: a second one is refused, and nothing was sent yet.
         self.context
             .service
@@ -950,9 +985,9 @@ impl Routes {
         self.keep_by_hand(&orchestra.id, &kept);
         // Who the press gave each one to, which may be a second worker of the name.
         let workers = self.context.service.workers_away(&orchestra.id);
-        for at in 0..records.len() {
+        for (at, shown) in shown.into_iter().enumerate() {
             let (before, rest) = records.split_at_mut(at);
-            self.for_worker(&mut rest[0], &workers, before);
+            self.for_worker(&mut rest[0], &workers, before, shown);
         }
         in_turn(&mut records, &parts);
         // Before the list of parts: a close in between then shows, instead of running twice.

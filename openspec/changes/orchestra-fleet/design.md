@@ -112,7 +112,7 @@ until that is written.
 - Stops: 3 failed runs of the check, the same error 3 times, or 150 tool calls. From then on every request is put to the user; one "allow" starts the counts anew.
 - A session over 180k tokens in the middle of work gets `/compact`; one over 100k is turned into notes before other work, or after an hour at rest.
 - Copies: `sessions/<id>.jsonl.gz` in the app's data folder, mode 0600, 200 MB in all, oldest removed; written when a program ends and before notes drop a session; put back only when the original is gone.
-- Narrow start (workers on Claude only): `--setting-sources project,local --disable-slash-commands` with the app's own `ask` and `deny` rules. What it costs: a worker does not get the user's own hooks, permission rules, `~/.claude/CLAUDE.md` or skills. The rules match command text and are not a sandbox. Settings that hold `env` or `apiKeyHelper` keep the start whole. The guard test is `cargo test -p pa-orchestra --test guard -- --ignored` against the mock API.
+- Narrow start (workers on Claude only): `--setting-sources project,local --disallowed-tools Skill` (not `--disable-slash-commands`: that also takes `/compact`, checked with claude 2.1.354 against the mock API) with the app's own `ask` and `deny` rules. What it costs: a worker does not get the user's own hooks, permission rules, `~/.claude/CLAUDE.md` or skills. The rules match command text and are not a sandbox. Settings that hold `env` or `apiKeyHelper` keep the start whole. The guard test is `cargo test -p pa-orchestra --test guard -- --ignored` against the mock API.
 
 ## A worker's first work goes to the cloud (12.17)
 
@@ -125,3 +125,10 @@ Chosen without asking:
   Words cannot be put into its running work there, so `add` and `urgent` queue too and the card says
   "Thợ đang làm việc trước, xếp sau".
 
+## Order between sessions on other machines (12.17, after review)
+
+- One press gives one session to each run of neighbouring parts of one worker. A worker met again after another one gets a second session, queued behind its first, so no two sessions wait for each other.
+- A part that comes after a stopped or failed one does not start: it fails with "Phần trước không xong".
+- The branch of the part before is read when the next one starts, not at the press.
+- A group with a part that needs this computer stays here as a whole.
+- A reopened session is read from where its transcript stood: `cloud-giao` keeps that place in the job's record and `--tail` gives nothing before it.

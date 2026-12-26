@@ -158,6 +158,7 @@ pub(in crate::orchestra) fn sent(folder: &str, job: &str, machine: &str) -> Part
         queued: false,
         held: false,
         waits: Vec::new(),
+        after_branches: Vec::new(),
     }
 }
 
@@ -702,6 +703,17 @@ async fn started(file: std::path::PathBuf) -> Arc<Service> {
 
 /// A service over a saved plan of one part for the worker "Backend".
 async fn worker_plan(root: &std::path::Path, folder: &str, plan: &str, job: &str) -> Arc<Service> {
+    worker_plan_on(root, folder, plan, job, "").await
+}
+
+/// The same, naming the file the part changes.
+async fn worker_plan_on(
+    root: &std::path::Path,
+    folder: &str,
+    plan: &str,
+    job: &str,
+    file_named: &str,
+) -> Arc<Service> {
     let file = root.join("orchestra.json");
     let mut saved = match std::fs::read_to_string(&file) {
         Ok(text) => serde_json::from_str::<Value>(&text).unwrap(),
@@ -709,7 +721,8 @@ async fn worker_plan(root: &std::path::Path, folder: &str, plan: &str, job: &str
     };
     let project = saved["orchestras"].as_array_mut().unwrap();
     let project = project.iter_mut().find(|one| one["id"] == "o1").unwrap();
-    let part = json!({ "jobId": job, "title": "Sổ", "to": "Backend", "after": [], "files": [],
+    let files: Vec<&str> = [file_named].into_iter().filter(|f| !f.is_empty()).collect();
+    let part = json!({ "jobId": job, "title": "Sổ", "to": "Backend", "after": [], "files": files,
         "heavy": false, "home": false, "task": "Làm sổ" });
     let waiting = json!({ "id": job, "title": "Sổ", "after": [], "state": "wait", "tail": [] });
     project["jobs"].as_array_mut().unwrap().push(waiting);
@@ -911,24 +924,6 @@ async fn the_mode_and_a_home_part_beat_the_last_machine() {
     }
 }
 
-/// A reopened session is read from where it stood: its old words are not news.
-#[tokio::test]
-async fn a_reopened_session_is_read_from_where_it_stood() {
-    let (root, service, fake, _) = worked_once("p2").await;
-    let old = held(&fake.text).len() as u64;
-    *held(&fake.resumed_from) = Some(old);
-    let routes = over(&root, &service, &fake);
-    press_on(&routes, "p2", "j5", "danh3").await;
-    routes.follow().await;
-    let looked = held(&fake.calls)
-        .iter()
-        .rfind(|(name, _)| *name == "tailTask")
-        .map(|(_, args)| args[2].clone());
-    assert_eq!(looked, Some(json!(old)));
-    service.shutdown().await;
-    std::fs::remove_dir_all(root).unwrap();
-}
-
 /// The list of sessions is kept a while: the one of the work before is not the new one started.
 #[tokio::test]
 async fn an_old_listing_does_not_pass_for_a_started_session() {
@@ -1061,6 +1056,140 @@ async fn a_part_waits_while_its_worker_is_at_work_here() {
     let go = |_: &str, _: &str| Wanted::Go;
     routes.parts.poll(&fake, &slots, &go, &|_| true).await;
     assert_eq!(fake.count("createTask"), 1);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Backend, then Web, then Backend again: no two sessions wait for each other.
+#[tokio::test]
+async fn a_chain_that_comes_back_to_a_worker_runs_to_its_end() {
+    let (root, service, fake, routes) = chain(&[
+        ("j4", "Backend", &[]),
+        ("j5", "Web", &["j4"]),
+        ("j6", "Backend", &["j5"]),
+    ])
+    .await;
+    // Each session says it is done as soon as it is looked at; the next one then starts.
+    for _ in 0..4 {
+        finish_with_notes(&fake);
+        routes.follow().await;
+    }
+    assert_eq!(fake.count("createTask"), 3);
+    assert_eq!(
+        ["j4", "j5", "j6"].map(|job| state_of(&service, job)),
+        ["done"; 3]
+    );
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What the next one would merge was never finished: it does not start.
+#[tokio::test]
+async fn what_comes_after_a_stopped_part_does_not_start() {
+    let (root, service, fake, routes) =
+        chain(&[("j4", "Backend", &[]), ("j5", "Web", &["j4"])]).await;
+    let stop = pa_orchestra::wire::Command::StopJob {
+        id: "o1".to_owned(),
+        job_id: "j4".to_owned(),
+    };
+    service.run(stop).await.unwrap();
+    routes.follow().await;
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 1);
+    assert_eq!(state_of(&service, "j5"), "failed");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// One press of parts for workers, every one on danh3, then one look.
+async fn chain(
+    links: &[(&str, &str, &[&str])],
+) -> (std::path::PathBuf, Arc<Service>, Arc<Fake>, Routes) {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    let mut saved = planned(&orchestra.folder);
+    let job = |id: &str| json!({ "id": id, "title": id, "after": [], "state": "wait", "tail": [] });
+    let jobs: Vec<Value> = links.iter().map(|(id, ..)| job(id)).collect();
+    let parts: Vec<Value> = links
+        .iter()
+        .map(|(id, to, after)| {
+            json!({ "jobId": id, "title": id, "to": to, "after": after, "files": [],
+                "heavy": false, "home": false, "task": "Làm" })
+        })
+        .collect();
+    saved["orchestras"][0]["jobs"] = json!(jobs);
+    saved["orchestras"][0]["plan"] = json!({ "planId": "p1", "parts": parts });
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = started(file).await;
+    service.keep_head(root.join("head")).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let chosen: std::collections::BTreeMap<&str, &str> =
+        links.iter().map(|(id, ..)| (*id, "danh3")).collect();
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": "p1",
+        "machines": chosen, "seen": preview.seen }))
+    .unwrap();
+    routes.run(run).await.unwrap();
+    routes.follow().await;
+    (root, service, fake, routes)
+}
+
+/// The press showed the first worker's branch; a second one takes the work: its own is asked.
+#[tokio::test]
+async fn a_second_workers_branch_is_asked_for_not_taken_as_shown() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan_on(&root, &orchestra.folder, "p1", "j4", "src/a.ts").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let first = last_task(&fake);
+    service.shutdown().await;
+    drop((routes, service));
+
+    let service = worker_plan_on(&root, &orchestra.folder, "p2", "j5", "src/b.ts").await;
+    held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p2", "j5", "danh3").await;
+    assert_eq!(fake.count("createTask"), 1, "not before it is agreed to");
+    let after = service.orchestra("o1").unwrap();
+    assert!(after.jobs.iter().any(|j| j.consent.is_some()), "{after:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A part joined to one that needs this computer stays with it, wherever its worker ran last.
+#[tokio::test]
+async fn a_group_with_a_home_part_is_not_taken_to_the_workers_machine() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    service.shutdown().await;
+    let file = root.join("orchestra.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: Value = serde_json::from_str(&text).unwrap();
+    for one in saved["orchestras"].as_array_mut().unwrap() {
+        if one["id"] == "o1" {
+            let mut second = one["plan"]["parts"][0].clone();
+            second["jobId"] = json!("j6");
+            second["to"] = json!("");
+            second["home"] = json!(true);
+            second["after"] = json!(["j5"]);
+            one["plan"]["parts"].as_array_mut().unwrap().push(second);
+            let job = json!({ "id": "j6", "title": "j6", "after": ["j5"], "state": "wait",
+                "tail": [] });
+            one["jobs"].as_array_mut().unwrap().push(job);
+        }
+    }
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = started(file).await;
+    service.keep_head(root.join("head")).await.unwrap();
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert!(preview.groups.iter().all(|g| g.machine.is_none()));
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }

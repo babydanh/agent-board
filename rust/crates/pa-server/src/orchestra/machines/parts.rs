@@ -37,6 +37,7 @@ const LOST: &str = "Phiên trên máy đã đóng mà chưa báo xong";
 const NOWHERE: &str = "Máy đã tắt và không còn máy khác";
 const NONE_READY: &str = "Đợi một máy sẵn sàng";
 /// How long after a machine is back its sessions may still be missing.
+const BEFORE_FAILED: &str = "Phần trước không xong";
 /// The most looks at one finished transcript in one go; the rest is read at the next.
 const MAX_LOOKS: usize = 50;
 const BOOT_GRACE_MS: f64 = 180_000.0;
@@ -123,6 +124,9 @@ pub(super) struct Part {
     /// The jobs of other parts of its press that are over before it starts.
     #[serde(default)]
     pub(super) waits: Vec<String>,
+    /// Where those parts left their work, told when it starts.
+    #[serde(default)]
+    pub(super) after_branches: Vec<String>,
     /// Branches that earlier parts in the same folder pushed, with their commit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) earlier: Vec<(String, String)>,
@@ -367,9 +371,9 @@ impl Parts {
             theirs && free && *lock(&self.busy_with) != part.job_ids
         });
         let moved = found.map(|part| {
+            let old = part.back();
             let left = (part.stage == Stage::Running).then(|| leave(part));
             if part.machine != machine {
-                let old = part.machine.clone();
                 new_session(part, &old);
             }
             machine.clone_into(&mut part.machine);
@@ -506,6 +510,16 @@ impl Parts {
         };
         if all.iter().any(first) {
             return false;
+        }
+        let done = all.iter().filter(|one| {
+            one.orchestra == part.orchestra
+                && one.key() != own
+                && one.job_ids.iter().any(|job| part.waits.contains(job))
+        });
+        let done: Vec<String> = done.map(Part::back).collect();
+        // Records tidied away meanwhile: what was seen before is kept.
+        if !done.is_empty() {
+            part.after_branches = done;
         }
         let theirs =
             |one: &&Part| part.worker.is_some() && one.worker == part.worker && one.key() != own;
@@ -763,6 +777,11 @@ async fn step(
     if wishes.contains(&Wanted::Unknown) {
         return None;
     }
+    let lost = |job: &String| wanted(&part.orchestra, job) == Wanted::Stop;
+    if part.stage == Stage::Waiting && part.waits.iter().any(lost) {
+        part.stage = Stage::Over;
+        return Some(part.update(JobState::Failed, Some(BEFORE_FAILED)));
+    }
     // Stopped, or brought home: either way it must not be worked on there any more.
     let dropped =
         |(job, wish): (&String, &Wanted)| *wish != Wanted::Go && !part.left_out.contains(job);
@@ -788,6 +807,11 @@ fn prompt(part: &Part) -> String {
         .enumerate()
         .map(|(n, (_, line))| format!("\n{}. {line}", n + 1));
     let mut text = format!("{}{}", part.text, lines.collect::<String>());
+    for branch in &part.after_branches {
+        text = format!(
+            "Phần trước ở nhánh origin/{branch}: fetch rồi merge nó trước khi làm.\n\n{text}"
+        );
+    }
     if part.worker.is_some() {
         text = format!("{text}\n\n{}", pa_orchestra::ask_notes_at_end());
     }
@@ -799,9 +823,9 @@ fn prompt(part: &Part) -> String {
 pub(super) fn new_session(part: &mut Part, old: &str) {
     if part.resume {
         part.text = format!(
-            "Việc trước của bạn ở nhánh origin/cloud/{old}-{}: còn trên origin mà chưa gộp thì \
-             merge nó.\n\n{}",
-            part.slug, part.text
+            "Việc trước của bạn ở nhánh origin/{old}: còn trên origin mà chưa gộp thì merge \
+             nó.\n\n{}",
+            part.text
         );
     }
     if part.session.is_some() {
@@ -1004,7 +1028,8 @@ async fn start(
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(NOWHERE)));
         };
-        let old = std::mem::replace(&mut part.machine, other);
+        let old = part.back();
+        part.machine = other;
         new_session(part, &old);
         moved = Some(MOVED);
     }
@@ -1014,7 +1039,8 @@ async fn start(
         && (count >= mine.limit || full(listing, &part.machine))
         && let Some(other) = other_ready(fleet, ready, part, slots, listing).await
     {
-        let old = std::mem::replace(&mut part.machine, other);
+        let old = part.back();
+        part.machine = other;
         new_session(part, &old);
         moved = Some(MOVED);
     }
@@ -1053,10 +1079,6 @@ async fn start(
         session
     ]);
     let sent = fleet.call("createTask", args).await;
-    // A reopened session is read from where it stood: what it said before is not news.
-    if let Some(from) = sent.as_ref().ok().and_then(|said| said["from"].as_u64()) {
-        part.offset = from;
-    }
     if let Err(why) = sent {
         // A call that ran out of time may have started the session all the same.
         let again = fleet.call("readRunningTmux", json!([])).await.ok();
@@ -1070,8 +1092,8 @@ async fn start(
         });
         if !there.is_some_and(|entry| has_session(entry, &part.slug)) {
             if part.resume && why.contains(SESSION_GONE) {
-                let machine = part.machine.clone();
-                new_session(part, &machine);
+                let old = part.back();
+                new_session(part, &old);
                 return Some(part.update(JobState::Wait, Some(&why)));
             }
             if FOR_NOW.iter().any(|words| why.contains(words)) {

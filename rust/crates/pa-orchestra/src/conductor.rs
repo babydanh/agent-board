@@ -457,7 +457,8 @@ impl Conductor {
     }
 
     pub(crate) fn busy_here(&self) -> bool {
-        let works = self.doing.is_some() || !self.inbox.is_empty() || self.is_active();
+        // Not what waits in the box: that is opened only once its part elsewhere is over.
+        let works = self.doing.is_some() || self.is_active();
         self.is_worker() && works
     }
 
@@ -2038,5 +2039,21 @@ mod checker_names {
         for name in ["test-writer", "test-automator", "Web", "preview"] {
             assert!(!checks(name), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::Conductor;
+
+    /// What only waits in its box must not hold its part on a machine: that part would in turn
+    /// keep the box from being opened.
+    #[test]
+    fn work_that_only_waits_is_not_work_under_way() {
+        let mut worker = Conductor::new("w1", "Backend", "/tmp/x", 0);
+        worker.make_worker("o1");
+        let work = serde_json::json!({ "from": "o1", "job": "j1", "text": "Sửa" });
+        worker.queue_work(serde_json::from_value(work).unwrap());
+        assert!(!worker.busy_here());
     }
 }

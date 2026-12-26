@@ -142,12 +142,16 @@ test('a session number that is not one is refused', { skip: !posix }, () => {
   }
 });
 
-test('a reopened session says how far its transcript went', { skip: !posix }, () => {
+test('a reopened session is read from where it stood', { skip: !posix }, () => {
   const m = machine();
   m.keep();
   const run = m.give('--resume', SESSION);
   assert.equal(run.code, 0, run.said);
-  assert.match(run.said, /^TU 3$/m);
+  writeFileSync(m.transcript, '{}\n{"new":1}\n');
+  // A board that never heard the answer asks from the start.
+  const said = execFileSync('bash', [SCRIPT, '--tail', SLUG, '0'], { env: m.env }).toString();
+  assert.match(said, /^FROM 3 /);
+  assert.ok(said.endsWith('{"new":1}\n') && !said.includes('{}\n'), said);
 });
 
 test('a new session takes the folder a lost one left', { skip: !posix }, async () => {

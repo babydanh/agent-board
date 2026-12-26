@@ -37,8 +37,6 @@ pub(super) struct Fake {
     emptied: Mutex<bool>,
     /// The machine's `cloud-giao` cannot tidy.
     refuses_tidy: Mutex<bool>,
-    /// Where the transcript of a reopened session stood.
-    pub(super) resumed_from: Mutex<Option<u64>>,
     /// The most bytes one look at a transcript answers; 0 is all of it.
     pub(super) window: Mutex<usize>,
 }
@@ -88,10 +86,7 @@ impl Fleet for Arc<Fake> {
                         sessions.push(args[2].as_str().unwrap().to_owned());
                     }
                 }
-                let from = *held(&self.resumed_from);
-                let from = from.filter(|_| args[6]["resume"] == true);
-                let said = from.map_or(Value::Null, |from| json!({ "from": from }));
-                refused.map_or(Ok(said), |(why, _)| Err(why.to_owned()))
+                refused.map_or(Ok(Value::Null), |(why, _)| Err(why.to_owned()))
             }
             "tailTask" => {
                 let text = held(&self.text).clone();
@@ -190,6 +185,7 @@ impl Lab {
             queued: false,
             held: false,
             waits: Vec::new(),
+            after_branches: Vec::new(),
         }
     }
 
@@ -1065,7 +1061,7 @@ fn a_resumed_part_moved_at_its_start_is_told_the_earlier_branch() {
     part.resume = true;
     let old = part.back();
     part.machine = "danh4".to_owned();
-    super::parts::new_session(&mut part, "danh3");
+    super::parts::new_session(&mut part, &old);
     assert!(
         part.text.contains(&format!("origin/{old}")),
         "{}",

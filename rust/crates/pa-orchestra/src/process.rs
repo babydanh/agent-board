@@ -320,10 +320,12 @@ fn is_session_variable(name: &str) -> bool {
 
 /// Leaves the user's own settings and skills out of a start, so it reads far less. Only with
 /// [`guard_settings`], which keeps what must be asked and what is never done.
-pub const NARROW_FLAGS: [&str; 3] = [
+pub const NARROW_FLAGS: [&str; 4] = [
     "--setting-sources",
     "project,local",
-    "--disable-slash-commands",
+    // The skills, not every command: `/compact` stays.
+    "--disallowed-tools",
+    "Skill",
 ];
 
 /// The app's own settings of every Claude Code it starts.
