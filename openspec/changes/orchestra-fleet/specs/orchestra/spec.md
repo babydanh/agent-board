@@ -487,3 +487,31 @@ ordinary sessions only behind one button, and SHALL fit the whole tree when open
 - WHEN the canvas is opened at 375, 768 or 1440
 - THEN the tree is in view and no name is cut inside a word
 
+### Requirement: No work is lost
+The app SHALL NOT drop, close or forget work it does not know the user gave up. A record it cannot
+read SHALL be kept aside and said.
+
+#### Scenario: A part waits while a new plan comes
+- WHEN a pressed part waits for a machine and the conductor writes a new plan
+- THEN the part still waits
+
+#### Scenario: The list of conductors is lost
+- WHEN a part's conductor is unknown to the app
+- THEN its session is left running
+
+### Requirement: What the user forbids stays
+The user's bans and limits SHALL be kept word for word apart from any summary, given to a conductor
+or worker at every start and handed down to every child. Only the user SHALL change them.
+
+#### Scenario: After compacting and a new session
+- WHEN the user said to leave a folder alone and the session is compacted or replaced
+- THEN the same words are in its input
+
+### Requirement: A check is made by one who did not do the work
+Each check of a work SHALL run in a new session given the criteria, the commit and how to test, and
+SHALL count only with the command and its exit code.
+
+#### Scenario: A worker says it is done
+- WHEN there is no commit or the check did not end with code 0
+- THEN the work is not shown as done
+
