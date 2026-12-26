@@ -358,16 +358,18 @@ conductor's file edits.
 - THEN the conductor is told, so its report lists it as not done
 
 ### Requirement: Cloud first
-Where the user chose nothing, a part SHALL run on another machine, and SHALL stay on this computer
+Where the user chose nothing, a part SHALL run on another machine. It SHALL stay on this computer
 only when it needs this computer, when no machine can take this project, or when every such machine
-is full and this computer has a free place and enough memory. A machine SHALL be picked by the app
-only after it was seen to hold the repository, a `cloud-giao` that can report, and over 1 GB of free
-disk; what a machine lacks SHALL be said in the plan. A machine name that two accounts both have
-SHALL not be used.
+is full and this computer has a free place and enough memory.
 
 #### Scenario: A new part and a free machine
 - WHEN nothing was chosen and a machine that is ready has room
 - THEN the part goes there with the reason "Ưu tiên cloud"
+
+### Requirement: Only a ready machine is picked
+The app SHALL not pick by itself a machine seen to lack the repository, a `cloud-giao` that can
+report, or over 1 GB of free disk, and SHALL say in the plan what it lacks. A name two accounts have
+SHALL not be used.
 
 #### Scenario: A machine without the repository
 - WHEN a machine that is awake lacks the repository
