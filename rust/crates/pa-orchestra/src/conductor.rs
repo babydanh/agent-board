@@ -181,8 +181,10 @@ pub struct Saved {
 
 #[derive(Debug)]
 struct Process {
-    /// Its instructions changed since its start: what is forbidden it now.
-    stale: Option<String>,
+    /// Its instructions changed since its start.
+    stale: bool,
+    /// What is forbidden it now, until a message has carried it there.
+    untold: Option<String>,
     generation: u64,
     /// A turn runs, or a message was just written.
     busy: bool,
@@ -463,16 +465,16 @@ impl Conductor {
     /// `rules` is all that is forbidden it now.
     pub(crate) fn renew(&mut self, rules: &str) -> Vec<Effect> {
         if let Some(process) = &mut self.process {
-            process.stale = Some(rules.to_owned());
+            process.stale = true;
+            process.untold = Some(rules.to_owned());
         }
         self.restart_at_rest()
     }
 
-    /// The next message of a program that has old words: a background command keeps it, so
-    /// the new ones go with the message.
+    /// The next message to a program that stays for now takes the new words with it.
     fn with_new_rules(&mut self, line: String) -> String {
-        let held = self.process.as_mut().filter(|p| !p.commands.is_empty());
-        let Some(rules) = held.and_then(|p| p.stale.take()) else {
+        let held = self.process.as_mut().filter(|p| !p.closing);
+        let Some(rules) = held.and_then(|p| p.untold.take()) else {
             return line;
         };
         let rules = if rules.is_empty() {
@@ -1053,7 +1055,7 @@ impl Conductor {
         let quiet = !self.keeps_process();
         let kill = self
             .process
-            .take_if(|p| p.stale.is_some() && quiet && p.commands.is_empty());
+            .take_if(|p| p.stale && quiet && p.commands.is_empty());
         if let Some(process) = kill {
             let generation = process.generation;
             self.queued.push(line);
@@ -1106,7 +1108,8 @@ impl Conductor {
             line: line.clone(),
         }));
         self.process = Some(Process {
-            stale: None,
+            stale: false,
+            untold: None,
             generation,
             busy: true,
             since: 0,

@@ -1378,3 +1378,23 @@ fn a_ban_told_to_a_running_program_holds_every_level_and_also_after_a_command_st
     let told = written(&effects)[0].to_string();
     assert!(told.contains("kho-cu") && told.contains("GitHub"), "{told}");
 }
+
+#[test]
+fn a_ban_goes_with_a_message_sent_while_it_works() {
+    let (mut c, g) = running();
+    c.set_rules("Để yên kho-cu", None);
+    let effects = c.send("Làm tiếp", None, 3).unwrap();
+    assert!(
+        written(&effects)[0].to_string().contains("kho-cu"),
+        "{effects:?}"
+    );
+    // Told once; at rest its program still leaves for one with the new words.
+    let again = c.send("Nữa", None, 4).unwrap();
+    assert!(
+        !written(&again)[0].to_string().contains("kho-cu"),
+        "{again:?}"
+    );
+    feed(&mut c, g, &result(), 5);
+    let next = c.send("Sau", None, 6).unwrap();
+    assert!(matches!(next[0], Effect::Kill { .. }), "{next:?}");
+}
