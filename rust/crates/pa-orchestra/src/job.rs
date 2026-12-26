@@ -122,6 +122,7 @@ impl Entry {
             tail: Vec::new(),
             to: None,
             report: None,
+            changes: None,
             ask: None,
             started_at: None,
             ended_at: None,

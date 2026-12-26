@@ -872,6 +872,8 @@ impl Routes {
                 }
             }
             let seen = RemoteUpdate {
+                changes: update.changes,
+                silent: update.silent,
                 job_ids: update.job_ids,
                 machine: update.machine,
                 state: update.state,

@@ -943,7 +943,7 @@ impl CloudControl {
         machine: &str,
         slug: &str,
         offset: u64,
-    ) -> Result<(u64, String, String), FleetError> {
+    ) -> Result<Tail, FleetError> {
         if !is_machine(machine) || !is_task_slug(slug) {
             return Err(FleetError::bad_input("invalid task"));
         }
@@ -963,7 +963,13 @@ impl CloudControl {
         let answer = self.run(&argv, &home, None).await;
         let parsed = answer.stdout.split_once('\n').and_then(|(head, text)| {
             let (from, status) = head.strip_prefix("FROM ")?.split_once(' ')?;
-            Some((from.parse().ok()?, text.to_owned(), status.to_owned()))
+            let (changes, text) = counted(text);
+            Some(Tail {
+                from: from.parse().ok()?,
+                text: text.to_owned(),
+                status: status.to_owned(),
+                changes,
+            })
         });
         parsed
             .filter(|_| answer.code == 0)
@@ -1154,4 +1160,24 @@ mod tests;
 fn is_task_session(id: &str) -> bool {
     let groups: Vec<usize> = id.split('-').map(str::len).collect();
     groups == [8, 4, 4, 4, 12] && id.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+}
+
+/// What `cloud-giao --tail` answered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Tail {
+    pub from: u64,
+    pub text: String,
+    pub status: String,
+    /// Lines added, removed and files changed, from a machine new enough to count.
+    pub changes: Option<[u32; 3]>,
+}
+
+/// Takes the line of counts off the front of the text, when there is one.
+fn counted(text: &str) -> (Option<[u32; 3]>, &str) {
+    let Some(rest) = text.strip_prefix("DEM ") else {
+        return (None, text);
+    };
+    let (line, text) = rest.split_once('\n').unwrap_or((rest, ""));
+    let numbers: Vec<u32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
+    (numbers.try_into().ok(), text)
 }

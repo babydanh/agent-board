@@ -663,8 +663,12 @@ impl Fleet {
                     cloud
                         .tail_task(&text(0), &text(1), offset)
                         .await
-                        .map(|(from, text, status)| {
-                            json!({ "from": from, "text": text, "status": status })
+                        .map(|tail| {
+                            let changes = tail.changes.map(|[added, removed, files]| {
+                                json!({ "added": added, "removed": removed, "files": files })
+                            });
+                            json!({ "from": tail.from, "text": tail.text, "status": tail.status,
+                                "changes": changes })
                         })
                 }
                 "typeTask" => cloud

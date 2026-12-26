@@ -1045,6 +1045,8 @@ async fn a_part_ending_elsewhere_wakes_a_sleeping_conductor() {
             branch: Some("cloud/may-1-viec".to_owned()),
             consent: None,
             lines: Vec::new(),
+            changes: None,
+            silent: false,
         }
     ));
     for _ in 0..200 {

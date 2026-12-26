@@ -32,6 +32,9 @@ pub struct JobTotal {
     /// The name of its worktree's folder.
     pub worktree: String,
     pub branch: String,
+    /// When old numbers were counted: the machine says nothing now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

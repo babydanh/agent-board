@@ -191,6 +191,8 @@ fn there(id: &str, state: JobState, line: &str) -> RemoteUpdate {
         branch: Some("cloud/danh3-x".to_owned()),
         consent: None,
         lines: vec![line.to_owned()],
+        changes: None,
+        silent: false,
     }
 }
 
@@ -914,6 +916,8 @@ fn a_part_tidied_from_its_machine_says_so_once_it_is_done() {
         branch: None,
         consent: None,
         lines: Vec::new(),
+        changes: None,
+        silent: false,
     };
     c.remote(&seen, 1);
     c.tidied(&parts, "danh3");
@@ -1013,4 +1017,33 @@ fn files_changed_on_both_sides_are_said_before_a_merge() {
     let size = pa_orchestra::merge_size(&root, "git merge side").unwrap();
     assert!(size.contains("Cả hai bên đã sửa: a.txt"), "{size}");
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_machine_that_says_nothing_keeps_the_old_counts_with_their_time() {
+    let (mut c, _, id) = pressed();
+    let mut seen = there(&id, JobState::Run, "a");
+    seen.changes = Some((12, 3, 2));
+    c.remote(&seen, 4_000);
+    let counted = job(&c, "Chạy test").changes.unwrap();
+    assert_eq!(
+        (
+            counted.added,
+            counted.removed,
+            counted.files,
+            counted.at,
+            counted.stale
+        ),
+        (12, 3, 2, 4_000, false)
+    );
+    // No answer is never "nothing changed", and it is kept over a restart.
+    let mut silent = there(&id, JobState::Run, "");
+    silent.silent = true;
+    c.remote(&silent, 90_000);
+    let c = Conductor::restore(c.saved());
+    let counted = job(&c, "Chạy test").changes.unwrap();
+    assert_eq!(
+        (counted.added, counted.at, counted.stale),
+        (12, 4_000, true)
+    );
 }

@@ -160,6 +160,8 @@ pub(super) struct Update {
     pub(super) consent: Option<String>,
     pub(super) lines: Vec<String>,
     pub(super) worker: Option<String>,
+    pub changes: Counts,
+    pub silent: bool,
 }
 
 /// What the user wants of a job now, as the conductor holds it.
@@ -205,6 +207,8 @@ impl Part {
                 .then(|| self.unlisted())
                 .flatten(),
             lines: Vec::new(),
+            changes: None,
+            silent: self.silent,
             worker: self.worker.clone(),
         }
     }
@@ -752,7 +756,7 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
         // Its sessions are reopened a while after it boots: none yet is not one lost.
         part.since = (now_ms() + BOOT_GRACE_MS).ceil();
     }
-    let (lines, finished) = tail(fleet, part).await;
+    let (lines, finished, changes) = tail(fleet, part).await;
     let gone = !has_session(entry, &part.slug);
     // The fleet keeps a listing for a while: one taken before the session knows nothing of it.
     // `since` is ahead of the clock while a machine that is back reopens its sessions.
@@ -778,15 +782,24 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     part.reachable = state == JobState::Run && !gone;
     let mut update = part.update(state, reason);
     update.lines = lines;
+    update.changes = changes;
     Some(update)
 }
 
-/// What the session said since the last poll, and whether it said it is finished; `None` where the
-/// machine cannot tell.
-async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>) {
+/// What a machine counted of its work: lines added, removed, and files.
+type Counts = Option<(u32, u32, u32)>;
+
+fn counts(said: &Value) -> Counts {
+    let one = |key: &str| said[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    Some((one("added")?, one("removed")?, one("files")?))
+}
+
+/// What the session said since the last poll, whether it said it is finished (`None` where the
+/// machine cannot tell), and what it counted.
+async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>, Counts) {
     let args = json!([part.machine, part.slug, part.offset]);
     let Ok(answer) = fleet.call("tailTask", args).await else {
-        return (Vec::new(), None);
+        return (Vec::new(), None, None);
     };
     let finished = Some(answer["status"] == "xong");
     let text = answer["text"].as_str().unwrap_or_default();
@@ -796,7 +809,7 @@ async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>)
     part.offset = next + u64::try_from(whole).unwrap_or(0);
     let mut lines: Vec<String> = text[..whole].lines().filter_map(said).collect();
     let skip = lines.len().saturating_sub(MAX_LINES);
-    (lines.split_off(skip), finished)
+    (lines.split_off(skip), finished, counts(&answer["changes"]))
 }
 
 /// One line of a Claude Code transcript as the card shows it.

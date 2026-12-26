@@ -40,7 +40,36 @@ const fs = require("fs"), e = process.env;
 let job;
 try { job = JSON.parse(fs.readFileSync(`${e.HOME}/.cloud-viec/${e.SLUG}.json`, "utf8")); } catch { process.exit(4); }
 const status = job.status === "xong" ? "xong" : "dang-lam";
-const none = () => { process.stdout.write(`FROM ${e.FROM} ${status}\n`); process.exit(0); };
+// What the work changed, counted here: commits and uncommitted since it left the remote main.
+// A file that may hold a secret is counted as a file only, never opened.
+const counted = () => {
+  if (!job.cwd) return "";
+  const git = (...args) => require("child_process").execFileSync("git", ["--no-optional-locks", "-C", job.cwd, ...args],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000, maxBuffer: 4194304 });
+  try {
+    let base = "HEAD";
+    try { base = git("merge-base", "HEAD", "refs/remotes/origin/main").trim(); } catch {}
+    let added = 0, removed = 0, files = 0;
+    for (const line of git("diff", "--numstat", "--no-renames", base).split("\n").filter(Boolean)) {
+      const [plus, minus] = line.split("\t");
+      added += Number(plus) || 0; removed += Number(minus) || 0; files++;
+    }
+    const secret = /(^|\/)(\.env|[^/]*credentials|[^/]*\.(pem|key)$|id_rsa)/i;
+    for (const name of git("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean).slice(0, 500)) {
+      files++;
+      if (secret.test(name)) continue;
+      const path = `${job.cwd}/${name}`;
+      const stat = fs.lstatSync(path);
+      if (!stat.isFile() || stat.size > 1048576) continue;
+      const text = fs.readFileSync(path);
+      if (text.includes(0)) continue;
+      for (const byte of text) if (byte === 10) added++;
+    }
+    return `DEM ${added} ${removed} ${files}\n`;
+  } catch { return ""; }
+};
+const changes = counted();
+const none = () => { process.stdout.write(`FROM ${e.FROM} ${status}\n${changes}`); process.exit(0); };
 if (!job.session || !job.cwd) none();
 const file = `${e.HOME}/.claude/projects/${job.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${String(job.session).replace(/[^A-Za-z0-9-]/g, "")}.jsonl`;
 let fd;
@@ -53,7 +82,7 @@ fs.readSync(fd, buffer, 0, buffer.length, from);
 const whole = buffer.subarray(0, buffer.lastIndexOf(10) + 1);
 // A line longer than the window is skipped, or the reader would never get past it.
 const skipped = !whole.length && buffer.length === 200000;
-process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n`);
+process.stdout.write(`FROM ${skipped ? from + buffer.length : from} ${status}\n${changes}`);
 process.stdout.write(whole);'
 fi
 # cloud-giao --don <ten-viec> [<sha>]: dọn một việc do Orchestra giao khi nó đã về và đã gộp. <sha> là commit đã gộp ở

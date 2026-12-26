@@ -148,6 +148,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
             task,
             model: _,
             report,
+            changes: _,
         } = job;
         assert_eq!(report, None);
         assert_eq!(tail, Vec::<String>::new());

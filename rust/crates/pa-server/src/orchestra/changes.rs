@@ -114,11 +114,15 @@ impl Reader {
         let orchestras = self.context.service.orchestras();
         for (id, job, mark) in self.tally.due(&orchestras, Instant::now()) {
             let total = self.total(&id, &job).await;
+            // On the job itself, so the numbers are there after a restart.
+            if let Some(total) = &total {
+                let counted = (total.added, total.removed, total.files);
+                self.context.service.keep_changes(&id, &job, counted);
+            }
             self.tally.keep(id, job, mark, total);
         }
-        Totals {
-            jobs: self.tally.totals(),
-        }
+        let jobs = totals::with_kept(self.tally.totals(), &self.context.service.orchestras());
+        Totals { jobs }
     }
 
     async fn total(&self, id: &str, job: &str) -> Option<JobTotal> {
@@ -134,6 +138,7 @@ impl Reader {
             files: u32::try_from(files.len()).unwrap_or(u32::MAX),
             worktree: folder.map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
             branch: place.branch,
+            at: None,
         })
     }
 

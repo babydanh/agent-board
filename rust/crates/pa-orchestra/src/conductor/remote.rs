@@ -2,7 +2,7 @@
 
 use super::{Conductor, Effect};
 use crate::job::report_of;
-use crate::wire::{JobState, LogKind};
+use crate::wire::{Changed, JobState, LogKind};
 
 /// How the app marks a line that only names a tool the child used.
 pub const TOOL_MARK: &str = "→ ";
@@ -24,9 +24,34 @@ pub struct RemoteUpdate {
     pub consent: Option<String>,
     /// Newly said there.
     pub lines: Vec<String>,
+    /// Lines added, removed and files changed, as the machine counted them.
+    pub changes: Option<(u32, u32, u32)>,
+    /// The machine said nothing this time.
+    pub silent: bool,
 }
 
 impl Conductor {
+    /// Keeps the counts of a job's changes; `true` when they are new.
+    pub(crate) fn keep_changes(&mut self, job: &str, counted: (u32, u32, u32), now: i64) -> bool {
+        let Some(entry) = self.jobs.iter_mut().find(|one| one.wire.id == job) else {
+            return false;
+        };
+        let (added, removed, files) = counted;
+        let old = entry.wire.changes.map(|c| (c.added, c.removed, c.files));
+        if old == Some(counted) {
+            return false;
+        }
+        entry.wire.changes = Some(Changed {
+            added,
+            removed,
+            files,
+            at: now,
+            stale: false,
+        });
+        self.changed();
+        true
+    }
+
     /// Takes over what was seen. A job the user stopped, or brought home, is left alone. The
     /// conductor hears of a group that ended, once.
     pub fn remote(&mut self, seen: &RemoteUpdate, now: i64) -> Vec<Effect> {
@@ -48,6 +73,17 @@ impl Conductor {
             job.wire.reason = seen.reason.clone().or_else(|| job.wire.reason.take());
             job.wire.branch = seen.branch.clone().or_else(|| job.wire.branch.take());
             job.wire.consent.clone_from(&seen.consent);
+            if let Some((added, removed, files)) = seen.changes {
+                job.wire.changes = Some(Changed {
+                    added,
+                    removed,
+                    files,
+                    at: now,
+                    stale: false,
+                });
+            } else if let Some(changes) = &mut job.wire.changes {
+                changes.stale |= seen.silent;
+            }
             for line in &seen.lines {
                 job.log(LogKind::Text, line, now);
             }

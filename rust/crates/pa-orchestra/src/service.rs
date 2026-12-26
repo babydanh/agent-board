@@ -835,6 +835,18 @@ impl Service {
         done.map_err(|_| NOTES_NOT_SAVED.to_owned())
     }
 
+    /// Keeps what was counted of a job's changes on this computer.
+    pub fn keep_changes(&self, id: &str, job: &str, counted: (u32, u32, u32)) {
+        let now = now_ms();
+        let kept = lock(&self.state)
+            .find(id)
+            .is_some_and(|conductor| conductor.keep_changes(job, counted, now));
+        if kept {
+            self.unsaved.notify_one();
+            self.ring();
+        }
+    }
+
     /// Whether the user removed this conductor: not merely unknown.
     #[must_use]
     pub fn was_removed(&self, id: &str) -> bool {

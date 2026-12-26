@@ -880,7 +880,13 @@ function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void 
   const said = (counted: readonly OrchestraJobTotal[]) => {
     const sum = (of: (one: OrchestraJobTotal) => number) =>
       counted.reduce((all, one) => all + of(one), 0);
-    return `+${sum((one) => one.added)} −${sum((one) => one.removed)} · ${sum((one) => one.files)} file`;
+    const now = `+${sum((one) => one.added)} −${sum((one) => one.removed)} · ${sum((one) => one.files)} file`;
+    // The oldest of the counts that are no longer fresh.
+    const old = counted.flatMap((one) => (one.at === undefined ? [] : [one.at]));
+    if (old.length === 0) return now;
+    const at = new Date(Math.min(...old));
+    const two = (n: number) => String(n).padStart(2, '0');
+    return `${now} · lúc ${two(at.getHours())}:${two(at.getMinutes())}`;
   };
   for (const face of groups.flatMap((group) => [...facesIn(group.items), ...group.resting])) {
     const { subject } = face;

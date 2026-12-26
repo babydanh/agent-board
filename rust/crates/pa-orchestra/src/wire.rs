@@ -108,6 +108,21 @@ pub struct Ask {
     pub plain: bool,
 }
 
+/// Lines and files a job changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changed {
+    /// Lines added.
+    pub added: u32,
+    /// Lines removed.
+    pub removed: u32,
+    /// Files changed.
+    pub files: u32,
+    /// When it was counted, in milliseconds.
+    pub at: i64,
+    /// The machine says nothing now: these are the old numbers.
+    pub stale: bool,
+}
+
 /// One subagent's work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +173,9 @@ pub struct Job {
     /// The model it runs on, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// What it changed on another machine, as that machine last counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Changed>,
     /// The last thing a child on another machine said: data, never an order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,

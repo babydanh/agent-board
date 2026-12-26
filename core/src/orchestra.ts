@@ -26,6 +26,8 @@ export interface OrchestraAsk {
 export interface OrchestraJob {
   /** The last thing a child on another machine said. */
   report?: string;
+  /** What it changed, as last counted. */
+  changes?: { added: number; removed: number; files: number; at: number; stale: boolean };
   /** The conductor below it was given to. */
   to?: string;
   id: string;
@@ -296,6 +298,8 @@ export interface OrchestraJobTotal {
   /** The name of its worktree's folder. */
   worktree: string;
   branch: string;
+  /** When old numbers were counted: the machine says nothing now. */
+  at?: number;
 }
 
 export interface OrchestraDiffHunk {

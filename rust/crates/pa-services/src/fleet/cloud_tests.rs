@@ -445,3 +445,33 @@ fn a_machine_with_no_session_answers_the_list_as_awake() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }
+
+/// The counts come on a line of their own before the text; an older machine sends none.
+#[tokio::test]
+async fn a_tail_carries_what_the_machine_counted() {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-tail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let script = dir.join("cli.cjs");
+    std::fs::write(
+        &script,
+        "const args = process.argv.slice(2);\n\
+         if (args[0] === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else if (args.includes('new')) process.stdout.write('FROM 6 xong\\nDEM 12 3 2\\nhai\\n');\n\
+         else process.stdout.write('FROM 6 xong\\nhai\\n');\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: vec![script.to_string_lossy().into_owned()],
+    };
+    let cloud = CloudControl::new(dir.clone(), launcher);
+    let new = cloud.tail_task("danh1", "new", 0).await.expect("tail");
+    assert_eq!(
+        (new.changes, new.text.as_str()),
+        (Some([12, 3, 2]), "hai\n")
+    );
+    let old = cloud.tail_task("danh1", "old", 0).await.expect("tail");
+    assert_eq!((old.changes, old.text.as_str()), (None, "hai\n"));
+    let _ = std::fs::remove_dir_all(dir);
+}

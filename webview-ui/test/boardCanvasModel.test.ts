@@ -868,6 +868,17 @@ describe('what changed, on the cards', () => {
     expect(changes.get('conductor:p')).toBe('+133 −2 · 4 file');
     expect(changes.get('conductor:h')).toBeUndefined();
   });
+
+  it('says when old numbers of a silent machine were counted, never zero for them', () => {
+    const at5 = new Date(2026, 0, 1, 9, 5).getTime();
+    const groups = build({
+      conductors: [at('w', { role: 'worker', jobs: [job('j1')] })],
+      totals: [{ ...total('w', 'j1', 7), worktree: '', at: at5 }],
+    });
+    const faces = facesIn(groups.flatMap((group) => group.items));
+    const said = faces.find((face) => face.id === 'job:w:j1')?.changes;
+    expect(said).toBe('+7 −1 · 2 file · lúc 09:05');
+  });
 });
 
 it('says a worker that is off still remembers', () => {
