@@ -8,7 +8,7 @@ import './canvas.css';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
-import type { Orchestra, OrchestraJob,OrchestraJobTotal } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob, OrchestraJobTotal } from '../../../../core/src/orchestra.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import type { LaneExtra } from '../components/CompanyBoard.js';
@@ -56,6 +56,9 @@ import { ConductorDock } from './ConductorDock.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
+import { Dialog } from './Dialog.js';
+import { needsYou } from './needs.js';
+import { NeedsList } from './NeedsYou.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
@@ -143,11 +146,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
   const [why, setWhy] = useState<PlanReasons | null>(null);
+  const needs = useMemo(() => needsYou(orchestras), [orchestras]);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
   const counts = orchestras.some((one) => one.jobs.some((job) => job.branch !== undefined));
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
-  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'needs' | null>(null);
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -391,14 +395,21 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     ))}
                 </select>
                 <span className="cv-count">{working} đang chạy</span>
-                {nextWaiting !== undefined && (
+                {(nextWaiting !== undefined || needs.length > 0) && (
                   <button
                     type="button"
                     className="cv-next"
-                    aria-label={`${waiting.length} chờ bạn, mở phiên kế tiếp`}
-                    onClick={() => openFace(nextWaiting)}
+                    aria-label={
+                      needs.length > 0
+                        ? `${needs.length} câu cần bạn, mở ô Cần bạn`
+                        : `${waiting.length} chờ bạn, mở phiên kế tiếp`
+                    }
+                    // What conductors ask is answered in one box; else to the next one waiting.
+                    onClick={() =>
+                      needs.length > 0 ? setDialog('needs') : nextWaiting && openFace(nextWaiting)
+                    }
                   >
-                    {waiting.length} <span>chờ bạn</span>
+                    {Math.max(waiting.length, needs.length)} <span>chờ bạn</span>
                   </button>
                 )}
                 <span className="min-w-0 flex-1" />
@@ -617,6 +628,11 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             }}
             onClose={() => setDialog(null)}
           />
+        )}
+        {dialog === 'needs' && (
+          <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
+            <NeedsList items={needs} />
+          </Dialog>
         )}
         {dialog === 'tidy' && (
           <Tidy

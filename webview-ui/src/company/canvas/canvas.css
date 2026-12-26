@@ -2332,3 +2332,16 @@
   background: var(--color-status-active);
   box-shadow: 0 8px 0 var(--color-status-active);
 }
+
+/* "Cần bạn": one question after the other, each with who asks. */
+.cv-needs {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cv-needs li > b {
+  display: block;
+  overflow-wrap: anywhere;
+}
