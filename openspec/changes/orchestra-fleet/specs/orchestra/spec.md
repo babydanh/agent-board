@@ -394,3 +394,13 @@ a clean worktree itself, and SHALL never force. Anything else SHALL be kept and 
 #### Scenario: The machine sleeps
 - WHEN the machine is silent
 - THEN the clean-up waits, over a restart too, and no machine is woken for it
+
+### Requirement: Which machines may take work
+A machine other than this computer SHALL take work only after the user switched it on. A sleeping
+machine SHALL count as free to take work, and SHALL be woken only when work is given to it. A
+machine not signed in to Claude SHALL not be picked. A machine holding three sessions, the app's or
+not, SHALL count as full.
+
+#### Scenario: The idlest machine sleeps
+- WHEN a switched-on machine sleeps and is picked
+- THEN the plan says it will be woken, and nothing wakes it before the press

@@ -106,6 +106,7 @@ async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open
         left_behind: Vec::new(),
         tidy: None,
     };
+    switch_on(&root, &["danh3", "danh4"]);
     let parts = Parts::new(root.join("remote.json"));
     parts.add(vec![part("j2", "danh3"), part("j3", "danh4")]);
     let routes = routes_over(&root, &service, &fake, parts);
@@ -167,6 +168,7 @@ async fn the_plan_takes_only_a_ready_machine_and_says_what_the_others_lack() {
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
     held(&fake.lacks).insert("danh3".to_owned(), Ok("repo".to_owned()));
+    switch_on(&root, &["danh3", "danh4"]);
     let parts = Parts::new(root.join("remote.json"));
     let routes = routes_over(&root, &service, &fake, parts);
     let preview = routes.preview(ask("o1")).await.unwrap();
@@ -177,4 +179,39 @@ async fn the_plan_takes_only_a_ready_machine_and_says_what_the_others_lack() {
     assert_eq!(preview.lacking.len(), 1);
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn only_a_switched_on_machine_is_picked_and_a_full_or_sleeping_one_is_told_apart() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, planned(&orchestra.folder).to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    let busy = ["a", "b", "c"].map(str::to_owned).to_vec();
+    // chatbot was never switched on; danh3 holds three sessions of its own; danh4 sleeps.
+    *held(&fake.machines) = vec![
+        ("chatbot", Some(Vec::new())),
+        ("danh3", Some(busy)),
+        ("danh4", None),
+    ];
+    switch_on(&root, &["danh3", "danh4"]);
+    let parts = Parts::new(root.join("remote.json"));
+    let routes = routes_over(&root, &service, &fake, parts);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups[0].machine.as_deref(), Some("danh4"));
+    assert_eq!(preview.asleep, ["danh4"]);
+    assert_eq!(preview.machines, ["danh3", "danh4"]);
+    assert_eq!(fake.count("readyTask"), 1, "danh3 alone is awake and on");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn switch_on(root: &std::path::Path, machines: &[&str]) {
+    let slots: Vec<Value> = machines
+        .iter()
+        .map(|name| json!({ "machine": name, "on": true, "limit": 2 }))
+        .collect();
+    let saved = json!({ "machines": slots, "mode": "" });
+    std::fs::write(root.join("route.json"), saved.to_string()).unwrap();
 }

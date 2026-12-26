@@ -30,7 +30,9 @@ Four facts decide the shape and none is proven. Each is a small throwaway run wh
   place and memory. It returns machine and reason.
 - **Ready** is asked of awake machines only (`S/machines/ready.rs`: repository, a `cloud-giao` that
   can report, over 1 GB free), kept for while a machine sleeps; a name two accounts have is used by
-  neither. The user can still pick an unready machine by hand.
+  neither. The user can still pick an unready machine by hand. Only switched-on
+  machines count (off until then); a sleeping one is taken for ready; 3 sessions is full
+  (`cloud-giao`'s own limit).
   Shared files also means one after the other, because worktrees do not serialise edits.
 - **Record** of children is stored by (conductor, child) with machine, branch, text offset and state, and
   survives a restart. A silent machine is shown as unknown, never as failed or free.

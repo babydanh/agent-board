@@ -18,6 +18,8 @@ const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
 /// Children at once, where the user set nothing.
 pub(super) const HOME_LIMIT: u32 = 3;
 const REMOTE_LIMIT: u32 = 2;
+/// Sessions `cloud-giao` lets a machine hold, this app's or not; it refuses one more.
+pub(super) const MACHINE_SESSIONS: u32 = 3;
 /// The newest text kept of one poll.
 const MAX_LINES: usize = 50;
 
@@ -178,13 +180,20 @@ pub(super) fn slot(slots: &[Slot], machine: &str) -> Slot {
     let found = slots.iter().find(|slot| slot.machine == machine);
     found.cloned().unwrap_or_else(|| Slot {
         machine: machine.to_owned(),
-        on: true,
+        // Another machine takes work only once the user switched it on.
+        on: machine == HOME,
         limit: if machine == HOME {
             HOME_LIMIT
         } else {
             REMOTE_LIMIT
         },
     })
+}
+
+/// The sessions a machine was last seen with.
+pub(super) fn sessions(entry: &Value) -> u32 {
+    let count = entry["tmux"].as_array().map_or(0, Vec::len);
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 /// The entry of a machine that has reported.
@@ -635,7 +644,8 @@ async fn start(
         return Some(part.update(JobState::Wait, Some(moved.unwrap_or(NOT_AGREED))));
     }
     // After a move the count is of the old machine; the next poll counts again.
-    if moved.is_some() || count >= mine.limit {
+    let full = awake(listing, &part.machine).is_some_and(|e| sessions(e) >= MACHINE_SESSIONS);
+    if moved.is_some() || count >= mine.limit || full {
         return Some(part.update(JobState::Wait, Some(moved.unwrap_or(WAITING))));
     }
     let to = push_address(&part.dir).await;

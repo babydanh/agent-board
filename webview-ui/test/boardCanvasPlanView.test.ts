@@ -56,6 +56,11 @@ const markup = (omp = false, shown = preview) =>
   );
 
 describe('the plan beside the canvas', () => {
+  it('says a sleeping machine that was picked will be woken', () => {
+    expect(markup(false, { ...preview, asleep: ['danh'] })).toContain('danh đang ngủ, sẽ đánh thức');
+    expect(markup()).not.toContain('đánh thức');
+  });
+
   it('says what a machine the app did not pick lacks', () => {
     const lacking = { danh3: 'chưa có kho agent-board', danh4: 'đĩa còn dưới 1 GB' };
     const html = markup(false, { ...preview, lacking });

@@ -156,6 +156,11 @@ struct Elsewhere {
     lacking: BTreeMap<String, String>,
     /// Names two accounts have: never used.
     twins: Vec<String>,
+    /// The ones switched on, and those of them that sleep.
+    on: Vec<String>,
+    asleep: Vec<String>,
+    /// By machine, the sessions it was last seen with.
+    sessions: BTreeMap<String, u32>,
     trouble: Option<String>,
 }
 
@@ -328,7 +333,10 @@ impl Routes {
             Place {
                 machine: name.to_owned(),
                 on: slot.on && !there.twins.iter().any(|twin| twin == name),
-                free: slot.limit.saturating_sub(used),
+                free: slot.limit.saturating_sub(used).min(
+                    parts::MACHINE_SESSIONS
+                        .saturating_sub(there.sessions.get(name).copied().unwrap_or(0)),
+                ),
                 ready: !there.lacking.contains_key(name),
             }
         };
@@ -348,11 +356,28 @@ impl Routes {
         };
         match self.listing().await {
             Ok(listing) => {
-                let fleet = self.fleet.as_ref();
-                there.lacking = self.ready.lacking(fleet, &listing, &project.repo).await;
                 there.machines = names_of(&listing).collect();
                 let twins = listing.iter().filter(|m| m["twin"] == true);
                 there.twins = names_of(twins).collect();
+                for entry in &listing {
+                    let name = entry["agent_id"].as_str().unwrap_or_default().to_owned();
+                    let count = parts::sessions(entry);
+                    there.sessions.insert(name, count);
+                }
+                let slots = self.slots();
+                let on = |m: &Value| {
+                    let name = m["agent_id"].as_str().unwrap_or_default();
+                    parts::slot(&slots, name).on
+                };
+                // Only the ones switched on are asked anything.
+                let listing: Vec<Value> = listing.into_iter().filter(on).collect();
+                let asleep = listing
+                    .iter()
+                    .filter(|m| m["received_at"].as_f64() <= Some(0.0));
+                there.asleep = names_of(asleep).collect();
+                there.on = names_of(&listing).collect();
+                let fleet = self.fleet.as_ref();
+                there.lacking = self.ready.lacking(fleet, &listing, &project.repo).await;
             }
             Err(why) => there.trouble = Some(why),
         }
@@ -395,7 +420,8 @@ impl Routes {
             commits: project.map_or(0, |p| p.commits),
             uncommitted: project.map_or(0, |p| p.uncommitted),
             seen: project.map_or_else(String::new, Project::seen),
-            machines: there.machines,
+            machines: there.on,
+            asleep: there.asleep,
             lacking: there.lacking,
             trouble: there.trouble,
         })

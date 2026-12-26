@@ -198,19 +198,33 @@ fn run(job: &str, state: JobState, machine: &str) -> (String, JobState, String) 
     (job.to_owned(), state, machine.to_owned())
 }
 
-/// One look at every group, and what it told.
+/// The two machines of these tests, as a user who switched them on has them.
+fn both_on() -> Vec<Slot> {
+    vec![slot("danh3", true, 2), slot("danh4", true, 2)]
+}
+
+/// One look at every group, and what it told. A switch a test does not set is on.
 async fn look(
     parts: &Parts,
     fake: &Arc<Fake>,
     slots: &(dyn Fn() -> Vec<Slot> + Sync),
     wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
 ) -> Vec<super::parts::Update> {
+    let slots = || {
+        let mut all = slots();
+        for one in both_on() {
+            if !all.iter().any(|slot| slot.machine == one.machine) {
+                all.push(one);
+            }
+        }
+        all
+    };
     let told = Mutex::new(Vec::new());
     let tell = |update| {
         held(&told).push(update);
         true
     };
-    parts.poll(fake, slots, wanted, &tell).await;
+    parts.poll(fake, &slots, wanted, &tell).await;
     told.into_inner().unwrap()
 }
 
@@ -243,14 +257,14 @@ async fn a_restart_keeps_the_parts_and_the_text_goes_on_where_it_stopped() {
     // The second line is cut in the middle.
     let second = line("hai");
     *held(&lab.fake.text) = format!("{}\n{}", line("một"), &second[..10]);
-    let said = look(&lab.parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    let said = look(&lab.parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["một"]);
     let again = Parts::new(lab.root.join("remote.json"));
     let mut before = lab.parts.all();
     before[0].reachable = false;
     assert_eq!(again.all(), before);
     *held(&lab.fake.text) = format!("{}\n{second}\n", line("một"));
-    let said = look(&again, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    let said = look(&again, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["hai"]);
     assert_eq!(lab.fake.count("createTask"), 1, "not started a second time");
     lab.end();
@@ -389,7 +403,7 @@ async fn an_end_that_nobody_took_is_looked_at_again() {
     // The app is closing: the conductor takes nothing any more.
     let refused = |_| false;
     lab.parts
-        .poll(&lab.fake, &Vec::new, &|_, _| Wanted::Go, &refused)
+        .poll(&lab.fake, &both_on, &|_, _| Wanted::Go, &refused)
         .await;
     assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Done, "danh3")]);
     lab.end();
@@ -402,7 +416,7 @@ async fn a_part_of_a_removed_conductor_is_closed_once_and_gives_its_place_back()
     // A conductor that is gone takes nothing.
     let refused = |_| false;
     let gone = |_: &str, _: &str| Wanted::Forget;
-    lab.parts.poll(&lab.fake, &Vec::new, &gone, &refused).await;
+    lab.parts.poll(&lab.fake, &both_on, &gone, &refused).await;
     assert_eq!(lab.fake.count("stopTask"), 1);
     lab.forgotten_once_the_machine_holds_nothing().await;
     lab.end();
@@ -508,12 +522,12 @@ async fn a_part_recorded_before_branches_were_listed_asks_first() {
     parts.add(vec![old]);
     // Both branches, one question each.
     for branch in ["cloud/danh3-orch-o1-j1", "orch/j1"] {
-        let said = look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+        let said = look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
         assert_eq!(said[0].consent.as_deref(), Some(branch));
         assert_eq!(lab.pushed(), "main");
         assert!(parts.allow("o1", "j1", branch));
     }
-    look(&parts, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+    look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(lab.pushed(), "main\norch/j1");
     lab.end();
 }
@@ -536,7 +550,7 @@ async fn a_part_on_a_lost_machine_moves_when_asked_and_the_old_session_is_closed
     held(&lab.fake.machines)[0].1 = Some(vec!["orch-o1-j1".to_owned()]);
     let again = Parts::new(lab.root.join("remote.json"));
     for _ in 0..2 {
-        look(&again, &lab.fake, &Vec::new, &|_, _| Wanted::Go).await;
+        look(&again, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     }
     let calls = held(&lab.fake.calls).clone();
     let stopped: Vec<&Value> = calls
@@ -600,7 +614,7 @@ impl Lab {
         *held(&self.fake.emptied) = true;
         let parts = Parts::new(self.root.join("remote.json"));
         let gone = |_: &str, _: &str| Wanted::Forget;
-        parts.poll(&self.fake, &Vec::new, &gone, &|_| true).await;
+        parts.poll(&self.fake, &both_on, &gone, &|_| true).await;
         assert_eq!(parts.all(), []);
     }
 
@@ -608,7 +622,7 @@ impl Lab {
     async fn tidy(&self) -> usize {
         let wanted = |_: &str, _: &str| Wanted::Forget;
         self.parts
-            .poll(&self.fake, &Vec::new, &wanted, &|_| true)
+            .poll(&self.fake, &both_on, &wanted, &|_| true)
             .await
             .len()
     }
@@ -724,4 +738,21 @@ async fn a_record_kept_for_tidying_does_not_stand_in_for_another_conductors_job(
     lab.poll(&[]).await;
     assert!(lab.pushed().contains("orch/o2"), "{}", lab.pushed());
     lab.end();
+}
+
+#[tokio::test]
+async fn a_machine_already_holding_three_sessions_is_waited_for_not_refused() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.machines)[0].1 = Some(["a", "b", "c"].map(str::to_owned).to_vec());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
+    held(&lab.fake.machines)[0].1 = Some(vec!["a".to_owned()]);
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    lab.end();
+}
+
+#[test]
+fn another_machine_is_off_until_the_user_switches_it_on() {
+    assert!(super::parts::slot(&[], "").on);
+    assert!(!super::parts::slot(&[], "chatbot").on);
 }

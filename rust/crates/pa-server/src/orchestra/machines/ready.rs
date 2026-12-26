@@ -1,5 +1,5 @@
 //! What each machine lacks to take work of a project. Only an awake one is asked; what it said is
-//! kept for while it sleeps. A name two accounts have is used by neither.
+//! kept for while it sleeps, and one never asked is taken for ready. A name two accounts have is used by neither.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,7 +15,6 @@ use super::cloud::Fleet;
 /// An answer this fresh is not asked for again: the plan is looked at on every choice.
 const FRESH: Duration = Duration::from_mins(1);
 const TWIN: &str = "hai tài khoản cùng có máy tên này";
-const ASLEEP: &str = "đang ngủ, chưa kiểm được";
 const UNKNOWN: &str = "chưa kiểm được";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -40,6 +39,7 @@ fn words(missing: &str, repo: &str) -> Option<String> {
         "giao" => "chưa có cloud-giao",
         "old" => "cloud-giao còn bản cũ",
         "tools" => "thiếu lệnh cần để làm việc",
+        "login" => "chưa đăng nhập Claude",
         "disk" => "đĩa còn dưới 1 GB",
         _ => UNKNOWN,
     };
@@ -86,9 +86,8 @@ impl Probes {
                         lacking.insert(machine.to_owned(), why);
                     }
                 }
-                _ if !awake => {
-                    lacking.insert(machine.to_owned(), ASLEEP.to_owned());
-                }
+                // Never seen: it is taken for ready, and woken when the work is given.
+                _ if !awake => {}
                 _ => {
                     // Stands until the machine answers.
                     lacking.insert(machine.to_owned(), UNKNOWN.to_owned());
@@ -169,22 +168,24 @@ mod tests {
         let fake = Arc::new(Fake::default());
         held(&fake.lacks).insert("danh3".to_owned(), Ok("repo".to_owned()));
         held(&fake.lacks).insert("danh5".to_owned(), Ok("disk".to_owned()));
+        held(&fake.lacks).insert("danh6".to_owned(), Ok("login".to_owned()));
         let file = file("awake");
         let ready = Probes::new(file.clone());
-        let listing = [awake("danh3"), awake("danh4"), awake("danh5")];
+        let listing = ["danh3", "danh4", "danh5", "danh6"].map(awake);
         let first = ready.lacking(&fake, &listing, "sporto").await;
         assert_eq!(
             first,
             said(&[
                 ("danh3", "chưa có kho sporto"),
-                ("danh5", "đĩa còn dưới 1 GB")
+                ("danh5", "đĩa còn dưới 1 GB"),
+                ("danh6", "chưa đăng nhập Claude")
             ])
         );
         assert_eq!(ready.lacking(&fake, &listing, "sporto").await, first);
-        assert_eq!(fake.count("readyTask"), 3);
+        assert_eq!(fake.count("readyTask"), 4);
         // Another project is another question.
         ready.lacking(&fake, &listing, "khac").await;
-        assert_eq!(fake.count("readyTask"), 6);
+        assert_eq!(fake.count("readyTask"), 8);
         std::fs::remove_file(file).unwrap();
     }
 
@@ -199,12 +200,10 @@ mod tests {
             .await;
         let after = Probes::new(file.clone());
         let listing = [asleep("danh3"), asleep("danh4"), asleep("danh6")];
+        // One never seen may still take work: it is woken when the work is given.
         assert_eq!(
             after.lacking(&fake, &listing, "sporto").await,
-            said(&[
-                ("danh3", "cloud-giao còn bản cũ"),
-                ("danh6", "đang ngủ, chưa kiểm được")
-            ])
+            said(&[("danh3", "cloud-giao còn bản cũ")])
         );
         assert_eq!(fake.count("readyTask"), 2);
         std::fs::remove_file(file).unwrap();

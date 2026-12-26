@@ -116,6 +116,8 @@ miss() { echo "MISS $1"; exit 0; }
 giao=$(command -v cloud-giao) || miss giao
 grep -q -- '--check' "$giao" && grep -q -- '--tail' "$giao" || miss old
 cloud-giao --check >/dev/null 2>&1 || miss tools
+# Only the exit code: what it prints names the account.
+claude auth status >/dev/null 2>&1 || miss login
 [ -d "$root/$1/.git" ] || miss repo
 free=$(df -Pk "$root" | awk 'NR==2 {print $4}')
 [ "${free:-0}" -gt "${CLOUD_MIN_FREE_KB:-1048576}" ] || miss disk

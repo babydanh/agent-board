@@ -250,6 +250,11 @@ async fn a_name_two_accounts_have_is_marked_as_a_twin() {
 /// What the probe says on a machine laid out in a temporary folder.
 #[cfg(unix)]
 fn probe(giao: Option<&str>, repo: bool, min_free_kb: &str) -> String {
+    probe_signed(giao, repo, min_free_kb, true)
+}
+
+#[cfg(unix)]
+fn probe_signed(giao: Option<&str>, repo: bool, min_free_kb: &str, signed_in: bool) -> String {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     static EACH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -265,6 +270,10 @@ fn probe(giao: Option<&str>, repo: bool, min_free_kb: &str) -> String {
         std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).expect("cloud-giao");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
     }
+    let claude = bin.join("claude");
+    let code = i32::from(!signed_in);
+    std::fs::write(&claude, format!("#!/bin/sh\nexit {code}\n")).expect("claude");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("mode");
     let mut child = std::process::Command::new("bash")
         .args(["-s", "--", "sporto"])
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
@@ -296,6 +305,7 @@ fn a_machine_says_what_it_lacks_for_a_project() {
     );
     assert_eq!(probe(Some(GOOD), false, "0"), "MISS repo");
     assert_eq!(probe(Some(GOOD), true, "999999999999"), "MISS disk");
+    assert_eq!(probe_signed(Some(GOOD), true, "0", false), "MISS login");
 }
 
 /// What `doneTask` sends, and how each answer of the machine reads.
@@ -340,4 +350,26 @@ async fn a_done_task_is_cleaned_with_the_merged_commit_and_a_refusal_is_told() {
     );
     assert!(log.contains("-- cloud-giao --don orch-old\n"), "{log}");
     assert!(!log.contains("site-filter"), "{log}");
+}
+
+/// A machine that is dozing off is still listed as running but answers nothing: it stays in the
+/// list, as one that sleeps.
+#[tokio::test]
+async fn a_machine_that_does_not_answer_is_listed_asleep_not_dropped() {
+    let (cloud, dir, _calls) = slow_cloud("dozing");
+    std::fs::write(
+        dir.join("cli.cjs"),
+        "const [, command] = process.argv.slice(2);\n\
+         if (command === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else process.exit(1);\n",
+    )
+    .expect("script");
+    let listing = cloud.read_running_tmux().await.expect("listing");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(
+        listing["machines"][0]["agent_id"],
+        json!("danh1"),
+        "{listing}"
+    );
+    assert_eq!(listing["machines"][0]["received_at"], json!(0), "{listing}");
 }

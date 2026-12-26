@@ -416,6 +416,8 @@ export interface OrchestraRoutePreview {
   /** Commits and uncommitted files of the project; the latter stay here. */
   commits: number;
   uncommitted: number;
+  /** Machines of those that sleep: giving work wakes one. */
+  asleep?: string[];
   /** By machine, what keeps the app from picking it by itself. */
   lacking?: Record<string, string>;
   /** Why nothing can go to another machine. */

@@ -1040,16 +1040,24 @@ impl CloudControl {
         let answers = futures_join(owner.iter().map(|(name, home)| {
             let timeout = &timeout;
             async move {
-                let answer = self.run(&["exec", name, "--timeout", timeout, "--", TMUX_PANES_SCRIPT], home, None).await;
-                (answer.code == 0).then(|| {
-                    json!({ "agent_id": name, "received_at": js_num(now), "sessions": [], "repos": [],
-                        "tmux": parse_tmux_panes(&answer.stdout, now / 1000.0) })
-                })
+                let answer = self
+                    .run(
+                        &["exec", name, "--timeout", timeout, "--", TMUX_PANES_SCRIPT],
+                        home,
+                        None,
+                    )
+                    .await;
+                // One that answers nothing is dozing off: still there, to be woken when needed.
+                if answer.code != 0 {
+                    return silent(name);
+                }
+                json!({ "agent_id": name, "received_at": js_num(now), "sessions": [], "repos": [],
+                    "tmux": parse_tmux_panes(&answer.stdout, now / 1000.0) })
             }
         }))
         .await;
-        let mut machines: Vec<Value> = answers.into_iter().flatten().collect();
-        machines.extend(asleep.iter().map(|name| json!({ "agent_id": name, "received_at": 0, "sessions": [], "repos": [], "tmux": [] })));
+        let mut machines: Vec<Value> = answers;
+        machines.extend(asleep.iter().map(|name| silent(name)));
         for machine in &mut machines {
             if twins
                 .iter()
@@ -1062,6 +1070,11 @@ impl CloudControl {
         *lock(&self.fallback) = Some((Instant::now(), Arc::clone(&response)));
         Ok(response)
     }
+}
+
+/// A machine that sleeps, or says nothing.
+fn silent(name: &str) -> Value {
+    json!({ "agent_id": name, "received_at": 0, "sessions": [], "repos": [], "tmux": [] })
 }
 
 /// `Promise.all` over futures of one type, in order.
