@@ -20,6 +20,7 @@ use crate::{omp, permission, plan, prompt};
 
 mod assign;
 mod consent;
+mod memory;
 mod places;
 
 pub use assign::Work;
@@ -94,6 +95,11 @@ pub enum Effect {
         /// The process.
         generation: u64,
     },
+    /// Write the notes of the session, then say whether it worked.
+    Notes {
+        /// The filtered notes.
+        text: String,
+    },
 }
 
 /// What the head conductor cannot do at all: it only splits, follows and sums up.
@@ -128,6 +134,9 @@ pub struct Saved {
     /// Where the children run, when not left to the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
+    /// Sessions replaced by a new one after their notes were saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    old: Vec<String>,
     /// The plan that waits for the user's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<Plan>,
@@ -217,6 +226,10 @@ pub struct Conductor {
     news: news::News,
     /// A place is free for its program.
     may_spawn: bool,
+    /// Tokens the last answer read.
+    context: Option<u64>,
+    old: Vec<String>,
+    noting: memory::Noting,
     /// `None`: the program starts every tool server the user has.
     tools: Option<Vec<String>>,
     role: Option<Role>,
@@ -271,6 +284,7 @@ impl Conductor {
             inbox: Vec::new(),
             doing: None,
             waiting: None,
+            old: Vec::new(),
         })
     }
 
@@ -376,6 +390,12 @@ impl Conductor {
         }
     }
 
+    /// The project's conductor a worker works for.
+    #[must_use]
+    pub fn project(&self) -> Option<&str> {
+        self.parent.as_deref().filter(|_| self.is_worker())
+    }
+
     /// Puts it below the head.
     pub fn set_parent(&mut self, head: &str) {
         if self.parent.as_deref() != Some(head) {
@@ -461,6 +481,9 @@ impl Conductor {
             places: places::Places::default(),
             news: news::News::kept(saved.news),
             may_spawn: true,
+            context: None,
+            old: saved.old,
+            noting: memory::Noting::default(),
             tools: saved.tools,
             role: match (saved.lead, &saved.below) {
                 (true, _) => Some(Role::Lead),
@@ -502,6 +525,7 @@ impl Conductor {
             inbox: self.inbox.clone(),
             doing: self.doing.clone(),
             waiting: self.consent.keeping(&self.queued),
+            old: self.old.clone(),
         }
     }
 
@@ -723,6 +747,7 @@ impl Conductor {
             tools: self.tools.clone(),
             asleep: self.asleep(),
             queued: self.waits_for_seat(),
+            context: self.context,
             ask: self.ask_of(None),
             plan: self.consent.pending().cloned(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
@@ -1313,8 +1338,12 @@ impl Conductor {
         if event["error"].is_string() {
             return;
         }
+        if let Some(tokens) = context_of(event) {
+            self.context = Some(tokens);
+        }
         for block in Self::blocks(event) {
             if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
+                self.hear_notes(text);
                 self.on_words(text, now);
             }
             if self.engine() == Engine::Claude
@@ -1504,10 +1533,12 @@ impl Conductor {
             return self.close(now);
         }
         self.touch();
-        if event["is_error"] != true {
+        let ok = event["is_error"] != true;
+        let notes = self.after_turn(ok, now);
+        if ok {
             self.error = None;
             self.signed_out = false;
-            return Vec::new();
+            return notes;
         }
         let reason = event["result"].as_str().filter(|text| !text.is_empty());
         let reason = reason
@@ -1537,4 +1568,16 @@ fn worktree(root: &str, task: &str) -> Option<(String, String)> {
             format!("worktree-agent-{task}"),
         )
     })
+}
+
+/// What an answer read and was given to read: the size of the conversation now.
+fn context_of(event: &serde_json::Value) -> Option<u64> {
+    let usage = &event["message"]["usage"];
+    let read = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ];
+    let counts: Vec<u64> = read.iter().filter_map(|k| usage[k].as_u64()).collect();
+    (!counts.is_empty()).then(|| counts.iter().sum())
 }

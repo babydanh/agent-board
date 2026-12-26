@@ -320,6 +320,9 @@ pub struct Orchestra {
     /// What its children told each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub talk: Vec<Talk>,
+    /// Tokens in the conversation, as the last answer counted them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
 }
 
 /// A message from one child to another.
@@ -561,6 +564,14 @@ pub enum Command {
         id: String,
         /// The plan that was on the screen.
         plan_id: String,
+    },
+    /// Compacts a conductor's session, or has it write its notes and opens a new one.
+    Tidy {
+        /// The conductor.
+        id: String,
+        /// Keep the session and only compact it.
+        #[serde(default)]
+        keep: bool,
     },
     /// The next message opens a new conversation.
     Fresh {

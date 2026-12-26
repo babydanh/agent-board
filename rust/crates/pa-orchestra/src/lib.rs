@@ -17,6 +17,7 @@ mod plan;
 mod process;
 mod prompt;
 mod question;
+pub mod redact;
 pub mod service;
 pub mod store;
 pub mod wire;

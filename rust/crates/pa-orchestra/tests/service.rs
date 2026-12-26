@@ -1396,3 +1396,35 @@ async fn one_press_at_the_head_runs_through_a_project_to_its_worker_and_back() {
     assert!(all.iter().all(|o| o.plan.is_none()), "{all:#?}");
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_notes_go_into_the_next_session_and_outlive_the_app() {
+    let mut lab = Lab::new(Duration::from_millis(200)).await;
+    let id = "o1".to_owned();
+    lab.tell(&id, "ECHO chào".to_owned()).await;
+    lab.until("an answer", |o| {
+        !o.chat.is_empty() && o.state == OrchestraState::Idle
+    })
+    .await;
+    lab.run(Command::Tidy {
+        id: id.clone(),
+        keep: false,
+    })
+    .await
+    .unwrap();
+    let notebook = lab.service.notebook(&id);
+    lab.until("saved notes", |o| {
+        words(o).iter().any(|line| line.contains("Đã ghi sổ"))
+    })
+    .await;
+    let text = std::fs::read_to_string(&notebook).unwrap();
+    assert!(text.contains("cú xanh"), "{text}");
+    restarted_with(&mut lab, Duration::from_millis(200), |_| {}).await;
+    lab.tell(&id, "ECHO còn nhớ không".to_owned()).await;
+    lab.until("an answer again", says("còn nhớ không")).await;
+    let starts = lab.noted("argv.log");
+    let last = starts.last().unwrap();
+    assert!(value_after(last, "--resume").is_none(), "{last}");
+    assert!(last.to_string().contains("cú xanh"), "{last}");
+    lab.end().await;
+}

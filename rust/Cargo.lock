@@ -2665,6 +2665,7 @@ name = "pa-orchestra"
 version = "0.1.0"
 dependencies = [
  "pa-os",
+ "regex",
  "serde",
  "serde_json",
  "tokio",

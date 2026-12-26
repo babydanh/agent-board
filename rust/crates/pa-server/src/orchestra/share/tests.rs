@@ -120,6 +120,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         jobs,
         chat: _,
         talk,
+        context: _,
     } = seen;
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
     assert_eq!(talk, []);

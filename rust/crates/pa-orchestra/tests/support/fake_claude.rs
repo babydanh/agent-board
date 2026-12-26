@@ -105,11 +105,25 @@ fn main() {
                     json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task }]);
                 say(&format!("```plan\n{part}\n```"));
             }
-            // What the app tells a conductor of its own: a press, and what came back.
-            "Người" | "Thợ" | "Con" => say("Đã nhận"),
-            _ => panic!("unknown instruction {word}"),
+            _ => told(word),
         }
         emit(&json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" }));
+    }
+}
+
+/// What the app tells a conductor of its own.
+fn told(word: &str) {
+    match word {
+        // A press, and what came back.
+        "Người" | "Thợ" | "Con" => say("Đã nhận"),
+        "/compact" => {}
+        // Asked for its notes before a new session.
+        "Ghi" => say(concat!(
+            "```notes\n## Mục tiêu\nmật mã dự án là cú xanh\n## Ràng buộc\nkhông\n",
+            "## Đã quyết\nkhông\n## Đã thử hỏng\nkhông\n## Việc dở\nkhông\n",
+            "## Câu hỏi mở\nkhông\n```"
+        )),
+        _ => panic!("unknown instruction {word}"),
     }
 }
 

@@ -118,6 +118,8 @@ export interface OrchestraApp {
 }
 
 export interface Orchestra {
+  /** Tokens in the conversation, as the last answer counted them. */
+  context?: number;
   id: string;
   name: string;
   folder: string;
@@ -213,6 +215,8 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'continueJob'; id: string; jobId: string; home?: boolean }
   /** The same conductor with an empty conversation from the next message on. */
   | { type: 'fresh'; id: string }
+  /** Compacts the session (`keep`), or saves its notes and opens a new one. */
+  | { type: 'tidy'; id: string; keep?: boolean }
   | { type: 'openLog'; id: string; jobId: string }
   | { type: 'closeLog'; id: string; jobId: string }
 );

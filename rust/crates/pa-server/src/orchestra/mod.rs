@@ -94,7 +94,7 @@ const CANVAS: &str = "canvas.html";
 /// How long open requests get to finish after a shutdown is asked.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// How long an idle Claude process stays, so a quick follow-up does not wait for a new start.
-const IDLE: Duration = Duration::from_mins(1);
+const IDLE: Duration = Duration::from_mins(10);
 /// No inline script; inline style attributes place the nodes of the canvas.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
