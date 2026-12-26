@@ -22,6 +22,7 @@ mod history;
 mod library;
 mod machines;
 mod mailbox;
+mod notes;
 mod omp;
 mod relay;
 mod sessions;
@@ -64,7 +65,7 @@ use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 
 /// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
-const FEATURES: [Spec; 17] = [
+const FEATURES: [Spec; 18] = [
     accounts::SPEC,
     changes::SPEC,
     defaults::SPEC,
@@ -76,6 +77,7 @@ const FEATURES: [Spec; 17] = [
     library::SPEC,
     machines::SPEC,
     machines::plans::SPEC,
+    notes::SPEC,
     sessions::SPEC,
     share::SPEC,
     terminal::SPEC,

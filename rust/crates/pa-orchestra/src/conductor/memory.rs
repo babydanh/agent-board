@@ -42,8 +42,13 @@ fn notes_of(reply: &str) -> Result<String, String> {
     if let Some(section) = missing {
         return Err(format!("thiếu mục {section}"));
     }
-    let lines: Vec<String> = redact(body).lines().map(hide_setting).collect();
-    Ok(crate::job::clip(&lines.join("\n"), MAX_NOTE_BYTES))
+    Ok(kept(body))
+}
+
+/// What may stand in a notebook: no key, password or `.env` value, and not too much.
+pub(crate) fn kept(text: &str) -> String {
+    let lines: Vec<String> = redact(text).lines().map(hide_setting).collect();
+    crate::job::clip(&lines.join("\n"), MAX_NOTE_BYTES)
 }
 
 /// A line of an `.env` file keeps only its name.

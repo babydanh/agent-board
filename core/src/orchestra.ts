@@ -564,6 +564,9 @@ export interface OrchestraLeftover {
 
 /** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
 export interface OrchestraRequests {
+  /** A conductor's notebook; writing empty text removes it. */
+  'notes.read': { params: { id: string }; reply: { text: string } };
+  'notes.write': { params: { id: string; text: string }; reply: null };
   'changes.diff': {
     params: { id: string; jobId: string; path: string; after?: string };
     /** 'binary' has no hunks. 'truncated': the last page, and there was more than is read. */

@@ -1710,3 +1710,26 @@ async fn short_of_memory_a_program_at_rest_leaves_much_sooner() {
     lab.all("asleep", |all| all[0].asleep).await;
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_reads_edits_and_removes_a_notebook_and_no_key_stays_in_it() {
+    let lab = Lab::new(LONG).await;
+    assert_eq!(lab.service.read_notes("o1").unwrap(), "");
+    lab.service
+        .write_notes(
+            "o1",
+            "## Đã quyết\nDùng pnpm\nDATABASE_PASSWORD=hunter2hunter2",
+        )
+        .unwrap();
+    let kept = lab.service.read_notes("o1").unwrap();
+    assert!(
+        kept.contains("Dùng pnpm") && !kept.contains("hunter2"),
+        "{kept}"
+    );
+    lab.service.write_notes("o1", "  ").unwrap();
+    assert_eq!(lab.service.read_notes("o1").unwrap(), "");
+    assert!(!lab.service.notebook("o1").exists());
+    assert!(lab.service.read_notes("../o1").is_err());
+    assert!(lab.service.write_notes("nobody", "x").is_err());
+    lab.end().await;
+}

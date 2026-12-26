@@ -58,6 +58,7 @@ const SHORT_IDLE_SHARE: u32 = 10;
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
+const NOTES_NOT_SAVED: &str = "Không lưu được sổ";
 const NO_JOB: &str = "Không thấy việc này";
 const NO_FOLDER: &str = "Không thấy thư mục";
 const RELATIVE_FOLDER: &str = "Cần đường dẫn đầy đủ của thư mục";
@@ -650,6 +651,35 @@ impl Service {
     #[must_use]
     pub fn notebook(&self, id: &str) -> PathBuf {
         self.beside("notes").join(format!("{id}.md"))
+    }
+
+    /// What one has noted, for the user to read; empty without notes.
+    ///
+    /// # Errors
+    /// There is no such conductor.
+    pub fn read_notes(&self, id: &str) -> Result<String, String> {
+        self.orchestra(id).ok_or(NO_CONDUCTOR)?;
+        Ok(std::fs::read_to_string(self.notebook(id)).unwrap_or_default())
+    }
+
+    /// The user's own version of the notes, filtered like the others; empty removes them.
+    ///
+    /// # Errors
+    /// There is no such conductor, or the disk refused.
+    pub fn write_notes(&self, id: &str, text: &str) -> Result<(), String> {
+        self.orchestra(id).ok_or(NO_CONDUCTOR)?;
+        let file = self.notebook(id);
+        let text = crate::conductor::kept_notes(text.trim());
+        let done = if text.is_empty() {
+            match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            }
+        } else {
+            let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+            folder.and_then(|()| crate::store::put(&file, &text))
+        };
+        done.map_err(|_| NOTES_NOT_SAVED.to_owned())
     }
 
     /// Whether the user removed this conductor: not merely unknown.

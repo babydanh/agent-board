@@ -44,6 +44,8 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'desktop.saveImage': true,
   'defaults.read': true,
   'defaults.write': true,
+  'notes.read': true,
+  'notes.write': true,
   'tidy.list': true,
   'tidy.remove': true,
   'tidy.sessions': true,

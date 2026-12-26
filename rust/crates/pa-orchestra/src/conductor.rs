@@ -21,6 +21,7 @@ use crate::{omp, permission, plan, prompt};
 mod assign;
 mod consent;
 mod memory;
+pub(crate) use memory::kept as kept_notes;
 mod places;
 
 pub use assign::Work;
