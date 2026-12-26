@@ -21,6 +21,10 @@ const SECTIONS: [&str; 6] = [
 const FENCE: &str = "```notes";
 /// The most of a notebook that is kept.
 const MAX_NOTE_BYTES: usize = 8 * 1024;
+/// A session this big is not carried into other work, nor back after the cache has gone cold.
+const BIG: u64 = 100_000;
+/// How long the model's cache of a session lasts.
+const COLD_MS: i64 = 3_600_000;
 /// Old sessions that can still be looked up.
 const MAX_OLD: usize = 20;
 const KEEP: &str = "Giữ lại: các quyết định và lý do, ràng buộc người dùng nói (nguyên văn), tên \
@@ -124,6 +128,27 @@ impl Conductor {
         self.tidy_session(false, now).unwrap_or_default()
     }
 
+    /// Asks a big session at rest for its notes, so that what comes next starts small.
+    pub(super) fn tidy_if_big(&mut self, now: i64) -> Vec<Effect> {
+        if self.context.is_none_or(|tokens| tokens < BIG) {
+            return Vec::new();
+        }
+        self.tidy_session(false, now).unwrap_or_default()
+    }
+
+    /// Whether it rested so long that reading its whole session again costs more than its notes.
+    pub(super) fn cold(&self, now: i64) -> bool {
+        self.rested_at.is_some_and(|at| now - at >= COLD_MS)
+    }
+
+    /// Makes a full session smaller between two answers of work that goes on.
+    fn compact_mid_work(&mut self) -> Vec<Effect> {
+        let words = format!("/compact {KEEP}");
+        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
+        self.context = None;
+        self.deliver(line.to_string())
+    }
+
     /// Keeps the words of the reply while notes are waited for.
     pub(super) fn hear_notes(&mut self, text: &str) {
         if self.noting.asked {
@@ -136,6 +161,10 @@ impl Conductor {
     pub(super) fn after_turn(&mut self, ok: bool, now: i64) -> Vec<Effect> {
         if !self.noting.asked {
             let full = self.context.is_some_and(|tokens| tokens >= CLEAR_AT);
+            let waits = !self.queued.is_empty() || self.jobs.iter().any(|j| !j.over());
+            if ok && full && waits && self.engine() == Engine::Claude {
+                return self.compact_mid_work();
+            }
             if ok && full {
                 return self.tidy_if_full(now);
             }

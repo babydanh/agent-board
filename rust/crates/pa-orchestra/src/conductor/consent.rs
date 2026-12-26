@@ -140,6 +140,8 @@ impl Conductor {
                 files: entry.files.clone(),
                 heavy: entry.heavy,
                 why: entry.why.clone(),
+                done: entry.done.clone(),
+                check: entry.check.clone(),
                 app: entry.app.clone(),
                 to: entry.to.clone(),
                 home: entry.home,

@@ -24,6 +24,7 @@ mod memory;
 pub(crate) use memory::kept as kept_notes;
 pub use memory::{ask_notes_at_end, notes_in};
 mod places;
+mod watch;
 
 pub(crate) use crate::git::Worktree;
 pub use assign::Work;
@@ -173,6 +174,9 @@ pub struct Saved {
     rules: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files_below: BTreeMap<String, Vec<String>>,
+    /// By job given below, the command that proves it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    checks: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -268,6 +272,11 @@ pub struct Conductor {
     apps: Option<Vec<App>>,
     /// The head's id, set by the service.
     parent: Option<String>,
+    checks: BTreeMap<String, String>,
+    /// What is seen of the work under way.
+    watch: watch::Watch,
+    /// When the last answer ended.
+    rested_at: Option<i64>,
 }
 
 impl Conductor {
@@ -313,6 +322,7 @@ impl Conductor {
             below: None,
             inbox: Vec::new(),
             files_below: BTreeMap::new(),
+            checks: BTreeMap::new(),
             rules: None,
             tree: None,
             doing: None,
@@ -632,6 +642,9 @@ impl Conductor {
             },
             inbox: saved.inbox,
             files_below: saved.files_below,
+            checks: saved.checks,
+            watch: watch::Watch::default(),
+            rested_at: None,
             rules: saved.rules,
             tree: saved.tree,
             doing: saved.doing,
@@ -667,6 +680,7 @@ impl Conductor {
             below: self.parent.clone().filter(|_| self.is_worker()),
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
+            checks: self.checks.clone(),
             tree: self.tree.clone(),
             rules: self.rules.clone(),
             doing: self.doing.clone(),
@@ -1025,7 +1039,11 @@ impl Conductor {
             entry.log(LogKind::User, text, now);
             words = format!("(Về việc \"{}\") {text}", entry.wire.title);
         }
+        let mut effects = Vec::new();
         if !self.is_active() {
+            if self.cold(now) {
+                effects = self.tidy_if_big(now);
+            }
             self.start_turn();
         }
         self.error = None;
@@ -1034,7 +1052,7 @@ impl Conductor {
         if self.process.is_none() {
             self.news.again();
         }
-        let mut effects = self.tell_news();
+        effects.extend(self.tell_news());
         let text = clip(text, MAX_CHAT_BYTES);
         self.say(ChatBody::User { text }, now);
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
@@ -1146,6 +1164,9 @@ impl Conductor {
         let Some(pending) = self.asks.remove(at) else {
             return Err(ANSWERED);
         };
+        if pending.ask.kind == crate::wire::AskKind::Permission && values[0] == question::ALLOW {
+            self.watch.go_on();
+        }
         let job = pending.job.clone();
         let effects = match pending.answer(values, next_id) {
             Answered::Reply(line) => self.write(line),
@@ -1511,6 +1532,17 @@ impl Conductor {
         if let Some(tokens) = context_of(event) {
             self.context = Some(tokens);
         }
+        if self.works() {
+            let check = self.check();
+            for block in Self::blocks(event) {
+                if block["type"] == "tool_use"
+                    && let Some(words) = self.watch.call(block, &check)
+                {
+                    let text = words.to_owned();
+                    self.say(ChatBody::Error { text }, now);
+                }
+            }
+        }
         for block in Self::blocks(event) {
             if let Some(text) = block["text"].as_str().filter(|_| block["type"] == "text") {
                 self.hear_notes(text);
@@ -1611,6 +1643,13 @@ impl Conductor {
             }
             // The tool ran or was refused: nobody waits for an answer.
             self.withdraw(|ask| ask.tool_use == id);
+            if owner.is_none() && self.works() {
+                let text = job::result_text(&block["content"]);
+                if let Some(words) = self.watch.result(block, &text) {
+                    let text = words.to_owned();
+                    self.say(ChatBody::Error { text }, now);
+                }
+            }
             if let Some(at) = owner {
                 let text = job::result_text(&block["content"]);
                 self.jobs[at].log(LogKind::Result, &text, now);
@@ -1660,7 +1699,7 @@ impl Conductor {
             return self.write(question::deny(request_id, DELEGATE));
         }
         let request = &request;
-        if !permission::needs_user(request) {
+        if !self.watch.stuck && !permission::needs_user(request) {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);
@@ -1692,6 +1731,7 @@ impl Conductor {
         };
         process.busy = false;
         process.since = now;
+        self.rested_at = Some(now);
         self.places.release();
         if event["startup_failure_reason"] == "resume_target_not_found" {
             // Claude forgot the conversation: the same messages open a new one.

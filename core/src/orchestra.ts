@@ -72,6 +72,10 @@ export interface OrchestraPlanPart {
   task?: string;
   /** Why it needs this computer. */
   why?: string;
+  /** When it counts as done. */
+  done?: string;
+  /** The one command whose exit code proves it. */
+  check?: string;
 }
 
 export type OrchestraChatItem =

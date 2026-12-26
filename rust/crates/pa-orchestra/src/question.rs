@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::job::clip;
 use crate::wire::{Ask, AskKind, AskOption};
 
-const ALLOW: &str = "allow";
+pub(crate) const ALLOW: &str = "allow";
 const DENY: &str = "deny";
 /// Bytes of a command shown to the user; past them the length is told.
 const MAX_DETAIL_BYTES: usize = 8 * 1024;

@@ -36,7 +36,7 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
         };
         given.insert(below.clone(), files);
         if let Some(conductor) = state.find(id) {
-            conductor.set_below(&part.job_id, &below, &part.files);
+            conductor.set_below(&part.job_id, &below, &part.files, &part.check);
         }
     }
 }
@@ -324,6 +324,8 @@ impl Service {
             home: false,
             task: String::new(),
             why: String::new(),
+            done: String::new(),
+            check: String::new(),
         };
         hire(&mut state, id, &part);
         self.unsaved.notify_one();

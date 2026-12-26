@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::watch::Watch;
 use super::{Conductor, Effect};
 use crate::wire::LogKind;
 use crate::wire::{ChatBody, JobState};
@@ -31,6 +32,9 @@ pub struct Work {
     /// The files it will change; none named is unknown.
     #[serde(default)]
     pub files: Vec<String>,
+    /// The command whose exit code says whether it is done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
     /// What was checked out when a worker started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     head: Option<String>,
@@ -49,10 +53,13 @@ pub struct Due {
 
 impl Conductor {
     /// Gives a job to the conductor below named `to`; it starts after the press.
-    pub fn set_below(&mut self, job_id: &str, to: &str, files: &[String]) {
+    pub fn set_below(&mut self, job_id: &str, to: &str, files: &[String], check: &str) {
         if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == job_id) {
             job.wire.to = Some(to.to_owned());
             self.files_below.insert(job_id.to_owned(), files.to_vec());
+            if !check.is_empty() {
+                self.checks.insert(job_id.to_owned(), check.to_owned());
+            }
             self.changed();
         }
     }
@@ -79,6 +86,7 @@ impl Conductor {
                 job: job.wire.id.clone(),
                 head: None,
                 broken: false,
+                check: self.checks.get(&job.wire.id).cloned().unwrap_or_default(),
                 files: self
                     .files_below
                     .get(&job.wire.id)
@@ -167,6 +175,9 @@ impl Conductor {
             return None;
         }
         let mut work = self.inbox.remove(0);
+        // Other work does not need what a big session holds: it starts from the notes.
+        let mut effects = self.tidy_if_big(now);
+        self.watch = Watch::default();
         // To tell afterwards whether it committed anything.
         if self.is_worker() && !self.is_checker() {
             // A worktree not made yet starts from what its repository has checked out.
@@ -184,7 +195,6 @@ impl Conductor {
             now,
         );
         let line = json!({ "type": "user", "message": { "role": "user", "content": work.text } });
-        let mut effects = Vec::new();
         if self.is_checker() {
             effects = self.restart_at_rest();
             self.session = None;
@@ -219,9 +229,13 @@ impl Conductor {
         let before = work.head.as_deref();
         let none = before
             .is_some_and(|head| crate::git::head(Path::new(&self.folder)).as_deref() == Some(head));
-        if let (true, Ok(words)) = (none, &mut report) {
-            words.push('\n');
-            words.push_str(NO_COMMIT);
+        if work.check.is_empty() {
+            if let (true, Ok(words)) = (none, &mut report) {
+                words.push('\n');
+                words.push_str(NO_COMMIT);
+            }
+        } else {
+            report = report.and_then(|words| self.proven(&work.check, none, &words));
         }
         // Work in a worktree of its own is nowhere until it is merged.
         if let (Some(tree), Ok(words)) = (self.worktree(), &mut report) {
@@ -229,6 +243,32 @@ impl Conductor {
             *words = format!("{words}\n(App: Nhánh {branch} ở {at}: cần gộp vào dự án)");
         }
         Some((work, report))
+    }
+
+    /// Its word that it is done, against what the app saw: the check's exit code and a commit.
+    /// One that only checks reports whatever the code was.
+    fn proven(&self, check: &str, no_commit: bool, words: &str) -> Result<String, String> {
+        let code = self.watch.code;
+        let saw = code.map_or_else(
+            || format!("(App: không thấy lệnh kiểm `{check}` chạy)"),
+            |code| format!("(App: lệnh kiểm `{check}` → mã thoát {code})"),
+        );
+        let missing = match code {
+            _ if self.is_checker() && code.is_some() => None,
+            Some(0) if no_commit => Some("không có commit mới"),
+            Some(0) => None,
+            _ => Some("lệnh kiểm chưa qua"),
+        };
+        match missing {
+            None => Ok(format!("{words}\n{saw}")),
+            Some(why) => Err(format!("Chưa tính là xong: {why}. {saw}\n{words}")),
+        }
+    }
+
+    /// The command that proves the work under way; empty without one.
+    pub(super) fn check(&self) -> String {
+        let work = self.doing.as_ref();
+        work.map_or_else(String::new, |work| work.check.clone())
     }
 
     /// Work from above is under way, its report not taken yet.

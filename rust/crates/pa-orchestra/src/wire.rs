@@ -188,6 +188,12 @@ pub struct PlanPart {
     /// Why it needs this computer, in a few words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// When it counts as done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub done: String,
+    /// The one command whose exit code proves it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
 }
 
 /// A plan that waits for the press.

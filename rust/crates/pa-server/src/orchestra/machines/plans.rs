@@ -1093,6 +1093,8 @@ mod message_tests {
             home: false,
             task: String::new(),
             why: String::new(),
+            done: String::new(),
+            check: String::new(),
             app: String::new(),
             to: String::new(),
         };
@@ -1125,6 +1127,8 @@ mod message_tests {
             home,
             task: String::new(),
             why: String::new(),
+            done: String::new(),
+            check: String::new(),
             app: String::new(),
             to: String::new(),
         };

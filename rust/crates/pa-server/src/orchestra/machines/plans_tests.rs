@@ -567,6 +567,7 @@ async fn a_worker_returns_to_its_last_machine_and_session_with_its_notebook() {
             .contains("Dùng cổng 3000")
     );
     service.shutdown().await;
+    drop((routes, service));
 
     // A later plan, after a restart.
     let service = worker_plan(&root, &orchestra.folder, "p2", "j5").await;
@@ -604,6 +605,7 @@ async fn a_worker_whose_machine_is_full_goes_elsewhere_with_a_new_session() {
     finish_with_notes(&fake);
     routes.follow().await;
     service.shutdown().await;
+    drop((routes, service));
 
     let service = worker_plan(&root, &orchestra.folder, "p2", "j5").await;
     *held(&fake.finished) = false;
