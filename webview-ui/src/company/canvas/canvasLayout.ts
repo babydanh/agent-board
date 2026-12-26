@@ -140,8 +140,7 @@ function grow(item: LayoutItem, siblings: readonly LayoutItem[]): Tree {
     ...own.map((child) => grow(child, item.children)),
     ...waiting.map((other) => grow(other, siblings)),
   ];
-  const height = Math.max(SIZES[item.size].height, next.length ? stack(next) : 0);
-  return { item, next, height };
+  return { item, next, height: heightOf({ item, next, height: 0 }) };
 }
 
 /** The children of a card, one run per machine. */
@@ -159,6 +158,7 @@ function runsOf(tree: Tree): Run[] {
   return runs;
 }
 
+/** The room a card and all that follows it need, with the heads of its machines' frames. */
 const heightOf = (tree: Tree) => {
   const runs = runsOf(tree);
   return Math.max(SIZES[tree.item.size].height, runs.length ? stack(runs, BAND_AFTER) : 0);
@@ -231,7 +231,7 @@ function layoutGroup(group: LayoutGroup) {
   const x = PROJECT.width + PROJECT_GAP;
   let y = 0;
   for (const root of roots) {
-    const height = heightOf(root);
+    const { height } = root;
     place(root, x, y, height, out);
     placeGate(root, out);
     out.edges.push({ from: projectKey(group.id), to: root.item.key });

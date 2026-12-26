@@ -156,3 +156,18 @@ describe('what a big canvas draws', () => {
     expect(inView(card(100, 1300), { x: 0, y: 0, k: 0.5, size })).toBe(true);
   });
 });
+
+describe('layoutCanvas, projects under a head', () => {
+  it('keeps the machines of one project clear of the next one', () => {
+    const project = (id: string) =>
+      lead(id, [
+        child(`${id}1`, { band: 'Máy nhà' }),
+        child(`${id}2`, { band: 'danh' }),
+        child(`${id}3`, { band: 'danh' }),
+      ]);
+    const layout = layoutCanvas([group('a', [lead('head', [project('p'), project('q')])])]);
+    const bands = layout.bands.map((band) => band.box);
+    expect(bands).toHaveLength(4);
+    bands.forEach((a, i) => bands.slice(i + 1).forEach((b) => expect(apart(a, b)).toBe(true)));
+  });
+});

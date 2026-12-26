@@ -116,7 +116,10 @@ const toLayout = (item: CanvasItem, depth = 0): LayoutItem => ({
   children: item.children.map((child) => toLayout(child, depth + 1)),
   ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
   ...(item.kind === 'face' && item.after !== undefined ? { after: item.after } : {}),
-  ...(sizeOf(item, depth) === 'lead' ? { gate: gateKey(item.key) } : {}),
+  // The head of all changes no code: it has nothing to check and merge.
+  ...(sizeOf(item, depth) === 'lead' && !(item.kind === 'face' && item.face.head)
+    ? { gate: gateKey(item.key) }
+    : {}),
 });
 
 /** Every item, a parent before its children, which is also the order Tab goes. */
