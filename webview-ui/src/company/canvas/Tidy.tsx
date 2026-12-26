@@ -37,7 +37,14 @@ function useTidy(client: OrchestraClient) {
       const result = await client.request('tidy.list', {});
       setState((now) => ({
         items: result.ok ? result.data.items : now.items,
-        spared: result.ok ? stillSpared(now.spared, now.items, result.data.items) : now.spared,
+        // Only what had a box counts as seen: a kept one that may now go comes unticked.
+        spared: result.ok
+          ? stillSpared(
+              now.spared,
+              now.items && splitLeftovers(now.items).removable,
+              result.data.items,
+            )
+          : now.spared,
         busy: false,
         message: result.ok ? (result.data.trouble ?? message) : result.message,
       }));

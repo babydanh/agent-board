@@ -113,7 +113,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
       title={toggle === 'stop' ? 'Dừng' : 'Chạy lại'}
       onClick={() => void act(toggle)}
     >
-      <Icon name={toggle === 'stop' ? 'pause' : 'play'} />
+      <Icon name={toggle === 'stop' ? 'bars' : 'play'} />
     </button>
   );
   const lines = error ? [error] : linesOf(job);

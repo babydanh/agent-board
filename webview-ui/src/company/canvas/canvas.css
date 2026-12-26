@@ -1197,7 +1197,8 @@
   height: 18px;
   cursor: pointer;
   border-radius: 6px;
-  background: var(--color-hover);
+  background: var(--color-panel);
+  color: var(--color-text-secondary);
 }
 .cv-child button:disabled {
   opacity: 0.5;
