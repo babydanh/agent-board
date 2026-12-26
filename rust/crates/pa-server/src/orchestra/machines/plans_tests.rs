@@ -1295,3 +1295,27 @@ async fn a_branch_not_yet_agreed_to_is_not_taken_as_shown_for_the_part_behind() 
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Done on this computer: a machine would not have it, so what comes after is not sent there.
+#[tokio::test]
+async fn what_comes_after_a_part_done_at_home_is_not_sent_to_a_machine() {
+    let (root, service, fake, routes) =
+        chain(&[("j4", "Backend", &[]), ("j5", "Web", &["j4"])]).await;
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    let slots = || routes.slots();
+    let wanted = |_: &str, job: &str| match job {
+        "j4" => Wanted::DoneAtHome,
+        _ => Wanted::Go,
+    };
+    let said = std::sync::Mutex::new(Vec::new());
+    let tell = |update: super::super::parts::Update| {
+        held(&said).extend(update.reason);
+        true
+    };
+    routes.parts.poll(&fake, &slots, &wanted, &tell).await;
+    assert_eq!(fake.count("createTask"), 1);
+    let why = held(&said).clone();
+    assert!(why.iter().any(|one| one.contains("máy nhà")), "{why:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

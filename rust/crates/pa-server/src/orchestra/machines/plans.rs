@@ -1083,7 +1083,7 @@ impl Routes {
                 _ => Wanted::Go,
             },
             Some(job) => match job.state {
-                JobState::Done => Wanted::Forget,
+                JobState::Done => Wanted::DoneAtHome,
                 JobState::Stopped | JobState::Failed => Wanted::LostAtHome,
                 _ => Wanted::AtHome,
             },

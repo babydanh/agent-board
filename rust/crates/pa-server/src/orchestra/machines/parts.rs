@@ -37,6 +37,7 @@ const LOST: &str = "Phiên trên máy đã đóng mà chưa báo xong";
 const NOWHERE: &str = "Máy đã tắt và không còn máy khác";
 const NONE_READY: &str = "Đợi một máy sẵn sàng";
 /// How long after a machine is back its sessions may still be missing.
+const BEFORE_AT_HOME: &str = "Phần trước làm ở máy nhà: đưa phần này về máy nhà";
 const BEFORE_FAILED: &str = "Phần trước không xong";
 /// The most looks at one finished transcript in one go; the rest is read at the next.
 const MAX_LOOKS: usize = 50;
@@ -187,6 +188,8 @@ pub(super) enum Wanted {
     Stop,
     /// Gone or done with: the record goes.
     Forget,
+    /// Done on this computer, where no machine can read it.
+    DoneAtHome,
     /// Brought to this computer and not done there yet: the record goes, what comes after waits.
     AtHome,
     /// Brought to this computer and ended there without being done.
@@ -198,7 +201,10 @@ pub(super) enum Wanted {
 impl Wanted {
     /// Nothing of it is left to do on another machine.
     fn gone(self) -> bool {
-        matches!(self, Self::Forget | Self::AtHome | Self::LostAtHome)
+        matches!(
+            self,
+            Self::Forget | Self::DoneAtHome | Self::AtHome | Self::LostAtHome
+        )
     }
 }
 
@@ -492,7 +498,7 @@ impl Parts {
         let tidied = self.tidy(fleet, listing.as_deref()).await;
         lock(&self.all).retain(|part| {
             let held = |job: &String| match wanted(&part.orchestra, job) {
-                Wanted::Forget | Wanted::AtHome | Wanted::LostAtHome => false,
+                Wanted::Forget | Wanted::DoneAtHome | Wanted::AtHome | Wanted::LostAtHome => false,
                 Wanted::Unknown => part.stage != Stage::Over,
                 Wanted::Go | Wanted::Stop => true,
             };
@@ -798,6 +804,10 @@ async fn step(
         if before.iter().any(lost) {
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(BEFORE_FAILED)));
+        }
+        if before.contains(&Wanted::DoneAtHome) {
+            part.stage = Stage::Over;
+            return Some(part.update(JobState::Failed, Some(BEFORE_AT_HOME)));
         }
         if before.contains(&Wanted::AtHome) {
             return Some(part.update(JobState::Wait, Some(ITS_TURN)));
