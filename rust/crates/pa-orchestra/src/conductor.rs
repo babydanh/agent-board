@@ -181,8 +181,8 @@ pub struct Saved {
 
 #[derive(Debug)]
 struct Process {
-    /// It was started with words that have changed since.
-    stale: bool,
+    /// Its instructions changed since its start: what is forbidden it now.
+    stale: Option<String>,
     generation: u64,
     /// A turn runs, or a message was just written.
     busy: bool,
@@ -450,28 +450,55 @@ impl Conductor {
     }
 
     /// Keeps the user's words; a program at rest leaves, so that its next start has them.
-    pub fn set_rules(&mut self, text: &str) -> Vec<Effect> {
+    /// `above` is what those over this one forbid.
+    pub fn set_rules(&mut self, text: &str, above: Option<&str>) -> Vec<Effect> {
         let text = text.trim();
         self.rules = (!text.is_empty()).then(|| text.to_owned());
         self.changed();
-        let now_said = self
-            .rules
-            .clone()
-            .unwrap_or_else(|| "(không còn)".to_owned());
-        self.renew(&now_said)
+        let held: Vec<&str> = above.into_iter().chain(self.rules.as_deref()).collect();
+        self.renew(&held.join("\n"))
     }
 
     /// Its program's instructions changed: it leaves now if at rest, else before its next turn.
+    /// `rules` is all that is forbidden it now.
     pub(crate) fn renew(&mut self, rules: &str) -> Vec<Effect> {
         if let Some(process) = &mut self.process {
-            process.stale = true;
-            // A background command keeps it: the words go with the next message.
-            if !process.commands.is_empty() {
-                let words = format!("Người dùng vừa đổi điều cấm, nay là:\n{rules}");
-                self.news.add(words, 0);
-            }
+            process.stale = Some(rules.to_owned());
         }
         self.restart_at_rest()
+    }
+
+    /// The next message of a program that has old words: a background command keeps it, so
+    /// the new ones go with the message.
+    fn with_new_rules(&mut self, line: String) -> String {
+        let held = self.process.as_mut().filter(|p| !p.commands.is_empty());
+        let Some(rules) = held.and_then(|p| p.stale.take()) else {
+            return line;
+        };
+        let rules = if rules.is_empty() {
+            "(không còn)"
+        } else {
+            &rules
+        };
+        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+            return line;
+        };
+        if let Some(said) = message["message"]["content"].as_str() {
+            let said = format!("Người dùng vừa đổi điều cấm, nay là:\n{rules}\n\n{said}");
+            message["message"]["content"] = said.into();
+        }
+        message.to_string()
+    }
+
+    /// What waited for a notes turn that is over goes to the program there is.
+    fn send_held(&mut self) -> Vec<Effect> {
+        if self.noting.asked {
+            return Vec::new();
+        }
+        let held = std::mem::take(&mut self.queued);
+        held.into_iter()
+            .flat_map(|line| self.deliver(line))
+            .collect()
     }
 
     /// Ends a program that has nothing running; the session goes on at its next start.
@@ -1026,7 +1053,7 @@ impl Conductor {
         let quiet = !self.keeps_process();
         let kill = self
             .process
-            .take_if(|p| p.stale && quiet && p.commands.is_empty());
+            .take_if(|p| p.stale.is_some() && quiet && p.commands.is_empty());
         if let Some(process) = kill {
             let generation = process.generation;
             self.queued.push(line);
@@ -1038,6 +1065,7 @@ impl Conductor {
             self.queued.push(line);
             return Vec::new();
         }
+        let line = self.with_new_rules(line);
         match &mut self.process {
             Some(process) if !process.closing => {
                 process.busy = true;
@@ -1078,7 +1106,7 @@ impl Conductor {
             line: line.clone(),
         }));
         self.process = Some(Process {
-            stale: false,
+            stale: None,
             generation,
             busy: true,
             since: 0,
@@ -1667,7 +1695,9 @@ impl Conductor {
         if ok {
             self.error = None;
             self.signed_out = false;
-            return notes;
+            let mut effects = notes;
+            effects.extend(self.send_held());
+            return effects;
         }
         let reason = event["result"].as_str().filter(|text| !text.is_empty());
         let reason = reason
@@ -1684,7 +1714,7 @@ impl Conductor {
         if event["startup_failure_reason"] == omp::NO_GATE {
             return self.close(now);
         }
-        Vec::new()
+        self.send_held()
     }
 }
 

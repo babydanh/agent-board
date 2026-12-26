@@ -137,16 +137,15 @@ impl Conductor {
         self.noting = Noting::default();
         let text = format!("{NOT_SAVED} ({why})");
         self.say(ChatBody::Error { text }, now);
-        let held = std::mem::take(&mut self.queued);
-        held.into_iter()
-            .flat_map(|line| self.deliver(line))
-            .collect()
+        Vec::new()
     }
 
     /// The notes were written, or not. Only written ones let the session go.
     pub fn notes_saved(&mut self, saved: bool, now: i64) -> Vec<Effect> {
         if !saved {
-            return self.keep_session("không ghi được tệp", now);
+            let mut effects = self.keep_session("không ghi được tệp", now);
+            effects.extend(self.send_held());
+            return effects;
         }
         self.noting = Noting::default();
         if let Some(session) = self.session.take() {

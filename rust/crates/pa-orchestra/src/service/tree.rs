@@ -331,16 +331,28 @@ impl Service {
         if text.len() > MAX_RULES {
             return Err(TOO_LONG.to_owned());
         }
-        self.with(id, |conductor, _| Ok(conductor.set_rules(text)))?;
+        let above = {
+            let state = super::lock(&self.state);
+            let one = state.conductors.iter().find(|c| c.id() == id);
+            let parent = one.and_then(|c| c.parent());
+            parent.and_then(|parent| rules_over(&state, parent))
+        };
+        self.with(id, |conductor, _| {
+            Ok(conductor.set_rules(text, above.as_deref()))
+        })?;
         // Those below start again too, so that none goes on without it.
-        let below: Vec<String> = {
+        let below: Vec<(String, String)> = {
             let state = super::lock(&self.state);
             let all = state.conductors.iter().map(|c| c.id().to_owned());
             all.filter(|other| other != id && under(&state, other, id))
+                .map(|other| {
+                    let rules = rules_over(&state, &other).unwrap_or_default();
+                    (other, rules)
+                })
                 .collect()
         };
-        for other in below {
-            self.with(&other, |conductor, _| Ok(conductor.renew(text)))?;
+        for (other, rules) in below {
+            self.with(&other, |conductor, _| Ok(conductor.renew(&rules)))?;
         }
         Ok(())
     }

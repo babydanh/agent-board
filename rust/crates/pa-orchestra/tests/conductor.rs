@@ -1301,7 +1301,7 @@ fn a_full_session_hands_over_its_report_before_it_is_tidied() {
 #[test]
 fn bans_given_mid_work_are_in_the_program_of_the_next_turn() {
     let (mut c, g) = running();
-    assert_eq!(c.set_rules("Để yên kho-cu"), []);
+    assert_eq!(c.set_rules("Để yên kho-cu", None), []);
     feed(&mut c, g, &result(), 3);
     let effects = c.send("Tiếp", None, 4).unwrap();
     assert!(
@@ -1341,10 +1341,40 @@ fn a_ban_reaches_a_program_that_cannot_leave_for_its_background_command() {
         "tool_use_id": "u1", "description": "dev server", "is_backgrounded": true });
     feed(&mut c, g, &command, 3);
     feed(&mut c, g, &result(), 4);
-    c.set_rules("Để yên kho-cu");
+    c.set_rules("Để yên kho-cu", None);
     let effects = c.send("Tiếp", None, 5).unwrap();
     assert!(
         written(&effects)[0].to_string().contains("kho-cu"),
         "{effects:?}"
     );
+}
+
+#[test]
+fn a_notes_turn_that_fails_still_passes_on_what_was_said() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &result(), 3);
+    c.tidy_session(false, 4).unwrap();
+    c.send("Việc mới", None, 5).unwrap();
+    let failed = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "result": "API Error: 529" });
+    let effects = feed(&mut c, g, &failed, 6);
+    assert!(
+        written(&effects)
+            .iter()
+            .any(|line| line.to_string().contains("Việc mới")),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_ban_told_to_a_running_program_holds_every_level_and_also_after_a_command_starts() {
+    let (mut c, g) = running();
+    c.set_rules("Không đẩy lên GitHub", Some("Để yên kho-cu"));
+    let command = json!({ "type": "system", "subtype": "task_started", "task_id": "dev",
+        "tool_use_id": "u1", "description": "dev server", "is_backgrounded": true });
+    feed(&mut c, g, &command, 3);
+    feed(&mut c, g, &result(), 4);
+    let effects = c.send("Tiếp", None, 5).unwrap();
+    let told = written(&effects)[0].to_string();
+    assert!(told.contains("kho-cu") && told.contains("GitHub"), "{told}");
 }
