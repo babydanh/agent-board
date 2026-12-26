@@ -864,6 +864,13 @@ function foldDone(groups: readonly CanvasGroup[], unfolded: ReadonlySet<string>)
   for (const group of groups.filter((one) => !unfolded.has(one.id))) fold(group, group.items);
 }
 
+/** Whether any work can have change counts: on a branch of its own, or given to a worker. */
+export function asksForChanges(orchestras: readonly Orchestra[]): boolean {
+  return orchestras.some((one) =>
+    one.jobs.some((job) => job.branch !== undefined || job.to !== undefined),
+  );
+}
+
 /** Puts the change counts on the faces: a job's own, a conductor's sum with all those below. */
 function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void {
   const { totals = [], conductors } = input;

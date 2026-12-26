@@ -393,20 +393,20 @@ impl Conductor {
             .filter(|job| given(job))
             .map(|j| j.wire.id.clone())
             .collect();
+        let is_below = |id: &str| below.iter().any(|one| one == id);
         let away = |id: &str| {
-            if below.iter().any(|one| one == id) {
-                return true;
-            }
             let mut placed = remote.iter().filter(|(job_id, ..)| job_id == id);
             placed.any(|(_, machine, _)| !machine.is_empty())
         };
-        let quoted = |here: bool| {
-            let parts = plan.parts.iter().filter(|part| away(&part.job_id) != here);
+        let is_here = |id: &str| !is_below(id) && !away(id);
+        let quoted = |wanted: &dyn Fn(&str) -> bool| {
+            let parts = plan.parts.iter().filter(|part| wanted(&part.job_id));
             let names: Vec<String> = parts.map(|part| format!("\"{}\"", part.title)).collect();
             names.join(", ")
         };
-        let (here, there) = (quoted(true), quoted(false));
-        let titles = plan.parts.iter().filter(|part| !away(&part.job_id));
+        let (here, given) = (quoted(&is_here), quoted(&is_below));
+        let there = quoted(&|id| !is_below(id) && away(id));
+        let titles = plan.parts.iter().filter(|part| is_here(&part.job_id));
         // Added to, not replaced: a part asked for again while the plan waited is in there.
         let titles = titles.map(|part| part.title.clone());
         self.consent.approved.extend(titles);
@@ -417,6 +417,15 @@ impl Conductor {
                 " Bắt đầu các phần này, đúng thứ tự trong kế hoạch: ",
                 &here,
                 ".",
+            ]
+            .concat();
+        }
+        if !given.is_empty() {
+            words = [
+                &words,
+                " Các phần ",
+                &given,
+                " thợ của bạn làm: đừng tự làm, chờ họ báo về.",
             ]
             .concat();
         }

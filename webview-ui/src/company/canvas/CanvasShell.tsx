@@ -31,6 +31,7 @@ import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.j
 import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
 import { BoardCanvas } from './BoardCanvas.js';
 import {
+  asksForChanges,
   asksOutOfSight,
   buildCanvas,
   type CanvasFace,
@@ -151,7 +152,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const [why, setWhy] = useState<PlanReasons | null>(null);
   const needs = useMemo(() => needsYou(orchestras), [orchestras]);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
-  const counts = orchestras.some((one) => one.jobs.some((job) => job.branch !== undefined));
+  const counts = asksForChanges(orchestras);
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
   const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'needs' | 'needsPage' | null>(
