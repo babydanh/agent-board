@@ -94,3 +94,13 @@ page or any terminal). Claude Code then keeps the login in its own store, which 
 that user reads, however it was started. A user who must use a key variable can set it for their
 Windows account, so the Start menu passes it on. The app itself does not ask for, read, copy or
 store any key.
+
+## A worker on another machine (12.6)
+
+Chosen without asking: a worker's first part stays here; the user sends it to a machine in the plan.
+The app keeps, per worker, the machine, the task's name (its folder, so its path), the session
+number and the branch sent back (`workers.json` beside `remote.json`). The next part defaults there.
+The session number is chosen by the app (`cloud-giao --session`, `--resume`). A move for any reason
+opens a new session, told the notebook and the old branch. The notebook comes home from the
+`notes` block of the session's last answer, else its report is put at the top; a part is not over
+until that is written.
