@@ -36,6 +36,7 @@ holds: the user's later files changed the design.
 - A real gap: with work running the canvas is cut at the right at 768 and 375 on opening. The tree
   is wider since "Tổng", and the first view does not go below a zoom of 0.45 (names stay readable).
 
+The later commits change the "Cần bạn" box, which is in none of the seven screens, and one fix:
 `dd60af0f` came after the pictures: the head's empty folder `orchestra-head` showed as a repository
 tab on the git page (seen in the git pairs) and as a folder for a new session.
 
@@ -47,12 +48,14 @@ Shooting: a fresh app per scene with `mock_api.py`, a fake instabox and seeded s
 
 ## Checks
 
-Rust, on `aa9aade0` (no Rust file changed after it): `cargo fmt --check` 0; `cargo clippy -p
-pa-orchestra -p pa-server -p pa-services -p pa-os -p pa-cli --all-targets -- -D warnings` 0; `cargo
-test` failed 0: pa-domain 675, pa-os 126, pa-services 733, pa-orchestra 237, pa-server 440.
-Web, on `dd60af0f`: `tsc -b` 0; `eslint src test` 0; vitest 2229/2229 (203 files); `npm run
-build:webview` 0. 40 live cards (19 in view are drawn), frame limit off: frames under 20 ms idle
-98.8 %, moving 97.2 %; flyers none under reduced motion.
+On `66fbcfaf`, the last code commit (only this folder changed after it): `cargo fmt --check` 0;
+`cargo clippy -p pa-orchestra -p pa-server -p pa-services -p pa-os -p pa-cli --all-targets --
+-D warnings` 0; `cargo test` failed 0: pa-domain 675, pa-os 126, pa-services 733, pa-orchestra 242,
+pa-server 440; `tsc -b` 0; `eslint src test` 0; vitest 2239/2239 (203 files); `npm run
+build:webview` 0; `openspec validate orchestra-fleet --strict` 0; `node --test
+fleet/cloud-giao.test.mjs fleet/cloud-giao-don.test.mjs` 24/24. 40 live cards (the 19 in view are
+drawn), frame limit off: frames under 20 ms idle 98.7 %, moving 95.45 % (runs of this round gave
+96.1 to 97.4 % moving); no flyer under reduced motion.
 
 ## Consent (GOAL2 item 3)
 
@@ -64,21 +67,30 @@ build:webview` 0. 40 live cards (19 in view are drawn), frame limit off: frames 
 
 ## Reviews
 
-General, React and security reviewers saw this branch's diff up to `59ca9ba3`; the React reviewer
-was also sent `dd60af0f`. No P0, P1 or P2 is left open in what they reported.
+General and security reviewers saw this branch's diff up to `66fbcfaf`; the React reviewer saw it up
+to `e01ec60a`, and its two P2 are fixed in `66fbcfaf`. No P0, P1 or P2 is left open in what they
+reported.
+
+For the user to decide: "Theo đề xuất hết" guards merge, push, deploy, delete, secrets, money and
+scope with a word list. A dangerous question worded otherwise can still be in the list, which is
+read and pressed once more before anything is sent. The spec says such things are answered one by
+one.
 
 P3 left: closing the app while a project answers can end its report as "Bị dừng trước khi báo"; a
 lost clean-up or sleep command's notice is cleared when the list is read again; the message box can
-change its addressee while it has the caret but no text; a tree of more than 198 files drops leaves.
+change its addressee while it has the caret but no text; a tree of more than 198 files drops
+leaves.
 
 ## Workers and the head (ORC5, group 12)
 
 Done: one head "Tổng", several apps to a project, work handed down and reported up, workers that are
-resumed, words forbidden by the user, no work lost, the user reads and edits notebooks.
+resumed, words forbidden by the user, no work lost, the user reads and edits notebooks. In part: a
+second worker goes once merged, a repeated question shows once, suggested answers, a worker is told
+the user's role file.
 
 Not done: see the unticked tasks. The largest: a real haiku run of make, work, off, on, clear
 (`cargo test -p pa-orchestra --test real -- --ignored`; claude is not signed in for a child process
-on this machine), a worker's return to its cloud machine (12.6), memory tiers 3 and 4.
+on this machine), the brainstorm page, a worker's return to its cloud machine (12.6), memory tiers 3 and 4.
 
 `fleet/cloud-giao` has `--don` now: run `dong-bo-cloud` before using remote parts.
 
