@@ -30,10 +30,14 @@ export function quietText(minutes: number): string {
   return minutes < 120 ? `để yên ${minutes} phút` : `để yên ${Math.floor(minutes / 60)} giờ`;
 }
 
-/** The unticked paths that are still listed: a list read again never ticks one back. */
+/** What is unticked in a list read again: what the user unticked, and what was not on screen
+ *  before. Only the first list comes ticked. */
 export function stillSpared(
   spared: ReadonlySet<string>,
+  before: readonly { path: string }[] | undefined,
   items: readonly { path: string }[],
 ): Set<string> {
-  return new Set(items.flatMap((item) => (spared.has(item.path) ? [item.path] : [])));
+  const seen = before && new Set(before.map((item) => item.path));
+  const stays = (path: string) => spared.has(path) || (seen !== undefined && !seen.has(path));
+  return new Set(items.map((item) => item.path).filter(stays));
 }

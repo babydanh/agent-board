@@ -39,9 +39,17 @@ describe('the clean-up list', () => {
   });
 });
 
-describe('what the user unticked, when the list is read again', () => {
-  it('stays unticked while it is still listed, so a lost line cannot tick it back', () => {
-    const listed = [{ path: '/a' }, { path: '/b' }];
-    expect([...stillSpared(new Set(['/b', '/gone']), listed)]).toEqual(['/b']);
+describe('what stays unticked when the list is read again', () => {
+  const list = (...paths: string[]) => paths.map((path) => ({ path }));
+
+  it('keeps what the user unticked while it is still listed', () => {
+    const before = list('/a', '/b', '/gone');
+    const spared = stillSpared(new Set(['/b', '/gone']), before, list('/a', '/b'));
+    expect([...spared]).toEqual(['/b']);
+  });
+
+  it('leaves unticked what was not on screen before, and ticks everything on the first list', () => {
+    expect([...stillSpared(new Set(), list('/a'), list('/a', '/new'))]).toEqual(['/new']);
+    expect([...stillSpared(new Set(), undefined, list('/a'))]).toEqual([]);
   });
 });
