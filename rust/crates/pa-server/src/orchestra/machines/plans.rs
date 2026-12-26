@@ -309,8 +309,10 @@ fn messages(said: &[String]) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// What a worker on another machine is told.
-fn brief(branch: &str) -> String {
-    format!(
+fn brief(branch: &str, rules: Option<String>) -> String {
+    let told = rules.map(|rules| format!("Người dùng cấm (giữ nguyên văn):\n{rules}\n\n"));
+    let told = told.unwrap_or_default();
+    told + &format!(
         "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
          git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
          xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
@@ -658,7 +660,7 @@ impl Routes {
                 repo: project.repo.clone(),
                 head: project.head.clone(),
                 origin: project.origin(),
-                text: brief(&branch),
+                text: brief(&branch, self.context.service.rules_of(&orchestra.id)),
                 steps: theirs.iter().map(|part| step(part)).collect(),
                 left_out: Vec::new(),
                 branch,

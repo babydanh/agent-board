@@ -144,6 +144,8 @@ export interface Orchestra {
   /** Where its children run: "home", "cloud" or a machine; without it, the app picks. */
   mode?: string;
   /** It has nothing to do on this computer and no program runs; a message wakes it. */
+  /** What the user forbids here, word for word. */
+  rules?: string;
   asleep?: boolean;
   /** The tool servers its program starts; without it, every server of the user. */
   tools?: string[];
@@ -215,6 +217,8 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'continueJob'; id: string; jobId: string; home?: boolean }
   /** The same conductor with an empty conversation from the next message on. */
   | { type: 'fresh'; id: string }
+  /** What the user forbids this conductor and all below it; empty takes it back. */
+  | { type: 'rules'; id: string; text: string }
   /** Compacts the session (`keep`), or saves its notes and opens a new one. */
   | { type: 'tidy'; id: string; keep?: boolean }
   | { type: 'openLog'; id: string; jobId: string }

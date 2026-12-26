@@ -115,6 +115,8 @@ pub(super) fn shown(mut orchestra: Orchestra, home: &Path) -> Orchestra {
     orchestra.folder = folder_name(&orchestra.folder);
     orchestra.error.iter_mut().for_each(hide);
     orchestra.account = None;
+    // The user's own words, not for who only looks.
+    orchestra.rules = None;
     orchestra.machine = None;
     orchestra.mode = None;
     orchestra.plan = None;

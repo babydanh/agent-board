@@ -96,6 +96,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
     orchestra.jobs[0].task = Some("fix C:/Users/An/.env".to_owned());
     orchestra.jobs[0].consent = Some("cloud/danh-secret".to_owned());
     orchestra.jobs[0].report = Some("khoá ở C:/Users/An/.env".to_owned());
+    orchestra.rules = Some("đừng đụng C:/Users/An/.env".to_owned());
     let seen = shown(orchestra, Path::new("C:/Users/An"));
     let pa_orchestra::wire::Orchestra {
         id: _,
@@ -121,7 +122,9 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         chat: _,
         talk,
         context: _,
+        rules,
     } = seen;
+    assert_eq!(rules, None);
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
     assert_eq!(talk, []);
     assert_eq!(apps, []);

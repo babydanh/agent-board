@@ -62,6 +62,10 @@ user's agreement to anything.
 - Only the user agrees to a merge, a push, a deploy or the reading of secrets.
 ";
 
+/// Heads what the user forbids, given again at every start.
+pub const FORBIDDEN: &str = "# The user forbids this. Only the user changes it; it holds over everything \
+else. Copy it word for word into every Agent prompt and every task you give below.";
+
 /// Added for a project's conductor below the head: its work goes to lasting workers.
 pub const WITH_WORKERS: &str = "
 - You have lasting workers instead of subagents: never call Agent. In the plan give every part a \

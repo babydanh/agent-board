@@ -363,6 +363,7 @@ impl Service {
                 self.with(&id, |conductor, now| conductor.drop_plan(&plan_id, now))
             }
             Command::Fresh { id } => self.with(&id, |conductor, _| conductor.fresh()),
+            Command::Rules { id, text } => self.set_rules(&id, &text),
             Command::Tidy { id, keep } => {
                 self.with(&id, |conductor, now| conductor.tidy_session(keep, now))
             }
@@ -945,6 +946,10 @@ impl Service {
             },
         };
         let (mut prompt, denied) = conductor.brief();
+        if let Some(rules) = tree::rules_over(state, id) {
+            prompt = format!("{prompt}\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
+        }
+        let conductor = state.find(id)?;
         // Its own notebook, and for a worker the project's.
         let of = [Some(id), conductor.project()];
         for (at, one) in of.into_iter().flatten().enumerate() {

@@ -1539,3 +1539,58 @@ async fn work_that_touches_the_same_file_or_a_shared_one_waits_its_turn() {
         lab.end().await;
     }
 }
+
+/// The system prompts of the programs started for the one named `name`, oldest first.
+fn prompts_of(lab: &Lab, name: &str) -> Vec<String> {
+    let said = format!("name in the app: {name}.");
+    let starts = lab.noted("argv.log");
+    let prompts = starts
+        .iter()
+        .filter_map(|args| value_after(args, "--append-system-prompt"));
+    let mine = prompts.filter(|prompt| prompt.contains(&said));
+    mine.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_forbids_is_given_at_every_start_to_everyone_below_word_for_word() {
+    const BAN: &str = "Để yên thư mục X, đừng đụng.";
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let head = lab.service.orchestras();
+    let head = head.iter().find(|o| o.role.is_some()).unwrap().id.clone();
+    lab.run(Command::Rules {
+        id: head.clone(),
+        text: BAN.to_owned(),
+    })
+    .await
+    .unwrap();
+    lab.tell("o1", planning("Web", "ECHO một")).await;
+    lab.press("o1").await;
+    lab.all("the first report", |all| reported(all, "o1", "một"))
+        .await;
+    let first = prompts_of(&lab, "Web");
+    assert!(first.last().unwrap().contains(BAN), "{first:?}");
+    // A second ban of the project's own comes on top, at the worker's next start.
+    lab.run(Command::Rules {
+        id: "o1".to_owned(),
+        text: "Không đẩy lên GitHub.".to_owned(),
+    })
+    .await
+    .unwrap();
+    lab.tell("o1", planning("Web", "ECHO hai")).await;
+    lab.press("o1").await;
+    lab.all("the second report", |all| reported(all, "o1", "hai"))
+        .await;
+    let again = prompts_of(&lab, "Web");
+    assert_eq!(again.len(), 2, "{again:?}");
+    assert!(again[1].contains(BAN) && again[1].contains("Không đẩy lên GitHub."));
+    let long = "x".repeat(5000);
+    let refused = lab
+        .run(Command::Rules {
+            id: head,
+            text: long,
+        })
+        .await;
+    assert!(refused.is_err());
+    lab.end().await;
+}

@@ -301,6 +301,9 @@ pub struct Orchestra {
     /// The tool servers its program starts; without it, every server of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    /// What the user forbids here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<String>,
     /// It has nothing to do on this computer and no program runs; a message wakes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asleep: bool,
@@ -572,6 +575,13 @@ pub enum Command {
         /// Keep the session and only compact it.
         #[serde(default)]
         keep: bool,
+    },
+    /// What the user forbids this conductor and all below it, word for word.
+    Rules {
+        /// The conductor.
+        id: String,
+        /// Empty takes the ban back.
+        text: String,
     },
     /// The next message opens a new conversation.
     Fresh {

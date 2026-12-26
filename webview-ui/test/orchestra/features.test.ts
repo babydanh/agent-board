@@ -134,7 +134,7 @@ describe('the slots', () => {
     .map(([name]) => name);
 
   it('render nothing for a feature that is not built', () => {
-    expect(Object.keys(FEATURES)).toHaveLength(13);
+    expect(Object.keys(FEATURES)).toHaveLength(14);
     expect(built).toContain('usage');
   });
 

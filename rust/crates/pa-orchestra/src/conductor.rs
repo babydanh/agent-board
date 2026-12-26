@@ -154,6 +154,8 @@ pub struct Saved {
     /// Work given to it from above that has not started, and the one it is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inbox: Vec<Work>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rules: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files_below: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,6 +239,7 @@ pub struct Conductor {
     role: Option<Role>,
     inbox: Vec<Work>,
     /// The files each job given below named, by job.
+    rules: Option<String>,
     files_below: BTreeMap<String, Vec<String>>,
     doing: Option<Work>,
     apps: Option<Vec<App>>,
@@ -287,6 +290,7 @@ impl Conductor {
             below: None,
             inbox: Vec::new(),
             files_below: BTreeMap::new(),
+            rules: None,
             doing: None,
             waiting: None,
             old: Vec::new(),
@@ -395,6 +399,39 @@ impl Conductor {
         }
     }
 
+    /// What the user forbids here, as typed.
+    #[must_use]
+    pub fn rules(&self) -> Option<&str> {
+        self.rules.as_deref()
+    }
+
+    /// Keeps the user's words; a program at rest leaves, so that its next start has them.
+    pub fn set_rules(&mut self, text: &str) -> Vec<Effect> {
+        let text = text.trim();
+        self.rules = (!text.is_empty()).then(|| text.to_owned());
+        self.changed();
+        if self.is_active() {
+            return Vec::new();
+        }
+        self.restart_at_rest()
+    }
+
+    /// Ends a program that has nothing running; the session goes on at its next start.
+    pub(crate) fn restart_at_rest(&mut self) -> Vec<Effect> {
+        let commands = self
+            .process
+            .as_ref()
+            .is_some_and(|p| !p.commands.is_empty());
+        if self.is_active() || commands {
+            return Vec::new();
+        }
+        let process = self.process.take();
+        let kill = process.map(|p| Effect::Kill {
+            generation: p.generation,
+        });
+        kill.into_iter().collect()
+    }
+
     /// The project's conductor a worker works for.
     #[must_use]
     pub fn project(&self) -> Option<&str> {
@@ -497,6 +534,7 @@ impl Conductor {
             },
             inbox: saved.inbox,
             files_below: saved.files_below,
+            rules: saved.rules,
             doing: saved.doing,
             apps: saved.apps,
             parent: saved.below,
@@ -530,6 +568,7 @@ impl Conductor {
             below: self.parent.clone().filter(|_| self.is_worker()),
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
+            rules: self.rules.clone(),
             doing: self.doing.clone(),
             waiting: self.consent.keeping(&self.queued),
             old: self.old.clone(),
@@ -752,6 +791,7 @@ impl Conductor {
             mode: self.mode.clone(),
             model: self.model.clone(),
             tools: self.tools.clone(),
+            rules: self.rules.clone(),
             asleep: self.asleep(),
             queued: self.waits_for_seat(),
             context: self.context,

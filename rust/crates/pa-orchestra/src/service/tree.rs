@@ -183,6 +183,67 @@ fn wanted_work(all: &[Conductor]) -> std::collections::HashSet<(String, String)>
     wanted.collect()
 }
 
+/// Longest text of bans one conductor keeps.
+const MAX_RULES: usize = 4096;
+const TOO_LONG: &str = "Điều cấm dài quá (tối đa 4000 ký tự)";
+
+/// What holds for `id`: the bans of those above it first, word for word.
+pub(super) fn rules_over(state: &State, id: &str) -> Option<String> {
+    let mut held = Vec::new();
+    let mut at = Some(id.to_owned());
+    // Three tiers: head, project, worker.
+    for _ in 0..3 {
+        let Some(one) = at.and_then(|id| state.conductors.iter().find(|c| c.id() == id)) else {
+            break;
+        };
+        held.extend(one.rules().map(str::to_owned));
+        at = one.parent().map(str::to_owned);
+    }
+    held.reverse();
+    (!held.is_empty()).then(|| held.join("\n"))
+}
+
+impl Service {
+    /// What the user forbids `id`, its own bans after those from above.
+    #[must_use]
+    pub fn rules_of(&self, id: &str) -> Option<String> {
+        rules_over(&super::lock(&self.state), id)
+    }
+
+    pub(super) fn set_rules(self: &Arc<Self>, id: &str, text: &str) -> Result<(), String> {
+        if text.len() > MAX_RULES {
+            return Err(TOO_LONG.to_owned());
+        }
+        self.with(id, |conductor, _| Ok(conductor.set_rules(text)))?;
+        // Those below start again too, so that none goes on without it.
+        let below: Vec<String> = {
+            let state = super::lock(&self.state);
+            let all = state.conductors.iter().map(|c| c.id().to_owned());
+            all.filter(|other| other != id && under(&state, other, id))
+                .collect()
+        };
+        for other in below {
+            self.with(&other, |conductor, _| Ok(conductor.restart_at_rest()))?;
+        }
+        Ok(())
+    }
+}
+
+fn under(state: &State, id: &str, above: &str) -> bool {
+    let parent = |id: &str| {
+        let one = state.conductors.iter().find(|c| c.id() == id);
+        one.and_then(|c| c.parent().map(str::to_owned))
+    };
+    let mut up = parent(id);
+    for _ in 0..2 {
+        if up.as_deref() == Some(above) {
+            return true;
+        }
+        up = up.and_then(|id| parent(&id));
+    }
+    false
+}
+
 /// Whether `id` is a project: neither the head nor a worker.
 pub(super) fn is_project(conductor: &Conductor) -> bool {
     !matches!(conductor.role(), Some(Role::Lead | Role::Worker))
