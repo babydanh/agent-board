@@ -278,3 +278,8 @@ and 375 (outside the repository).
   Done: conductors' frames come first (`ledFirst` test) and the first view reads at 0.45 or more; `npx vitest run` 197 files / 2180 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0. Picture: the 21 pairs.
 - [x] 10.7 handoff says what sleeps by itself and what needs "Dọn" (no tidy of outside herdr sessions yet). Criterion: handoff
   - Done: `handoff.md` section "Cái gì tự ngủ, cái gì phải Dọn"; `git log -1 --oneline` exit 0 on the commit that holds it.
+
+## Cloud first, and tidy the cloud when the work is home (main session, ORC4.md)
+- [ ] 11.1 Cloud first: nothing chosen sends a part to a ready machine; home only when it must; what a machine lacks is said; a name two accounts have is not used. Criterion: red tests
+- [ ] 11.2 The conductor is told what to push and what stays, with a short reason shown in the plan. Criterion: red tests
+- [ ] 11.3 `cloud-giao --don <slug> <sha>` and the app's use of it: only what is done, fetched and merged; checked on the machine; no force; kept things shown with why and size. Criterion: red tests (uncommitted file, later commit, wrong sha, another's name, machine asleep midway, pressed twice)

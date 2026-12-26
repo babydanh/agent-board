@@ -356,3 +356,41 @@ conductor's file edits.
 #### Scenario: A part fails on another machine
 - WHEN a part that runs on another machine ends as failed
 - THEN the conductor is told, so its report lists it as not done
+
+### Requirement: Cloud first
+Where the user chose nothing, a part SHALL run on another machine, and SHALL stay on this computer
+only when it needs this computer, when no machine can take this project, or when every such machine
+is full and this computer has a free place and enough memory. A machine SHALL be picked by the app
+only after it was seen to hold the repository, a `cloud-giao` that can report, and over 1 GB of free
+disk; what a machine lacks SHALL be said in the plan. A machine name that two accounts both have
+SHALL not be used.
+
+#### Scenario: A new part and a free machine
+- WHEN nothing was chosen and a machine that is ready has room
+- THEN the part goes there with the reason "Ưu tiên cloud"
+
+#### Scenario: A machine without the repository
+- WHEN a machine that is awake lacks the repository
+- THEN no part is sent to it and the plan says so
+
+### Requirement: The conductor says what stays at home and why
+The conductor SHALL be told which kinds of work go to another machine and which stay, SHALL give a
+short reason for a part that stays, and SHALL not open a machine session for a tiny part.
+
+#### Scenario: A part that needs a secret
+- WHEN the plan marks a part as needing this computer and says why
+- THEN the plan shows that reason
+
+### Requirement: What came home is tidied away
+A part's session, worktree, local branch and record on its machine, and the two branches its press
+pushed, SHALL be removed only when the session reported it was done, its branch was fetched here,
+and that commit is part of the branch open here. The machine SHALL check the commit, the record and
+a clean worktree itself, and SHALL never force. Anything else SHALL be kept and shown with why.
+
+#### Scenario: A commit added after the work came home
+- WHEN the machine's worktree is past the commit that was merged
+- THEN nothing is removed and the reason is shown
+
+#### Scenario: The machine sleeps
+- WHEN the machine is silent
+- THEN the clean-up waits, over a restart too, and no machine is woken for it
