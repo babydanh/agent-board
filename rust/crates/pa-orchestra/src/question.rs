@@ -32,8 +32,8 @@ pub struct Pending {
 /// What an answer leads to.
 #[derive(Debug)]
 pub enum Answered {
-    /// The request is done: write this line.
-    Reply(String),
+    /// The request is done: write this line. With what the user decided, if it asked.
+    Reply(String, Vec<String>),
     /// The same request has another question.
     Next(Box<Pending>),
 }
@@ -60,18 +60,18 @@ impl Pending {
 
     /// Whether `values` answers the question.
     pub fn accepts(&self, values: &[String]) -> bool {
-        let known = |value: &String| self.ask.options.iter().any(|o| o.value == *value);
-        !values.is_empty() && (self.ask.multi || values.len() == 1) && values.iter().all(known)
+        answers(&self.ask, values)
     }
 
     /// Takes an accepted answer; `next_id` names the next question if there is one.
     pub fn answer(mut self, values: &[String], next_id: String) -> Answered {
         if self.ask.kind == AskKind::Permission {
-            return Answered::Reply(if values[0] == ALLOW {
+            let line = if values[0] == ALLOW {
                 allow(&self.request_id, &self.input)
             } else {
                 deny(&self.request_id, "The user said no.")
-            });
+            };
+            return Answered::Reply(line, Vec::new());
         }
         let asked = self.input["questions"][self.at]["question"]
             .as_str()
@@ -83,9 +83,27 @@ impl Pending {
             self.ask = ask;
             return Answered::Next(Box::new(self));
         }
+        let decided = self.answers.iter().map(|(asked, answer)| {
+            let asked = asked.trim_start().trim_start_matches(PLAIN_MARK).trim();
+            format!("{asked} → {}", answer.as_str().unwrap_or_default())
+        });
+        let decided = decided.collect();
         self.input["answers"] = Value::Object(self.answers);
-        Answered::Reply(allow(&self.request_id, &self.input))
+        Answered::Reply(allow(&self.request_id, &self.input), decided)
     }
+}
+
+/// Whether `values` answers `ask`: its choices, or for a question one answer in the user's words.
+pub(crate) fn answers(ask: &Ask, values: &[String]) -> bool {
+    let known = |value: &String| ask.options.iter().any(|o| o.value == *value);
+    let own = values.iter().filter(|value| !known(value));
+    let written = |value: &String| !value.trim().is_empty() && value.len() <= MAX_TEXT_BYTES;
+    let allowed = if ask.kind == AskKind::Question {
+        own.clone().count() <= 1 && own.clone().all(written)
+    } else {
+        own.clone().next().is_none()
+    };
+    !values.is_empty() && (ask.multi || values.len() == 1) && allowed
 }
 
 fn question(question: &Value, id: String) -> Option<Ask> {

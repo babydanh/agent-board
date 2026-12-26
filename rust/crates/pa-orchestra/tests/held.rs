@@ -77,3 +77,14 @@ fn a_plain_choice_is_marked_and_the_mark_is_not_shown() {
     let (other, _) = asking("Dùng tên nào?");
     assert!(!other.view().ask.unwrap().plain);
 }
+
+#[test]
+fn a_question_may_be_answered_in_the_users_own_words() {
+    let (mut c, _) = asking("Dùng tên nào?");
+    let id = c.view().ask.unwrap().id;
+    let two = ["B".to_owned(), "C".to_owned()];
+    assert!(c.answer(&id, &two).is_err(), "one choice only");
+    assert!(c.answer(&id, &[String::new()]).is_err());
+    let told = written(&c.answer(&id, &["tên cũ".to_owned()]).unwrap());
+    assert!(told.contains("tên cũ"), "{told}");
+}

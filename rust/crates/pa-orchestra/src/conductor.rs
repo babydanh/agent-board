@@ -108,6 +108,11 @@ pub enum Effect {
         /// The filtered notes.
         text: String,
     },
+    /// What the user decided: it goes into the project's notebook.
+    Decided {
+        /// Each question with its answer.
+        points: Vec<String>,
+    },
 }
 
 /// What the head conductor cannot do at all: it only splits, follows and sums up.
@@ -1195,18 +1200,22 @@ impl Conductor {
         now: i64,
     ) -> Result<Vec<Effect>, &'static str> {
         let asked = &self.held[at];
-        let known = |value: &String| asked.options.iter().any(|o| o.value == *value);
-        if values.is_empty() || (!asked.multi && values.len() > 1) || !values.iter().all(known) {
+        if !question::answers(asked, values) {
             return Err(BAD_ANSWER);
         }
         let asked = self.held.remove(at);
         self.changed();
+        let decided = format!("{} → {}", asked.text, values.join(", "));
         let words = format!(
             "(App) Trả lời câu đã hỏi trước khi app đóng — «{}»: {}",
             asked.text,
             values.join(", ")
         );
-        self.send(&words, None, now)
+        let mut effects = self.send(&words, None, now)?;
+        effects.push(Effect::Decided {
+            points: vec![decided],
+        });
+        Ok(effects)
     }
 
     /// The same as [`Self::answer_at`], without a clock.
@@ -1244,7 +1253,13 @@ impl Conductor {
         }
         let job = pending.job.clone();
         let effects = match pending.answer(values, next_id) {
-            Answered::Reply(line) => self.write(line),
+            Answered::Reply(line, decided) => {
+                let mut effects = self.write(line);
+                if !decided.is_empty() {
+                    effects.push(Effect::Decided { points: decided });
+                }
+                effects
+            }
             Answered::Next(pending) => {
                 let pending = *pending;
                 self.asks.insert(at, pending);

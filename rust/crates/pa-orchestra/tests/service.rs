@@ -2078,3 +2078,32 @@ async fn a_workers_common_points_go_up_to_the_project_and_the_head() {
     }
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_decides_is_written_into_the_projects_notebook() {
+    let lab = Lab::new(LONG).await;
+    let ask = json!({ "type": "control_request", "request_id": "r1", "request": {
+        "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "tool_use_id": "u1",
+        "requires_user_interaction": true,
+        "input": { "questions": [{ "question": "Lưu bằng gì?",
+            "options": [{ "label": "Postgres" }, { "label": "Tệp" }] }] } } });
+    let lines = lab.root.join("ask.jsonl");
+    std::fs::write(&lines, format!("{ask}\n")).unwrap();
+    lab.tell("o1", format!("REPLAY {}", lines.display())).await;
+    let all = lab
+        .all("the question", |all| all.iter().any(|o| o.ask.is_some()))
+        .await;
+    let id = all[0].ask.clone().unwrap().id;
+    let answer = Command::Answer {
+        id: "o1".to_owned(),
+        ask_id: id,
+        values: vec!["Tệp".to_owned()],
+    };
+    lab.run(answer).await.unwrap();
+    let text = lab.service.read_notes("o1").unwrap();
+    assert!(
+        text.contains("Lưu bằng gì? → Tệp (nguồn: người dùng"),
+        "{text}"
+    );
+    lab.end().await;
+}

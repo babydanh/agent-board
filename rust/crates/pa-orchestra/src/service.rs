@@ -749,19 +749,34 @@ impl Service {
         let source = format!("{}{commit}, {}", conductor.name(), points::date(now_ms()));
         let mut up = conductor.parent().map(str::to_owned);
         while let Some(above) = up {
-            let file = self.notebook(&above);
-            let before = std::fs::read_to_string(&file).unwrap_or_default();
-            let text = points::take_up(&before, &points, &source);
-            if self
-                .put_notes(&above, &crate::conductor::kept_notes(&text))
-                .is_err()
-            {
-                eprintln!("[Orchestra] could not take a point up");
-            }
+            self.put_points(&above, &points, &source);
             up = state
                 .find(&above)
                 .and_then(|one| one.parent().map(str::to_owned));
         }
+    }
+
+    fn put_points(&self, id: &str, points: &[String], source: &str) {
+        let before = std::fs::read_to_string(self.notebook(id)).unwrap_or_default();
+        let text = points::take_up(&before, points, source);
+        if self
+            .put_notes(id, &crate::conductor::kept_notes(&text))
+            .is_err()
+        {
+            eprintln!("[Orchestra] could not take a point up");
+        }
+    }
+
+    /// Writes what the user decided into the notebook of the project it was asked in.
+    fn decided(&self, state: &mut State, id: &str, points: &[String]) {
+        let Some(conductor) = state.find(id) else {
+            return;
+        };
+        let parent = conductor.parent().filter(|_| conductor.is_worker());
+        let project = parent.unwrap_or(id).to_owned();
+        let source = format!("người dùng, {}", points::date(now_ms()));
+        self.record(&project, "quyết", &points.join("\n"));
+        self.put_points(&project, points, &source);
     }
 
     /// Adds to the original record of a conductor: what it was given, what it reported and what
@@ -1098,6 +1113,7 @@ impl Service {
 
     fn carry_out(self: &Arc<Self>, state: &mut State, id: &str, effect: Effect) {
         match effect {
+            Effect::Decided { points } => self.decided(state, id, &points),
             Effect::Notes { text } => {
                 self.copy_session(state, id);
                 // Small and on this disk: written where it is asked for, before the session goes.
