@@ -567,6 +567,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                   key={spokenTo.id}
                                   id={spokenTo.id}
                                   name={spokenTo.name}
+                                  head={spokenTo.role === 'lead'}
                                   send={(text) =>
                                     conductorClient.send({ type: 'send', id: spokenTo.id, text })
                                   }
