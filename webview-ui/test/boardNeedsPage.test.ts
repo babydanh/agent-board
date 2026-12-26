@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { byProject, type Need } from '../src/company/canvas/needs.js';
+import { byProject, type Need, needsYou } from '../src/company/canvas/needs.js';
 import { NeedsPage } from '../src/company/canvas/NeedsPage.js';
 
 const need = (orchestraId: string, who: string, id: string): Need => ({
@@ -42,4 +42,19 @@ describe('the page of everything that waits', () => {
     );
     expect(html).not.toContain('Góp ý');
   });
+});
+
+it('knows which job a question is about, so a remark reaches it', () => {
+  const ask = { id: 'a', kind: 'question' as const, text: 'câu', options: [], multi: false };
+  const one = {
+    id: 'w',
+    name: 'Web',
+    folder: '/w',
+    look: 0,
+    state: 'running' as const,
+    chat: [],
+    ask,
+    jobs: [{ id: 'j1', title: 'Sửa', after: [], state: 'ask' as const, tail: [], ask }],
+  };
+  expect(needsYou([one]).map((each) => each.jobId)).toEqual([undefined, 'j1']);
 });

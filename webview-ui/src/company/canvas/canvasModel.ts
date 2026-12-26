@@ -886,7 +886,10 @@ function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void 
     if (old.length === 0) return now;
     const at = new Date(Math.min(...old));
     const two = (n: number) => String(n).padStart(2, '0');
-    return `${now} · lúc ${two(at.getHours())}:${two(at.getMinutes())}`;
+    const clock = `${two(at.getHours())}:${two(at.getMinutes())}`;
+    // A count of another day says which.
+    const today = at.toDateString() === new Date().toDateString();
+    return `${now} · lúc ${clock}${today ? '' : ` ${two(at.getDate())}/${two(at.getMonth() + 1)}`}`;
   };
   for (const face of groups.flatMap((group) => [...facesIn(group.items), ...group.resting])) {
     const { subject } = face;

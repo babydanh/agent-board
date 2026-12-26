@@ -57,7 +57,9 @@ const markup = (omp = false, shown = preview) =>
 
 describe('the plan beside the canvas', () => {
   it('says a sleeping machine that was picked will be woken', () => {
-    expect(markup(false, { ...preview, asleep: ['danh'] })).toContain('danh đang ngủ, sẽ đánh thức');
+    expect(markup(false, { ...preview, asleep: ['danh'] })).toContain(
+      'danh đang ngủ, sẽ đánh thức',
+    );
     expect(markup()).not.toContain('đánh thức');
   });
 
@@ -93,4 +95,35 @@ describe('the plan beside the canvas', () => {
     expect(html).not.toContain('việc của Giao diện');
     expect(html).toContain('orch/a, cloud/danh-a');
   });
+});
+
+it('shows before the press what proves a part done, and one that cuts in', () => {
+  const html = renderToStaticMarkup(
+    createElement(PlanView, {
+      id: 'o1',
+      name: 'Họa Mi',
+      project: 'agent-board',
+      parts: [
+        { ...part('j1', 'Giao diện'), done: 'nút chạy', check: 'npm test', join: 'urgent' },
+        { ...part('j2', 'Viết test'), join: 'add' },
+      ],
+      preview,
+      omp: false,
+      machines: {},
+      models: {},
+      busy: false,
+      ready: true,
+      error: '',
+      onMachine: () => {},
+      onModel: () => {},
+      onDrop: () => {},
+      onRun: () => {},
+      onDiscard: () => {},
+      onClose: () => {},
+    }),
+  );
+  expect(html).toContain('Xong khi: nút chạy');
+  expect(html).toContain('<code>npm test</code>');
+  expect(html).toContain('Chen vào việc đang làm');
+  expect(html).toContain('Thêm vào việc đang làm');
 });

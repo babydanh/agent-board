@@ -4,6 +4,8 @@ import type { Orchestra, OrchestraAsk } from '../../../../core/src/orchestra.js'
 
 export interface Need {
   orchestraId: string;
+  /** The job that asks; without it, the conductor itself. */
+  jobId?: string;
   /** Its project, then who waits. */
   who: string;
   ask: OrchestraAsk;
@@ -68,7 +70,9 @@ export function needsYou(conductors: readonly Orchestra[]): Need[] {
     const name = [project, one.name].filter(Boolean).join(' › ');
     const own = one.ask ? [{ orchestraId: one.id, who: name, ask: one.ask }] : [];
     const jobs = one.jobs.flatMap((job) =>
-      job.ask ? [{ orchestraId: one.id, who: `${name} › ${job.title}`, ask: job.ask }] : [],
+      job.ask
+        ? [{ orchestraId: one.id, jobId: job.id, who: `${name} › ${job.title}`, ask: job.ask }]
+        : [],
     );
     return [...own, ...jobs];
   });

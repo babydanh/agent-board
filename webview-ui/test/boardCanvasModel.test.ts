@@ -870,7 +870,7 @@ describe('what changed, on the cards', () => {
   });
 
   it('says when old numbers of a silent machine were counted, never zero for them', () => {
-    const at5 = new Date(2026, 0, 1, 9, 5).getTime();
+    const at5 = new Date().setHours(9, 5, 0, 0);
     const groups = build({
       conductors: [at('w', { role: 'worker', jobs: [job('j1')] })],
       totals: [{ ...total('w', 'j1', 7), worktree: '', at: at5 }],
@@ -878,6 +878,16 @@ describe('what changed, on the cards', () => {
     const faces = facesIn(groups.flatMap((group) => group.items));
     const said = faces.find((face) => face.id === 'job:w:j1')?.changes;
     expect(said).toBe('+7 −1 · 2 file · lúc 09:05');
+  });
+
+  it('says the day of a count that is not of today', () => {
+    const old = new Date(2026, 0, 2, 9, 5).getTime();
+    const groups = build({
+      conductors: [at('w', { role: 'worker', jobs: [job('j1')] })],
+      totals: [{ ...total('w', 'j1', 7), worktree: '', at: old }],
+    });
+    const faces = facesIn(groups.flatMap((group) => group.items));
+    expect(faces.find((face) => face.id === 'job:w:j1')?.changes).toContain('09:05 02/01');
   });
 });
 

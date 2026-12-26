@@ -681,9 +681,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               onRemark={
                 conductorClient.getState().readOnly
                   ? undefined
-                  : (id, text) => {
-                      void conductorClient.send({ type: 'send', id, text: `Góp ý: ${text}` });
-                    }
+                  : ({ orchestraId: id, jobId }, text) =>
+                      conductorClient.send({ type: 'send', id, jobId, text: `Góp ý: ${text}` })
               }
             />
           </Dialog>

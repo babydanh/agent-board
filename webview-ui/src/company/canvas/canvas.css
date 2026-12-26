@@ -1611,6 +1611,9 @@
 .cv-pt {
   overflow-wrap: anywhere;
 }
+.cv-pr-join {
+  color: var(--color-accent-bright);
+}
 .cv-pick {
   grid-column: 3 / 5;
   display: flex;
