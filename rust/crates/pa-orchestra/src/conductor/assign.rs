@@ -125,6 +125,11 @@ impl Conductor {
     }
 
     /// Nothing runs, nothing is asked, nothing is on its way.
+    /// Whether what it did last ended badly.
+    pub(crate) fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     /// Whether its program is answering now.
     pub(crate) fn mid_turn(&self) -> bool {
         self.process.as_ref().is_some_and(|p| p.busy)

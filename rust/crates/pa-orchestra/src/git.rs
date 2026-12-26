@@ -77,20 +77,30 @@ pub(crate) fn unmerged(tree: &Worktree) -> bool {
     git.output().is_ok_and(|out| out.status.code() == Some(1))
 }
 
-/// Whether a second worker's branch got commits and its repository holds them all now.
-pub(crate) fn merged_in(tree: &Worktree) -> bool {
+/// Whether a second worker is done with: its branch got commits of its own (a fast-forward is
+/// none), its repository holds them all, and nothing in its folder is left uncommitted.
+pub(crate) fn merged_in(tree: &Worktree, folder: &Path) -> bool {
     let repository = Path::new(&tree.repository);
-    let git = |args: &[&str]| {
+    let git = |at: &Path, args: &[&str]| {
         let mut git = Command::new("git");
-        git.current_dir(repository).args(args);
-        git.output().ok().filter(|out| out.status.success())
+        git.current_dir(at).arg("--no-optional-locks").args(args);
+        let out = git.output().ok().filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
     };
     if tree.forked.is_empty() {
         return false;
     }
-    let tip = git(&["rev-parse", &tree.branch]);
-    let moved = tip.is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() != tree.forked);
-    moved && git(&["merge-base", "--is-ancestor", &tree.branch, "HEAD"]).is_some()
+    let steps = git(
+        repository,
+        &["log", "-g", "--format=%gs", &tree.branch, "--"],
+    );
+    let own = steps.is_some_and(|steps| steps.lines().any(|step| step.starts_with("commit")));
+    let held = git(
+        repository,
+        &["merge-base", "--is-ancestor", &tree.branch, "HEAD"],
+    );
+    let left = git(folder, &["status", "--porcelain"]);
+    own && held.is_some() && left.is_some_and(|left| left.is_empty())
 }
 
 /// git in `folder`, with the user's hooks off: none of them is to hold a worker's start.
@@ -249,5 +259,54 @@ mod worktree_tests {
         let there = folder.join(".git").exists();
         std::fs::remove_dir_all(&repository).unwrap();
         assert!(again && there);
+    }
+
+    #[tokio::test]
+    async fn a_second_workers_branch_counts_as_merged_only_with_a_commit_of_its_own() {
+        let repository = std::env::temp_dir().join(format!(
+            "pa-merged-{}",
+            pa_os::system::random_uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&repository).unwrap();
+        let git = |at: &Path, args: &[&str]| {
+            let mut git = Command::new("git");
+            git.current_dir(at)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            assert!(
+                git.args(args).output().unwrap().status.success(),
+                "{args:?}"
+            );
+        };
+        git(&repository, &["init", "-q"]);
+        git(
+            &repository,
+            &["commit", "-q", "--allow-empty", "-m", "start"],
+        );
+        let folder = repository.join(".claude/worktrees/two");
+        let tree = Worktree {
+            repository: repository.to_string_lossy().into_owned(),
+            branch: "orchestra/two".to_owned(),
+            forked: head(&repository).unwrap(),
+        };
+        // The repository moves on before the worktree is made: the branch is not where it forked.
+        git(
+            &repository,
+            &["commit", "-q", "--allow-empty", "-m", "more"],
+        );
+        assert!(prepare_worktree(&tree, &folder).await);
+        git(
+            &repository,
+            &["commit", "-q", "--allow-empty", "-m", "again"],
+        );
+        assert!(prepare_worktree(&tree, &folder).await);
+        let without = merged_in(&tree, &folder);
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "own"]);
+        let before = merged_in(&tree, &folder);
+        git(&repository, &["merge", "-q", "--ff-only", "orchestra/two"]);
+        let after = merged_in(&tree, &folder);
+        std::fs::write(folder.join("left.txt"), "x").unwrap();
+        let dirty = merged_in(&tree, &folder);
+        std::fs::remove_dir_all(&repository).unwrap();
+        assert_eq!((without, before, after, dirty), (false, false, true, false));
     }
 }

@@ -13,23 +13,32 @@ export interface Need {
 
 /** What is never answered for the user: pushing, deploying, merging, deleting, secrets, money, scope. */
 const NEVER_FOR_THE_USER =
-  /push|deploy|merge|publish|release|delete|remove|drop|reset|force|secret|token|password|\.env|\bmain\b|master|prod|money|pay|buy|scope|đẩy|gộp|xoá|xóa|khoá|khóa|mật khẩu|tiền|phí|mua|phát hành|phạm vi/i;
+  /push|deploy|merge|rebase|publish|release|delete|remove|drop|reset|revert|discard|overwrite|force|secret|token|password|api[ _-]?key|\.env|\bmain\b|master|prod|money|pay|buy|scope|đẩy|gộp|hợp nhất|triển khai|phát hành|xoá|xóa|huỷ|hủy|ghi đè|khoá|khóa|mật khẩu|tiền|phí|thanh toán|mua|phạm vi/i;
 const SUGGESTED = /\((đề xuất|recommended)\)/i;
+
+/** Whether any word the user would read about it names one of those things. */
+function risky(ask: OrchestraAsk): boolean {
+  const words = ask.options.flatMap((option) => [option.label, option.hint ?? '']);
+  return [ask.text, ask.detail ?? '', ...words].some((text) =>
+    NEVER_FOR_THE_USER.test(text.normalize('NFC')),
+  );
+}
 
 /** The choice marked as suggested, when the app may take it for the user. */
 export function asSuggested(ask: OrchestraAsk): string | undefined {
-  if (ask.kind !== 'question' || ask.multi) return undefined;
-  const words = [ask.text, ask.detail ?? '', ...ask.options.map((option) => option.label)];
-  if (words.some((text) => NEVER_FOR_THE_USER.test(text))) return undefined;
+  if (ask.kind !== 'question' || ask.multi || risky(ask)) return undefined;
   return ask.options.find((option) => SUGGESTED.test(option.label))?.value;
 }
 
-/** Questions that read the same and offer the same, as one. A permission stays by itself. */
+/** Questions that read and explain the same, as one. A permission stays by itself. */
 export function sameAsked(needs: readonly Need[]): Need[] {
   const byWords = new Map<string, Need>();
   return needs.flatMap((need) => {
-    if (need.ask.kind !== 'question') return [need];
-    const key = JSON.stringify([need.ask.text, need.ask.options.map((option) => option.value)]);
+    const { kind, text, detail, multi, options } = need.ask;
+    // Each of those is answered one by one.
+    if (kind !== 'question' || risky(need.ask)) return [need];
+    const told = options.map((option) => [option.value, option.hint]);
+    const key = JSON.stringify([text, detail, multi, told]);
     const first = byWords.get(key);
     if (first) {
       (first.also ??= []).push(need);

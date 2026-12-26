@@ -1569,6 +1569,10 @@ async fn the_second_worker_is_gone_once_its_branch_is_merged_and_not_before() {
         .unwrap();
     let branch = String::from_utf8_lossy(&merged.stdout).trim().to_owned();
     git(&repository, &["merge", "-q", "--no-edit", &branch]);
+    // The mock writes its logs where it runs; anything left uncommitted keeps the worker.
+    for log in ["argv.log", "config.log", "pid.log"] {
+        std::fs::remove_file(format!("{tree}/{log}")).unwrap();
+    }
     lab.tell("o1", "ECHO gộp xong".to_owned()).await;
     lab.all("the second to be gone", |all| workers(all).len() == 1)
         .await;

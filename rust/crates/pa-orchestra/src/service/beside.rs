@@ -114,14 +114,16 @@ fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Opt
     Some(id)
 }
 
-/// The second workers of `project` that have nothing to do, with the worktree of each.
-pub(super) fn idle_seconds(state: &State, project: &str) -> Vec<(String, Worktree)> {
+/// The second workers of `project` that have nothing to do and whose last work ended well, each
+/// with its worktree and folder.
+pub(super) fn idle_seconds(state: &State, project: &str) -> Vec<(String, Worktree, String)> {
     let crew = state.conductors.iter();
     let crew = crew.filter(|c| c.parent() == Some(project) && c.work_files().is_none());
-    let seconds = crew.filter_map(|c| Some((c.id(), c.worktree()?)));
+    let crew = crew.filter(|c| !c.failed());
+    let seconds = crew.filter_map(|c| Some((c, c.worktree()?)));
     let seconds = seconds.filter(|(_, tree)| !tree.forked.is_empty());
     seconds
-        .map(|(id, tree)| (id.to_owned(), tree.clone()))
+        .map(|(c, tree)| (c.id().to_owned(), tree.clone(), c.folder().to_owned()))
         .collect()
 }
 

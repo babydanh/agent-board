@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Orchestra } from '../../core/src/orchestra.js';
 import { asSuggested, needsYou, sameAsked } from '../src/company/canvas/needs.js';
-import { NeedsList } from '../src/company/canvas/NeedsYou.js';
+import { NeedsList, SuggestedCheck } from '../src/company/canvas/NeedsYou.js';
 
 const at = (id: string, over: Partial<Orchestra> = {}): Orchestra => ({
   id,
@@ -123,5 +123,57 @@ describe('the same question and the suggested answers', () => {
     const some = needsYou([at('x', { ask: question('q1', 'Dùng tên nào?') })]);
     expect(list(some)).toContain('Theo đề xuất hết (1)');
     expect(list(needsYou([at('x', { ask: ask('a1', 'Chạy?') })]))).not.toContain('Theo đề xuất');
+  });
+});
+
+describe('words that must not be answered for the user, wherever they are', () => {
+  const hinted = (hint: string) => ({
+    ...question('q', 'Làm gì tiếp?', ['Tiếp tục (đề xuất)', 'Chờ']),
+    options: [
+      { value: 'Tiếp tục (đề xuất)', label: 'Tiếp tục (đề xuất)', hint },
+      { value: 'Chờ', label: 'Chờ' },
+    ],
+  });
+
+  it('reads the explanation of each choice too', () => {
+    expect(asSuggested(hinted('push nhánh lên origin rồi deploy'))).toBeUndefined();
+    expect(asSuggested(hinted('chạy tiếp test'))).toBe('Tiếp tục (đề xuất)');
+  });
+
+  it('knows other words for the same things, however the letters are built', () => {
+    for (const text of [
+      'Triển khai bản mới?',
+      'Hợp nhất hai nhánh?',
+      'Huỷ phần đang chạy?',
+      'Ghi đè tệp cũ?',
+      'Thanh toán ngay?',
+      'Rebase lên bản mới?',
+      'Nhập API key?',
+      'Đẩy lên nhé?'.normalize('NFD'),
+    ]) {
+      expect(asSuggested(question('q', text)), text).toBeUndefined();
+    }
+  });
+
+  it('never joins two such questions, nor two that explain themselves differently', () => {
+    const push = (id: string) => at(id, { ask: question(id, 'Đẩy nhánh này?', ['Có', 'Không']) });
+    expect(sameAsked(needsYou([push('x'), push('y')]))).toHaveLength(2);
+    const told = (id: string, hint: string) => at(id, { ask: { ...hinted(hint), id } });
+    expect(sameAsked(needsYou([told('x', 'tệp A'), told('y', 'tệp B')]))).toHaveLength(2);
+  });
+
+  it('shows every answer it would give before sending it', () => {
+    const html = renderToStaticMarkup(
+      createElement(SuggestedCheck, {
+        answers: [
+          { orchestraId: 'x', askId: 'q', value: 'A', who: 'Bot', text: 'Tên nào?', hint: 'ngắn' },
+        ],
+        onSend: () => {},
+        onCancel: () => {},
+      }),
+    );
+    for (const word of ['Bot', 'Tên nào?', 'A', 'ngắn', 'Gửi các câu này', 'Thôi']) {
+      expect(html).toContain(word);
+    }
   });
 });

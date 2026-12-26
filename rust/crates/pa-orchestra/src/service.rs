@@ -761,7 +761,19 @@ impl Service {
     }
 
     fn remove(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        self.remove_if(id, |_| true)
+    }
+
+    /// Removes it only if `still` holds under the very lock the removal is done in.
+    fn remove_if(
+        self: &Arc<Self>,
+        id: &str,
+        still: impl FnOnce(&Conductor) -> bool,
+    ) -> Result<(), String> {
         let mut state = lock(&self.state);
+        if !state.find(id).is_some_and(|c| still(c)) {
+            return Err(NO_CONDUCTOR.to_owned());
+        }
         let at = state.conductors.iter().position(|c| c.id() == id);
         let at = at.filter(|_| !state.closed).ok_or(NO_CONDUCTOR)?;
         let under = state.conductors.iter().any(tree::is_project);
@@ -855,11 +867,11 @@ impl Service {
     }
 
     /// Removes each second worker whose branch is merged. Its folder is left to the clean-up.
-    fn let_go_merged(self: &Arc<Self>, seconds: Vec<(String, crate::conductor::Worktree)>) {
-        for (id, tree) in seconds {
-            if crate::git::merged_in(&tree) {
-                // Gone already is as good.
-                let _ = self.remove(&id);
+    fn let_go_merged(self: &Arc<Self>, seconds: Vec<(String, crate::conductor::Worktree, String)>) {
+        for (id, tree, folder) in seconds {
+            if crate::git::merged_in(&tree, Path::new(&folder)) {
+                // Work given to it while git ran keeps it.
+                let _ = self.remove_if(&id, |c| c.work_files().is_none());
             }
         }
     }
