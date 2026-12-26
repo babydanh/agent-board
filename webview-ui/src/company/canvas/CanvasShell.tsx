@@ -59,6 +59,7 @@ import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
 import { Dialog } from './Dialog.js';
 import { needsYou } from './needs.js';
+import { NeedsPage } from './NeedsPage.js';
 import { NeedsList } from './NeedsYou.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
@@ -153,7 +154,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const counts = orchestras.some((one) => one.jobs.some((job) => job.branch !== undefined));
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
-  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'needs' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'needs' | 'needsPage' | null>(
+    null,
+  );
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -652,6 +655,11 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     }
               }
             />
+            {needs.length > 0 && (
+              <button type="button" className="b" onClick={() => setDialog('needsPage')}>
+                Mở trang
+              </button>
+            )}
             {elsewhere && (
               <button
                 type="button"
@@ -664,6 +672,20 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                 Đến phiên đang chờ
               </button>
             )}
+          </Dialog>
+        )}
+        {dialog === 'needsPage' && (
+          <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
+            <NeedsPage
+              items={needs}
+              onRemark={
+                conductorClient.getState().readOnly
+                  ? undefined
+                  : (id, text) => {
+                      void conductorClient.send({ type: 'send', id, text: `Góp ý: ${text}` });
+                    }
+              }
+            />
           </Dialog>
         )}
         {dialog === 'tidy' && (

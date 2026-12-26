@@ -51,6 +51,16 @@ export function sameAsked(needs: readonly Need[]): Need[] {
   });
 }
 
+/** What waits, a project at a time, in the order it came. */
+export function byProject(needs: readonly Need[]): { project: string; items: Need[] }[] {
+  const groups = new Map<string, Need[]>();
+  for (const need of needs) {
+    const project = need.who.split(' › ')[0];
+    groups.set(project, [...(groups.get(project) ?? []), need]);
+  }
+  return [...groups].map(([project, items]) => ({ project, items }));
+}
+
 export function needsYou(conductors: readonly Orchestra[]): Need[] {
   const byId = new Map(conductors.map((one) => [one.id, one]));
   return conductors.flatMap((one) => {

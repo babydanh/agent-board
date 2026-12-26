@@ -5,16 +5,8 @@
 
 import { type ReactNode, useState } from 'react';
 
-import { Ask } from '../../orchestra/Ask.js';
+import { answerHere } from './answerHere.js';
 import { asSuggested, type Need, sameAsked } from './needs.js';
-
-const answerHere = (item: Need) => (
-  <Ask
-    orchestraId={item.orchestraId}
-    ask={item.ask}
-    twins={item.also?.map((twin) => ({ orchestraId: twin.orchestraId, askId: twin.ask.id }))}
-  />
-);
 
 export interface Suggested {
   orchestraId: string;
