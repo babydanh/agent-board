@@ -26,6 +26,10 @@ const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
 /// One piece of work from above.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one piece of work"
+)]
 pub struct Work {
     /// The conductor that gave it.
     pub from: String,
@@ -42,6 +46,9 @@ pub struct Work {
     /// `add` or `urgent`: it may be taken into the work under way.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     join: String,
+    /// Across repositories, or on the shape of an API: the bigger model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deep: bool,
     /// Work taken into this one, answered by the same report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     also: Vec<Work>,
@@ -77,6 +84,9 @@ pub(crate) struct Terms {
     /// `add` or `urgent`: taken into the work under way.
     #[serde(default)]
     pub join: String,
+    /// Across repositories, or on the shape of an API.
+    #[serde(default)]
+    pub deep: bool,
 }
 
 /// Whether the next work of `all[at]` waits for a long build that already runs here.
@@ -99,6 +109,10 @@ impl Work {
     /// What the one above asked for.
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    pub(super) fn is_deep(&self) -> bool {
+        self.deep
     }
 
     /// This one and those taken into it.
@@ -147,6 +161,7 @@ impl Conductor {
                 check: terms.check,
                 heavy: terms.heavy,
                 join: terms.join,
+                deep: terms.deep,
                 also: Vec::new(),
                 asked_again: false,
                 files: self
@@ -277,7 +292,12 @@ impl Conductor {
             let from = merged.map_or(self.folder.as_str(), |tree| tree.repository.as_str());
             work.head = crate::git::head(Path::new(from));
         }
+        let model = self.model().map(str::to_owned);
         self.doing = Some(work.clone());
+        // A program at rest with the other model is replaced; its session goes on.
+        if model.as_deref() != self.model() && !self.noting.asked {
+            effects.extend(self.restart_at_rest());
+        }
         self.error = None;
         self.start_turn();
         let told = self.told(&work);

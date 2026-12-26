@@ -36,7 +36,9 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
         };
         given.insert(below.clone(), files);
         if let Some(conductor) = state.find(id) {
+            let apps: Vec<String> = conductor.apps().iter().map(|a| a.name.clone()).collect();
             let terms = Terms {
+                deep: deep(&apps, &part.files),
                 done: part.done.clone(),
                 check: part.check.clone(),
                 heavy: part.heavy,
@@ -45,6 +47,26 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
             conductor.set_below(&part.job_id, &below, &part.files, terms);
         }
     }
+}
+
+/// Whether work is across repositories, or on the shape of an API: the files say so.
+fn deep(apps: &[String], files: &[String]) -> bool {
+    let plain: Vec<String> = files
+        .iter()
+        .map(|file| file.replace('\\', "/").to_lowercase())
+        .collect();
+    let touched = apps.iter().filter(|app| {
+        let below = format!("{}/", app.to_lowercase());
+        plain.iter().any(|file| file.starts_with(&below))
+    });
+    touched.count() > 1 || plain.iter().any(|file| shapes_api(file))
+}
+
+fn shapes_api(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let words = ["openapi", "asyncapi", "swagger", ".dto.", "contract"];
+    let endings = [".proto", ".graphql", ".gql"];
+    words.iter().any(|word| name.contains(word)) || endings.iter().any(|end| name.ends_with(end))
 }
 
 fn below_queue(state: &mut State, id: &str, work: Work) {
@@ -430,4 +452,25 @@ pub(super) fn crew_of(state: &State, id: &str) -> Vec<usize> {
     let all = state.conductors.iter().enumerate();
     let crew = all.filter(|(_, c)| c.is_worker() && c.parent() == Some(id));
     crew.map(|(at, _)| at).collect()
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::deep;
+
+    #[test]
+    fn across_repositories_or_the_shape_of_an_api_is_deep() {
+        let apps = ["web".to_owned(), "backend".to_owned()];
+        let is = |files: &[&str]| {
+            let files: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
+            deep(&apps, &files)
+        };
+        assert!(is(&["web/src/a.ts", "backend/src/b.ts"]));
+        assert!(is(&["core/asyncapi.yaml"]));
+        assert!(is(&["src/users/create-user.dto.ts"]));
+        assert!(is(&["proto/match.proto"]));
+        assert!(!is(&["web/src/a.ts", "web/src/b.ts"]));
+        assert!(!is(&["src/rapid.ts", "docs/apis.md"]));
+        assert!(!is(&[]));
+    }
 }

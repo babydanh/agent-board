@@ -125,6 +125,8 @@ const PROJECT_DENIED: &str = "Edit,Write,NotebookEdit";
 const CHECKER_DENIED: &str = "Agent,Task,Edit,Write,NotebookEdit";
 /// A worker's model unless the user picks another.
 const WORKER_MODEL: &str = "sonnet";
+/// What a worker takes for work across repositories or on the shape of an API.
+const DEEP_MODEL: &str = "opus";
 /// A worker of such a name checks the work of others.
 const CHECKER_STARTS: [&str; 2] = ["kiểm thử", "soát"];
 /// Whole words of a name that make a checker of it: "code-reviewer" is one, "preview" is not.
@@ -726,7 +728,13 @@ impl Conductor {
     /// The model the program is started with.
     #[must_use]
     pub fn model(&self) -> Option<&str> {
-        self.model.as_deref()
+        let model = self.model.as_deref();
+        // Only the usual one is raised: what the user chose stays.
+        let deep = self.doing.iter().any(assign::Work::is_deep);
+        if deep && !self.is_checker() && model == Some(WORKER_MODEL) {
+            return Some(DEEP_MODEL);
+        }
+        model
     }
 
     /// Set when the conductor is made, before its first process.

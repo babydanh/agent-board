@@ -2107,3 +2107,30 @@ async fn what_the_user_decides_is_written_into_the_projects_notebook() {
     );
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reviewer_of_the_user_is_called_when_needed_reads_only_and_goes_off() {
+    let lab = Lab::new(LONG).await;
+    let roles = lab.root.join("agents");
+    std::fs::create_dir_all(&roles).unwrap();
+    std::fs::write(roles.join("security-reviewer.md"), "Tìm lỗ hổng.\n").unwrap();
+    lab.service.keep_roles(roles);
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let part = json!([{ "id": "1", "title": "Soát", "after": [], "to": "security-reviewer",
+        "task": "Soát bản sửa", "done": "không lỗ hổng", "check": "không" }]);
+    lab.tell("o1", format!("ECHO ```plan\n{part}\n```")).await;
+    lab.press("o1").await;
+    lab.all("the review, then off", |all| {
+        reported(all, "o1", "không lỗ hổng") && workers(all)[0].asleep
+    })
+    .await;
+    let starts = starts_told(&lab, "name in the app: security-reviewer.");
+    assert_eq!(starts.len(), 1, "{starts:?}");
+    let denied = value_after(&starts[0], "--disallowed-tools").unwrap();
+    assert!(
+        denied.contains("Edit") && denied.contains("Write"),
+        "{denied}"
+    );
+    assert!(prompts_of(&lab, "security-reviewer")[0].contains("Tìm lỗ hổng."));
+    lab.end().await;
+}

@@ -110,3 +110,14 @@ fn one_heavy_build_at_a_time_on_this_computer() {
     assert!(pa_orchestra::conductor::heavy_waits(&all, 1));
     assert!(!pa_orchestra::conductor::heavy_waits(&all, 2));
 }
+
+#[test]
+fn work_that_shapes_an_api_is_done_on_the_bigger_model() {
+    let (mut c, generation) = working(&json!({ "deep": true }));
+    assert_eq!(c.model(), Some("opus"));
+    end(&mut c, generation, "xong");
+    c.finished_work().unwrap().1.unwrap();
+    c.queue_work(work("j2", &json!({})));
+    c.next_work(5).unwrap();
+    assert_eq!(c.model(), Some("sonnet"), "back for ordinary work");
+}
