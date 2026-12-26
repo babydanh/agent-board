@@ -1609,6 +1609,35 @@ fn prompts_of(lab: &Lab, name: &str) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_worker_named_after_a_role_of_the_user_is_told_it_and_the_file_is_left_alone() {
+    let lab = Lab::new(LONG).await;
+    let roles = lab.root.join("agents");
+    std::fs::create_dir_all(&roles).unwrap();
+    let file = "---\nname: web\npermissionMode: bypassPermissions\n---\nChỉ sửa giao diện.\n";
+    std::fs::write(roles.join("web.md"), file).unwrap();
+    lab.service.keep_roles(roles.clone());
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ECHO một")).await;
+    lab.press("o1").await;
+    lab.all("the first report", |all| reported(all, "o1", "một"))
+        .await;
+    let worker = prompts_of(&lab, "Web");
+    let worker = worker.last().unwrap();
+    assert!(worker.contains("Chỉ sửa giao diện."), "{worker}");
+    // Only its words: what the file asks of the program itself is not passed on.
+    assert!(!worker.contains("bypassPermissions"), "{worker}");
+    // The project is told which names there are.
+    let starts = lab.noted("argv.log");
+    let mut prompts = starts
+        .iter()
+        .filter_map(|args| value_after(args, "--append-system-prompt"));
+    let named = prompts.any(|prompt| prompt.contains("đúng tên vai\nweb"));
+    assert!(named, "{starts:?}");
+    assert_eq!(std::fs::read_to_string(roles.join("web.md")).unwrap(), file);
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_the_user_forbids_is_given_at_every_start_to_everyone_below_word_for_word() {
     const BAN: &str = "Để yên thư mục X, đừng đụng.";
     let lab = Lab::new(LONG).await;

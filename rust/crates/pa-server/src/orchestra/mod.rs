@@ -203,6 +203,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         })),
     })
     .await?;
+    service.keep_roles(config.home.join(".claude").join("agents"));
     // Without it the projects still work; they only have no head above them.
     let head = config.home.join(SERVER_JSON_DIR).join(HEAD_FOLDER);
     if let Err(error) = service.keep_head(head).await {

@@ -18,6 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 mod beside;
+mod roles;
 mod tree;
 
 use crate::accounts::{self, Chosen};
@@ -109,6 +110,8 @@ pub struct Service {
     store: Arc<Store>,
     /// Where the head conductor runs; without it there is none.
     head: OnceLock<String>,
+    /// Where the user's own roles are; without it there are none.
+    roles: OnceLock<PathBuf>,
     /// Keeps other apps off the file until the shutdown.
     lock: Mutex<Option<File>>,
     state: Mutex<State>,
@@ -200,6 +203,7 @@ impl Service {
             config,
             store,
             head: OnceLock::new(),
+            roles: OnceLock::new(),
             lock: Mutex::new(Some(held)),
             state: Mutex::new(State {
                 next: next.max(1),
@@ -860,6 +864,12 @@ impl Service {
         }
     }
 
+    /// The user's own roles are read from `folder`, and never written.
+    pub fn keep_roles(&self, folder: PathBuf) {
+        // Set once, at the start of the app.
+        let _ = self.roles.set(folder);
+    }
+
     /// Tells the conductors whose waiting parts found a place; `true` when any was told.
     fn share_places(self: &Arc<Self>, state: &mut State) -> bool {
         let limit = self.home_limit.load(Ordering::Relaxed);
@@ -1015,6 +1025,9 @@ impl Service {
             added = format!("\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
         }
         let conductor = state.find(id)?;
+        if let Some(folder) = self.roles.get() {
+            added.push_str(&roles::told(folder, conductor));
+        }
         // Its own notebook, and for a worker the project's.
         let of = [Some(id), conductor.project()];
         for (at, one) in of.into_iter().flatten().enumerate() {
