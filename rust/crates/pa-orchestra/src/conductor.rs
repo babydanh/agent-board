@@ -726,6 +726,11 @@ impl Conductor {
         self.account.as_ref().map(|account| account.dir.as_str())
     }
 
+    /// The conversation its next program continues.
+    pub(crate) fn session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
     /// The account for the messages from now on. A conversation lives in its account's folder,
     /// so another account starts a new one.
     ///

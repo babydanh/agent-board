@@ -105,6 +105,8 @@ pub struct Launch {
     pub worktree: Option<Worktree>,
     /// Tools it does not get at all.
     pub denied: Option<&'static str>,
+    /// Start with [`NARROW_FLAGS`].
+    pub narrow: bool,
 }
 
 /// What a process tells.
@@ -247,6 +249,9 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
             };
             let args = args.map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
+            if launch.narrow {
+                command.args(NARROW_FLAGS);
+            }
             if let Some(model) = &launch.model {
                 command.args(["--model", model]);
             }
@@ -313,6 +318,24 @@ fn is_session_variable(name: &str) -> bool {
     SESSION_VARIABLES.iter().any(|known| matches(known))
 }
 
+/// Leaves the user's own settings and skills out of a start, so it reads far less. Only with
+/// [`guard_settings`], which keeps what must be asked and what is never done.
+pub const NARROW_FLAGS: [&str; 3] = [
+    "--setting-sources",
+    "project,local",
+    "--disable-slash-commands",
+];
+
+/// The app's own settings of every Claude Code it starts.
+#[must_use]
+pub fn guard_settings() -> serde_json::Value {
+    json!({
+        "permissions": { "ask": permission::ask_rules(), "deny": permission::deny_rules() },
+        // A subagent's worktree starts from what is checked out, not from the remote's main.
+        "worktree": { "baseRef": "head" },
+    })
+}
+
 /// The command line. The permission mode is always given: the user's settings may default to one
 /// that never asks. The user's settings and hooks stay on.
 fn arguments(
@@ -321,11 +344,7 @@ fn arguments(
     prompt: &str,
     denied: Option<&str>,
 ) -> io::Result<Vec<String>> {
-    let mut settings = json!({
-        "permissions": { "ask": permission::ask_rules() },
-        // A subagent's worktree starts from what is checked out, not from the remote's main.
-        "worktree": { "baseRef": "head" },
-    });
+    let mut settings = guard_settings();
     // With none ticked, no server of the user starts at all; else only the ticked names and the
     // app's own message box.
     let ticked = tools.filter(|names| !names.is_empty());
@@ -494,6 +513,7 @@ mod tests {
                 added: String::new(),
                 worktree: None,
                 denied: None,
+                narrow: false,
             };
             let command = command_line(&launch)
                 .await
@@ -525,6 +545,7 @@ mod tests {
                 added: String::new(),
                 worktree: None,
                 denied: None,
+                narrow: false,
             };
             let command = command_line(&launch)
                 .await

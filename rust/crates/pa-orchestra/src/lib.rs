@@ -7,6 +7,7 @@
 mod accounts;
 pub mod conductor;
 pub mod contract;
+mod copies;
 mod defaults;
 mod git;
 mod job;
@@ -32,4 +33,4 @@ pub fn merge_size(folder: &std::path::Path, command: &str) -> Option<String> {
 }
 pub use git::repository;
 pub use job::{Child, Made};
-pub use process::is_parents_variable;
+pub use process::{NARROW_FLAGS, guard_settings, is_parents_variable};

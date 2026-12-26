@@ -104,3 +104,11 @@ The session number is chosen by the app (`cloud-giao --session`, `--resume`). A 
 opens a new session, told the notebook and the old branch. The notebook comes home from the
 `notes` block of the session's last answer, else its report is put at the top; a part is not over
 until that is written.
+
+## Limits, session copies and narrow starts (12.10)
+
+- "Done" for work that names a check: the app must see that very command run (perhaps after a `cd`) and end with code 0, and a new commit. Anything after the command would hide its code, so it does not count.
+- Stops: 3 failed runs of the check, the same error 3 times, or 150 tool calls. From then on every request is put to the user; one "allow" starts the counts anew.
+- A session over 180k tokens in the middle of work gets `/compact`; one over 100k is turned into notes before other work, or after an hour at rest.
+- Copies: `sessions/<id>.jsonl.gz` in the app's data folder, mode 0600, 200 MB in all, oldest removed; written when a program ends and before notes drop a session; put back only when the original is gone.
+- Narrow start (workers on Claude only): `--setting-sources project,local --disable-slash-commands` with the app's own `ask` and `deny` rules. What it costs: a worker does not get the user's own hooks, permission rules, `~/.claude/CLAUDE.md` or skills. The rules match command text and are not a sandbox. Settings that hold `env` or `apiKeyHelper` keep the start whole. The guard test is `cargo test -p pa-orchestra --test guard -- --ignored` against the mock API.

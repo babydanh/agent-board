@@ -10,7 +10,8 @@
 //!   [`needs_user`] reads each request again and answers the harmless ones itself.
 //!
 //! The patterns are a convenience for the user, NOT a security boundary: a command can hide what it
-//! does (`cat < .env`, a script that pushes). The user's hooks and deny rules stay active.
+//! does (`cat < .env`, a script that pushes). The user's hooks and deny rules stay active, except
+//! for a worker started with [`crate::NARROW_FLAGS`]: it gets [`deny_rules`] in their place.
 
 use serde_json::Value;
 
@@ -109,6 +110,31 @@ pub fn ask_rules() -> Vec<String> {
         // conductor's own are refused.
         .chain(EDIT_TOOLS.map(str::to_owned))
         .collect()
+}
+
+/// What is never run, whoever asks: it throws away work no one can get back.
+const NEVER: [&str; 10] = [
+    "git reset --hard*",
+    "git * reset --hard*",
+    "git clean *",
+    "git stash*",
+    "git checkout -- *",
+    "git restore *",
+    "git push --force*",
+    "git push -f*",
+    "git branch -D *",
+    "git worktree remove --force*",
+];
+/// Key files are never read.
+const NEVER_READ: [&str; 3] = ["Read(//**/*.pem)", "Read(//**/*.key)", "Read(//**/id_rsa*)"];
+
+/// `deny` rules for `--settings`.
+#[must_use]
+pub fn deny_rules() -> Vec<String> {
+    let shells = SHELL_TOOLS
+        .iter()
+        .flat_map(|tool| NEVER.map(|rule| format!("{tool}({rule})")));
+    shells.chain(NEVER_READ.map(str::to_owned)).collect()
 }
 
 /// Whether nothing but the CLI's defaults and this app's `ask` rules made it a question.

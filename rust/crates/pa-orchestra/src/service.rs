@@ -27,13 +27,14 @@ use crate::conductor::{
 };
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
+use crate::copies;
 use crate::defaults;
 use crate::git;
 use crate::job::Made;
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::store::{Content, Store};
-use crate::wire::{App, Command, Engine, Orchestra, ServerMessage};
+use crate::wire::{App, Command, Engine, Orchestra, Role, ServerMessage};
 
 #[derive(Debug, Clone, Copy)]
 struct Memory {
@@ -163,6 +164,34 @@ impl State {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The app's copies of session files, beside the conductors.
+const COPIES: &str = "sessions";
+
+/// Claude Code's folder for an account: the chosen one, else its standard one.
+fn claude_home(account: Option<&str>) -> Option<PathBuf> {
+    let set = account.map(OsString::from);
+    let set = set.or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR"));
+    set.map(PathBuf::from).or_else(|| {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        home.map(|home| Path::new(&home).join(".claude"))
+    })
+}
+
+/// The user's settings are left out only when they hold nothing a program needs to reach the
+/// model: a proxy, a key helper.
+fn may_narrow(account: Option<&str>) -> bool {
+    let file = claude_home(account).map(|home| home.join("settings.json"));
+    let Some(text) = file.and_then(|file| std::fs::read(file).ok()) else {
+        return true;
+    };
+    let settings = serde_json::from_slice::<serde_json::Value>(&text).ok();
+    settings.is_some_and(|settings| {
+        ["env", "apiKeyHelper"]
+            .iter()
+            .all(|key| settings.get(key).is_none())
+    })
 }
 
 fn now_ms() -> i64 {
@@ -1003,6 +1032,7 @@ impl Service {
     fn carry_out(self: &Arc<Self>, state: &mut State, id: &str, effect: Effect) {
         match effect {
             Effect::Notes { text } => {
+                self.copy_session(state, id);
                 // Small and on this disk: written where it is asked for, before the session goes.
                 let file = self.notebook(id);
                 let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
@@ -1095,6 +1125,11 @@ impl Service {
         if matches!(program, Program::Claude { .. }) && conductor.role().is_none() {
             extra_args.extend(self.mail_argument(id));
         }
+        let worker = conductor.role() == Some(Role::Worker);
+        let narrow = match &program {
+            Program::Claude { account, .. } => worker && may_narrow(account.as_deref()),
+            Program::Omp { .. } => false,
+        };
         let launch = Launch {
             program,
             folder,
@@ -1106,7 +1141,14 @@ impl Service {
             added,
             worktree: conductor.worktree().cloned(),
             denied,
+            narrow,
         };
+        if let (Some(session), Program::Claude { account, .. }) = (&launch.resume, &launch.program)
+            && let Some(home) = claude_home(account.as_deref())
+        {
+            let folder = launch.folder.to_string_lossy();
+            copies::restore(&home, &folder, session, &self.beside(COPIES));
+        }
         // One process per conversation: the new one waits for the end of the old one.
         let previous = state.processes.remove(id).map(Handle::into_task);
         let service = Arc::clone(self);
@@ -1114,6 +1156,24 @@ impl Service {
         Some(Handle::start(generation, launch, previous, move |event| {
             service.on_event(&id, generation, &event);
         }))
+    }
+
+    /// Keeps the app's own copy of a conductor's session file, as it is now.
+    fn copy_session(&self, state: &mut State, id: &str) {
+        let Some(conductor) = state.find(id) else {
+            return;
+        };
+        let claude = conductor.engine() == Engine::Claude;
+        let home = claude_home(conductor.account_dir());
+        let (Some(session), Some(home), true) = (conductor.session(), home, claude) else {
+            return;
+        };
+        let (session, folder) = (session.to_owned(), conductor.folder().to_owned());
+        let into = self.beside(COPIES);
+        // It can be many megabytes: not on the thread that holds the state.
+        tokio::task::spawn_blocking(move || {
+            copies::keep(&home, &folder, &session, &into, copies::CAP);
+        });
     }
 
     fn on_event(self: &Arc<Self>, id: &str, generation: u64, event: &Event<'_>) {
@@ -1139,6 +1199,10 @@ impl Service {
             }
             Ok(effects)
         });
+        // Its session file is whole once the program is gone.
+        if matches!(event, Event::Exited(_)) {
+            self.copy_session(&mut lock(&self.state), id);
+        }
     }
 
     /// Read outside the lock: two or three small files.
@@ -1529,5 +1593,26 @@ mod awake_tests {
         assert_eq!(held.get(), 1);
         awake.set(false, take);
         assert_eq!(held.get(), 0);
+    }
+}
+
+#[cfg(test)]
+mod narrow_tests {
+    use super::may_narrow;
+
+    #[test]
+    fn settings_that_reach_the_model_keep_a_start_whole() {
+        let dir = std::env::temp_dir().join(format!("pa-narrow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let account = dir.to_string_lossy().into_owned();
+        let with = |text: &str| {
+            std::fs::write(dir.join("settings.json"), text).unwrap();
+            may_narrow(Some(&account))
+        };
+        assert!(with(r#"{ "theme": "dark", "hooks": {} }"#));
+        assert!(!with(r#"{ "env": { "HTTPS_PROXY": "x" } }"#));
+        assert!(!with(r#"{ "apiKeyHelper": "x" }"#));
+        assert!(!with("not json"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
