@@ -155,6 +155,8 @@ fn sent(folder: &str, job: &str, machine: &str) -> Part {
         session: None,
         resume: false,
         earlier: Vec::new(),
+        queued: false,
+        held: false,
     }
 }
 
@@ -384,28 +386,193 @@ async fn each_part_of_a_workspace_is_pushed_from_the_repository_of_its_app() {
 }
 
 /// Workers run on this computer; they are not sent elsewhere as a part is.
+/// A project's worker is placed like any other part.
 #[tokio::test]
-async fn a_part_for_a_worker_stays_on_this_computer() {
+async fn a_workers_first_work_goes_where_the_mode_says() {
+    let cases = [
+        (Some("cloud"), Some("danh3")),
+        (Some("danh3"), Some("danh3")),
+        (None, Some("danh3")),
+        (Some("home"), None),
+    ];
+    for (mode, expected) in cases {
+        let (root, _origin, orchestra) = project();
+        let file = root.join("orchestra.json");
+        let mut saved = planned(&orchestra.folder);
+        saved["orchestras"][0]["plan"]["parts"][0]["to"] = json!("Backend");
+        if let Some(mode) = mode {
+            saved["orchestras"][0]["mode"] = json!(mode);
+        }
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let service = Service::start(config(file)).await.unwrap();
+        service.keep_head(root.join("head")).await.unwrap();
+        let fake = Arc::new(Fake::default());
+        *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+        switch_on(&root, &["danh3"]);
+        let parts = Parts::new(root.join("remote.json"));
+        let routes = routes_over(&root, &service, &fake, parts);
+        let preview = routes.preview(ask("o1")).await.unwrap();
+        let group = &preview.groups[0];
+        assert_eq!(
+            group.machine.as_deref(),
+            expected,
+            "{mode:?} {}",
+            group.reason
+        );
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// The head only directs: what it gives a project stays here.
+#[tokio::test]
+async fn a_part_the_head_gives_a_project_stays_on_this_computer() {
     let (root, _origin, orchestra) = project();
     let file = root.join("orchestra.json");
     let mut saved = planned(&orchestra.folder);
-    saved["orchestras"][0]["plan"]["parts"][0]["to"] = json!("Backend");
+    let mut head = saved["orchestras"][0].clone();
+    head["id"] = json!("h");
+    head["name"] = json!("Tổng");
+    head["lead"] = json!(true);
+    head["mode"] = json!("cloud");
+    head["plan"]["parts"][0]["to"] = json!("Cáo");
+    saved["orchestras"][0] = json!({ "id": "o1", "name": "Cáo", "folder": orchestra.folder,
+        "look": 0, "session": null, "next": 1, "jobs": [], "chat": [], "below": "h" });
+    saved["orchestras"].as_array_mut().unwrap().push(head);
     std::fs::write(&file, saved.to_string()).unwrap();
     let service = Service::start(config(file)).await.unwrap();
-    service.keep_head(root.join("head")).await.unwrap();
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
     switch_on(&root, &["danh3"]);
-    let parts = Parts::new(root.join("remote.json"));
-    let routes = routes_over(&root, &service, &fake, parts);
-    let preview = routes.preview(ask("o1")).await.unwrap();
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let preview = routes.preview(ask("h")).await.unwrap();
     assert_eq!(
         preview.groups[0].machine, None,
-        "{:?}",
+        "{}",
         preview.groups[0].reason
     );
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Its card says where it is, and no program of it is started here.
+#[tokio::test]
+async fn a_new_worker_on_a_machine_is_in_the_tree_and_not_started_here() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let worker = service.orchestra(&worker_of(&service)).unwrap();
+    assert_eq!(worker.machine.as_deref(), Some("danh3"));
+    assert_eq!(worker.state, pa_orchestra::wire::OrchestraState::Running);
+    // "no-such-program" is this computer's: starting it would have said so.
+    assert_eq!(worker.error, None);
+    finish_with_notes(&fake);
+    routes.follow().await;
+    let worker = service.orchestra(&worker_of(&service)).unwrap();
+    assert_eq!(worker.machine, None);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// New work for one that runs on a machine waits its turn and goes into the same session.
+#[tokio::test]
+async fn a_busy_worker_on_a_machine_is_never_started_twice() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    switch_on(&root, &["danh3", "danh4"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let first = last_task(&fake);
+    service.shutdown().await;
+    drop((routes, service));
+
+    let service = worker_plan(&root, &orchestra.folder, "p2", "j5").await;
+    held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups[0].machine.as_deref(), Some("danh3"));
+    press_on(&routes, "p2", "j5", "danh3").await;
+    assert_eq!(fake.count("createTask"), 1, "it waits its turn");
+    finish_with_notes(&fake);
+    routes.follow().await;
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 2);
+    let again = last_task(&fake);
+    assert_eq!(again[2], first[2]);
+    assert_eq!(again[6], json!({ "id": first[6]["id"], "resume": true }));
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Two parts of one press for one worker: one session, the second after the first.
+#[tokio::test]
+async fn two_parts_of_one_press_for_a_worker_do_not_run_it_twice() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    let mut saved = planned(&orchestra.folder);
+    let job = |id: &str| json!({ "id": id, "title": id, "after": [], "state": "wait", "tail": [] });
+    let part = |id: &str| {
+        json!({ "jobId": id, "title": id, "to": "Backend", "after": [], "files": [],
+            "heavy": false, "home": false, "task": "Làm sổ" })
+    };
+    saved["orchestras"][0]["jobs"] = json!([job("j4"), job("j5")]);
+    saved["orchestras"][0]["plan"] = json!({ "planId": "p1", "parts": [part("j4"), part("j5")] });
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    service.keep_head(root.join("head")).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    switch_on(&root, &["danh3", "danh4"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": "p1",
+        "machines": { "j4": "danh3", "j5": "danh3" }, "seen": preview.seen }))
+    .unwrap();
+    routes.run(run).await.unwrap();
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 1, "one at a time");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A press at the head covers the plan below, but not a push: that is listed and asked.
+#[tokio::test]
+async fn a_plan_from_above_goes_to_the_cloud_and_still_asks_before_a_push() {
+    for (mode, on) in [("cloud", true), ("cloud", false)] {
+        let (root, _origin, orchestra) = project();
+        let file = root.join("orchestra.json");
+        let mut saved = planned(&orchestra.folder);
+        saved["orchestras"][0]["mode"] = json!(mode);
+        saved["orchestras"][0]["plan"]["parts"][0]["to"] = json!("Backend");
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let service = Service::start(config(file)).await.unwrap();
+        service.keep_head(root.join("head")).await.unwrap();
+        let fake = Arc::new(Fake::default());
+        *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+        switch_on(&root, if on { &["danh3"] } else { &[] });
+        let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+        routes.run_below("o1").await;
+        let after = service.orchestra("o1").unwrap();
+        if on {
+            assert_eq!(after.plan, None, "covered by the press above");
+            assert_eq!(after.jobs.iter().filter(|j| j.machine.is_some()).count(), 1);
+            routes.follow().await;
+            assert_eq!(fake.count("createTask"), 0, "nothing before the consent");
+            let after = service.orchestra("o1").unwrap();
+            assert!(after.jobs.iter().any(|j| j.consent.is_some()));
+        } else {
+            assert!(after.plan.is_some(), "it waits, never quietly at home");
+        }
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 /// What the app does not know about is left alone: a lost list of conductors must not close

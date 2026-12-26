@@ -174,6 +174,8 @@ impl Lab {
             session: None,
             resume: false,
             earlier: Vec::new(),
+            queued: false,
+            held: false,
         }
     }
 

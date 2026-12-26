@@ -29,6 +29,7 @@ const MAX_LINES: usize = 50;
 
 const TOGETHER: &str = "Dừng cùng nhóm: một phiên làm chung các phần này";
 const WAITING: &str = "Đợi máy còn chỗ";
+const ITS_TURN: &str = "Thợ đang làm việc trước, xếp sau";
 const ASLEEP: &str = "Chưa rõ: máy đang im lặng";
 const MOVED: &str = "Máy cũ đã tắt, chuyển sang máy này";
 const ELSEWHERE: &str = "Địa chỉ origin đã đổi từ lúc bấm Chạy";
@@ -111,6 +112,12 @@ pub(super) struct Part {
     pub(super) session: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) resume: bool,
+    /// It comes after work of the same worker, which is never started twice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) queued: bool,
+    /// Its turn has not come, as of this look.
+    #[serde(skip)]
+    pub(super) held: bool,
     /// Branches that earlier parts in the same folder pushed, with their commit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) earlier: Vec<(String, String)>,
@@ -426,6 +433,7 @@ impl Parts {
                     continue;
                 };
                 let slots = slots();
+                part.held = part.stage == Stage::Waiting && part.queued && !self.turn(&mut part);
                 let before = part.clone();
                 let started_from = part.stage;
                 let ready = &self.ready;
@@ -472,6 +480,28 @@ impl Parts {
         tidied
     }
 
+    /// Whether a queued part may start: nothing of its worker before it still runs or has a
+    /// session to be closed. What is over in the same folder is then its own: the records go and
+    /// their branches are removed with it.
+    fn turn(&self, part: &mut Part) -> bool {
+        let mut all = lock(&self.all);
+        let own = part.key();
+        let theirs = |one: &&Part| one.worker == part.worker && one.key() != own;
+        let mut before = all.iter().take_while(|one| one.key() != own).filter(theirs);
+        if before.any(|one| one.stage != Stage::Over || !one.left_behind.is_empty()) {
+            return false;
+        }
+        let same =
+            |one: &Part| one.key() != own && one.machine == part.machine && one.slug == part.slug;
+        let over: Vec<Part> = all.iter().filter(|one| same(one)).cloned().collect();
+        all.retain(|one| !same(one));
+        for one in over {
+            part.earlier.extend(one.earlier);
+            part.earlier.push((one.branch, one.head));
+        }
+        true
+    }
+
     /// A worker's session is there now: its next work goes back to it.
     fn keep_home(&self, part: &Part) {
         let (Some(worker), Some(session)) = (&part.worker, &part.session) else {
@@ -485,6 +515,18 @@ impl Parts {
             back: part.back(),
         };
         self.homes.keep(worker, home);
+    }
+
+    /// The machine, task and session of what this worker runs or is about to run.
+    pub(super) fn live_of(&self, worker: &str) -> Option<(String, String, String)> {
+        let all = lock(&self.all);
+        let live = all
+            .iter()
+            .find(|part| part.worker.as_deref() == Some(worker) && part.stage != Stage::Over);
+        live.and_then(|part| {
+            let session = part.session.clone()?;
+            Some((part.machine.clone(), part.slug.clone(), session))
+        })
     }
 
     /// Takes the folder of an earlier part for a new one: its records go, and the branches they
@@ -881,9 +923,16 @@ async fn start(
     listing: &[Value],
     count: u32,
 ) -> Option<Update> {
+    if part.held {
+        return Some(part.update(JobState::Wait, Some(ITS_TURN)));
+    }
     // Started already, by a call that seemed to fail or before a close: followed, not made twice.
     let there = awake(listing, &part.machine).filter(|_| !twin(listing, &part.machine));
     if there.is_some_and(|entry| has_session(entry, &part.slug)) {
+        // The listing still shows the work before this one, under the same name.
+        if part.queued && !part.pushed {
+            return Some(part.update(JobState::Wait, Some(ITS_TURN)));
+        }
         part.pushed = true;
         part.stage = Stage::Running;
         part.since = now_ms().ceil();

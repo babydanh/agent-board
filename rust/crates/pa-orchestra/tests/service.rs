@@ -1408,6 +1408,70 @@ async fn one_press_at_the_head_runs_through_a_project_to_its_worker_and_back() {
     lab.end().await;
 }
 
+/// The same chain with the worker on a machine: the router takes the project's plan, and the end
+/// still climbs to the head.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_on_a_machine_reports_up_the_tree_when_it_is_done_there() {
+    let lab = Lab::new(LONG).await;
+    lab.service.route_with(Box::new(|_| true));
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let head = lab.service.orchestras();
+    let head = head.iter().find(|o| o.role.is_some()).unwrap().id.clone();
+    lab.tell(&head, planning("Cáo", "PLAN App|ECHO xong màn hình"))
+        .await;
+    lab.press(&head).await;
+    let all = lab
+        .all("the plan below", |all| {
+            all.iter().any(|o| o.id == "o1" && o.plan.is_some())
+        })
+        .await;
+    let plan = all
+        .iter()
+        .find(|o| o.id == "o1")
+        .unwrap()
+        .plan
+        .clone()
+        .unwrap();
+    let job = plan.parts[0].job_id.clone();
+    let away = [(job.clone(), "danh3".to_owned(), "Cloud trước".to_owned())];
+    lab.service
+        .approve_plan(
+            "o1",
+            &plan.plan_id,
+            &away,
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+    let all = lab
+        .all("the worker elsewhere", |all| {
+            workers(all).iter().any(|w| w.machine.is_some())
+        })
+        .await;
+    // Nothing of it was started here, and nothing is reported before it is done there.
+    assert!(!reported(&all, &head, "Đã nhận"), "{all:#?}");
+    let before = lab.noted("argv.log").len();
+    assert!(lab.service.remote_update(
+        "o1",
+        &RemoteUpdate {
+            job_ids: vec![job],
+            machine: "danh3".to_owned(),
+            state: JobState::Done,
+            reason: None,
+            branch: Some("cloud/danh3-viec".to_owned()),
+            consent: None,
+            lines: vec!["xong màn hình".to_owned()],
+            changes: None,
+            silent: false,
+        }
+    ));
+    lab.all("the report at the head", |all| {
+        reported(all, &head, "Đã nhận")
+    })
+    .await;
+    assert!(lab.noted("argv.log").len() >= before);
+    lab.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn saved_notes_go_into_the_next_session_and_outlive_the_app() {
     let mut lab = Lab::new(Duration::from_millis(200)).await;

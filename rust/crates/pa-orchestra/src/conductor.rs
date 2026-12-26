@@ -135,6 +135,14 @@ const CHECKER_WORDS: [&str; 2] = ["review", "reviewer"];
 const CHECKER_WHOLE: [&str; 2] = ["test", "tester"];
 /// A conductor saved while it was on work from above: that work is over.
 const INTERRUPTED: &str = "Bị dừng vì app đóng";
+/// Work of a worker on another machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Elsewhere {
+    pub(crate) machine: String,
+    /// None named is unknown.
+    pub(crate) files: Vec<String>,
+}
+
 /// What `orchestra.json` keeps of a conductor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
@@ -185,6 +193,12 @@ pub struct Saved {
     rules: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files_below: BTreeMap<String, Vec<String>>,
+    /// The worker of each job here that went to another machine.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    away: BTreeMap<String, String>,
+    /// For a worker: the machine that has its work, and the files that work changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elsewhere: Option<Elsewhere>,
     /// By job given below, when it counts as done and the command that proves it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terms: BTreeMap<String, assign::Terms>,
@@ -278,6 +292,8 @@ pub struct Conductor {
     tools: Option<Vec<String>>,
     role: Option<Role>,
     inbox: Vec<Work>,
+    away: BTreeMap<String, String>,
+    elsewhere: Option<Elsewhere>,
     /// The files each job given below named, by job.
     rules: Option<String>,
     files_below: BTreeMap<String, Vec<String>>,
@@ -346,6 +362,8 @@ impl Conductor {
             rules: None,
             tree: None,
             doing: None,
+            away: BTreeMap::new(),
+            elsewhere: None,
             waiting: None,
             old: Vec::new(),
         })
@@ -405,6 +423,63 @@ impl Conductor {
         self.model = Some(WORKER_MODEL.to_owned());
         self.apps = Some(Vec::new());
         self.set_parent(project);
+    }
+
+    /// A job here went to another machine with this worker.
+    pub(crate) fn set_away(&mut self, job: &str, worker: &str, files: &[String]) {
+        self.away.insert(job.to_owned(), worker.to_owned());
+        self.files_below.insert(job.to_owned(), files.to_vec());
+        self.changed();
+    }
+
+    /// By job, the worker that has it elsewhere.
+    pub(crate) fn away(&self) -> &BTreeMap<String, String> {
+        &self.away
+    }
+
+    /// Whether any of its jobs still is on another machine.
+    pub(crate) fn waits_elsewhere(&self) -> bool {
+        let mut jobs = self.jobs.iter();
+        jobs.any(|job| job.wire.machine.is_some() && !job.over())
+    }
+
+    /// The machine and files of what `worker` has elsewhere, among the jobs here.
+    pub(crate) fn held_away(&self, worker: &str) -> Option<Elsewhere> {
+        let theirs = self.jobs.iter().filter(|job| {
+            !job.over() && self.away.get(&job.wire.id).is_some_and(|one| one == worker)
+        });
+        let mut found: Option<Elsewhere> = None;
+        let mut unknown = false;
+        for job in theirs {
+            let Some(machine) = &job.wire.machine else {
+                continue;
+            };
+            let files = self.files_below.get(&job.wire.id);
+            unknown |= files.is_none_or(Vec::is_empty);
+            let held = found.get_or_insert_with(|| Elsewhere {
+                machine: machine.clone(),
+                files: Vec::new(),
+            });
+            held.files.extend(files.into_iter().flatten().cloned());
+        }
+        if unknown && let Some(held) = &mut found {
+            held.files.clear();
+        }
+        found
+    }
+
+    /// What a worker has on another machine now.
+    pub(crate) fn set_elsewhere(&mut self, elsewhere: Option<Elsewhere>) -> bool {
+        if self.elsewhere == elsewhere {
+            return false;
+        }
+        self.elsewhere = elsewhere;
+        self.changed();
+        true
+    }
+
+    pub(crate) fn is_elsewhere(&self) -> bool {
+        self.elsewhere.is_some()
     }
 
     /// Gives a worker a worktree of its own, made before its program first starts.
@@ -671,6 +746,8 @@ impl Conductor {
             rules: saved.rules,
             tree: saved.tree,
             doing: saved.doing,
+            away: saved.away,
+            elsewhere: saved.elsewhere,
             apps: saved.apps,
             parent: saved.below,
         }
@@ -708,6 +785,8 @@ impl Conductor {
             tree: self.tree.clone(),
             rules: self.rules.clone(),
             doing: self.doing.clone(),
+            away: self.away.clone(),
+            elsewhere: self.elsewhere.clone(),
             waiting: self.consent.keeping(&self.queued),
             old: self.old.clone(),
         }
@@ -936,7 +1015,7 @@ impl Conductor {
                 id: one.name.clone(),
                 name: one.name.clone(),
             }),
-            machine: None,
+            machine: self.elsewhere.as_ref().map(|one| one.machine.clone()),
             mode: self.mode.clone(),
             model: self.model.clone(),
             tools: self.tools.clone(),
@@ -983,7 +1062,7 @@ impl Conductor {
         let waits = !self.asks.is_empty() || !self.held.is_empty();
         if waits || (self.consent.pending().is_some() && !busy) {
             OrchestraState::Asking
-        } else if self.is_active() {
+        } else if self.is_active() || self.elsewhere.is_some() {
             OrchestraState::Running
         } else if self.signed_out {
             OrchestraState::SignedOut

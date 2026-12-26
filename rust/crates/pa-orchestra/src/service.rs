@@ -107,6 +107,17 @@ const NOT_A_REPOSITORY: &str = "Thư mục này không phải một kho git";
 const SAME_APP: &str = "Hai app trùng tên";
 const HEAD_HAS_PROJECTS: &str = "Còn dự án bên dưới: xoá các dự án trước";
 
+/// Whether a plan from above is somebody else's to press; see [`Service::route_with`].
+pub type Router = Box<dyn Fn(&Orchestra) -> bool + Send + Sync>;
+
+struct Placer(Router);
+
+impl std::fmt::Debug for Placer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Placer")
+    }
+}
+
 /// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
 #[derive(Debug)]
 pub struct Service {
@@ -123,6 +134,8 @@ pub struct Service {
     changes: watch::Sender<u64>,
     /// Something is worth saving.
     unsaved: Notify,
+    /// Places a plan from above that may leave this computer.
+    router: OnceLock<Placer>,
     /// The switch "keep the computer awake".
     keep_awake: AtomicBool,
     /// The switch "ask before splitting work".
@@ -230,6 +243,7 @@ impl Service {
             opened.await.map_err(io::Error::other).flatten()?;
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
         let service = Arc::new(Self {
+            router: OnceLock::new(),
             keep_awake: AtomicBool::new(switches.keep_awake),
             ask_plan: AtomicBool::new(switches.ask_plan),
             home_limit: AtomicU32::new(u32::MAX),
@@ -630,6 +644,31 @@ impl Service {
         self.create(name, folder, taken).await
     }
 
+    /// `router` takes a plan from above that may run on a machine; it answers `true` when it
+    /// will press it, or leave it to the user. It is called while the conductors are held.
+    pub fn route_with(&self, router: Router) {
+        let _ = self.router.set(Placer(router));
+    }
+
+    fn routed(&self, state: &mut State, id: &str) -> bool {
+        let Some(Placer(router)) = self.router.get() else {
+            return false;
+        };
+        let above = state
+            .find(id)
+            .filter(|one| one.plan_from_above().is_some())
+            .map(|one| one.view());
+        above.is_some_and(|orchestra| router(&orchestra))
+    }
+
+    /// By job of `id`, the worker that has it on another machine.
+    #[must_use]
+    pub fn workers_away(&self, id: &str) -> BTreeMap<String, String> {
+        let mut state = lock(&self.state);
+        let found = state.find(id).map(|one| one.away().clone());
+        found.unwrap_or_default()
+    }
+
     /// The user pressed run; see [`Conductor::approve`].
     ///
     /// # Errors
@@ -1000,7 +1039,9 @@ impl Service {
         for effect in effects {
             self.carry_out(&mut state, id, effect);
         }
-        if let Some(effects) = tree::press_below(&mut state, id) {
+        if !self.routed(&mut state, id)
+            && let Some(effects) = tree::press_below(&mut state, id)
+        {
             for effect in effects {
                 self.carry_out(&mut state, id, effect);
             }

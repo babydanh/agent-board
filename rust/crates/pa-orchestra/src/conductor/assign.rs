@@ -265,6 +265,9 @@ impl Conductor {
 
     /// The files of the work it holds: `None` when it is free. An empty list is unknown.
     pub(crate) fn work_files(&self) -> Option<Vec<String>> {
+        if let Some(there) = &self.elsewhere {
+            return Some(there.files.clone());
+        }
         if self.doing.is_none() && self.inbox.is_empty() && self.is_free() {
             return None;
         }
@@ -278,7 +281,9 @@ impl Conductor {
 
     /// Starts the next waiting work, if it is free.
     pub fn next_work(&mut self, now: i64) -> Option<(Work, Vec<Effect>)> {
-        if self.doing.is_some() || self.inbox.is_empty() || !self.is_free() {
+        // One at work on another machine is not started here beside itself.
+        let taken = self.doing.is_some() || self.elsewhere.is_some();
+        if taken || self.inbox.is_empty() || !self.is_free() {
             return None;
         }
         let mut work = self.inbox.remove(0);
@@ -359,7 +364,7 @@ impl Conductor {
 
     /// The work under way once it is over, with its report: `Err` when it did not end well.
     pub fn finished_work(&mut self) -> Option<(Work, Result<String, String>)> {
-        if !self.is_free() {
+        if !self.is_free() || self.waits_elsewhere() {
             return None;
         }
         let work = self.doing.take()?;

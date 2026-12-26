@@ -132,7 +132,7 @@ fn main() {
 fn told(word: &str) {
     match word {
         // A press, and what came back.
-        "Người" | "Thợ" | "Con" => say("Đã nhận"),
+        "Người" | "Thợ" | "Con" | "Các" => say("Đã nhận"),
         "/compact" => {}
         // Asked for its notes before a new session.
         "Ghi" => say(concat!(

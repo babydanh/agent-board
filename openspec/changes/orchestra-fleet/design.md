@@ -97,7 +97,8 @@ store any key.
 
 ## A worker on another machine (12.6)
 
-Chosen without asking: a worker's first part stays here; the user sends it to a machine in the plan.
+A worker's part is placed like any other, from its first one (12.17, the user's "cloud first"):
+the mode, else the cloud when a machine is ready; only the head's parts to projects stay here.
 The app keeps, per worker, the machine, the task's name (its folder, so its path), the session
 number and the branch sent back (`workers.json` beside `remote.json`). The next part defaults there.
 The session number is chosen by the app (`cloud-giao --session`, `--resume`). A move for any reason
@@ -112,3 +113,15 @@ until that is written.
 - A session over 180k tokens in the middle of work gets `/compact`; one over 100k is turned into notes before other work, or after an hour at rest.
 - Copies: `sessions/<id>.jsonl.gz` in the app's data folder, mode 0600, 200 MB in all, oldest removed; written when a program ends and before notes drop a session; put back only when the original is gone.
 - Narrow start (workers on Claude only): `--setting-sources project,local --disable-slash-commands` with the app's own `ask` and `deny` rules. What it costs: a worker does not get the user's own hooks, permission rules, `~/.claude/CLAUDE.md` or skills. The rules match command text and are not a sandbox. Settings that hold `env` or `apiKeyHelper` keep the start whole. The guard test is `cargo test -p pa-orchestra --test guard -- --ignored` against the mock API.
+
+## A worker's first work goes to the cloud (12.17)
+
+Chosen without asking:
+- The project's plan made from work above is no longer run here by itself when a machine may take
+  it: the server routes it. What leaves this computer asks for its branch first, listed and pressed
+  by the user, so a chain with cloud work takes the press at Tổng plus the branch agreement.
+- Mode `cloud` or a machine's name with no machine usable: the plan stays waiting with its button.
+- New work for a worker already on a machine is queued behind it under the same name and session.
+  Words cannot be put into its running work there, so `add` and `urgent` queue too and the card says
+  "Thợ đang làm việc trước, xếp sau".
+

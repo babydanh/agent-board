@@ -26,6 +26,12 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
             continue;
         };
         if !here {
+            // A worker goes there; a project is never placed on a machine.
+            if state.find(&below).is_some_and(|one| one.is_worker())
+                && let Some(giver) = state.find(id)
+            {
+                giver.set_away(&part.job_id, &below, &part.files);
+            }
             continue;
         }
         let before = given.get(&below);
@@ -97,8 +103,10 @@ fn below(
     let workers = || state.conductors.iter().filter(|c| c.parent() == Some(id));
     if let Some(worker) = workers().find(named) {
         let worker = worker.id().to_owned();
-        // Elsewhere it takes no folder of this computer, so no second one is needed.
-        if !here {
+        // Elsewhere it takes no folder of this computer, so no second one is needed; one that
+        // is at work there already is treated as busy.
+        let away_busy = state.find(&worker).is_some_and(|one| one.is_elsewhere());
+        if !here && !away_busy {
             return Some(worker);
         }
         // Said to belong to what it is doing: no second worker is asked about.
@@ -128,9 +136,10 @@ impl Service {
     /// Takes back what is no longer wanted, takes reports up and starts what is due, until nothing
     /// more follows. `true` when anything did.
     pub(super) fn settle(self: &Arc<Self>, state: &mut State) -> bool {
-        let mut any = false;
+        let mut any = mark_elsewhere(state);
         while self.step_down(state) || self.step_up(state) {
             any = true;
+            mark_elsewhere(state);
         }
         if any {
             self.unsaved.notify_one();
@@ -248,6 +257,23 @@ impl Service {
         }
         did
     }
+}
+
+/// Writes on each worker what it has on another machine.
+fn mark_elsewhere(state: &mut State) -> bool {
+    let workers = state.conductors.iter().filter(|one| one.is_worker());
+    let held: Vec<_> = workers
+        .map(|worker| {
+            let mut givers = state.conductors.iter();
+            let held = givers.find_map(|giver| giver.held_away(worker.id()));
+            (worker.id().to_owned(), held)
+        })
+        .collect();
+    let mut changed = false;
+    for (id, held) in held {
+        changed |= state.find(&id).is_some_and(|one| one.set_elsewhere(held));
+    }
+    changed
 }
 
 const REMOVED: &str = "Người làm phần này đã bị xoá";
