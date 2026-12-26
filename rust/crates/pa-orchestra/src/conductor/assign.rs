@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::fields;
 use super::watch::Watch;
 use super::{Conductor, Effect};
 use crate::wire::LogKind;
@@ -29,6 +30,12 @@ pub struct Work {
     pub job: String,
     /// What to do.
     text: String,
+    /// When it counts as done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    done: String,
+    /// The report was already asked for again.
+    #[serde(default)]
+    asked_again: bool,
     /// The files it will change; none named is unknown.
     #[serde(default)]
     pub files: Vec<String>,
@@ -51,14 +58,28 @@ pub struct Due {
     pub work: Work,
 }
 
+impl Work {
+    /// What the one above asked for.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 impl Conductor {
     /// Gives a job to the conductor below named `to`; it starts after the press.
-    pub fn set_below(&mut self, job_id: &str, to: &str, files: &[String], check: &str) {
+    pub fn set_below(
+        &mut self,
+        job_id: &str,
+        to: &str,
+        files: &[String],
+        (done, check): (&str, &str),
+    ) {
         if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == job_id) {
             job.wire.to = Some(to.to_owned());
             self.files_below.insert(job_id.to_owned(), files.to_vec());
-            if !check.is_empty() {
-                self.checks.insert(job_id.to_owned(), check.to_owned());
+            if !done.is_empty() || !check.is_empty() {
+                let terms = (done.to_owned(), fields::command(check));
+                self.terms.insert(job_id.to_owned(), terms);
             }
             self.changed();
         }
@@ -81,12 +102,16 @@ impl Conductor {
                 && job.wire.after.iter().all(done)
         });
         let due = waiting.filter_map(|job| {
+            let terms = self.terms.get(&job.wire.id).cloned();
+            let (done, check) = terms.unwrap_or_default();
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
                 head: None,
                 broken: false,
-                check: self.checks.get(&job.wire.id).cloned().unwrap_or_default(),
+                done,
+                check,
+                asked_again: false,
                 files: self
                     .files_below
                     .get(&job.wire.id)
@@ -188,19 +213,61 @@ impl Conductor {
         self.doing = Some(work.clone());
         self.error = None;
         self.start_turn();
-        self.say(
-            ChatBody::User {
-                text: work.text.clone(),
-            },
-            now,
-        );
-        let line = json!({ "type": "user", "message": { "role": "user", "content": work.text } });
+        let told = self.told(&work);
+        self.say(ChatBody::User { text: told.clone() }, now);
+        let line = json!({ "type": "user", "message": { "role": "user", "content": told } });
         if self.is_checker() {
             effects = self.restart_at_rest();
             self.session = None;
         }
         effects.extend(self.deliver(line.to_string()));
         Some((work, effects))
+    }
+
+    /// The words it is given: with criteria, the fixed fields; one that checks gets no more.
+    fn told(&self, work: &Work) -> String {
+        if work.done.is_empty() {
+            return work.text.clone();
+        }
+        if !self.is_checker() {
+            return fields::hand_over(&work.text, &work.done, &work.check);
+        }
+        let commit = crate::git::head(Path::new(&self.folder));
+        fields::to_check(&work.done, commit.as_deref(), &work.check)
+    }
+
+    /// Its last words since it was asked.
+    fn last_words(&self) -> Option<String> {
+        let said = self.chat.iter().rev().map_while(|item| match &item.body {
+            ChatBody::User { .. } => None,
+            body => Some(body),
+        });
+        said.into_iter().find_map(|body| match body {
+            ChatBody::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    /// Sends back, at the end of a turn, what lacks a fixed field: a plan, or once a report.
+    pub(super) fn ask_for_missing(&mut self) -> Vec<Effect> {
+        let words = self.send_back.take().or_else(|| {
+            if !self.is_free() {
+                return None;
+            }
+            let work = self.doing.as_ref()?;
+            if work.done.is_empty() || work.asked_again || work.broken {
+                return None;
+            }
+            let words = fields::report_lacks(&self.last_words()?)?;
+            self.doing.as_mut()?.asked_again = true;
+            Some(words)
+        });
+        let Some(words) = words else {
+            return Vec::new();
+        };
+        self.changed();
+        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
+        self.deliver(line.to_string())
     }
 
     /// The work under way once it is over, with its report: `Err` when it did not end well.
@@ -213,16 +280,8 @@ impl Conductor {
         if let Some(error) = &self.error {
             return Some((work, Err(error.clone())));
         }
-        // The last words since it was asked.
-        let said = self.chat.iter().rev().map_while(|item| match &item.body {
-            ChatBody::User { .. } => None,
-            body => Some(body),
-        });
-        let words = said.into_iter().find_map(|body| match body {
-            ChatBody::Text { text } => Some(text.clone()),
-            _ => None,
-        });
-        let mut report = words
+        let mut report = self
+            .last_words()
             .filter(|_| !work.broken)
             .ok_or_else(|| STOPPED.to_owned());
         // Its word that it is done is not enough: the commit is looked for.

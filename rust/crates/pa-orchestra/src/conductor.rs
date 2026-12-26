@@ -21,8 +21,10 @@ use crate::{omp, permission, plan, prompt};
 mod assign;
 mod consent;
 mod memory;
+pub(crate) use memory::filtered;
 pub(crate) use memory::kept as kept_notes;
 pub use memory::{ask_notes_at_end, notes_in};
+mod fields;
 mod places;
 pub(crate) mod points;
 mod watch;
@@ -175,9 +177,9 @@ pub struct Saved {
     rules: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files_below: BTreeMap<String, Vec<String>>,
-    /// By job given below, the command that proves it.
+    /// By job given below, when it counts as done and the command that proves it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    checks: BTreeMap<String, String>,
+    terms: BTreeMap<String, (String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -273,7 +275,11 @@ pub struct Conductor {
     apps: Option<Vec<App>>,
     /// The head's id, set by the service.
     parent: Option<String>,
-    checks: BTreeMap<String, String>,
+    terms: BTreeMap<String, (String, String)>,
+    /// What is to be sent back to the program once its turn ends.
+    send_back: Option<String>,
+    /// Plans sent back in a row.
+    sent_back: u8,
     /// What is seen of the work under way.
     watch: watch::Watch,
     /// When the last answer ended.
@@ -323,7 +329,7 @@ impl Conductor {
             below: None,
             inbox: Vec::new(),
             files_below: BTreeMap::new(),
-            checks: BTreeMap::new(),
+            terms: BTreeMap::new(),
             rules: None,
             tree: None,
             doing: None,
@@ -643,7 +649,9 @@ impl Conductor {
             },
             inbox: saved.inbox,
             files_below: saved.files_below,
-            checks: saved.checks,
+            terms: saved.terms,
+            send_back: None,
+            sent_back: 0,
             watch: watch::Watch::default(),
             rested_at: None,
             rules: saved.rules,
@@ -681,7 +689,7 @@ impl Conductor {
             below: self.parent.clone().filter(|_| self.is_worker()),
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
-            checks: self.checks.clone(),
+            terms: self.terms.clone(),
             tree: self.tree.clone(),
             rules: self.rules.clone(),
             doing: self.doing.clone(),
@@ -1585,6 +1593,17 @@ impl Conductor {
 
     /// A new plan replaces what is left of the one before.
     fn on_plan(&mut self, planned: &[plan::Entry]) {
+        // One that gives to workers says when each part is done and how that is proven.
+        if self.role.is_none()
+            && self.parent.is_some()
+            && self.sent_back < fields::MAX_SENT_BACK
+            && let Some(words) = fields::lacking(planned)
+        {
+            self.sent_back += 1;
+            self.send_back = Some(words);
+            return;
+        }
+        self.sent_back = 0;
         self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
         let mut ids: HashMap<String, String> = HashMap::new();
         let mut jobs = Vec::new();
@@ -1751,7 +1770,10 @@ impl Conductor {
         }
         self.touch();
         let ok = event["is_error"] != true;
-        let notes = self.after_turn(ok, now);
+        let mut notes = self.after_turn(ok, now);
+        if ok && notes.is_empty() {
+            notes = self.ask_for_missing();
+        }
         if ok {
             self.error = None;
             self.signed_out = false;

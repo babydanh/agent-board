@@ -169,6 +169,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The app's copies of session files, beside the conductors.
 const COPIES: &str = "sessions";
+const RECORD: &str = "record";
 /// Characters of a commit that name it.
 const SHORT_COMMIT: usize = 8;
 
@@ -707,6 +708,7 @@ impl Service {
             return true;
         }
         if let Some(notes) = lines.iter().rev().find_map(|line| notes_in(line)) {
+            self.record(worker, "sổ", &notes);
             let written = self.write_notes(worker, &notes).is_ok();
             if written {
                 self.take_up(&mut lock(&self.state), worker, &notes);
@@ -759,6 +761,27 @@ impl Service {
             up = state
                 .find(&above)
                 .and_then(|one| one.parent().map(str::to_owned));
+        }
+    }
+
+    /// Adds to the original record of a conductor: what it was given, what it reported and what
+    /// it noted, kept outside every session. Only ever added to.
+    pub(super) fn record(&self, id: &str, kind: &str, text: &str) {
+        let file = self.beside(RECORD).join(format!("{id}.md"));
+        let text = crate::conductor::filtered(text);
+        let entry = format!("## {} {kind}\n{text}\n\n", points::date(now_ms()));
+        let added = || -> io::Result<()> {
+            if let Some(folder) = file.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            let mut options = File::options();
+            options.append(true).create(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            std::io::Write::write_all(&mut options.open(&file)?, entry.as_bytes())
+        };
+        if added().is_err() {
+            eprintln!("[Orchestra] could not add to a record");
         }
     }
 
@@ -1079,6 +1102,7 @@ impl Service {
                 self.copy_session(state, id);
                 // Small and on this disk: written where it is asked for, before the session goes.
                 let before = std::fs::read_to_string(self.notebook(id)).unwrap_or_default();
+                self.record(id, "sổ", &text);
                 let written = self.put_notes(id, &points::carried(&before, &text));
                 if written.is_ok() {
                     self.take_up(state, id, &text);

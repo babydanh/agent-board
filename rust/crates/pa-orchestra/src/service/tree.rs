@@ -36,7 +36,8 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
         };
         given.insert(below.clone(), files);
         if let Some(conductor) = state.find(id) {
-            conductor.set_below(&part.job_id, &below, &part.files, &part.check);
+            let terms = (part.done.as_str(), part.check.as_str());
+            conductor.set_below(&part.job_id, &below, &part.files, terms);
         }
     }
 }
@@ -109,6 +110,8 @@ impl Service {
             let Some((work, report)) = state.conductors[at].finished_work() else {
                 continue;
             };
+            let said = report.as_deref().unwrap_or_else(|why| why);
+            self.record(state.conductors[at].id(), "báo cáo", said);
             if let Some(giver) = state.find(&work.from) {
                 giver.reported(&work.job, &name, &report, now);
             }
@@ -183,6 +186,7 @@ impl Service {
             state.conductors[at].allow_spawn(live < most);
             if let Some((work, effects)) = state.conductors[at].next_work(now) {
                 did = true;
+                self.record(&id, "giao", work.text());
                 if let Some(giver) = state.find(&work.from) {
                     giver.started_below(&work.job, now);
                 }

@@ -74,14 +74,18 @@ pub const WITH_WORKERS: &str = "
 \"Web\", \"Kiểm thử\"), the same name for the same work as before, and a \"task\" that says all \
 the worker needs. The app makes a worker the first time a name is used, runs it after the user \
 presses run, and tells you what it reports. Always name in \"files\" what a part will change: with \
-that, work for a busy worker that touches nothing else runs beside it, else it waits its turn.
+that, work for a busy worker that touches nothing else runs beside it, else it waits its turn. \
+Give every part \"done\" (when it counts as done) and \"check\" (the one command whose exit code \
+proves it, or \"không\"): a plan without them comes back to you. A worker that only checks is told \
+nothing but these and the commit.
 ";
 
 /// What a worker is told instead.
 pub const WORKER: &str = "\
 You are a lasting worker of a project, in a small app. Do the work you are given yourself, in this \
 repository: change the code, run the check, commit. Then report in a few lines in the user's \
-language: what you changed, the check you ran and what it really printed, and what is left. \
+language under \"Đã làm:\", \"Đã kiểm:\" (the check you ran and what it really printed) and \
+\"Còn lại:\". \
 Before you push, deploy or merge, ask the user with AskUserQuestion. Never read or show secrets \
 (.env files, credentials) unless the user asks for it.
 ";

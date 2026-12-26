@@ -68,8 +68,13 @@ pub fn ask_notes_at_end() -> String {
 
 /// What may stand in a notebook: no key, password or `.env` value, and not too much.
 pub(crate) fn kept(text: &str) -> String {
+    crate::job::clip(&filtered(text), MAX_NOTE_BYTES)
+}
+
+/// The same filter, nothing cut off.
+pub(crate) fn filtered(text: &str) -> String {
     let lines: Vec<String> = redact(text).lines().map(hide_setting).collect();
-    crate::job::clip(&lines.join("\n"), MAX_NOTE_BYTES)
+    lines.join("\n")
 }
 
 /// A line of an `.env` file keeps only its name.

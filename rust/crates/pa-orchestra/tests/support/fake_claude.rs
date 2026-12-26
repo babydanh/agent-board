@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+#[expect(clippy::too_many_lines, reason = "one arm for each instruction")]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["--sleep"] {
@@ -39,6 +40,7 @@ fn main() {
     };
     let session = after("--session-id").or_else(|| after("--resume")).unwrap();
     let mut input = std::io::stdin().lock().lines();
+    let mut answered = String::new();
     while let Some(Ok(line)) = input.next() {
         let message: Value = serde_json::from_str(&line).unwrap();
         if message["type"] == "control_response" {
@@ -49,7 +51,22 @@ fn main() {
         let text = message["message"]["content"].as_str().unwrap().to_owned();
         let (word, rest) = text.split_once(' ').unwrap_or((&text, ""));
         match word {
-            "ECHO" => say(rest),
+            // Like a worker, it answers the task and not the fields written under it.
+            "ECHO" => {
+                let task = rest.split("\n\nTiêu chí xong:").next().unwrap_or(rest);
+                task.clone_into(&mut answered);
+                say(task);
+            }
+            // One that checks is given criteria only: it reports them.
+            "Soát," => {
+                let criteria = rest
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Tiêu chí: "));
+                criteria.unwrap_or_default().clone_into(&mut answered);
+                say(&answered);
+            }
+            // A report sent back for its fields: the same words again.
+            "(App)" => say(&answered),
             "REPLAY" => {
                 for line in std::fs::read_to_string(rest).unwrap().lines() {
                     println!("{line}");
@@ -101,8 +118,8 @@ fn main() {
             // Prints a plan of one part: "PLAN <to>|<task>".
             "PLAN" => {
                 let (to, task) = rest.split_once('|').unwrap();
-                let part =
-                    json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task }]);
+                let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task,
+                    "done": "xong việc", "check": "không" }]);
                 say(&format!("```plan\n{part}\n```"));
             }
             _ => told(word),

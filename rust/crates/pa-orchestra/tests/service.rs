@@ -1239,7 +1239,7 @@ async fn a_conductor_saved_before_there_were_apps_finds_them_at_start() {
 
 /// A message that makes the fake claude print a plan of one part.
 fn planning(to: &str, task: &str) -> String {
-    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task }]);
+    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "done": "xong việc", "check": "không", "task": task }]);
     format!("ECHO ```plan\n{part}\n```")
 }
 
@@ -1471,7 +1471,7 @@ async fn work_cut_off_by_closing_the_app_is_reported_once_and_not_sent_again() {
 }
 
 fn planning_files(to: &str, task: &str, files: &[&str]) -> String {
-    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task, "files": files }]);
+    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "done": "xong việc", "check": "không", "task": task, "files": files }]);
     format!("ECHO ```plan\n{part}\n```")
 }
 
@@ -1613,8 +1613,8 @@ async fn a_merged_second_worker_with_a_part_still_waiting_for_it_stays() {
     let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
     // A further part for the second one, after one the busy worker has not finished.
     let parts = json!([
-        { "id": "1", "title": "Trước", "after": [], "to": "Web", "files": ["src/a.ts"], "task": "ECHO trước" },
-        { "id": "2", "title": "Sau", "after": ["1"], "to": "Web 2", "files": ["src/c.ts"], "task": "ECHO sau" },
+        { "id": "1", "title": "Trước", "after": [], "to": "Web", "files": ["src/a.ts"], "done": "xong việc", "check": "không", "task": "ECHO trước" },
+        { "id": "2", "title": "Sau", "after": ["1"], "to": "Web 2", "files": ["src/c.ts"], "done": "xong việc", "check": "không", "task": "ECHO sau" },
     ]);
     lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
     lab.press("o1").await;
@@ -1750,8 +1750,10 @@ fn starts_told(lab: &Lab, words: &str) -> Vec<Value> {
 async fn the_levels_above_cannot_edit_a_worker_is_sonnet_and_a_checker_starts_anew() {
     let lab = Lab::new(LONG).await;
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
-    for (task, said) in [("ECHO một", "một"), ("ECHO hai", "hai")] {
-        lab.tell("o1", planning("Kiểm thử", task)).await;
+    for said in ["một", "hai"] {
+        let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": "Kiểm thử",
+            "task": "Soát bản sửa", "done": said, "check": "không" }]);
+        lab.tell("o1", format!("ECHO ```plan\n{part}\n```")).await;
         lab.press("o1").await;
         lab.all("the report", |all| {
             let project = all.iter().find(|o| o.id == "o1").unwrap();
@@ -1895,8 +1897,8 @@ async fn omp_is_told_what_the_user_forbids_too() {
 /// Two parts of one plan for two different workers.
 fn planning_two(one: (&str, &str), other: (&str, &str), after: &[&str]) -> String {
     let part = json!([
-        { "id": "1", "title": "Một", "after": [], "to": one.0, "task": one.1 },
-        { "id": "2", "title": "Hai", "after": after, "to": other.0, "task": other.1 },
+        { "id": "1", "title": "Một", "after": [], "to": one.0, "done": "xong việc", "check": "không", "task": one.1 },
+        { "id": "2", "title": "Hai", "after": after, "to": other.0, "done": "xong việc", "check": "không", "task": other.1 },
     ]);
     format!("ECHO ```plan\n{part}\n```")
 }
@@ -2021,7 +2023,8 @@ async fn a_workers_common_points_go_up_to_the_project_and_the_head() {
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
     lab.tell("o1", planning("Web", "ECHO xong")).await;
     lab.press("o1").await;
-    lab.all("a worker", |all| !workers(all).is_empty()).await;
+    lab.all("its report", |all| reported(all, "o1", "xong"))
+        .await;
     let all = lab.service.orchestras();
     let worker = workers(&all)[0].clone();
     let project = worker.parent.clone().unwrap();
@@ -2049,6 +2052,21 @@ async fn a_workers_common_points_go_up_to_the_project_and_the_head() {
     // Said again in other letters: one entry, not two.
     let again = notes("- cổng 3101  dành cho Backend");
     assert!(lab.service.bring_notes(&worker.id, &[again], None));
+
+    // The original record: every version as it was written, in order, never written over.
+    let record = lab
+        .root
+        .join("home")
+        .join("record")
+        .join(format!("{}.md", worker.id));
+    let record = std::fs::read_to_string(record).unwrap();
+    assert!(
+        record.contains("giao") && record.contains("báo cáo"),
+        "{record}"
+    );
+    assert_eq!(record.matches("Cổng 3101").count(), 1, "{record}");
+    assert_eq!(record.matches("cổng 3101").count(), 1, "{record}");
+    assert!(!record.contains("abc123"), "{record}");
 
     for id in [&project, &head] {
         let text = lab.service.read_notes(id).unwrap();
