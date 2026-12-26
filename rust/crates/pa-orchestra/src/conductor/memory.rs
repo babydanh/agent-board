@@ -45,6 +45,22 @@ fn notes_of(reply: &str) -> Result<String, String> {
     Ok(kept(body))
 }
 
+/// The notes block in what a session on another machine said, when it is whole.
+#[must_use]
+pub fn notes_in(said: &str) -> Option<String> {
+    notes_of(said).ok()
+}
+
+/// How a session on another machine is asked for its notes, with its last answer.
+#[must_use]
+pub fn ask_notes_at_end() -> String {
+    format!(
+        "Trong câu trả lời cuối, kèm đúng một khối {FENCE} … ``` là sổ nhớ của bạn, đủ các \
+         mục sau, mỗi điều kèm ngày và nguồn; không ghi khoá, mật khẩu hay nội dung .env:\n{}",
+        headings()
+    )
+}
+
 /// What may stand in a notebook: no key, password or `.env` value, and not too much.
 pub(crate) fn kept(text: &str) -> String {
     let lines: Vec<String> = redact(text).lines().map(hide_setting).collect();
@@ -160,12 +176,16 @@ impl Conductor {
     }
 }
 
-fn ask() -> String {
+fn headings() -> String {
     let headings: Vec<String> = SECTIONS.iter().map(|one| format!("## {one}")).collect();
+    headings.join("\n")
+}
+
+fn ask() -> String {
     format!(
         "Ghi sổ trước khi app mở phiên mới cho bạn. Trả lời đúng một khối {FENCE} … ``` với đủ \
          các mục sau, giữ nguyên văn số liệu, tên, lệnh; mỗi điều kèm ngày và nguồn (commit hay \
          việc); không ghi khoá, mật khẩu hay nội dung .env; không làm gì khác:\n{}",
-        headings.join("\n")
+        headings()
     )
 }

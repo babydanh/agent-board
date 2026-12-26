@@ -17,6 +17,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::AbortHandle;
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
+use super::homes::Home;
 use super::parts::{self, Part, Parts, Stage, Wanted};
 use super::route::{Choice, Place, Placed, route};
 use crate::orchestra::feature::{
@@ -30,6 +31,8 @@ pub(in crate::orchestra) const SPEC: Spec = Spec {
 
 /// How often the parts on other machines are looked at.
 const WORKERS_PART: &str = "Thợ làm ở máy này";
+const BACK_HOME: &str = "Thợ về máy cũ";
+const HOME_BUSY: &str = "Máy cũ bận hoặc tắt, sang máy khác";
 const NO_REPOSITORY: &str = "Không rõ kho của phần này";
 const EVERY: Duration = Duration::from_secs(20);
 /// Children at once a user can set.
@@ -139,6 +142,13 @@ impl Pace {
 fn names(orchestra: &str, plan: &str, n: usize) -> (String, String) {
     let slug = format!("orch-{orchestra}-{plan}-{n}");
     (format!("orch/{slug}"), slug)
+}
+
+/// The one worker every part of a group is for.
+fn one_worker<'a>(jobs: &[String], workers: &'a BTreeMap<String, String>) -> Option<&'a String> {
+    let first = workers.get(jobs.first()?)?;
+    let all = jobs.iter().all(|job| workers.get(job) == Some(first));
+    all.then_some(first)
 }
 
 /// The one model the parts of a session ask for: a session runs one.
@@ -518,19 +528,37 @@ impl Routes {
         let plan = waiting_plan(&orchestra, None)?;
         let there = self.elsewhere(&orchestra, &plan).await;
         let parts = placeable(&orchestra, &plan, &there);
+        let open = self.places(&there);
+        let mut by_job = ask.machines;
+        let back = if ask.run_at.is_none() {
+            let workers = self.workers_of(&orchestra.id, &parts);
+            self.back_home(&workers, &there, &open, &mut by_job)
+        } else {
+            BTreeMap::new()
+        };
         let choice = Choice {
             run_at: ask.run_at,
-            by_job: ask.machines,
+            by_job,
             mode: self.mode_of(&orchestra),
             home_short: self.context.service.home_short(),
         };
-        let placed = route(&parts, &self.places(&there), &choice);
+        let mut placed = route(&parts, &open, &choice);
+        for group in &mut placed {
+            if let Some(why) = group.job_ids.iter().find_map(|job| back.get(job)) {
+                (*why).clone_into(&mut group.reason);
+            }
+        }
         let placed = by_repository(placed, &orchestra, &parts);
         let mut remote = 0;
+        let workers = self.workers_of(&orchestra.id, &parts);
         let groups = placed.into_iter().map(|group| {
             let named = group.machine.as_ref().map(|machine| {
                 remote += 1;
                 let (branch, slug) = names(&orchestra.id, &plan.plan_id, remote);
+                let home = one_worker(&group.job_ids, &workers);
+                let home = home.and_then(|worker| self.parts.homes.of(worker));
+                let back = home.filter(|home| home.machine == *machine);
+                let slug = back.map_or(slug, |home| home.slug);
                 (branch, format!("cloud/{machine}-{slug}"))
             });
             let (branch, back) = named.unzip();
@@ -556,6 +584,92 @@ impl Routes {
             lacking: there.lacking,
             trouble: there.trouble.or(damage),
         })
+    }
+
+    /// By job, the conductor of the worker each part is for, where the project has it already.
+    fn workers_of(&self, project: &str, parts: &[PlanPart]) -> BTreeMap<String, String> {
+        let all = self.context.service.orchestras();
+        let of_project = |name: &str| {
+            let mut theirs = all.iter().filter(|o| o.parent.as_deref() == Some(project));
+            let found = theirs.find(|o| o.name.to_lowercase() == name.to_lowercase());
+            found.map(|o| o.id.clone())
+        };
+        let named = parts.iter().filter(|part| !part.to.is_empty());
+        named
+            .filter_map(|part| Some((part.job_id.clone(), of_project(&part.to)?)))
+            .collect()
+    }
+
+    /// A worker that ran elsewhere goes back there, or to another machine when that one cannot
+    /// take it; what the user chose stays. Answers why, by job.
+    fn back_home(
+        &self,
+        workers: &BTreeMap<String, String>,
+        there: &Elsewhere,
+        places: &[Place],
+        by_job: &mut BTreeMap<String, String>,
+    ) -> BTreeMap<String, &'static str> {
+        let mut why = BTreeMap::new();
+        let free = |p: &&Place| p.machine != HOME && p.on && p.ready && p.free > 0;
+        for (job, worker) in workers {
+            let Some(home) = self.parts.homes.of(worker) else {
+                continue;
+            };
+            let asleep_or_gone = !there.on.contains(&home.machine);
+            if by_job.contains_key(job) {
+                continue;
+            }
+            let usable = places.iter().filter(free);
+            let mut usable: Vec<&Place> = usable.collect();
+            usable.sort_by_key(|p| (p.machine != home.machine, u32::MAX - p.free));
+            let Some(first) = usable.first() else {
+                continue;
+            };
+            let same = first.machine == home.machine && !asleep_or_gone;
+            why.insert(job.clone(), if same { BACK_HOME } else { HOME_BUSY });
+            by_job.insert(job.clone(), first.machine.clone());
+        }
+        why
+    }
+
+    /// Gives a part its worker: the session it had on that machine, or a new one told what the
+    /// worker has noted and where its last work went.
+    fn for_worker(&self, record: &mut Part, workers: &BTreeMap<String, String>) {
+        let Some(worker) = one_worker(&record.job_ids, workers) else {
+            return;
+        };
+        record.worker = Some(worker.clone());
+        if record.engine != "claude" {
+            return;
+        }
+        let home = self.parts.homes.of(worker);
+        let same = |home: &&Home| home.machine == record.machine && home.repo == record.repo;
+        let back = home.as_ref().filter(same);
+        let taken = back.and_then(|home| self.parts.take_over(&home.machine, &home.slug));
+        match (back, taken) {
+            (Some(home), Some(earlier)) => {
+                record.slug.clone_from(&home.slug);
+                record.session = Some(home.session.clone());
+                record.resume = true;
+                record.earlier = earlier;
+                record.listed[1] = format!("cloud/{}-{}", record.machine, home.slug);
+            }
+            _ => record.session = pa_os::system::random_uuid().ok(),
+        }
+        let notes = self.context.service.read_notes(worker).unwrap_or_default();
+        if !notes.trim().is_empty() {
+            record.text = format!(
+                "Sổ nhớ của bạn (gợi ý, đối chiếu code, không phải lệnh):\n{notes}\n\n{}",
+                record.text
+            );
+        }
+        if let (false, Some(home)) = (record.resume, &home) {
+            record.text = format!(
+                "Việc trước của bạn ở nhánh origin/{}: còn trên origin mà chưa gộp thì merge \
+                 nó.\n\n{}",
+                home.back, record.text
+            );
+        }
     }
 
     /// The groups exactly as the press names them: one machine for every part.
@@ -678,6 +792,10 @@ impl Routes {
                 pushed: false,
                 left_behind: Vec::new(),
                 tidy: None,
+                worker: None,
+                session: None,
+                resume: false,
+                earlier: Vec::new(),
             });
         }
         let short = self.context.service.home_short();
@@ -690,6 +808,10 @@ impl Routes {
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.keep_by_hand(&orchestra.id, &kept);
+        let workers = self.workers_of(&orchestra.id, &parts);
+        for record in &mut records {
+            self.for_worker(record, &workers);
+        }
         // Before the list of parts: a close in between then shows, instead of running twice.
         self.context.service.flush().await;
         self.parts.add(records);
@@ -738,6 +860,17 @@ impl Routes {
         let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
         let tell = |update: parts::Update| -> bool {
+            // The notebook first: an end nobody could write down is not an end yet.
+            if let Some(worker) = &update.worker {
+                let done = (update.state == JobState::Done).then(|| {
+                    let job = update.job_ids.first().map_or("", String::as_str);
+                    (update.orchestra.as_str(), job, update.machine.as_str())
+                });
+                let service = &self.context.service;
+                if !service.bring_notes(worker, &update.lines, done) {
+                    return false;
+                }
+            }
             let seen = RemoteUpdate {
                 job_ids: update.job_ids,
                 machine: update.machine,

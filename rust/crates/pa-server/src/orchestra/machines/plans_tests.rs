@@ -151,6 +151,10 @@ fn sent(folder: &str, job: &str, machine: &str) -> Part {
         pushed: false,
         left_behind: Vec::new(),
         tidy: None,
+        worker: None,
+        session: None,
+        resume: false,
+        earlier: Vec::new(),
     }
 }
 
@@ -483,6 +487,170 @@ async fn a_card_for_another_machine_without_a_record_says_contact_was_lost() {
     assert_eq!(job("j3").state, pa_orchestra::wire::JobState::Failed);
     assert_eq!(job("j3").machine, None);
     assert!(job("j3").error.unwrap().contains("Mất liên lạc với danh4"));
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// One press of the waiting plan with its only part on `machine`, then one look.
+async fn press_on(routes: &Routes, plan: &str, job: &str, machine: &str) {
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": plan,
+        "machines": { job: machine }, "seen": preview.seen }))
+    .unwrap();
+    routes.run(run).await.unwrap();
+    routes.follow().await;
+}
+
+/// The arguments of the last session asked for.
+fn last_task(fake: &Fake) -> Value {
+    let calls = held(&fake.calls);
+    let found = calls.iter().rfind(|(name, _)| *name == "createTask");
+    found.expect("a session was asked for").1.clone()
+}
+
+/// The finished cloud session of a worker wrote its notes.
+fn finish_with_notes(fake: &Fake) {
+    let notes = "```notes\n## Mục tiêu\nSổ\n## Ràng buộc\n-\n## Đã quyết\nDùng cổng 3000\n\
+                 ## Đã thử hỏng\n-\n## Việc dở\n-\n## Câu hỏi mở\n-\n```";
+    let said = json!({ "type": "assistant", "message": { "content":
+        [{ "type": "text", "text": format!("Xong.\n{notes}") }] } });
+    *held(&fake.text) = format!("{said}\n");
+    *held(&fake.finished) = true;
+}
+
+/// A service over a saved plan of one part for the worker "Backend".
+async fn worker_plan(root: &std::path::Path, folder: &str, plan: &str, job: &str) -> Arc<Service> {
+    let file = root.join("orchestra.json");
+    let mut saved = match std::fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str::<Value>(&text).unwrap(),
+        Err(_) => planned(folder),
+    };
+    let project = saved["orchestras"].as_array_mut().unwrap();
+    let project = project.iter_mut().find(|one| one["id"] == "o1").unwrap();
+    let part = json!({ "jobId": job, "title": "Sổ", "to": "Backend", "after": [], "files": [],
+        "heavy": false, "home": false, "task": "Làm sổ" });
+    let waiting = json!({ "id": job, "title": "Sổ", "after": [], "state": "wait", "tail": [] });
+    project["jobs"].as_array_mut().unwrap().push(waiting);
+    project["plan"] = json!({ "planId": plan, "parts": [part] });
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    service.keep_head(root.join("head")).await.unwrap();
+    service
+}
+
+fn worker_of(service: &Service) -> String {
+    let all = service.orchestras();
+    let worker = all.iter().find(|one| one.name == "Backend");
+    worker.expect("the worker was made").id.clone()
+}
+
+/// The worker goes back to the machine and session it was on, at the same path.
+#[tokio::test]
+async fn a_worker_returns_to_its_last_machine_and_session_with_its_notebook() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    switch_on(&root, &["danh3", "danh4"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let first = last_task(&fake);
+    assert_eq!(first[6]["resume"], false, "{first}");
+    assert!(first[3].as_str().unwrap().contains("```notes"), "{first}");
+    finish_with_notes(&fake);
+    routes.follow().await;
+    let worker = worker_of(&service);
+    assert!(
+        service
+            .read_notes(&worker)
+            .unwrap()
+            .contains("Dùng cổng 3000")
+    );
+    service.shutdown().await;
+
+    // A later plan, after a restart.
+    let service = worker_plan(&root, &orchestra.folder, "p2", "j5").await;
+    *held(&fake.finished) = false;
+    held(&fake.text).clear();
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups[0].machine.as_deref(), Some("danh3"));
+    assert_eq!(preview.groups[0].reason, "Thợ về máy cũ");
+    let slug = first[2].as_str().unwrap();
+    assert_eq!(preview.groups[0].back, Some(format!("cloud/danh3-{slug}")));
+    press_on(&routes, "p2", "j5", "danh3").await;
+    let again = last_task(&fake);
+    assert_eq!(again[2], first[2], "the same name, so the same path");
+    assert_eq!(again[6], json!({ "id": first[6]["id"], "resume": true }));
+    assert!(
+        again[3].as_str().unwrap().contains("Dùng cổng 3000"),
+        "{again}"
+    );
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Its machine is full: another one, a new session from the notebook and the branch.
+#[tokio::test]
+async fn a_worker_whose_machine_is_full_goes_elsewhere_with_a_new_session() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    switch_on(&root, &["danh3", "danh4"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let first = last_task(&fake);
+    finish_with_notes(&fake);
+    routes.follow().await;
+    service.shutdown().await;
+
+    let service = worker_plan(&root, &orchestra.folder, "p2", "j5").await;
+    *held(&fake.finished) = false;
+    held(&fake.text).clear();
+    held(&fake.machines)[0].1 = Some(["a", "b", "c"].map(str::to_owned).to_vec());
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups[0].machine.as_deref(), Some("danh4"));
+    press_on(&routes, "p2", "j5", "danh4").await;
+    let moved = last_task(&fake);
+    assert_eq!(moved[6]["resume"], false, "{moved}");
+    assert_ne!(moved[6]["id"], first[6]["id"]);
+    let told = moved[3].as_str().unwrap();
+    assert!(told.contains("Dùng cổng 3000"), "{told}");
+    let old = format!("origin/cloud/danh3-{}", first[2].as_str().unwrap());
+    assert!(told.contains(&old), "{told}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Nothing of it is removed from the machine while its notebook is not home.
+#[tokio::test]
+async fn a_worker_is_not_tidied_before_its_notebook_is_written() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    press_on(&routes, "p1", "j4", "danh3").await;
+    // Nothing can be written where the notebooks go.
+    std::fs::write(root.join("notes"), "a file").unwrap();
+    finish_with_notes(&fake);
+    routes.follow().await;
+    routes.follow().await;
+    assert_eq!(fake.count("doneTask"), 0);
+    assert!(routes.parts.busy(), "seen again, not closed");
+    std::fs::remove_file(root.join("notes")).unwrap();
+    routes.follow().await;
+    assert!(!routes.parts.busy());
+    let worker = worker_of(&service);
+    assert!(
+        service
+            .read_notes(&worker)
+            .unwrap()
+            .contains("Dùng cổng 3000")
+    );
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }

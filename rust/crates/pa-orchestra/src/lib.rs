@@ -23,7 +23,7 @@ pub mod store;
 pub mod wire;
 
 pub mod tools;
-pub use conductor::RemoteUpdate;
+pub use conductor::{RemoteUpdate, ask_notes_at_end};
 
 /// The list and size of what the `git merge` in `command` would bring into `folder`.
 #[must_use]

@@ -22,7 +22,9 @@ mod roles;
 mod tree;
 
 use crate::accounts::{self, Chosen};
-use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out, refuse_busy, seat};
+use crate::conductor::{
+    Conductor, Effect, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy, seat,
+};
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
 use crate::defaults;
@@ -606,18 +608,20 @@ impl Service {
         remote: &[(String, String, String)],
         models: &BTreeMap<String, String>,
     ) -> Result<(), String> {
-        self.assign_plan(id, plan_id);
+        let away = remote.iter().filter(|(_, machine, _)| !machine.is_empty());
+        let away: Vec<String> = away.map(|(job, ..)| job.clone()).collect();
+        self.assign_plan(id, plan_id, &away);
         self.with(id, |conductor, now| {
             conductor.choose_models(plan_id, models)?;
             conductor.approve(plan_id, remote, now)
         })
     }
 
-    fn assign_plan(&self, id: &str, plan_id: &str) {
+    fn assign_plan(&self, id: &str, plan_id: &str, away: &[String]) {
         let mut state = lock(&self.state);
         let plan = state.find(id).and_then(|c| c.view().plan);
         if let Some(plan) = plan.filter(|plan| plan.plan_id == plan_id) {
-            tree::assign(&mut state, id, &plan.parts);
+            tree::assign(&mut state, id, &plan.parts, away);
         }
     }
 
@@ -655,6 +659,40 @@ impl Service {
     #[must_use]
     pub fn notebook(&self, id: &str) -> PathBuf {
         self.beside("notes").join(format!("{id}.md"))
+    }
+
+    /// Brings home what a worker's session on another machine noted: its notes block, else at
+    /// its end (`done`, with the job it reports to) its report. `false` when that could not be
+    /// written: nothing of the session may be removed yet.
+    pub fn bring_notes(
+        &self,
+        worker: &str,
+        lines: &[String],
+        done: Option<(&str, &str, &str)>,
+    ) -> bool {
+        // A worker that was removed has no notebook left to keep.
+        if self.orchestra(worker).is_none() {
+            return true;
+        }
+        if let Some(notes) = lines.iter().rev().find_map(|line| notes_in(line)) {
+            return self.write_notes(worker, &notes).is_ok();
+        }
+        let Some((orchestra, job, machine)) = done else {
+            return true;
+        };
+        let said = lines.iter().rfind(|line| !line.starts_with(TOOL_MARK));
+        let report = said.cloned().or_else(|| {
+            let jobs = self.orchestra(orchestra)?.jobs;
+            jobs.into_iter().find(|one| one.id == job)?.report
+        });
+        let Some(report) = report else {
+            return true;
+        };
+        let before = self.read_notes(worker).unwrap_or_default();
+        let entry = format!("## Báo cáo từ máy {machine}\n{report}");
+        // Newest first: what is cut when the notebook is full is the oldest.
+        self.write_notes(worker, &format!("{entry}\n\n{before}"))
+            .is_ok()
     }
 
     /// What one has noted, for the user to read; empty without notes.

@@ -15,13 +15,19 @@ const MAX_WORKERS: usize = 12;
 
 /// Before a press is taken: each part for someone below gets the conductor it names, a worker
 /// being made when the project has none of that name.
-pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart]) {
+/// A part in `away` runs on another machine: its worker is made too, for its notebook, but
+/// nothing is given to it here.
+pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[String]) {
     // The files this press has given each one so far; empty once a part names none.
     let mut given: HashMap<String, Vec<String>> = HashMap::new();
     for part in parts.iter().filter(|part| !part.to.is_empty()) {
-        let Some(below) = below(state, id, part, &given) else {
+        let here = !away.contains(&part.job_id);
+        let Some(below) = below(state, id, part, &given, here) else {
             continue;
         };
+        if !here {
+            continue;
+        }
         let before = given.get(&below);
         let files = if part.files.is_empty() || before.is_some_and(Vec::is_empty) {
             Vec::new()
@@ -41,6 +47,7 @@ fn below(
     id: &str,
     part: &PlanPart,
     given: &HashMap<String, Vec<String>>,
+    here: bool,
 ) -> Option<String> {
     let above = state.find(id)?;
     let (lead, has_head) = (above.is_lead(), above.parent().is_some());
@@ -56,6 +63,10 @@ fn below(
     let workers = || state.conductors.iter().filter(|c| c.parent() == Some(id));
     if let Some(worker) = workers().find(named) {
         let worker = worker.id().to_owned();
+        // Elsewhere it takes no folder of this computer, so no second one is needed.
+        if !here {
+            return Some(worker);
+        }
         let taken = given.get(&worker).map(Vec::as_slice);
         let second = super::beside::beside(state, id, &worker, part, taken);
         return Some(second.unwrap_or(worker));
@@ -70,7 +81,7 @@ fn below(
 pub(super) fn press_below(state: &mut State, id: &str) -> Option<Vec<crate::conductor::Effect>> {
     let conductor = state.find(id)?;
     let plan = conductor.plan_from_above()?;
-    assign(state, id, &plan.parts);
+    assign(state, id, &plan.parts, &[]);
     let conductor = state.find(id)?;
     conductor.approve(&plan.plan_id, &[], now_ms()).ok()
 }

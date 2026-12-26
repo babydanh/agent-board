@@ -190,9 +190,12 @@ async fn size(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy) -> bool {
 
 /// Removes what a done part left on origin, after its machine.
 async fn clear_origin(part: &Part, tip: String) -> Result<(), String> {
-    for (branch, commit) in [(part.back(), tip), (part.branch.clone(), part.head.clone())] {
-        let ours = part.listed.contains(&branch);
-        if ours && !delete_branch(&part.dir, &branch, &commit).await {
+    let mine = [(part.back(), tip), (part.branch.clone(), part.head.clone())];
+    let mine = mine
+        .into_iter()
+        .filter(|(branch, _)| part.listed.contains(branch));
+    for (branch, commit) in mine.chain(part.earlier.clone()) {
+        if !delete_branch(&part.dir, &branch, &commit).await {
             return Err(format!(
                 "Còn nhánh {branch} trên origin: đã đổi hoặc chưa xoá được"
             ));
