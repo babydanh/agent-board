@@ -308,7 +308,14 @@ mod worktree_tests {
         let after = merged_in(&tree, &folder);
         std::fs::write(folder.join("left.txt"), "x").unwrap();
         let dirty = merged_in(&tree, &folder);
+        // The project removes the worktree right after its merge.
+        let at = folder.to_str().unwrap();
+        git(&repository, &["worktree", "remove", "--force", at]);
+        let gone = merged_in(&tree, &folder);
         std::fs::remove_dir_all(&repository).unwrap();
-        assert_eq!((without, before, after, dirty), (false, false, true, false));
+        assert_eq!(
+            (without, before, after, dirty, gone),
+            (false, false, true, false, true)
+        );
     }
 }
