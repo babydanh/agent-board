@@ -46,6 +46,11 @@ impl LedgerLink {
         self.db().session_rows()
     }
 
+    /// `session_rows` read now, for a command that stops or wakes one.
+    pub(crate) fn fresh_session_rows(&self) -> Vec<SessionRow> {
+        self.db().fresh_session_rows()
+    }
+
     /// `eventRows(since)`, oldest first.
     pub(crate) fn event_rows(&self, since: &str) -> Events {
         self.db().event_rows(since)

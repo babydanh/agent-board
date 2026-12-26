@@ -6,6 +6,7 @@
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use pa_protocol::messages::{LedgerDatabaseStatus, LedgerDatabaseStatusState, LedgerFileTouch};
 use rusqlite::Connection;
@@ -83,8 +84,10 @@ pub(crate) struct NoticeRow {
 }
 
 const SESSIONS_SQL: &str = "SELECT session_id, pid, cwd, agent_kind, agent_name, parent_id, session_file, started_at, \
-    last_seen, ended_at, state, heartbeat \
-    FROM sessions ORDER BY (ended_at IS NULL) DESC, COALESCE(heartbeat, last_seen) DESC";
+    last_seen, ended_at, state, heartbeat FROM sessions";
+/// The sessions are one full scan, 26 000 rows of them on a ledger in use: the views that refresh
+/// together share one read. Sorted here, as `ORDER BY` spills that many rows into a file each time.
+const SESSIONS_HELD: Duration = Duration::from_secs(10);
 /// omp's ledger has no index on time, so events are only walked by row id, which grows with time:
 /// a `WHERE ts` here would scan the table and sort it into a temporary file on every poll.
 const EVENTS_BACK_SQL: &str = "SELECT id, ts, session_id, kind, tool, path, path_key, repo, checkout, is_main_checkout, \
@@ -188,6 +191,7 @@ pub(crate) struct Source {
     db: Option<Connection>,
     status: LedgerDatabaseStatus,
     held: Option<Held>,
+    sessions: Option<(Instant, Vec<SessionRow>)>,
 }
 
 fn status(state: LedgerDatabaseStatusState, error: Option<String>) -> LedgerDatabaseStatus {
@@ -201,6 +205,7 @@ impl Source {
             db: None,
             status: status(LedgerDatabaseStatusState::Missing, None),
             held: None,
+            sessions: None,
         }
     }
 
@@ -208,8 +213,17 @@ impl Source {
         self.status.clone()
     }
 
+    /// Open sessions first, then the newest; at most `SESSIONS_HELD` old.
     pub(crate) fn session_rows(&mut self) -> Vec<SessionRow> {
-        self.read(SESSIONS_SQL, &[], |row| {
+        match &self.sessions {
+            Some((at, rows)) if at.elapsed() < SESSIONS_HELD => rows.clone(),
+            _ => self.fresh_session_rows(),
+        }
+    }
+
+    /// `session_rows` as they are now, for a command that acts on one.
+    pub(crate) fn fresh_session_rows(&mut self) -> Vec<SessionRow> {
+        let mut rows = self.read(SESSIONS_SQL, &[], |row| {
             Some(SessionRow {
                 session_id: row.required_text(0),
                 pid: row.number(1),
@@ -224,7 +238,11 @@ impl Source {
                 state: row.text(10),
                 heartbeat: row.text(11),
             })
-        })
+        });
+        rows.sort_by(|a, b| session_order(b).cmp(&session_order(a)));
+        let ok = self.status.state == LedgerDatabaseStatusState::Ok;
+        self.sessions = ok.then(|| (Instant::now(), rows.clone()));
+        rows
     }
 
     /// The newest `ROWS_MAX` events since `since`, oldest first: a busy day drops its oldest rows, never its newest.
@@ -431,6 +449,7 @@ impl Source {
             Err(error) => {
                 self.db = None;
                 self.held = None;
+                self.sessions = None;
                 self.status = status(
                     LedgerDatabaseStatusState::Unreadable,
                     Some(error.to_string()),
@@ -463,6 +482,12 @@ impl Source {
             }
         }
     }
+}
+
+/// Greater for a row that is shown earlier.
+fn session_order(row: &SessionRow) -> (bool, Option<&str>) {
+    let seen = row.heartbeat.as_deref().or(row.last_seen.as_deref());
+    (row.ended_at.is_none(), seen)
 }
 
 /// Puts rows that arrived late into place; a sorted slice, the usual one, costs one pass.
@@ -774,6 +799,53 @@ mod tests {
         drop(source);
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!((rows[0].session_id.as_str(), rows[0].pid), ("s1", Some(42)));
+    }
+
+    fn add_session(file: &Path, id: &str, last_seen: &str, ended_at: Option<&str>) {
+        Connection::open(file)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions (session_id, last_seen, ended_at) VALUES (?1, ?2, ?3)",
+                (id, last_seen, ended_at),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn sessions_asked_again_at_once_should_come_from_the_last_read() {
+        let (dir, file) = fixture("sessions-held");
+        let mut source = Source::new(file.clone());
+        source.session_rows();
+        add_session(&file, "s2", "2026-01-02 00:00:00", None);
+        let again = source.session_rows().len();
+        let fresh = source.fresh_session_rows().len();
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!((again, fresh), (1, 2));
+    }
+
+    #[test]
+    fn session_rows_should_put_open_sessions_first_and_the_newest_before_the_rest() {
+        let (dir, file) = fixture("sessions-order");
+        add_session(
+            &file,
+            "old",
+            "2026-01-01 00:00:00",
+            Some("2026-01-01 00:00:00"),
+        );
+        add_session(
+            &file,
+            "new",
+            "2026-01-03 00:00:00",
+            Some("2026-01-03 00:00:00"),
+        );
+        add_session(&file, "open", "2026-01-02 00:00:00", None);
+        let mut source = Source::new(file);
+        let rows = source.session_rows();
+        drop(source);
+        std::fs::remove_dir_all(dir).unwrap();
+        let ids: Vec<&str> = rows.iter().map(|row| row.session_id.as_str()).collect();
+        assert_eq!(ids, ["open", "s1", "new", "old"]);
     }
 
     #[test]

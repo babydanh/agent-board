@@ -175,7 +175,7 @@ impl ProjectsEngine {
             probe: &probe,
             protected: &protected,
         };
-        let pid = pid_to_stop(session_id, &link.session_rows(), &deps)?;
+        let pid = pid_to_stop(session_id, &link.fresh_session_rows(), &deps)?;
         kill_tree(pid);
         call.send(command_result(&call.request_id, "stop", true, "", None));
         Ok(())
@@ -184,7 +184,7 @@ impl ProjectsEngine {
     pub(super) async fn session_wake(&self, call: &Call<'_>) -> Result<(), ProjectError> {
         let link = self.ledger_link(NO_LEDGER)?;
         // A killed session never wrote its end: its dead process is what says it ended.
-        let rows = with_dead_processes_ended(link.session_rows(), |pid, row| {
+        let rows = with_dead_processes_ended(link.fresh_session_rows(), |pid, row| {
             Some(session_alive(&probe(pid), row))
         });
         let session_id = text(call.msg, "sessionId").unwrap_or_default();
