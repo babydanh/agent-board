@@ -160,9 +160,9 @@ impl Conductor {
         // To tell afterwards whether it committed anything.
         if self.is_worker() && !self.is_checker() {
             // A worktree not made yet starts from what its repository has checked out.
-            let repository = self.worktree().map(|tree| tree.repository.as_str());
-            work.head = crate::git::head(Path::new(&self.folder))
-                .or_else(|| repository.and_then(|at| crate::git::head(Path::new(at))));
+            let merged = self.worktree().filter(|tree| !crate::git::unmerged(tree));
+            let from = merged.map_or(self.folder.as_str(), |tree| tree.repository.as_str());
+            work.head = crate::git::head(Path::new(from));
         }
         self.doing = Some(work.clone());
         self.error = None;

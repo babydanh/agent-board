@@ -104,7 +104,10 @@ impl Service {
             // A full session writes its notes now; else a worker is off as soon as it has
             // reported, and its session is kept.
             let conductor = &mut state.conductors[at];
-            let mut effects = conductor.tidy_if_full(now);
+            let mut effects = match &report {
+                Ok(_) => conductor.tidy_if_full(now),
+                Err(_) => Vec::new(),
+            };
             if effects.is_empty() && conductor.is_worker() {
                 effects = conductor.restart_at_rest();
             }
@@ -337,7 +340,7 @@ impl Service {
                 .collect()
         };
         for other in below {
-            self.with(&other, |conductor, _| Ok(conductor.renew()))?;
+            self.with(&other, |conductor, _| Ok(conductor.renew(text)))?;
         }
         Ok(())
     }

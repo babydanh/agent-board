@@ -454,14 +454,22 @@ impl Conductor {
         let text = text.trim();
         self.rules = (!text.is_empty()).then(|| text.to_owned());
         self.changed();
-        self.renew()
+        let now_said = self
+            .rules
+            .clone()
+            .unwrap_or_else(|| "(không còn)".to_owned());
+        self.renew(&now_said)
     }
 
     /// Its program's instructions changed: it leaves now if at rest, else before its next turn.
-    pub(crate) fn renew(&mut self) -> Vec<Effect> {
-        let active = self.is_active();
+    pub(crate) fn renew(&mut self, rules: &str) -> Vec<Effect> {
         if let Some(process) = &mut self.process {
-            process.stale = active;
+            process.stale = true;
+            // A background command keeps it: the words go with the next message.
+            if !process.commands.is_empty() {
+                let words = format!("Người dùng vừa đổi điều cấm, nay là:\n{rules}");
+                self.news.add(words, 0);
+            }
         }
         self.restart_at_rest()
     }
@@ -1026,6 +1034,10 @@ impl Conductor {
             effects.extend(self.spawn());
             return effects;
         }
+        if self.noting.asked {
+            self.queued.push(line);
+            return Vec::new();
+        }
         match &mut self.process {
             Some(process) if !process.closing => {
                 process.busy = true;
@@ -1147,7 +1159,7 @@ impl Conductor {
     /// Ends what runs on this computer, as closing the app does; parts waiting for another
     /// machine and the user's press stay.
     pub fn halt(&mut self, now: i64) -> Vec<Effect> {
-        if self.is_active() {
+        if self.process.as_ref().is_some_and(|p| p.busy) {
             self.work_broken();
         }
         self.end_all(JobState::Stopped, now);

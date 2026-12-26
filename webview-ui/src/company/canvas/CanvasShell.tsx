@@ -303,7 +303,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   // A folder only a conductor knows is no Project of the tree: it takes the message box's aim.
   const pickProject = (id: string) => {
     if (treeNodes.some((node) => node.id === id)) return chooseProject(project === id ? '' : id);
-    const group = every.find((one) => one.id === id);
+    const group = apart.find((one) => one.id === id);
     if (group) aimAt(group);
   };
   const working = groups.reduce((sum, group) => sum + group.working, 0);

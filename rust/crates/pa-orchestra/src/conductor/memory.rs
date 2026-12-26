@@ -64,7 +64,7 @@ fn hide_setting(line: &str) -> String {
 /// The wait for notes.
 #[derive(Debug, Default)]
 pub(super) struct Noting {
-    asked: bool,
+    pub(super) asked: bool,
     reply: String,
 }
 
@@ -83,14 +83,15 @@ impl Conductor {
         let words = if keep {
             format!("/compact {KEEP}")
         } else {
-            self.noting = Noting {
-                asked: true,
-                reply: String::new(),
-            };
             ask()
         };
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         let effects = self.deliver(line.to_string());
+        // After its own request: from here on, what is said waits for the next session.
+        self.noting = Noting {
+            asked: !keep,
+            reply: String::new(),
+        };
         self.changed();
         let _ = now;
         Ok(effects)
@@ -136,7 +137,10 @@ impl Conductor {
         self.noting = Noting::default();
         let text = format!("{NOT_SAVED} ({why})");
         self.say(ChatBody::Error { text }, now);
-        Vec::new()
+        let held = std::mem::take(&mut self.queued);
+        held.into_iter()
+            .flat_map(|line| self.deliver(line))
+            .collect()
     }
 
     /// The notes were written, or not. Only written ones let the session go.

@@ -1316,3 +1316,35 @@ fn bans_given_mid_work_are_in_the_program_of_the_next_turn() {
         "{effects:?}"
     );
 }
+
+#[test]
+fn what_is_said_while_notes_are_written_waits_for_the_new_session() {
+    let (mut c, g) = running();
+    feed(&mut c, g, &result(), 3);
+    c.tidy_session(false, 4).unwrap();
+    let effects = c.send("Việc mới", None, 5).unwrap();
+    assert!(written(&effects).is_empty(), "{effects:?}");
+    // Refused notes keep the session, and the words go to it then.
+    let effects = feed(&mut c, g, &result(), 6);
+    assert!(
+        written(&effects)
+            .iter()
+            .any(|line| line.to_string().contains("Việc mới")),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_ban_reaches_a_program_that_cannot_leave_for_its_background_command() {
+    let (mut c, g) = running();
+    let command = json!({ "type": "system", "subtype": "task_started", "task_id": "dev",
+        "tool_use_id": "u1", "description": "dev server", "is_backgrounded": true });
+    feed(&mut c, g, &command, 3);
+    feed(&mut c, g, &result(), 4);
+    c.set_rules("Để yên kho-cu");
+    let effects = c.send("Tiếp", None, 5).unwrap();
+    assert!(
+        written(&effects)[0].to_string().contains("kho-cu"),
+        "{effects:?}"
+    );
+}

@@ -1,6 +1,6 @@
 /** A conductor's notebook: what it keeps between sessions, for the user to read and set right. */
 
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useState } from 'react';
 
 import type { ConductorProps } from '../features.js';
 import { useClient, useOrchestra } from '../hooks.js';
@@ -53,8 +53,9 @@ export default function Tab({ orchestra }: ConductorProps) {
       </label>
       {!readOnly && (
         <div className="btns">
+          {/* Keyed: a reused node would turn the pressed button into "Lưu" mid-click. */}
           {removing ? (
-            <>
+            <Fragment key="sure">
               <button
                 type="button"
                 className="b d"
@@ -68,9 +69,9 @@ export default function Tab({ orchestra }: ConductorProps) {
               <button type="button" className="b" autoFocus onClick={() => setRemoving(false)}>
                 Thôi
               </button>
-            </>
+            </Fragment>
           ) : (
-            <>
+            <Fragment key="actions">
               <button type="submit" className="b p">
                 Lưu
               </button>
@@ -82,7 +83,7 @@ export default function Tab({ orchestra }: ConductorProps) {
               >
                 Xoá sổ
               </button>
-            </>
+            </Fragment>
           )}
         </div>
       )}

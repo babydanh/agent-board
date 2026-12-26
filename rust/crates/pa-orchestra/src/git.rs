@@ -94,7 +94,11 @@ pub(crate) async fn prepare_worktree(tree: &Worktree, folder: &Path) -> bool {
             return false;
         };
         let args = ["worktree", "add", "-q", "-b", &tree.branch, at, "HEAD"];
-        return quiet_git(repository, &args).await;
+        // Removed after a merge, with its branch kept: that branch is taken up again.
+        let again = ["worktree", "add", "-q", at, &tree.branch];
+        if !quiet_git(repository, &args).await && !quiet_git(repository, &again).await {
+            return false;
+        }
     }
     if let Some(head) = head(repository) {
         // Cannot lose anything: what does not fast-forward stays as it is.
@@ -192,5 +196,38 @@ mod tests {
         std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
         assert_eq!(repository(&root).unwrap().1, None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod worktree_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_worktree_removed_after_its_merge_is_made_again_on_the_same_branch() {
+        let repository = std::env::temp_dir().join(format!("pa-tree-{}", std::process::id()));
+        std::fs::create_dir_all(&repository).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.current_dir(&repository)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            assert!(
+                git.args(args).output().unwrap().status.success(),
+                "{args:?}"
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+        let folder = repository.join(".claude/worktrees/two");
+        let tree = Worktree {
+            repository: repository.to_string_lossy().into_owned(),
+            branch: "orchestra/two".to_owned(),
+        };
+        assert!(prepare_worktree(&tree, &folder).await);
+        git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);
+        let again = prepare_worktree(&tree, &folder).await;
+        let there = folder.join(".git").exists();
+        std::fs::remove_dir_all(&repository).unwrap();
+        assert!(again && there);
     }
 }
