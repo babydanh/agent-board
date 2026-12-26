@@ -45,6 +45,16 @@ pub(crate) fn apps_below(folder: &Path) -> Vec<App> {
     apps
 }
 
+/// A new worktree of `repository` at `tree`, on a new branch from what is checked out there.
+pub(crate) fn add_worktree(repository: &Path, tree: &Path, branch: &str) -> bool {
+    let mut git = Command::new("git");
+    git.current_dir(repository)
+        .args(["worktree", "add", "-q", "-b", branch])
+        .arg(tree)
+        .arg("HEAD");
+    git.output().is_ok_and(|out| out.status.success())
+}
+
 /// Files named in a merge's summary; the rest are counted.
 const MAX_NAMES: usize = 20;
 

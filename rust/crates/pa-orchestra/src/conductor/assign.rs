@@ -24,6 +24,9 @@ pub struct Work {
     pub job: String,
     /// What to do.
     text: String,
+    /// The files it will change; none named is unknown.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 /// A job given below that may start now.
@@ -36,9 +39,10 @@ pub struct Due {
 
 impl Conductor {
     /// Gives a job to the conductor below named `to`; it starts after the press.
-    pub fn set_below(&mut self, job_id: &str, to: &str) {
+    pub fn set_below(&mut self, job_id: &str, to: &str, files: &[String]) {
         if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == job_id) {
             job.wire.to = Some(to.to_owned());
+            self.files_below.insert(job_id.to_owned(), files.to_vec());
             self.changed();
         }
     }
@@ -63,6 +67,11 @@ impl Conductor {
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
+                files: self
+                    .files_below
+                    .get(&job.wire.id)
+                    .cloned()
+                    .unwrap_or_default(),
                 text: job
                     .wire
                     .task
@@ -116,6 +125,18 @@ impl Conductor {
                 .jobs
                 .iter()
                 .any(|job| job.wire.state.is_active() || below(job))
+    }
+
+    /// The files of the work it holds: `None` when it is free. An empty list is unknown.
+    pub(crate) fn work_files(&self) -> Option<Vec<String>> {
+        if self.doing.is_none() && self.inbox.is_empty() && self.is_free() {
+            return None;
+        }
+        let held: Vec<&Work> = self.doing.iter().chain(&self.inbox).collect();
+        if held.is_empty() || held.iter().any(|work| work.files.is_empty()) {
+            return Some(Vec::new());
+        }
+        Some(held.iter().flat_map(|work| work.files.clone()).collect())
     }
 
     /// Starts the next waiting work, if it is free.

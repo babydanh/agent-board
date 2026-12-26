@@ -1,6 +1,7 @@
 //! The tree of conductors: the head, the projects below it, and each project's workers. Work goes
 //! down one step at a time and reports come back up.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{Service, State, free_look, next_id, now_ms};
@@ -13,18 +14,32 @@ const MAX_WORKERS: usize = 12;
 /// Before a press is taken: each part for someone below gets the conductor it names, a worker
 /// being made when the project has none of that name.
 pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart]) {
+    // The files this press has given each one so far; empty once a part names none.
+    let mut given: HashMap<String, Vec<String>> = HashMap::new();
     for part in parts.iter().filter(|part| !part.to.is_empty()) {
-        let Some(below) = below(state, id, part) else {
+        let Some(below) = below(state, id, part, &given) else {
             continue;
         };
+        let before = given.get(&below);
+        let files = if part.files.is_empty() || before.is_some_and(Vec::is_empty) {
+            Vec::new()
+        } else {
+            [before.map_or(&[][..], Vec::as_slice), &part.files].concat()
+        };
+        given.insert(below.clone(), files);
         if let Some(conductor) = state.find(id) {
-            conductor.set_below(&part.job_id, &below);
+            conductor.set_below(&part.job_id, &below, &part.files);
         }
     }
 }
 
 /// Who is named by a part of `id`; `None` leaves the part with `id` itself.
-fn below(state: &mut State, id: &str, part: &PlanPart) -> Option<String> {
+fn below(
+    state: &mut State,
+    id: &str,
+    part: &PlanPart,
+    given: &HashMap<String, Vec<String>>,
+) -> Option<String> {
     let above = state.find(id)?;
     let (lead, has_head) = (above.is_lead(), above.parent().is_some());
     let named = |c: &&Conductor| c.name().to_lowercase() == part.to.to_lowercase();
@@ -38,7 +53,10 @@ fn below(state: &mut State, id: &str, part: &PlanPart) -> Option<String> {
     }
     let workers = || state.conductors.iter().filter(|c| c.parent() == Some(id));
     if let Some(worker) = workers().find(named) {
-        return Some(worker.id().to_owned());
+        let worker = worker.id().to_owned();
+        let taken = given.get(&worker).map(Vec::as_slice);
+        let second = super::beside::beside(state, id, &worker, part, taken);
+        return Some(second.unwrap_or(worker));
     }
     if workers().count() >= MAX_WORKERS {
         return None;

@@ -4,7 +4,7 @@
 //! Every process has a generation. An event of another generation than the live one is ignored, so
 //! a process that was stopped can say what it wants.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -154,6 +154,8 @@ pub struct Saved {
     /// Work given to it from above that has not started, and the one it is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inbox: Vec<Work>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    files_below: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,6 +236,8 @@ pub struct Conductor {
     tools: Option<Vec<String>>,
     role: Option<Role>,
     inbox: Vec<Work>,
+    /// The files each job given below named, by job.
+    files_below: BTreeMap<String, Vec<String>>,
     doing: Option<Work>,
     apps: Option<Vec<App>>,
     /// The head's id, set by the service.
@@ -282,6 +286,7 @@ impl Conductor {
             apps: None,
             below: None,
             inbox: Vec::new(),
+            files_below: BTreeMap::new(),
             doing: None,
             waiting: None,
             old: Vec::new(),
@@ -491,6 +496,7 @@ impl Conductor {
                 (false, None) => None,
             },
             inbox: saved.inbox,
+            files_below: saved.files_below,
             doing: saved.doing,
             apps: saved.apps,
             parent: saved.below,
@@ -523,6 +529,7 @@ impl Conductor {
             apps: self.apps.clone(),
             below: self.parent.clone().filter(|_| self.is_worker()),
             inbox: self.inbox.clone(),
+            files_below: self.files_below.clone(),
             doing: self.doing.clone(),
             waiting: self.consent.keeping(&self.queued),
             old: self.old.clone(),

@@ -1460,3 +1460,82 @@ async fn work_cut_off_by_closing_the_app_is_reported_once_and_not_sent_again() {
     );
     lab.end().await;
 }
+
+fn planning_files(to: &str, task: &str, files: &[&str]) -> String {
+    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task, "files": files }]);
+    format!("ECHO ```plan\n{part}\n```")
+}
+
+/// The project as a repository with one commit, so a second worker can have a worktree.
+fn committed(folder: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "git {args:?}: {done:?}");
+    };
+    git(&["init", "-q", "-b", "work"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+}
+
+/// A project whose worker `Web` waits for an answer while it works on `src/a.ts`.
+async fn busy_worker() -> Lab {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    lab.tell("o1", planning_files("Web", "ASK git push", &["src/a.ts"]))
+        .await;
+    lab.press("o1").await;
+    lab.all("the question", |all| {
+        workers(all).iter().any(|w| w.ask.is_some())
+    })
+    .await;
+    lab
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_touches_other_files_runs_beside_in_a_worktree_of_its_own() {
+    let lab = busy_worker().await;
+    lab.tell(
+        "o1",
+        planning_files("Web", "ECHO xong trang b", &["src/b.ts"]),
+    )
+    .await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second report", |all| {
+            reported(all, "o1", "xong trang b")
+        })
+        .await;
+    let crew = workers(&all);
+    let names: Vec<&str> = crew.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["Web", "Web 2"]);
+    assert_ne!(crew[0].folder, crew[1].folder);
+    assert!(
+        std::path::Path::new(&crew[1].folder).join(".git").is_file(),
+        "{}",
+        crew[1].folder
+    );
+    // The first one still works.
+    assert!(crew[0].ask.is_some());
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_touches_the_same_file_or_a_shared_one_waits_its_turn() {
+    for files in [&["src/a.ts"][..], &["package-lock.json"], &[]] {
+        let lab = busy_worker().await;
+        lab.tell("o1", planning_files("Web", "ECHO sau", files))
+            .await;
+        lab.press("o1").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let all = lab.service.orchestras();
+        assert_eq!(workers(&all).len(), 1, "{files:?}");
+        lab.end().await;
+    }
+}
