@@ -515,3 +515,20 @@ SHALL count only with the command and its exit code.
 - WHEN there is no commit or the check did not end with code 0
 - THEN the work is not shown as done
 
+### Requirement: One box asks the user
+Questions from below SHALL be gathered in one box at the head, kept over a close of the app, and
+each SHALL count one answer. Merge, push, deploy, secrets, deletion, money and a change of scope
+SHALL be answered only by the user, one by one.
+
+#### Scenario: All as suggested
+- WHEN the user takes all suggestions while a push is asked for
+- THEN the push still waits for its own answer
+
+### Requirement: Work side by side only when apart
+A new work for a busy worker SHALL run beside it only when it touches other files and needs no
+result of it; else, and in doubt, it SHALL wait.
+
+#### Scenario: The same file
+- WHEN the new work changes a file the running one changes
+- THEN it waits
+
