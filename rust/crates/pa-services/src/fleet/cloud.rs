@@ -508,6 +508,49 @@ impl CloudControl {
         }
     }
 
+    /// `doneTask`: `cloud-giao --don <slug> [<sha>]`; the machine checks and removes, or keeps all.
+    /// Answers whether it is gone, why not, and its size in KB. Without `sha` only the size.
+    pub(crate) async fn done_task(
+        &self,
+        machine: &str,
+        slug: &str,
+        sha: &str,
+    ) -> Result<(bool, String, u64), FleetError> {
+        if !is_machine(machine) || !is_task_slug(slug) || !slug.starts_with("orch-") {
+            return Err(FleetError::bad_input("invalid task"));
+        }
+        let commit = sha.len() >= 40 && sha.chars().all(|c| c.is_ascii_hexdigit());
+        if !sha.is_empty() && !commit {
+            return Err(FleetError::bad_input("invalid task"));
+        }
+        let home = self.account_for(machine).await?;
+        let mut argv = vec![
+            "exec",
+            machine,
+            "--timeout",
+            "60",
+            "--",
+            "cloud-giao",
+            "--don",
+            slug,
+        ];
+        if !sha.is_empty() {
+            argv.push(sha);
+        }
+        let answer = self.run(&argv, &home, None).await;
+        let said = |prefix: &str| {
+            let mut lines = answer.stdout.lines();
+            lines.find_map(|line| line.strip_prefix(prefix).map(str::to_owned))
+        };
+        let kb = said("KB ").and_then(|kb| kb.trim().parse().ok());
+        match (answer.code, said("GIU ")) {
+            (0, None) if ok_line(&answer.stdout) => Ok((true, String::new(), kb.unwrap_or(0))),
+            (_, Some(why)) => Ok((false, why, kb.unwrap_or(0))),
+            (2, None) => Ok((false, "cloud-giao còn bản cũ".to_owned(), 0)),
+            _ => Err(FleetError::failed("the machine did not answer")),
+        }
+    }
+
     /// `cleanTask`.
     pub(crate) async fn clean_task(
         &self,

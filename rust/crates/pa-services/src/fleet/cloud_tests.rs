@@ -297,3 +297,47 @@ fn a_machine_says_what_it_lacks_for_a_project() {
     assert_eq!(probe(Some(GOOD), false, "0"), "MISS repo");
     assert_eq!(probe(Some(GOOD), true, "999999999999"), "MISS disk");
 }
+
+/// What `doneTask` sends, and how each answer of the machine reads.
+#[tokio::test]
+async fn a_done_task_is_cleaned_with_the_merged_commit_and_a_refusal_is_told() {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-done-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (script, calls) = (dir.join("cli.cjs"), dir.join("calls.txt"));
+    std::fs::write(
+        &script,
+        "const [log, ...args] = process.argv.slice(2);\n\
+         require('node:fs').appendFileSync(log, args.join(' ') + '\\n');\n\
+         if (args[0] === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else if (args.includes('orch-kept')) { console.log('KB 12\\nGIU con file chua commit'); process.exit(7); }\n\
+         else if (args.includes('orch-old')) { console.log('Repo phai la backend'); process.exit(2); }\n\
+         else if (args.includes('--don')) console.log('KB 40\\nOK done');\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: [&script, &calls]
+            .map(|path| path.to_string_lossy().into_owned())
+            .to_vec(),
+    };
+    let cloud = CloudControl::new(dir.clone(), launcher);
+    let sha = "a".repeat(40);
+    let cleaned = cloud.done_task("danh1", "orch-ok", &sha).await;
+    let kept = cloud.done_task("danh1", "orch-kept", &sha).await;
+    let old = cloud.done_task("danh1", "orch-old", "").await;
+    let other = cloud.done_task("danh1", "site-filter", &sha).await;
+    let not_a_sha = cloud.done_task("danh1", "orch-ok", "main").await;
+    let log = std::fs::read_to_string(&calls).expect("calls");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(cleaned, Ok((true, String::new(), 40)));
+    assert_eq!(kept, Ok((false, "con file chua commit".to_owned(), 12)));
+    assert_eq!(old, Ok((false, "cloud-giao còn bản cũ".to_owned(), 0)));
+    assert!(other.is_err() && not_a_sha.is_err());
+    assert!(
+        log.contains(&format!("-- cloud-giao --don orch-ok {sha}\n")),
+        "{log}"
+    );
+    assert!(log.contains("-- cloud-giao --don orch-old\n"), "{log}");
+    assert!(!log.contains("site-filter"), "{log}");
+}
