@@ -869,3 +869,19 @@ describe('what changed, on the cards', () => {
     expect(changes.get('conductor:h')).toBeUndefined();
   });
 });
+
+it('says a worker that is off still remembers', () => {
+  const worker: Orchestra = {
+    id: 'w',
+    name: 'Web',
+    role: 'worker',
+    folder: 'V:/work/shop',
+    look: 0,
+    state: 'idle',
+    asleep: true,
+    jobs: [],
+    chat: [],
+  };
+  const faces = facesIn(build({ conductors: [worker] }).flatMap((group) => group.items));
+  expect(faces[0]).toMatchObject({ mood: 'sleep', stateLabel: 'Đã tắt, còn nhớ' });
+});

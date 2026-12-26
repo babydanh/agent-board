@@ -217,6 +217,8 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'continueJob'; id: string; jobId: string; home?: boolean }
   /** The same conductor with an empty conversation from the next message on. */
   | { type: 'fresh'; id: string }
+  /** A worker the user adds to a project. */
+  | { type: 'hire'; id: string; name: string }
   /** What the user forbids this conductor and all below it; empty takes it back. */
   | { type: 'rules'; id: string; text: string }
   /** Compacts the session (`keep`), or saves its notes and opens a new one. */

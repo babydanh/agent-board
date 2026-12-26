@@ -576,6 +576,13 @@ pub enum Command {
         #[serde(default)]
         keep: bool,
     },
+    /// A worker the user adds to a project.
+    Hire {
+        /// The project's conductor.
+        id: String,
+        /// Its role or repository.
+        name: String,
+    },
     /// What the user forbids this conductor and all below it, word for word.
     Rules {
         /// The conductor.

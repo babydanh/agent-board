@@ -205,11 +205,11 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | '
 /** The name of the conductor with its two rare actions. */
 function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
   const readOnly = useOrchestra((s) => s.readOnly);
-  const [mode, setMode] = useState<'show' | 'rename' | 'remove' | 'fresh'>('show');
+  const [mode, setMode] = useState<'show' | 'rename' | 'remove' | 'fresh' | 'hire'>('show');
   /** The button to give the keyboard back to when an action is called off. */
-  const [from, setFrom] = useState<'rename' | 'remove' | 'fresh'>();
+  const [from, setFrom] = useState<'rename' | 'remove' | 'fresh' | 'hire'>();
   const command = useCommand();
-  const start = (action: 'rename' | 'remove' | 'fresh') => {
+  const start = (action: 'rename' | 'remove' | 'fresh' | 'hire') => {
     setFrom(action);
     setMode(action);
   };
@@ -245,6 +245,30 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
         />
         <button type="submit" className="b" disabled={command.busy}>
           Lưu
+        </button>
+        {error}
+      </form>
+    );
+  }
+  if (mode === 'hire') {
+    const hire = async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
+      if (name && (await command.run({ type: 'hire', id: o.id, name }))) setMode('show');
+    };
+    return (
+      <form className="edit" onKeyDown={cancel} onSubmit={(event) => void hire(event)}>
+        <input
+          className="fi"
+          name="name"
+          aria-label="Tên thợ"
+          placeholder="Ví dụ: Web"
+          maxLength={16}
+          autoComplete="off"
+          autoFocus
+        />
+        <button type="submit" className="b" disabled={command.busy}>
+          Thêm
         </button>
         {error}
       </form>
@@ -302,6 +326,19 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
               onClick={() => start('fresh')}
             >
               <Icon name="plus" />
+            </button>
+          )}
+          {/* A project has workers; the head has projects and a worker nobody. */}
+          {o.parent !== undefined && o.role === undefined && (
+            <button
+              type="button"
+              className="x"
+              title="Thêm thợ"
+              aria-label={`Thêm thợ cho ${o.name}`}
+              autoFocus={from === 'hire'}
+              onClick={() => start('hire')}
+            >
+              <Icon name="grid" />
             </button>
           )}
           <button

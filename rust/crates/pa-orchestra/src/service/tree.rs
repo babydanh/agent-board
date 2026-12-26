@@ -78,13 +78,42 @@ impl Service {
     /// more follows. `true` when anything did.
     pub(super) fn settle(self: &Arc<Self>, state: &mut State) -> bool {
         let mut any = false;
-        while self.step_down(state) || step_up(state) {
+        while self.step_down(state) || self.step_up(state) {
             any = true;
         }
         if any {
             self.unsaved.notify_one();
         }
         any
+    }
+
+    fn step_up(self: &Arc<Self>, state: &mut State) -> bool {
+        let now = now_ms();
+        let mut did = false;
+        let mut off = Vec::new();
+        for at in 0..state.conductors.len() {
+            let name = state.conductors[at].name().to_owned();
+            let Some((work, report)) = state.conductors[at].finished_work() else {
+                continue;
+            };
+            if let Some(giver) = state.find(&work.from) {
+                giver.reported(&work.job, &name, &report, now);
+            }
+            // A worker is off as soon as it has reported; its session is kept.
+            if state.conductors[at].is_worker() {
+                off.push((
+                    state.conductors[at].id().to_owned(),
+                    state.conductors[at].restart_at_rest(),
+                ));
+            }
+            did = true;
+        }
+        for (id, effects) in off {
+            for effect in effects {
+                self.carry_out(state, &id, effect);
+            }
+        }
+        did
     }
 
     fn step_down(self: &Arc<Self>, state: &mut State) -> bool {
@@ -161,22 +190,6 @@ fn hire(state: &mut State, id: &str, part: &PlanPart) -> String {
     worker_id
 }
 
-fn step_up(state: &mut State) -> bool {
-    let now = now_ms();
-    let mut did = false;
-    for at in 0..state.conductors.len() {
-        let name = state.conductors[at].name().to_owned();
-        let Some((work, report)) = state.conductors[at].finished_work() else {
-            continue;
-        };
-        if let Some(giver) = state.find(&work.from) {
-            giver.reported(&work.job, &name, &report, now);
-        }
-        did = true;
-    }
-    did
-}
-
 /// The work every job above still waits for.
 fn wanted_work(all: &[Conductor]) -> std::collections::HashSet<(String, String)> {
     let wanted = all.iter().flat_map(Conductor::open_below);
@@ -203,7 +216,48 @@ pub(super) fn rules_over(state: &State, id: &str) -> Option<String> {
     (!held.is_empty()).then(|| held.join("\n"))
 }
 
+const NOT_A_PROJECT: &str = "Chỉ dự án mới thêm thợ được";
+const BAD_NAME: &str = "Tên thợ trống, quá dài hoặc đã có";
+const FULL: &str = "Dự án đã đủ thợ";
+/// Longest name a worker is given by hand, as for a rename.
+const MAX_NAME: usize = 16;
+
 impl Service {
+    pub(super) fn add_worker(self: &Arc<Self>, id: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        let mut state = super::lock(&self.state);
+        let project = state.conductors.iter().find(|c| c.id() == id);
+        let project = project.filter(|c| is_project(c) && c.parent().is_some());
+        project.ok_or(NOT_A_PROJECT)?;
+        let crew = crew_of(&state, id);
+        let taken = crew
+            .iter()
+            .any(|&at| state.conductors[at].name().to_lowercase() == name.to_lowercase());
+        if name.is_empty() || name.chars().count() > MAX_NAME || taken {
+            return Err(BAD_NAME.to_owned());
+        }
+        if crew.len() >= MAX_WORKERS {
+            return Err(FULL.to_owned());
+        }
+        let part = PlanPart {
+            to: name.to_owned(),
+            app: String::new(),
+            job_id: String::new(),
+            title: String::new(),
+            after: Vec::new(),
+            files: Vec::new(),
+            heavy: false,
+            home: false,
+            task: String::new(),
+            why: String::new(),
+        };
+        hire(&mut state, id, &part);
+        self.unsaved.notify_one();
+        drop(state);
+        self.ring();
+        Ok(())
+    }
+
     /// What the user forbids `id`, its own bans after those from above.
     #[must_use]
     pub fn rules_of(&self, id: &str) -> Option<String> {

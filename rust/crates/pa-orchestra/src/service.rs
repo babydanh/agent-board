@@ -364,6 +364,7 @@ impl Service {
             }
             Command::Fresh { id } => self.with(&id, |conductor, _| conductor.fresh()),
             Command::Rules { id, text } => self.set_rules(&id, &text),
+            Command::Hire { id, name } => self.add_worker(&id, &name),
             Command::Tidy { id, keep } => {
                 self.with(&id, |conductor, now| conductor.tidy_session(keep, now))
             }

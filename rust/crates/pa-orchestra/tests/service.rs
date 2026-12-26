@@ -1643,3 +1643,38 @@ async fn the_levels_above_cannot_edit_a_worker_is_sonnet_and_a_checker_starts_an
     }
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_is_off_once_it_has_reported_and_the_user_can_add_one() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ECHO xong")).await;
+    lab.press("o1").await;
+    // No ten minutes of waiting: it remembers, and no program runs for it.
+    lab.all("the worker off", |all| {
+        reported(all, "o1", "xong") && workers(all)[0].asleep
+    })
+    .await;
+    let hire = |name: &str| Command::Hire {
+        id: "o1".to_owned(),
+        name: name.to_owned(),
+    };
+    lab.run(hire("App")).await.unwrap();
+    let all = lab.service.orchestras();
+    let names: Vec<&str> = workers(&all).iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["Web", "App"]);
+    assert!(lab.run(hire("app")).await.is_err(), "the same name twice");
+    assert!(lab.run(hire("  ")).await.is_err(), "no name");
+    let head = all
+        .iter()
+        .find(|o| o.role == Some(pa_orchestra::wire::Role::Lead));
+    let at_head = Command::Hire {
+        id: head.unwrap().id.clone(),
+        name: "Web".to_owned(),
+    };
+    assert!(
+        lab.run(at_head).await.is_err(),
+        "the head has projects, not workers"
+    );
+    lab.end().await;
+}
