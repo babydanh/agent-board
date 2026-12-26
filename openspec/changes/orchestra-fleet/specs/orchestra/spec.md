@@ -414,3 +414,45 @@ SHALL start no program for this while nothing is unfinished and nothing happens.
 #### Scenario: The window is closed to the tray
 - WHEN a part reports done while no page is open
 - THEN its job becomes done
+
+### Requirement: One head conductor
+The app SHALL keep exactly one head conductor, above every other, once there is a project. It SHALL
+run in an empty folder of the app and SHALL have no tool that changes files or runs commands.
+
+#### Scenario: Saved conductors of an earlier version
+- WHEN the app opens a file that has conductors and no head
+- THEN a head is made above them and each keeps its folder, chat and settings
+
+#### Scenario: Removing the head
+- WHEN the head is asked to be removed while it has a project
+- THEN it is refused with the reason
+
+### Requirement: A project can hold several repositories
+A project SHALL list its apps, found below a folder that is not itself a repository and editable by
+the user. Work named for an app SHALL run and be pushed in that app's repository.
+
+#### Scenario: A workspace with three repositories and old copies
+- WHEN a project folder holds Backend, Web, App and `Web.worktrees`, `_archive`
+- THEN its apps are Backend, Web and App
+
+### Requirement: The head gives work to projects
+One press on the head's plan SHALL send each part to the project it names, once, also over a
+restart. A busy project SHALL take it after its present work. Each project SHALL report back.
+Stopping the head SHALL stop only what it gave.
+
+#### Scenario: A busy project
+- WHEN a part is given to a project that works
+- THEN it waits and starts when the project is free
+
+#### Scenario: A push
+- WHEN a project's plan would push a branch
+- THEN the user is shown the branches and presses before anything is pushed
+
+### Requirement: One tree on the canvas
+The canvas SHALL show one frame with a tree of head, projects, apps and running work, SHALL show
+ordinary sessions only behind one button, and SHALL fit the whole tree when opened.
+
+#### Scenario: Seven projects and twenty one other sessions
+- WHEN the canvas is opened at 375, 768 or 1440
+- THEN the tree is in view and no name is cut inside a word
+
