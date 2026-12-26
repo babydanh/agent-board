@@ -403,3 +403,64 @@ async fn a_part_for_a_worker_stays_on_this_computer() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// What the app does not know about is left alone: a lost list of conductors must not close
+/// sessions that work. Only the user's own removal does.
+#[tokio::test]
+async fn a_part_of_an_unknown_conductor_runs_on_and_one_of_a_removed_conductor_is_closed() {
+    for removed in [false, true] {
+        let (root, _origin, orchestra) = project();
+        let file = root.join("orchestra.json");
+        std::fs::write(&file, saved(&orchestra.folder).to_string()).unwrap();
+        let service = Service::start(config(file)).await.unwrap();
+        let fake = Arc::new(Fake::default());
+        *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+        switch_on(&root, &["danh3"]);
+        let parts = Parts::new(root.join("remote.json"));
+        let mut part = sent(&orchestra.folder, "j2", "danh3");
+        // As if the file of conductors had been lost: nothing is known of o9.
+        if !removed {
+            part.orchestra = "o9".to_owned();
+        }
+        part.stage = Stage::Running;
+        parts.add(vec![part]);
+        let routes = routes_over(&root, &service, &fake, parts);
+        if removed {
+            let command = pa_orchestra::wire::Command::Remove {
+                id: "o1".to_owned(),
+            };
+            service.run(command).await.unwrap();
+        }
+        routes.follow().await;
+        routes.follow().await;
+        assert_eq!(fake.count("stopTask"), usize::from(removed));
+        // A closed one is still recorded: what it left there is shown.
+        let stage = if removed { Stage::Over } else { Stage::Running };
+        let stages: Vec<Stage> = routes.parts.all().iter().map(|p| p.stage).collect();
+        assert_eq!(stages, [stage]);
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn a_damaged_list_of_parts_is_put_aside_and_said_never_written_over() {
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-parts-{id}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("remote.json");
+    std::fs::write(&file, "[{\"half\":").unwrap();
+    let parts = Parts::new(file.clone());
+    let said = parts.damage().unwrap();
+    assert!(said.contains("remote.json.damaged-"), "{said}");
+    parts.add(Vec::new());
+    let aside = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains("damaged"))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(aside).unwrap(), "[{\"half\":");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]");
+    assert_eq!(Parts::new(file).damage(), None);
+    std::fs::remove_dir_all(root).unwrap();
+}

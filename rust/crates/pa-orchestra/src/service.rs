@@ -135,6 +135,7 @@ struct State {
     ending: Vec<JoinHandle<()>>,
     closed: bool,
     left: Vec<Made>,
+    removed: Vec<String>,
 }
 
 impl State {
@@ -172,9 +173,16 @@ impl Service {
             let conductors = content.orchestras.into_iter().map(Conductor::restore);
             let mut conductors: Vec<Conductor> = conductors.collect();
             list_apps(&mut conductors);
-            Ok((held, conductors, content.next, content.left))
+            Ok((
+                held,
+                conductors,
+                content.next,
+                content.left,
+                content.removed,
+            ))
         });
-        let (held, conductors, next, left) = opened.await.map_err(io::Error::other).flatten()?;
+        let (held, conductors, next, left, removed) =
+            opened.await.map_err(io::Error::other).flatten()?;
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
         let service = Arc::new(Self {
             keep_awake: AtomicBool::new(switches.keep_awake),
@@ -190,6 +198,7 @@ impl Service {
                 next: next.max(1),
                 conductors,
                 left,
+                removed,
                 ..State::default()
             }),
             changes: watch::Sender::new(0),
@@ -609,6 +618,12 @@ impl Service {
         });
     }
 
+    /// Whether the user removed this conductor: not merely unknown.
+    #[must_use]
+    pub fn was_removed(&self, id: &str) -> bool {
+        lock(&self.state).removed.iter().any(|one| one == id)
+    }
+
     /// Every worktree this app had made, by conductors that are there or gone.
     #[must_use]
     pub fn made(&self) -> Vec<Made> {
@@ -693,6 +708,9 @@ impl Service {
         }
         let at = state.conductors.iter().position(|c| c.id() == id);
         let gone = state.conductors.remove(at.ok_or(NO_CONDUCTOR)?);
+        state.removed.push(id.to_owned());
+        let excess = state.removed.len().saturating_sub(MAX_LEFT);
+        state.removed.drain(..excess);
         state.left.extend(made_by(&gone));
         let excess = state.left.len().saturating_sub(MAX_LEFT);
         state.left.drain(..excess);
@@ -983,6 +1001,7 @@ impl Service {
                 next: state.next,
                 orchestras: state.conductors.iter().map(Conductor::saved).collect(),
                 left: state.left.clone(),
+                removed: state.removed.clone(),
             }
         };
         let store = Arc::clone(&self.store);

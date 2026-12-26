@@ -16,6 +16,7 @@ fn dir(name: &str) -> PathBuf {
 
 fn content(name: &str) -> Content {
     Content {
+        removed: Vec::new(),
         next: 2,
         orchestras: vec![Conductor::new("o1", name, "C:/x", 3).saved()],
         left: Vec::new(),

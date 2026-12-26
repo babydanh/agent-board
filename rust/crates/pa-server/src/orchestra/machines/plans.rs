@@ -536,6 +536,7 @@ impl Routes {
             }
         });
         let groups = groups.collect();
+        let damage = self.parts.damage().map(str::to_owned);
         let projects = || there.projects.values();
         Ok(Preview {
             groups,
@@ -546,7 +547,7 @@ impl Routes {
             machines: there.on,
             asleep: there.asleep,
             lacking: there.lacking,
-            trouble: there.trouble,
+            trouble: there.trouble.or(damage),
         })
     }
 
@@ -675,8 +676,8 @@ impl Routes {
         Ok(())
     }
 
-    fn wanted(&self, orchestra: &str, job: &str) -> Wanted {
-        let orchestra = self.context.service.orchestra(orchestra);
+    fn wanted(&self, id: &str, job: &str) -> Wanted {
+        let orchestra = self.context.service.orchestra(id);
         let found = orchestra.and_then(|o| o.jobs.into_iter().find(|j| j.id == job));
         match found {
             Some(job) if job.machine.is_some() => match job.state {
@@ -684,7 +685,9 @@ impl Routes {
                 JobState::Stopped | JobState::Failed => Wanted::Stop,
                 _ => Wanted::Go,
             },
-            _ => Wanted::Forget,
+            Some(_) => Wanted::Forget,
+            None if self.context.service.was_removed(id) => Wanted::Forget,
+            None => Wanted::Unknown,
         }
     }
 
@@ -828,6 +831,9 @@ impl Routes {
     async fn answer(self: &Arc<Self>, request: Request) -> Answer {
         match request.name.as_str() {
             "route.preview" => data(self.preview(request.params()?).await?),
+            "route.kept" if self.parts.damage().is_some() => {
+                Err(self.parts.damage().unwrap_or_default().to_owned())
+            }
             "route.run" => {
                 self.run(request.params()?).await?;
                 self.follow_soon();

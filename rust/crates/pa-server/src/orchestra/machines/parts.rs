@@ -2,6 +2,7 @@
 //! machine has room, and followed. A silent machine is unknown, never free and never failed.
 
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -151,6 +152,8 @@ pub(super) enum Wanted {
     Stop,
     /// Gone, brought home or done with: the record goes.
     Forget,
+    /// Nothing is known of its job: it is left alone, never closed on a guess.
+    Unknown,
 }
 
 impl Part {
@@ -224,6 +227,23 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The saved parts. A list that cannot be read is put aside, so no save writes over it.
+fn load(file: &Path) -> (Vec<Part>, Option<String>) {
+    let Ok(text) = std::fs::read(file) else {
+        return (Vec::new(), None);
+    };
+    if let Ok(all) = serde_json::from_slice(&text) {
+        return (all, None);
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let aside = format!("{name}.damaged-{:.0}", now_ms());
+    let kept = std::fs::rename(file, file.with_file_name(&aside)).is_ok();
+    let at = if kept { aside } else { name.into_owned() };
+    let why = format!("Danh sách phần cloud bị hỏng, đã cất riêng ({at})");
+    eprintln!("[Orchestra] the list of remote parts could not be read");
+    (Vec::new(), Some(why))
+}
+
 pub(super) struct Parts {
     file: PathBuf,
     all: Mutex<Vec<Part>>,
@@ -233,19 +253,26 @@ pub(super) struct Parts {
     polling: tokio::sync::Mutex<()>,
     /// What each machine was seen to lack.
     pub(super) ready: Probes,
+    /// Set when the list could not be read, with where it was put.
+    damage: Option<String>,
 }
 
 impl Parts {
     pub(super) fn new(file: PathBuf) -> Self {
-        let text = std::fs::read(&file).ok();
-        let all = text.and_then(|text| serde_json::from_slice(&text).ok());
+        let (all, damage) = load(&file);
         Self {
+            damage,
             ready: Probes::new(file.with_file_name("ready.json")),
             file,
-            all: Mutex::new(all.unwrap_or_default()),
+            all: Mutex::new(all),
             busy_with: Mutex::default(),
             polling: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// Why parts of an earlier run are missing.
+    pub(super) fn damage(&self) -> Option<&str> {
+        self.damage.as_deref()
     }
 
     pub(super) fn all(&self) -> Vec<Part> {
@@ -328,8 +355,16 @@ impl Parts {
         let Ok(text) = serde_json::to_vec(&*lock(&self.all)) else {
             return;
         };
-        let next = self.file.with_extension("tmp");
-        if std::fs::write(&next, text).is_ok() && std::fs::rename(&next, &self.file).is_err() {
+        // A name of its own: two saves at once must not share one.
+        let ending = pa_os::system::random_uuid().unwrap_or_default();
+        let next = self.file.with_extension(format!("{ending}.tmp"));
+        let written = std::fs::File::create(&next)
+            .and_then(|mut file| file.write_all(&text).and_then(|()| file.sync_all()));
+        if written
+            .and_then(|()| std::fs::rename(&next, &self.file))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&next);
             eprintln!("[Orchestra] the list of remote parts was not saved");
         }
     }
@@ -394,11 +429,15 @@ impl Parts {
         }
         let tidied = self.tidy(fleet, listing.as_deref()).await;
         lock(&self.all).retain(|part| {
-            let mut jobs = part.job_ids.iter();
+            let held = |job: &String| match wanted(&part.orchestra, job) {
+                Wanted::Forget => false,
+                Wanted::Unknown => part.stage != Stage::Over,
+                Wanted::Go | Wanted::Stop => true,
+            };
             part.stage == Stage::Running
                 || !part.left_behind.is_empty()
                 || part.tidy.is_some()
-                || jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget)
+                || part.job_ids.iter().any(held)
         });
         self.save();
         tidied
@@ -579,6 +618,9 @@ async fn step(
     let forgotten = wishes.iter().all(|wish| *wish == Wanted::Forget);
     // One that still runs is closed before it is forgotten.
     if forgotten && part.stage != Stage::Running {
+        return None;
+    }
+    if wishes.contains(&Wanted::Unknown) {
         return None;
     }
     // Stopped, or brought home: either way it must not be worked on there any more.
