@@ -99,15 +99,30 @@ fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Opt
     let tree = Path::new(&repository).join(format!(".claude/worktrees/orchestra-{id}"));
     let branch = format!("orchestra/{id}-{}", now_ms());
     // Without a repository it could only write over the first one's files.
-    crate::git::head(Path::new(&repository))?;
+    let forked = crate::git::head(Path::new(&repository))?;
     let look = free_look(state);
     let mut worker = Conductor::new(&id, name, &tree.to_string_lossy(), look);
     worker.make_worker(project);
-    worker.set_worktree(Worktree { repository, branch });
+    worker.set_worktree(Worktree {
+        repository,
+        branch,
+        forked,
+    });
     // Cannot be refused: it has not started.
     let _ = worker.choose_account(account);
     state.conductors.push(worker);
     Some(id)
+}
+
+/// The second workers of `project` that have nothing to do, with the worktree of each.
+pub(super) fn idle_seconds(state: &State, project: &str) -> Vec<(String, Worktree)> {
+    let crew = state.conductors.iter();
+    let crew = crew.filter(|c| c.parent() == Some(project) && c.work_files().is_none());
+    let seconds = crew.filter_map(|c| Some((c.id(), c.worktree()?)));
+    let seconds = seconds.filter(|(_, tree)| !tree.forked.is_empty());
+    seconds
+        .map(|(id, tree)| (id.to_owned(), tree.clone()))
+        .collect()
 }
 
 #[cfg(test)]

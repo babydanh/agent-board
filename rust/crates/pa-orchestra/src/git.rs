@@ -61,6 +61,9 @@ pub(crate) fn head(folder: &Path) -> Option<String> {
 pub(crate) struct Worktree {
     pub repository: String,
     pub branch: String,
+    /// The commit a second worker's branch was made from; empty for any other.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub forked: String,
 }
 
 /// Longest wait for git to lay out or bring forward a worktree.
@@ -72,6 +75,22 @@ pub(crate) fn unmerged(tree: &Worktree) -> bool {
     git.current_dir(&tree.repository)
         .args(["merge-base", "--is-ancestor", &tree.branch, "HEAD"]);
     git.output().is_ok_and(|out| out.status.code() == Some(1))
+}
+
+/// Whether a second worker's branch got commits and its repository holds them all now.
+pub(crate) fn merged_in(tree: &Worktree) -> bool {
+    let repository = Path::new(&tree.repository);
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.current_dir(repository).args(args);
+        git.output().ok().filter(|out| out.status.success())
+    };
+    if tree.forked.is_empty() {
+        return false;
+    }
+    let tip = git(&["rev-parse", &tree.branch]);
+    let moved = tip.is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() != tree.forked);
+    moved && git(&["merge-base", "--is-ancestor", &tree.branch, "HEAD"]).is_some()
 }
 
 /// git in `folder`, with the user's hooks off: none of them is to hold a worker's start.
@@ -222,6 +241,7 @@ mod worktree_tests {
         let tree = Worktree {
             repository: repository.to_string_lossy().into_owned(),
             branch: "orchestra/two".to_owned(),
+            forked: String::new(),
         };
         assert!(prepare_worktree(&tree, &folder).await);
         git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);

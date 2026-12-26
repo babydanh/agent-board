@@ -1286,6 +1286,15 @@ fn workers(all: &[Orchestra]) -> Vec<&Orchestra> {
     all.iter().filter(kind).collect()
 }
 
+/// `id` answered `words` in its chat.
+fn said(all: &[Orchestra], id: &str, words: &str) -> bool {
+    let found = all.iter().find(|o| o.id == id);
+    found.is_some_and(|o| {
+        let mut chat = o.chat.iter();
+        chat.any(|item| matches!(&item.body, ChatBody::Text { text } if text.contains(words)))
+    })
+}
+
 /// The first job of `id` is done and says `words`.
 fn reported(all: &[Orchestra], id: &str, words: &str) -> bool {
     let found = all.iter().find(|o| o.id == id);
@@ -1523,6 +1532,54 @@ async fn work_that_touches_other_files_runs_beside_in_a_worktree_of_its_own() {
     );
     // The first one still works.
     assert!(crew[0].ask.is_some());
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_second_worker_is_gone_once_its_branch_is_merged_and_not_before() {
+    let lab = busy_worker().await;
+    lab.tell("o1", planning_files("Web", "ECHO trang b", &["src/b.ts"]))
+        .await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second report", |all| reported(all, "o1", "trang b"))
+        .await;
+    let crew = workers(&all);
+    let (tree, repository) = (crew[1].folder.clone(), crew[0].folder.clone());
+    let git = |at: &str, args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .current_dir(at)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?} {ran:?}");
+    };
+    std::fs::write(format!("{tree}/b.ts"), "b").unwrap();
+    git(&tree, &["add", "b.ts"]);
+    git(&tree, &["commit", "-qm", "b"]);
+    lab.tell("o1", "ECHO chưa gộp".to_owned()).await;
+    lab.all("a turn before the merge", |all| said(all, "o1", "chưa gộp"))
+        .await;
+    assert_eq!(workers(&lab.service.orchestras()).len(), 2);
+    let merged = std::process::Command::new("git")
+        .current_dir(&tree)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .unwrap();
+    let branch = String::from_utf8_lossy(&merged.stdout).trim().to_owned();
+    git(&repository, &["merge", "-q", "--no-edit", &branch]);
+    lab.tell("o1", "ECHO gộp xong".to_owned()).await;
+    lab.all("the second to be gone", |all| workers(all).len() == 1)
+        .await;
+    // Its folder stays for the app's clean-up, which asks first.
+    assert!(std::path::Path::new(&tree).is_dir());
+    assert!(
+        lab.service
+            .made()
+            .iter()
+            .any(|made| made.child.branch.as_deref() == Some(&branch))
+    );
     lab.end().await;
 }
 

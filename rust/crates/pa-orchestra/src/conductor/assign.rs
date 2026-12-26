@@ -125,8 +125,13 @@ impl Conductor {
     }
 
     /// Nothing runs, nothing is asked, nothing is on its way.
+    /// Whether its program is answering now.
+    pub(crate) fn mid_turn(&self) -> bool {
+        self.process.as_ref().is_some_and(|p| p.busy)
+    }
+
     fn is_free(&self) -> bool {
-        let busy = self.process.as_ref().is_some_and(|p| p.busy);
+        let busy = self.mid_turn();
         let below = |job: &crate::job::Entry| job.wire.to.is_some() && !job.over();
         !busy
             && self.queued.is_empty()

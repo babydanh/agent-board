@@ -814,6 +814,7 @@ impl Service {
         let conductor = state.find(id).ok_or(NO_CONDUCTOR)?;
         conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
         let (version, saved) = (conductor.version(), conductor.saved_version());
+        let was_busy = conductor.mid_turn();
         let effects = step(conductor, now_ms())?;
         let mut changed = conductor.version() != version;
         if conductor.saved_version() != saved {
@@ -833,11 +834,30 @@ impl Service {
         if state.conductors.iter().any(wants_clock) {
             self.started.notify_one();
         }
+        // A project's turn is over: what it merged may free a second worker.
+        let over = |c: &mut Conductor| !c.mid_turn() && !c.is_worker();
+        let turn_over = was_busy && state.find(id).is_some_and(over);
+        let seconds = if turn_over {
+            beside::idle_seconds(&state, id)
+        } else {
+            Vec::new()
+        };
         drop(state);
         if changed {
             self.ring();
         }
+        self.let_go_merged(seconds);
         Ok(())
+    }
+
+    /// Removes each second worker whose branch is merged. Its folder is left to the clean-up.
+    fn let_go_merged(self: &Arc<Self>, seconds: Vec<(String, crate::conductor::Worktree)>) {
+        for (id, tree) in seconds {
+            if crate::git::merged_in(&tree) {
+                // Gone already is as good.
+                let _ = self.remove(&id);
+            }
+        }
     }
 
     /// Tells the conductors whose waiting parts found a place; `true` when any was told.
