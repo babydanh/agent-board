@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{CloudControl, FleetError, Opened, TerminalPort, futures_lite, lock};
 use crate::fleet::instabox::Launcher;
@@ -210,14 +210,14 @@ async fn a_task_starts_with_the_chosen_model_and_none_adds_nothing() {
     let (repo, engine) = (json!("web"), json!("claude"));
     for model in [json!("haiku"), json!(null)] {
         let sent = cloud
-            .create_task("danh1", &repo, "viec", "làm", &engine, &model)
+            .create_task("danh1", &repo, "viec", "làm", &engine, &model, &Value::Null)
             .await;
         assert!(sent.is_ok(), "{sent:?}");
     }
     let bad = json!("--dangerous");
     assert!(
         cloud
-            .create_task("danh1", &repo, "viec", "làm", &engine, &bad)
+            .create_task("danh1", &repo, "viec", "làm", &engine, &bad, &Value::Null)
             .await
             .is_err()
     );
@@ -311,6 +311,56 @@ fn a_machine_says_what_it_lacks_for_a_project() {
     assert_eq!(probe(Some(GOOD), false, "0"), "MISS repo");
     assert_eq!(probe(Some(GOOD), true, "999999999999"), "MISS disk");
     assert_eq!(probe_signed(Some(GOOD), true, "0", false), "MISS login");
+}
+
+/// A worker's session: the number is the app's, and a return opens the same one.
+#[tokio::test]
+async fn a_task_of_a_worker_names_its_session() {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-session-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (script, calls) = (dir.join("cli.cjs"), dir.join("calls.txt"));
+    std::fs::write(
+        &script,
+        "const [log, ...args] = process.argv.slice(2);\n\
+         require('node:fs').appendFileSync(log, args.join(' ') + '\\n');\n\
+         if (args[0] === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         else if (args.includes('old')) { console.log('Repo phai la backend'); process.exit(2); }\n\
+         else console.log('OK done');\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: [&script, &calls]
+            .map(|path| path.to_string_lossy().into_owned())
+            .to_vec(),
+    };
+    let cloud = CloudControl::new(dir.clone(), launcher);
+    let id = "0f0f0f0f-1111-2222-3333-444444444444";
+    let (repo, none) = (json!("sporto"), Value::Null);
+    let give = async |slug: &str, session: Value| {
+        cloud
+            .create_task("danh1", &repo, slug, "làm", &none, &none, &session)
+            .await
+    };
+    let new = give("new", json!({ "id": id, "resume": false })).await;
+    let back = give("back", json!({ "id": id, "resume": true })).await;
+    let old = give("old", json!({ "id": id, "resume": true })).await;
+    let bad = give("bad", json!({ "id": "--x", "resume": true })).await;
+    let log = std::fs::read_to_string(&calls).expect("calls");
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(new.is_ok() && back.is_ok(), "{new:?} {back:?}");
+    assert!(
+        log.contains(&format!("cloud-giao --session {id} sporto new danh1")),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("cloud-giao --resume {id} sporto back danh1")),
+        "{log}"
+    );
+    let old = format!("{:?}", old.expect_err("an old cloud-giao"));
+    assert!(old.contains("bản cũ"), "{old}");
+    assert!(bad.is_err() && !log.contains("--x"), "{log}");
 }
 
 /// What `doneTask` sends, and how each answer of the machine reads.
