@@ -764,6 +764,8 @@ impl Routes {
         before: &[Part],
         mut shown: Option<String>,
     ) {
+        // The name the press showed when it showed no other.
+        let own = record.slug.clone();
         let Some(worker) = one_worker(&record.job_ids, workers) else {
             return;
         };
@@ -788,7 +790,11 @@ impl Routes {
         let queued = live.filter(|(machine, ..)| *machine == record.machine && !checker);
         if let Some((_, slug, session)) = queued {
             // Behind a part of this very press: its branch is the one shown for that part.
-            if self.parts.live_of(worker).is_none() {
+            // One still to be agreed to was not shown, and stays so here.
+            let listed = before.iter().any(|one| {
+                one.worker.as_ref() == Some(worker) && one.listed.get(1) == Some(&one.back())
+            });
+            if self.parts.live_of(worker).is_none() && listed {
                 shown = Some(slug.clone());
             }
             record.slug = slug;
@@ -809,7 +815,7 @@ impl Routes {
         }
         // What the press showed, never what it turned out to be: another name is asked again.
         // Nothing was shown to the press above, and nothing is added to it.
-        let shown = shown.unwrap_or_else(|| record.slug.clone());
+        let shown = shown.unwrap_or(own);
         if let Some(back) = record.listed.get_mut(1) {
             *back = format!("cloud/{}-{shown}", record.machine);
         }
@@ -1076,7 +1082,11 @@ impl Routes {
                 JobState::Stopped | JobState::Failed => Wanted::Stop,
                 _ => Wanted::Go,
             },
-            Some(_) => Wanted::Forget,
+            Some(job) => match job.state {
+                JobState::Done => Wanted::Forget,
+                JobState::Stopped | JobState::Failed => Wanted::LostAtHome,
+                _ => Wanted::AtHome,
+            },
             None if self.context.service.was_removed(id) => Wanted::Forget,
             None => Wanted::Unknown,
         }

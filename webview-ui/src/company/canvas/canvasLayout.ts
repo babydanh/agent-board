@@ -97,6 +97,8 @@ const CURVE_MIN = 46;
 /** On a phone: how far right of its parent a card stands, and the room between the frame's sides. */
 const STEP = 24;
 const NARROW_SIDE = 14;
+/** On a phone the cards stay this large, and the project is panned. */
+export const PHONE_ZOOM = 0.8;
 
 /** A card and what stands to the right of it. */
 interface Tree {

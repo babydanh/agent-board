@@ -185,10 +185,21 @@ pub(super) struct Update {
 pub(super) enum Wanted {
     Go,
     Stop,
-    /// Gone, brought home or done with: the record goes.
+    /// Gone or done with: the record goes.
     Forget,
+    /// Brought to this computer and not done there yet: the record goes, what comes after waits.
+    AtHome,
+    /// Brought to this computer and ended there without being done.
+    LostAtHome,
     /// Nothing is known of its job: it is left alone, never closed on a guess.
     Unknown,
+}
+
+impl Wanted {
+    /// Nothing of it is left to do on another machine.
+    fn gone(self) -> bool {
+        matches!(self, Self::Forget | Self::AtHome | Self::LostAtHome)
+    }
 }
 
 impl Part {
@@ -460,7 +471,7 @@ impl Parts {
                 // An end nobody took is not saved: it is seen again at the next start. One whose
                 // conductor is gone has nobody left to take it.
                 let mut jobs = part.job_ids.iter();
-                let kept = jobs.any(|job| wanted(&part.orchestra, job) != Wanted::Forget);
+                let kept = jobs.any(|job| !wanted(&part.orchestra, job).gone());
                 if refused && kept && part.stage == Stage::Over {
                     part = before;
                 } else if part.stage == Stage::Over && before.stage == Stage::Running {
@@ -481,7 +492,7 @@ impl Parts {
         let tidied = self.tidy(fleet, listing.as_deref()).await;
         lock(&self.all).retain(|part| {
             let held = |job: &String| match wanted(&part.orchestra, job) {
-                Wanted::Forget => false,
+                Wanted::Forget | Wanted::AtHome | Wanted::LostAtHome => false,
                 Wanted::Unknown => part.stage != Stage::Over,
                 Wanted::Go | Wanted::Stop => true,
             };
@@ -769,7 +780,7 @@ async fn step(
         .iter()
         .map(|job| wanted(&part.orchestra, job))
         .collect();
-    let forgotten = wishes.iter().all(|wish| *wish == Wanted::Forget);
+    let forgotten = wishes.iter().all(|wish| wish.gone());
     // One that still runs is closed before it is forgotten.
     if forgotten && part.stage != Stage::Running {
         return None;
@@ -777,10 +788,20 @@ async fn step(
     if wishes.contains(&Wanted::Unknown) {
         return None;
     }
-    let lost = |job: &String| wanted(&part.orchestra, job) == Wanted::Stop;
-    if part.stage == Stage::Waiting && part.waits.iter().any(lost) {
-        part.stage = Stage::Over;
-        return Some(part.update(JobState::Failed, Some(BEFORE_FAILED)));
+    if part.stage == Stage::Waiting {
+        let before: Vec<Wanted> = part
+            .waits
+            .iter()
+            .map(|job| wanted(&part.orchestra, job))
+            .collect();
+        let lost = |wish: &Wanted| matches!(wish, Wanted::Stop | Wanted::LostAtHome);
+        if before.iter().any(lost) {
+            part.stage = Stage::Over;
+            return Some(part.update(JobState::Failed, Some(BEFORE_FAILED)));
+        }
+        if before.contains(&Wanted::AtHome) {
+            return Some(part.update(JobState::Wait, Some(ITS_TURN)));
+        }
     }
     // Stopped, or brought home: either way it must not be worked on there any more.
     let dropped =

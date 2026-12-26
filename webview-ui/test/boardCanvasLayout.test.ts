@@ -6,6 +6,7 @@ import {
   layoutCanvas,
   type LayoutGroup,
   type LayoutItem,
+  PHONE_ZOOM,
 } from '../src/company/canvas/canvasLayout.js';
 
 const face = (key: string, children: LayoutItem[] = []): LayoutItem => ({
@@ -186,6 +187,11 @@ describe('layoutCanvas, a phone: the tree from top to bottom', () => {
     }
     // What waits for another stands under that one.
     expect(at('b3').x).toBeGreaterThan(at('b1').x);
+  });
+
+  it('is read at a size a phone can read, not shrunk to fit', () => {
+    // Cards shrunk below this have text under 11px.
+    expect(PHONE_ZOOM).toBeGreaterThanOrEqual(0.8);
   });
 
   it('is narrow enough for a phone to show whole, with no card over another or out', () => {

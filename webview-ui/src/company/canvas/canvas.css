@@ -210,10 +210,10 @@
 }
 .cv-group[data-addressed='true'],
 .cv-group[data-addressed='true'] .cv-lead {
-  border-color: var(--color-accent);
+  border-color: var(--color-text-muted);
 }
 .cv-group[data-addressed='true'] .cv-lead {
-  box-shadow: 0 0 0 1px var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-text-muted);
 }
 .cv-node {
   position: absolute;

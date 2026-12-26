@@ -1193,3 +1193,105 @@ async fn a_group_with_a_home_part_is_not_taken_to_the_workers_machine() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Brought home after it stopped, and not done there yet: what comes after it still waits.
+#[tokio::test]
+async fn what_comes_after_a_part_brought_home_waits_for_it() {
+    let (root, service, fake, routes) =
+        chain(&[("j4", "Backend", &[]), ("j5", "Web", &["j4"])]).await;
+    let command = |value: Value| serde_json::from_value(value).unwrap();
+    let stop = json!({ "type": "stopJob", "id": "o1", "jobId": "j4" });
+    service.run(command(stop)).await.unwrap();
+    routes.follow().await;
+    for job in ["j4", "j5"] {
+        let mut on = json!({ "type": "continueJob", "id": "o1", "jobId": job });
+        on["home"] = json!(job == "j4");
+        service.run(command(on)).await.unwrap();
+    }
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    routes.follow().await;
+    // Its branch has a new name after the stop, and is agreed to.
+    let jobs = service.orchestra("o1").unwrap().jobs;
+    let branch = jobs.iter().find_map(|job| job.consent.clone()).unwrap();
+    assert!(routes.parts.allow("o1", "j5", &branch));
+    routes.follow().await;
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 1, "{}", state_of(&service, "j4"));
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The part behind another of the same press has that one's branch as shown only when it was.
+#[tokio::test]
+async fn a_new_part_of_a_worker_lists_its_own_name_when_the_press_showed_none() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    let routes = over(&root, &service, &fake);
+    routes.run_below("o1").await;
+    let mut record = routes.parts.all()[0].clone();
+    let worker = record.worker.clone().unwrap();
+    record.slug = "new-slug".to_owned();
+    record.resume = false;
+    record.listed = vec!["a".to_owned(), "b".to_owned()];
+    let workers = [(record.job_ids[0].clone(), worker)].into_iter().collect();
+    routes.for_worker(&mut record, &workers, &[], None);
+    assert_ne!(
+        record.slug, "new-slug",
+        "the worker's earlier session is taken up"
+    );
+    assert_eq!(
+        record.listed[1],
+        format!("cloud/{}-new-slug", record.machine)
+    );
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Two parts of one press for the second worker: the branch still to be agreed to is asked for
+/// by both, so refusing the first leaves the second asking too.
+#[tokio::test]
+async fn a_branch_not_yet_agreed_to_is_not_taken_as_shown_for_the_part_behind() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan_on(&root, &orchestra.folder, "p1", "j4", "src/a.ts").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let first = last_task(&fake);
+    service.shutdown().await;
+    drop((routes, service));
+
+    let service = worker_plan_on(&root, &orchestra.folder, "p2", "j5", "src/b.ts").await;
+    service.shutdown().await;
+    let file = root.join("orchestra.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: Value = serde_json::from_str(&text).unwrap();
+    for one in saved["orchestras"].as_array_mut().unwrap() {
+        if one["id"] == "o1" {
+            let mut second = one["plan"]["parts"][0].clone();
+            second["jobId"] = json!("j6");
+            second["title"] = json!("j6");
+            second["files"] = json!(["src/c.ts"]);
+            one["plan"]["parts"].as_array_mut().unwrap().push(second);
+            let job = json!({ "id": "j6", "title": "j6", "after": [], "state": "wait",
+                "tail": [] });
+            one["jobs"].as_array_mut().unwrap().push(job);
+        }
+    }
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = started(file).await;
+    service.keep_head(root.join("head")).await.unwrap();
+    held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": "p2",
+        "machines": { "j5": "danh3", "j6": "danh3" }, "seen": preview.seen }))
+    .unwrap();
+    routes.run(run).await.unwrap();
+    routes.follow().await;
+    let jobs = service.orchestra("o1").unwrap().jobs;
+    let asked = |id: &str| jobs.iter().any(|j| j.id == id && j.consent.is_some());
+    assert!(asked("j5") && asked("j6"), "{jobs:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
