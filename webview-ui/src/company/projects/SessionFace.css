@@ -1,10 +1,9 @@
 /*
- * Session face: a flat shape and two eyes. Only transform and opacity animate, a few beats after a
- * change of mood and never for ever, so a wall of faces costs nothing while there is no news.
+ * Session face: a flat shape and two eyes. Only transform and opacity change, a moment at a time, and
+ * nothing animates for ever, so a wall of faces costs nearly nothing.
  */
 .session-face {
   --face-eye: #15151a;
-  --face-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
   display: inline-grid;
   flex-shrink: 0;
   width: 16px;
@@ -57,56 +56,31 @@
   opacity: 0.55;
 }
 
-/* At work it looks around and blinks. */
-.session-face[data-mood='work'] .session-face__eyes {
-  animation: face-look 4.5s ease-in-out 3;
+/* The one clock (faceClock.ts) marks a face for a moment: that face alone moves. */
+.session-face > svg,
+.session-face__eyes {
+  transition: transform 120ms ease-out;
 }
 
-/* Needing you, it hops. */
-.session-face[data-mood='waiting'] > svg {
-  animation: face-hop 1.4s var(--face-pop) 3;
+.session-face[data-beat='left'] .session-face__eyes {
+  transform: translateX(-4px);
 }
 
-.session-face[data-mood='done'] > svg {
-  animation: face-hop 700ms var(--face-pop) 1;
+.session-face[data-beat='right'] .session-face__eyes {
+  transform: translateX(4px);
 }
 
-@keyframes face-look {
-  0%,
-  30%,
-  78%,
-  88%,
-  94%,
-  100% {
-    transform: none;
-  }
-  34%,
-  52% {
-    transform: translateX(4px);
-  }
-  56%,
-  74% {
-    transform: translateX(-4px);
-  }
-  91% {
-    transform: scaleY(0.12);
-  }
+.session-face[data-beat='blink'] .session-face__eyes {
+  transform: scaleY(0.12);
 }
 
-@keyframes face-hop {
-  0%,
-  70%,
-  100% {
-    transform: none;
-  }
-  80% {
-    transform: translateY(-12%);
-  }
+.session-face[data-beat='hop'] > svg {
+  transform: translateY(-12%);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .session-face > svg,
   .session-face__eyes {
-    animation: none !important;
+    transition: none;
   }
 }

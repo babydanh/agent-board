@@ -2,6 +2,7 @@ import './SessionFace.css';
 
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
+import { joinFaceClock } from './faceClock.js';
 import {
   finishedTurn,
   SESSION_FACE_CHEER_MS,
@@ -42,6 +43,7 @@ function eyesOf(mood: SessionFaceMood) {
   if (mood === 'sleep') return pills(8, 2.6, 25);
   if (mood === 'waiting') return pills(7.4, 16, 22);
   if (mood === 'error') return <path className="session-face__stroke" d="M15 26l5-4M34 26l-5-4" />;
+  if (mood === 'idle') return pills(5.4, 7, 23);
   if (mood === 'done')
     return <path className="session-face__stroke" d="M13.5 24.5q4-7 8 0M27.5 24.5q4-7 8 0" />;
   return pills(5.4, 13.5, 22);
@@ -87,6 +89,8 @@ export function SessionFace({
 
   const style = { '--face-hue': hue } as CSSProperties;
   const shown = shownFaceMood(mood, cheering);
+  const moves = shown === 'work' || shown === 'waiting';
+  useEffect(() => (moves ? joinFaceClock() : undefined), [moves]);
   return (
     <span
       aria-hidden="true"

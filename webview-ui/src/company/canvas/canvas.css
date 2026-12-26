@@ -559,6 +559,18 @@
   stroke-linecap: round;
   stroke-dasharray: 3 15;
   opacity: 0.6;
+  /* Twice when the work is new, then still. */
+  animation: cv-dash 700ms linear 2;
+}
+@keyframes cv-dash {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-edge-dash {
+    animation: none;
+  }
 }
 .cv-wire[data-project='true'] .cv-edge {
   stroke: color-mix(in srgb, var(--color-status-active) 30%, var(--color-panel));

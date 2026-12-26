@@ -224,3 +224,8 @@ const FLEET_IDLE_REFRESH_MS = 60_000;
 
 export const fleetEvery = (page: string): number =>
   page === 'cloud' ? FLEET_REFRESH_INTERVAL_MS : FLEET_IDLE_REFRESH_MS;
+
+/** The faces' one clock: a beat moves one face, and how long it holds the move. */
+export const FACE_BEAT_MS = 1800;
+export const FACE_LOOK_MS = 1100;
+export const FACE_BLINK_MS = 170;
