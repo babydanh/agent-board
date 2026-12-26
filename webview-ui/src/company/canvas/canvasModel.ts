@@ -82,6 +82,10 @@ export interface CanvasFace {
   shape?: SessionFaceShape;
   /** The head of all the conductors. */
   head?: boolean;
+  /** Its level in the tree; empty for the head, absent when there is no tree. */
+  tier?: string;
+  /** A project with workers: how many, and whether they are drawn. */
+  branch?: { count: number; open: boolean };
   cloud: boolean;
   stateLabel: string;
   /** The model when it is known, else the program; null when neither is. */
@@ -420,6 +424,12 @@ export function spokenGroups<T extends { id: string }>(groups: T[], aimed: strin
   return one ? [one] : groups;
 }
 
+function tierOf({ role, parent }: Orchestra): { tier?: string } {
+  if (role === 'lead') return { tier: '' };
+  if (role === 'worker') return { tier: 'Thợ' };
+  return parent === undefined ? {} : { tier: 'Dự án' };
+}
+
 /** What a face's card passes on to the drawing of it. */
 export function faceLook({ shape, head, cloud }: CanvasFace) {
   return {
@@ -459,6 +469,7 @@ export function conductorItem(
       mood,
       hue,
       shape: conductor.role === 'lead' ? 'round' : sessionFaceShape(conductor.name),
+      ...tierOf(conductor),
       ...(conductor.role === 'lead' ? { head: true } : {}),
       stateLabel: label,
       model: engineName(conductor.engine ?? 'claude'),
@@ -913,14 +924,18 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   // Having worked a moment ago counts only where there is no conductor: the sessions were seen at
   // work before the conductors loaded, and would otherwise never fold.
   const directed = input.conductors.length > 0;
+  // Under a head there is one tree for all of them, unless one project alone is looked at.
+  const head = input.onlyProject
+    ? undefined
+    : input.conductors.find((conductor) => conductor.role === 'lead');
   const inSight = directed
     ? (face: CanvasFace) => face.mood === 'waiting'
     : (face: CanvasFace) => !FACE_AT_REST.has(face.mood) || input.awake.has(face.id);
   const groups = everyDraft.map((draft) => {
     const { group } = draft;
     const faces = everyFamily(draft.families).map((family) => family.face);
-    const keep = (face: CanvasFace) =>
-      inSight(face) || face.selected || input.unfolded.has(group.id);
+    const unfolded = input.unfolded.has(head ? TREE_GROUP_ID : group.id);
+    const keep = (face: CanvasFace) => inSight(face) || face.selected || unfolded;
     const items = new Map<Family, CanvasItem>();
     for (const family of draft.families) {
       const item = shown(family, keep, group.resting);
@@ -952,7 +967,7 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
         },
       ];
     });
-    const conductors = input.conductors
+    const conductors = (head ? [] : input.conductors)
       .filter((conductor) => homeOf(conductor.folder) === draft)
       .map((conductor) => conductorItem(conductor, input.conductorOpen ?? null));
     faces.push(...facesIn(conductors));
@@ -969,6 +984,7 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
     group.waiting = faces.filter((face) => face.mood === 'waiting').length;
     return group;
   });
+  if (head) return [oneTree(head, groups, input)];
   foldDone(groups, input.unfolded);
   const shownGroups = withoutEmptyParts(groups);
   if (input.onlyProject)
@@ -976,6 +992,58 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   return shownGroups.filter(
     (group) => group.node !== null || group.items.length > 0 || group.resting.length > 0,
   );
+}
+
+/** The one frame under the head. */
+export const TREE_GROUP_ID = 'orchestra';
+
+const isBusy = (face: CanvasFace) => face.mood === 'work' || face.mood === 'waiting';
+
+/** A conductor, those below it, and its own running work. A project without work is closed until
+ *  it is opened. */
+function treeUnder(
+  conductor: Orchestra,
+  input: CanvasInput,
+  head: Orchestra,
+): CanvasItem & { face: CanvasFace } {
+  const item = conductorItem(conductor, input.conductorOpen ?? null);
+  const under = input.conductors.filter(
+    (one) => one.id !== head.id && (one.parent ?? head.id) === conductor.id,
+  );
+  const below = under.map((one) => treeUnder(one, input, head));
+  // Work given below is the card of who has it; what is done and at rest is history.
+  const rests = item.face.mood === 'idle' || item.face.mood === 'sleep';
+  const own = item.children.filter(
+    (child) =>
+      child.kind !== 'face' || (child.face.job?.to === undefined && !(rests && isDone(child))),
+  );
+  item.children = [...below, ...own];
+  if (conductor.id === head.id || below.length === 0) return item;
+  const open = input.unfolded.has(item.face.id) || facesIn(item.children).some(isBusy);
+  item.face.branch = { count: below.length, open };
+  if (!open) item.children = [];
+  return item;
+}
+
+/** Everything in one frame: the tree, then work nobody of it holds. Ordinary sessions wait behind
+ *  one button; those that need the user stay in sight. */
+function oneTree(head: Orchestra, groups: readonly CanvasGroup[], input: CanvasInput): CanvasGroup {
+  const tree = treeUnder(head, input, head);
+  const items = [tree, ...groups.flatMap((group) => group.items)];
+  const resting = groups.flatMap((group) => group.resting);
+  const faces = [...facesIn(items), ...resting];
+  return {
+    id: TREE_GROUP_ID,
+    name: 'Dự án của tôi',
+    node: null,
+    folderPath: head.folder,
+    items,
+    resting,
+    moreWork: groups.reduce((sum, group) => sum + group.moreWork, 0),
+    total: faces.length,
+    working: faces.filter((face) => face.mood === 'work').length,
+    waiting: faces.filter((face) => face.mood === 'waiting').length,
+  };
 }
 
 /** One entry for each Project, whatever repositories it was drawn as, and one for each folder

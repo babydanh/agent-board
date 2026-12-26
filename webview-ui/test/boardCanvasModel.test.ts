@@ -784,3 +784,46 @@ describe('agents outside every Project', () => {
     ]);
   });
 });
+
+describe('one frame under the head', () => {
+  const at = (id: string, over: Partial<Orchestra> = {}): Orchestra => ({
+    id,
+    name: id,
+    folder: `V:/work/${id}`,
+    look: 0,
+    state: 'idle',
+    jobs: [],
+    chat: [],
+    ...over,
+  });
+  const working = { id: 'j1', title: 'Sửa', after: [], state: 'run' as const, tail: [] };
+  const given = { ...working, id: 'j2', to: 'w' };
+  const conductors = [
+    at('p', { name: 'Giải đấu', parent: 'h', folder: 'V:/work/shop', jobs: [given] }),
+    at('q', { name: 'Bot', parent: 'h', folder: 'V:/work/bot' }),
+    at('w', { name: 'Backend', role: 'worker', parent: 'p', state: 'running', jobs: [working] }),
+    at('h', { name: 'Tổng', role: 'lead' }),
+  ];
+
+  it('draws head, projects, workers and running work as one tree', () => {
+    const groups = build({ conductors });
+    expect(groups).toHaveLength(1);
+    expect(names(groups[0]?.items ?? [])).toEqual([
+      'Tổng',
+      'Tổng>Giải đấu',
+      'Tổng>Giải đấu>Backend',
+      `Tổng>Giải đấu>Backend>${childName('w', 'j1')}`,
+      'Tổng>Bot',
+    ]);
+  });
+
+  it('keeps a branch without work closed until it is opened', () => {
+    const quiet = conductors.map((one) =>
+      one.id === 'w' ? { ...one, state: 'idle' as const, jobs: [] } : { ...one, jobs: [] },
+    );
+    const shut = build({ conductors: quiet })[0];
+    expect(names(shut?.items ?? [])).toEqual(['Tổng', 'Tổng>Giải đấu', 'Tổng>Bot']);
+    const open = build({ conductors: quiet, unfolded: new Set(['conductor:p']) })[0];
+    expect(names(open?.items ?? [])).toContain('Tổng>Giải đấu>Backend');
+  });
+});

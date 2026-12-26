@@ -116,3 +116,30 @@ describe("a conductor's card", () => {
     expect(working).toMatch(/aria-label="[^"]*Điều phối, chờ bạn/);
   });
 });
+
+describe('a card of the one tree', () => {
+  const card = (more: Partial<CanvasFace>) =>
+    renderToStaticMarkup(
+      createElement(LeadCard, {
+        face: face([], more),
+        box: { x: 0, y: 0, width: 200, height: 100 },
+        readOnly: false,
+        onOpen: () => {},
+        onHalt: () => {},
+        onToggle: () => {},
+      }),
+    );
+
+  it('says its tier instead of calling every level a coordinator', () => {
+    expect(card({ tier: 'Dự án' })).toContain('Dự án');
+    expect(card({ tier: 'Dự án' })).not.toContain('Điều phối');
+    expect(card({ tier: '' })).not.toContain('Điều phối');
+  });
+
+  it('opens and closes the workers of a project', () => {
+    const html = card({ tier: 'Dự án', branch: { count: 3, open: false } });
+    expect(html).toContain('3 thợ');
+    expect(html).toContain('aria-expanded="false"');
+    expect(card({})).not.toContain(' thợ<');
+  });
+});

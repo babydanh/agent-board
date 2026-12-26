@@ -458,6 +458,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           readOnly={props.readOnly}
           onOpen={openFace}
           onHalt={() => props.onHalt(subject.id)}
+          onToggle={() => props.onFold(item.face.id)}
         />
       );
     const size = sizeOf(item, depth);
