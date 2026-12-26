@@ -18,7 +18,6 @@ use tokio::task::AbortHandle;
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::parts::{self, Part, Parts, Stage, Wanted};
-use super::ready::Probes;
 use super::route::{Choice, Place, Placed, route};
 use crate::orchestra::feature::{
     Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
@@ -52,7 +51,6 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         context: Arc::clone(context),
         fleet: Box::new(Service::default()),
         parts: Parts::new(parts::file(&beside)),
-        ready: Probes::new(beside.with_file_name("ready.json")),
         delivering: tokio::sync::Mutex::default(),
         pace: std::sync::Mutex::default(),
         added: Notify::new(),
@@ -68,7 +66,6 @@ struct Routes {
     context: Arc<Context>,
     fleet: Box<dyn Fleet>,
     parts: Parts,
-    ready: Probes,
     /// One hand-over at a time: two would type a message twice.
     delivering: tokio::sync::Mutex<()>,
     /// `route.json`.
@@ -93,7 +90,8 @@ struct Logged<'a>(&'a dyn Fleet);
 fn failure(method: &str, args: &Value, error: &str) -> String {
     let machine = args[0].as_str().filter(|name| is_name(name, "-"));
     let line = error.lines().next().unwrap_or_default();
-    let line: String = line.chars().take(LOGGED_CHARS).collect();
+    let line = line.chars().filter(|c| !c.is_control());
+    let line: String = line.take(LOGGED_CHARS).collect();
     format!(
         "[Orchestra] {method} {} failed: {line}",
         machine.unwrap_or("-")
@@ -417,7 +415,11 @@ impl Routes {
                 there.asleep = names_of(asleep).collect();
                 there.on = names_of(&listing).collect();
                 let fleet = self.fleet.as_ref();
-                there.lacking = self.ready.lacking(fleet, &listing, &project.repo).await;
+                there.lacking = self
+                    .parts
+                    .ready
+                    .lacking(fleet, &listing, &project.repo)
+                    .await;
             }
             Err(why) => there.trouble = Some(why),
         }
@@ -571,6 +573,7 @@ impl Routes {
                 offset: 0,
                 reachable: false,
                 silent: false,
+                pushed: false,
                 left_behind: Vec::new(),
                 tidy: None,
             });
@@ -654,6 +657,10 @@ impl Routes {
     /// Looks at the parts whether or not a page is open. While none is unfinished it only waits
     /// for news: a part to start over, or one whose work may since have been merged here.
     async fn keep_following(self: Arc<Self>, mut changes: watch::Receiver<u64>) {
+        // Work done before the app closed may have been merged since.
+        if self.parts.tidy_pending() {
+            self.follow_when_due().await;
+        }
         loop {
             if self.parts.busy() {
                 self.follow_when_due().await;
@@ -666,6 +673,8 @@ impl Routes {
             }
             let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
             if self.parts.wanted_again(&wanted) {
+                // Asked for again: looked at now, however lately the last look was.
+                *lock(&self.pace) = Pace::default();
                 self.follow_when_due().await;
             } else if self.parts.tidy_pending() {
                 // One look after the news has settled.

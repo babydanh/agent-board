@@ -153,6 +153,7 @@ impl Lab {
             offset: 0,
             reachable: false,
             silent: false,
+            pushed: false,
             left_behind: Vec::new(),
             tidy: None,
         };
@@ -738,6 +739,7 @@ async fn a_record_kept_for_tidying_does_not_stand_in_for_another_conductors_job(
     other.stage = Stage::Waiting;
     other.tidy = None;
     other.since = 0.0;
+    other.pushed = false;
     other.branch = "orch/o2".to_owned();
     other.slug = "orch-o2-j1".to_owned();
     other.listed = vec!["orch/o2".to_owned(), "cloud/danh3-orch-o2-j1".to_owned()];
@@ -752,12 +754,10 @@ async fn a_record_kept_for_tidying_does_not_stand_in_for_another_conductors_job(
 async fn a_machine_already_holding_three_sessions_is_waited_for_not_refused() {
     let lab = Lab::new(&["j1"]);
     held(&lab.fake.machines)[0].1 = Some(["a", "b", "c"].map(str::to_owned).to_vec());
-    // Nowhere else to go.
-    let only = [slot("danh4", false, 2)];
-    assert_eq!(lab.poll(&only).await, [run("j1", JobState::Wait, "danh3")]);
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
     assert_eq!(lab.fake.count("createTask"), 0);
     held(&lab.fake.machines)[0].1 = Some(vec!["a".to_owned()]);
-    assert_eq!(lab.poll(&only).await, [run("j1", JobState::Run, "danh3")]);
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
     lab.end();
 }
 
@@ -905,8 +905,9 @@ async fn a_machine_that_refuses_for_now_is_waited_for() {
     }
 }
 
+/// A new machine means a new branch to agree to: a part that is only waiting stays.
 #[tokio::test]
-async fn a_part_leaves_a_full_or_switched_off_machine_only_for_one_that_is_ready() {
+async fn a_full_machine_is_waited_for_and_a_switched_off_one_is_left_for_a_ready_one() {
     for full in [true, false] {
         let lab = Lab::new(&["j1"]);
         held(&lab.fake.machines).push(("danh5", Some(Vec::new())));
@@ -919,7 +920,58 @@ async fn a_part_leaves_a_full_or_switched_off_machine_only_for_one_that_is_ready
             slot("danh4", true, 2),
             slot("danh5", true, 2),
         ];
-        assert_eq!(lab.poll(&slots).await, [run("j1", JobState::Wait, "danh5")]);
+        let stays = if full { "danh3" } else { "danh5" };
+        assert_eq!(lab.poll(&slots).await, [run("j1", JobState::Wait, stays)]);
         lab.end();
     }
+}
+
+#[tokio::test]
+async fn a_sleeping_machine_known_to_lack_something_is_not_moved_to() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.machines).push(("danh5", Some(Vec::new())));
+    held(&lab.fake.lacks).insert("danh4".to_owned(), Ok("login".to_owned()));
+    let slots = [
+        slot("danh3", false, 2),
+        slot("danh4", true, 2),
+        slot("danh5", false, 2),
+    ];
+    // Seen while awake, then asleep.
+    lab.poll(&slots).await;
+    held(&lab.fake.machines)[1].1 = None;
+    let slots = [
+        slot("danh3", false, 2),
+        slot("danh4", true, 2),
+        slot("danh5", true, 2),
+    ];
+    assert_eq!(lab.poll(&slots).await, [run("j1", JobState::Wait, "danh5")]);
+    lab.end();
+}
+
+/// Its session may still be coming back.
+#[tokio::test]
+async fn a_machine_that_just_came_back_has_not_lost_its_session_yet() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = None;
+    lab.poll(&[]).await;
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    lab.end();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_part_that_waits_for_a_resting_machine_is_pushed_once() {
+    let lab = Lab::new(&["j1"]);
+    *held(&lab.fake.refuses) = Some(("May da du 3 viec dang chay", false));
+    let pushes = lab.root.join("pushes");
+    let script = format!("echo x >> '{}'", pushes.display());
+    hook(&lab.work.join(".git/hooks"), "pre-push", &script);
+    lab.poll(&[]).await;
+    lab.poll(&[]).await;
+    assert_eq!(lab.fake.count("createTask"), 2);
+    assert_eq!(std::fs::read_to_string(pushes).unwrap(), "x\n");
+    lab.end();
 }

@@ -119,7 +119,7 @@ function Program({ client, form, engines, dispatch }: FieldsProps) {
     label: one.name,
     disabled: !one.installed,
   }));
-  const machines = savedOrOn(data?.machines ?? [], undefined);
+  const machines = savedOrOn(data?.machines ?? [], form.mode);
   return (
     <ClientContext value={client}>
       <div className="cv-two">

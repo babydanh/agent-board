@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use super::super::cloud::mark;
 use super::super::parts::{Part, Parts, Stage};
 use super::super::parts_tests::Fake;
-use super::super::ready::Probes;
 use super::super::tests::{git, held, project};
 use super::Routes;
 use crate::orchestra::feature::Context;
@@ -57,7 +56,6 @@ fn routes_over(
         }),
         fleet: Box::new(Arc::clone(fake)),
         parts,
-        ready: Probes::new(root.join("ready.json")),
         delivering: tokio::sync::Mutex::default(),
         switches: root.join("route.json"),
         pace: std::sync::Mutex::default(),
@@ -150,6 +148,7 @@ fn sent(folder: &str, job: &str, machine: &str) -> Part {
         offset: 0,
         reachable: false,
         silent: false,
+        pushed: false,
         left_behind: Vec::new(),
         tidy: None,
     }

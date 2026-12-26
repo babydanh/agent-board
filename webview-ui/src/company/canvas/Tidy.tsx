@@ -74,16 +74,18 @@ function useTidy(client: OrchestraClient) {
 function useCloudKept(client: OrchestraClient) {
   // `undefined` until the server has answered.
   const [items, setItems] = useState<OrchestraCloudKept[]>();
+  const [trouble, setTrouble] = useState('');
   useEffect(
     () =>
       whenOpen(client, () => {
         void client.request('route.kept', {}).then((result) => {
           if (result.ok) setItems(result.data.items);
+          setTrouble(result.ok ? '' : `Chưa xem được phần trên cloud: ${result.message}`);
         });
       }),
     [client],
   );
-  return items;
+  return { items, trouble };
 }
 
 function Row({ item, children }: { item: OrchestraLeftover; children?: React.ReactNode }) {
@@ -112,11 +114,11 @@ export function Tidy({ client, running, onClose }: Props) {
   const { items, spared, busy, message, toggle, remove } = useTidy(client);
   const { removable, kept } = splitLeftovers(items ?? []);
   const chosen = removable.filter((item) => !spared.has(item.path));
-  const onCloud = useCloudKept(client);
+  const cloud = useCloudKept(client);
   return (
     <Dialog client={client} title="Dọn phiên cũ" onClose={onClose}>
       {items === undefined && message === '' && <p role="status">Đang xem…</p>}
-      {nothingToTidy(items, onCloud) && message === '' && <p>Không có gì để dọn.</p>}
+      {nothingToTidy(items, cloud.items) && message === '' && <p>Không có gì để dọn.</p>}
       {removable.length > 0 && (
         <section>
           <h3>Dọn được</h3>
@@ -144,7 +146,8 @@ export function Tidy({ client, running, onClose }: Props) {
           </ul>
         </section>
       )}
-      <CloudKept items={onCloud ?? []} />
+      <CloudKept items={cloud.items ?? []} />
+      {cloud.trouble && <p role="alert">{cloud.trouble}</p>}
       <QuietSessions client={client} />
       <p className="cv-left-note">
         Xoá worktree và nhánh đã gộp. Lịch sử chat vẫn giữ.
