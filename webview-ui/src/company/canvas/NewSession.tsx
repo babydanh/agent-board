@@ -216,7 +216,9 @@ function Folders({
 
 function Body(props: Props) {
   const { client, orchestras, folders, folder } = props;
-  const [form, dispatch] = useReducer(formReducer, null, () => startForm('', folder ?? ''));
+  const [form, dispatch] = useReducer(formReducer, null, () =>
+    startForm('', folder ?? folders[0] ?? ''),
+  );
   const { engines, defaults } = useSetup(client, dispatch);
   const create = useCreate(props, form, defaults);
   const set = (field: 'name' | 'task') => (e: { target: { value: string } }) =>

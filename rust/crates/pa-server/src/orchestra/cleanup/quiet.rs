@@ -14,6 +14,8 @@ use crate::orchestra::sessions::{claude, homes, own};
 
 /// How long a session is left alone before it is listed.
 const QUIET: i64 = 30 * 60_000;
+/// `etime` counts whole seconds.
+const START_SLACK: i64 = 2_000;
 const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 
 const WORKING: &str = "Đang làm";
@@ -30,32 +32,45 @@ pub(super) struct Proc {
     pub(super) pid: u32,
     pub(super) parent: u32,
     pub(super) bytes: u64,
+    /// How long it has run, where the table says.
+    pub(super) seconds: Option<u64>,
     /// The command line names Claude Code: a record's number may have gone to another program.
     pub(super) claude: bool,
     /// A shell Claude Code started for a command.
     pub(super) command: bool,
 }
 
-fn proc(pid: u32, parent: u32, bytes: u64, line: &str) -> Proc {
+fn proc(pid: u32, parent: u32, bytes: u64, seconds: Option<u64>, line: &str) -> Proc {
     let command = line.contains("shell-snapshots");
     Proc {
         pid,
         parent,
         bytes,
+        seconds,
         claude: !command && line.to_lowercase().contains("claude"),
         command,
     }
 }
 
-/// Of `ps -A -ww -o pid=,ppid=,rss=,args=`.
+/// Seconds of `[[dd-]hh:]mm:ss`.
+fn elapsed(text: &str) -> Option<u64> {
+    let (days, clock) = text.split_once('-').unwrap_or(("0", text));
+    let clock = clock
+        .split(':')
+        .try_fold(0u64, |all, part| Some(all * 60 + part.parse::<u64>().ok()?))?;
+    Some(days.parse::<u64>().ok()? * 86_400 + clock)
+}
+
+/// Of `ps -A -ww -o pid=,ppid=,rss=,etime=,args=`.
 pub(super) fn parse_ps(text: &str) -> Vec<Proc> {
     let one = |line: &str| {
         let mut words = line.split_whitespace();
         let pid = words.next()?.parse().ok()?;
         let parent = words.next()?.parse().ok()?;
         let kib: u64 = words.next()?.parse().ok()?;
+        let seconds = elapsed(words.next()?);
         let rest = words.collect::<Vec<_>>().join(" ");
-        Some(proc(pid, parent, kib * 1024, &rest))
+        Some(proc(pid, parent, kib * 1024, seconds, &rest))
     };
     text.lines().filter_map(one).collect()
 }
@@ -68,7 +83,8 @@ pub(super) fn parse_cim(text: &str) -> Vec<Proc> {
         let pid = u32::try_from(number("ProcessId")?).ok()?;
         let parent = u32::try_from(number("ParentProcessId")?).ok()?;
         let line = item["CommandLine"].as_str().unwrap_or_default();
-        Some(proc(pid, parent, number("WorkingSetSize")?, line))
+        let bytes = number("WorkingSetSize")?;
+        Some(proc(pid, parent, bytes, number("Seconds"), line))
     };
     list.iter().filter_map(one).collect()
 }
@@ -85,13 +101,14 @@ fn hidden(program: &str) -> Command {
 async fn table() -> Option<Vec<Proc>> {
     let mut command = if cfg!(windows) {
         let query = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,\
-                     WorkingSetSize,CommandLine | ConvertTo-Json -Compress";
+                     WorkingSetSize,CommandLine,@{n='Seconds';e={[long]((Get-Date)-\
+                     $_.CreationDate).TotalSeconds}} | ConvertTo-Json -Compress";
         let mut command = hidden("powershell.exe");
         command.args(["-NoProfile", "-NonInteractive", "-Command", query]);
         command
     } else {
         let mut command = hidden("ps");
-        command.args(["-A", "-ww", "-o", "pid=,ppid=,rss=,args="]);
+        command.args(["-A", "-ww", "-o", "pid=,ppid=,rss=,etime=,args="]);
         command
     };
     command.stdin(Stdio::null()).kill_on_drop(true);
@@ -137,10 +154,19 @@ pub(super) fn quiet(
     table: &[Proc],
     now: i64,
 ) -> Vec<(u32, QuietSession)> {
-    let ours = |pid: u32| table.iter().any(|one| one.pid == pid && one.claude);
+    // A process that began after the record was last written did not write it.
+    let began_before = |one: &Proc, written: i64| {
+        let ago = one.seconds.and_then(|s| i64::try_from(s).ok());
+        ago.is_none_or(|s| now - s.saturating_mul(1000) <= written + START_SLACK)
+    };
+    let ours = |record: &claude::Record| {
+        table
+            .iter()
+            .any(|one| one.pid == record.pid && one.claude && began_before(one, record.written))
+    };
     let mut found: Vec<(u32, QuietSession)> = records
         .iter()
-        .filter(|record| now - record.since >= QUIET && ours(record.pid))
+        .filter(|record| now - record.since >= QUIET && ours(record))
         .map(|record| {
             let (bytes, command) = under(table, record.pid);
             let session = QuietSession {

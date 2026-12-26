@@ -66,7 +66,7 @@ export const projectKey = (group: string): string => `project:${group}`;
 
 const CARD = 232;
 const SIZES = {
-  lead: { width: 216, height: 128 },
+  lead: { width: 216, height: 118 },
   face: { width: CARD, height: 76 },
   sub: { width: CARD, height: 56 },
   work: { width: CARD, height: 48 },
@@ -76,7 +76,7 @@ const SIZES = {
   gate: { width: CARD, height: 104 },
 } as const;
 
-const PROJECT = { width: 188, height: 52 };
+const PROJECT = { width: 158, height: 52 };
 const PROJECT_GAP = 60;
 /** After a conductor, and after any other card: room for the wires. */
 const LEAD_GAP = 78;
@@ -92,7 +92,7 @@ const FRAME_SIDE = 28;
 const FRAME_TOP = 30;
 const FRAME_FOOT = 30;
 const STRIP_FOOT = 68;
-const GROUP_GAP = 44;
+const GROUP_GAP = 200;
 const CURVE_MIN = 46;
 
 /** A card and what stands to the right of it. */
@@ -292,6 +292,18 @@ export function layoutCanvas(groups: readonly LayoutGroup[]): CanvasLayout {
 
 /** How far outside the window a card is still drawn, as a part of the window on each side. */
 const DRAWN_BEYOND = 0.5;
+
+/** A big canvas (`light`) draws only the cards near the window, and those in use: `kept` holds
+ *  the chosen one and the one with the keyboard. */
+export function isDrawn(
+  light: boolean,
+  box: Parameters<typeof inView>[0] | undefined,
+  key: string,
+  kept: readonly (string | null | undefined)[],
+  camera: Parameters<typeof inView>[1],
+): boolean {
+  return !light || box === undefined || kept.includes(key) || inView(box, camera);
+}
 
 /** Whether a card of the world is near enough to the window to be worth drawing. */
 export function inView(

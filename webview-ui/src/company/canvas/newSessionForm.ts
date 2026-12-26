@@ -7,10 +7,10 @@ const NAMES = ['Cáo', 'Rái cá', 'Sơn ca', 'Nhím', 'Gấu', 'Sóc', 'Mèo r�
 
 /** Models Claude Code takes by these short names; the empty one is its own choice. */
 export const CLAUDE_MODELS = [
-  { value: '', label: 'Mặc định' },
   { value: 'opus', label: 'Opus' },
   { value: 'sonnet', label: 'Sonnet' },
   { value: 'haiku', label: 'Haiku' },
+  { value: '', label: 'Mặc định' },
 ] as const;
 
 export interface SessionForm {

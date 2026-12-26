@@ -250,7 +250,7 @@ async fn read_upstream(
     git: &Git,
     cwd: &str,
     problems: &mut Vec<&'static str>,
-) -> (bool, Option<i64>) {
+) -> (bool, Option<i64>, bool) {
     let upstream = git
         .run(
             cwd,
@@ -259,7 +259,7 @@ async fn read_upstream(
         )
         .await;
     if !(upstream.ok && upstream.code == Some(0)) {
-        return (false, None);
+        return (false, None, upstream.code.is_some());
     }
     let run = git
         .run(cwd, &["rev-list", "--count", "@{u}..HEAD"], &READ_OPTIONS)
@@ -272,7 +272,7 @@ async fn read_upstream(
     if count.is_none() {
         problems.push(GIT_PROBLEM_UPSTREAM);
     }
-    (true, count)
+    (true, count, run.code.is_some())
 }
 
 impl Git {
@@ -324,7 +324,7 @@ async fn read_history(git: &Git, cwd: &str) -> (History, bool) {
     if !ancestor.ok {
         problems.push(GIT_PROBLEM_BASE);
     }
-    let (has_upstream, unpushed) = read_upstream(git, cwd, &mut problems).await;
+    let (has_upstream, unpushed, asked) = read_upstream(git, cwd, &mut problems).await;
 
     let log = git
         .run(cwd, &["log", "-1", "--format=%s%x00%cI"], &READ_OPTIONS)
@@ -339,7 +339,8 @@ async fn read_history(git: &Git, cwd: &str) -> (History, bool) {
     }
     let ended = [counts.code, ancestor.code, log.code]
         .iter()
-        .all(Option::is_some);
+        .all(Option::is_some)
+        && asked;
     let history = History {
         ahead_behind,
         merged: ancestor.ok && ancestor.code == Some(0),
@@ -504,5 +505,44 @@ mod tests {
         assert_eq!(worktrees[0].last_commit_subject, "two");
         assert!(calls().len() > 4);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_upstream_question_that_did_not_end_is_asked_again() {
+        let root = std::env::temp_dir().join(format!("pa-upstream-{}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let dir = repo.to_str().unwrap().to_owned();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "-m", "one"],
+            &["branch", "base"],
+            &["branch", "-q", "-u", "base"],
+        ] {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}");
+        }
+        // The first count of what is not pushed dies before it answers.
+        let script = root.join("git.sh");
+        let flag = root.join("died");
+        let body = format!(
+            "case \"$*\" in *'@{{u}}..HEAD'*) [ -e '{0}' ] || {{ : > '{0}'; kill -9 $$; }};; esac\nexec git \"$@\"\n",
+            flag.display()
+        );
+        std::fs::write(&script, body).unwrap();
+        let git = Git::new(vec!["/bin/sh".to_owned(), script.display().to_string()]);
+        read_repo(&git, &dir).await;
+        let RepoScan::Repo { worktrees } = read_repo(&git, &dir).await else {
+            panic!("not a repo")
+        };
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(worktrees[0].unpushed, Some(0), "{:?}", worktrees[0]);
     }
 }

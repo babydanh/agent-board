@@ -132,7 +132,7 @@ impl Ledger {
     pub(crate) async fn current_overlap_scans(
         &self,
     ) -> Vec<pa_protocol::messages::LedgerOverlapScan> {
-        self.inner.overlap_scans(false).await
+        self.inner.overlaps_now().await
     }
 
     /// `ledger.sendMessage`: `Err` carries the refusal's reason, when it gave one.

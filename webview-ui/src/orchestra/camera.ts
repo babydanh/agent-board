@@ -6,6 +6,8 @@ const FAR_BELOW = 0.6;
 const FAR_FIT_MAX = 0.9;
 const LIST_TOP = 56;
 const LIST_MARGIN = 24;
+/** Narrower than this beside a panel, the picture stands under it instead. */
+const BESIDE_LEAST = 480;
 
 export interface Camera extends Point {
   k: number;
@@ -26,7 +28,16 @@ export type CameraAction =
   /** `list` is the phone's single column, shown from its top at reading size. */
   /** `floor` is the smallest zoom a fit may choose: what is larger starts at its corner and is panned. */
   /** `tall` is the height of all there is, when `box` is only its first part. */
-  | { type: 'fit'; box: Size; reserved: number; list: boolean; floor?: number; tall?: number }
+  /** `beside` is the width a panel takes on the right. */
+  | {
+      type: 'fit';
+      box: Size;
+      reserved: number;
+      list: boolean;
+      floor?: number;
+      tall?: number;
+      beside?: number;
+    }
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'zoom'; factor: number; at?: Point; ease: boolean };
 
@@ -42,10 +53,8 @@ export const START: Camera = {
   round: 0,
 };
 
-function fit(
-  state: Camera,
-  { box, reserved, list, floor = 0, tall = box.height }: Extract<CameraAction, { type: 'fit' }>,
-): Camera {
+function fit(state: Camera, fitted: Extract<CameraAction, { type: 'fit' }>): Camera {
+  const { box, reserved, list, floor = 0, tall = box.height, beside = 0 } = fitted;
   const { size, far } = state;
   if (state.held || size.width === 0) return state;
   const shown = { ...state, ease: state.settled, settled: true };
@@ -53,17 +62,37 @@ function fit(
     const k = Math.max(0.8, Math.min(1, (size.width - LIST_MARGIN) / NODE_WIDTH));
     return { ...shown, k, x: (size.width - box.width * k) / 2, y: LIST_TOP };
   }
-  const zoom = Math.max(floor, fitZoom(box, size, reserved));
+  const width = size.width - beside >= BESIDE_LEAST ? size.width - beside : size.width;
+  // A panel with no room beside it lies over the picture: all of it is shown, from the top, as
+  // the mock-up does, and the panel is what gets read.
+  const covered = beside > 0 && width === size.width;
+  const least = covered ? ZOOM_MIN : floor;
+  // A floor the caller chose stands in for the usual one, also when it is lower.
+  const zoom = fitZoom(box, { width, height: size.height }, reserved, least || undefined);
   // Big titles change the heights, so the caller lays out and fits again. Auto-fit never
   // switches back by itself: the two layouts could take turns for ever.
-  if (!far && floor === 0 && zoom < FAR_BELOW) return { ...state, far: true };
+  if (!far && least === 0 && zoom < FAR_BELOW) return { ...state, far: true };
   const k = far ? Math.min(FAR_FIT_MAX, zoom) : zoom;
-  const middle = (size.width - box.width * k) / 2;
-  const x = floor > 0 ? Math.max(LIST_MARGIN, middle) : middle;
-  // With more below, the picture starts at its top rather than around its first part.
+  const middle = (width - box.width * k) / 2;
+  const x = least > 0 ? Math.max(LIST_MARGIN, middle) : middle;
   const room = size.height - reserved;
-  const y = tall * k > room ? LIST_MARGIN : Math.max(LIST_MARGIN, (room - box.height * k) / 2);
+  const around = (height: number) => Math.max(LIST_MARGIN, (height - box.height * k) / 2);
+  // With more below, the picture starts at its top rather than around its first part. A phone
+  // shows little else, so there the first part takes the middle all the same.
+  const middled = !covered && (size.width < NARROW_STAGE || tall * k <= room);
+  const y = middled ? around(room) : LIST_MARGIN;
   return { ...shown, k, x, y };
+}
+
+const GROUND_STEP = 26;
+/** Closer than this the dots of the ground would run into a grey. */
+const GROUND_LEAST = 16;
+
+/** How far apart the dots of the ground stand at a zoom. */
+export function groundStep(k: number): number {
+  let step = GROUND_STEP * k;
+  while (step > 0 && step < GROUND_LEAST) step *= 2;
+  return step;
 }
 
 export function camera(state: Camera, action: CameraAction): Camera {
@@ -87,7 +116,9 @@ export function camera(state: Camera, action: CameraAction): Camera {
       };
     case 'zoom': {
       const at = action.at ?? { x: state.size.width / 2, y: state.size.height / 2 };
-      const k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, state.k * action.factor));
+      // A fit may stand under the usual least; shrinking from there must not grow it.
+      const least = Math.min(ZOOM_MIN, state.k);
+      const k = Math.max(least, Math.min(ZOOM_MAX, state.k * action.factor));
       return {
         ...state,
         k,

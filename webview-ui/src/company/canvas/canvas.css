@@ -23,9 +23,9 @@
   flex-direction: column;
   flex-shrink: 0;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   width: 52px;
-  padding: 8px 0;
+  padding: 10px 0;
   overflow-y: auto;
   background: var(--color-panel);
   scrollbar-width: none;
@@ -36,7 +36,7 @@
   flex-shrink: 0;
   place-items: center;
   width: 36px;
-  height: 34px;
+  height: 36px;
   cursor: pointer;
   border-radius: var(--company-radius-sm);
   color: var(--color-text-muted);
@@ -79,9 +79,9 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 0 12px;
+  gap: 14px;
+  min-height: 52px;
+  padding: 0 20px;
   background: var(--color-panel);
 }
 .cv-project {
@@ -95,6 +95,10 @@
   font-size: var(--text-base);
   font-weight: 600;
   text-overflow: ellipsis;
+}
+/* The name is the control: the mock-up draws no arrow beside it. */
+.cv-project {
+  appearance: none;
 }
 .cv-project:hover {
   background: var(--color-hover);
@@ -113,7 +117,7 @@
   border-radius: var(--company-radius-sm);
   background: transparent;
   white-space: nowrap;
-  color: var(--color-accent-bright);
+  color: var(--color-accent);
   font-size: 14px;
   font-weight: 600;
 }
@@ -129,8 +133,11 @@
   min-height: 0;
 }
 .board-canvas .canvas {
-  background-image: radial-gradient(var(--color-hairline) 1.2px, transparent 1.2px);
-  background-size: 26px 26px;
+  /* Its own ground moves with the camera; the still one behind must not show through. */
+  background-color: var(--color-bg);
+  background-image: radial-gradient(var(--color-hairline) 1.1px, transparent 1.3px);
+  background-size: var(--ground-step, 26px) var(--ground-step, 26px);
+  background-position: var(--ground-x, 0) var(--ground-y, 0);
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -205,11 +212,14 @@
 .cv-group[data-addressed='true'] .cv-lead {
   border-color: var(--color-accent);
 }
+.cv-group[data-addressed='true'] .cv-lead {
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
 .cv-node {
   position: absolute;
-  border: 1.5px solid var(--color-status-active);
+  border: 1.5px solid color-mix(in srgb, var(--color-status-active) 80%, transparent);
   border-radius: 16px;
-  background: var(--color-raised);
+  background: var(--color-panel);
 }
 .cv-head {
   display: flex;
@@ -230,13 +240,17 @@
   padding-top: 4px;
 }
 .cv-title {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
   overflow: hidden;
   cursor: pointer;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A long name takes the node's second line before it is cut. */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
   color: var(--color-text);
   font-size: 16px;
   font-weight: 650;
@@ -245,11 +259,20 @@
 .cv-title:hover {
   color: var(--color-accent-bright);
 }
+/* How many wait in a project, on the corner of its node. */
 .cv-waiting {
-  white-space: nowrap;
-  color: var(--color-accent-bright);
-  font-size: 12px;
-  font-weight: 600;
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--color-raised);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 700;
 }
 .cv-tool {
   display: grid;
@@ -326,17 +349,17 @@
 }
 .cv-name {
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 15.5px;
   font-weight: 600;
   line-height: 19px;
 }
 .cv-face--lead .cv-name {
-  font-size: 16px;
+  font-size: 18px;
   line-height: 21px;
 }
 .cv-meta {
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13.5px;
   line-height: 17px;
 }
 .cv-model::before {
@@ -472,7 +495,10 @@
   height: 36px;
   padding: 0 12px;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 14px;
+}
+.cv-band[data-cloud='true'] .cv-band-head svg {
+  color: var(--color-status-active);
 }
 .cv-band-head b {
   color: var(--color-text);
@@ -524,10 +550,20 @@
   stroke: hsl(var(--face-hue) 45% 48%);
   stroke-width: 2.5;
   stroke-linecap: round;
-  opacity: 0.55;
+  opacity: 0.4;
+}
+.cv-edge-dash {
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 3 15;
+  opacity: 0.6;
 }
 .cv-wire[data-project='true'] .cv-edge {
-  stroke: color-mix(in srgb, var(--color-status-active) 60%, var(--color-panel));
+  stroke: color-mix(in srgb, var(--color-status-active) 30%, var(--color-panel));
+  stroke-width: 3;
+  opacity: 1;
 }
 .cv-wire[data-state='wait'] .cv-edge {
   stroke-width: 2;
@@ -535,7 +571,8 @@
   opacity: 0.6;
 }
 /* The round ports the wires run between. */
-.cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate)::before,
+.cv-slot > :is(.cv-face, .cv-child, .cv-work, .cv-gate, .cv-lead)::before,
+.cv-slot > :is(.cv-child, .cv-lead)::after,
 .cv-node::after {
   content: '';
   position: absolute;
@@ -545,13 +582,19 @@
   width: 14px;
   height: 14px;
   translate: 0 -50%;
-  border: 2.5px solid var(--color-status-success);
+  /* The project's node has no face: its colour is set below, the hue here only keeps a border. */
+  border: 2.5px solid hsl(var(--face-hue, 0) 45% 48%);
   border-radius: 50%;
   background: var(--color-bg);
 }
+.cv-slot > :is(.cv-child, .cv-lead)::after,
 .cv-node::after {
   right: -7px;
   left: auto;
+}
+/* A project's own wire has its ports in its colour, at both ends. */
+.cv-slot > .cv-lead::before,
+.cv-node::after {
   border-color: var(--color-status-active);
 }
 
@@ -559,27 +602,36 @@
 .cv-gate {
   position: absolute;
   display: grid;
-  grid-template-columns: 32px 1fr;
+  grid-template-columns: 38px 1fr;
   align-content: center;
   column-gap: 10px;
   padding: 10px 12px;
   cursor: pointer;
   border-radius: 16px;
-  background: var(--color-panel);
+  background: var(--color-raised);
   text-align: left;
   color: var(--color-text-muted);
-  font-size: 12px;
-  border: 1.5px solid var(--color-hairline);
+  font-size: 13.5px;
+  border: 1.5px solid transparent;
+}
+.cv-gate span:not(.session-face) {
+  color: var(--color-text-secondary);
 }
 .cv-gate .session-face {
   grid-row: span 2;
   align-self: center;
   justify-self: center;
-  scale: 2;
+  scale: 2.4;
+}
+.cv-gate small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
 }
 .cv-gate b {
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 15.5px;
 }
 .cv-gate em {
   grid-column: 1 / -1;
@@ -742,10 +794,11 @@
   .cv-top {
     justify-content: flex-end;
     gap: 6px;
-    padding: 0 6px;
+    min-height: 54px;
+    padding: 0 10px;
   }
-  /* The panel above the canvas picks the Project here. */
-  .cv-top .cv-project,
+  /* The panel above the canvas picks the Project here; other views keep the drop-down. */
+  .cv-shell:has(.cv-side) .cv-top .cv-project,
   .cv-count,
   .cv-next span,
   .cv-top .company-icon-btn svg + span {
@@ -768,6 +821,12 @@
     bottom: auto;
     left: auto;
     flex-direction: row;
+  }
+  /* The mock-up has none on a phone: they come once the picture was moved, when "fit" is of use. */
+  /* Not seen, yet still there for a keyboard or a screen reader. */
+  .board-canvas .zoom[data-held='false']:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 
@@ -799,7 +858,7 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 16px;
   padding: 9px 20px;
   background: var(--color-panel);
 }
@@ -823,12 +882,23 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.cv-wall-tabs button {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
 .cv-wall button:hover {
   color: var(--color-text);
 }
 .cv-wall button[aria-pressed='true'] {
   background: var(--color-raised);
   color: var(--color-text);
+}
+.cv-wall button.cv-wall-only {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  color: var(--color-text);
+  font-size: 14px;
 }
 .cv-wall button.cv-wall-only,
 .cv-wall-card footer button {
@@ -848,7 +918,7 @@
 .cv-wall-grid {
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
   grid-auto-rows: 262px;
   align-content: start;
   gap: 14px;
@@ -924,7 +994,7 @@
   border-radius: 10px;
   background: var(--color-well);
   color: color-mix(in srgb, var(--color-status-success) 30%, var(--color-text));
-  font-family: var(--font-mono);
+  font-family: Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -935,8 +1005,15 @@
   margin-bottom: auto;
 }
 .cv-wall-card footer {
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 13px;
+}
+.cv-wall .cv-wall-card footer {
+  gap: 8px;
+}
+.cv-wall .cv-wall-card footer button {
+  min-height: 27px;
+  padding: 0 10px;
 }
 .cv-wall-card footer > i {
   width: 8px;
@@ -965,6 +1042,10 @@
 
 /* A child: its card is the press that opens it, with its own buttons over it. */
 /* A child: its face and what it does, its terminal, its model and branch. */
+.cv-child,
+.cv-gate {
+  box-shadow: var(--company-shadow-card, 0 6px 20px rgb(0 0 0 / 33%));
+}
 .cv-child {
   position: absolute;
   display: flex;
@@ -978,7 +1059,19 @@
   box-shadow: 0 0 0 2px var(--color-accent);
 }
 .cv-child[data-state='wait'] {
-  background: var(--color-panel);
+  background: color-mix(in srgb, var(--color-raised) 45%, var(--color-panel));
+}
+/* Taking a waiting one out of the line is rare: its button shows when the card is meant. */
+.cv-child[data-state='wait'] .cv-toggle {
+  opacity: 0;
+}
+.cv-child[data-state='wait']:is(:hover, :focus-within) .cv-toggle {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cv-child[data-state='wait'] .cv-toggle {
+    opacity: 1;
+  }
 }
 .cv-child[data-state='wait'] .session-face {
   filter: saturate(0.35);
@@ -990,7 +1083,7 @@
 .cv-child-open {
   display: grid;
   flex: 1;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 38px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   column-gap: 10px;
   min-height: 0;
@@ -999,11 +1092,11 @@
   text-align: left;
 }
 .cv-child-open .cv-figure {
-  width: 30px;
-  height: 30px;
+  width: 38px;
+  height: 38px;
 }
 .cv-child-open .session-face {
-  scale: 1.9;
+  scale: 2.4;
 }
 .cv-child-open .cv-words {
   padding-right: 24px;
@@ -1016,7 +1109,7 @@
 }
 .cv-job {
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: 13.5px;
   line-height: 16px;
 }
 .cv-child-open > :is(.cv-tty, .cv-meta) {
@@ -1031,8 +1124,8 @@
   border-radius: 8px;
   background: var(--color-well);
   color: color-mix(in srgb, var(--color-status-success) 30%, var(--color-text));
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
   line-height: 16px;
 }
 .cv-tty[data-error='true'] {
@@ -1058,6 +1151,12 @@
   font-size: 12px;
   font-weight: 600;
 }
+.cv-child-actions .cv-toggle {
+  flex: none;
+  align-self: center;
+  background: var(--color-hover);
+  color: var(--color-text);
+}
 .cv-child-actions button:first-child {
   background: var(--color-accent);
   color: var(--color-bg);
@@ -1068,7 +1167,7 @@
   gap: 6px;
   min-height: 18px;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .cv-foot em {
   flex-shrink: 0;
@@ -1121,9 +1220,11 @@
   width: 11px;
   height: 11px;
 }
+/* A still arc, as the mock-up's: a whole green circle would read as done. */
 .cv-child[data-state='run'] .cv-ring {
   display: grid;
-  border: 2px solid var(--color-status-success);
+  border: 2px solid color-mix(in srgb, var(--color-text-muted) 40%, transparent);
+  border-top-color: var(--color-status-success);
 }
 .cv-child[data-state='done'] .cv-ring {
   display: grid;
@@ -1327,11 +1428,19 @@
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+/* A row of the clean-up has a smaller face than a card of the wall. */
+.cv-left .cv-wall-face {
+  width: 26px;
+  height: 26px;
+}
+.cv-left .cv-wall-face .session-face {
+  scale: 1.65;
+}
 .cv-row {
   display: flex;
   align-items: center;
   gap: 11px;
-  min-height: 40px;
+  min-height: 42px;
 }
 .cv-row > span {
   flex: 1;
@@ -1374,12 +1483,13 @@
 .cv-left-note,
 .cv-left-message {
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .cv-left-note {
   margin-bottom: 16px;
 }
 .cv-left-size {
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1422,13 +1532,14 @@
   gap: 12px;
 }
 .cv-plan header .session-face {
-  scale: 2.2;
-  margin: 0 12px;
+  scale: 2.45;
+  margin: 0 13px;
 }
 .cv-plan h2 {
   flex: 1;
   margin: 0;
   font-size: 15px;
+  font-weight: 700;
 }
 .cv-plan small {
   display: block;
@@ -1496,10 +1607,10 @@
 }
 .cv-pick select {
   flex: 1;
-  padding: 0 8px;
+  padding: 0 4px;
 }
 .cv-pick select + select {
-  flex: 0 0 104px;
+  flex: 0 0 92px;
 }
 .cv-pr details {
   grid-column: 3 / 5;
@@ -1540,6 +1651,14 @@
   cursor: default;
   opacity: 0.5;
 }
+/* The full composer, with its way back to the conductor, stands taller than the one line. */
+@media (max-width: 1099px) {
+  :has(> .cv-dock .cp, > .cv-dock .cv-back) > .cv-plan {
+    bottom: 168px;
+    height: auto;
+    top: 14px;
+  }
+}
 @media (min-width: 1100px) {
   /* The message box makes room for the plan. */
   .cv-main :has(> .cv-plan) > .cv-dock {
@@ -1554,7 +1673,9 @@
     bottom: 0;
     left: 0;
     width: auto;
-    height: 56%;
+    /* A part of the whole window, as the mock-up's sheet is. */
+    height: 56dvh;
+    max-height: 100%;
     border-radius: 18px 18px 0 0;
   }
 }
@@ -1603,12 +1724,12 @@
   overflow-y: auto;
   border-radius: 18px;
   background: var(--color-panel);
-  font-size: 13px;
+  font-size: 14px;
 }
 .cv-side h2 {
   margin: 4px 8px 6px;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .cv-side ul {
@@ -1621,7 +1742,7 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 36px;
+  min-height: 38px;
   padding: 0 8px;
   cursor: pointer;
   border-radius: 10px;
@@ -1660,7 +1781,7 @@
   background: var(--color-well);
 }
 .cv-seg button {
-  padding: 0 4px;
+  padding: 0 7px;
   flex: 1;
   min-height: 28px;
   cursor: pointer;
@@ -1811,6 +1932,10 @@
   background: var(--color-raised);
   font-weight: 600;
 }
+.cv-who > .session-face {
+  scale: 1.375;
+  margin: 0 3px;
+}
 .cv-who span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1934,7 +2059,7 @@
 }
 .cv-lead-open {
   display: flex;
-  gap: 12px;
+  gap: 11px;
   align-items: center;
   min-width: 0;
   padding: 0;
@@ -1942,14 +2067,19 @@
   cursor: pointer;
 }
 .cv-lead .cv-figure {
-  width: 46px;
-  height: 46px;
+  width: 50px;
+  height: 50px;
 }
 .cv-lead .cv-figure > .session-face {
-  scale: 2.8;
+  scale: 3.05;
 }
 .cv-lead .cv-name {
-  font-size: 16px;
+  font-size: 18px;
+}
+/* The longest thing it says of itself, "chờ duyệt kế hoạch", fits on the card. */
+.cv-lead .cv-state {
+  font-size: 13px;
+  white-space: nowrap;
 }
 .cv-lead-foot {
   display: flex;
@@ -1968,24 +2098,41 @@
 .cv-power {
   color: var(--color-status-success);
 }
+.cv-power:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+/* The children's faces and their count stand in one dark pill. */
 .cv-kids {
   display: flex;
   flex: 1;
   gap: 3px;
   align-items: center;
   min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--color-panel);
+  border-radius: 8px;
 }
 .cv-kid {
-  width: 8px;
-  height: 8px;
-  background: hsl(var(--face-hue) 70% 58%);
-  border-radius: 2px;
+  width: 11px;
+  height: 11px;
+  background: hsl(var(--face-hue) 78% 58%);
+  border-radius: 3.5px;
 }
 .cv-kid:not([data-state='run']) {
   opacity: 0.45;
 }
+.cv-kid[data-state='done'] {
+  margin: 0 3px;
+  opacity: 1;
+  box-shadow:
+    0 0 0 1.5px var(--color-raised),
+    0 0 0 3px var(--color-status-success);
+}
 .cv-kids em {
-  margin-left: 4px;
+  margin-left: auto;
+  padding-left: 4px;
   font-size: 12px;
   font-style: normal;
   color: var(--color-text-muted);
@@ -2020,4 +2167,152 @@
   color: var(--color-status-success);
   font-weight: 700;
   pointer-events: none;
+}
+
+/* What waits its turn stands back, in grey: its face, its ports and the wires into it. */
+.cv-child[data-state='wait'] .session-face,
+.cv-gate[data-waiting='true'] .session-face {
+  filter: saturate(0.35) brightness(0.7);
+}
+.cv-slot > .cv-child[data-state='wait']::before,
+.cv-slot > .cv-child[data-state='wait']::after,
+.cv-slot > .cv-gate[data-waiting='true']::before {
+  border-color: color-mix(in srgb, var(--color-text-muted) 55%, var(--color-bg));
+}
+/* The ground goes on behind the panel at the side. */
+.cv-board {
+  background-image: radial-gradient(var(--color-hairline) 1.1px, transparent 1.3px);
+  background-size: 26px 26px;
+}
+.cv-count + .cv-next {
+  margin-left: -8px;
+}
+.cv-dock input::placeholder,
+.cv-dock textarea::placeholder {
+  font-size: 14px;
+}
+.cv-gate[data-waiting='true'] b {
+  color: var(--color-text-secondary);
+}
+
+/* A phone's text page: less padding, so that the next conductor's name peeks in. */
+@media (max-width: 480px) {
+  .cv-wall-bar {
+    gap: 16px;
+    padding: 9px 10px;
+  }
+  .cv-wall button.cv-wall-only {
+    padding: 0 8px;
+  }
+}
+
+/* A long window or log is cut at its edge, as the mock-up's: a fade would let the page show through it. */
+.company-ui :is(dialog.cv-dialog, .cv-plan, .cv-wall-log):is([data-fade-top], [data-fade-bottom]) {
+  mask-image: none;
+}
+
+/* What a waiting one says is no output of its own. */
+.cv-wall-card[data-state='wait'] .cv-wall-log {
+  color: var(--color-text-muted);
+}
+/* A reason too long for the card's foot ends in dots. */
+.cv-foot > span > i {
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+}
+
+/* What tells a conductor from every other session: a tag on the card's edge, so the name keeps
+   the whole width. */
+.cv-role {
+  position: absolute;
+  top: -9px;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  line-height: 16px;
+  white-space: nowrap;
+  background: var(--color-raised);
+  border-radius: 8px;
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.cv-role svg {
+  width: 13px;
+  height: 13px;
+}
+/* The button that opens the other sessions says how many there are. */
+.cv-tool.cv-others {
+  display: inline-flex;
+  width: auto;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* One never given work offers it in words. */
+.cv-lead-foot button.cv-give {
+  width: auto;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* Nobody is signed in: said once, under the top bar. */
+.cv-signin {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 16px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: 13px;
+}
+.cv-signin span {
+  flex: 1;
+  min-width: 200px;
+}
+.cv-signin button {
+  min-height: 30px;
+  padding: 0 12px;
+  cursor: pointer;
+  border-radius: 8px;
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 700;
+}
+
+/* "Chạy ở" stands apart from the pair above it as in the mock-up's form. */
+.cv-dialog section > .cv-field {
+  margin-top: 6px;
+}
+
+/* The plug on a project's wire, just before the conductor's port, with its two prongs. */
+.cv-plug {
+  position: absolute;
+  top: calc(50% - 8px);
+  left: -25px;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--color-status-active);
+  pointer-events: none;
+}
+.cv-plug::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 16px;
+  width: 7px;
+  height: 3px;
+  background: var(--color-status-active);
+  box-shadow: 0 8px 0 var(--color-status-active);
 }

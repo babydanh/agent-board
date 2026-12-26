@@ -48,4 +48,10 @@ describe('scrollFadeEdges', () => {
       bottom: false,
     });
   });
+
+  it('reads an area that scrolls upwards from its foot, as a log does', () => {
+    const log = { scrollHeight: 900, clientHeight: 300, reversed: true };
+    expect(scrollFadeEdges({ ...log, scrollTop: 0 })).toEqual({ top: true, bottom: false });
+    expect(scrollFadeEdges({ ...log, scrollTop: -600 })).toEqual({ top: false, bottom: true });
+  });
 });

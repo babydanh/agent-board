@@ -46,6 +46,7 @@ import { squadLaneFor, squadStatusLabel, visibleSquadRuns } from '../squadView.j
 import { sessionStatusLabel, taskStatusLabel } from '../statusLabels.js';
 import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView.js';
 import { childName } from './childName.js';
+import { drafts } from './conductorDrafts.js';
 import { waitsFor } from './jobWords.js';
 import { plain } from './plain.js';
 
@@ -81,6 +82,8 @@ export interface CanvasFace {
   model: string | null;
   /** What it does right now, in one line. */
   live: string | null;
+  /** `live` is its own question or error, not just the last thing it said. */
+  speaks?: boolean;
   selected: boolean;
   /** A conductor's child: it is drawn as its own card. */
   job?: OrchestraJob;
@@ -229,6 +232,23 @@ function boardSessionOf(state: CompanyViewState, node: ProjectTreeNode) {
   return id === undefined ? undefined : state.sessions[id];
 }
 
+/**
+ * A herdr session goes by its agent's name, else its folder's: a title is mostly the first command
+ * typed into it.
+ */
+function herdrName(agent: HerdrAgent): string {
+  const folder = (agent.cwd ?? agent.worktreeRoot)?.split(/[\\/]/).filter(Boolean).at(-1);
+  return agent.name?.trim() || folder || herdrAgentLabel(agent);
+}
+
+/** The tree's name for a session, unless that is only its first command or a code. */
+function listedName(node: ProjectTreeNode, agent: HerdrAgent | undefined): string {
+  const shown = sessionDisplayName(node);
+  if (agent === undefined) return shown;
+  const given = shown !== agent.title?.trim() && !isIdName(node.name, node.sessionId);
+  return given ? shown : herdrName(agent);
+}
+
 function nodeFace(
   state: CompanyViewState,
   branch: ProjectTreeBranch,
@@ -239,13 +259,14 @@ function nodeFace(
   const pane = paneOfNode(node);
   const session = boardSessionOf(state, node);
   const asks = session !== undefined && asking.has(session.id);
+  const agent = state.herdr.agents.find((one) => one.paneId === pane);
   const live =
     (pane === undefined ? null : paneActivity(state.herdr.screens[pane]?.text)) ??
     (session === undefined ? null : latestLogLine(state.sessionLogs[session.id]?.entries ?? []));
   return {
     id: node.id,
     subject: { kind: 'node', node, ...(folderPath === undefined ? {} : { folderPath }) },
-    name: sessionDisplayName(node),
+    name: listedName(node, agent),
     mood: asks ? 'waiting' : sessionFaceMood(node),
     hue: sessionFaceHue(node.sessionId ?? node.id),
     cloud: parseCloudNodeId(node.id) !== null,
@@ -278,7 +299,7 @@ function paneFace(state: CompanyViewState, agent: HerdrAgent, chosen: string | n
   return {
     id: `herdr:${agent.paneId}`,
     subject: { kind: 'herdr', paneId: agent.paneId },
-    name: herdrAgentLabel(agent),
+    name: herdrName(agent),
     mood: MOOD_BY_TONE[tone],
     hue: sessionFaceHue(agent.sessionId ?? agent.paneId),
     cloud: false,
@@ -343,12 +364,22 @@ export const CONDUCTOR_FACE: Readonly<
   error: { mood: 'error', label: 'lỗi' },
   signed_out: { mood: 'error', label: 'chưa đăng nhập' },
 };
-/** A conductor without a program says why: nothing to do, or no place free. */
+/** A plan that waits says so; else a conductor without a program says why it has none. */
 function conductorMood(conductor: Orchestra): { mood: SessionFaceMood; label: string } {
+  // Before the sleep: its program is closed after a quiet minute while the plan still waits.
+  if (awaitsApproval(conductor)) return { mood: 'waiting', label: 'chờ duyệt kế hoạch' };
   if (conductor.asleep === true) return { mood: 'sleep', label: 'ngủ' };
   if (conductor.queued === true) return { mood: 'sleep', label: 'đợi chỗ' };
   return CONDUCTOR_FACE[conductor.state];
 }
+
+/** Its plan is unanswered, and nothing louder is going on: no question, no failure. */
+const awaitsApproval = ({ plan, ask, error, state }: Orchestra): boolean =>
+  plan !== undefined &&
+  ask === undefined &&
+  error === undefined &&
+  state !== 'error' &&
+  state !== 'signed_out';
 
 export const JOB_FACE: Readonly<
   Record<OrchestraJob['state'], { mood: SessionFaceMood; label: string }>
@@ -361,13 +392,20 @@ export const JOB_FACE: Readonly<
   stopped: { mood: 'sleep', label: 'đã dừng' },
 };
 
-/** The first conductor among what the canvas shows. */
+/** Among what the canvas shows: the conductor with words not yet sent, else the one whose
+ *  plan waits, else the first. */
 export function conductorOf(
   groups: readonly CanvasGroup[],
   orchestras: readonly Orchestra[],
+  typed: ReadonlyMap<string, string> = drafts,
 ): Orchestra | undefined {
   const drawn = new Set(groups.flatMap((group) => group.items.map((item) => item.key)));
-  return orchestras.find((one) => drawn.has(conductorFaceId(one.id)));
+  const shown = orchestras.filter((one) => drawn.has(conductorFaceId(one.id)));
+  return (
+    shown.find((one) => typed.get(one.id)?.trim()) ??
+    shown.find((one) => one.plan !== undefined) ??
+    shown[0]
+  );
 }
 
 /** The project whose name was pressed is the one the box speaks to; else any drawn one. */
@@ -401,7 +439,10 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       hue: sessionFaceHue(conductor.id),
       stateLabel: label,
       model: engineName(conductor.engine ?? 'claude'),
-      live: tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
+      live: awaitsApproval(conductor)
+        ? null
+        : tidy(conductor.ask?.text ?? conductor.error ?? lastLine?.text),
+      speaks: conductor.ask !== undefined || conductor.error !== undefined,
       kids: conductor.jobs.map((job) => ({
         id: job.id,
         hue: sessionFaceHue(conductorFaceId(conductor.id, job.id)),
@@ -450,7 +491,7 @@ function runsOn(conductor: Orchestra, job: OrchestraJob): { runsOn?: string } {
 /** How many messages a child has sent or got, for its card. */
 function mail(conductor: Orchestra, title: string): string | null {
   const count = conductor.talk?.filter((one) => one.from === title || one.to === title).length;
-  return count ? `✉ ${count} tin` : null;
+  return count ? `${count} tin` : null;
 }
 
 /**
@@ -458,14 +499,14 @@ function mail(conductor: Orchestra, title: string): string | null {
  * machine of its own stands behind the job it waits for.
  */
 function byMachine(jobs: readonly OrchestraJob[]) {
-  const apart = jobs.some((job) => job.machine !== undefined);
   const byId = new Map(jobs.map((job) => [job.id, job]));
   const placed = jobs.map((job) => {
     const first = byId.get(job.after[0] ?? '');
     const waits = job.state === 'wait' && job.machine === undefined;
     const before = waits || first?.machine === job.machine ? first : undefined;
     const machine = (before ?? job).machine ?? 'Máy nhà';
-    return { job, band: apart ? machine : undefined, after: before?.id };
+    // Every child stands in the frame of a machine, this computer's included.
+    return { job, band: machine, after: before?.id };
   });
   return placed.sort((a, b) => (a.job.machine ?? '').localeCompare(b.job.machine ?? ''));
 }
@@ -519,6 +560,24 @@ function emptyDraft(id: string, name: string, root: ProjectTreeBranch | null): D
   return { group, families: [], works: [] };
 }
 
+/**
+ * Whether `folder` only lies inside a Project's folder that is a plain folder: it is then a project
+ * of its own, and gets its own frame. A Project's folder that is a repository keeps its subfolders.
+ */
+function workspaceAbove(nodes: readonly ProjectTreeNode[]): (folder: string) => boolean {
+  const pathsOf = (kind: ProjectTreeNode['kind']) =>
+    nodes.flatMap((node) =>
+      node.kind === kind && node.path !== undefined ? [pathKey(node.path)] : [],
+    );
+  const repos = new Set(pathsOf('repository'));
+  const folders = pathsOf('folder').sort((a, b) => b.length - a.length);
+  return (folder) => {
+    const key = pathKey(folder);
+    const above = folders.find((one) => key === one || key.startsWith(`${one}/`));
+    return above !== undefined && above !== key && !repos.has(above);
+  };
+}
+
 /** The subagents OMP reports for a session, for when the tree has no session of theirs. */
 function reportedSubagents(session: CompanySessionSummary | undefined): Family[] {
   if (session === undefined) return [];
@@ -561,7 +620,7 @@ function looseFaces(
   nodes: readonly ProjectTreeNode[],
   asking: ReadonlySet<string>,
   selection: TreeSelection,
-): { face: CanvasFace; path: string | undefined }[] {
+): { face: CanvasFace; path: string | undefined; repo?: string }[] {
   const held = new Set(
     nodes.flatMap((node) =>
       node.kind === 'session'
@@ -575,6 +634,7 @@ function looseFaces(
       .map((agent) => ({
         face: paneFace(state, agent, selection.paneId),
         path: agent.worktreeRoot ?? agent.cwd ?? agent.workspacePath,
+        repo: repositoryOf(agent.worktreeRoot),
       })),
     ...state.herdr.sleeping
       .filter((pane) => !held.has(pane.paneId))
@@ -592,6 +652,7 @@ function looseFaces(
           selected: selection.paneId === pane.paneId,
         },
         path: pane.worktreeRoot ?? pane.cwd ?? pane.workspacePath,
+        repo: repositoryOf(pane.worktreeRoot),
       })),
     ...Object.values(state.sessions)
       .filter((session) => !held.has(session.id))
@@ -600,6 +661,14 @@ function looseFaces(
         path: session.cwd ?? state.settings?.workspacePath,
       })),
   ];
+}
+
+/** A linked worktree as the board and Claude Code make them, inside its repository. */
+const LINKED_WORKTREE = /[\\/](\.claude[\\/])?\.?worktrees[\\/][^\\/]+[\\/]?$/;
+
+/** The repository a checkout belongs to; absent when the agent is not known to be in one. */
+function repositoryOf(checkout: string | null | undefined): string | undefined {
+  return checkout?.replace(LINKED_WORKTREE, '');
 }
 
 /** Every open piece of work, with the agent that has it and the folder it is filed under. */
@@ -707,12 +776,20 @@ function shown(
 /** A conductor with nothing left to do keeps its card; its children wait in the row of faces. */
 function fold(conductor: CanvasItem, resting: CanvasFace[]): void {
   if (conductor.kind !== 'face') return;
-  const done = conductor.face.mood === 'idle' && conductor.children.every(isDone);
+  const rests = conductor.face.mood === 'idle' || conductor.face.mood === 'sleep';
+  const done = rests && conductor.children.every(isDone);
   if (done && conductor.children.length > 0) resting.push(...facesIn(conductor.children.splice(0)));
 }
 
 const isDone = (item: CanvasItem) =>
   item.kind === 'face' && item.face.job?.state === 'done' && !item.face.selected;
+
+/** The first view frames the first group: what a conductor directs is drawn before the rest. */
+export function ledFirst(groups: CanvasGroup[]): CanvasGroup[] {
+  const led = (group: CanvasGroup) =>
+    Number(group.items.some((one) => one.kind === 'face' && one.face.subject.kind === 'conductor'));
+  return [...groups].sort((a, b) => led(b) - led(a));
+}
 
 /** The project of `folder` before the others: the canvas frames the first one. */
 export function leadFirst<T extends { folderPath?: string | null }>(
@@ -760,19 +837,35 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   });
   const other = emptyDraft(OTHER_GROUP_ID, OTHER_GROUP_NAME, null);
   const groupOf = groupFinder(drafts, nodes, other);
-  for (const { face, path } of looseFaces(state, nodes, asking, selection))
-    groupOf(path).families.push({ face, children: [], works: [] });
-
-  // A conductor no Project holds stands in a group of its own folder, never mixed with others.
+  // A conductor or an agent no Project holds, or one in a plain workspace, stands in a group of
+  // its own folder.
+  const inWorkspace = workspaceAbove(nodes);
+  const ownFrame = (held: Draft, folder: string) =>
+    held === other || (held.group.project === undefined && inWorkspace(folder));
   const folders = new Map<string, Draft>();
-  for (const { folder } of input.conductors) {
-    if (groupOf(folder) !== other || folders.has(pathKey(folder))) continue;
-    const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
-    const draft = emptyDraft(`canvas:folder:${pathKey(folder)}`, name, null);
-    draft.group.folderPath = folder;
-    folders.set(pathKey(folder), draft);
+  const folderDraft = (folder: string, held: Draft) => {
+    let draft = folders.get(pathKey(folder));
+    if (draft === undefined) {
+      const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
+      draft = emptyDraft(`canvas:folder:${pathKey(folder)}`, name, null);
+      draft.group.folderPath = folder;
+      // Under a workspace it stays with that Project's entry in the list.
+      if (held !== other) draft.group.project = held.group.id;
+      folders.set(pathKey(folder), draft);
+    }
+    return draft;
+  };
+  for (const { face, path, repo } of looseFaces(state, nodes, asking, selection)) {
+    const held = groupOf(path);
+    const draft = repo !== undefined && ownFrame(held, repo) ? folderDraft(repo, held) : held;
+    draft.families.push({ face, children: [], works: [] });
   }
-  const homeOf = (folder: string) => folders.get(pathKey(folder)) ?? groupOf(folder);
+  const rootOf = (folder: string) => repositoryOf(folder) ?? folder;
+  for (const { folder } of input.conductors) {
+    const held = groupOf(folder);
+    if (ownFrame(held, rootOf(folder))) folderDraft(rootOf(folder), held);
+  }
+  const homeOf = (folder: string) => folders.get(pathKey(rootOf(folder))) ?? groupOf(folder);
   const everyDraft = [...drafts, ...folders.values(), other];
   const holders = new Map<string, Family>();
   for (const family of everyDraft.flatMap((draft) => everyFamily(draft.families)))
@@ -792,14 +885,18 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
       crews.set(squadRunId, (crews.get(squadRunId) ?? new Set()).add(family));
   }
 
+  // Beside conductors, ordinary sessions wait behind their frame: only what needs the user shows.
+  // Having worked a moment ago counts only where there is no conductor: the sessions were seen at
+  // work before the conductors loaded, and would otherwise never fold.
+  const directed = input.conductors.length > 0;
+  const inSight = directed
+    ? (face: CanvasFace) => face.mood === 'waiting'
+    : (face: CanvasFace) => !FACE_AT_REST.has(face.mood) || input.awake.has(face.id);
   const groups = everyDraft.map((draft) => {
     const { group } = draft;
     const faces = everyFamily(draft.families).map((family) => family.face);
     const keep = (face: CanvasFace) =>
-      !FACE_AT_REST.has(face.mood) ||
-      face.selected ||
-      input.awake.has(face.id) ||
-      input.unfolded.has(group.id);
+      inSight(face) || face.selected || input.unfolded.has(group.id);
     const items = new Map<Family, CanvasItem>();
     for (const family of draft.families) {
       const item = shown(family, keep, group.resting);
@@ -855,6 +952,23 @@ export function buildCanvas(input: CanvasInput): CanvasGroup[] {
   return shownGroups.filter(
     (group) => group.node !== null || group.items.length > 0 || group.resting.length > 0,
   );
+}
+
+/** One entry for each Project, whatever repositories it was drawn as, and one for each folder
+ *  that no Project holds. */
+export function panelProjects(
+  groups: readonly CanvasGroup[],
+  nodes: readonly ProjectTreeNode[],
+): { id: string; name: string; active: boolean }[] {
+  const found = new Map<string, { id: string; name: string; active: boolean }>();
+  for (const group of groups) {
+    if (group.id === OTHER_GROUP_ID) continue;
+    const id = group.project ?? group.id;
+    const name = nodes.find((node) => node.id === id)?.name ?? group.name;
+    const active = group.working + group.waiting > 0 || (found.get(id)?.active ?? false);
+    found.set(id, { id, name, active });
+  }
+  return [...found.values()];
 }
 
 const hasSome = (group: CanvasGroup) =>

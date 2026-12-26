@@ -231,7 +231,7 @@ impl Source {
     pub(crate) fn event_rows(&mut self, since: &str) -> Events {
         let horizon = format_time(now_ms() - HELD_MS);
         if since < horizon.as_str() {
-            return self.walk_back(since, i64::MAX, |_| true).into();
+            return self.walk_back(since, i64::MAX, |_| true).0.into();
         }
         self.catch_up(&horizon);
         let Some(held) = &self.held else {
@@ -246,11 +246,12 @@ impl Source {
     /// The edits of `event_rows(since)` that name a file, in `checkout` or in no known checkout.
     pub(crate) fn checkout_edits(&mut self, since: &str, checkout: &str) -> Vec<EventRow> {
         let key = path_key(checkout);
-        self.walk_back(since, i64::MAX, |row| {
+        let (rows, _) = self.walk_back(since, i64::MAX, |row| {
             matches!(row.str(KIND), Some("edit" | "write"))
                 && row.str(PATH).is_some()
                 && row.str(CHECKOUT).is_none_or(|c| path_key(c) == key)
-        })
+        });
+        rows
     }
 
     /// The newest edits of a main checkout since `since`, newest first.
@@ -275,7 +276,11 @@ impl Source {
             // Lower ids than before: the ledger was written anew.
             Some(held) if newest >= held.last_id => self.append_new(held, horizon),
             _ => {
-                let mut rows = self.walk_back(horizon, newest, |_| true);
+                let (mut rows, whole) = self.walk_back(horizon, newest, |_| true);
+                // Part of a day is not held: the next read starts over.
+                if !whole {
+                    return;
+                }
                 // A day of events is large: held without the room a growing list leaves over.
                 rows.shrink_to(rows.len() + TRIM_AT);
                 self.held = Some(Held {
@@ -321,10 +326,10 @@ impl Source {
         since: &str,
         last: i64,
         keep: impl Fn(&Row<'_>) -> bool,
-    ) -> Vec<EventRow> {
+    ) -> (Vec<EventRow>, bool) {
         let mut out = Vec::new();
         let (mut recent, mut older) = (0, 0);
-        self.visit(EVENTS_BACK_SQL, &[Value::Integer(last)], |row| {
+        let whole = self.visit(EVENTS_BACK_SQL, &[Value::Integer(last)], |row| {
             if row.str(TS).is_none_or(|ts| ts < since) {
                 older += 1;
             } else {
@@ -338,7 +343,7 @@ impl Source {
         });
         out.reverse();
         sort_by_time(&mut out);
-        out
+        (out, whole)
     }
 
     pub(crate) fn pending_rows(&mut self) -> Vec<PendingRow> {
@@ -805,5 +810,26 @@ mod tests {
             rows.last().map(|row| row.id),
         );
         assert_eq!(ids, (Some(2), Some(i64::try_from(ROWS_MAX).unwrap() + 1)));
+    }
+
+    /// TC-IO-09: a read that broke in the middle is read again, not taken for the whole day.
+    #[test]
+    fn a_read_that_broke_should_not_be_held_as_complete() {
+        let (dir, file) = fixture("events-broke");
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(
+            "CREATE TABLE raw (id INTEGER PRIMARY KEY, ts TEXT, bad INTEGER); \
+             CREATE VIEW events AS SELECT id, ts, 's1' AS session_id, 'bash' AS kind, NULL AS tool, \
+             NULL AS path, NULL AS path_key, NULL AS repo, NULL AS checkout, 0 AS is_main_checkout, \
+             NULL AS branch, CASE WHEN bad THEN json('{') ELSE 'x' END AS intent FROM raw; \
+             INSERT INTO raw VALUES (1, datetime('now','localtime'), 1), (2, datetime('now','localtime'), 0);",
+        )
+        .unwrap();
+        let mut source = Source::new(file);
+        assert!(source.event_rows(&an_hour_ago()).len() < 2);
+        db.execute_batch("UPDATE raw SET bad = 0").unwrap();
+        assert_eq!(source.event_rows(&an_hour_ago()).len(), 2);
+        drop((source, db));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

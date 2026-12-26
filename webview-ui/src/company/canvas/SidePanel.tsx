@@ -43,11 +43,7 @@ function Machine({ row, route }: { row: MachineRow; route: Route }) {
       <Icon name={slot.machine ? 'cloud' : 'monitor'} />
       <b>{name}</b>
       <em>{loadOf(slot.on, running, slot.limit)}</em>
-      <Switch
-        on={slot.on}
-        label={`${slot.on ? 'Tắt' : 'Bật'} ${name}`}
-        onFlip={(on) => route.flip({ ...slot, on })}
-      />
+      <Switch on={slot.on} label={name} onFlip={(on) => route.flip({ ...slot, on })} />
       {waiting.map((one) => (
         <label key={one.jobId} className="cv-machine-wait">
           {one.title}

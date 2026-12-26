@@ -31,6 +31,7 @@ import { TreeCanvas } from './TreeCanvas.js';
 import {
   fitTree,
   layoutTree,
+  noteBaseline,
   type Size,
   type Tree,
   TREE_FILTERS,
@@ -40,7 +41,7 @@ import {
   viewFor,
   zoomed,
 } from './treeGeometry.js';
-import { type FileTreeRepo, treeRepos } from './treeRepos.js';
+import { type FileTreeRepo, lastWorked, treeRepos } from './treeRepos.js';
 
 interface Props {
   client: OrchestraClient;
@@ -213,7 +214,7 @@ function useView(tree: Tree | null, size: Size, repo: string) {
     onPointerCancel: () => (held.current = null),
     onWheel: (event: WheelEvent) => zoom(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP),
   };
-  return { view, zoom, fit: () => setMoved(null), drag };
+  return { view, moved: moved?.key === repo, zoom, fit: () => setMoved(null), drag };
 }
 
 /** `/` goes to the search box from anywhere that is not a box already. */
@@ -234,6 +235,8 @@ function useSlash() {
 
 export function FileTree({ client, repos: scanned, folders, sessions, onBranch, menu }: Props) {
   const orchestras = useSyncExternalStore(client.subscribe, () => client.getState().orchestras);
+  // Ages are counted from when the page was opened: in hours, that needs no clock of its own.
+  const [now] = useState(() => Date.now());
   const repos = treeRepos(scanned, [...folders, ...orchestras.map((one) => one.folder)]);
   const [chosen, setChosen] = useState('');
   const repo = repos.find((one) => one.path === chosen) ?? repos[0];
@@ -242,7 +245,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
   const { ref, size } = useSize();
   const tree = useMemo(() => (data ? layoutTree(data, sessions) : null), [data, sessions]);
   const { words, setWords, filter, setFilter, dim } = useDim(tree);
-  const { view, zoom, fit, drag } = useView(tree, size, folder);
+  const { view, moved, zoom, fit, drag } = useView(tree, size, folder);
   const search = useSlash();
   /** Counts the readings asked for, so the tree grows again after each. */
   const [grown, setGrown] = useState(0);
@@ -344,8 +347,13 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
                 <SessionFace mood="idle" hue={sessionFaceHue(one.id)} />
                 <span>
                   <b>{one.name}</b>
-                  <small>{tree.limbs.length} nhánh</small>
+                  <small>
+                    {tree.limbs.length} nhánh{lastWorked(one.jobs, now)}
+                  </small>
                 </span>
+                {(one.state === 'running' || one.state === 'asking') && (
+                  <i className="cv-tree-live" title="đang chạy" />
+                )}
               </div>
             ))}
           {TREE_FILTERS.map((one) => {
@@ -365,7 +373,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
           })}
         </div>
       )}
-      <div className="cv-tree-zoom" role="group" aria-label="Thu phóng">
+      <div className="cv-tree-zoom" role="group" aria-label="Thu phóng" data-held={moved}>
         <button type="button" aria-label="Phóng to" onClick={() => zoom(ZOOM_STEP)}>
           +
         </button>
@@ -376,7 +384,7 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
           −
         </button>
         <button type="button" aria-label="Đọc lại cây" onClick={reread}>
-          <Icon name="refresh" />
+          <Icon name="regrow" />
         </button>
       </div>
       <ul className="cv-tree-legend" aria-label="Chú thích">
@@ -386,7 +394,11 @@ export function FileTree({ client, repos: scanned, folders, sessions, onBranch, 
         <li data-kind="open">chưa commit</li>
         <li data-kind="house">worktree, sáng đèn là có phiên</li>
       </ul>
-      {tree && treeNote(tree) !== '' && <p className="cv-tree-more">{treeNote(tree)}</p>}
+      {tree && treeNote(tree) !== '' && (
+        <p className="cv-tree-more" style={{ top: noteBaseline(view, size.height) }}>
+          {treeNote(tree)}
+        </p>
+      )}
       {open?.folder === folder && <Detail open={open} onFile={openFile} onClose={closeDetail} />}
     </div>
   );

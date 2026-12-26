@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Camera, camera, START } from '../../src/orchestra/camera.js';
+import { type Camera, camera, groundStep, START } from '../../src/orchestra/camera.js';
 
 const size = { width: 1376, height: 824 };
 const small = { type: 'fit', box: { width: 888, height: 300 }, reserved: 82, list: false } as const;
 const huge = { ...small, box: { width: 3000, height: 900 } };
 const sized = camera(START, { type: 'resize', size });
+
+describe('the ground', () => {
+  it('never draws its dots closer than they can be told apart', () => {
+    expect(groundStep(1)).toBe(26);
+    expect(groundStep(0.3)).toBeCloseTo(31.2);
+    expect(groundStep(0)).toBe(0);
+  });
+});
 
 describe('camera', () => {
   it('centres what fits and does not glide on the first fit', () => {
@@ -30,6 +38,52 @@ describe('camera', () => {
     expect(c.far).toBe(false);
     expect(c.k).toBeLessThan(0.6);
     expect(c.k).toBeGreaterThanOrEqual(0.3);
+  });
+
+  it('shrinks down to that floor for a picture just too wide, so none of it is cut off', () => {
+    const size = { width: 488, height: 848 };
+    const at = camera(START, { type: 'resize', size });
+    const box = { width: 1454, height: 700 };
+    const c = camera(at, { type: 'fit', box, reserved: 116, list: false, floor: 0.3 });
+    expect(c.k).toBe(0.3);
+    expect(c.x + box.width * c.k).toBeLessThanOrEqual(size.width);
+  });
+
+  it('keeps the whole picture left of a panel that lies over its right side', () => {
+    const at = camera(START, { type: 'resize', size: { width: 1100, height: 800 } });
+    const box = { width: 900, height: 400 };
+    const c = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3, beside: 376 });
+    expect(c.x + box.width * c.k).toBeLessThanOrEqual(1100 - 376);
+  });
+
+  it('takes the whole width where such a panel would leave no room to read', () => {
+    const at = camera(START, { type: 'resize', size: { width: 500, height: 800 } });
+    const box = { width: 400, height: 300 };
+    const whole = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3 });
+    const c = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3, beside: 376 });
+    expect(c.k).toBe(whole.k);
+  });
+
+  it('does not grow the picture when asked to shrink one fitted under the usual least', () => {
+    const at = camera(START, { type: 'resize', size: { width: 488, height: 848 } });
+    const box = { width: 1454, height: 700 };
+    const fitted = camera(at, { type: 'fit', box, reserved: 0, list: false, floor: 0.3 });
+    expect(camera(fitted, { type: 'zoom', factor: 0.8, ease: false }).k).toBe(0.3);
+  });
+
+  it('stands the first project in the middle of a phone, with more below it', () => {
+    const phone = camera(START, { type: 'resize', size: { width: 330, height: 652 } });
+    const box = { width: 1400, height: 1100 };
+    const at = camera(phone, {
+      type: 'fit',
+      box,
+      reserved: 82,
+      list: false,
+      floor: 0.36,
+      tall: 2000,
+    });
+    // Above the message box, as if nothing stood below.
+    expect(at.y).toBeCloseTo((652 - 82 - 1100 * 0.36) / 2);
   });
 
   it('leaves the picture alone after the user moved it, until asked to fit', () => {

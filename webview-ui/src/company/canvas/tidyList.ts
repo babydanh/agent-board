@@ -29,3 +29,15 @@ export function removeLabel(chosen: readonly OrchestraLeftover[]): string {
 export function quietText(minutes: number): string {
   return minutes < 120 ? `để yên ${minutes} phút` : `để yên ${Math.floor(minutes / 60)} giờ`;
 }
+
+/** What is unticked in a list read again: what the user unticked, and what was not on screen
+ *  before. Only the first list comes ticked. */
+export function stillSpared(
+  spared: ReadonlySet<string>,
+  before: readonly { path: string }[] | undefined,
+  items: readonly { path: string }[],
+): Set<string> {
+  const seen = before && new Set(before.map((item) => item.path));
+  const stays = (path: string) => spared.has(path) || (seen !== undefined && !seen.has(path));
+  return new Set(items.map((item) => item.path).filter(stays));
+}

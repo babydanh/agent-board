@@ -11,7 +11,8 @@ import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { Dialog } from './Dialog.js';
 import { QuietSessions } from './QuietSessions.js';
-import { removeLabel, sizeText, splitLeftovers } from './tidyList.js';
+import { whenOpen } from './signIn.js';
+import { removeLabel, sizeText, splitLeftovers, stillSpared } from './tidyList.js';
 
 interface Props {
   client: OrchestraClient;
@@ -34,16 +35,16 @@ function useTidy(client: OrchestraClient) {
   const load = useCallback(
     async (message: string) => {
       const result = await client.request('tidy.list', {});
-      setState({
-        items: result.ok ? result.data.items : [],
-        spared: new Set(),
+      setState((now) => ({
+        items: result.ok ? result.data.items : now.items,
+        spared: result.ok ? stillSpared(now.spared, now.items, result.data.items) : now.spared,
         busy: false,
         message: result.ok ? (result.data.trouble ?? message) : result.message,
-      });
+      }));
     },
     [client],
   );
-  useEffect(() => void load(''), [load]);
+  useEffect(() => whenOpen(client, () => void load('')), [client, load]);
   const toggle = (path: string) =>
     setState((now) => {
       const spared = new Set(now.spared);
@@ -89,7 +90,7 @@ export function Tidy({ client, running, onClose }: Props) {
   const chosen = removable.filter((item) => !spared.has(item.path));
   return (
     <Dialog client={client} title="Dọn phiên cũ" onClose={onClose}>
-      {items === undefined && <p role="status">Đang xem…</p>}
+      {items === undefined && message === '' && <p role="status">Đang xem…</p>}
       {items?.length === 0 && message === '' && <p>Không có gì để dọn.</p>}
       {removable.length > 0 && (
         <section>

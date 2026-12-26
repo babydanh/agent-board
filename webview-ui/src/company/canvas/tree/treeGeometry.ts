@@ -57,6 +57,15 @@ export interface Tree {
   more: number;
 }
 
+/** Where the foot's line stands, as the mock-up's: below the roots, above the page's edge. */
+const NOTE = { world: 86, under: 14, edge: 46 };
+
+/** The height on the page of the text line saying what was left out. */
+export function noteBaseline(view: TreeView, height: number): number {
+  const below = (NOTE.world - view.y) * view.z + height / 2 + NOTE.under;
+  return Math.min(height - NOTE.edge, below);
+}
+
 /** What the foot of the tree says of the branches it has no limb for. */
 export function treeNote(tree: Tree): string {
   if (tree.limbs.length + tree.merged + tree.more === 0)
@@ -86,10 +95,13 @@ const NARROW = 760;
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 1.25;
 /** Room kept at the sides and the foot of a fitted tree, on a wide and a narrow window. */
-const MARGIN = { wide: { x: 380, y: 170 }, narrow: { x: 20, y: 80 } };
+const MARGIN = { wide: { x: 380, y: 80 }, narrow: { x: 20, y: 170 } };
 /** Twigs and leaves a limb may carry. */
 const TWIGS = 6;
 const LEAVES_PER_TWIG = 22;
+const CROWN_TWIGS = 9;
+/** Room beyond a tip for its name. */
+const NAME_ROOM = 130;
 const MOST_ROOTS = 16;
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -135,21 +147,45 @@ export function folderGroups(files: readonly OrchestraTreeFile[], most: number) 
   return [...groups.values()].sort((a, b) => b.length - a.length);
 }
 
+/** A crown twig without a leaf yet, as long as the mock-up's. */
+const CROWN_REACH = 68;
+
+/** The stem carries most of the work: every file, shared evenly among its twigs, folder by folder. */
+function crownGroups(files: readonly OrchestraTreeFile[]): OrchestraTreeFile[][] {
+  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+  const count = Math.min(CROWN_TWIGS, sorted.length);
+  const at = (i: number) => Math.floor((i * sorted.length) / count);
+  return Array.from({ length: count }, (_, i) => sorted.slice(at(i), at(i + 1)));
+}
+
 const kindOf = (file: OrchestraTreeFile): LeafKind => {
   if (file.uncommitted) return 'open';
   if (file.removed === 0) return 'add';
   return file.added === 0 ? 'del' : 'mod';
 };
 
-/** Twigs along a limb, turn and turn about, and the leaves along each. */
+/** Where a twig leaves its limb and which way it goes: turn and turn about along it. */
+function sprout(limb: Limb, at: number, of: number): [number, number, number] {
+  // The stem's own files are its crown: a fan over its top.
+  if (limb.cont) {
+    const spread = of === 1 ? 0.5 : at / (of - 1);
+    return [limb.tip.x, limb.tip.y + 16, -Math.PI * (0.06 + 0.88 * spread)];
+  }
+  const t = of === 1 ? 0.8 : 0.3 + (0.62 * at) / (of - 1);
+  const [x, y] = onCurve(limb.c, t);
+  return [x, y, heading(limb.c, t) + limb.side * (at % 2 ? 0.72 : -0.86)];
+}
+
+/** Twigs along a limb, and the leaves along each. */
 function foliage(tree: Tree, limb: Limb): void {
-  const groups = folderGroups(limb.branch.files, TWIGS);
+  const { files: changed } = limb.branch;
+  const groups = limb.cont ? crownGroups(changed) : folderGroups(changed, TWIGS);
   groups.forEach((files, at) => {
-    const t = groups.length === 1 ? 0.8 : 0.3 + (0.62 * at) / (groups.length - 1);
-    const [x, y] = onCurve(limb.c, t);
-    const angle = heading(limb.c, t) + limb.side * (at % 2 ? 0.72 : -0.86);
+    const [x, y, angle] = sprout(limb, at, groups.length);
     const shown = files.slice(0, LEAVES_PER_TWIG);
-    const length = 26 + Math.sqrt(shown.length) * 9.5;
+    const length = limb.cont
+      ? CROWN_REACH + Math.sqrt(shown.length) * 24
+      : 26 + Math.sqrt(shown.length) * 9.5;
     const bend = (seed(limb.branch.name + String(at)) - 0.5) * 0.5;
     const end = [x + Math.cos(angle) * length, y + Math.sin(angle) * length] as const;
     const mid = [
@@ -297,8 +333,9 @@ export function layoutTree(
     tree.trunkTop = stem(growth, cont, tree.mainY);
     rest();
   }
-  tree.top = tree.trunkTop - 80;
-  tree.halfWidth = Math.max(300, ...tree.limbs.map((limb) => Math.abs(limb.tip.x) + 130));
+  // A crown needs more sky than a bare top.
+  tree.top = tree.trunkTop - (cont ? 190 : 80);
+  tree.halfWidth = Math.max(300, ...tree.limbs.map((limb) => Math.abs(limb.tip.x) + NAME_ROOM));
   return tree;
 }
 
@@ -372,7 +409,10 @@ export function fitTree(tree: Tree, { width, height }: Size): TreeView {
 /** The room a written name takes beside its tip, in screen pixels. */
 const NAME = { letter: 7.5, edge: 44, height: 36 };
 
-/** The names that fit the window without one lying over another: working first, then the biggest. */
+/**
+ * The names that fit the window without one lying over another: working first, then the biggest.
+ * A narrow window has its controls over the tree, so only the working ones are written there.
+ */
 export function shownNames(tree: Tree, view: TreeView, window: number): Set<string> {
   const order = [...tree.limbs].sort(
     (a, b) =>
@@ -381,7 +421,8 @@ export function shownNames(tree: Tree, view: TreeView, window: number): Set<stri
   );
   const taken: { x: number; y: number; width: number }[] = [];
   const shown = new Set<string>();
-  for (const { branch, side, tip } of order) {
+  for (const { branch, side, tip, who } of order) {
+    if (window < NARROW && who === undefined) continue;
     const width = NAME.edge + NAME.letter * Math.max(branch.name.length, 8);
     const x = (tip.x - view.x) * view.z + window / 2 - (side < 0 ? width : 0);
     if (x < 0 || x + width > window) continue;

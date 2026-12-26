@@ -3,6 +3,7 @@
 import type { CSSProperties, KeyboardEvent } from 'react';
 
 import type { OrchestraTreeBranch, OrchestraTreeFile } from '../../../../../core/src/orchestra.js';
+import { sessionFaceHue } from '../../projects/projectTreeView.js';
 import {
   heading,
   type Leaf,
@@ -85,12 +86,23 @@ function LeafShape({ leaf, onFile }: { leaf: Leaf; onFile: Props['onFile'] }) {
   );
 }
 
-function House({ limb }: { limb: Limb }) {
+/** How wide the house is drawn below, in its own units. */
+const HOUSE = 30;
+/** Farther away than this a house is a speck over its branch, so none is drawn. */
+const HOUSES_FROM = 0.27;
+
+function House({ limb, z }: { limb: Limb; z: number }) {
   const { x, y, lit } = limb.house!;
+  // As large on the screen as the mock-up's: it shrinks slower than the tree.
+  const size = Math.min(40, Math.max(11, HOUSE * z ** 0.75));
   return (
-    <g className="house" data-lit={lit} transform={`translate(${x} ${y})`}>
+    <g
+      className="house"
+      data-lit={lit}
+      transform={`translate(${x} ${y}) scale(${size / HOUSE / z})`}
+    >
       <path className="string" d="M-6 0V19M6 0V19" />
-      {lit && <circle className="glow" cy={32} r={34} />}
+      {lit && <circle className="glow" cy={32} r={34} fill="url(#cv-lamp)" />}
       <rect x={-11} y={22} width={23} height={21} rx={3} />
       <path className="roof" d="M-17 25L0 12L17 25Z" />
       <circle className="hole" cy={33} r={5} />
@@ -134,7 +146,11 @@ function Name({
         <b>{branch.name}</b>
         <small>
           {branch.merged ? 'đã gộp' : `${files} file`}{' '}
-          {limb.who === undefined ? <em>+{added(branch)}</em> : <i>{limb.who}</i>}
+          {limb.who === undefined ? (
+            <em>+{added(branch)}</em>
+          ) : (
+            <i style={{ '--who-hue': sessionFaceHue(limb.who) } as CSSProperties}>{limb.who}</i>
+          )}
         </small>
       </span>
     </button>
@@ -153,14 +169,34 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
   const faded = new Set(tree.limbs.filter((l) => dim(l.branch)).map((l) => l.branch.name));
   const stem = tree.limbs.find((limb) => limb.cont);
   const base = trunkX(tree.mainY);
+  // As large on the screen as the mock-up's, however far the view is.
+  const dot = Math.min(12 / view.z, Math.max(10, 6 / view.z));
   return (
     <>
       <svg width={width} height={height} viewBox={box} className="cv-tree-wood">
         <defs>
+          <radialGradient id="cv-lamp">
+            <stop offset="0" className="lamp" stopOpacity="0.45" />
+            <stop offset="1" className="lamp" stopOpacity="0" />
+          </radialGradient>
           <linearGradient id="cv-trunk" x1="0" y1="1" x2="0" y2="0">
             <stop offset="0" className="foot" />
             <stop offset="1" className="head" />
           </linearGradient>
+          {/* The stem goes on from the trunk's colour into its branch's own. */}
+          {stem && (
+            <linearGradient
+              id="cv-stem"
+              x1="0"
+              y1="1"
+              x2="0"
+              y2="0"
+              style={{ '--face-hue': stem.hue } as CSSProperties}
+            >
+              <stop offset="0" className="fork" />
+              <stop offset="1" className="tip" />
+            </linearGradient>
+          )}
           <radialGradient id="cv-ground">
             <stop offset="0" className="lit" />
             <stop offset="1" className="out" />
@@ -185,9 +221,8 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
         <path fill="url(#cv-trunk)" d={trunk(6, tree.mainY, foot, stem ? foot * 0.62 : 7)} />
         {stem && (
           <path
-            className="limb"
+            fill="url(#cv-stem)"
             data-dim={faded.has(stem.branch.name)}
-            style={{ '--face-hue': stem.hue } as CSSProperties}
             d={trunk(tree.mainY, tree.trunkTop, foot * 0.6, 7)}
           />
         )}
@@ -205,8 +240,12 @@ export function TreeCanvas({ tree, size, view, dim, onBranch, onFile }: Props) {
             <LeafShape leaf={leaf} onFile={onFile} />
           </g>
         ))}
-        {tree.limbs.map((limb) => limb.house && <House key={limb.branch.name} limb={limb} />)}
-        <circle className="base" cx={base} cy={tree.mainY} r={9} />
+        {view.z > HOUSES_FROM &&
+          tree.limbs.map(
+            (limb) => limb.house && <House key={limb.branch.name} limb={limb} z={view.z} />,
+          )}
+        <circle className="base-glow" cx={base} cy={tree.mainY} r={2 * dot} />
+        <circle className="base" cx={base} cy={tree.mainY} r={dot} />
       </svg>
       <span className="cv-base" style={at(base + 14, tree.mainY)}>
         {tree.base}

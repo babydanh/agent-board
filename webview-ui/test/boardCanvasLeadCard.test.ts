@@ -46,6 +46,31 @@ describe("a conductor's card", () => {
     expect(html).toContain('aria-label="Tắt cả đàn của Họa Mi"');
   });
 
+  it('says what it asks while children run, and nothing else it last said', () => {
+    const waits = (speaks: boolean) =>
+      card(face(kids, { mood: 'waiting', live: 'Đang chạy.', speaks }));
+    expect(waits(false)).not.toContain('Đang chạy.</span>');
+    expect(waits(true)).toContain('<span class="cv-live">Đang chạy.</span>');
+  });
+
+  it('says it is the one that directs', () => {
+    expect(card(face(kids))).toContain('Điều phối');
+  });
+
+  it('is never blank while it rests: its last words, or a button that gives work', () => {
+    const rests = (live: string | null) => card(face([], { mood: 'idle', live }));
+    expect(rests('Đã gộp xong 3 phần.')).toContain(
+      '<span class="cv-live">Đã gộp xong 3 phần.</span>',
+    );
+    expect(rests(null)).toContain('Chưa giao việc');
+    expect(rests(null)).toContain('>Giao việc</button>');
+    // One that has children was given work, whatever its talk still shows.
+    const done = kids.map((kid) => ({ ...kid, state: 'done' as const }));
+    expect(card(face(done, { mood: 'idle', live: null }))).not.toContain('Chưa giao việc');
+    // While children run, the dots tell; the line stays out of the way.
+    expect(card(face(kids))).not.toContain('class="cv-live"');
+  });
+
   it('keeps its state in words when nothing runs, and has no switch then', () => {
     const html = card(face([], { mood: 'idle', stateLabel: 'đang nghỉ' }));
     expect(html).toContain('đang nghỉ');
@@ -56,5 +81,38 @@ describe("a conductor's card", () => {
     const html = card(face(kids), true);
     expect(html).not.toContain('Giao thêm việc');
     expect(html).not.toContain('Tắt cả đàn');
+  });
+
+  it('keeps the stop button in its place with nothing left to stop, switched off', () => {
+    const done = kids.map((kid) => ({ ...kid, state: 'done' as const }));
+    const stop = (shown: CanvasFace) =>
+      card(shown).match(/<button[^>]*aria-label="Tắt cả đàn[^>]*>/)?.[0];
+    expect(stop(face(done))).toContain('disabled=""');
+    expect(stop(face(kids))).not.toContain('disabled');
+    expect(stop(face([]))).toBeUndefined();
+  });
+
+  it('says it waits for the user before it says how many run', () => {
+    for (const state of ['ask', 'failed'] as const) {
+      const html = card(
+        face([
+          { id: 'a', hue: 10, state: 'run' },
+          { id: 'b', hue: 20, state },
+        ]),
+      );
+      expect(html).toContain('<span class="cv-state">chờ bạn</span>');
+    }
+    const planned = card(face(kids, { mood: 'waiting', stateLabel: 'chờ duyệt kế hoạch' }));
+    expect(planned).toContain('<span class="cv-state">chờ duyệt kế hoạch</span>');
+  });
+
+  it('keeps its own error or sleep over a failed child, and says aloud what it shows', () => {
+    const failed: CanvasFace['kids'] = [{ id: 'a', hue: 10, state: 'failed' }];
+    const broken = card(face(failed, { mood: 'error', stateLabel: 'chưa đăng nhập' }));
+    expect(broken).toContain('<span class="cv-state">chưa đăng nhập</span>');
+    const asleep = card(face(failed, { mood: 'sleep', stateLabel: 'ngủ' }));
+    expect(asleep).toContain('<span class="cv-state">ngủ</span>');
+    const working = card(face(failed));
+    expect(working).toMatch(/aria-label="[^"]*Điều phối, chờ bạn/);
   });
 });

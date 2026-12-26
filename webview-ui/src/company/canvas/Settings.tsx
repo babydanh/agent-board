@@ -12,6 +12,7 @@ import { CLAUDE_MODELS } from './newSessionForm.js';
 import { useRoute } from './route.js';
 import { RouteProvider } from './routeContext.js';
 import { Seg, Toggle } from './Seg.js';
+import { engineWords } from './signIn.js';
 import { whereOptions } from './where.js';
 
 interface Props {
@@ -72,8 +73,8 @@ function useChecks(client: OrchestraClient, folder: string | null): Check[] | un
   return [
     ...engines.map((engine) => ({
       name: engine.name,
-      ok: engine.installed,
-      words: engine.note ?? (engine.installed ? (engine.version ?? 'đã cài') : 'chưa cài'),
+      ok: engine.installed && !engine.signedOut,
+      words: engineWords(engine),
     })),
     ...(folder === null
       ? []
@@ -210,11 +211,10 @@ function Stepper({ name, on = name, value, min, max, change }: StepperProps) {
   );
 }
 
-/** Children at once on each machine, conductors at once, and the memory to keep free. */
+/** Children at once on each machine. */
 function Limits() {
   const route = useRoute();
   if (route === null) return null;
-  const { limits, keep } = route;
   return (
     <section>
       <h3>Số con cùng lúc</h3>
@@ -228,27 +228,34 @@ function Limits() {
           change={(limit) => route.flip({ ...slot, limit })}
         />
       ))}
-      {limits && (
-        <>
-          <h3>Giữ máy nhà nhẹ</h3>
-          <Stepper
-            name="Nhạc trưởng cùng lúc"
-            on="nhạc trưởng"
-            value={limits.conductors}
-            min={1}
-            max={MAX_CONDUCTORS_AT_ONCE}
-            change={(conductors) => keep({ ...limits, conductors })}
-          />
-          <Stepper
-            name="RAM trống tối thiểu (GB)"
-            on="RAM trống"
-            value={limits.freeGb}
-            min={0}
-            max={MAX_FREE_GB}
-            change={(freeGb) => keep({ ...limits, freeGb })}
-          />
-        </>
-      )}
+    </section>
+  );
+}
+
+/** Conductors at once and the memory to keep free. Last, being what the mock-up does not have. */
+function Light() {
+  const route = useRoute();
+  if (!route?.limits) return null;
+  const { limits, keep } = route;
+  return (
+    <section>
+      <h3>Giữ máy nhà nhẹ</h3>
+      <Stepper
+        name="Nhạc trưởng cùng lúc"
+        on="nhạc trưởng"
+        value={limits.conductors}
+        min={1}
+        max={MAX_CONDUCTORS_AT_ONCE}
+        change={(conductors) => keep({ ...limits, conductors })}
+      />
+      <Stepper
+        name="RAM trống tối thiểu (GB)"
+        on="RAM trống"
+        value={limits.freeGb}
+        min={0}
+        max={MAX_FREE_GB}
+        change={(freeGb) => keep({ ...limits, freeGb })}
+      />
     </section>
   );
 }
@@ -298,6 +305,7 @@ function Body({ client, folder, notify, onNotify }: Props) {
       {defaults && (
         <Switches defaults={defaults} change={change} notify={notify} onNotify={onNotify} />
       )}
+      <Light />
       {error && (
         <p className="cv-error" role="alert">
           {error}

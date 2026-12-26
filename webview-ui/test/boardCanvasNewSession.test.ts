@@ -1,5 +1,8 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import { NewSession } from '../src/company/canvas/NewSession.js';
 import {
   createCommand,
   formReducer,
@@ -7,6 +10,7 @@ import {
   startForm,
   suggestedName,
 } from '../src/company/canvas/newSessionForm.js';
+import { OrchestraClient } from '../src/orchestra/client.js';
 
 const set = (field: 'name' | 'folder' | 'task' | 'engine' | 'model', value: string) =>
   ({ type: 'set', field, value }) as const;
@@ -68,5 +72,28 @@ describe('the form of a new session', () => {
       askPlan: false,
       keepAwake: true,
     });
+  });
+});
+
+const markup = (folder: string | null) =>
+  renderToStaticMarkup(
+    createElement(NewSession, {
+      client: new OrchestraClient(() => {
+        throw new Error('no socket');
+      }),
+      orchestras: [],
+      folders: ['/work/shop', '/work/site'],
+      folder,
+      onCreated: () => {},
+      onClose: () => {},
+    }),
+  );
+const pressed = (html: string) =>
+  [...html.matchAll(/title="([^"]*)" aria-pressed="true"/g)].map((match) => match[1]);
+
+describe('the folder of a new session', () => {
+  it('is the Project in view, else the first one', () => {
+    expect(pressed(markup('/work/site'))).toEqual(['/work/site']);
+    expect(pressed(markup(null))).toEqual(['/work/shop']);
   });
 });

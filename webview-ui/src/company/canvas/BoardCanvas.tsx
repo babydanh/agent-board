@@ -10,6 +10,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
@@ -27,7 +28,7 @@ import { BandHead } from './BandHead.js';
 import {
   type Box,
   type CanvasEdge,
-  inView,
+  isDrawn,
   layoutCanvas,
   type LayoutItem,
   projectKey,
@@ -53,7 +54,7 @@ import { useMotion } from './motion.js';
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
-const READING_ZOOM = 0.3;
+const READING_ZOOM = 0.45;
 /** On a phone the cards stay this large, and the project is panned. */
 const PHONE_ZOOM = 0.46;
 /** Below this width of the window the camera of a phone is kept apart. */
@@ -75,6 +76,8 @@ export interface BoardCanvasProps {
   /** The card of the conductor the line below writes to; its project is framed. */
   addressed?: string;
   camera: CanvasPrefs['camera'];
+  /** The width the open plan takes on the right. */
+  beside?: number;
   onCamera: (camera: CanvasPrefs['camera']) => void;
   onFace: (face: CanvasFace) => void;
   onWork: (work: CanvasWork) => void;
@@ -181,20 +184,22 @@ function GroupHead({
       >
         {group.name}
       </button>
+      {group.waiting > 0 && (
+        <span className="cv-waiting" title={`${group.waiting} chờ bạn`}>
+          {group.waiting}
+        </span>
+      )}
       <span className="cv-head-tools">
-        {group.waiting > 0 && <span className="cv-waiting">{group.waiting} chờ bạn</span>}
         {(group.resting.length > 0 || unfolded) && (
           <button
             type="button"
-            className="cv-tool"
+            className="cv-tool cv-others"
             aria-expanded={unfolded}
-            aria-label={
-              unfolded ? 'Gập phiên đang nghỉ' : `Hiện ${group.resting.length} phiên đang nghỉ`
-            }
-            title={unfolded ? 'Gập phiên đang nghỉ' : 'Hiện phiên đang nghỉ'}
+            title={unfolded ? 'Gập phiên khác' : 'Hiện phiên khác'}
             onClick={() => onFold(group.id)}
           >
             <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} />
+            {unfolded ? 'Gập phiên khác' : `${group.resting.length} phiên khác`}
           </button>
         )}
         {node !== null && (
@@ -255,7 +260,7 @@ function RestingStrip({
         <button
           type="button"
           className="cv-more"
-          aria-label={`Hiện thêm ${more} phiên đang nghỉ`}
+          aria-label={`Hiện thêm ${more} phiên khác`}
           onClick={() => props.onFold(group.id)}
         >
           +{more}
@@ -390,6 +395,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new choice or a new window size moves the picture
   }, [chosen, width, height, placed]);
 
+  const [focused, setFocused] = useState<string | null>(null);
   const groupAt = (box: Box): CSSProperties => ({
     left: box.x,
     top: box.y,
@@ -398,13 +404,16 @@ export function BoardCanvas(props: BoardCanvasProps) {
   });
   // A big canvas draws only the cards near the window; the wires stay.
   const light = items.length > LIGHT_ABOVE && placed;
-  const drawn = ({ item }: { item: CanvasItem }) => {
-    const box = layout.items.get(item.key);
-    return !light || box === undefined || item.key === chosen || inView(box, camera);
-  };
+  const drawn = ({ item }: { item: CanvasItem }) =>
+    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused], camera);
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
-    <div key={entry.item.key} className="cv-slot" data-key={entry.item.key}>
+    <div
+      key={entry.item.key}
+      className="cv-slot"
+      data-key={entry.item.key}
+      style={{ '--face-hue': hues.get(entry.item.key) } as CSSProperties}
+    >
       {drawItem(entry)}
     </div>
   );
@@ -433,7 +442,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
           selected={selected}
           readOnly={props.readOnly}
           {...(waits === undefined ? {} : { waits })}
-          model={[runsOn, mail].filter(Boolean).join(' · ') || null}
+          model={runsOn ?? null}
+          note={mail}
           box={box}
           onOpen={() => openFace(item.face)}
           onAct={(action) => props.onChild(subject.id, job, action)}
@@ -469,10 +479,16 @@ export function BoardCanvas(props: BoardCanvasProps) {
     const children = item.children.flatMap((one) => (one.kind === 'face' ? [one.face] : []));
     const said = gateLabel(item.face, children);
     return (
-      <div key={gateKey(item.key)} className="cv-slot" data-key={gateKey(item.key)}>
+      <div
+        key={gateKey(item.key)}
+        className="cv-slot"
+        data-key={gateKey(item.key)}
+        style={{ '--face-hue': item.face.hue } as CSSProperties}
+      >
         <button
           type="button"
           className="cv-gate"
+          data-waiting={children.some((face) => (face.job?.state ?? 'done') !== 'done')}
           style={groupAt(box)}
           aria-label={`${item.face.name}, kiểm rồi gộp, ${said}`}
           onClick={() => openFace(item.face)}
@@ -481,6 +497,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           <b>{item.face.name}</b>
           <span>Kiểm rồi gộp</span>
           <em>{said}</em>
+          {item.face.model !== null && <small>{item.face.model}</small>}
         </button>
       </div>
     );
@@ -510,6 +527,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
         style={{ '--face-hue': hue } as CSSProperties}
       >
         <path {...ends} className="cv-edge" />
+        {state === 'run' && edge.from !== projectKey(group.id) && (
+          <path d={edge.path} className="cv-edge-dash" />
+        )}
       </g>
     );
   };
@@ -572,12 +592,20 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // The fit is for the first project: the others stand under it and are panned to.
   const first = layout.groups.values().next().value;
   return (
-    <div ref={world} className="board-canvas" data-testid="board-canvas">
+    <div
+      ref={world}
+      className="board-canvas"
+      data-testid="board-canvas"
+      onFocus={(event) =>
+        setFocused(event.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
+      }
+    >
       <Surface
         camera={camera}
         move={move}
         box={{ width: layout.width, height: first?.height ?? layout.height }}
         reserved={DOCK_SPACE}
+        beside={props.beside}
         list={false}
         floor={narrow ? PHONE_ZOOM : READING_ZOOM}
         tall={layout.height}

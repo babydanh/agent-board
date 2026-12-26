@@ -23,7 +23,7 @@ mod places;
 
 pub use places::hand_out;
 mod seats;
-pub use seats::seat;
+pub use seats::{refuse_busy, seat};
 mod history;
 mod mail;
 mod news;
@@ -393,6 +393,7 @@ impl Conductor {
         // The plan was made in the conversation that is left behind.
         self.news.clear();
         self.drop_waiting_plan();
+        self.drop_waiting_here();
         self.error = None;
         self.signed_out = false;
         self.changed();

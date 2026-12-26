@@ -23,13 +23,18 @@ pub fn open_read_only(path: &Path, busy_timeout: Duration) -> rusqlite::Result<C
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
 
     fn fixture() -> (std::path::PathBuf, std::path::PathBuf) {
+        // The clock alone can repeat for two tests of one process: it steps coarsely.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "pa-os-sqlite-{}-{}",
+            "pa-os-sqlite-{}-{}-{}",
             std::process::id(),
-            rand_suffix()
+            rand_suffix(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("activity.db");

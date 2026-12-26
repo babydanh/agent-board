@@ -179,8 +179,9 @@ const GLYPHS: Record<IconName, ReactNode> = {
   ),
   terminal: (
     <>
-      <polyline points="4 17 10 11 4 5" />
-      <line x1="12" y1="19" x2="20" y2="19" />
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <polyline points="7 15 10 12 7 9" />
+      <line x1="12" y1="15" x2="17" y2="15" />
     </>
   ),
   monitor: (
@@ -193,10 +194,12 @@ const GLYPHS: Record<IconName, ReactNode> = {
   stop: <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />,
   pause: (
     <>
-      <rect x="6" y="4" width="4" height="16" />
-      <rect x="14" y="4" width="4" height="16" />
+      <rect x="6" y="4" width="4" height="16" fill="currentColor" />
+      <rect x="14" y="4" width="4" height="16" fill="currentColor" />
     </>
   ),
+  house: <path d="M3 11l9-7 9 7M6 9v11h12V9" />,
+  regrow: <path d="M5 12a7 7 0 1 0 2-5M7 3v4h4" />,
   refresh: (
     <>
       <polyline points="23 4 23 10 17 10" />
@@ -273,6 +276,13 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <circle cx="18" cy="6" r="3" />
       <circle cx="6" cy="18" r="3" />
       <path d="M18 9a9 9 0 0 1-9 9" />
+    </>
+  ),
+  // The git tree's own mark on the canvas rail.
+  sprout: (
+    <>
+      <path d="M12 21V10M12 16c-4 0-6-2-6-5M12 13c4 0 6-2 6-5" />
+      <circle cx="12" cy="6" r="3" />
     </>
   ),
   send: (

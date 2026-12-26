@@ -7,7 +7,10 @@ import {
   buildCanvas,
   type CanvasInput,
   type CanvasItem,
+  conductorOf,
   leadFirst,
+  ledFirst,
+  spokenGroups,
 } from '../src/company/canvas/canvasModel.js';
 import { childName } from '../src/company/canvas/childName.js';
 import { emptyCompanyState } from '../src/company/companyState.js';
@@ -82,6 +85,98 @@ describe('buildCanvas', () => {
       ['shop', 0],
       ['bot', 0],
     ]);
+  });
+
+  it('puts the frames with a conductor first, where the first view looks', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/bot',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    expect(ledFirst(build({ conductors })).map((group) => group.id)).toEqual(['bot', 'shop']);
+  });
+
+  it('gathers ordinary sessions behind the frame once a conductor is there', () => {
+    const state = emptyCompanyState();
+    state.herdr.agents = [
+      agent('busy', { cwd: 'V:/work/shop' }),
+      agent('stuck', { cwd: 'V:/work/shop', status: 'blocked' }),
+    ];
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      },
+    ] as unknown as Orchestra[];
+    const sight = (extra: Partial<CanvasInput>) => {
+      const [shop] = build({ state, ...extra });
+      return [shop?.items.map((one) => one.key.split(':')[0]), shop?.resting.length];
+    };
+    // Alone, a working session has its card, as before.
+    expect(sight({})[1]).toBe(0);
+    // Beside a conductor only what needs the user stays; the conductor comes first.
+    expect(sight({ conductors })).toEqual([['conductor', 'herdr'], 1]);
+    expect(sight({ conductors, unfolded: new Set(['shop']) })[1]).toBe(0);
+    // Having been seen at work before the conductors loaded does not keep its card out.
+    expect(sight({ conductors, awake: new Set(['herdr:busy']) })[1]).toBe(1);
+  });
+
+  it('names a herdr session by its agent, else its folder, never by its first command', () => {
+    const state = emptyCompanyState();
+    const title = 'Phiên mới cho dự án shop';
+    state.herdr.agents = [
+      agent('p1', { cwd: 'V:/work/shop/api', title }),
+      agent('p2', { cwd: 'V:/work/shop/web', title, name: 'thợ web' }),
+    ];
+    const [shop] = build({ state });
+    expect(names(shop?.items ?? []).sort()).toEqual(['api', 'thợ web']);
+    // The same for a session the tree lists with that pane.
+    const listed = node('n1', 'session', 'shop-folder', {
+      name: title,
+      state: 'running',
+      herdrPaneId: 'p1',
+    });
+    const [again] = build({ state, nodes: [...tree, listed] });
+    expect(names(again?.items ?? []).sort()).toEqual(['api', 'thợ web']);
+  });
+
+  it('frames a conductor by its own folder, not by the workspace above it', () => {
+    const at = (id: string, folder: string) =>
+      ({
+        id,
+        name: id,
+        folder,
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+      }) as unknown as Orchestra;
+    const framed = (conductors: Orchestra[], more: ReturnType<typeof node>[] = []) =>
+      build({ nodes: [...tree, ...more], conductors })
+        .filter((group) => group.items.length > 0)
+        .map((group) => [group.name, group.project ?? group.id]);
+    // A plain folder that holds several projects: each gets a frame, under the workspace's entry.
+    expect(framed([at('a', 'V:/work/shop/LamThem'), at('b', 'V:\\work\\shop\\test')])).toEqual([
+      ['LamThem', 'shop'],
+      ['test', 'shop'],
+    ]);
+    // The workspace itself, and a linked worktree of it, stay in its own frame.
+    const own = [at('a', 'V:/work/shop'), at('b', 'V:/work/shop/.claude/worktrees/x')];
+    expect(framed(own)).toEqual([['shop', 'shop']]);
+    // A workspace that is one repository keeps its subfolders.
+    const repo = node('r', 'repository', 'shop-folder', { path: 'V:/work/shop' });
+    expect(framed([at('a', 'V:/work/shop/packages/x')], [repo])).toEqual([['shop', 'shop']]);
   });
 
   it('draws a session with its state, model and last live line', () => {
@@ -326,6 +421,57 @@ describe('buildCanvas', () => {
     expect(job?.kind === 'face' && job.face).toMatchObject({ mood: 'work', live: 'npm test' });
   });
 
+  it('says a conductor with an unanswered plan waits for that, and nothing else', () => {
+    const conductors = [
+      {
+        id: 'o',
+        name: 'Hoa Mi',
+        folder: 'V:/work/shop',
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [{ id: 'l', at: 1, kind: 'text', text: 'Chia năm phần.' }],
+        plan: { planId: 'p', parts: [] },
+      },
+    ] as unknown as Orchestra[];
+    const item = build({ conductors }).flatMap((group) => group.items)[0];
+    expect(item?.kind === 'face' && item.face).toMatchObject({
+      mood: 'waiting',
+      stateLabel: 'chờ duyệt kế hoạch',
+      live: null,
+    });
+    // Its program is closed after a quiet minute; the plan still waits.
+    const slept = [{ ...conductors[0]!, asleep: true, queued: true }];
+    const dozing = build({ conductors: slept }).flatMap((group) => group.items)[0];
+    expect(dozing?.kind === 'face' && dozing.face.stateLabel).toBe('chờ duyệt kế hoạch');
+    const failed = [{ ...conductors[0]!, state: 'running' as const, error: 'Hết hạn mức' }];
+    const shown = build({ conductors: failed }).flatMap((group) => group.items)[0];
+    expect(shown?.kind === 'face' && shown.face.live).toBe('Hết hạn mức');
+  });
+
+  it('speaks to the conductor whose plan waits, unless a project was pressed', () => {
+    const one = (id: string, extra: object = {}) =>
+      ({
+        id,
+        name: id,
+        folder: `/w/${id}`,
+        look: 0,
+        state: 'idle',
+        jobs: [],
+        chat: [],
+        ...extra,
+      }) as unknown as Orchestra;
+    const conductors = [one('first'), one('planned', { plan: { planId: 'p', parts: [] } })];
+    const groups = build({ conductors });
+    expect(conductorOf(spokenGroups(groups, ''), conductors)?.id).toBe('planned');
+    const first = groups.find((group) => group.name === 'first')!;
+    expect(conductorOf(spokenGroups(groups, first.id), conductors)?.id).toBe('first');
+    // Words not yet sent keep the box where they were typed.
+    const typed = new Map([['first', 'đang gõ dở']]);
+    expect(conductorOf(groups, conductors, typed)?.id).toBe('first');
+    expect(conductorOf(groups, conductors, new Map([['first', ' ']]))?.id).toBe('planned');
+  });
+
   it('says what a waiting child waits for, and stands it with that one', () => {
     const job = (id: string, extra: object) => ({ id, title: id, after: [], tail: [], ...extra });
     const conductors = [
@@ -417,6 +563,9 @@ describe('buildCanvas', () => {
     };
     const finished = of('idle', 'done', 'done');
     expect(inSight({ conductors: finished })).toEqual([0, 2, 3]);
+    // Asleep once it was done, which is how a finished one usually stands.
+    const slept = [{ ...of('idle', 'done', 'done')[0]!, asleep: true }];
+    expect(inSight({ conductors: slept })).toEqual([0, 2, 3]);
     expect(inSight({ conductors: finished, unfolded: new Set(['shop']) })).toEqual([2, 0, 3]);
     expect(inSight({ conductors: finished, conductorOpen: 'job:o:j1' })).toEqual([2, 0, 3]);
     // One that still needs the user, or works, keeps every card.
@@ -611,6 +760,27 @@ describe('a project that holds many repositories', () => {
       ['duan', 1],
       ['app', 1],
       ['web', 2],
+    ]);
+  });
+});
+
+describe('agents outside every Project', () => {
+  it('stand with their repository, its worktrees folded into it', () => {
+    const state = emptyCompanyState();
+    state.herdr = {
+      ...state.herdr,
+      available: true,
+      agents: [
+        agent('p1', { name: 'gốc', worktreeRoot: 'V:/code/api' }),
+        agent('p2', { name: 'nhánh', worktreeRoot: 'V:\\code\\api\\.worktrees\\x' }),
+        agent('p3', { name: 'của claude', worktreeRoot: 'V:/code/web/.claude/worktrees/a1' }),
+        agent('p4', { name: 'không kho', cwd: 'V:/tmp' }),
+      ],
+    };
+    expect(build({ state, nodes: [] }).map((group) => [group.name, names(group.items)])).toEqual([
+      ['api', ['gốc', 'nhánh']],
+      ['web', ['của claude']],
+      ['Ngoài dự án', ['không kho']],
     ]);
   });
 });

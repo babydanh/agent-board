@@ -191,6 +191,8 @@ pub(in crate::orchestra) struct Record {
     pub(in crate::orchestra) status: String,
     /// Since when it is in that state.
     pub(in crate::orchestra) since: i64,
+    /// When the program last wrote the record.
+    pub(in crate::orchestra) written: i64,
 }
 
 /// The records of the sessions somebody typed into: not the ones a program drives.
@@ -198,6 +200,8 @@ pub(in crate::orchestra) fn records(claude_home: &Path) -> Vec<Record> {
     let entries = fs::read_dir(claude_home.join("sessions"));
     let paths = entries.into_iter().flatten().flatten();
     let record = |path: PathBuf| {
+        let written = fs::metadata(&path).ok()?.modified().ok()?;
+        let written = written.duration_since(std::time::UNIX_EPOCH).ok()?;
         let value: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
         let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
         (value["kind"] == "interactive").then_some(())?;
@@ -208,6 +212,7 @@ pub(in crate::orchestra) fn records(claude_home: &Path) -> Vec<Record> {
             folder: text("cwd"),
             status: text("status"),
             since: value["statusUpdatedAt"].as_i64()?,
+            written: i64::try_from(written.as_millis()).ok()?,
         })
     };
     // Only the records: the files beside them hold keys and are never opened.

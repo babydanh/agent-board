@@ -3,6 +3,31 @@
 
 use super::{Conductor, Effect};
 
+/// A message that waited may start on a session of another program only while that program is
+/// still away: `check` gets the session and its account's folder.
+pub fn refuse_busy(
+    all: &mut [Conductor],
+    most: u32,
+    check: impl Fn(&str, Option<&str>) -> Result<(), String>,
+) -> bool {
+    let mut any = false;
+    if all.iter().filter(|one| one.has_process()).count() >= most as usize {
+        return any;
+    }
+    for one in all.iter_mut().filter(|one| one.waits_for_seat()) {
+        let refused = one
+            .session_to_check()
+            .and_then(|session| check(session, one.account_dir()).err());
+        if let Some(reason) = refused {
+            one.queued.clear();
+            one.error = Some(reason);
+            one.changed();
+            any = true;
+        }
+    }
+    any
+}
+
 /// Gives the free places to the conductors that wait, makes room by closing idle programs, and
 /// tells the others whether their next message may start one. What to write is by conductor id.
 pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effect>)> {

@@ -8,12 +8,13 @@ import {
   fitTree,
   layoutTree,
   type Limb,
+  noteBaseline,
   shownNames,
   TREE_FILTERS,
   treeNote,
   trunkX,
 } from '../src/company/canvas/tree/treeGeometry.js';
-import { treeRepos } from '../src/company/canvas/tree/treeRepos.js';
+import { lastWorked, treeRepos } from '../src/company/canvas/tree/treeRepos.js';
 
 const branch = (name: string, parent?: string, files = 0): OrchestraTreeBranch => ({
   name,
@@ -142,6 +143,27 @@ describe('the tree of a repository', () => {
     expect(shownNames(tree, fitTree(tree, { width: 375, height: 800 }), 375).size).toBe(0);
   });
 
+  it('writes what it left out just under the roots, never off the page', () => {
+    // As the mock-up: 14 under the world's 86, and no lower than 46 above the edge.
+    expect(noteBaseline({ x: 0, y: -900, z: 0.25 }, 800)).toBeCloseTo((86 + 900) * 0.25 + 414);
+    expect(noteBaseline({ x: 0, y: 0, z: 1 }, 200)).toBe(200 - 46);
+  });
+
+  it('leaves the room above and below that the mock-up does', () => {
+    const tree = layoutTree(big, {});
+    const tall = (width: number) =>
+      (tree.bottom - tree.top) * fitTree(tree, { width, height: 700 }).z;
+    expect(tall(3000)).toBeCloseTo(700 - 80);
+    expect(tall(700)).toBeLessThanOrEqual(700 - 170);
+  });
+
+  it('writes only the working branches on a narrow page', () => {
+    const graph = { ...big, branches: big.branches.map((b) => ({ ...b })) };
+    graph.branches[20]!.worktree = '/w/busy';
+    const tree = layoutTree(graph, { '/w/busy': ['Claude 1'] });
+    expect([...shownNames(tree, { x: 0, y: 0, z: 0.2 }, 716)]).toEqual(['feat/19']);
+  });
+
   it('filters by who works, rests, has uncommitted files or changes what another changes', () => {
     const shared = { path: 'src/same.ts', added: 1, removed: 0, uncommitted: false };
     const lock = { path: 'package-lock.json', added: 1, removed: 0, uncommitted: false };
@@ -187,6 +209,37 @@ describe('the tree of a repository', () => {
     expect(html).toContain('>main<');
     expect(html).toContain('aria-label="src/0/feat/x-0.ts, +1 −0, chưa commit"');
   });
+
+  it('draws no houses on a tree too far away to tell them apart, as the mock-up does', () => {
+    const graph = {
+      ...big,
+      branches: [branch('main'), { ...branch('x', 'main', 1), worktree: '/w/x' }],
+    };
+    const tree = layoutTree(graph, {});
+    const drawn = (z: number) =>
+      renderToStaticMarkup(
+        createElement(TreeCanvas, {
+          tree,
+          size: { width: 375, height: 800 },
+          view: { z, x: 0, y: 0 },
+          dim: () => false,
+          onBranch: () => {},
+          onFile: () => {},
+        }),
+      );
+    expect(drawn(0.3)).toContain('class="house"');
+    expect(drawn(0.21)).not.toContain('class="house"');
+  });
+});
+
+describe('the card of a conductor over the tree', () => {
+  it('says how long ago its children last worked, and nothing before the first', () => {
+    const now = 100 * 3_600_000;
+    const at = (hours: number) => now - hours * 3_600_000;
+    const jobs = [{ startedAt: at(30), endedAt: at(29) }, { startedAt: at(23) }, {}];
+    expect(lastWorked(jobs, now)).toBe(', 23 giờ trước');
+    expect(lastWorked([{}], now)).toBe('');
+  });
 });
 
 describe('the repositories the tree offers', () => {
@@ -216,6 +269,8 @@ describe('the branch most work hangs from', () => {
     const tree = layoutTree(graph(4), {});
     const [stem, ...kids] = tree.limbs;
     expect(stem).toMatchObject({ cont: true, branch: { name: 'feat/all' } });
+    // The crown stands above the stem's top, with the mock-up's room for it.
+    expect(tree.top).toBe(tree.trunkTop - 190);
     expect(stem.c[1]).toBe(tree.mainY);
     expect(stem.tip).toEqual({ x: trunkX(tree.trunkTop), y: tree.trunkTop });
     expect(tree.trunkTop).toBeLessThan(tree.mainY);
@@ -226,10 +281,64 @@ describe('the branch most work hangs from', () => {
     }
   });
 
+  it('wears its own leaves as a crown at its top', () => {
+    const tree = layoutTree(graph(4), {});
+    const crown = tree.leaves.filter((leaf) => leaf.branch.name === 'feat/all');
+    expect(crown).toHaveLength(3);
+    for (const leaf of crown) expect(leaf.y).toBeLessThan(tree.trunkTop + 40);
+  });
+
+  it('keeps a full crown when its files lie in many folders', () => {
+    const many = graph(4);
+    many.branches[0]!.files = Array.from({ length: 200 }, (_, i) => ({
+      path: `rust/c${i % 20}/f${i}.rs`,
+      added: 1,
+      removed: 0,
+      uncommitted: false,
+    }));
+    const crown = layoutTree(many, {}).leaves.filter((leaf) => leaf.branch.name === 'feat/all');
+    expect(crown.length).toBeGreaterThan(60);
+  });
+
   it('is a limb like the others with three branches, or when main moved past it', () => {
     for (const tree of [layoutTree(graph(3), {}), layoutTree(graph(4, 2), {})]) {
       expect(tree.limbs.some((limb) => limb.cont)).toBe(false);
       expect(tree.trunkTop).toBe(tree.mainY);
     }
+  });
+});
+
+describe('the crown of the stem', () => {
+  it('reaches as far as the mock-up has it, however few its leaves', () => {
+    const kids = Array.from({ length: 4 }, (_, i) => branch(`k${i}`, 'stem', 1));
+    const tree = layoutTree(
+      { base: 'main', branches: [branch('main'), branch('stem', 'main', 1), ...kids], more: 0 },
+      {},
+    );
+    const reach = tree.twigs
+      .filter((twig) => twig.branch === 'stem')
+      .map((twig) => {
+        const [x, y, , , toX, toY] = twig.d.match(/-?[\d.]+/g)!.map(Number);
+        return Math.hypot(toX! - x!, toY! - y!);
+      });
+    expect(reach).toEqual([expect.closeTo(68 + 24, 0)]);
+  });
+});
+
+describe('the leaves of the stem', () => {
+  it('are all there, shared among a few twigs as on any limb', () => {
+    const stem = branch('stem', 'main');
+    stem.files = Array.from({ length: 30 }, (_, i) => ({
+      path: `dir${i}/a.ts`,
+      added: 1,
+      removed: 0,
+      uncommitted: false,
+    }));
+    const kids = Array.from({ length: 4 }, (_, i) => branch(`k${i}`, 'stem', 1));
+    const tree = layoutTree(
+      { base: 'main', branches: [branch('main'), stem, ...kids], more: 0 },
+      {},
+    );
+    expect(tree.leaves.filter((leaf) => leaf.branch.name === 'stem')).toHaveLength(30);
   });
 });

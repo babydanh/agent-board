@@ -27,8 +27,16 @@ pub(super) async fn unsaved(tree: &Path) -> Result<Option<String>, String> {
     ];
     let status = run(tree, &args).await?;
     // More than could be read is certainly something.
-    if status.cut || status.text.lines().any(|line| !line.starts_with("!! ")) {
+    let changed = status
+        .text
+        .lines()
+        .filter(|l| !l.starts_with("!! "))
+        .count();
+    if status.cut {
         return Ok(Some(DIRTY.to_owned()));
+    }
+    if changed > 0 {
+        return Ok(Some(format!("{changed} file chưa commit")));
     }
     let rebuilt = |path: &str| {
         let name = path.trim_end_matches('/').rsplit('/').next();

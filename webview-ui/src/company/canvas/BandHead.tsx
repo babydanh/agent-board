@@ -18,11 +18,7 @@ export function BandHead({ name, orchestras }: { name: string; orchestras: reado
       {row && (
         <>
           <em>{loadOf(row.slot.on, row.running, row.slot.limit)}</em>
-          <Switch
-            on={row.slot.on}
-            label={`${row.slot.on ? 'Tắt' : 'Bật'} ${name}`}
-            onFlip={(on) => route!.flip({ ...row.slot, on })}
-          />
+          <Switch on={row.slot.on} label={name} onFlip={(on) => route!.flip({ ...row.slot, on })} />
         </>
       )}
     </span>

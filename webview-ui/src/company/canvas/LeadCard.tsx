@@ -2,6 +2,7 @@
 
 import { type CSSProperties, memo } from 'react';
 
+import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import type { Box } from './canvasLayout.js';
 import type { CanvasFace } from './canvasModel.js';
@@ -19,8 +20,20 @@ interface Props {
 export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, onHalt }: Props) {
   const kids = face.kids ?? [];
   const running = kids.filter((kid) => kid.state === 'run').length;
-  // What it asks cannot wait to be opened.
-  const asks = face.mood === 'waiting' ? face.live : null;
+  const open = kids.some((kid) => ['wait', 'run', 'ask'].includes(kid.state));
+  // What it asks cannot wait to be opened; one with nothing running says what it did last.
+  // Its own wait or trouble first, then a child's, then how many run. A failed child is news
+  // only while it works.
+  const own = face.mood === 'waiting' || face.mood === 'error';
+  const stuck = kids.some(
+    (kid) => kid.state === 'ask' || (kid.state === 'failed' && face.mood === 'work'),
+  );
+  const busy = running > 0 ? `${running} con đang chạy` : face.stateLabel;
+  const said = own ? face.stateLabel : stuck ? 'chờ bạn' : busy;
+  const resting = face.mood !== 'waiting' && running === 0;
+  const unused = resting && face.live === null && kids.length === 0;
+  const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
+  const line = unused ? 'Chưa giao việc' : resting || asks ? face.live : null;
   return (
     <div
       className="cv-lead"
@@ -41,7 +54,9 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         className="cv-lead-open"
         data-key={face.id}
         aria-pressed={face.selected}
-        aria-label={[face.name, face.stateLabel, face.model, face.live].filter(Boolean).join(', ')}
+        aria-label={[face.name, 'Điều phối', said, face.model, face.live]
+          .filter(Boolean)
+          .join(', ')}
         title={face.live ?? undefined}
         onClick={() => onOpen(face)}
       >
@@ -50,12 +65,16 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         </span>
         <span className="cv-words">
           <span className="cv-name">{face.name}</span>
-          <span className="cv-meta">
-            <span className="cv-state">
-              {running > 0 ? `${running} con đang chạy` : face.stateLabel}
-            </span>
+          {/* Where its project is plugged in, as the mock-up draws it. */}
+          <span className="cv-plug" aria-hidden="true" />
+          <span className="cv-role">
+            <Icon name="users" />
+            Điều phối
           </span>
-          {asks !== null && <span className="cv-live">{asks}</span>}
+          <span className="cv-meta">
+            <span className="cv-state">{said}</span>
+          </span>
+          {line !== null && <span className="cv-live">{line}</span>}
         </span>
       </button>
       <div className="cv-lead-foot">
@@ -78,14 +97,16 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
               type="button"
               aria-label={`Giao thêm việc cho ${face.name}`}
               title="Giao thêm việc"
+              className={unused ? 'cv-give' : undefined}
               onClick={() => onOpen(face)}
             >
-              +
+              {unused ? 'Giao việc' : '+'}
             </button>
-            {running > 0 && (
+            {kids.length > 0 && (
               <button
                 type="button"
                 className="cv-power"
+                disabled={!open}
                 aria-label={`Tắt cả đàn của ${face.name}`}
                 title="Tắt cả đàn"
                 onClick={() => onHalt(face)}

@@ -78,6 +78,28 @@ describe('the page of every child', () => {
     expect(html).toContain('aria-live="off"');
   });
 
+  it('offers a stop only for one that is working, and names the command that asks', () => {
+    const ask = {
+      id: 'p',
+      kind: 'permission' as const,
+      text: 'Cho chạy lệnh này?',
+      detail: 'pnpm db:generate',
+      options: [],
+      multi: false,
+    };
+    const html = markup([conductor('a', [job('near', 'wait'), job('q', 'ask', { ask })])]);
+    expect(html).not.toContain('aria-label="Dừng');
+    expect(html).toContain('<span class="cv-wall-state">pnpm db:generate</span>');
+  });
+
+  it('says in the box of a waiting child what it waits for', () => {
+    const html = markup([
+      conductor('a', [job('far', 'run'), job('near', 'wait', { after: ['far'] })]),
+    ]);
+    const boxes = html.match(/role="log".*?<\/div><\/div><\/div>/g) ?? [];
+    expect(boxes.filter((box) => box.includes(`chờ ${childName('a', 'far')}`))).toHaveLength(1);
+  });
+
   it('heads a card with the child, its task and its machine, and ends it with its state', () => {
     const html = markup([
       conductor('a', [

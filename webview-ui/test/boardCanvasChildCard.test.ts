@@ -24,6 +24,13 @@ const markup = (more: Partial<OrchestraJob>, readOnly = false, waits?: string) =
   );
 
 describe("a child's card", () => {
+  it('marks each line of its terminal, and cuts a long branch with an ellipsis', () => {
+    const html = markup({ tail: ['⎿ cây', 'Đọc a.rs'], branch: 'cloud/danh-orch-1' });
+    expect(html).toContain('● Đọc a.rs');
+    expect(html).not.toContain('● ⎿');
+    expect(html).toContain('<i>cloud/danh-orch-1</i>');
+  });
+
   it('shows its two newest lines and its branch, and can be stopped', () => {
     const html = markup({ tail: ['một', 'hai', 'ba'], branch: 'worktree-agent-1' });
     expect(html).not.toContain('một');
@@ -140,6 +147,21 @@ describe("a child's card", () => {
   it('drops the class name of an error before its words', () => {
     const html = markup({ state: 'failed', error: 'CloudControlError: Máy chưa có kho' });
     expect(html).toContain('>Máy chưa có kho<');
+  });
+
+  it('gives the place of its foot to the answers, and keeps the stop among them', () => {
+    const ask = {
+      id: 'a',
+      kind: 'permission' as const,
+      text: 'Cho chạy lệnh này?',
+      detail: 'git push',
+      options: [],
+      multi: false,
+    };
+    const html = markup({ state: 'ask', ask, branch: 'worktree-agent-1' });
+    expect(html).not.toContain('cv-foot');
+    expect(html).toContain(STOP);
+    expect(markup({ state: 'run' })).toContain('cv-foot');
   });
 
   it('has no control behind a read-only link', () => {

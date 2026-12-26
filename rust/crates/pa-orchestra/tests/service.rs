@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::defaults::Defaults;
 use pa_orchestra::service::{Config, OmpProgram, Service, SessionCheck, View};
 use pa_orchestra::wire::{
@@ -44,13 +45,17 @@ fn config(root: &std::path::Path, idle: Duration) -> Config {
 /// The same home started again. A test beside this one may be between its fork and its exec, and
 /// holds the lock for that moment.
 async fn restart(root: &std::path::Path) -> Arc<Service> {
+    started_again(root, LONG).await
+}
+
+async fn started_again(root: &std::path::Path, idle: Duration) -> Arc<Service> {
     for _ in 0..100 {
-        if let Ok(service) = Service::start(config(root, LONG)).await {
+        if let Ok(service) = Service::start(config(root, idle)).await {
             return service;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    Service::start(config(root, LONG)).await.unwrap()
+    Service::start(config(root, idle)).await.unwrap()
 }
 
 impl Lab {
@@ -945,4 +950,109 @@ async fn a_new_session_runs_its_children_where_it_was_told_or_where_is_usual() {
     // Said to be left to the app, over what is usual.
     assert_eq!(mode("o4"), None);
     lab.service.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_waited_for_a_place_is_checked_again_before_it_starts() {
+    let mut lab = Lab::new(LONG).await;
+    lab.run(Command::Remove {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    let watched = Arc::new(Watched::default());
+    watched.free.store(true, Ordering::SeqCst);
+    let project = lab.project();
+    lab.service.adopt("Cú", project, "s-1").await.unwrap();
+    lab.service.shutdown().await;
+    lab.service = Service::start(Config {
+        sessions: Some(watched.clone()),
+        ..config(&lab.root, LONG)
+    })
+    .await
+    .unwrap();
+    lab.view = lab.service.view();
+    lab.service.set_conductor_limit(0);
+    lab.run(Command::Send {
+        id: "o2".to_owned(),
+        text: "ECHO một".to_owned(),
+        job_id: None,
+    })
+    .await
+    .unwrap();
+    // It is opened again in a terminal while the message waits.
+    watched.free.store(false, Ordering::SeqCst);
+    lab.service.set_conductor_limit(3);
+    let refused = lab.until("the refusal", |o| o.error.is_some()).await;
+    assert_eq!(refused.error.as_deref(), Some("đang chạy"));
+    assert!(!refused.queued);
+    assert!(lab.noted("argv.log").is_empty(), "nothing started");
+    lab.end().await;
+}
+
+/// The home with its first conductor's saved form changed while the app is closed.
+async fn restarted_with(lab: &mut Lab, idle: Duration, change: impl FnOnce(&mut Value)) {
+    lab.service.shutdown().await;
+    let file = lab.root.join("home").join("orchestra.json");
+    let mut content: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    change(&mut content["orchestras"][0]);
+    std::fs::write(&file, content.to_string()).unwrap();
+    lab.service = started_again(&lab.root, idle).await;
+    lab.view = lab.service.view();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn news_kept_over_a_restart_wakes_the_conductor_without_anyone_speaking() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send("ECHO một").await;
+    lab.until("the first turn", says("một")).await;
+    restarted_with(&mut lab, Duration::from_millis(200), |saved| {
+        saved["news"] = json!(["ECHO tin-da-den"]);
+    })
+    .await;
+    lab.until("told", says("tin-da-den")).await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_ending_elsewhere_wakes_a_sleeping_conductor() {
+    let mut lab = Lab::new(LONG).await;
+    lab.send(&format!("REPLAY {STREAM}")).await;
+    let ask = lab.until("the question", |o| o.ask.is_some()).await.ask;
+    lab.run(Command::Answer {
+        id: "o1".to_owned(),
+        ask_id: ask.unwrap().id,
+        values: vec!["B".to_owned()],
+    })
+    .await
+    .unwrap();
+    let done = lab.until("the end", says("Finished.")).await;
+    let job_ids = vec![done.jobs[0].id.clone()];
+    restarted_with(&mut lab, Duration::from_millis(200), |saved| {
+        saved["jobs"][0]["machine"] = json!("may-1");
+        saved["jobs"][0]["state"] = json!("run");
+    })
+    .await;
+    // Nothing runs here, so nothing keeps the clock.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(lab.service.remote_update(
+        "o1",
+        &RemoteUpdate {
+            job_ids,
+            machine: "may-1".to_owned(),
+            state: JobState::Done,
+            reason: None,
+            branch: Some("cloud/may-1-viec".to_owned()),
+            consent: None,
+            lines: Vec::new(),
+        }
+    ));
+    for _ in 0..200 {
+        if lab.noted("argv.log").len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(lab.noted("argv.log").len(), 2, "woken once to be told");
+    lab.end().await;
 }

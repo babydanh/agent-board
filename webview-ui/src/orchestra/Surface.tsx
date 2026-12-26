@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type Dispatch,
   type FocusEvent,
   type KeyboardEvent,
@@ -11,6 +12,7 @@ import {
 } from 'react';
 
 import type { Camera, CameraAction } from './camera.js';
+import { groundStep } from './camera.js';
 import { Icon } from './Icon.js';
 import type { Size } from './layout.js';
 
@@ -38,6 +40,8 @@ interface Props {
   box: Size;
   /** Room at the bottom covered by the message box. */
   reserved: number;
+  /** The width a panel takes on the right. */
+  beside?: number;
   /** On a phone the content is a list, read from its top. */
   list: boolean;
   /** The smallest zoom that fitting may choose. */
@@ -48,7 +52,17 @@ interface Props {
 }
 
 /** The pannable, zoomable ground of both canvases. */
-export function Surface({ camera, move, box, reserved, list, floor = 0, tall, children }: Props) {
+export function Surface({
+  camera,
+  move,
+  box,
+  reserved,
+  beside,
+  list,
+  floor = 0,
+  tall,
+  children,
+}: Props) {
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -69,8 +83,8 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
 
   useLayoutEffect(() => {
     const sized = { width: box.width, height: box.height };
-    move({ type: 'fit', box: sized, reserved, list, floor, tall });
-  }, [move, box.width, box.height, reserved, list, floor, tall, size, far, round]);
+    move({ type: 'fit', box: sized, reserved, list, floor, tall, beside });
+  }, [move, box.width, box.height, reserved, beside, list, floor, tall, size, far, round]);
 
   // React attaches wheel listeners as passive; this one has to stop the page from zooming.
   useEffect(() => {
@@ -154,6 +168,14 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
         }}
         onKeyDown={keys}
         onFocus={reveal}
+        // For a ground that is drawn to move and grow with what stands on it.
+        style={
+          {
+            '--ground-x': `${camera.x}px`,
+            '--ground-y': `${camera.y}px`,
+            '--ground-step': `${groundStep(k)}px`,
+          } as CSSProperties
+        }
       >
         <div
           className={`world${camera.ease ? ' ease' : ''}${far ? ' far' : ''}`}
@@ -162,7 +184,7 @@ export function Surface({ camera, move, box, reserved, list, floor = 0, tall, ch
           {children}
         </div>
       </div>
-      <div className="zoom">
+      <div className="zoom" data-held={camera.held}>
         <button type="button" className="ic" aria-label="Thu nhỏ" onClick={() => zoomBy(ZOOM_OUT)}>
           <Icon name="minus" />
         </button>

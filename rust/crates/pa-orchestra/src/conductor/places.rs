@@ -18,6 +18,8 @@ pub(super) struct Places {
     pub(super) short: bool,
     /// Titles of the parts that wait for a place.
     pub(super) held: Vec<String>,
+    /// Titles of the parts the user put on this computer by hand: a card's words change.
+    chosen: Vec<String>,
     /// (tool use, title) of the children let start that are not there yet; `""` is a place kept
     /// for a part the model was just told to start.
     starting: Vec<(String, String)>,
@@ -29,6 +31,7 @@ impl Default for Places {
             room: u32::MAX,
             short: false,
             held: Vec::new(),
+            chosen: Vec::new(),
             starting: Vec::new(),
         }
     }
@@ -95,6 +98,7 @@ impl Places {
 
     pub(super) fn clear(&mut self) {
         self.held.clear();
+        self.chosen.clear();
         self.starting.clear();
     }
 }
@@ -125,6 +129,7 @@ impl Conductor {
         for job in &mut self.jobs {
             if job_ids.contains(&job.wire.id) {
                 job.wire.reason = Some(reason.to_owned());
+                self.places.chosen.push(job.wire.title.clone());
             }
         }
         self.changed();
@@ -133,12 +138,29 @@ impl Conductor {
     /// Whether memory keeps these parts from starting.
     pub(super) fn held_for_memory(&self, titles: &[String]) -> bool {
         let by_hand = |title: &String| {
+            if self.places.chosen.contains(title) {
+                return true;
+            }
             let job = self.jobs.iter().find(|job| &job.wire.title == title);
             let reason = job.and_then(|job| job.wire.reason.as_deref());
-            reason.is_some_and(|reason| reason.starts_with("Bạn"))
+            // Only a part the user moved: the saved setting "only this computer" still waits.
+            reason.is_some_and(|reason| reason.starts_with("Bạn chọn"))
         };
         let chosen = self.mode.as_deref() == Some("home") || titles.iter().all(by_hand);
         self.places.short && (titles.is_empty() || !chosen)
+    }
+
+    /// Whether parts wait for memory, which frees without anyone saying so.
+    #[must_use]
+    pub fn waits_for_memory(&self) -> bool {
+        self.places.short && !self.places.held.is_empty()
+    }
+
+    /// The parts that wait on this computer go: the conversation that would start them is left.
+    pub(super) fn drop_waiting_here(&mut self) {
+        self.jobs
+            .retain(|job| job.wire.machine.is_some() || job.wire.state != JobState::Wait);
+        self.places.clear();
     }
 
     /// A part found no place: its card says so.
@@ -163,11 +185,19 @@ impl Conductor {
             return Vec::new();
         }
         let free = self.places.room.saturating_sub(self.occupied()) as usize;
-        let count = free.min(self.places.held.len());
-        if count == 0 || self.places.short {
+        let may = |title: &&String| !self.held_for_memory(std::slice::from_ref(*title));
+        let next: Vec<String> = self
+            .places
+            .held
+            .iter()
+            .filter(may)
+            .take(free)
+            .cloned()
+            .collect();
+        if next.is_empty() {
             return Vec::new();
         }
-        let next: Vec<String> = self.places.held.drain(..count).collect();
+        self.places.held.retain(|title| !next.contains(title));
         let kept = next.iter().map(|title| (String::new(), title.clone()));
         self.places.starting.extend(kept);
         let quoted: Vec<String> = next.iter().map(|title| format!("\"{title}\"")).collect();

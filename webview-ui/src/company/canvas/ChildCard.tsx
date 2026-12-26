@@ -13,7 +13,7 @@ import type { Box } from './canvasLayout.js';
 import { JOB_FACE } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 import { reasonOf, stateWords } from './jobWords.js';
-import { plain } from './plain.js';
+import { bulleted, plain } from './plain.js';
 
 export type ChildAction = 'stop' | 'continue' | 'home' | 'allow' | 'deny' | 'push';
 
@@ -58,7 +58,7 @@ function linesOf(job: OrchestraJob): string[] {
   if (job.state === 'failed') return job.error === undefined ? [] : [reasonOf(job.error)];
   if (job.ask) return [job.ask.text, ...(job.ask.detail ? [job.ask.detail] : [])].map(plain);
   if (job.state !== 'run') return [];
-  return job.tail.slice(-CARD_TAIL).map(plain);
+  return job.tail.slice(-CARD_TAIL).map((line) => bulleted(plain(line)));
 }
 
 interface Props {
@@ -72,6 +72,8 @@ interface Props {
   waits?: string;
   /** What it runs on. */
   model: string | null;
+  /** Said on hover of the model: how many messages the child has. */
+  note?: string | null;
   box: Box;
   onOpen: () => void;
   /** Resolves with why it did not go, or with nothing. */
@@ -88,7 +90,7 @@ function sameCard(a: Props, b: Props): boolean {
 }
 
 export const ChildCard = memo(function ChildCard(props: Props) {
-  const { job, name, hue, selected, readOnly, waits, model, box, onOpen, onAct } = props;
+  const { job, name, hue, selected, readOnly, waits, model, note, box, onOpen, onAct } = props;
   const [state, setState] = useState({ busy: false, error: '', at: job.state });
   // Why it did not go is old news once the child has moved on.
   const error = state.at === job.state ? state.error : '';
@@ -101,6 +103,19 @@ export const ChildCard = memo(function ChildCard(props: Props) {
     setState({ busy: false, error: await onAct(action), at });
   };
   const style: CSSProperties = { left: box.x, top: box.y, width: box.width, height: box.height };
+  // Where "Chạy lại" already stands among the answers, the small button would say it twice.
+  const stopOrGo = toggle !== null && !answers.includes('continue') && (
+    <button
+      type="button"
+      className="cv-toggle"
+      disabled={state.busy}
+      aria-label={`${toggle === 'stop' ? 'Dừng' : 'Chạy lại'} ${name}`}
+      title={toggle === 'stop' ? 'Dừng' : 'Chạy lại'}
+      onClick={() => void act(toggle)}
+    >
+      <Icon name={toggle === 'stop' ? 'pause' : 'play'} />
+    </button>
+  );
   const lines = error ? [error] : linesOf(job);
   const meta = stateWords(job, waits);
   const spoken = [name, job.title, label, waits, job.machine, job.branch, ...lines]
@@ -126,7 +141,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
         }}
       >
         <span className="cv-figure">
-          <SessionFace mood={mood} hue={hue} {...(job.machine ? { variant: 'cloud' } : {})} />
+          <SessionFace mood={mood} hue={hue} />
         </span>
         <span className="cv-words">
           <span className="cv-name">{name}</span>
@@ -148,7 +163,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
       <span role="alert" className="sr-only">
         {error}
       </span>
-      {answers.length > 0 && (
+      {answers.length > 0 ? (
         <span className="cv-child-actions">
           {answers.map((action) => (
             <button
@@ -161,33 +176,26 @@ export const ChildCard = memo(function ChildCard(props: Props) {
               {WORDS[action]}
             </button>
           ))}
+          {stopOrGo}
+        </span>
+      ) : (
+        // A card with answers has no room for its foot: they stand in its place.
+        <span className="cv-foot">
+          {model !== null && <em title={note ?? undefined}>{model}</em>}
+          <span>
+            {job.state === 'wait' && job.reason !== undefined ? (
+              // The first ground fits the card; all of them are said on hover and in the panel.
+              <i title={job.reason}>{job.reason.split(' · ')[0]}</i>
+            ) : job.branch === undefined ? null : (
+              <>
+                <Icon name="house" />
+                <i>{job.branch}</i>
+              </>
+            )}
+          </span>
+          {stopOrGo}
         </span>
       )}
-      <span className="cv-foot">
-        {model !== null && <em>{model}</em>}
-        <span>
-          {job.state === 'wait' && job.reason !== undefined ? (
-            job.reason
-          ) : job.branch === undefined ? null : (
-            <>
-              <Icon name="git-branch" />
-              {job.branch}
-            </>
-          )}
-        </span>
-        {toggle !== null && (
-          <button
-            type="button"
-            className="cv-toggle"
-            disabled={state.busy}
-            aria-label={`${toggle === 'stop' ? 'Dừng' : 'Chạy lại'} ${name}`}
-            title={toggle === 'stop' ? 'Dừng' : 'Chạy lại'}
-            onClick={() => void act(toggle)}
-          >
-            <Icon name={toggle === 'stop' ? 'pause' : 'play'} />
-          </button>
-        )}
-      </span>
       <span className="cv-ring" aria-hidden="true">
         {job.state === 'done' && <Icon name="check" />}
         {job.state === 'failed' && '!'}

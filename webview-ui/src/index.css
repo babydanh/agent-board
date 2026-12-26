@@ -223,6 +223,12 @@
     --color-border: #707080;
     --color-accent: #f2a33a;
     --color-accent-bright: #ffc266;
+    /* The git tree's wood, as the mock-up paints it: an edited leaf, and a house nobody is in. */
+    --color-leaf-edit: #f2b84a;
+    --color-wood: #8d7a5c;
+    --color-house: #5a4c3b;
+    --color-house-roof: #75634c;
+    --color-house-hole: #17130f;
     --color-text: #ebe7df;
     --color-text-secondary: #c9c6bf;
     --color-text-muted: #a3a1aa;
@@ -354,11 +360,12 @@
     animation: pixel-pulse 1.5s ease-in-out infinite;
   }
 
-  /* Top-anchored floating chrome (the connection pill). In a home-screen PWA
-     with viewport-fit=cover the page starts under the status bar, so the
-     offset includes the safe-area inset; env() is 0 in a plain tab. */
+  /* Top-anchored floating chrome (the connection pill), under the 52px top bar so
+     that it covers none of its words. In a home-screen PWA with viewport-fit=cover
+     the page starts under the status bar, so the offset includes the safe-area
+     inset; env() is 0 in a plain tab. */
   .mobile-safe-top {
-    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    top: calc(env(safe-area-inset-top, 0px) + 60px);
   }
 
   /* Pixel-style thin scrollbar utility — used by the Area card folder list

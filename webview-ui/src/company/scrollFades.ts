@@ -21,6 +21,8 @@ export interface ScrollGeometry {
   scrollTop: number;
   scrollHeight: number;
   clientHeight: number;
+  /** The area starts at its foot and scrolls upwards, from 0 into negative (`column-reverse`). */
+  reversed?: boolean;
 }
 
 /** Whether content lies beyond the top edge and the bottom edge of a scroll area. */
@@ -33,9 +35,10 @@ export interface ScrollFadeEdges {
 export function scrollFadeEdges(geometry: ScrollGeometry): ScrollFadeEdges {
   const overflow = geometry.scrollHeight - geometry.clientHeight;
   if (overflow <= EDGE_TOLERANCE_PX) return { top: false, bottom: false };
+  const above = geometry.reversed ? overflow + geometry.scrollTop : geometry.scrollTop;
   return {
-    top: geometry.scrollTop > EDGE_TOLERANCE_PX,
-    bottom: geometry.scrollTop < overflow - EDGE_TOLERANCE_PX,
+    top: above > EDGE_TOLERANCE_PX,
+    bottom: above < overflow - EDGE_TOLERANCE_PX,
   };
 }
 
@@ -102,6 +105,7 @@ export function startScrollFades(): () => void {
       scrollTop: element.scrollTop,
       scrollHeight: element.scrollHeight,
       clientHeight: element.clientHeight,
+      reversed: getComputedStyle(element).flexDirection === 'column-reverse',
     });
     element.toggleAttribute(FADE_TOP, edges.top);
     element.toggleAttribute(FADE_BOTTOM, edges.bottom);

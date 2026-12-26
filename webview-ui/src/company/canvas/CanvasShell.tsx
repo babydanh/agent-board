@@ -40,7 +40,8 @@ import {
   conductorOf,
   facesIn,
   leadFirst,
-  OTHER_GROUP_ID,
+  ledFirst,
+  panelProjects,
   shownProject,
   spokenGroups,
 } from './canvasModel.js';
@@ -57,9 +58,11 @@ import { type ConductorTarget, useConductors } from './conductors.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
+import { type PlanReasons, withReasons } from './planRows.js';
 import { RouteProvider } from './routeContext.js';
 import { Settings } from './Settings.js';
 import { SidePanel } from './SidePanel.js';
+import { SignInNote } from './SignInNote.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
 
@@ -109,6 +112,9 @@ function sessionFolders(
   return [...new Set([...projects, ...orchestras.map((one) => one.folder)])];
 }
 
+/** The open plan and its margins. */
+const PLAN_SPACE = 376;
+
 export function CanvasShell({ client }: { client: CompanyClient }) {
   const shell = useBoardShell(client, true);
   const {
@@ -135,6 +141,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
+  const [why, setWhy] = useState<PlanReasons | null>(null);
+  const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
   const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | null>(null);
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
@@ -154,7 +162,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       buildCanvas({
         state: drawn,
         nodes,
-        conductors: orchestras,
+        conductors: told,
         conductorOpen:
           conductor === null || conductor === 'all'
             ? null
@@ -163,20 +171,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         awake,
         selection: { sessionId, paneId: selectedPaneId },
       }),
-    [drawn, nodes, orchestras, conductor, unfolded, awake, sessionId, selectedPaneId],
+    [drawn, nodes, told, conductor, unfolded, awake, sessionId, selectedPaneId],
   );
   const groups = useMemo(
     () =>
       project === null ? every : every.filter((group) => (group.project ?? group.id) === project),
     [every, project],
   );
-  const projects = useMemo(
-    () =>
-      every
-        .filter((group) => group.id !== OTHER_GROUP_ID)
-        .map(({ id, name, working, waiting }) => ({ id, name, active: working + waiting > 0 })),
-    [every],
-  );
+  const projects = useMemo(() => panelProjects(every, treeNodes), [every, treeNodes]);
   useEffect(() => note(groups.flatMap((group) => facesIn(group.items))), [groups, note]);
 
   // A cloud session is asked for in a box under its folder in the list, so the list has to be open.
@@ -228,7 +230,12 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   );
   /** Stops every child of a conductor: the button sits next to "+", so it asks first. */
   const halt = async (id: string) => {
-    if (!window.confirm('Tắt cả đàn? Mọi con đang chạy sẽ dừng.')) return;
+    if (
+      !window.confirm(
+        'Tắt cả đàn? Mọi con đang chạy hoặc đang chờ sẽ dừng, kế hoạch chưa duyệt bị bỏ.',
+      )
+    )
+      return;
     const result = await conductorClient.send({ type: 'stop', id });
     if (!result.ok) window.alert(result.message ?? 'Chưa tắt được.');
   };
@@ -331,6 +338,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   useNews(orchestras, prefs.notify);
   // The plan closed without an answer; it waits under a button.
   const [shut, setShut] = useState('');
+  // A new array only when the order can differ: the canvas lays everything out again on one.
+  const awaited = planned?.plan?.planId === shut ? undefined : planned?.folder;
+  const ordered = useMemo(() => leadFirst(ledFirst(groups), awaited), [groups, awaited]);
   const chosenSession =
     selectedSessionId !== null || selectedPaneId !== null || shell.cloudTarget !== undefined;
   const spokenTo =
@@ -422,6 +432,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   inHeader
                 />
               </header>
+              {available && <SignInNote client={conductorClient} />}
               {/* Who asks is on the canvas, in its lane, and in the count above. */}
               <ShellNotices
                 client={client}
@@ -475,10 +486,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             />
                             <BoardCanvas
                               orchestras={orchestras}
-                              groups={leadFirst(
-                                groups,
-                                planned?.plan?.planId === shut ? undefined : planned?.folder,
-                              )}
+                              groups={ordered}
                               project={project}
                               state={drawn}
                               nodes={treeNodes}
@@ -486,6 +494,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               targetPath={focusFolder(state)}
                               addressed={spokenTo && conductorFaceId(spokenTo.id)}
                               camera={prefs.camera}
+                              beside={
+                                planned && planned.plan!.planId !== shut ? PLAN_SPACE : undefined
+                              }
                               onCamera={keepCamera}
                               onFace={openFace}
                               onWork={openWork}
@@ -516,6 +527,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                                     client={conductorClient}
                                     orchestra={planned}
                                     onClose={() => setShut(planned.plan!.planId)}
+                                    onReasons={setWhy}
                                   />
                                 ))}
                             </>

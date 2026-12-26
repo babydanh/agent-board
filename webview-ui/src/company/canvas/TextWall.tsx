@@ -21,9 +21,9 @@ import { conductorFaceId, JOB_FACE } from './canvasModel.js';
 import { childName } from './childName.js';
 import { stateWords, waitsFor } from './jobWords.js';
 import { HOME_NAME } from './machines.js';
-import { plain } from './plain.js';
+import { bulleted, plain } from './plain.js';
 import { useStopJob } from './useStopJob.js';
-import { followedKeys, isActive, wallCards } from './wallCards.js';
+import { followedKeys, wallCards } from './wallCards.js';
 
 /** The newest lines a card draws; the whole log is in the child's panel. */
 const CARD_LINES = 60;
@@ -53,14 +53,18 @@ const Card = memo(function Card({ client, id, job, waits, follow, onShow }: Card
   );
   const { busy, error, stop } = useStopJob(client, id, job);
   // A stopped child's last words are the engine's refusal, not its work.
-  const lines =
+  const printed =
     job.state === 'stopped'
       ? []
       : log?.lines.length
-        ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, line.text] as const)
+        ? log.lines.slice(-CARD_LINES).map((line) => [line.seq, bulleted(line.text)] as const)
         : job.tail.map((text, at) => [at, plain(text)] as const);
+  // One that has not started says in its box what it waits for.
+  const lines =
+    printed.length || job.state !== 'wait' ? printed : [[0, stateWords(job, waits)] as const];
   const hue = sessionFaceHue(conductorFaceId(id, jobId));
-  const canStop = isActive(job) && !client.getState().readOnly;
+  // One that waits or asks is stopped from its card on the canvas.
+  const canStop = job.state === 'run' && !client.getState().readOnly;
   return (
     <li className="cv-wall-card" data-state={job.state}>
       <header>
