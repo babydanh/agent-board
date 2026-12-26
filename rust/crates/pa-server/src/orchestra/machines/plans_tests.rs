@@ -8,9 +8,11 @@ use serde_json::{Value, json};
 use super::super::cloud::mark;
 use super::super::parts::{Part, Parts, Stage};
 use super::super::parts_tests::Fake;
+use super::super::ready::Probes;
 use super::super::tests::{git, held, project};
 use super::Routes;
 use crate::orchestra::feature::Context;
+use pa_orchestra::contract::route::Ask;
 
 /// A conductor saved with a part here and one on each of two machines.
 fn saved(folder: &str) -> Value {
@@ -30,22 +32,49 @@ fn saved(folder: &str) -> Value {
         "session": null, "next": 4, "jobs": jobs, "chat": [] }] })
 }
 
-#[tokio::test]
-async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open() {
-    let (root, origin, orchestra) = project();
-    let work = std::path::PathBuf::from(&orchestra.folder);
-    let file = root.join("orchestra.json");
-    std::fs::write(&file, saved(&orchestra.folder).to_string()).unwrap();
-    let service = Service::start(Config {
+fn config(file: std::path::PathBuf) -> Config {
+    Config {
         file,
         claude: "no-such-program".into(),
         extra_args: Vec::new(),
         idle: std::time::Duration::from_mins(1),
         omp: None,
         sessions: None,
-    })
-    .await
-    .unwrap();
+    }
+}
+
+fn routes_over(
+    root: &std::path::Path,
+    service: &Arc<Service>,
+    fake: &Arc<Fake>,
+    parts: Parts,
+) -> Routes {
+    let home = root.to_path_buf();
+    Routes {
+        context: Arc::new(Context {
+            config: crate::orchestra::Config::new(home.clone(), home),
+            service: Arc::clone(service),
+        }),
+        fleet: Box::new(Arc::clone(fake)),
+        parts,
+        ready: Probes::new(root.join("ready.json")),
+        delivering: tokio::sync::Mutex::default(),
+        switches: root.join("route.json"),
+        pace: std::sync::Mutex::default(),
+    }
+}
+
+fn ask(id: &str) -> Ask {
+    serde_json::from_value(json!({ "id": id })).unwrap()
+}
+
+#[tokio::test]
+async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open() {
+    let (root, origin, orchestra) = project();
+    let work = std::path::PathBuf::from(&orchestra.folder);
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, saved(&orchestra.folder).to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
     let head = git(&work, &["rev-parse", "HEAD"]);
@@ -78,17 +107,7 @@ async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open
     };
     let parts = Parts::new(root.join("remote.json"));
     parts.add(vec![part("j2", "danh3"), part("j3", "danh4")]);
-    let routes = Routes {
-        context: Arc::new(Context {
-            config: crate::orchestra::Config::new(root.clone(), root.clone()),
-            service: Arc::clone(&service),
-        }),
-        fleet: Box::new(Arc::clone(&fake)),
-        parts,
-        delivering: tokio::sync::Mutex::default(),
-        switches: root.join("route.json"),
-        pace: std::sync::Mutex::default(),
-    };
+    let routes = routes_over(&root, &service, &fake, parts);
     routes.follow().await;
     assert_eq!(
         git(&origin, &["for-each-ref", "--format=%(refname:short)"]),
@@ -124,6 +143,37 @@ async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open
             .all(|(_, open)| open.as_ref().is_some_and(Vec::is_empty))
     );
     assert!(!routes.parts.busy());
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A conductor whose plan of one part waits for the press.
+fn planned(folder: &str) -> Value {
+    let mut saved = saved(folder);
+    let part = json!({ "jobId": "j4", "title": "Sổ", "after": [], "files": [], "heavy": false, "home": false });
+    let job = json!({ "id": "j4", "title": "Sổ", "after": [], "state": "wait", "tail": [] });
+    saved["orchestras"][0]["jobs"] = json!([job]);
+    saved["orchestras"][0]["plan"] = json!({ "planId": "p1", "parts": [part] });
+    saved
+}
+
+#[tokio::test]
+async fn the_plan_takes_only_a_ready_machine_and_says_what_the_others_lack() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, planned(&orchestra.folder).to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    held(&fake.lacks).insert("danh3".to_owned(), Ok("repo".to_owned()));
+    let parts = Parts::new(root.join("remote.json"));
+    let routes = routes_over(&root, &service, &fake, parts);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups[0].machine.as_deref(), Some("danh4"));
+    assert_eq!(preview.groups[0].reason, "Ưu tiên cloud");
+    let repo = preview.lacking["danh3"].clone();
+    assert!(repo.starts_with("chưa có kho "), "{repo}");
+    assert_eq!(preview.lacking.len(), 1);
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }

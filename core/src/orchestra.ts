@@ -414,6 +414,8 @@ export interface OrchestraRoutePreview {
   /** Commits and uncommitted files of the project; the latter stay here. */
   commits: number;
   uncommitted: number;
+  /** By machine, what keeps the app from picking it by itself. */
+  lacking?: Record<string, string>;
   /** Why nothing can go to another machine. */
   trouble?: string;
   /** Marks the commit and origin that were looked at. */

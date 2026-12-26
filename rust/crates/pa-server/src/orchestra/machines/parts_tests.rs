@@ -27,6 +27,10 @@ pub(super) struct Fake {
     pub(super) finished: Mutex<bool>,
     /// The session cannot be closed.
     stuck: Mutex<bool>,
+    /// What `readyTask` says of a machine, by name; an error is a machine that does not answer.
+    pub(super) lacks: Mutex<std::collections::BTreeMap<String, Result<String, String>>>,
+    /// Names two accounts have.
+    twins: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -39,6 +43,10 @@ impl Fleet for Arc<Fake> {
     fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {
         held(&self.calls).push((method, args.clone()));
         let answer = match method {
+            "readyTask" => {
+                let said = held(&self.lacks).get(args[0].as_str().unwrap()).cloned();
+                said.unwrap_or_else(|| Ok(String::new())).map(Value::from)
+            }
             "readRunningTmux" => {
                 let list: Vec<Value> = held(&self.machines)
                     .iter()
@@ -49,7 +57,8 @@ impl Fleet for Arc<Fake> {
                             .map(|slug| json!({ "name": slug }))
                             .collect();
                         let at = if sessions.is_some() { 9e15 } else { 0.0 };
-                        json!({ "agent_id": name, "received_at": at, "tmux": tmux })
+                        let twin = held(&self.twins).iter().any(|one| one == name);
+                        json!({ "agent_id": name, "received_at": at, "tmux": tmux, "twin": twin })
                     })
                     .collect();
                 Ok(json!({ "machines": list }))
@@ -265,6 +274,15 @@ async fn a_machine_switched_off_finishes_what_runs_and_the_waiting_one_moves() {
     assert_eq!(lab.poll(&off).await[1], run("j2", JobState::Wait, "danh4"));
     assert!(lab.parts.allow("o1", "j2", "cloud/danh4-orch-o1-j2"));
     assert_eq!(lab.poll(&off).await[1], run("j2", JobState::Run, "danh4"));
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_part_waiting_for_a_name_two_accounts_have_moves_and_asks_first() {
+    let lab = Lab::new(&["j1"]);
+    held(&lab.fake.twins).push("danh3".to_owned());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh4")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
     lab.end();
 }
 

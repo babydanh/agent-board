@@ -670,6 +670,10 @@ impl Fleet {
                     .type_task(&text(0), &text(1), &text(2))
                     .await
                     .map(|()| Value::Null),
+                "readyTask" => cloud
+                    .ready_task(&text(0), &text(1))
+                    .await
+                    .map(|missing| json!(missing)),
                 "stopTask" => cloud
                     .stop_task(&text(0), &text(1))
                     .await

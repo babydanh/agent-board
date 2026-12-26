@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::parts::{self, Part, Parts, Stage, Wanted};
+use super::ready::Probes;
 use super::route::{Choice, Place, Placed, route};
 use crate::orchestra::feature::{
     Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
@@ -48,6 +49,7 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
         context: Arc::clone(context),
         fleet: Box::new(Service::default()),
         parts: Parts::new(parts::file(&beside)),
+        ready: Probes::new(beside.with_file_name("ready.json")),
         delivering: tokio::sync::Mutex::default(),
         pace: std::sync::Mutex::default(),
         switches: beside,
@@ -61,6 +63,7 @@ struct Routes {
     context: Arc<Context>,
     fleet: Box<dyn Fleet>,
     parts: Parts,
+    ready: Probes,
     /// One hand-over at a time: two would type a message twice.
     delivering: tokio::sync::Mutex<()>,
     /// `route.json`.
@@ -141,6 +144,23 @@ fn left_to_app(
         home_short,
         run_at: None,
     }
+}
+
+/// What one look at the project and the machines found.
+#[derive(Default)]
+struct Elsewhere {
+    project: Option<Project>,
+    machines: Vec<String>,
+    /// By machine, why the app does not pick it by itself.
+    lacking: BTreeMap<String, String>,
+    /// Names two accounts have: never used.
+    twins: Vec<String>,
+    trouble: Option<String>,
+}
+
+fn names_of<'a>(listing: impl IntoIterator<Item = &'a Value>) -> impl Iterator<Item = String> {
+    let names = listing.into_iter().filter_map(|m| m["agent_id"].as_str());
+    names.map(str::to_owned)
 }
 
 fn waiting_plan(orchestra: &Orchestra, plan_id: Option<&str>) -> Result<Plan, String> {
@@ -266,22 +286,21 @@ impl Routes {
         Ok(())
     }
 
-    /// The names of the machines `InstaBox` knows, without waking one.
-    async fn machines(&self) -> Result<Vec<String>, String> {
+    /// The machines `InstaBox` knows, without waking one.
+    async fn listing(&self) -> Result<Vec<Value>, String> {
         let answer = self.fleet.call("readRunningTmux", json!([])).await?;
-        let list = answer["machines"].as_array().cloned().unwrap_or_default();
-        let names = list.iter().filter_map(|m| m["agent_id"].as_str());
-        Ok(names
-            .filter(|name| is_name(name, "-"))
-            .map(str::to_owned)
-            .collect())
+        let mut list = answer["machines"].as_array().cloned().unwrap_or_default();
+        let named = |m: &Value| m["agent_id"].as_str().is_some_and(|n| is_name(n, "-"));
+        list.retain(named);
+        Ok(list)
     }
 
     /// Settings of this computer and of every machine there is.
     async fn settings(&self) -> Settings {
         let slots = self.slots();
         let mut names = vec![HOME.to_owned()];
-        names.extend(self.machines().await.unwrap_or_default());
+        let listing = self.listing().await.unwrap_or_default();
+        names.extend(names_of(&listing));
         let machines = names.iter().map(|name| parts::slot(&slots, name)).collect();
         Settings {
             machines,
@@ -290,7 +309,7 @@ impl Routes {
         }
     }
 
-    fn places(&self, machines: &[String]) -> Vec<Place> {
+    fn places(&self, there: &Elsewhere) -> Vec<Place> {
         let slots = self.slots();
         let mut running: HashMap<String, u32> = self.parts.running();
         let orchestras = self.context.service.orchestras();
@@ -307,37 +326,50 @@ impl Routes {
             let used = running.get(name).copied().unwrap_or(0);
             Place {
                 machine: name.to_owned(),
-                on: slot.on,
+                on: slot.on && !there.twins.iter().any(|twin| twin == name),
                 free: slot.limit.saturating_sub(used),
+                ready: !there.lacking.contains_key(name),
             }
         };
-        let remote = machines.iter().map(String::as_str);
+        let remote = there.machines.iter().map(String::as_str);
         std::iter::once(HOME).chain(remote).map(place).collect()
     }
 
-    /// What can be used for this project: the machines, or why there are none.
-    async fn elsewhere(&self, folder: &str) -> (Option<Project>, Vec<String>, Option<String>) {
+    /// What can be used for this project: the machines, what each lacks, or why there are none.
+    async fn elsewhere(&self, folder: &str) -> Elsewhere {
+        let mut there = Elsewhere::default();
         let project = match Project::read(Path::new(folder)).await {
             Ok(project) => project,
-            Err(why) => return (None, Vec::new(), Some(why)),
+            Err(why) => {
+                there.trouble = Some(why);
+                return there;
+            }
         };
-        match self.machines().await {
-            Ok(machines) => (Some(project), machines, None),
-            Err(why) => (Some(project), Vec::new(), Some(why)),
+        match self.listing().await {
+            Ok(listing) => {
+                let fleet = self.fleet.as_ref();
+                there.lacking = self.ready.lacking(fleet, &listing, &project.repo).await;
+                there.machines = names_of(&listing).collect();
+                let twins = listing.iter().filter(|m| m["twin"] == true);
+                there.twins = names_of(twins).collect();
+            }
+            Err(why) => there.trouble = Some(why),
         }
+        there.project = Some(project);
+        there
     }
 
     async fn preview(&self, ask: Ask) -> Result<Preview, String> {
         let orchestra = self.orchestra(&ask.id)?;
         let plan = waiting_plan(&orchestra, None)?;
-        let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
+        let there = self.elsewhere(&orchestra.folder).await;
         let choice = Choice {
             run_at: ask.run_at,
             by_job: ask.machines,
             mode: self.mode_of(&orchestra),
             home_short: self.context.service.home_short(),
         };
-        let placed = route(&plan.parts, &self.places(&machines), &choice);
+        let placed = route(&plan.parts, &self.places(&there), &choice);
         let mut remote = 0;
         let groups = placed.into_iter().map(|group| {
             let named = group.machine.as_ref().map(|machine| {
@@ -354,14 +386,17 @@ impl Routes {
                 branch,
             }
         });
+        let groups = groups.collect();
+        let project = there.project.as_ref();
         Ok(Preview {
-            groups: groups.collect(),
+            groups,
             plan_id: plan.plan_id,
-            machines,
-            commits: project.as_ref().map_or(0, |p| p.commits),
-            uncommitted: project.as_ref().map_or(0, |p| p.uncommitted),
-            trouble,
-            seen: project.as_ref().map_or_else(String::new, Project::seen),
+            commits: project.map_or(0, |p| p.commits),
+            uncommitted: project.map_or(0, |p| p.uncommitted),
+            seen: project.map_or_else(String::new, Project::seen),
+            machines: there.machines,
+            lacking: there.lacking,
+            trouble: there.trouble,
         })
     }
 
@@ -369,7 +404,7 @@ impl Routes {
     fn as_pressed(
         &self,
         plan: &Plan,
-        machines: &[String],
+        there: &Elsewhere,
         chosen: &BTreeMap<String, String>,
     ) -> Result<Vec<Placed>, String> {
         let choice = Choice {
@@ -381,7 +416,7 @@ impl Routes {
         if !same_parts(plan.parts.len(), chosen) {
             return Err(CHANGED.to_owned());
         }
-        let placed = route(&plan.parts, &self.places(machines), &choice);
+        let placed = route(&plan.parts, &self.places(there), &choice);
         let agrees = |group: &Placed| {
             let machine = group.machine.as_deref().unwrap_or(HOME);
             group
@@ -414,15 +449,15 @@ impl Routes {
     async fn run(&self, run: Run) -> Result<(), String> {
         let orchestra = self.orchestra(&run.id)?;
         let plan = waiting_plan(&orchestra, Some(&run.plan_id))?;
-        let (project, machines, trouble) = self.elsewhere(&orchestra.folder).await;
-        let placed = self.as_pressed(&plan, &machines, &run.machines)?;
+        let there = self.elsewhere(&orchestra.folder).await;
+        let placed = self.as_pressed(&plan, &there, &run.machines)?;
         let engine = match orchestra.engine {
             Some(Engine::Omp) => "omp",
             _ => "claude",
         };
         // What was shown is what is sent, and to where.
         let other = |p: &Project| p.seen() != run.seen;
-        if project.as_ref().is_some_and(other) {
+        if there.project.as_ref().is_some_and(other) {
             return Err(SEEN_OTHER.to_owned());
         }
         let mut remote = Vec::new();
@@ -433,9 +468,10 @@ impl Routes {
                 here.extend(group.job_ids);
                 continue;
             };
-            let project = project
+            let project = there
+                .project
                 .as_ref()
-                .ok_or_else(|| trouble.clone().unwrap_or_default())?;
+                .ok_or_else(|| there.trouble.clone().unwrap_or_default())?;
             let (branch, slug) = names(&orchestra.id, &plan.plan_id, records.len() + 1);
             let theirs: Vec<&PlanPart> = plan
                 .parts
@@ -473,7 +509,7 @@ impl Routes {
         }
         let short = self.context.service.home_short();
         let own = left_to_app(self.mode_of(&orchestra), short, &run.machines);
-        let auto = route(&plan.parts, &self.places(&machines), &own);
+        let auto = route(&plan.parts, &self.places(&there), &own);
         let kept = why_here(auto, &here);
         remote.extend(kept.iter().cloned());
         // The press is used up here: a second one is refused, and nothing was sent yet.
@@ -685,14 +721,15 @@ mod message_tests {
             machine: machine.to_owned(),
             on: true,
             free,
+            ready: true,
         };
-        // One place here: the app takes j1; the user sends j1 away and the preview brings j2 here.
+        // One place elsewhere, taken by the part sent there: the app itself keeps j2 here.
         let chosen = std::collections::BTreeMap::from([
             ("j1".to_owned(), "danh3".to_owned()),
             ("j2".to_owned(), String::new()),
         ]);
         let choice = super::left_to_app(None, false, &chosen);
-        let places = [place("", 1), place("danh3", 3)];
+        let places = [place("", 1), place("danh3", 1)];
         let auto = super::route(&[part("j1"), part("j2")], &places, &choice);
         let why = super::why_here(auto, &["j2".to_owned()]);
         assert_ne!(why[0].2, "Bạn chọn", "{why:?}");
@@ -713,6 +750,7 @@ mod message_tests {
             machine: machine.to_owned(),
             on: true,
             free: 3,
+            ready: true,
         };
         let short = super::Choice {
             home_short: true,

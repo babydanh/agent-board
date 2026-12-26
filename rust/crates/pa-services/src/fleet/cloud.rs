@@ -22,9 +22,9 @@ use super::instabox::{Answer, Forward, Launcher, config_homes};
 use super::js::{slice_utf16, utf16_len};
 use super::scripts::{
     LAVISH_DELETE_SCRIPT, PANE_PEEK_SCRIPT, PANE_PROMPTS_SCRIPT, SESSION_RESTART_SCRIPT,
-    TASK_CLEAN_SCRIPT, TMUX_PANES_SCRIPT, cooldown_reason, image_upload_script, is_image_base64,
-    is_image_name, listed_machines, machine_names, parse_pane_peek, parse_pane_prompts,
-    parse_tmux_panes,
+    TASK_CLEAN_SCRIPT, TASK_READY_SCRIPT, TMUX_PANES_SCRIPT, cooldown_reason, image_upload_script,
+    is_image_base64, is_image_name, listed_machines, machine_names, parse_pane_peek,
+    parse_pane_prompts, parse_tmux_panes,
 };
 use super::snapshot::js_num;
 use crate::ledger::process::RunResult;
@@ -489,6 +489,23 @@ impl CloudControl {
             ));
         }
         Ok(slug.to_owned())
+    }
+
+    /// `readyTask`: what an awake machine lacks to take work of `repo`; empty when nothing.
+    pub(crate) async fn ready_task(&self, machine: &str, repo: &str) -> Result<String, FleetError> {
+        if !is_machine(machine) || !is_task_repo(repo) {
+            return Err(FleetError::bad_input("invalid task"));
+        }
+        let home = self.account_for(machine).await?;
+        let answer = self
+            .exec_script(machine, &home, "30", &[repo], TASK_READY_SCRIPT)
+            .await;
+        let said = last_line(&answer.stdout);
+        match said.strip_prefix("MISS ") {
+            Some(missing) if answer.code == 0 => Ok(missing.to_owned()),
+            _ if answer.code == 0 && said == "READY" => Ok(String::new()),
+            _ => Err(FleetError::failed("the machine did not answer")),
+        }
     }
 
     /// `cleanTask`.
@@ -958,12 +975,14 @@ impl CloudControl {
         .await;
         let mut owner: Vec<(String, PathBuf)> = Vec::new();
         let mut asleep: Vec<String> = Vec::new();
+        let mut twins: Vec<String> = Vec::new();
         for (home, listing) in homes.iter().zip(&listings) {
             for (name, running) in listed_machines(&listing.stdout) {
-                if !is_machine(&name)
-                    || owner.iter().any(|(known, _)| *known == name)
-                    || asleep.contains(&name)
-                {
+                if !is_machine(&name) {
+                    continue;
+                }
+                if owner.iter().any(|(known, _)| *known == name) || asleep.contains(&name) {
+                    twins.push(name);
                     continue;
                 }
                 if running {
@@ -988,6 +1007,14 @@ impl CloudControl {
         .await;
         let mut machines: Vec<Value> = answers.into_iter().flatten().collect();
         machines.extend(asleep.iter().map(|name| json!({ "agent_id": name, "received_at": 0, "sessions": [], "repos": [], "tmux": [] })));
+        for machine in &mut machines {
+            if twins
+                .iter()
+                .any(|twin| machine["agent_id"] == twin.as_str())
+            {
+                machine["twin"] = json!(true);
+            }
+        }
         let response = Arc::new(json!({ "now": js_num(now), "machines": machines }));
         *lock(&self.fallback) = Some((Instant::now(), Arc::clone(&response)));
         Ok(response)

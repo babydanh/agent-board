@@ -1631,6 +1631,9 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.cv-plan-lacking {
+  margin-top: 4px;
+}
 .cv-plan-actions {
   display: flex;
   gap: 8px;

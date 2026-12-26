@@ -529,9 +529,14 @@ async fn start(
 ) -> Option<Update> {
     let mine = slot(slots, &part.machine);
     let mut moved = None;
-    if !mine.on {
+    // A name two accounts have counts as off: which machine it would reach is a guess.
+    let twin = |name: &str| {
+        let mut theirs = listing.iter().filter(|e| e["agent_id"] == name);
+        theirs.any(|e| e["twin"] == true)
+    };
+    if !mine.on || twin(&part.machine) {
         let mut others = listing.iter().filter_map(|e| e["agent_id"].as_str());
-        let Some(other) = others.find(|name| slot(slots, name).on) else {
+        let Some(other) = others.find(|name| slot(slots, name).on && !twin(name)) else {
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(NOWHERE)));
         };

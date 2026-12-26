@@ -109,6 +109,19 @@ done
 echo "Da tat Claude nhung chua thay no mo lai trong 15 giay: xem phien $slug"
 exit 5
 "#;
+/// What a machine lacks to take work of a repository; `$1` is its folder name. Nothing is changed.
+pub(crate) const TASK_READY_SCRIPT: &str = r#"set -u
+root="${CLOUD_ROOT:-/data/home}"
+miss() { echo "MISS $1"; exit 0; }
+giao=$(command -v cloud-giao) || miss giao
+grep -q -- '--check' "$giao" && grep -q -- '--tail' "$giao" || miss old
+cloud-giao --check >/dev/null 2>&1 || miss tools
+[ -d "$root/$1/.git" ] || miss repo
+free=$(df -Pk "$root" | awk 'NR==2 {print $4}')
+[ "${free:-0}" -gt "${CLOUD_MIN_FREE_KB:-1048576}" ] || miss disk
+echo READY
+"#;
+
 /// `TASK_CLEAN_SCRIPT`.
 pub(crate) const TASK_CLEAN_SCRIPT: &str = r#"set -u
 slug="$1"

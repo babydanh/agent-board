@@ -2,7 +2,7 @@
 //!
 //! Parts joined by `after` or by a shared file are one group: one machine, one after the other,
 //! so nothing has to cross between machines. For a group, the first rule that fits decides:
-//! the user's choice, needs this computer, the switches, heavy, a free place.
+//! the user's choice, needs this computer, the switches, a ready machine, this computer.
 
 use std::collections::BTreeMap;
 
@@ -12,13 +12,13 @@ use pa_orchestra::wire::PlanPart;
 const CHOSEN: &str = "Bạn chọn";
 const NEEDS_HOME: &str = "Cần máy này";
 const NOWHERE_ELSE: &str = "Không có máy khác đang bật";
-const HEAVY: &str = "Việc nặng";
-const HOME_FREE: &str = "Máy này còn chỗ";
-const HOME_FULL: &str = "Máy này đã kín";
 const ALL_FULL: &str = "Đợi chỗ trống";
 const ONLY_HOME: &str = "Bạn để chỉ máy nhà";
 const ONLY_CLOUD: &str = "Bạn để chỉ cloud";
 const ONLY_THAT: &str = "Bạn để chỉ máy đó";
+const CLOUD_FIRST: &str = "Ưu tiên cloud";
+const CLOUD_FULL: &str = "Cloud đã kín";
+const NONE_READY: &str = "Không máy nào dùng được cho dự án này";
 const IN_ORDER: &str = " · chạy lần lượt";
 const HOME_SHORT: &str = "Máy nhà hết RAM";
 const WAIT_FOR_HOME: &str = "Đợi máy nhà nhẹ bớt";
@@ -30,6 +30,8 @@ pub(super) struct Place {
     pub(super) on: bool,
     /// Children it can still take.
     pub(super) free: u32,
+    /// It holds what this project needs; the app picks no other by itself.
+    pub(super) ready: bool,
 }
 
 #[derive(Debug, Default)]
@@ -79,13 +81,44 @@ fn groups(parts: &[PlanPart]) -> Vec<Vec<&PlanPart>> {
     groups
 }
 
-/// The other machine that is on and has the most room; the first by name among equals.
+/// A machine the app may pick by itself: on, and holding what this project needs.
+fn pickable(place: &Place) -> bool {
+    place.machine != HOME && place.on && place.ready
+}
+
+/// The pickable machine with the most room; the first by name among equals.
 fn roomiest(places: &[Place]) -> Option<&str> {
-    let remote = places
-        .iter()
-        .filter(|p| p.machine != HOME && p.on && p.free > 0);
+    let remote = places.iter().filter(|p| pickable(p) && p.free > 0);
     let best = remote.max_by(|a, b| a.free.cmp(&b.free).then_with(|| b.machine.cmp(&a.machine)));
     best.map(|place| place.machine.as_str())
+}
+
+/// Why there is nowhere else: no machine is on, or none of those holds what is needed.
+fn no_cloud(places: &[Place]) -> &'static str {
+    let on = places.iter().any(|p| p.machine != HOME && p.on);
+    if on { NONE_READY } else { NOWHERE_ELSE }
+}
+
+/// Where the app puts a part nobody chose for: the cloud first, here only when it has to.
+fn cloud_first(places: &[Place], home_short: bool) -> (&str, &'static str) {
+    if let Some(machine) = roomiest(places) {
+        return (machine, CLOUD_FIRST);
+    }
+    let Some(first) = places.iter().find(|p| pickable(p)) else {
+        let reason = if home_short {
+            WAIT_FOR_HOME
+        } else {
+            no_cloud(places)
+        };
+        return (HOME, reason);
+    };
+    let home = places.iter().find(|p| p.machine == HOME);
+    if !home_short && home.is_some_and(|p| p.on && p.free > 0) {
+        return (HOME, CLOUD_FULL);
+    }
+    // Every place taken: it waits for the first machine.
+    let reason = if home_short { HOME_SHORT } else { ALL_FULL };
+    (first.machine.as_str(), reason)
 }
 
 fn decide<'a>(
@@ -106,27 +139,10 @@ fn decide<'a>(
         let short = choice.home_short && choice.mode.is_none();
         return (HOME, if short { WAIT_FOR_HOME } else { NEEDS_HOME });
     }
-    if let Some(mode) = &choice.mode {
-        return by_mode(mode, places);
+    match &choice.mode {
+        Some(mode) => by_mode(mode, places),
+        None => cloud_first(places, choice.home_short),
     }
-    if choice.home_short {
-        // Every machine full: it waits for the first that is on.
-        let first_on = || places.iter().find(|p| p.machine != HOME && p.on);
-        let remote = roomiest(places).or_else(|| first_on().map(|p| p.machine.as_str()));
-        return remote.map_or((HOME, WAIT_FOR_HOME), |machine| (machine, HOME_SHORT));
-    }
-    if !places.iter().any(|p| p.machine != HOME && p.on) {
-        return (HOME, NOWHERE_ELSE);
-    }
-    let remote = roomiest(places);
-    if let (true, Some(machine)) = (group.iter().any(|part| part.heavy), remote) {
-        return (machine, HEAVY);
-    }
-    let home = places.iter().find(|p| p.machine == HOME);
-    if home.is_some_and(|p| p.on && p.free > 0) {
-        return (HOME, HOME_FREE);
-    }
-    remote.map_or((HOME, ALL_FULL), |machine| (machine, HOME_FULL))
 }
 
 /// The user's standing choice; a part that needs this computer never gets here.
@@ -136,8 +152,13 @@ fn by_mode<'a>(mode: &'a str, places: &'a [Place]) -> (&'a str, &'static str) {
         "home" => (HOME, ONLY_HOME),
         // Every machine full: it waits for the first that is on, never comes home.
         "cloud" => roomiest(places)
-            .or_else(|| places.iter().find(on).map(|p| p.machine.as_str()))
-            .map_or((HOME, NOWHERE_ELSE), |machine| (machine, ONLY_CLOUD)),
+            .or_else(|| {
+                places
+                    .iter()
+                    .find(|p| pickable(p))
+                    .map(|p| p.machine.as_str())
+            })
+            .map_or_else(|| (HOME, no_cloud(places)), |machine| (machine, ONLY_CLOUD)),
         name if places.iter().filter(on).any(|p| p.machine == name) => (mode, ONLY_THAT),
         _ => (HOME, NOWHERE_ELSE),
     }
@@ -183,6 +204,15 @@ mod tests {
             machine: machine.to_owned(),
             on,
             free,
+            ready: true,
+        }
+    }
+
+    /// A machine that lacks something for this project.
+    fn lacking(machine: &str, free: u32) -> Place {
+        Place {
+            ready: false,
+            ..place(machine, true, free)
         }
     }
 
@@ -239,56 +269,67 @@ mod tests {
             place("danh4", true, 2),
             place("danh3", true, 2),
         ];
-        let full = [place("", true, 0), place("danh3", true, 1)];
+        let full = [place("", true, 2), place("danh3", true, 0)];
         let off = [place("", true, 3), place("danh3", false, 2)];
         let none = [place("", true, 0), place("danh3", true, 0)];
-        let home_off = [place("", false, 3), place("danh3", true, 1)];
+        let alone = [place("", true, 0)];
+        let home_off = [place("", false, 3), place("danh3", true, 0)];
+        let unready = [place("", true, 3), lacking("danh3", 2)];
+        let one_ready = [
+            place("", true, 3),
+            lacking("danh3", 3),
+            place("danh4", true, 1),
+        ];
         let run_at = |machine: &str| Choice {
             run_at: Some(machine.to_owned()),
             ..Choice::default()
         };
-        let usual = Choice::default();
+        let usual = Choice::default;
         let table = [
             (part("a"), &all[..], run_at("danh4"), Some("danh4"), CHOSEN),
             (heavy.clone(), &all[..], run_at(""), None, CHOSEN),
             (part("a"), &off[..], run_at("danh3"), None, NOWHERE_ELSE),
-            (needs, &all[..], Choice::default(), None, NEEDS_HOME),
-            (
-                heavy.clone(),
-                &off[..],
-                Choice::default(),
-                None,
-                NOWHERE_ELSE,
-            ),
-            (
-                heavy.clone(),
-                &all[..],
-                Choice::default(),
-                Some("danh3"),
-                HEAVY,
-            ),
-            (heavy, &none[..], Choice::default(), None, ALL_FULL),
-            (part("a"), &all[..], usual, None, HOME_FREE),
             (
                 part("a"),
-                &full[..],
-                Choice::default(),
+                &unready[..],
+                run_at("danh3"),
                 Some("danh3"),
-                HOME_FULL,
+                CHOSEN,
             ),
+            (needs, &all[..], usual(), None, NEEDS_HOME),
+            (part("a"), &all[..], usual(), Some("danh3"), CLOUD_FIRST),
+            (heavy.clone(), &all[..], usual(), Some("danh3"), CLOUD_FIRST),
             (
                 part("a"),
-                &home_off[..],
-                Choice::default(),
-                Some("danh3"),
-                HOME_FULL,
+                &one_ready[..],
+                usual(),
+                Some("danh4"),
+                CLOUD_FIRST,
             ),
-            (part("a"), &none[..], Choice::default(), None, ALL_FULL),
+            (heavy.clone(), &off[..], usual(), None, NOWHERE_ELSE),
+            (part("a"), &unready[..], usual(), None, NONE_READY),
+            (part("a"), &full[..], usual(), None, CLOUD_FULL),
+            (part("a"), &none[..], usual(), Some("danh3"), ALL_FULL),
+            (part("a"), &home_off[..], usual(), Some("danh3"), ALL_FULL),
+            (part("a"), &alone[..], usual(), None, NOWHERE_ELSE),
         ];
         for (row, (part, places, choice, machine, reason)) in table.into_iter().enumerate() {
             let expected = (machine.map(str::to_owned), reason.to_owned());
             assert_eq!(one(part, places, &choice), expected, "row {row}");
         }
+    }
+
+    #[test]
+    fn only_a_ready_machine_is_taken_by_the_cloud_only_switch() {
+        let places = [place("", true, 3), lacking("danh3", 2)];
+        let cloud = Choice {
+            mode: Some("cloud".to_owned()),
+            ..Choice::default()
+        };
+        assert_eq!(
+            one(part("a"), &places, &cloud),
+            (None, NONE_READY.to_owned())
+        );
     }
 
     #[test]
@@ -342,8 +383,9 @@ mod tests {
         let answer = route(&parts, &two, &Choice::default());
         let jobs: Vec<&[String]> = answer.iter().map(|p| p.job_ids.as_slice()).collect();
         assert_eq!(jobs, [&["a", "c"][..], &["b", "d"], &["e"]]);
-        assert_eq!(answer[0].reason, format!("{HOME_FREE}{IN_ORDER}"));
-        assert_eq!(answer[2].machine.as_deref(), Some("danh3"));
+        assert_eq!(answer[0].reason, format!("{CLOUD_FIRST}{IN_ORDER}"));
+        assert_eq!(answer[0].machine.as_deref(), Some("danh3"));
+        assert_eq!(answer[1].machine, None);
     }
 
     #[test]

@@ -234,3 +234,66 @@ async fn a_task_starts_with_the_chosen_model_and_none_adds_nothing() {
     );
     assert!(started[1].contains("cloud-giao web viec danh1"), "{log}");
 }
+
+/// Two accounts may each have a machine of one name: which one a task would reach is a guess.
+#[tokio::test]
+async fn a_name_two_accounts_have_is_marked_as_a_twin() {
+    let (cloud, dir, _calls) = slow_cloud("twin");
+    std::fs::create_dir_all(dir.join(".config-instabox/second")).expect("second account");
+    let listing = cloud.read_running_tmux().await.expect("listing");
+    let _ = std::fs::remove_dir_all(dir);
+    let machines = listing["machines"].as_array().expect("machines");
+    assert_eq!(machines.len(), 1, "{listing}");
+    assert_eq!(machines[0]["twin"], json!(true), "{listing}");
+}
+
+/// What the probe says on a machine laid out in a temporary folder.
+#[cfg(unix)]
+fn probe(giao: Option<&str>, repo: bool, min_free_kb: &str) -> String {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    static EACH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = EACH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("pa-ready-{}-{n}", std::process::id()));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    if repo {
+        std::fs::create_dir_all(dir.join("sporto/.git")).expect("repo");
+    }
+    if let Some(body) = giao {
+        let file = bin.join("cloud-giao");
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).expect("cloud-giao");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+    let mut child = std::process::Command::new("bash")
+        .args(["-s", "--", "sporto"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("CLOUD_ROOT", &dir)
+        .env("CLOUD_MIN_FREE_KB", min_free_kb)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("bash");
+    let script = crate::fleet::scripts::TASK_READY_SCRIPT;
+    let mut input = child.stdin.take().expect("stdin");
+    input.write_all(script.as_bytes()).expect("script");
+    drop(input);
+    let out = child.wait_with_output().expect("probe");
+    std::fs::remove_dir_all(dir).expect("cleanup");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_machine_says_what_it_lacks_for_a_project() {
+    const GOOD: &str = "# --check --tail\nexit 0";
+    assert_eq!(probe(Some(GOOD), true, "0"), "READY");
+    assert_eq!(probe(None, true, "0"), "MISS giao");
+    assert_eq!(probe(Some("# --check\nexit 0"), true, "0"), "MISS old");
+    assert_eq!(
+        probe(Some("# --check --tail\nexit 6"), true, "0"),
+        "MISS tools"
+    );
+    assert_eq!(probe(Some(GOOD), false, "0"), "MISS repo");
+    assert_eq!(probe(Some(GOOD), true, "999999999999"), "MISS disk");
+}
