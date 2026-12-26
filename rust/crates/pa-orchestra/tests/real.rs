@@ -41,8 +41,7 @@ async fn until(service: &Service, what: &str, done: impl Fn(&Orchestra) -> bool)
 fn words(o: &Orchestra) -> Vec<&str> {
     let chat = o.chat.iter();
     chat.filter_map(|item| match &item.body {
-        ChatBody::Text { text } => Some(text.as_str()),
-        ChatBody::Error { text } => Some(text.as_str()),
+        ChatBody::Text { text } | ChatBody::Error { text } => Some(text.as_str()),
         ChatBody::User { .. } | ChatBody::Job { .. } => None,
     })
     .collect()
