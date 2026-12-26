@@ -204,6 +204,7 @@ mod tests {
             task: String::new(),
             why: String::new(),
             app: String::new(),
+            to: String::new(),
         }
     }
 

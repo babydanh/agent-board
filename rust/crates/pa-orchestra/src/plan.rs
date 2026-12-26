@@ -23,6 +23,8 @@ pub struct Entry {
     pub title: String,
     /// The app of a workspace it works on.
     pub app: String,
+    /// Whom it is for, below this conductor.
+    pub to: String,
     /// Ids of the earlier entries it follows.
     pub after: Vec<String>,
     /// Files it says it will change.
@@ -74,6 +76,7 @@ fn entries(block: &str) -> Vec<Entry> {
             id,
             title: title.to_owned(),
             app: item["app"].as_str().unwrap_or("").trim().to_owned(),
+            to: item["to"].as_str().unwrap_or("").trim().to_owned(),
             after,
             files: files(&item["files"]),
             heavy: item["heavy"] == true,

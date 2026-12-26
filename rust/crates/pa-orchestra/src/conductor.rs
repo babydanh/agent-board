@@ -16,11 +16,13 @@ use crate::wire::{
     Account, App, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
     OrchestraState, Plan, Role, Talk,
 };
-use crate::{omp, permission, plan};
+use crate::{omp, permission, plan, prompt};
 
+mod assign;
 mod consent;
 mod places;
 
+pub use assign::Work;
 pub use places::hand_out;
 mod seats;
 pub use seats::{refuse_busy, seat};
@@ -91,6 +93,12 @@ pub enum Effect {
     },
 }
 
+/// What the head conductor cannot do at all: it only splits, follows and sums up.
+const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task";
+/// A worker is the last step: it gives nothing further down.
+const WORKER_DENIED: &str = "Agent,Task";
+/// A conductor saved while it was on work from above: that work is over.
+const INTERRUPTED: &str = "Bị dừng vì app đóng";
 /// What `orchestra.json` keeps of a conductor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
@@ -128,6 +136,14 @@ pub struct Saved {
     /// The head conductor.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lead: bool,
+    /// For a worker: the project's conductor it works for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    below: Option<String>,
+    /// Work given to it from above that has not started, and the one it is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inbox: Vec<Work>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doing: Option<Work>,
     /// Its repositories; without it, not looked for yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     apps: Option<Vec<App>>,
@@ -199,6 +215,8 @@ pub struct Conductor {
     /// `None`: the program starts every tool server the user has.
     tools: Option<Vec<String>>,
     role: Option<Role>,
+    inbox: Vec<Work>,
+    doing: Option<Work>,
     apps: Option<Vec<App>>,
     /// The head's id, set by the service.
     parent: Option<String>,
@@ -208,7 +226,9 @@ impl Conductor {
     /// A child runs on this computer now.
     #[must_use]
     pub fn working_at_home(&self) -> bool {
-        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state == JobState::Run;
+        let here = |job: &Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state == JobState::Run
+        };
         self.jobs.iter().any(here)
     }
 
@@ -242,6 +262,9 @@ impl Conductor {
             tools: Some(Vec::new()),
             lead: false,
             apps: None,
+            below: None,
+            inbox: Vec::new(),
+            doing: None,
         })
     }
 
@@ -268,12 +291,83 @@ impl Conductor {
     /// Whether this is the head conductor.
     #[must_use]
     pub fn is_lead(&self) -> bool {
-        self.role.is_some()
+        self.role == Some(Role::Lead)
     }
 
     /// Where the head works; the app's own data folder may have moved.
     pub fn move_to(&mut self, folder: &str) {
         folder.clone_into(&mut self.folder);
+    }
+
+    /// The one it is below.
+    #[must_use]
+    pub fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+
+    /// Its place among the others; a project's conductor has none.
+    #[must_use]
+    pub fn role(&self) -> Option<Role> {
+        self.role
+    }
+
+    #[must_use]
+    pub(crate) fn is_worker(&self) -> bool {
+        self.role == Some(Role::Worker)
+    }
+
+    /// Makes it a lasting worker of a project.
+    pub fn make_worker(&mut self, project: &str) {
+        self.role = Some(Role::Worker);
+        self.apps = Some(Vec::new());
+        self.set_parent(project);
+    }
+
+    /// Its repositories.
+    #[must_use]
+    pub fn apps(&self) -> &[App] {
+        self.apps.as_deref().unwrap_or_default()
+    }
+
+    /// The account it was given.
+    #[must_use]
+    pub fn account(&self) -> Option<&Chosen> {
+        self.account.as_ref()
+    }
+
+    /// The jobs given below that are not over: conductor and job.
+    pub fn open_below(&self) -> impl Iterator<Item = (String, String)> {
+        let open = self
+            .jobs
+            .iter()
+            .filter(|j| j.wire.to.is_some() && !j.over());
+        open.map(|job| (self.id.clone(), job.wire.id.clone()))
+    }
+
+    /// A plan made for work from above that only hands work further down.
+    #[must_use]
+    pub fn plan_from_above(&self) -> Option<Plan> {
+        self.doing.as_ref()?;
+        let plan = self.consent.pending()?;
+        let all_below = plan.parts.iter().all(|part| !part.to.is_empty());
+        all_below.then(|| plan.clone())
+    }
+
+    /// The system prompt of its program, and the tools it does not get.
+    #[must_use]
+    pub fn brief(&self) -> (String, Option<&'static str>) {
+        match self.role {
+            Some(Role::Lead) => (prompt::HEAD.to_owned(), Some(HEAD_DENIED)),
+            Some(Role::Worker) => {
+                let who = format!("Your name in the app: {}.\n", self.name);
+                (format!("{}{who}", prompt::WORKER), Some(WORKER_DENIED))
+            }
+            None if self.parent.is_some() => (
+                format!("{}{}", prompt::CONDUCTOR, prompt::WITH_WORKERS),
+                None,
+            ),
+            None => (prompt::CONDUCTOR.to_owned(), None),
+        }
     }
 
     /// Puts it below the head.
@@ -310,6 +404,7 @@ impl Conductor {
             // What runs on another machine goes on without this app, and a part of the plan that
             // waits for the press still waits.
             if job.machine.is_none()
+                && job.to.is_none()
                 && !waits(&job.id)
                 && matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask)
             {
@@ -338,7 +433,7 @@ impl Conductor {
             own_edits: HashSet::new(),
             ended: Vec::new(),
             follows: Vec::new(),
-            error: None,
+            error: saved.doing.as_ref().map(|_| INTERRUPTED.to_owned()),
             signed_out: false,
             process: None,
             generation: 0,
@@ -358,9 +453,15 @@ impl Conductor {
             news: news::News::kept(saved.news),
             may_spawn: true,
             tools: saved.tools,
-            role: saved.lead.then_some(Role::Lead),
+            role: match (saved.lead, &saved.below) {
+                (true, _) => Some(Role::Lead),
+                (false, Some(_)) => Some(Role::Worker),
+                (false, None) => None,
+            },
+            inbox: saved.inbox,
+            doing: saved.doing,
             apps: saved.apps,
-            parent: None,
+            parent: saved.below,
         }
     }
 
@@ -388,6 +489,9 @@ impl Conductor {
             tools: self.tools.clone(),
             lead: self.is_lead(),
             apps: self.apps.clone(),
+            below: self.parent.clone().filter(|_| self.is_worker()),
+            inbox: self.inbox.clone(),
+            doing: self.doing.clone(),
         }
     }
 
@@ -657,7 +761,9 @@ impl Conductor {
 
     /// Whether the program here has something to do: parts elsewhere go on without it.
     fn keeps_process(&self) -> bool {
-        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state.is_active();
+        let here = |job: &Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
+        };
         self.process.as_ref().is_some_and(|p| p.busy)
             || !self.queued.is_empty()
             || !self.asks.is_empty()
@@ -754,8 +860,8 @@ impl Conductor {
     /// Finished jobs belong to the turn before; planned ones may still come.
     fn start_turn(&mut self) {
         self.keep_jobs(|job| {
-            job.wire.state == JobState::Wait
-                || (job.wire.machine.is_some() && job.wire.state.is_active())
+            let elsewhere = job.wire.machine.is_some() || job.wire.to.is_some();
+            job.wire.state == JobState::Wait || (elsewhere && job.wire.state.is_active())
         });
         self.ended.clear();
         self.follows.clear();
@@ -877,7 +983,9 @@ impl Conductor {
         self.news.clear();
         // What waits for a machine elsewhere must not start after this.
         for job in &mut self.jobs {
-            if job.wire.machine.is_some() && job.wire.state == JobState::Wait {
+            let waits = job.wire.machine.is_some() && job.wire.state == JobState::Wait;
+            // What was given below is taken back by the service.
+            if waits || (job.wire.to.is_some() && !job.over()) {
                 job.end(JobState::Stopped, now);
             }
         }
@@ -910,7 +1018,7 @@ impl Conductor {
             let job = &mut self.jobs[at];
             match job.wire.state {
                 // Another machine has it, or the user has not answered the plan yet.
-                _ if job.wire.machine.is_some() => continue,
+                _ if job.wire.machine.is_some() || job.wire.to.is_some() => continue,
                 JobState::Wait if planned => continue,
                 JobState::Wait if self.places.held.contains(&job.wire.title) => continue,
                 JobState::Run | JobState::Ask => job.end(state, now),
@@ -965,7 +1073,9 @@ impl Conductor {
         let Some(process) = self.process.take_if(|p| p.generation == generation) else {
             return Vec::new();
         };
-        let here = |job: &Entry| job.wire.machine.is_none() && job.wire.state.is_active();
+        let here = |job: &Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
+        };
         let jobs_ran = self.jobs.iter().any(here);
         let unanswered = process.busy || !process.unconfirmed.is_empty();
         let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();

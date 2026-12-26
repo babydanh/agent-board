@@ -17,6 +17,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
+mod tree;
+
 use crate::accounts::{self, Chosen};
 use crate::conductor::{Conductor, Effect, RemoteUpdate, hand_out, refuse_busy, seat};
 use crate::contract::accounts::Accounts;
@@ -202,6 +204,8 @@ impl Service {
             tokio::spawn(keep_awake(Arc::clone(&service))),
         ];
         *lock(&service.tasks) = tasks;
+        // Reports of work the last run of the app cut off.
+        service.settle(&mut lock(&service.state));
         Ok(service)
     }
 
@@ -241,7 +245,7 @@ impl Service {
         });
         state.conductors[at].move_to(folder);
         let id = state.conductors[at].id().to_owned();
-        let projects = state.conductors.iter_mut().filter(|c| !c.is_lead());
+        let projects = state.conductors.iter_mut().filter(|c| tree::is_project(c));
         projects.for_each(|project| project.set_parent(&id));
     }
 
@@ -575,10 +579,19 @@ impl Service {
         remote: &[(String, String, String)],
         models: &BTreeMap<String, String>,
     ) -> Result<(), String> {
+        self.assign_plan(id, plan_id);
         self.with(id, |conductor, now| {
             conductor.choose_models(plan_id, models)?;
             conductor.approve(plan_id, remote, now)
         })
+    }
+
+    fn assign_plan(&self, id: &str, plan_id: &str) {
+        let mut state = lock(&self.state);
+        let plan = state.find(id).and_then(|c| c.view().plan);
+        if let Some(plan) = plan.filter(|plan| plan.plan_id == plan_id) {
+            tree::assign(&mut state, id, &plan.parts);
+        }
     }
 
     /// What was seen of jobs on another machine. A conductor that is gone takes nothing, and
@@ -637,11 +650,12 @@ impl Service {
         if state.closed {
             return Err(CLOSING.to_owned());
         }
-        let projects = state.conductors.iter().filter(|c| !c.is_lead());
+        let projects = state.conductors.iter().filter(|c| tree::is_project(c));
         if projects.count() >= MAX_CONDUCTORS as usize {
             return Err(TOO_MANY.to_owned());
         }
-        if let Some(other) = state.conductors.iter().find(|c| c.folder() == folder) {
+        let mut projects = state.conductors.iter().filter(|c| tree::is_project(c));
+        if let Some(other) = projects.find(|c| c.folder() == folder) {
             return Err(format!("Dự án này đã có {}", other.name()));
         }
         let look = free_look(&state);
@@ -667,10 +681,18 @@ impl Service {
         let mut state = lock(&self.state);
         let at = state.conductors.iter().position(|c| c.id() == id);
         let at = at.filter(|_| !state.closed).ok_or(NO_CONDUCTOR)?;
-        if state.conductors[at].is_lead() && state.conductors.len() > 1 {
+        let under = state.conductors.iter().any(tree::is_project);
+        if state.conductors[at].is_lead() && under {
             return Err(HEAD_HAS_PROJECTS.to_owned());
         }
-        let gone = state.conductors.remove(at);
+        // A project's workers go with it.
+        for at in tree::crew_of(&state, id).into_iter().rev() {
+            let worker = state.conductors.remove(at);
+            let ending = state.processes.remove(worker.id()).map(Handle::into_task);
+            state.ending.extend(ending);
+        }
+        let at = state.conductors.iter().position(|c| c.id() == id);
+        let gone = state.conductors.remove(at.ok_or(NO_CONDUCTOR)?);
         state.left.extend(made_by(&gone));
         let excess = state.left.len().saturating_sub(MAX_LEFT);
         state.left.drain(..excess);
@@ -707,6 +729,13 @@ impl Service {
         for effect in effects {
             self.carry_out(&mut state, id, effect);
         }
+        if let Some(effects) = tree::press_below(&mut state, id) {
+            for effect in effects {
+                self.carry_out(&mut state, id, effect);
+            }
+            changed = true;
+        }
+        changed |= self.settle(&mut state);
         changed |= self.share_places(&mut state);
         if state.conductors.iter().any(wants_clock) {
             self.started.notify_one();
@@ -852,9 +881,10 @@ impl Service {
                 account: conductor.account_dir().map(str::to_owned),
             },
         };
+        let (prompt, denied) = conductor.brief();
         let mut extra_args = self.config.extra_args.clone();
-        // The head has no children to talk to.
-        if matches!(program, Program::Claude { .. }) && !conductor.is_lead() {
+        // Only a conductor that runs subagents has children to talk to.
+        if matches!(program, Program::Claude { .. }) && conductor.role().is_none() {
             extra_args.extend(self.mail_argument(id));
         }
         let launch = Launch {
@@ -864,7 +894,8 @@ impl Service {
             model,
             extra_args,
             tools: conductor.tools().map(<[String]>::to_vec),
-            lead: conductor.is_lead(),
+            prompt,
+            denied,
         };
         // One process per conversation: the new one waits for the end of the old one.
         let previous = state.processes.remove(id).map(Handle::into_task);

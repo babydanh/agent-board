@@ -22,6 +22,12 @@ impl Conductor {
         let job = job.ok_or(NO_JOB)?;
         // A stopped part asks to push nothing.
         job.wire.consent = None;
+        // Given below: the service takes it back there.
+        if job.wire.to.is_some() && !job.over() {
+            job.end(JobState::Stopped, now);
+            self.changed();
+            return Ok(Vec::new());
+        }
         // Another machine has it: what follows it there closes the session.
         if job.wire.machine.is_some()
             && !matches!(

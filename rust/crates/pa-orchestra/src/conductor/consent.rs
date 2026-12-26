@@ -110,6 +110,7 @@ impl Conductor {
                 heavy: entry.heavy,
                 why: entry.why.clone(),
                 app: entry.app.clone(),
+                to: entry.to.clone(),
                 home: entry.home,
                 task: entry.task.clone(),
             });
@@ -351,7 +352,17 @@ impl Conductor {
                 job.wire.reason = Some(why.clone());
             }
         }
+        let given = |job: &crate::job::Entry| job.wire.to.is_some();
+        let below: Vec<String> = self
+            .jobs
+            .iter()
+            .filter(|job| given(job))
+            .map(|j| j.wire.id.clone())
+            .collect();
         let away = |id: &str| {
+            if below.iter().any(|one| one == id) {
+                return true;
+            }
             let mut placed = remote.iter().filter(|(job_id, ..)| job_id == id);
             placed.any(|(_, machine, _)| !machine.is_empty())
         };

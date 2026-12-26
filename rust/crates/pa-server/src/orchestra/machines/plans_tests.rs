@@ -378,3 +378,28 @@ async fn each_part_of_a_workspace_is_pushed_from_the_repository_of_its_app() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Workers run on this computer; they are not sent elsewhere as a part is.
+#[tokio::test]
+async fn a_part_for_a_worker_stays_on_this_computer() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    let mut saved = planned(&orchestra.folder);
+    saved["orchestras"][0]["plan"]["parts"][0]["to"] = json!("Backend");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    service.keep_head(root.join("head")).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let parts = Parts::new(root.join("remote.json"));
+    let routes = routes_over(&root, &service, &fake, parts);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(
+        preview.groups[0].machine, None,
+        "{:?}",
+        preview.groups[0].reason
+    );
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

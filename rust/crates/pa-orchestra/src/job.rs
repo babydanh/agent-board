@@ -111,6 +111,7 @@ impl Entry {
             after,
             state: JobState::Wait,
             tail: Vec::new(),
+            to: None,
             ask: None,
             started_at: None,
             ended_at: None,
@@ -140,6 +141,12 @@ impl Entry {
         if let Some(why) = why {
             self.wire.error = Some(clip(why, TAIL_BYTES));
         }
+    }
+
+    /// Whether it has ended, one way or another.
+    pub fn over(&self) -> bool {
+        use JobState::{Done, Failed, Stopped};
+        matches!(self.wire.state, Done | Failed | Stopped)
     }
 
     pub fn end(&mut self, state: JobState, now: i64) {

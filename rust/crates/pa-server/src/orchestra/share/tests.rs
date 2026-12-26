@@ -125,6 +125,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
     assert_eq!(apps, []);
     for job in jobs {
         let pa_orchestra::wire::Job {
+            to: _,
             id: _,
             title: _,
             after: _,

@@ -29,6 +29,7 @@ pub(in crate::orchestra) const SPEC: Spec = Spec {
 };
 
 /// How often the parts on other machines are looked at.
+const WORKERS_PART: &str = "Thợ làm ở máy này";
 const NO_REPOSITORY: &str = "Không rõ kho của phần này";
 const EVERY: Duration = Duration::from_secs(20);
 /// Children at once a user can set.
@@ -200,7 +201,13 @@ fn repositories(orchestra: &Orchestra, plan: &Plan) -> Vec<(String, String)> {
 /// The plan's parts as they can be placed: one of no repository of a workspace stays here.
 fn placeable(orchestra: &Orchestra, plan: &Plan, there: &Elsewhere) -> Vec<PlanPart> {
     let mut parts = plan.parts.clone();
+    // A worker is a conductor of its own here: the work goes to it, not to a machine.
+    let in_tree = orchestra.role.is_some() || orchestra.parent.is_some();
     for part in &mut parts {
+        if in_tree && !part.to.is_empty() {
+            part.home = true;
+            WORKERS_PART.clone_into(&mut part.why);
+        }
         let known = orchestra.apps.is_empty() || there.projects.contains_key(&part.app);
         if !known && !part.home {
             part.home = true;
@@ -927,6 +934,7 @@ mod message_tests {
             task: String::new(),
             why: String::new(),
             app: String::new(),
+            to: String::new(),
         };
         let place = |machine: &str, free: u32| super::Place {
             machine: machine.to_owned(),
@@ -958,6 +966,7 @@ mod message_tests {
             task: String::new(),
             why: String::new(),
             app: String::new(),
+            to: String::new(),
         };
         let place = |machine: &str| super::Place {
             machine: machine.to_owned(),

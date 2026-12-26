@@ -1236,3 +1236,163 @@ async fn a_conductor_saved_before_there_were_apps_finds_them_at_start() {
     service.shutdown().await;
     std::fs::remove_dir_all(lab.root).unwrap();
 }
+
+/// A message that makes the fake claude print a plan of one part.
+fn planning(to: &str, task: &str) -> String {
+    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task }]);
+    format!("ECHO ```plan\n{part}\n```")
+}
+
+impl Lab {
+    async fn tell(&self, id: &str, text: String) {
+        let command = Command::Send {
+            id: id.to_owned(),
+            text,
+            job_id: None,
+        };
+        self.run(command).await.unwrap();
+    }
+
+    /// Waits until the conductors satisfy `done`.
+    async fn all(&self, what: &str, done: impl Fn(&[Orchestra]) -> bool) -> Vec<Orchestra> {
+        let mut changes = self.service.changes();
+        let end = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let all = self.service.orchestras();
+            if done(&all) {
+                return all;
+            }
+            let next = tokio::time::timeout_at(end, changes.changed()).await;
+            assert!(next.is_ok(), "{what}: {all:#?}");
+        }
+    }
+
+    async fn press(&self, id: &str) {
+        let all = self
+            .all("a plan", |all| {
+                all.iter().any(|o| o.id == id && o.plan.is_some())
+            })
+            .await;
+        let plan = all.into_iter().find(|o| o.id == id).unwrap().plan.unwrap();
+        let chosen = std::collections::BTreeMap::new();
+        self.service
+            .approve_plan(id, &plan.plan_id, &[], &chosen)
+            .unwrap();
+    }
+}
+
+fn workers(all: &[Orchestra]) -> Vec<&Orchestra> {
+    let kind = |o: &&Orchestra| o.role == Some(pa_orchestra::wire::Role::Worker);
+    all.iter().filter(kind).collect()
+}
+
+/// The first job of `id` is done and says `words`.
+fn reported(all: &[Orchestra], id: &str, words: &str) -> bool {
+    let found = all.iter().find(|o| o.id == id);
+    found.is_some_and(|o| {
+        o.jobs
+            .iter()
+            .any(|job| job.state == JobState::Done && job.tail.iter().any(|l| l.contains(words)))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_makes_a_worker_once_and_hears_back_from_it() {
+    let lab = Lab::new(Duration::from_millis(200)).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Backend", "ECHO đã sửa API")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the first report", |all| reported(all, "o1", "đã sửa API"))
+        .await;
+    let [worker] = workers(&all)[..] else {
+        panic!("one worker: {all:#?}");
+    };
+    assert_eq!(
+        (worker.name.as_str(), worker.parent.as_deref()),
+        ("Backend", Some("o1"))
+    );
+    let id = worker.id.clone();
+    let job = &all.iter().find(|o| o.id == "o1").unwrap().jobs[0];
+    assert_eq!(job.to.as_deref(), Some(id.as_str()));
+    // Off with nothing to do, then the same one again, going on with its session.
+    lab.all("off", |all| workers(all)[0].asleep).await;
+    lab.tell("o1", planning("backend", "ECHO thêm kiểm thử"))
+        .await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second report", |all| {
+            reported(all, "o1", "thêm kiểm thử")
+        })
+        .await;
+    assert_eq!(workers(&all).len(), 1);
+    let starts = lab.noted("argv.log");
+    let mine: Vec<&Value> = starts
+        .iter()
+        .filter(|args| {
+            value_after(args, "--append-system-prompt")
+                .unwrap()
+                .contains("name in the app: Backend")
+        })
+        .collect();
+    assert_eq!(mine.len(), 2, "{starts:?}");
+    let first = value_after(mine[0], "--session-id").unwrap();
+    assert_eq!(value_after(mine[1], "--resume"), Some(first));
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_given_to_a_busy_worker_waits_and_a_stop_above_takes_it_back() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ASK git push")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the question", |all| {
+            workers(all).iter().any(|w| w.ask.is_some())
+        })
+        .await;
+    let worker = workers(&all)[0].id.clone();
+    lab.tell("o1", planning("Web", "ECHO sau")).await;
+    lab.press("o1").await;
+    let all = lab.service.orchestras();
+    let state = |all: &[Orchestra], id: &str| {
+        let jobs = &all.iter().find(|o| o.id == id).unwrap().jobs;
+        jobs.iter().map(|job| job.state).collect::<Vec<_>>()
+    };
+    assert_eq!(state(&all, "o1"), [JobState::Run, JobState::Wait]);
+    lab.run(Command::Stop {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    let all = lab
+        .all("stopped", |all| {
+            workers(all)[0].state == OrchestraState::Idle && workers(all)[0].ask.is_none()
+        })
+        .await;
+    assert_eq!(state(&all, "o1"), [JobState::Stopped, JobState::Stopped]);
+    let said = words(all.iter().find(|o| o.id == worker).unwrap());
+    assert!(!said.contains(&"sau"), "{said:?}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_press_at_the_head_runs_through_a_project_to_its_worker_and_back() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let head = lab.service.orchestras();
+    let head = head.iter().find(|o| o.role.is_some()).unwrap().id.clone();
+    lab.tell(&head, planning("Cáo", "PLAN App|ECHO xong màn hình"))
+        .await;
+    lab.press(&head).await;
+    let all = lab
+        .all("the report at the head", |all| {
+            reported(all, "o1", "xong màn hình") && reported(all, &head, "Đã nhận")
+        })
+        .await;
+    assert_eq!(workers(&all).len(), 1);
+    // The project's plan took no second press.
+    assert!(all.iter().all(|o| o.plan.is_none()), "{all:#?}");
+    lab.end().await;
+}

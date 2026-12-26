@@ -98,6 +98,15 @@ fn main() {
                 eprintln!("boom");
                 std::process::exit(3);
             }
+            // Prints a plan of one part: "PLAN <to>|<task>".
+            "PLAN" => {
+                let (to, task) = rest.split_once('|').unwrap();
+                let part =
+                    json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "task": task }]);
+                say(&format!("```plan\n{part}\n```"));
+            }
+            // What the app tells a conductor of its own: a press, and what came back.
+            "Người" | "Thợ" | "Con" => say("Đã nhận"),
             _ => panic!("unknown instruction {word}"),
         }
         emit(&json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" }));

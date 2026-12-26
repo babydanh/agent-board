@@ -22,6 +22,8 @@ export interface OrchestraAsk {
 }
 
 export interface OrchestraJob {
+  /** The conductor below it was given to. */
+  to?: string;
   id: string;
   title: string;
   /** Ids of the jobs this one follows. */
@@ -51,6 +53,8 @@ export interface OrchestraJob {
 
 /** One part of a plan the user has not answered. */
 export interface OrchestraPlanPart {
+  /** Whom it is for: a project below the head, or a worker of a project. */
+  to?: string;
   /** The app of a workspace it works on. */
   app?: string;
   jobId: string;
@@ -120,7 +124,7 @@ export interface Orchestra {
   /** The repositories below a folder that is not one itself. */
   apps?: OrchestraApp[];
   /** Set on the head conductor, which stands above every project's. */
-  role?: 'lead';
+  role?: 'lead' | 'worker';
   /** The head conductor above it. */
   parent?: string;
   state: OrchestraState;

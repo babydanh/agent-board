@@ -107,7 +107,7 @@ impl Conductor {
     /// Children that work on this computer now.
     pub(super) fn here(&self) -> u32 {
         let here = self.jobs.iter().filter(|job| {
-            job.wire.machine.is_none() && matches!(job.wire.state, JobState::Run | JobState::Ask)
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
         });
         u32::try_from(here.count()).unwrap_or(u32::MAX)
     }

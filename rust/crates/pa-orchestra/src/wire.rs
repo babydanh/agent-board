@@ -109,6 +109,9 @@ pub struct Ask {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
+    /// The conductor below it was given to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// The job's id.
     pub id: String,
     /// Its short name.
@@ -158,6 +161,9 @@ pub struct Job {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanPart {
+    /// Whom it is for: a project below the head, or a worker of a project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub to: String,
     /// The app of a workspace it works on.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub app: String,
@@ -236,6 +242,8 @@ pub enum ChatBody {
 pub enum Role {
     /// The head conductor, above every project's.
     Lead,
+    /// A lasting worker below a project's conductor.
+    Worker,
 }
 
 /// One repository of a project that has several.
