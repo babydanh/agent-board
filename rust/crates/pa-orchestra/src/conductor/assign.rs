@@ -155,7 +155,12 @@ impl Conductor {
             now,
         );
         let line = json!({ "type": "user", "message": { "role": "user", "content": work.text } });
-        let effects = self.deliver(line.to_string());
+        let mut effects = Vec::new();
+        if self.is_checker() {
+            effects = self.restart_at_rest();
+            self.session = None;
+        }
+        effects.extend(self.deliver(line.to_string()));
         Some((work, effects))
     }
 

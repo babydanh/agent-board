@@ -1594,3 +1594,52 @@ async fn what_the_user_forbids_is_given_at_every_start_to_everyone_below_word_fo
     assert!(refused.is_err());
     lab.end().await;
 }
+
+/// The starts whose system prompt holds `words`, oldest first.
+fn starts_told(lab: &Lab, words: &str) -> Vec<Value> {
+    let starts = lab.noted("argv.log").into_iter();
+    let told = |args: &Value| {
+        value_after(args, "--append-system-prompt").is_some_and(|prompt| prompt.contains(words))
+    };
+    starts.filter(told).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_levels_above_cannot_edit_a_worker_is_sonnet_and_a_checker_starts_anew() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    for (task, said) in [("ECHO một", "một"), ("ECHO hai", "hai")] {
+        lab.tell("o1", planning("Kiểm thử", task)).await;
+        lab.press("o1").await;
+        lab.all("the report", |all| {
+            let project = all.iter().find(|o| o.id == "o1").unwrap();
+            project
+                .jobs
+                .iter()
+                .any(|job| job.state == JobState::Done && job.tail.iter().any(|l| l.contains(said)))
+        })
+        .await;
+    }
+    let project = starts_told(&lab, "You have lasting workers");
+    let denied = value_after(&project[0], "--disallowed-tools").unwrap_or_default();
+    assert!(
+        denied.contains("Edit") && denied.contains("Write"),
+        "{project:?}"
+    );
+    let checks = starts_told(&lab, "name in the app: Kiểm thử.");
+    assert_eq!(checks.len(), 2, "{checks:?}");
+    for check in &checks {
+        assert_eq!(
+            value_after(check, "--model").as_deref(),
+            Some("sonnet"),
+            "{check}"
+        );
+        assert!(value_after(check, "--resume").is_none(), "{check}");
+        let denied = value_after(check, "--disallowed-tools").unwrap();
+        assert!(
+            denied.contains("Edit") && denied.contains("Write"),
+            "{check}"
+        );
+    }
+    lab.end().await;
+}

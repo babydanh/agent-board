@@ -106,6 +106,14 @@ pub enum Effect {
 const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task";
 /// A worker is the last step: it gives nothing further down.
 const WORKER_DENIED: &str = "Agent,Task";
+/// The head and a project only direct.
+const PROJECT_DENIED: &str = "Edit,Write,NotebookEdit";
+/// Who checks reads and runs, and changes nothing.
+const CHECKER_DENIED: &str = "Agent,Task,Edit,Write,NotebookEdit";
+/// A worker's model unless the user picks another.
+const WORKER_MODEL: &str = "sonnet";
+/// A worker of such a name checks the work of others.
+const CHECKER_NAMES: [&str; 4] = ["kiểm thử", "soát", "review", "test"];
 /// A conductor saved while it was on work from above: that work is over.
 const INTERRUPTED: &str = "Bị dừng vì app đóng";
 /// What `orchestra.json` keeps of a conductor.
@@ -348,6 +356,7 @@ impl Conductor {
     /// Makes it a lasting worker of a project.
     pub fn make_worker(&mut self, project: &str) {
         self.role = Some(Role::Worker);
+        self.model = Some(WORKER_MODEL.to_owned());
         self.apps = Some(Vec::new());
         self.set_parent(project);
     }
@@ -389,14 +398,25 @@ impl Conductor {
             Some(Role::Lead) => (prompt::HEAD.to_owned(), Some(HEAD_DENIED)),
             Some(Role::Worker) => {
                 let who = format!("Your name in the app: {}.\n", self.name);
-                (format!("{}{who}", prompt::WORKER), Some(WORKER_DENIED))
+                let denied = if self.is_checker() {
+                    CHECKER_DENIED
+                } else {
+                    WORKER_DENIED
+                };
+                (format!("{}{who}", prompt::WORKER), Some(denied))
             }
             None if self.parent.is_some() => (
                 format!("{}{}", prompt::CONDUCTOR, prompt::WITH_WORKERS),
-                None,
+                Some(PROJECT_DENIED),
             ),
             None => (prompt::CONDUCTOR.to_owned(), None),
         }
+    }
+
+    /// A check is made with fresh eyes: nothing of an earlier one, and no way to change code.
+    pub(crate) fn is_checker(&self) -> bool {
+        let name = self.name.to_lowercase();
+        self.is_worker() && CHECKER_NAMES.iter().any(|word| name.starts_with(word))
     }
 
     /// What the user forbids here, as typed.
