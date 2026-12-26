@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { HerdrAgent, ProjectTreeNode, WorkItem } from '../../core/src/messages.js';
 import type { Orchestra } from '../../core/src/orchestra.js';
 import {
+  asksForChanges,
   asksOutOfSight,
   buildCanvas,
   type CanvasInput,
@@ -867,6 +868,12 @@ describe('what changed, on the cards', () => {
     expect(changes.get('conductor:w')).toBe('+133 −2 · 4 file');
     expect(changes.get('conductor:p')).toBe('+133 −2 · 4 file');
     expect(changes.get('conductor:h')).toBeUndefined();
+  });
+
+  it('asks for numbers when work has a branch or was given to a worker', () => {
+    expect(asksForChanges([at('p', { jobs: [job('j1')] })])).toBe(false);
+    expect(asksForChanges([at('p', { jobs: [{ ...job('j1'), branch: 'b' }] })])).toBe(true);
+    expect(asksForChanges([at('p', { jobs: [{ ...job('j1'), to: 'w' }] })])).toBe(true);
   });
 
   it('gives a worker the numbers of the work it was given last', () => {

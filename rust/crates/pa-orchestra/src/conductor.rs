@@ -2047,6 +2047,44 @@ mod checker_names {
 mod busy_tests {
     use super::Conductor;
 
+    /// A part given to a worker is not said to run on another machine: the project repeated that to
+    /// the user though all ran here.
+    #[test]
+    fn a_press_says_which_parts_workers_do_and_which_run_elsewhere() {
+        let mut project = Conductor::new("o1", "Dự án", "/tmp/x", 0);
+        project.set_parent("o0");
+        let effects = project.send("Làm", None, 1).unwrap();
+        let generation = effects.iter().find_map(|effect| match effect {
+            super::Effect::Spawn { generation, .. } => Some(*generation),
+            _ => None,
+        });
+        let generation = generation.unwrap();
+        let part = |id: &str| {
+            serde_json::json!({ "id": id, "title": format!("Phần {id}"), "after": [], "to": "Web",
+                "task": "Sửa", "done": "chạy được", "check": "không" })
+        };
+        let plan = serde_json::json!([part("một"), part("hai")]);
+        let said = serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+            "content": [{ "type": "text", "text": format!("```plan\n{plan}\n```") }] } });
+        let over = serde_json::json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" });
+        for event in [said, over] {
+            project.line(generation, event.to_string().as_bytes(), 2);
+        }
+        let plan = project.view().plan.unwrap();
+        let (below, away) = (&plan.parts[0].job_id, &plan.parts[1].job_id);
+        project.set_below(below, "w1", &[], super::assign::Terms::default());
+        let there = [(away.clone(), "danh3".to_owned(), "Build lâu".to_owned())];
+        let effects = project.approve(&plan.plan_id, &there, 3).unwrap();
+        let line = effects.iter().find_map(|effect| match effect {
+            super::Effect::Write { line, .. } => Some(line.clone()),
+            _ => None,
+        });
+        let line: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let told = line["message"]["content"].as_str().unwrap();
+        assert!(told.contains("\"Phần một\" thợ của bạn làm"), "{told}");
+        assert!(told.contains("\"Phần hai\" chạy ở máy khác"), "{told}");
+    }
+
     /// What only waits in its box must not hold its part on a machine: that part would in turn
     /// keep the box from being opened.
     #[test]
