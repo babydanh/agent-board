@@ -104,6 +104,7 @@ async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open
         reachable: false,
         silent: false,
         left_behind: Vec::new(),
+        tidy: None,
     };
     let parts = Parts::new(root.join("remote.json"));
     parts.add(vec![part("j2", "danh3"), part("j3", "danh4")]);

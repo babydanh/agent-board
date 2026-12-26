@@ -99,6 +99,22 @@ pub struct Readiness {
     pub github: bool,
 }
 
+/// What parts that are over still hold on their machines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub items: Vec<KeptOn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptOn {
+    pub machine: String,
+    /// The task's name on the machine.
+    pub slug: String,
+    pub why: String,
+    /// The size of its folder; 0 while unknown.
+    pub kb: u64,
+}
+
 /// Where new parts run, for every conductor that did not say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mode {

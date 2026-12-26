@@ -5,10 +5,11 @@
 
 import { type CSSProperties, useCallback, useEffect, useState } from 'react';
 
-import type { OrchestraLeftover } from '../../../../core/src/orchestra.js';
+import type { OrchestraCloudKept, OrchestraLeftover } from '../../../../core/src/orchestra.js';
 import type { OrchestraClient } from '../../orchestra/client.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
+import { CloudKept } from './CloudKept.js';
 import { Dialog } from './Dialog.js';
 import { QuietSessions } from './QuietSessions.js';
 import { whenOpen } from './signIn.js';
@@ -69,6 +70,21 @@ function useTidy(client: OrchestraClient) {
   return { ...state, toggle, remove };
 }
 
+/** Asked again when the line is back, like the lists beside it. */
+function useCloudKept(client: OrchestraClient) {
+  const [items, setItems] = useState<OrchestraCloudKept[]>([]);
+  useEffect(
+    () =>
+      whenOpen(client, () => {
+        void client.request('route.kept', {}).then((result) => {
+          if (result.ok) setItems(result.data.items);
+        });
+      }),
+    [client],
+  );
+  return items;
+}
+
 function Row({ item, children }: { item: OrchestraLeftover; children?: React.ReactNode }) {
   return (
     <li
@@ -95,10 +111,11 @@ export function Tidy({ client, running, onClose }: Props) {
   const { items, spared, busy, message, toggle, remove } = useTidy(client);
   const { removable, kept } = splitLeftovers(items ?? []);
   const chosen = removable.filter((item) => !spared.has(item.path));
+  const onCloud = useCloudKept(client);
   return (
     <Dialog client={client} title="Dọn phiên cũ" onClose={onClose}>
       {items === undefined && message === '' && <p role="status">Đang xem…</p>}
-      {items?.length === 0 && message === '' && <p>Không có gì để dọn.</p>}
+      {items?.length === 0 && onCloud.length === 0 && message === '' && <p>Không có gì để dọn.</p>}
       {removable.length > 0 && (
         <section>
           <h3>Dọn được</h3>
@@ -126,6 +143,7 @@ export function Tidy({ client, running, onClose }: Props) {
           </ul>
         </section>
       )}
+      <CloudKept items={onCloud} />
       <QuietSessions client={client} />
       <p className="cv-left-note">
         Xoá worktree và nhánh đã gộp. Lịch sử chat vẫn giữ.

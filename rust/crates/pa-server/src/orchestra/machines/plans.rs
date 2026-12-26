@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::route::{
-    Allow, Ask, Group, HOME, Limits, Mode, Move, Preview, Readiness, Ready, Run, Settings, Slot,
+    Allow, Ask, Group, HOME, Kept, KeptOn, Limits, Mode, Move, Preview, Readiness, Ready, Run,
+    Settings, Slot,
 };
 use pa_orchestra::wire::{Engine, JobState, Orchestra, Plan, PlanPart};
 use serde_json::{Value, json};
@@ -505,6 +506,7 @@ impl Routes {
                 reachable: false,
                 silent: false,
                 left_behind: Vec::new(),
+                tidy: None,
             });
         }
         let short = self.context.service.home_short();
@@ -573,9 +575,14 @@ impl Routes {
             self.send_from(&update.orchestra, &seen);
             taken
         };
-        self.parts
+        let tidied = self
+            .parts
             .poll(self.fleet.as_ref(), &slots, &wanted, &tell)
             .await;
+        for done in tidied {
+            let service = &self.context.service;
+            service.tidied(&done.orchestra, &done.job_ids, &done.machine);
+        }
         self.deliver().await;
     }
 
@@ -626,6 +633,18 @@ impl Routes {
         tokio::spawn(async move { routes.follow().await });
     }
 
+    fn kept(&self) -> Kept {
+        let items = self.parts.kept().into_iter().map(|one| KeptOn {
+            machine: one.machine,
+            slug: one.slug,
+            why: one.why,
+            kb: one.kb,
+        });
+        Kept {
+            items: items.collect(),
+        }
+    }
+
     async fn answer(self: &Arc<Self>, request: Request) -> Answer {
         match request.name.as_str() {
             "route.preview" => data(self.preview(request.params()?).await?),
@@ -659,6 +678,7 @@ impl Routes {
                 self.follow_soon();
                 Ok(Value::Null)
             }
+            "route.kept" => data(self.kept()),
             "route.settings" => data(self.settings().await),
             "route.ready" => {
                 let Ready { folder } = request.params()?;

@@ -424,6 +424,15 @@ export interface OrchestraRoutePreview {
   seen?: string;
 }
 
+/** A part that is over and still on its machine. */
+export interface OrchestraCloudKept {
+  machine: string;
+  slug: string;
+  why: string;
+  /** The size of its folder; 0 while unknown. */
+  kb: number;
+}
+
 /** What keeps this computer usable. */
 export interface OrchestraLimits {
   /** Under this many free gigabytes no new child starts here; 0 never holds one back. */
@@ -598,6 +607,8 @@ export interface OrchestraRequests {
     params: NoParams;
     reply: { machines: OrchestraMachineSlot[]; mode?: string } & OrchestraLimits;
   };
+  /** What parts that are over still hold on their machines, and why. */
+  'route.kept': { params: NoParams; reply: { items: OrchestraCloudKept[] } };
   /** Whether the origin of the project at 'folder' answers. Asked, never pushed to. */
   'route.ready': { params: { folder: string }; reply: { github: boolean } };
   /** Where new parts run for every conductor that did not say: "", "home" or "cloud". */

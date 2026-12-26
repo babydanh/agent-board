@@ -10,6 +10,7 @@ mod ready;
 mod route;
 #[cfg(test)]
 pub(super) mod tests;
+mod tidy;
 
 use std::sync::Arc;
 use std::time::Duration;

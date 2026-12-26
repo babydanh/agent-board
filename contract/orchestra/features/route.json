@@ -87,6 +87,19 @@
       },
       "reply": null
     },
+    "route.kept": {
+      "params": {},
+      "reply": {
+        "items": [
+          {
+            "machine": "danh3",
+            "slug": "orch-o1-p1-1",
+            "why": "Chưa gộp vào nhánh đang mở",
+            "kb": 2048
+          }
+        ]
+      }
+    },
     "route.ready": {
       "params": {
         "folder": "/work/shop"

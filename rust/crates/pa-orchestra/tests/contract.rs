@@ -71,6 +71,7 @@ fn check(name: &str, sample: &Value) {
         "route.mode" => exchange::<route::Mode, ()>(sample),
         "route.allow" => exchange::<route::Allow, ()>(sample),
         "route.ready" => exchange::<route::Ready, route::Readiness>(sample),
+        "route.kept" => exchange::<NoParams, route::Kept>(sample),
         "route.switch" => exchange::<route::Slot, ()>(sample),
         "route.limits" => exchange::<route::Limits, ()>(sample),
         "library.list" => exchange::<library::List, library::Items>(sample),
