@@ -123,7 +123,7 @@ later, 3.1 only; other tasks receive their types. Rust tests run as `cargo test 
 - [ ] 6.3 Whole check, reviews (React, security), installer. Criterion: type check, lint, vitest, fmt, clippy, cargo test exit 0; `openspec validate orchestra-fleet --strict`
   - Files: none
   - After: all
-  - Done except the Windows installer (left to the home machine: no webkit and no Windows here, so this box stays open): `cargo fmt --check`, `cargo clippy -p pa-orchestra|pa-os|pa-server|pa-services --all-targets -- -D warnings`, `cargo test -p pa-domain|pa-os|pa-services|pa-orchestra|pa-server`, `tsc -b`, `eslint src test`, `vitest run`, `npm run build:webview`, `openspec validate orchestra-fleet --strict` all exit 0 on `7c4daf21`; reviewer, React and security reviewers report no open P0-P2 (see handoff.md).
+  - Done except the Windows installer (left to the home machine: no webkit and no Windows here, so this box stays open): `cargo fmt --check`, `cargo clippy -p pa-orchestra|pa-os|pa-server|pa-services --all-targets -- -D warnings`, `cargo test -p pa-domain|pa-os|pa-services|pa-orchestra|pa-server`, `tsc -b`, `eslint src test`, `vitest run`, `npm run build:webview`, `openspec validate orchestra-fleet --strict` all exit 0 on `a97ca991`; reviewer, React and security reviewers report no open P0-P2 (see handoff.md).
 
 ## 7. The look and behaviour of the approved mock-up (round 2)
 
@@ -177,22 +177,27 @@ and 375 (outside the repository).
   - Files: `S/machines`, `O`
   - After: nothing
   - Done: `cargo test -p pa-server` and `-p pa-orchestra` exit 0 (moved and revived parts push nothing until `route.allow`; a waiting plan survives a restart, both seen red first).
-- [ ] 7.11 Git tree shown on a throwaway repository with 14+ branches on both sides, a branch of a branch, worktrees with and without a session, added/changed/deleted/uncommitted files and a merged branch; also shot on the real agent-board repository (read only); a repository with only main says so in one short line. Criterion: side-by-side pictures at 1440, 768, 375
+- [x] 7.11 Git tree shown on a throwaway repository with 14+ branches on both sides, a branch of a branch, worktrees with and without a session, added/changed/deleted/uncommitted files and a merged branch; also shot on the real agent-board repository (read only); a repository with only main says so in one short line. Criterion: side-by-side pictures at 1440, 768, 375
   - After: nothing
-- [ ] 7.12 The conductor's card as the mock-up's: framed, "N con đang chạy", the children's little faces and the count, add and power buttons. Criterion: `boardCanvasLeadCard.test.ts` and pictures
+  - Done: at a97ca991 `npm test` (webview) exit 0, 2189 passed, `boardCanvasTree.test.ts` holds the one-line note for a repository with only main; `bash shots.sh` (scratchpad) exit 0, 21 pairs under /var/tmp/orch-shots/pairs/, git on the throwaway and on the real repository.
+- [x] 7.12 The conductor's card as the mock-up's: framed, "N con đang chạy", the children's little faces and the count, add and power buttons. Criterion: `boardCanvasLeadCard.test.ts` and pictures
   - After: nothing
-- [ ] 7.13 The scene has children of a child on the same machine, so the second column shows. Criterion: pictures
+  - Done: at a97ca991 `npm test` (webview) exit 0, `boardCanvasLeadCard.test.ts`; `bash shots.sh` (scratchpad) exit 0, 21 pairs under /var/tmp/orch-shots/pairs/.
+- [x] 7.13 The scene has children of a child on the same machine, so the second column shows. Criterion: pictures
   - After: nothing
-- [ ] 7.14 Wires as quiet as the mock-up's (weight and brightness by the palette), the canvas dot grid visible. Criterion: pictures
+  - Done: at a97ca991 `bash shots.sh` (scratchpad) exit 0, 21 pairs under /var/tmp/orch-shots/pairs/, the second column shows in canvas and plan.
+- [x] 7.14 Wires as quiet as the mock-up's (weight and brightness by the palette), the canvas dot grid visible. Criterion: pictures
   - After: nothing
+  - Done: at a97ca991 `bash shots.sh` (scratchpad) exit 0, 21 pairs under /var/tmp/orch-shots/pairs/.
 - [x] 7.15 Every child has a stable animal name from its id, shown only; the second line is the task title; ids and branches unchanged. Criterion: pure tests
   - After: nothing
   - Done: `childName.ts`; `boardCanvasChildName.test.ts` and the card, wall and talk tests updated to the new names. Vitest all passed, `tsc -b` and eslint exit 0.
 - [x] 7.16 A machine never shows or runs more parts than its limit: find why settings showed "Máy nhà 5/3" and fix. Criterion: a test seen failing first
   - After: nothing
   - Done: cause was both. Over the limit for real: the press let every part chosen for this computer start at once (`consent.rs` tests seen failing, 25 passed 3 failed, with the gate off). Counted twice elsewhere: parts in one session (`boardCanvasLoad.test.ts` seen failing 3 vs 2). `cargo test -p pa-orchestra -p pa-server` 547 passed, exit 0; clippy, tsc, eslint exit 0.
-- [ ] 7.17 The "Nhớ làm mặc định" box is drawn dark as the mock-up's. Criterion: picture
+- [x] 7.17 The "Nhớ làm mặc định" box is drawn dark as the mock-up's. Criterion: picture
   - After: nothing
+  - Done: at a97ca991 `bash shots.sh` (scratchpad) exit 0, 21 pairs under /var/tmp/orch-shots/pairs/ (new-session dialog).
 - [x] 7.18 A finished project folds into a row of little faces under its frame. Criterion: test and picture
   - After: nothing
   - Done: a conductor with every child done folds them into the row the canvas already has for resting sessions; `boardCanvasModel.test.ts` seen failing, then vitest all passed, `tsc -b` and eslint exit 0. Pictures: see handoff.
@@ -259,10 +264,17 @@ and 375 (outside the repository).
   - Done: `run_app.sh; node accept.mjs` (built CLI and server, real `claude` 2.1.354, mock API, temporary homes), exit 0: 9 of 9 parts done, 3 claude processes at most and at the last end, 0 two minutes later, all three conductors "asleep". The conductors were given work one after another (their children ran in turn, not all nine at once).
 
 ## Real-machine feedback (main session, ORC3.md), in this order: 10.1, 10.2, 10.3, 10.6, 10.5, 10.4
-- [ ] 10.1 One frame per repository: group by the conductor's folder or repo root, never the workspace above; a frame's name is not cut while the frame has room. Criterion: red test first
-- [ ] 10.2 A conductor is told at a glance: an icon and "Điều phối", first in its frame; ordinary claude/omp sessions are smaller and behind one "N phiên khác" button, shut by default; resting or crashed ones, "Cloud khác" and "Ngoài dự án" shut by default. Criterion: red test and picture
-- [ ] 10.3 An idle conductor's card is never empty: its last work, or "Chưa giao việc" with a button that gives work. Criterion: red test
-- [ ] 10.4 A herdr session is named by its herdr agent name, else its folder, not by the first command. Criterion: red test
-- [ ] 10.5 Not signed in is found at start and said in one line with what to do in the app; no key is read, printed, written or copied; the lasting way is proposed in design.md. Criterion: red test
-- [ ] 10.6 The first view fits the conductors, not tiny. Criterion: red test and picture
-- [ ] 10.7 handoff says what sleeps by itself and what needs "Dọn" (no tidy of outside herdr sessions yet). Criterion: handoff
+- [x] 10.1 One frame per repository: group by the conductor's folder or repo root, never the workspace above; a frame's name is not cut while the frame has room. Criterion: red test first
+  Done: a conductor under a plain workspace folder gets a frame of its repository; `boardCanvasModel.test.ts` "frames a conductor by its own folder" seen failing first; `npx vitest run` 197 files / 2180 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0; frame names wrap to two lines.
+- [x] 10.2 A conductor is told at a glance: an icon and "Điều phối", first in its frame; ordinary claude/omp sessions are smaller and behind one "N phiên khác" button, shut by default; resting or crashed ones, "Cloud khác" and "Ngoài dự án" shut by default. Criterion: red test and picture
+  Done: icon and "Điều phối" beside the name, conductors first, other sessions behind "N phiên khác" once any conductor exists (only one that waits for the user stays in sight); "Cloud khác" and "Ngoài dự án" hold ordinary sessions, so they are shut then too; `boardCanvasModel.test.ts`, `boardCanvasLeadCard.test.ts` seen failing first; `npx vitest run` 197 files / 2180 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0. Picture: the 21 pairs.
+- [x] 10.3 An idle conductor's card is never empty: its last work, or "Chưa giao việc" with a button that gives work. Criterion: red test
+  Done: last words, or "Chưa giao việc" with "Giao việc"; `boardCanvasLeadCard.test.ts` "is never blank while it rests" seen failing first; `npx vitest run` 197 files / 2180 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0.
+- [x] 10.4 A herdr session is named by its herdr agent name, else its folder, not by the first command. Criterion: red test
+  Done: agent name, else folder; a name a person gave in the tree stays; `boardCanvasModel.test.ts` "names a herdr session by its agent" seen failing first; `npx vitest run` 197 files / 2180 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0.
+- [x] 10.5 Not signed in is found at start and said in one line with what to do in the app; no key is read, printed, written or copied; the lasting way is proposed in design.md. Criterion: red test
+  Done: `claude auth status` as the page opens, one line with "Thử lại", the Settings check turns red; `cargo test -p pa-server --lib orchestra::` exit 0 (the detection test fails with the detection taken out), `boardCanvasSignIn.test.ts`; lasting way proposed in design.md. No key is read, printed, written or copied.
+- [x] 10.6 The first view fits the conductors, not tiny. Criterion: red test and picture
+  Done: conductors' frames come first (`ledFirst` test) and the first view reads at 0.45 or more; `npx vitest run` 197 files / 2180 tests exit 0, `tsc -b` exit 0, `eslint src test` exit 0. Picture: the 21 pairs.
+- [x] 10.7 handoff says what sleeps by itself and what needs "Dọn" (no tidy of outside herdr sessions yet). Criterion: handoff
+  - Done: `handoff.md` section "Cái gì tự ngủ, cái gì phải Dọn"; `git log -1 --oneline` exit 0 on the commit that holds it.
