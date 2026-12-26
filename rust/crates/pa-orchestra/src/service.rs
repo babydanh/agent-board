@@ -199,7 +199,12 @@ fn claude_home(account: Option<&str>) -> Option<PathBuf> {
 /// Where Claude Code finds its shell on Windows, passed on to a start without the user's settings.
 const GIT_BASH: &str = "CLAUDE_CODE_GIT_BASH_PATH";
 /// Starts of variables in the user's settings that have nothing to do with reaching the model.
-const NOT_NEEDED: [&str; 3] = ["OPENVIKING_", "MCP_", "CLAUDE_CODE_EXPERIMENTAL_"];
+const NOT_NEEDED: [&str; 4] = [
+    "OPENVIKING_",
+    "MCP_",
+    "CLAUDE_CODE_EXPERIMENTAL_",
+    "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN",
+];
 
 /// The user's settings are left out only when they hold nothing a program needs to reach the
 /// model: a proxy, a key helper. Answers the variables of theirs it still gets.
@@ -1815,7 +1820,8 @@ mod narrow_tests {
             r#"{ "env": { "MCP_TIMEOUT": "9", "SOMETHING_NEW": "x" } }"#
         ));
         assert!(with(
-            r#"{ "env": { "MCP_TIMEOUT": "9", "OPENVIKING_X": "1", "CLAUDE_CODE_GIT_BASH_PATH": "b" } }"#
+            r#"{ "env": { "MCP_TIMEOUT": "9", "OPENVIKING_X": "1", "CLAUDE_CODE_GIT_BASH_PATH": "b",
+                "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1" } }"#
         ));
         assert!(!with(r#"{ "apiKeyHelper": "x" }"#));
         assert!(!with("not json"));
