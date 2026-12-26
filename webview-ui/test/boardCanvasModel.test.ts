@@ -8,6 +8,7 @@ import {
   type CanvasInput,
   type CanvasItem,
   conductorOf,
+  facesIn,
   leadFirst,
   ledFirst,
   spokenGroups,
@@ -825,5 +826,46 @@ describe('one frame under the head', () => {
     expect(names(shut?.items ?? [])).toEqual(['Tổng', 'Tổng>Giải đấu', 'Tổng>Bot']);
     const open = build({ conductors: quiet, unfolded: new Set(['conductor:p']) })[0];
     expect(names(open?.items ?? [])).toContain('Tổng>Giải đấu>Backend');
+  });
+});
+
+describe('what changed, on the cards', () => {
+  const at = (id: string, over: Partial<Orchestra> = {}): Orchestra => ({
+    id,
+    name: id,
+    folder: 'V:/work/shop',
+    look: 0,
+    state: 'running',
+    jobs: [],
+    chat: [],
+    ...over,
+  });
+  const job = (id: string) => ({ id, title: 'Sửa', after: [], state: 'run' as const, tail: [] });
+  const total = (id: string, jobId: string, added: number) => ({
+    id,
+    jobId,
+    added,
+    removed: 1,
+    files: 2,
+    worktree: `agent-${jobId}`,
+    branch: `b-${jobId}`,
+  });
+
+  it('gives a job its numbers and worktree, and a project the sum without the list', () => {
+    const groups = build({
+      conductors: [
+        at('h', { role: 'lead' }),
+        at('p', { parent: 'h' }),
+        at('w', { role: 'worker', parent: 'p', jobs: [job('j1'), job('j2')] }),
+      ],
+      totals: [total('w', 'j1', 100), total('w', 'j2', 33)],
+    });
+    const changes = new Map(
+      facesIn(groups.flatMap((group) => group.items)).map((face) => [face.id, face.changes]),
+    );
+    expect(changes.get('job:w:j1')).toBe('+100 −1 · 2 file · agent-j1');
+    expect(changes.get('conductor:w')).toBe('+133 −2 · 4 file');
+    expect(changes.get('conductor:p')).toBe('+133 −2 · 4 file');
+    expect(changes.get('conductor:h')).toBeUndefined();
   });
 });

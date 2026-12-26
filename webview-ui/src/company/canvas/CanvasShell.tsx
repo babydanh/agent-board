@@ -8,7 +8,7 @@ import './canvas.css';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
-import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob,OrchestraJobTotal } from '../../../../core/src/orchestra.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import type { LaneExtra } from '../components/CompanyBoard.js';
@@ -48,6 +48,7 @@ import {
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
 import { sameCanvasState } from './canvasSame.js';
+import { ChangeTotals } from './ChangeTotals.js';
 import type { ChildAction } from './ChildCard.js';
 import { childRequest } from './childRequest.js';
 import { conductorCards } from './conductorCards.js';
@@ -142,6 +143,8 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
   const [why, setWhy] = useState<PlanReasons | null>(null);
+  const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
+  const counts = orchestras.some((one) => one.jobs.some((job) => job.branch !== undefined));
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
   const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | null>(null);
@@ -163,6 +166,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         state: drawn,
         nodes,
         conductors: told,
+        totals,
         conductorOpen:
           conductor === null || conductor === 'all'
             ? null
@@ -171,7 +175,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         awake,
         selection: { sessionId, paneId: selectedPaneId },
       }),
-    [drawn, nodes, told, conductor, unfolded, awake, sessionId, selectedPaneId],
+    [drawn, nodes, told, totals, conductor, unfolded, awake, sessionId, selectedPaneId],
   );
   const groups = useMemo(
     () =>
@@ -350,6 +354,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
 
   return (
     <FaceIdsContext value={faces}>
+      {counts && <ChangeTotals client={conductorClient} onTotals={setTotals} />}
       <div className="company-ui company-shell-root cv-shell" data-testid="company-workspace">
         <CanvasRail
           shell={shell}

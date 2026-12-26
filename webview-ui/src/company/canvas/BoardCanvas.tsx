@@ -445,6 +445,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           selected={selected}
           readOnly={props.readOnly}
           {...(waits === undefined ? {} : { waits })}
+          {...(item.face.changes === undefined ? {} : { changes: item.face.changes })}
           model={runsOn ?? null}
           note={mail}
           box={box}

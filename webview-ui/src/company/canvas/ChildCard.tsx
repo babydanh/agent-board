@@ -68,6 +68,8 @@ interface Props {
   hue: number;
   selected: boolean;
   readOnly: boolean;
+  /** What it changed, with its worktree; absent with nothing changed. */
+  changes?: string;
   /** For whom or what a waiting one waits. */
   waits?: string;
   /** What it runs on. */
@@ -91,6 +93,7 @@ function sameCard(a: Props, b: Props): boolean {
 
 export const ChildCard = memo(function ChildCard(props: Props) {
   const { job, name, hue, selected, readOnly, waits, model, note, box, onOpen, onAct } = props;
+  const { changes } = props;
   const [state, setState] = useState({ busy: false, error: '', at: job.state });
   // Why it did not go is old news once the child has moved on.
   const error = state.at === job.state ? state.error : '';
@@ -118,7 +121,7 @@ export const ChildCard = memo(function ChildCard(props: Props) {
   );
   const lines = error ? [error] : linesOf(job);
   const meta = stateWords(job, waits);
-  const spoken = [name, job.title, label, waits, job.machine, job.branch, ...lines]
+  const spoken = [name, job.title, label, waits, job.machine, job.branch, changes, ...lines]
     .filter(Boolean)
     .join(', ');
   return (
@@ -183,7 +186,12 @@ export const ChildCard = memo(function ChildCard(props: Props) {
         <span className="cv-foot">
           {model !== null && <em title={note ?? undefined}>{model}</em>}
           <span>
-            {job.state === 'wait' && job.reason !== undefined ? (
+            {changes !== undefined ? (
+              <>
+                <Icon name="house" />
+                <i title={[changes, job.branch].join(' · ')}>{changes}</i>
+              </>
+            ) : job.state === 'wait' && job.reason !== undefined ? (
               // The first ground fits the card; all of them are said on hover and in the panel.
               <i title={job.reason}>{job.reason.split(' · ')[0]}</i>
             ) : job.branch === undefined ? null : (

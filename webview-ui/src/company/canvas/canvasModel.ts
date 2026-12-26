@@ -15,7 +15,7 @@ import type {
   ProjectTreeNode,
   WorkItemAssignee,
 } from '../../../../core/src/messages.js';
-import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob, OrchestraJobTotal } from '../../../../core/src/orchestra.js';
 import { latestLogLine, paneActivity } from '../agentBoard.js';
 import type { AgentMenuSubject } from '../agentMenu.js';
 import { pendingQuestionSessionIds, sleepingName } from '../agentSidebarView.js';
@@ -84,6 +84,8 @@ export interface CanvasFace {
   head?: boolean;
   /** Its level in the tree; empty for the head, absent when there is no tree. */
   tier?: string;
+  /** What its work changed: "+133 −17 · 4 file", with the worktree for one job. */
+  changes?: string;
   /** A project with workers: how many, and whether they are drawn. */
   branch?: { count: number; open: boolean };
   cloud: boolean;
@@ -155,6 +157,8 @@ export interface CanvasInput {
   /** The Project tree, cloud rows included, without the ended sessions the user cleared. */
   nodes: readonly ProjectTreeNode[];
   conductors: readonly Orchestra[];
+  /** What the jobs changed, when a page has asked. */
+  totals?: readonly OrchestraJobTotal[];
   /** Groups whose resting agents are shown too. */
   unfolded: ReadonlySet<string>;
   /** Faces that rested only a moment ago: folding them at once would move the picture under the hand. */
@@ -853,7 +857,43 @@ function foldDone(groups: readonly CanvasGroup[], unfolded: ReadonlySet<string>)
     }
 }
 
+/** Puts the change counts on the faces: a job's own, a conductor's sum with all those below. */
+function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void {
+  const { totals = [], conductors } = input;
+  if (totals.length === 0) return;
+  const parents = new Map(conductors.map((one) => [one.id, one.parent]));
+  const isHead = new Set(conductors.filter((one) => one.role === 'lead').map((one) => one.id));
+  const within = (id: string, above: string) => {
+    for (let at: string | undefined = id, step = 0; at !== undefined && step < 4; step++) {
+      if (at === above) return true;
+      at = parents.get(at);
+    }
+    return false;
+  };
+  const said = (counted: readonly OrchestraJobTotal[]) => {
+    const sum = (of: (one: OrchestraJobTotal) => number) =>
+      counted.reduce((all, one) => all + of(one), 0);
+    return `+${sum((one) => one.added)} −${sum((one) => one.removed)} · ${sum((one) => one.files)} file`;
+  };
+  for (const face of groups.flatMap((group) => [...facesIn(group.items), ...group.resting])) {
+    const { subject } = face;
+    if (subject.kind === 'job') {
+      const own = totals.find((one) => one.id === subject.id && one.jobId === subject.jobId);
+      if (own) face.changes = [said([own]), own.worktree].filter(Boolean).join(' · ');
+    } else if (subject.kind === 'conductor' && !isHead.has(subject.id)) {
+      const below = totals.filter((one) => within(one.id, subject.id));
+      if (below.length > 0) face.changes = said(below);
+    }
+  }
+}
+
 export function buildCanvas(input: CanvasInput): CanvasGroup[] {
+  const groups = arrange(input);
+  countChanges(groups, input);
+  return groups;
+}
+
+function arrange(input: CanvasInput): CanvasGroup[] {
   const { state, nodes, selection } = input;
   const asking = pendingQuestionSessionIds(state);
   const drafts = buildAgentTree(nodes).flatMap((root) => {

@@ -272,6 +272,18 @@ export interface OrchestraChanges {
   truncated: boolean;
 }
 
+/** What one job changed, in short, for its card. */
+export interface OrchestraJobTotal {
+  id: string;
+  jobId: string;
+  added: number;
+  removed: number;
+  files: number;
+  /** The name of its worktree's folder. */
+  worktree: string;
+  branch: string;
+}
+
 export interface OrchestraDiffHunk {
   /** The "@@ -1,2 +1,3 @@" line. */
   header: string;
@@ -682,6 +694,8 @@ export interface OrchestraRequests {
 /** Every topic of a feature: what 'open' takes, and what each 'push' brings. */
 export interface OrchestraTopics {
   changes: { params: { id: string; jobId: string }; push: OrchestraChanges };
+  /** Counted while a page looks, for work that moves; a job without changes is not listed. */
+  'changes.totals': { params: NoParams; push: { jobs: OrchestraJobTotal[] } };
   usage: { params: NoParams; push: OrchestraUsage };
   terminal: { params: { terminalId: string }; push: OrchestraTerminalPush };
   machines: { params: NoParams; push: OrchestraMachines };

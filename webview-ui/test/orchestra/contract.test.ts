@@ -62,6 +62,7 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'tree.diff': true,
 };
 const TOPICS: Record<keyof OrchestraTopics, true> = {
+  'changes.totals': true,
   changes: true,
   usage: true,
   terminal: true,

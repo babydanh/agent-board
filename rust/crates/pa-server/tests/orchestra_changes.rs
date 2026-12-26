@@ -249,3 +249,23 @@ async fn a_long_diff_comes_in_pages() {
     assert!(pages > 1);
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_job_with_a_worktree_is_counted_for_its_card() {
+    let lab = Lab::new().await;
+    let tree = repository(&lab);
+    write(&tree, "a.txt", "one\nTWO\nthree\n");
+    git(&tree, &["commit", "-qam", "work"]);
+    write(&tree, "loose.txt", "x\ny\n");
+    let (mut ws, job, _) = jobs(&lab).await;
+    let open = json!({ "type": "open", "topic": "changes.totals", "params": {} });
+    ask(&mut ws, "t", &open).await;
+    let pushed = until(&mut ws, |m| m["type"] == "push" && m["open"] == "t").await;
+    // The job without a worktree of its own has no changes anybody could call its own.
+    assert_eq!(
+        pushed["data"]["jobs"],
+        json!([{ "id": "o1", "jobId": job, "added": 4, "removed": 1, "files": 2,
+            "worktree": "agent-task1", "branch": BRANCH }])
+    );
+    lab.end().await;
+}

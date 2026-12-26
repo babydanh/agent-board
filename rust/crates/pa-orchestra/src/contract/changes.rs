@@ -20,6 +20,25 @@ pub struct Diff {
     pub after: Option<String>,
 }
 
+/// What one job changed, in short, for its card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobTotal {
+    pub id: String,
+    pub job_id: String,
+    pub added: u32,
+    pub removed: u32,
+    pub files: u32,
+    /// The name of its worktree's folder.
+    pub worktree: String,
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Totals {
+    pub jobs: Vec<JobTotal>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileState {

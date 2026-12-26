@@ -38,7 +38,9 @@ export const LeadCard = memo(function LeadCard(props: Props) {
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;
   const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
-  const line = unused ? 'Chưa giao việc' : resting || asks ? face.live : null;
+  // What it asks comes first; else what its work changed, else what it said last.
+  const saidLast = unused ? 'Chưa giao việc' : resting || asks ? face.live : null;
+  const line = asks ? saidLast : (face.changes ?? saidLast);
   return (
     <div
       className="cv-lead"

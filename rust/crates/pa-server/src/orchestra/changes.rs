@@ -2,12 +2,15 @@
 
 pub(super) mod git;
 mod parse;
+mod totals;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use pa_orchestra::contract::changes::{ChangedFile, Changes, Diff, FileState, Open};
+use pa_orchestra::contract::changes::{
+    ChangedFile, Changes, Diff, FileState, JobTotal, Open, Totals,
+};
 use pa_orchestra::permission::names_secret;
 use pa_orchestra::wire::Job;
 
@@ -34,11 +37,13 @@ const SECRET: &str = "Tệp bí mật, không hiển thị";
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     Arc::new(Reader {
         context: Arc::clone(context),
+        tally: totals::Tally::default(),
     })
 }
 
 struct Reader {
     context: Arc<Context>,
+    tally: totals::Tally,
 }
 
 /// Where one job's changes are.
@@ -102,6 +107,47 @@ impl Reader {
             files,
             truncated,
         })
+    }
+
+    /// One git command after the other, for what the cards show.
+    async fn totals(&self) -> Totals {
+        let orchestras = self.context.service.orchestras();
+        for (id, job, mark) in self.tally.due(&orchestras, Instant::now()) {
+            let total = self.total(&id, &job).await;
+            self.tally.keep(id, job, mark, total);
+        }
+        Totals {
+            jobs: self.tally.totals(),
+        }
+    }
+
+    async fn total(&self, id: &str, job: &str) -> Option<JobTotal> {
+        let place = self.place(id, job).await.ok().flatten()?;
+        let (files, _) = place.files(place.base.as_deref()?).await.ok()?;
+        let sum = |count: fn(&ChangedFile) -> Option<u32>| files.iter().filter_map(count).sum();
+        let folder = place.worktree.then(|| place.dir.file_name()).flatten();
+        Some(JobTotal {
+            id: id.to_owned(),
+            job_id: job.to_owned(),
+            added: sum(|f| f.added),
+            removed: sum(|f| f.removed),
+            files: u32::try_from(files.len()).unwrap_or(u32::MAX),
+            worktree: folder.map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+            branch: place.branch,
+        })
+    }
+
+    /// Follows the counts while a page is in sight.
+    async fn watch_totals(&self, push: Push) -> Result<(), String> {
+        let mut shown = None;
+        loop {
+            let totals = self.totals().await;
+            if shown.as_ref() != Some(&totals) {
+                push.send(&totals).await?;
+                shown = Some(totals);
+            }
+            tokio::time::sleep(EVERY).await;
+        }
     }
 
     async fn diff(&self, wanted: Diff) -> Answer {
@@ -213,6 +259,9 @@ impl Feature for Reader {
 
     fn open(self: Arc<Self>, request: Request, push: Push) -> Task<Result<(), String>> {
         Box::pin(async move {
+            if request.name == "changes.totals" {
+                return self.watch_totals(push).await;
+            }
             let Open { id, job_id } = request.params()?;
             let mut shown = None;
             loop {

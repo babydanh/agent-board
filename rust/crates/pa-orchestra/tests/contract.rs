@@ -85,6 +85,7 @@ fn check(name: &str, sample: &Value) {
         "desktop.startWithSystem" => exchange::<desktop::StartWithSystem, ()>(sample),
         "desktop.saveImage" => exchange::<desktop::SaveImage, desktop::SavedImage>(sample),
         "changes" => exchange::<changes::Open, changes::Changes>(sample),
+        "changes.totals" => exchange::<NoParams, changes::Totals>(sample),
         "usage" | "usage.refresh" => exchange::<NoParams, usage::Usage>(sample),
         "terminal" => exchange::<terminal::Named, terminal::Push>(sample),
         "machines" => exchange::<NoParams, machines::Machines>(sample),

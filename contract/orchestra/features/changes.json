@@ -60,6 +60,27 @@
           "truncated": false
         }
       ]
+    },
+    "changes.totals": {
+      "params": {},
+      "pushes": [
+        {
+          "jobs": [
+            {
+              "id": "o1",
+              "jobId": "j1",
+              "added": 133,
+              "removed": 17,
+              "files": 4,
+              "worktree": "agent-j1",
+              "branch": "orchestra/j1"
+            }
+          ]
+        },
+        {
+          "jobs": []
+        }
+      ]
     }
   }
 }
