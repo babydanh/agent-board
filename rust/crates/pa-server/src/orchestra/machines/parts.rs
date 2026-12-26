@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::cloud::{Fleet, mark, now_ms, push, push_address};
-use super::tidy::{self, Look, Tidy};
+use super::tidy::{self, Look, There, Tidy};
 
 const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
 /// Children at once, where the user set nothing.
@@ -30,6 +30,10 @@ const MOVED: &str = "Máy cũ đã tắt, chuyển sang máy này";
 const ELSEWHERE: &str = "Địa chỉ origin đã đổi từ lúc bấm Chạy";
 const LOST: &str = "Phiên trên máy đã đóng mà chưa báo xong";
 const NOWHERE: &str = "Máy đã tắt và không còn máy khác";
+const MOVED_FULL: &str = "Máy cũ đang kín, chuyển sang máy này";
+const NONE_READY: &str = "Đợi một máy sẵn sàng";
+/// What `cloud-giao` and `InstaBox` say when they refuse only for now.
+const FOR_NOW: [&str; 2] = ["May da du", "đang bị InstaBox cho nghỉ"];
 const NOT_PUSHED: &str = "Không đẩy được nhánh lên origin";
 const NOT_AGREED: &str = "Cần đồng ý đẩy nhánh mới";
 
@@ -108,11 +112,15 @@ pub(super) struct Left {
 }
 
 /// A group, by its conductor and its jobs: two conductors number their jobs alike.
-type Key = (String, Vec<String>);
+type Key = (String, Vec<String>, String);
 
 impl Part {
     fn key(&self) -> Key {
-        (self.orchestra.clone(), self.job_ids.clone())
+        (
+            self.orchestra.clone(),
+            self.job_ids.clone(),
+            self.slug.clone(),
+        )
     }
 }
 
@@ -284,11 +292,11 @@ impl Parts {
             theirs && free && *lock(&self.busy_with) != part.job_ids
         });
         let moved = found.map(|part| {
-            if part.stage == Stage::Running {
-                leave(part);
-            }
+            let left = (part.stage == Stage::Running).then(|| leave(part));
             machine.clone_into(&mut part.machine);
+            left
         });
+        let moved = moved.map(|left| all.extend(left));
         drop(all);
         self.save();
         moved.is_some()
@@ -330,12 +338,14 @@ impl Parts {
     ) -> Vec<Tidied> {
         let _one = self.polling.lock().await;
         let listing = fleet.call("readRunningTmux", json!([])).await;
-        let listing = listing.ok().map(|answer| {
+        let mut listing = listing.ok().map(|answer| {
             let machines = answer["machines"].as_array().cloned();
             machines.unwrap_or_default()
         });
-        for part in lock(&self.all).iter_mut() {
-            revive(part, wanted);
+        {
+            let mut all = lock(&self.all);
+            let stays: Vec<Part> = all.iter_mut().filter_map(|p| revive(p, wanted)).collect();
+            all.extend(stays);
         }
         self.close_left_behind(fleet, listing.as_deref()).await;
         // Running ones first: what ends now frees a place for one that waits.
@@ -346,6 +356,7 @@ impl Parts {
                 };
                 let slots = slots();
                 let before = part.clone();
+                let started_from = part.stage;
                 let found = step(fleet, &mut part, &slots, listing.as_deref(), wanted, count);
                 // Told before it is saved: a close in between repeats it, never loses it.
                 let update = found.await;
@@ -363,6 +374,10 @@ impl Parts {
                         Some(JobState::Failed) => Tidy::failed(),
                         _ => Tidy::stopped(),
                     });
+                }
+                if part.stage == Stage::Running && started_from == Stage::Waiting {
+                    // The listing was taken before this session: it holds a place all the same.
+                    count_session(listing.as_deref_mut(), &part);
                 }
                 self.put_back(part);
             }
@@ -390,8 +405,12 @@ impl Parts {
                 self.put_back(part);
                 continue;
             };
-            let there = awake(listing, &part.machine).is_some();
-            match tidy::look(fleet, &part, tidy, there).await {
+            let there = There {
+                awake: awake(listing, &part.machine).is_some(),
+                twin: twin(listing, &part.machine),
+            };
+            let save = |tidy: &Tidy| self.note(&part, tidy);
+            match tidy::look(fleet, &part, tidy, there, &save).await {
                 Look::Kept(tidy) => part.tidy = Some(tidy),
                 Look::Gone => part.tidy = None,
                 Look::Tidied => {
@@ -461,6 +480,16 @@ impl Parts {
         Some((part, count))
     }
 
+    /// Saves how far the tidying of a part got, while it is still being worked on.
+    fn note(&self, part: &Part, tidy: &Tidy) {
+        let mut all = lock(&self.all);
+        if let Some(found) = all.iter_mut().find(|one| one.key() == part.key()) {
+            found.tidy = Some(tidy.clone());
+        }
+        drop(all);
+        self.save();
+    }
+
     fn put_back(&self, part: Part) {
         let mut all = lock(&self.all);
         if let Some(found) = all.iter_mut().find(|one| one.key() == part.key()) {
@@ -472,25 +501,47 @@ impl Parts {
     }
 }
 
+/// The record of a folder that stays on its machine while its part goes on under a new name. No
+/// jobs: it is never started, and nothing of it is ever removed by the app.
+fn left(part: &Part, tidy: Tidy) -> Part {
+    Part {
+        job_ids: Vec::new(),
+        stage: Stage::Over,
+        left_behind: Vec::new(),
+        reachable: false,
+        tidy: Some(Tidy {
+            done: false,
+            ..tidy
+        }),
+        ..part.clone()
+    }
+}
+
 /// Its running session is left where it is, and the part waits again under a new name.
-fn leave(part: &mut Part) {
+fn leave(part: &mut Part) -> Part {
+    let stays = left(part, Tidy::stopped());
     let session = (part.machine.clone(), part.slug.clone());
     part.left_behind.push(session);
     part.stage = Stage::Waiting;
     part.slug.push_str("-r");
     part.offset = 0;
     part.silent = false;
+    stays
 }
 
-/// A part that is over and wanted again starts anew, under a new name: the old folder is there.
-fn revive(part: &mut Part, wanted: &(dyn Fn(&str, &str) -> Wanted + Sync)) {
+/// A part that is over and wanted again starts anew, under a new name: the old folder is there,
+/// and stays listed.
+fn revive(part: &mut Part, wanted: &(dyn Fn(&str, &str) -> Wanted + Sync)) -> Option<Part> {
     let mut jobs = part.job_ids.iter();
-    if part.stage == Stage::Over && jobs.any(|job| wanted(&part.orchestra, job) == Wanted::Go) {
-        part.stage = Stage::Waiting;
-        part.slug.push_str("-r");
-        part.offset = 0;
-        part.tidy = None;
+    if part.stage != Stage::Over || !jobs.any(|job| wanted(&part.orchestra, job) == Wanted::Go) {
+        return None;
     }
+    let tidy = part.tidy.take();
+    let stays = tidy.map(|tidy| left(part, tidy));
+    part.stage = Stage::Waiting;
+    part.slug.push_str("-r");
+    part.offset = 0;
+    stays
 }
 
 fn running_on(parts: &[Part], machine: &str) -> u32 {
@@ -631,6 +682,52 @@ fn said(line: &str) -> Option<String> {
     (!shown.trim().is_empty()).then_some(shown)
 }
 
+/// Whether two accounts have a machine of this name.
+fn twin(listing: &[Value], name: &str) -> bool {
+    let mut theirs = listing.iter().filter(|e| e["agent_id"] == name);
+    theirs.any(|e| e["twin"] == true)
+}
+
+fn full(listing: &[Value], machine: &str) -> bool {
+    awake(listing, machine).is_some_and(|e| sessions(e) >= MACHINE_SESSIONS)
+}
+
+/// The listing with one more session on the machine of a part that just started.
+fn count_session(listing: Option<&mut [Value]>, part: &Part) {
+    let mut entries = listing.into_iter().flatten();
+    let entry = entries.find(|e| e["agent_id"] == part.machine.as_str());
+    let tmux = entry.and_then(|e| e["tmux"].as_array_mut());
+    let Some(tmux) = tmux else { return };
+    if !tmux.iter().any(|one| one["name"] == part.slug.as_str()) {
+        tmux.push(json!({ "name": part.slug }));
+    }
+}
+
+/// A switched-on machine with a place that lacks nothing for this repository; a sleeping one is
+/// taken for ready.
+async fn other_ready(
+    fleet: &dyn Fleet,
+    part: &Part,
+    slots: &[Slot],
+    listing: &[Value],
+) -> Option<String> {
+    let names = listing.iter().filter_map(|e| e["agent_id"].as_str());
+    for name in names {
+        let skip = name == part.machine || !slot(slots, name).on;
+        if skip || twin(listing, name) || full(listing, name) {
+            continue;
+        }
+        if awake(listing, name).is_none() {
+            return Some(name.to_owned());
+        }
+        let said = fleet.call("readyTask", json!([name, part.repo])).await;
+        if said.is_ok_and(|missing| missing.as_str() == Some("")) {
+            return Some(name.to_owned());
+        }
+    }
+    None
+}
+
 async fn start(
     fleet: &dyn Fleet,
     part: &mut Part,
@@ -641,26 +738,30 @@ async fn start(
     let mine = slot(slots, &part.machine);
     let mut moved = None;
     // A name two accounts have counts as off: which machine it would reach is a guess.
-    let twin = |name: &str| {
-        let mut theirs = listing.iter().filter(|e| e["agent_id"] == name);
-        theirs.any(|e| e["twin"] == true)
-    };
-    if !mine.on || twin(&part.machine) {
-        let mut others = listing.iter().filter_map(|e| e["agent_id"].as_str());
-        let Some(other) = others.find(|name| slot(slots, name).on && !twin(name)) else {
-            part.stage = Stage::Over;
-            return Some(part.update(JobState::Failed, Some(NOWHERE)));
-        };
-        other.clone_into(&mut part.machine);
-        moved = Some(MOVED);
+    let off = !mine.on || twin(listing, &part.machine);
+    if off || full(listing, &part.machine) {
+        match other_ready(fleet, part, slots, listing).await {
+            Some(other) => {
+                part.machine = other;
+                moved = Some(if off { MOVED } else { MOVED_FULL });
+            }
+            None if off => {
+                let mut names = listing.iter().filter_map(|e| e["agent_id"].as_str());
+                if names.any(|n| slot(slots, n).on && !twin(listing, n)) {
+                    return Some(part.update(JobState::Wait, Some(NONE_READY)));
+                }
+                part.stage = Stage::Over;
+                return Some(part.update(JobState::Failed, Some(NOWHERE)));
+            }
+            None => {}
+        }
     }
     // Asked for before a place is waited for, so the user can answer in time.
     if part.unlisted().is_some() {
         return Some(part.update(JobState::Wait, Some(moved.unwrap_or(NOT_AGREED))));
     }
     // After a move the count is of the old machine; the next poll counts again.
-    let full = awake(listing, &part.machine).is_some_and(|e| sessions(e) >= MACHINE_SESSIONS);
-    if moved.is_some() || count >= mine.limit || full {
+    if moved.is_some() || count >= mine.limit || full(listing, &part.machine) {
         return Some(part.update(JobState::Wait, Some(moved.unwrap_or(WAITING))));
     }
     let to = push_address(&part.dir).await;
@@ -692,6 +793,9 @@ async fn start(
             awake(list, &part.machine)
         });
         if !there.is_some_and(|entry| has_session(entry, &part.slug)) {
+            if FOR_NOW.iter().any(|words| why.contains(words)) {
+                return Some(part.update(JobState::Wait, Some(&why)));
+            }
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(&why)));
         }

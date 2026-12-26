@@ -22,6 +22,10 @@ const NO_BRANCH: &str = "Chưa thấy nhánh trả về trên origin";
 const NOT_MERGED: &str = "Chưa gộp vào nhánh đang mở";
 const ELSEWHERE: &str = "Địa chỉ origin đã đổi từ lúc bấm Chạy";
 const SILENT: &str = "Máy không trả lời, dọn sau";
+const TWIN: &str = "Hai tài khoản cùng có máy tên này, chưa dọn";
+/// `CREATE_NO_WINDOW` process creation flag (Win32): the app has no console of its own.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MACHINE_KEEPS: &str = "Máy giữ lại";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +89,8 @@ async fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
     let out = tokio::time::timeout(GIT_TIMEOUT, command.output()).await;
     let out = out.ok()?.ok().filter(|out| out.status.success())?;
     Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
@@ -95,7 +101,15 @@ async fn merged_tip(part: &Part) -> Result<String, &'static str> {
     let back = part.back();
     let tracking = format!("refs/remotes/origin/{back}");
     let refspec = format!("+refs/heads/{back}:{tracking}");
-    let fetched = git(&part.dir, &["fetch", "--quiet", "origin", &refspec]).await;
+    // FETCH_HEAD is the conductor's: it merges what it fetched last.
+    let fetch = [
+        "fetch",
+        "--quiet",
+        "--no-write-fetch-head",
+        "origin",
+        &refspec,
+    ];
+    let fetched = git(&part.dir, &fetch).await;
     fetched.ok_or(NO_BRANCH)?;
     let tip = git(&part.dir, &["rev-parse", "--verify", &tracking]).await;
     let tip = tip.ok_or(NO_BRANCH)?;
@@ -115,7 +129,12 @@ async fn delete_branch(dir: &Path, branch: &str, commit: &str) -> bool {
     let full = format!("refs/heads/{branch}");
     let lease = format!("--force-with-lease={full}:{commit}");
     let gone = format!(":{full}");
-    let pushed = git(dir, &["push", "--quiet", &lease, "origin", &gone]).await;
+    // Nothing is sent: the project's push hook has no say and no tag goes along.
+    let flags = ["--no-verify", "--no-follow-tags", "--recurse-submodules=no"];
+    let mut push = vec!["push", "--quiet"];
+    push.extend(flags);
+    push.extend([lease.as_str(), "origin", gone.as_str()]);
+    let pushed = git(dir, &push).await;
     pushed.is_some() || git(dir, &["ls-remote", "origin", &full]).await == Some(String::new())
 }
 
@@ -126,7 +145,14 @@ async fn ask(fleet: &dyn Fleet, part: &Part, commit: &str) -> Option<Value> {
 
 /// The machine's side of a done part: the commit it was removed at.
 async fn clear_machine(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy) -> Result<String, String> {
-    let tip = merged_tip(part).await?;
+    let tip = match merged_tip(part).await {
+        Ok(tip) => tip,
+        Err(why) => {
+            // Listed with its size while it waits for the merge.
+            size(fleet, part, tidy).await;
+            return Err(why.to_owned());
+        }
+    };
     let answer = ask(fleet, part, &tip).await.ok_or(SILENT)?;
     tidy.kb = answer["kb"].as_u64().unwrap_or(tidy.kb);
     if answer["done"] != true {
@@ -136,17 +162,25 @@ async fn clear_machine(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy) -> Resul
     Ok(tip)
 }
 
-async fn clear(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy, awake: bool) -> Result<(), String> {
-    let address = push_address(&part.dir).await;
-    if address.map(|address| mark(&address)).ok() != Some(part.origin.clone()) {
-        return Err(ELSEWHERE.to_owned());
+/// Asks the size once a run of the app; whether the machine says it holds nothing any more.
+async fn size(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy) -> bool {
+    if tidy.asked {
+        return false;
     }
-    let tip = match &tidy.cleaned {
-        Some(tip) => tip.clone(),
-        None if !awake => return Err(ASLEEP.to_owned()),
-        None => clear_machine(fleet, part, tidy).await?,
+    let Some(answer) = ask(fleet, part, "").await else {
+        return false;
     };
-    tidy.cleaned = Some(tip.clone());
+    let Some(kb) = answer["kb"].as_u64() else {
+        return false;
+    };
+    tidy.kb = kb;
+    tidy.asked = true;
+    // One that could not look says 0 too.
+    kb == 0 && answer["done"] == true
+}
+
+/// Removes what a done part left on origin, after its machine.
+async fn clear_origin(part: &Part, tip: String) -> Result<(), String> {
     for (branch, commit) in [(part.back(), tip), (part.branch.clone(), part.head.clone())] {
         let ours = part.listed.contains(&branch);
         if ours && !delete_branch(&part.dir, &branch, &commit).await {
@@ -158,10 +192,53 @@ async fn clear(fleet: &dyn Fleet, part: &Part, tidy: &mut Tidy, awake: bool) -> 
     Ok(())
 }
 
+async fn clear(
+    fleet: &dyn Fleet,
+    part: &Part,
+    tidy: &mut Tidy,
+    there: There,
+    save: &(dyn Fn(&Tidy) + Sync),
+) -> Result<(), String> {
+    let address = push_address(&part.dir).await;
+    if address.map(|address| mark(&address)).ok() != Some(part.origin.clone()) {
+        return Err(ELSEWHERE.to_owned());
+    }
+    let tip = match &tidy.cleaned {
+        Some(tip) => tip.clone(),
+        None if !there.awake => return Err(ASLEEP.to_owned()),
+        None => {
+            let tip = clear_machine(fleet, part, tidy).await?;
+            tidy.cleaned = Some(tip.clone());
+            // Saved first: a close right here must not forget which commit was tidied.
+            save(tidy);
+            tip
+        }
+    };
+    clear_origin(part, tip).await
+}
+
+/// What the listing says of the machine of a part.
+#[derive(Clone, Copy)]
+pub(super) struct There {
+    pub(super) awake: bool,
+    /// Two accounts have a machine of this name: which one would be asked is a guess.
+    pub(super) twin: bool,
+}
+
 /// One look at a part that is over; a sleeping machine is never woken for it.
-pub(super) async fn look(fleet: &dyn Fleet, part: &Part, mut tidy: Tidy, awake: bool) -> Look {
+pub(super) async fn look(
+    fleet: &dyn Fleet,
+    part: &Part,
+    mut tidy: Tidy,
+    there: There,
+    save: &(dyn Fn(&Tidy) + Sync),
+) -> Look {
+    if there.twin {
+        TWIN.clone_into(&mut tidy.why);
+        return Look::Kept(tidy);
+    }
     if tidy.done {
-        return match clear(fleet, part, &mut tidy, awake).await {
+        return match clear(fleet, part, &mut tidy, there, save).await {
             Ok(()) => Look::Tidied,
             Err(why) => {
                 tidy.why = why;
@@ -169,16 +246,9 @@ pub(super) async fn look(fleet: &dyn Fleet, part: &Part, mut tidy: Tidy, awake: 
             }
         };
     }
-    // Kept for good: only its size is asked, once a run of the app.
-    if !tidy.asked
-        && awake
-        && let Some(answer) = ask(fleet, part, "").await
-    {
-        let Some(kb) = answer["kb"].as_u64().filter(|kb| *kb > 0) else {
-            return Look::Gone;
-        };
-        tidy.kb = kb;
-        tidy.asked = true;
+    // Kept for good: only its size is asked.
+    if there.awake && size(fleet, part, &mut tidy).await {
+        return Look::Gone;
     }
     Look::Kept(tidy)
 }
