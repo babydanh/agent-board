@@ -38,6 +38,8 @@ import {
   sessionFaceHue,
   type SessionFaceMood,
   sessionFaceMood,
+  type SessionFaceShape,
+  sessionFaceShape,
   sessionStateLabel,
   type TreeSelection,
 } from '../projects/projectTreeView.js';
@@ -76,6 +78,10 @@ export interface CanvasFace {
   name: string;
   mood: SessionFaceMood;
   hue: number;
+  /** The shape of its role; round when not said. */
+  shape?: SessionFaceShape;
+  /** The head of all the conductors. */
+  head?: boolean;
   cloud: boolean;
   stateLabel: string;
   /** The model when it is known, else the program; null when neither is. */
@@ -414,11 +420,22 @@ export function spokenGroups<T extends { id: string }>(groups: T[], aimed: strin
   return one ? [one] : groups;
 }
 
+/** What a face's card passes on to the drawing of it. */
+export function faceLook({ shape, head, cloud }: CanvasFace) {
+  return {
+    ...(shape === undefined ? {} : { shape }),
+    ...(head ? { variant: 'head' as const } : cloud ? { variant: 'cloud' as const } : {}),
+  };
+}
+
 /** The faces' ids of a conductor and of its job. */
 export const conductorFaceId = (id: string, jobId?: string): string =>
   jobId === undefined ? `conductor:${id}` : `job:${id}:${jobId}`;
 
-function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
+export function conductorItem(
+  conductor: Orchestra,
+  open: string | null,
+): CanvasItem & { face: CanvasFace } {
   const { mood, label } = conductorMood(conductor);
   const cloud = conductor.machine !== undefined;
   const lastLine = [...conductor.chat].reverse().find((line) => line.kind !== 'job');
@@ -429,6 +446,10 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
     ...extra,
   });
   const id = conductorFaceId(conductor.id);
+  // Colour is the project's: a worker wears it, and so do its running children.
+  const hue = sessionFaceHue(
+    conductor.role === 'worker' ? (conductor.parent ?? conductor.id) : conductor.id,
+  );
   return {
     kind: 'face',
     key: id,
@@ -436,7 +457,9 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       subject: { kind: 'conductor', id: conductor.id },
       name: conductor.name,
       mood,
-      hue: sessionFaceHue(conductor.id),
+      hue,
+      shape: conductor.role === 'lead' ? 'round' : sessionFaceShape(conductor.name),
+      ...(conductor.role === 'lead' ? { head: true } : {}),
       stateLabel: label,
       model: engineName(conductor.engine ?? 'claude'),
       live: awaitsApproval(conductor)
@@ -445,7 +468,7 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
       speaks: conductor.ask !== undefined || conductor.error !== undefined,
       kids: conductor.jobs.map((job) => ({
         id: job.id,
-        hue: sessionFaceHue(conductorFaceId(conductor.id, job.id)),
+        hue,
         state: job.state,
       })),
     }),
@@ -459,7 +482,8 @@ function conductorItem(conductor: Orchestra, open: string | null): CanvasItem {
           subject: { kind: 'job', id: conductor.id, jobId: job.id },
           name: childName(conductor.id, job.id),
           mood: JOB_FACE[job.state].mood,
-          hue: sessionFaceHue(jobId),
+          hue,
+          shape: sessionFaceShape(childName(conductor.id, job.id)),
           stateLabel: JOB_FACE[job.state].label,
           model: mail(conductor, job.title),
           live: tidy(job.ask?.text ?? job.tail.at(-1)),

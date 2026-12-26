@@ -310,6 +310,24 @@ export function sessionFaceHue(id: string): number {
   return 30 + (((hash ^ (hash >>> 16)) >>> 0) % 300);
 }
 
+export type SessionFaceShape = 'round' | 'square' | 'arch' | 'hex' | 'drop' | 'flower';
+
+/** The shapes the usual roles of a worker take. */
+const ROLE_SHAPES: ReadonlyArray<readonly [RegExp, SessionFaceShape]> = [
+  [/^backend\b/i, 'square'],
+  [/^web\b/i, 'round'],
+  [/^app\b/i, 'arch'],
+  [/^(kiểm thử|soát)/i, 'hex'],
+];
+
+/** A worker's shape is its role's; anyone else keeps the one its name gives. */
+export function sessionFaceShape(name: string): SessionFaceShape {
+  const role = ROLE_SHAPES.find(([pattern]) => pattern.test(name));
+  if (role) return role[1];
+  const shapes: readonly SessionFaceShape[] = ['round', 'square', 'arch', 'hex', 'drop', 'flower'];
+  return shapes[sessionFaceHue(name) % shapes.length] ?? 'round';
+}
+
 /** The session or herdr pane the detail drawer shows, so the tree can point at its row. */
 export interface TreeSelection {
   readonly sessionId: string | null;

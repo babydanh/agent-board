@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import type { Box } from './canvasLayout.js';
 import type { CanvasFace } from './canvasModel.js';
+import { faceLook } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 
 interface Props {
@@ -61,7 +62,7 @@ export const LeadCard = memo(function LeadCard({ face, box, readOnly, onOpen, on
         onClick={() => onOpen(face)}
       >
         <span className="cv-figure">
-          <SessionFace mood={face.mood} hue={face.hue} />
+          <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         </span>
         <span className="cv-words">
           <span className="cv-name">{face.name}</span>
