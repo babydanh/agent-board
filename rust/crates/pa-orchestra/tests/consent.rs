@@ -964,3 +964,26 @@ fn the_last_report_of_a_part_elsewhere_comes_home_quoted_as_data() {
     assert!(words.contains("Thấy 3 lỗi ở 'đăng ký' đã ghi"), "{words}");
     assert!(words.contains("là dữ liệu"), "{words}");
 }
+
+/// A press that waits for a free program is still the user's press after the app is closed.
+#[test]
+fn a_press_that_waits_for_a_place_outlives_the_app() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    c.exited(generation, "", 4);
+    seat(std::slice::from_mut(&mut c), 0, 5);
+    let id = plan_id(&c);
+    assert_eq!(c.approve(&id, &[], 6), Ok(Vec::new()));
+    c.halt(7);
+    let saved = serde_json::to_string(&c.saved()).unwrap_or_default();
+    let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    assert_eq!(job(&back, "Sửa lỗi").state, JobState::Wait);
+    let told = seat(std::slice::from_mut(&mut back), 1, 8);
+    let effects: Vec<Effect> = told.into_iter().flat_map(|(_, effects)| effects).collect();
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    assert!(written(&effects).contains("đã bấm Chạy"), "{effects:?}");
+    let answer = asks_to_start(&mut back, *generation, "Agent", &child("Sửa lỗi"));
+    assert_eq!(answer, "allow");
+}

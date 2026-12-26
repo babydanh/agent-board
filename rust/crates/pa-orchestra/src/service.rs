@@ -215,6 +215,8 @@ impl Service {
         *lock(&service.tasks) = tasks;
         // Reports of work the last run of the app cut off.
         service.settle(&mut lock(&service.state));
+        // What waited for a place when the app closed.
+        service.hand_out_again();
         Ok(service)
     }
 

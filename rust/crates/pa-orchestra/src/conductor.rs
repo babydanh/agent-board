@@ -147,6 +147,8 @@ pub struct Saved {
     inbox: Vec<Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<Work>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<consent::Waiting>,
     /// Its repositories; without it, not looked for yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     apps: Option<Vec<App>>,
@@ -268,6 +270,7 @@ impl Conductor {
             below: None,
             inbox: Vec::new(),
             doing: None,
+            waiting: None,
         })
     }
 
@@ -403,12 +406,15 @@ impl Conductor {
             let parts = plan.iter().flat_map(|plan| &plan.parts);
             parts.into_iter().any(|part| part.job_id == id)
         };
+        let (queued, consent) = saved.waiting.unwrap_or_default().restore(plan.clone());
+        let pressed = !queued.is_empty();
         let jobs = saved.jobs.into_iter().map(|mut job| {
             // What runs on another machine goes on without this app, and a part of the plan that
             // waits for the press still waits.
             if job.machine.is_none()
                 && job.to.is_none()
                 && !waits(&job.id)
+                && !(pressed && job.state == JobState::Wait)
                 && matches!(job.state, JobState::Wait | JobState::Run | JobState::Ask)
             {
                 job.state = JobState::Stopped;
@@ -440,7 +446,7 @@ impl Conductor {
             signed_out: false,
             process: None,
             generation: 0,
-            queued: Vec::new(),
+            queued,
             version: 1,
             saved_version: 1,
             repository: None,
@@ -451,7 +457,7 @@ impl Conductor {
             history,
             model: saved.model,
             mode: saved.mode,
-            consent: consent::Consent::waiting(plan),
+            consent,
             places: places::Places::default(),
             news: news::News::kept(saved.news),
             may_spawn: true,
@@ -495,6 +501,7 @@ impl Conductor {
             below: self.parent.clone().filter(|_| self.is_worker()),
             inbox: self.inbox.clone(),
             doing: self.doing.clone(),
+            waiting: self.consent.keeping(&self.queued),
         }
     }
 
@@ -987,6 +994,7 @@ impl Conductor {
         // What the user stopped needs a new press.
         self.forget_consent();
         self.news.clear();
+        self.queued.clear();
         // What waits for a machine elsewhere must not start after this.
         for job in &mut self.jobs {
             let waits = job.wire.machine.is_some() && job.wire.state == JobState::Wait;
@@ -1001,7 +1009,6 @@ impl Conductor {
     /// Ends what runs on this computer, as closing the app does; parts waiting for another
     /// machine and the user's press stay.
     pub fn halt(&mut self, now: i64) -> Vec<Effect> {
-        self.queued.clear();
         self.end_all(JobState::Stopped, now);
         let Some(process) = self.process.take() else {
             self.changed();
@@ -1028,8 +1035,8 @@ impl Conductor {
                 JobState::Wait if planned => continue,
                 JobState::Wait if self.places.held.contains(&job.wire.title) => continue,
                 JobState::Run | JobState::Ask => job.end(state, now),
-                // What was asked of it still waits for the next process.
-                JobState::Wait if job.resuming && !self.queued.is_empty() => continue,
+                // What was asked or pressed still waits for the next process.
+                JobState::Wait if !self.queued.is_empty() => continue,
                 JobState::Wait => job.end(JobState::Stopped, now),
                 _ => continue,
             }
