@@ -60,7 +60,8 @@ pub fn notes_in(said: &str) -> Option<String> {
 pub fn ask_notes_at_end() -> String {
     format!(
         "Trong câu trả lời cuối, kèm đúng một khối {FENCE} … ``` là sổ nhớ của bạn, đủ các \
-         mục sau, mỗi điều kèm ngày và nguồn; không ghi khoá, mật khẩu hay nội dung .env:\n{}",
+         mục sau, mỗi điều kèm ngày và nguồn; không ghi khoá, mật khẩu hay nội dung .env. \
+         {PROPOSE}\n{}",
         headings()
     )
 }
@@ -205,6 +206,9 @@ impl Conductor {
     }
 }
 
+const PROPOSE: &str = "Điều cả dự án nên biết (nếu có) ghi thêm mục `## Điểm chung`, mỗi điều \
+    một dòng gạch đầu dòng.";
+
 fn headings() -> String {
     let headings: Vec<String> = SECTIONS.iter().map(|one| format!("## {one}")).collect();
     headings.join("\n")
@@ -214,7 +218,7 @@ fn ask() -> String {
     format!(
         "Ghi sổ trước khi app mở phiên mới cho bạn. Trả lời đúng một khối {FENCE} … ``` với đủ \
          các mục sau, giữ nguyên văn số liệu, tên, lệnh; mỗi điều kèm ngày và nguồn (commit hay \
-         việc); không ghi khoá, mật khẩu hay nội dung .env; không làm gì khác:\n{}",
+         việc); không ghi khoá, mật khẩu hay nội dung .env; không làm gì khác. {PROPOSE}\n{}",
         headings()
     )
 }

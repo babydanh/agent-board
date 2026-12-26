@@ -22,6 +22,7 @@ mod roles;
 mod tree;
 
 use crate::accounts::{self, Chosen};
+use crate::conductor::points;
 use crate::conductor::{
     Conductor, Effect, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy, seat,
 };
@@ -168,6 +169,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The app's copies of session files, beside the conductors.
 const COPIES: &str = "sessions";
+/// Characters of a commit that name it.
+const SHORT_COMMIT: usize = 8;
 
 /// Claude Code's folder for an account: the chosen one, else its standard one.
 fn claude_home(account: Option<&str>) -> Option<PathBuf> {
@@ -704,7 +707,11 @@ impl Service {
             return true;
         }
         if let Some(notes) = lines.iter().rev().find_map(|line| notes_in(line)) {
-            return self.write_notes(worker, &notes).is_ok();
+            let written = self.write_notes(worker, &notes).is_ok();
+            if written {
+                self.take_up(&mut lock(&self.state), worker, &notes);
+            }
+            return written;
         }
         let Some((orchestra, job, machine)) = done else {
             return true;
@@ -722,6 +729,43 @@ impl Service {
         // Newest first: what is cut when the notebook is full is the oldest.
         self.write_notes(worker, &format!("{entry}\n\n{before}"))
             .is_ok()
+    }
+
+    /// Takes the points a session proposes into the notebooks of everyone above it.
+    fn take_up(&self, state: &mut State, id: &str, notes: &str) {
+        let points = points::proposed(notes);
+        let Some(conductor) = state.find(id).filter(|_| !points.is_empty()) else {
+            return;
+        };
+        let head = git::head(Path::new(conductor.folder()));
+        let commit = head.map_or_else(String::new, |head| {
+            format!(
+                ", commit {}",
+                head.chars().take(SHORT_COMMIT).collect::<String>()
+            )
+        });
+        let source = format!("{}{commit}, {}", conductor.name(), points::date(now_ms()));
+        let mut up = conductor.parent().map(str::to_owned);
+        while let Some(above) = up {
+            let file = self.notebook(&above);
+            let before = std::fs::read_to_string(&file).unwrap_or_default();
+            let text = points::take_up(&before, &points, &source);
+            if self
+                .put_notes(&above, &crate::conductor::kept_notes(&text))
+                .is_err()
+            {
+                eprintln!("[Orchestra] could not take a point up");
+            }
+            up = state
+                .find(&above)
+                .and_then(|one| one.parent().map(str::to_owned));
+        }
+    }
+
+    fn put_notes(&self, id: &str, text: &str) -> io::Result<()> {
+        let file = self.notebook(id);
+        let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+        folder.and_then(|()| crate::store::put(&file, text))
     }
 
     /// What one has noted, for the user to read; empty without notes.
@@ -1034,9 +1078,11 @@ impl Service {
             Effect::Notes { text } => {
                 self.copy_session(state, id);
                 // Small and on this disk: written where it is asked for, before the session goes.
-                let file = self.notebook(id);
-                let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
-                let written = folder.and_then(|()| crate::store::put(&file, &text));
+                let before = std::fs::read_to_string(self.notebook(id)).unwrap_or_default();
+                let written = self.put_notes(id, &points::carried(&before, &text));
+                if written.is_ok() {
+                    self.take_up(state, id, &text);
+                }
                 if let Err(error) = &written {
                     eprintln!("[Orchestra] could not save notes: {error}");
                 }

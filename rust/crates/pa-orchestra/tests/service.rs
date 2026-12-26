@@ -2014,3 +2014,49 @@ async fn going_on_with_a_workers_part_gives_it_to_the_worker_alone() {
     assert!(!told.contains("Làm tiếp"), "{told}");
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workers_common_points_go_up_to_the_project_and_the_head() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ECHO xong")).await;
+    lab.press("o1").await;
+    lab.all("a worker", |all| !workers(all).is_empty()).await;
+    let all = lab.service.orchestras();
+    let worker = workers(&all)[0].clone();
+    let project = worker.parent.clone().unwrap();
+    let head = all
+        .iter()
+        .find(|o| o.role == Some(pa_orchestra::wire::Role::Lead))
+        .unwrap()
+        .id
+        .clone();
+
+    let notes = |points: &str| {
+        let sections = [
+            "Mục tiêu",
+            "Ràng buộc",
+            "Đã quyết",
+            "Đã thử hỏng",
+            "Việc dở",
+            "Câu hỏi mở",
+        ];
+        let body: String = sections.map(|one| format!("## {one}\nkhông\n")).concat();
+        format!("```notes\n{body}## Điểm chung\n{points}\n```")
+    };
+    let first = notes("- Cổng 3101 dành cho backend\n- API_TOKEN=abc123");
+    assert!(lab.service.bring_notes(&worker.id, &[first], None));
+    // Said again in other letters: one entry, not two.
+    let again = notes("- cổng 3101  dành cho Backend");
+    assert!(lab.service.bring_notes(&worker.id, &[again], None));
+
+    for id in [&project, &head] {
+        let text = lab.service.read_notes(id).unwrap();
+        let lower = text.to_lowercase();
+        assert_eq!(lower.matches("3101").count(), 1, "{text}");
+        assert!(text.contains(&format!("nguồn: {}", worker.name)), "{text}");
+        assert!(text.contains(", 20"), "a date: {text}");
+        assert!(!text.contains("abc123"), "{text}");
+    }
+    lab.end().await;
+}

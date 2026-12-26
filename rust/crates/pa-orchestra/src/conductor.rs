@@ -24,6 +24,7 @@ mod memory;
 pub(crate) use memory::kept as kept_notes;
 pub use memory::{ask_notes_at_end, notes_in};
 mod places;
+pub(crate) mod points;
 mod watch;
 
 pub(crate) use crate::git::Worktree;
