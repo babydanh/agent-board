@@ -1095,6 +1095,7 @@ mod message_tests {
             why: String::new(),
             done: String::new(),
             check: String::new(),
+            join: String::new(),
             app: String::new(),
             to: String::new(),
         };
@@ -1129,6 +1130,7 @@ mod message_tests {
             why: String::new(),
             done: String::new(),
             check: String::new(),
+            join: String::new(),
             app: String::new(),
             to: String::new(),
         };

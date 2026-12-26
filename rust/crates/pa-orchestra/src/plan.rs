@@ -41,6 +41,8 @@ pub struct Entry {
     /// When it counts as done, and the one command that proves it.
     pub done: String,
     pub check: String,
+    /// `add` or `urgent` for work that belongs into what its worker is doing now.
+    pub join: String,
 }
 
 /// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
@@ -94,6 +96,11 @@ fn entries(block: &str) -> Vec<Entry> {
             why: why(item),
             done: line(&item["done"]),
             check: line(&item["check"]),
+            join: ["urgent", "add"]
+                .into_iter()
+                .find(|flag| item[*flag] == true)
+                .unwrap_or_default()
+                .to_owned(),
         });
     }
     plan

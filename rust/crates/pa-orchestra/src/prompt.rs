@@ -77,7 +77,9 @@ presses run, and tells you what it reports. Always name in \"files\" what a part
 that, work for a busy worker that touches nothing else runs beside it, else it waits its turn. \
 Give every part \"done\" (when it counts as done) and \"check\" (the one command whose exit code \
 proves it, or \"không\"): a plan without them comes back to you. A worker that only checks is told \
-nothing but these and the commit.
+nothing but these and the commit. For a worker that is busy now: add \"add\": true when the part \
+belongs to what it is doing (same files or API), \"urgent\": true when it cannot wait; leave both \
+out when in doubt.
 ";
 
 /// What a worker is told instead.

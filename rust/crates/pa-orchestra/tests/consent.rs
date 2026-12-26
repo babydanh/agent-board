@@ -987,3 +987,30 @@ fn a_press_that_waits_for_a_place_outlives_the_app() {
     let answer = asks_to_start(&mut back, *generation, "Agent", &child("Sửa lỗi"));
     assert_eq!(answer, "allow");
 }
+
+#[test]
+fn files_changed_on_both_sides_are_said_before_a_merge() {
+    let id = pa_os::system::random_uuid().unwrap();
+    let root = std::env::temp_dir().join(format!("pa-orchestra-both-{id}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(&root);
+        command.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+        assert!(command.args(args).status().unwrap().success());
+    };
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    write("a.txt", "1\n2\n3\n4\n5\n");
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "a"]);
+    git(&["checkout", "-qb", "side"]);
+    write("a.txt", "one\n2\n3\n4\n5\n");
+    git(&["commit", "-qam", "b"]);
+    git(&["checkout", "-q", "main"]);
+    write("a.txt", "1\n2\n3\n4\nfive\n");
+    git(&["commit", "-qam", "c"]);
+    let size = pa_orchestra::merge_size(&root, "git merge side").unwrap();
+    assert!(size.contains("Cả hai bên đã sửa: a.txt"), "{size}");
+    std::fs::remove_dir_all(root).unwrap();
+}

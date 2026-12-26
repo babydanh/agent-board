@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
-use crate::conductor::Conductor;
+use crate::conductor::{Conductor, Terms, Work, heavy_waits};
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
@@ -36,9 +36,20 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
         };
         given.insert(below.clone(), files);
         if let Some(conductor) = state.find(id) {
-            let terms = (part.done.as_str(), part.check.as_str());
+            let terms = Terms {
+                done: part.done.clone(),
+                check: part.check.clone(),
+                heavy: part.heavy,
+                join: part.join.clone(),
+            };
             conductor.set_below(&part.job_id, &below, &part.files, terms);
         }
+    }
+}
+
+fn below_queue(state: &mut State, id: &str, work: Work) {
+    if let Some(below) = state.find(id) {
+        below.queue_work(work);
     }
 }
 
@@ -66,6 +77,10 @@ fn below(
         let worker = worker.id().to_owned();
         // Elsewhere it takes no folder of this computer, so no second one is needed.
         if !here {
+            return Some(worker);
+        }
+        // Said to belong to what it is doing: no second worker is asked about.
+        if part.join == "add" {
             return Some(worker);
         }
         let taken = given.get(&worker).map(Vec::as_slice);
@@ -112,8 +127,10 @@ impl Service {
             };
             let said = report.as_deref().unwrap_or_else(|why| why);
             self.record(state.conductors[at].id(), "báo cáo", said);
-            if let Some(giver) = state.find(&work.from) {
-                giver.reported(&work.job, &name, &report, now);
+            for one in work.jobs() {
+                if let Some(giver) = state.find(&one.from) {
+                    giver.reported(&one.job, &name, &report, now);
+                }
             }
             // A full session writes its notes now; else a worker is off as soon as it has
             // reported, and its session is kept.
@@ -161,9 +178,21 @@ impl Service {
                 }
                 continue;
             };
-            if !below.holds(&due.work.from, &due.work.job) {
-                below.queue_work(due.work);
-                did = true;
+            if below.holds(&due.work.from, &due.work.job) {
+                continue;
+            }
+            did = true;
+            let (from, job, id) = (due.work.from.clone(), due.work.job.clone(), due.to);
+            match below.join_work(due.work, now) {
+                Ok(effects) => {
+                    if let Some(giver) = state.find(&from) {
+                        giver.started_below(&job, now);
+                    }
+                    for effect in effects {
+                        self.carry_out(state, &id, effect);
+                    }
+                }
+                Err(work) => below_queue(state, &id, *work),
             }
         }
         for at in 0..state.conductors.len() {
@@ -177,7 +206,7 @@ impl Service {
             for effect in effects {
                 self.carry_out(state, &id, effect);
             }
-            if folder_taken(&state.conductors, at) {
+            if folder_taken(&state.conductors, at) || heavy_waits(&state.conductors, at) {
                 continue;
             }
             let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
@@ -330,6 +359,7 @@ impl Service {
             why: String::new(),
             done: String::new(),
             check: String::new(),
+            join: String::new(),
         };
         hire(&mut state, id, &part);
         self.unsaved.notify_one();

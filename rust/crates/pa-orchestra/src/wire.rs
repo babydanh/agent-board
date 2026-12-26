@@ -194,6 +194,9 @@ pub struct PlanPart {
     /// The one command whose exit code proves it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub check: String,
+    /// `add` or `urgent`: it belongs into what its worker is doing now.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub join: String,
 }
 
 /// A plan that waits for the press.

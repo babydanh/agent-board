@@ -19,6 +19,9 @@ const REPORT_LINES: usize = 3;
 const REPORT_BYTES: usize = 2000;
 const STOPPED: &str = "Bị dừng trước khi báo";
 const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
+const ADDED: &str = "(App) Thêm vào việc đang làm, báo chung một lần khi xong cả hai:";
+const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
+    gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
 /// One piece of work from above.
@@ -33,6 +36,15 @@ pub struct Work {
     /// When it counts as done.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     done: String,
+    /// It takes long: one of these at a time on a computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    heavy: bool,
+    /// `add` or `urgent`: it may be taken into the work under way.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    join: String,
+    /// Work taken into this one, answered by the same report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also: Vec<Work>,
     /// The report was already asked for again.
     #[serde(default)]
     asked_again: bool,
@@ -50,6 +62,31 @@ pub struct Work {
     broken: bool,
 }
 
+/// What a job given below carries besides its words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Terms {
+    /// When it counts as done.
+    #[serde(default)]
+    pub done: String,
+    /// The command that proves it.
+    #[serde(default)]
+    pub check: String,
+    /// It takes long.
+    #[serde(default)]
+    pub heavy: bool,
+    /// `add` or `urgent`: taken into the work under way.
+    #[serde(default)]
+    pub join: String,
+}
+
+/// Whether the next work of `all[at]` waits for a long build that already runs here.
+#[must_use]
+pub fn heavy_waits(all: &[Conductor], at: usize) -> bool {
+    let heavy = all[at].inbox.first().is_some_and(|work| work.heavy);
+    let running = |c: &Conductor| c.doing.iter().flat_map(Work::jobs).any(|work| work.heavy);
+    heavy && all.iter().any(running)
+}
+
 /// A job given below that may start now.
 #[derive(Debug)]
 pub struct Due {
@@ -63,24 +100,22 @@ impl Work {
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
+
+    /// This one and those taken into it.
+    pub fn jobs(&self) -> impl Iterator<Item = &Work> {
+        std::iter::once(self).chain(&self.also)
+    }
 }
 
 impl Conductor {
     /// Gives a job to the conductor below named `to`; it starts after the press.
-    pub fn set_below(
-        &mut self,
-        job_id: &str,
-        to: &str,
-        files: &[String],
-        (done, check): (&str, &str),
-    ) {
+    pub(crate) fn set_below(&mut self, job_id: &str, to: &str, files: &[String], terms: Terms) {
         if let Some(job) = self.jobs.iter_mut().find(|job| job.wire.id == job_id) {
             job.wire.to = Some(to.to_owned());
             self.files_below.insert(job_id.to_owned(), files.to_vec());
-            if !done.is_empty() || !check.is_empty() {
-                let terms = (done.to_owned(), fields::command(check));
-                self.terms.insert(job_id.to_owned(), terms);
-            }
+            let check = fields::command(&terms.check);
+            self.terms
+                .insert(job_id.to_owned(), Terms { check, ..terms });
             self.changed();
         }
     }
@@ -102,15 +137,17 @@ impl Conductor {
                 && job.wire.after.iter().all(done)
         });
         let due = waiting.filter_map(|job| {
-            let terms = self.terms.get(&job.wire.id).cloned();
-            let (done, check) = terms.unwrap_or_default();
+            let terms = self.terms.get(&job.wire.id).cloned().unwrap_or_default();
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
                 head: None,
                 broken: false,
-                done,
-                check,
+                done: terms.done,
+                check: terms.check,
+                heavy: terms.heavy,
+                join: terms.join,
+                also: Vec::new(),
                 asked_again: false,
                 files: self
                     .files_below
@@ -133,7 +170,32 @@ impl Conductor {
     #[must_use]
     pub fn holds(&self, from: &str, job: &str) -> bool {
         let same = |work: &Work| work.from == from && work.job == job;
-        self.doing.iter().chain(&self.inbox).any(same)
+        let doing = self.doing.iter().flat_map(Work::jobs);
+        doing.chain(&self.inbox).any(same)
+    }
+
+    /// Takes work into the one under way: added to it, or urgent and done first.
+    ///
+    /// # Errors
+    /// The work, back, when it has to wait its turn: nothing says it may join, or in doubt.
+    pub fn join_work(&mut self, work: Work, now: i64) -> Result<Vec<Effect>, Box<Work>> {
+        let told = self.told(&work);
+        let Some(doing) = self.doing.as_mut() else {
+            return Err(Box::new(work));
+        };
+        // One report cannot answer for two commands.
+        let same_proof = work.check.is_empty() || work.check == doing.check;
+        if work.join.is_empty() || doing.broken || !same_proof {
+            return Err(Box::new(work));
+        }
+        let words = if work.join == "urgent" { URGENT } else { ADDED };
+        let words = format!("{words}\n{told}");
+        doing.also.push(work);
+        self.changed();
+        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
+        let effects = self.deliver(line.to_string());
+        self.say(ChatBody::User { text: words }, now);
+        Ok(effects)
     }
 
     /// Queues work from above.
@@ -146,10 +208,14 @@ impl Conductor {
     pub fn take_back(&mut self, wanted: impl Fn(&Work) -> bool, now: i64) -> Vec<Effect> {
         let before = self.inbox.len();
         self.inbox.retain(&wanted);
+        if let Some(doing) = &mut self.doing {
+            doing.also.retain(&wanted);
+        }
         if before != self.inbox.len() {
             self.changed();
         }
-        if self.doing.as_ref().is_none_or(&wanted) {
+        let kept = |doing: &Work| wanted(doing) || !doing.also.is_empty();
+        if self.doing.as_ref().is_none_or(kept) {
             return Vec::new();
         }
         self.doing = None;
@@ -187,7 +253,8 @@ impl Conductor {
         if self.doing.is_none() && self.inbox.is_empty() && self.is_free() {
             return None;
         }
-        let held: Vec<&Work> = self.doing.iter().chain(&self.inbox).collect();
+        let doing = self.doing.iter().flat_map(Work::jobs);
+        let held: Vec<&Work> = doing.chain(&self.inbox).collect();
         if held.is_empty() || held.iter().any(|work| work.files.is_empty()) {
             return Some(Vec::new());
         }

@@ -76,6 +76,8 @@ export interface OrchestraPlanPart {
   done?: string;
   /** The one command whose exit code proves it. */
   check?: string;
+  /** `add` or `urgent`: it belongs into what its worker is doing now. */
+  join?: 'add' | 'urgent';
 }
 
 export type OrchestraChatItem =

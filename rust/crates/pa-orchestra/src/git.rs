@@ -166,12 +166,38 @@ pub(crate) fn coming_in(folder: &Path, name: &str) -> Option<String> {
     let count = files.len();
     let more = count.saturating_sub(MAX_NAMES);
     files.truncate(MAX_NAMES);
+    let twice = both_changed(folder, name);
     let tail = (more > 0).then(|| format!("\n… và {more} tệp nữa"));
+    let warn = (!twice.is_empty()).then(|| format!("\nCả hai bên đã sửa: {}", twice.join(", ")));
     Some(format!(
-        "Gộp {name}: {count} tệp, +{added} −{removed}\n{}{}",
+        "Gộp {name}: {count} tệp, +{added} −{removed}\n{}{}{}",
         files.join("\n"),
-        tail.unwrap_or_default()
+        tail.unwrap_or_default(),
+        warn.unwrap_or_default()
     ))
+}
+
+/// Files that `name` and what is in `folder`, uncommitted included, have both changed since they
+/// parted: compared again right before every merge.
+fn both_changed(folder: &Path, name: &str) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.current_dir(folder)
+            .arg("--no-optional-locks")
+            .args(args);
+        let out = git.output().ok().filter(|out| out.status.success())?;
+        String::from_utf8(out.stdout).ok()
+    };
+    let base = said(&["merge-base", "--end-of-options", "HEAD", name]);
+    let Some(base) = base.map(|base| base.trim().to_owned()) else {
+        return Vec::new();
+    };
+    let names = ["diff", "--name-only", "--no-renames", "--end-of-options"];
+    let changed = |to: &[&str]| said(&[&names[..], to].concat()).unwrap_or_default();
+    let (ours, theirs) = (changed(&[&base]), changed(&[&base, name]));
+    let ours: Vec<&str> = ours.lines().collect();
+    let twice = theirs.lines().filter(|file| ours.contains(file));
+    twice.take(MAX_NAMES).map(str::to_owned).collect()
 }
 
 fn branch(root: &Path) -> Option<String> {

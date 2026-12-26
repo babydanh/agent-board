@@ -30,7 +30,8 @@ pub(crate) mod points;
 mod watch;
 
 pub(crate) use crate::git::Worktree;
-pub use assign::Work;
+pub(crate) use assign::Terms;
+pub use assign::{Work, heavy_waits};
 pub use places::hand_out;
 mod seats;
 pub use seats::{refuse_busy, seat};
@@ -179,7 +180,7 @@ pub struct Saved {
     files_below: BTreeMap<String, Vec<String>>,
     /// By job given below, when it counts as done and the command that proves it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    terms: BTreeMap<String, (String, String)>,
+    terms: BTreeMap<String, assign::Terms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,7 +276,7 @@ pub struct Conductor {
     apps: Option<Vec<App>>,
     /// The head's id, set by the service.
     parent: Option<String>,
-    terms: BTreeMap<String, (String, String)>,
+    terms: BTreeMap<String, assign::Terms>,
     /// What is to be sent back to the program once its turn ends.
     send_back: Option<String>,
     /// Plans sent back in a row.

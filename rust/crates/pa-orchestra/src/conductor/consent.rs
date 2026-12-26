@@ -142,6 +142,7 @@ impl Conductor {
                 why: entry.why.clone(),
                 done: entry.done.clone(),
                 check: super::fields::command(&entry.check),
+                join: entry.join.clone(),
                 app: entry.app.clone(),
                 to: entry.to.clone(),
                 home: entry.home,
