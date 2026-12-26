@@ -29,7 +29,7 @@ describe('the page of everything that waits', () => {
       createElement(NeedsPage, {
         items: needs,
         answer: (item) => createElement('button', null, `trả lời ${item.ask.id}`),
-        onRemark: () => {},
+        onRemark: () => Promise.resolve({ ok: true as const }),
       }),
     );
     for (const id of ['a1', 'a2', 'a3']) expect(html).toContain(`trả lời ${id}`);
