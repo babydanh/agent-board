@@ -106,7 +106,7 @@ export const LeadCard = memo(function LeadCard(props: Props) {
                 style={{ '--face-hue': kid.hue } as CSSProperties}
               />
             ))}
-            <em>{kids.length} con</em>
+            {face.branch === undefined && <em>{kids.length} con</em>}
           </span>
         )}
         {!readOnly && (

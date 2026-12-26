@@ -56,8 +56,8 @@ import { useMotion } from './motion.js';
 const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
 const READING_ZOOM = 0.45;
-/** Below this width of the window the camera of a phone is kept apart. */
-const NARROW_WINDOW = 640;
+/** Below this width of the window the tree stands in one column: beside the panel, three do not fit. */
+const NARROW_WINDOW = 900;
 /** Kept between an opened face and the edge of the window. */
 const REVEAL_MARGIN = 48;
 const REST_STEP = 30;

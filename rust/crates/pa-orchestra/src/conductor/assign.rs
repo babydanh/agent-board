@@ -98,6 +98,9 @@ pub(crate) struct Terms {
     /// What was checked out when a worker first started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// What was checked out there when it reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
 }
 
 /// Whether the next work of `all[at]` waits for a long build that already runs here.
@@ -541,10 +544,11 @@ impl Conductor {
 
     /// The work for this job has started below, from the commit `head`.
     pub fn started_below(&mut self, job_id: &str, head: Option<&str>, now: i64) {
-        if let Some(terms) = self.terms.get_mut(job_id)
-            && terms.head.is_none()
-        {
-            terms.head = head.map(str::to_owned);
+        if let Some(terms) = self.terms.get_mut(job_id) {
+            terms.end = None;
+            if terms.head.is_none() {
+                terms.head = head.map(str::to_owned);
+            }
         }
         let job = self.jobs.iter_mut().find(|job| job.wire.id == job_id);
         if let Some(job) = job.filter(|job| job.wire.state == JobState::Wait) {
@@ -552,6 +556,28 @@ impl Conductor {
             job.wire.started_at = Some(now);
             self.changed();
         }
+    }
+
+    /// Keeps what the one below had checked out when it reported.
+    pub(crate) fn ended_below(&mut self, job_id: &str, end: Option<String>) {
+        if let Some(terms) = self.terms.get_mut(job_id) {
+            terms.end = end;
+        }
+    }
+
+    /// Who a job was given to, its first commit and its last. `None` for one that never started
+    /// below, or that is over without a last commit: what the folder holds now is not its own.
+    pub(crate) fn span_below(&self, job_id: &str) -> Option<(&str, &str, Option<&str>)> {
+        let job = self.jobs.iter().find(|job| job.wire.id == job_id)?;
+        let terms = self.terms.get(job_id)?;
+        if job.over() && terms.end.is_none() {
+            return None;
+        }
+        Some((
+            job.wire.to.as_deref()?,
+            terms.head.as_deref()?,
+            terms.end.as_deref(),
+        ))
     }
 
     /// What was given below came back.

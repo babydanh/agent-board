@@ -53,8 +53,12 @@ struct Place {
     base: Option<String>,
     /// The job's worktree while it is there, else the project.
     dir: PathBuf,
-    /// In the worktree, what is not committed counts too.
+    /// What is checked out there is compared, and what is not committed counts too.
     worktree: bool,
+    /// The last commit, when what is checked out is not compared.
+    tip: String,
+    /// The folder is a worktree, which the card names.
+    named: bool,
 }
 
 impl Reader {
@@ -67,7 +71,7 @@ impl Reader {
             ..
         } = job
         else {
-            return Ok(None);
+            return Ok(self.below(id, &job.id));
         };
         let project = Path::new(&orchestra.folder);
         let trees = run(project, &["worktree", "list", "--porcelain"]).await?;
@@ -80,10 +84,25 @@ impl Reader {
         });
         Ok(Some(Place {
             branch: branch.clone(),
+            tip: branch.clone(),
             base,
             worktree: tree.is_some(),
+            named: tree.is_some(),
             dir: tree.unwrap_or_else(|| project.to_path_buf()),
         }))
+    }
+
+    /// A job a worker did: from the commit it started on.
+    fn below(&self, id: &str, job: &str) -> Option<Place> {
+        let work = self.context.service.work_below(id, job)?;
+        Some(Place {
+            branch: String::new(),
+            base: Some(work.from),
+            dir: PathBuf::from(work.folder),
+            worktree: work.until.is_none(),
+            tip: work.until.unwrap_or_default(),
+            named: work.own,
+        })
     }
 
     async fn changes(&self, id: &str, job: &str) -> Result<Changes, String> {
@@ -103,7 +122,7 @@ impl Reader {
         files.truncate(MAX_FILES);
         Ok(Changes {
             base: place.base.map(|base| base.chars().take(SHORT).collect()),
-            branch: Some(place.branch),
+            branch: Some(place.branch).filter(|branch| !branch.is_empty()),
             files,
             truncated,
         })
@@ -129,7 +148,7 @@ impl Reader {
         let place = self.place(id, job).await.ok().flatten()?;
         let (files, _) = place.files(place.base.as_deref()?).await.ok()?;
         let sum = |count: fn(&ChangedFile) -> Option<u32>| files.iter().filter_map(count).sum();
-        let folder = place.worktree.then(|| place.dir.file_name()).flatten();
+        let folder = place.named.then(|| place.dir.file_name()).flatten();
         Some(JobTotal {
             id: id.to_owned(),
             job_id: job.to_owned(),
@@ -192,7 +211,7 @@ impl Place {
         args.extend(options);
         args.push(base);
         if !self.worktree {
-            args.push(&self.branch);
+            args.push(&self.tip);
         }
         args.push("--");
         args.extend(paths);

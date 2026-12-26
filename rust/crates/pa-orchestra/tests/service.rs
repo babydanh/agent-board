@@ -1579,6 +1579,30 @@ fn committed(folder: &std::path::Path) {
     git(&["commit", "-q", "--allow-empty", "-m", "start"]);
 }
 
+/// The card of a worker says what it changed, though it works in the project's own folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_work_of_a_worker_is_found_from_its_start_to_its_report() {
+    let lab = busy_worker().await;
+    let job = lab.service.orchestra("o1").unwrap().jobs[0].id.clone();
+    let under_way = lab.service.work_below("o1", &job).unwrap();
+    assert_eq!((under_way.until, under_way.own), (None, false));
+    lab.end().await;
+
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    lab.tell("o1", planning("Web", "ECHO xong")).await;
+    lab.press("o1").await;
+    lab.all("its report", |all| reported(all, "o1", "xong"))
+        .await;
+    let job = lab.service.orchestra("o1").unwrap().jobs[0].id.clone();
+    let over = lab.service.work_below("o1", &job).unwrap();
+    // Nothing it does later counts for this job.
+    assert_eq!(over.until.as_deref(), Some(over.from.as_str()));
+    lab.end().await;
+}
+
 /// A project whose worker `Web` waits for an answer while it works on `src/a.ts`.
 async fn busy_worker() -> Lab {
     let lab = Lab::new(LONG).await;

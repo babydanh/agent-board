@@ -869,6 +869,24 @@ describe('what changed, on the cards', () => {
     expect(changes.get('conductor:h')).toBeUndefined();
   });
 
+  it('gives a worker the numbers of the work it was given last', () => {
+    const given = (id: string) => ({ ...job(id), to: 'w' });
+    const groups = build({
+      conductors: [
+        at('p', { jobs: [given('j1'), given('j2')] }),
+        at('w', { role: 'worker', parent: 'p' }),
+      ],
+      totals: [
+        { ...total('p', 'j1', 100), worktree: '' },
+        { ...total('p', 'j2', 33), worktree: '' },
+      ],
+    });
+    const faces = facesIn(groups.flatMap((group) => group.items));
+    const changes = (id: string) => faces.find((face) => face.id === id)?.changes;
+    expect(changes('conductor:w')).toBe('+33 −1 · 2 file');
+    expect(changes('conductor:p')).toBe('+133 −2 · 4 file');
+  });
+
   it('says when old numbers of a silent machine were counted, never zero for them', () => {
     const at5 = new Date().setHours(9, 5, 0, 0);
     const groups = build({

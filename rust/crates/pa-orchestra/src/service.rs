@@ -118,6 +118,19 @@ impl std::fmt::Debug for Placer {
     }
 }
 
+/// The span of a job a worker did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkBelow {
+    /// Where the worker works.
+    pub folder: String,
+    /// It is a worktree of the worker's own.
+    pub own: bool,
+    /// The commit it started from.
+    pub from: String,
+    /// The commit it reported on; `None` while it works.
+    pub until: Option<String>,
+}
+
 /// The conductors of one app. Lives until [`Service::shutdown`]: its timer and saver hold it.
 #[derive(Debug)]
 pub struct Service {
@@ -937,6 +950,21 @@ impl Service {
             folder.and_then(|()| crate::store::put(&file, &text))
         };
         done.map_err(|_| NOTES_NOT_SAVED.to_owned())
+    }
+
+    /// Where the changes of a job are that a worker did in a folder of its own or its project's.
+    #[must_use]
+    pub fn work_below(&self, id: &str, job: &str) -> Option<WorkBelow> {
+        let state = lock(&self.state);
+        let giver = state.conductors.iter().find(|one| one.id() == id)?;
+        let (to, from, until) = giver.span_below(job)?;
+        let worker = state.conductors.iter().find(|one| one.id() == to)?;
+        Some(WorkBelow {
+            folder: worker.folder().to_owned(),
+            own: worker.worktree().is_some(),
+            from: from.to_owned(),
+            until: until.map(str::to_owned),
+        })
     }
 
     /// Keeps what was counted of a job's changes on this computer.

@@ -877,6 +877,15 @@ function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void 
     }
     return false;
   };
+  // The newest work handed to a worker: its card is about that, not about all it ever did.
+  const givenLast = (worker: string) => {
+    const given = conductors.flatMap((giver) =>
+      giver.jobs.filter((job) => job.to === worker).map((job) => ({ id: giver.id, job: job.id })),
+    );
+    return given
+      .map(({ id, job }) => totals.find((one) => one.id === id && one.jobId === job))
+      .findLast((one) => one !== undefined);
+  };
   const said = (counted: readonly OrchestraJobTotal[]) => {
     const sum = (of: (one: OrchestraJobTotal) => number) =>
       counted.reduce((all, one) => all + of(one), 0);
@@ -898,7 +907,9 @@ function countChanges(groups: readonly CanvasGroup[], input: CanvasInput): void 
       if (own) face.changes = [said([own]), own.worktree].filter(Boolean).join(' · ');
     } else if (subject.kind === 'conductor' && !isHead.has(subject.id)) {
       const below = totals.filter((one) => within(one.id, subject.id));
-      if (below.length > 0) face.changes = said(below);
+      const last = givenLast(subject.id);
+      if (last) face.changes = [said([last]), last.worktree].filter(Boolean).join(' · ');
+      else if (below.length > 0) face.changes = said(below);
     }
   }
 }

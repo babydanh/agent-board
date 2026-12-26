@@ -141,5 +141,9 @@ describe('a card of the one tree', () => {
     expect(html).toContain('3 thợ');
     expect(html).toContain('aria-expanded="false"');
     expect(card({})).not.toContain(' thợ<');
+    // The workers are counted once: two numbers do not fit in one row.
+    const kids = [{ id: 'j1', hue: 1, state: 'run' as const }];
+    expect(card({ kids })).toContain('1 con</em>');
+    expect(card({ kids, branch: { count: 3, open: false } })).not.toContain('</em>');
   });
 });

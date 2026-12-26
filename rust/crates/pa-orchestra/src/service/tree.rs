@@ -59,6 +59,7 @@ fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
         heavy: part.heavy,
         join: part.join.clone(),
         head: None,
+        end: None,
     }
 }
 
@@ -187,8 +188,10 @@ impl Service {
             };
             let said = report.as_deref().unwrap_or_else(|why| why);
             self.record(state.conductors[at].id(), "báo cáo", said);
+            let end = crate::git::head(state.conductors[at].folder().as_ref());
             for one in work.jobs() {
                 if let Some(giver) = state.find(&one.from) {
+                    giver.ended_below(&one.job, end.clone());
                     giver.reported(&one.job, &name, &report, now);
                 }
             }

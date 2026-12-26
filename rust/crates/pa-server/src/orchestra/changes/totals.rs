@@ -20,12 +20,18 @@ struct Counted {
 #[derive(Default)]
 pub(super) struct Tally(Mutex<HashMap<(String, String), Counted>>);
 
-/// What shows that a job did something since it was counted: its state and its last line.
-fn mark(job: &Job) -> String {
+/// What shows that a job did something since it was counted: its state and its last line, and for
+/// one given below how much its worker has said.
+fn mark(job: &Job, orchestras: &[Orchestra]) -> String {
+    let worker = orchestras
+        .iter()
+        .find(|one| Some(&one.id) == job.to.as_ref());
+    let said = worker.and_then(|one| one.chat.last());
     format!(
-        "{:?}|{}",
+        "{:?}|{}|{}",
         job.state,
-        job.tail.last().map_or("", String::as_str)
+        job.tail.last().map_or("", String::as_str),
+        said.map_or("", |item| item.id.as_str())
     )
 }
 
@@ -38,7 +44,7 @@ fn due(counted: Option<(&str, Instant)>, running: bool, mark: &str, now: Instant
 }
 
 impl Tally {
-    /// The jobs of `orchestras` with a worktree here that are to be counted now.
+    /// The jobs of `orchestras` with files of their own here that are to be counted now.
     pub(super) fn due(
         &self,
         orchestras: &[Orchestra],
@@ -48,10 +54,11 @@ impl Tally {
         let jobs = orchestras
             .iter()
             .flat_map(|o| o.jobs.iter().map(move |job| (o, job)));
-        jobs.filter(|(_, job)| job.branch.is_some() && job.machine.is_none())
+        let here = |job: &Job| (job.branch.is_some() || job.to.is_some()) && job.machine.is_none();
+        jobs.filter(|(_, job)| here(job))
             .filter_map(|(o, job)| {
                 let key = (o.id.clone(), job.id.clone());
-                let mark = mark(job);
+                let mark = mark(job, orchestras);
                 let last = counted.get(&key).map(|c| (c.mark.as_str(), c.at));
                 let running = matches!(job.state, JobState::Run | JobState::Ask);
                 due(last, running, &mark, now).then_some((key.0, key.1, mark))
@@ -123,6 +130,34 @@ mod tests {
         // Nothing new: nothing to count. Its last step is counted once it ended.
         assert!(!due(Some(("a", at(0))), true, "a", at(60)));
         assert!(due(Some(("a", at(0))), false, "done", at(60)));
+    }
+
+    #[test]
+    fn a_job_given_below_is_counted_again_when_its_worker_said_something() {
+        let all = |said: &[&str]| -> Vec<Orchestra> {
+            let chat: Vec<_> = said
+                .iter()
+                .map(
+                    |text| serde_json::json!({ "id": text, "at": 1, "kind": "text", "text": text }),
+                )
+                .collect();
+            serde_json::from_value(serde_json::json!([
+                { "id": "o1", "name": "n", "folder": "/x", "look": 0, "state": "idle", "chat": [],
+                    "jobs": [{ "id": "j1", "title": "t", "after": [], "state": "run", "tail": [], "to": "w" }] },
+                { "id": "w", "name": "w", "folder": "/x", "look": 0, "state": "running",
+                    "chat": chat, "jobs": [] },
+            ]))
+            .expect("orchestras")
+        };
+        let tally = Tally::default();
+        let now = Instant::now();
+        let first = tally.due(&all(&["a"]), now);
+        assert_eq!(first.len(), 1);
+        let (id, job, mark) = first[0].clone();
+        tally.keep(id, job, mark, None);
+        let later = Instant::now() + RECOUNT;
+        assert!(tally.due(&all(&["a"]), later).is_empty());
+        assert_eq!(tally.due(&all(&["a", "b"]), later).len(), 1);
     }
 
     #[test]

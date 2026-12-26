@@ -2122,6 +2122,11 @@
   background: var(--color-panel);
   border-radius: 8px;
 }
+.cv-lead-foot .cv-branch {
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
 .cv-power {
   color: var(--color-status-success);
 }

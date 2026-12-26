@@ -29,6 +29,16 @@ describe('the machines', () => {
   });
 });
 
+it('counts the workers at work, not the project that waits for them', () => {
+  const orchestras = [
+    { id: 'head', role: 'lead', jobs: [{ ...job('a', 'run'), to: 'p' }] },
+    { id: 'p', jobs: [{ ...job('b', 'run'), to: 'w' }] },
+    { id: 'w', role: 'worker', jobs: [] },
+  ] as unknown as Orchestra[];
+  const [home] = machineRows([{ machine: '', on: true, limit: 3 }], orchestras);
+  expect(home.running).toBe(1);
+});
+
 describe('a part on a machine that says nothing', () => {
   it('can be moved, and says it is unknown', () => {
     const lost = { ...job('a', 'run', 'danh3'), reason: 'Chưa rõ: máy đang im lặng' };

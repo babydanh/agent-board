@@ -18,10 +18,12 @@ export function machineRows(
   slots: readonly OrchestraMachineSlot[],
   orchestras: readonly Orchestra[],
 ): MachineRow[] {
+  // Work handed to a project runs as its workers' jobs: those are counted.
+  const projects = new Set(orchestras.filter((o) => o.role !== 'worker').map((o) => o.id));
   return slots.map((slot) => {
     const here = orchestras.flatMap((one) =>
       one.jobs
-        .filter((job) => (job.machine ?? '') === slot.machine)
+        .filter((job) => (job.machine ?? '') === slot.machine && !projects.has(job.to ?? ''))
         .map((job) => ({ id: one.id, job })),
     );
     return {
