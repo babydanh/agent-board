@@ -764,18 +764,29 @@ impl Service {
         if state.conductors[at].is_lead() && under {
             return Err(HEAD_HAS_PROJECTS.to_owned());
         }
+        // What it was to do for those above is over.
+        let crew = tree::crew_of(&state, id).into_iter();
+        let going: Vec<String> = crew
+            .map(|at| state.conductors[at].id().to_owned())
+            .chain([id.to_owned()])
+            .collect();
+        tree::end_jobs_of(&mut state, &going);
         // A project's workers go with it.
         for at in tree::crew_of(&state, id).into_iter().rev() {
             let worker = state.conductors.remove(at);
+            state.left.extend(tree::worktree_of(&worker));
             let ending = state.processes.remove(worker.id()).map(Handle::into_task);
             state.ending.extend(ending);
         }
         let at = state.conductors.iter().position(|c| c.id() == id);
         let gone = state.conductors.remove(at.ok_or(NO_CONDUCTOR)?);
         state.removed.push(id.to_owned());
+        self.settle(&mut state);
+        self.share_places(&mut state);
         let excess = state.removed.len().saturating_sub(MAX_LEFT);
         state.removed.drain(..excess);
         state.left.extend(made_by(&gone));
+        state.left.extend(tree::worktree_of(&gone));
         let excess = state.left.len().saturating_sub(MAX_LEFT);
         state.left.drain(..excess);
         state.ending.retain(|task| !task.is_finished());
@@ -978,9 +989,10 @@ impl Service {
                 account: conductor.account_dir().map(str::to_owned),
             },
         };
-        let (mut prompt, denied) = conductor.brief();
+        let (prompt, denied) = conductor.brief();
+        let mut added = String::new();
         if let Some(rules) = tree::rules_over(state, id) {
-            prompt = format!("{prompt}\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
+            added = format!("\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
         }
         let conductor = state.find(id)?;
         // Its own notebook, and for a worker the project's.
@@ -989,7 +1001,7 @@ impl Service {
             let text = std::fs::read_to_string(self.notebook(one)).unwrap_or_default();
             if !text.is_empty() {
                 let whose = if at == 0 { NOTES_OWN } else { NOTES_PROJECT };
-                prompt = format!("{prompt}\n\n# {whose}\n{text}");
+                added = format!("{added}\n\n# {whose}\n{text}");
             }
         }
         let mut extra_args = self.config.extra_args.clone();
@@ -1005,6 +1017,8 @@ impl Service {
             extra_args,
             tools: conductor.tools().map(<[String]>::to_vec),
             prompt,
+            added,
+            worktree: conductor.worktree().cloned(),
             denied,
         };
         // One process per conversation: the new one waits for the end of the old one.

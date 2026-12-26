@@ -16,6 +16,7 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::git::{self, Worktree};
 use crate::lines::read_lines;
 use crate::omp::{self, Translator};
 use crate::{permission, prompt, store};
@@ -31,6 +32,7 @@ const DRAIN: Duration = Duration::from_secs(1);
 /// How long a new process waits for the end of the one before it.
 const PREVIOUS: Duration = Duration::from_secs(10);
 
+const NO_WORKTREE: &str = "Không tạo được thư mục làm việc riêng cho thợ này";
 const NO_FOLDER: &str = "Không thấy thư mục dự án";
 const NO_PROGRAM: &str = "Không tìm thấy Claude Code trên máy";
 
@@ -97,6 +99,10 @@ pub struct Launch {
     pub tools: Option<Vec<String>>,
     /// What Claude Code is told on top of its own instructions.
     pub prompt: String,
+    /// What the user forbids and what was noted: for either engine, after its instructions.
+    pub added: String,
+    /// The worktree to make or bring up to date before the start.
+    pub worktree: Option<Worktree>,
     /// Tools it does not get at all.
     pub denied: Option<&'static str>,
 }
@@ -205,6 +211,11 @@ async fn run(
 }
 
 async fn spawn(launch: Launch) -> Result<Spawned, String> {
+    if let Some(tree) = &launch.worktree
+        && !git::prepare_worktree(tree, &launch.folder).await
+    {
+        return Err(NO_WORKTREE.to_owned());
+    }
     if !tokio::fs::metadata(&launch.folder)
         .await
         .is_ok_and(|m| m.is_dir())
@@ -230,7 +241,10 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
         Program::Claude { program, account } => {
             let mut command = Command::new(program);
             let tools = launch.tools.as_deref();
-            let args = arguments(resume, tools, &launch.prompt, launch.denied);
+            let args = {
+                let prompt = format!("{}{}", launch.prompt, launch.added);
+                arguments(resume, tools, &prompt, launch.denied)
+            };
             let args = args.map_err(|error| error.to_string())?;
             command.args(args).args(&launch.extra_args);
             if let Some(model) = &launch.model {
@@ -265,7 +279,8 @@ async fn command_line(launch: &Launch) -> Result<Command, String> {
                 .arg(gate)
                 .arg("--config")
                 .arg(settings)
-                .args(["--append-system-prompt", prompt::CONDUCTOR_OMP]);
+                .arg("--append-system-prompt")
+                .arg(format!("{}{}", prompt::CONDUCTOR_OMP, launch.added));
             if let Some(session) = resume {
                 command.args(["--resume", session]);
             }
@@ -476,6 +491,8 @@ mod tests {
                 extra_args: Vec::new(),
                 tools: None,
                 prompt: String::new(),
+                added: String::new(),
+                worktree: None,
                 denied: None,
             };
             let command = command_line(&launch)
@@ -505,6 +522,8 @@ mod tests {
                 extra_args: Vec::new(),
                 tools: None,
                 prompt: String::new(),
+                added: String::new(),
+                worktree: None,
                 denied: None,
             };
             let command = command_line(&launch)

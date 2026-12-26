@@ -16,6 +16,7 @@ const REPORT_LINES: usize = 3;
 /// Bytes of a report the conductor above is told.
 const REPORT_BYTES: usize = 2000;
 const STOPPED: &str = "Bị dừng trước khi báo";
+const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
 const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
 /// One piece of work from above.
@@ -33,6 +34,9 @@ pub struct Work {
     /// What was checked out when a worker started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     head: Option<String>,
+    /// Stopped under way: whatever was said so far is no report.
+    #[serde(default)]
+    broken: bool,
 }
 
 /// A job given below that may start now.
@@ -74,6 +78,7 @@ impl Conductor {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
                 head: None,
+                broken: false,
                 files: self
                     .files_below
                     .get(&job.wire.id)
@@ -154,7 +159,10 @@ impl Conductor {
         let mut work = self.inbox.remove(0);
         // To tell afterwards whether it committed anything.
         if self.is_worker() && !self.is_checker() {
-            work.head = crate::git::head(Path::new(&self.folder));
+            // A worktree not made yet starts from what its repository has checked out.
+            let repository = self.worktree().map(|tree| tree.repository.as_str());
+            work.head = crate::git::head(Path::new(&self.folder))
+                .or_else(|| repository.and_then(|at| crate::git::head(Path::new(at))));
         }
         self.doing = Some(work.clone());
         self.error = None;
@@ -194,7 +202,9 @@ impl Conductor {
             ChatBody::Text { text } => Some(text.clone()),
             _ => None,
         });
-        let mut report = words.ok_or_else(|| STOPPED.to_owned());
+        let mut report = words
+            .filter(|_| !work.broken)
+            .ok_or_else(|| STOPPED.to_owned());
         // Its word that it is done is not enough: the commit is looked for.
         let before = work.head.as_deref();
         let none = before
@@ -203,7 +213,68 @@ impl Conductor {
             words.push('\n');
             words.push_str(NO_COMMIT);
         }
+        // Work in a worktree of its own is nowhere until it is merged.
+        if let (Some(tree), Ok(words)) = (self.worktree(), &mut report) {
+            let (branch, at) = (&tree.branch, &self.folder);
+            *words = format!("{words}\n(App: Nhánh {branch} ở {at}: cần gộp vào dự án)");
+        }
         Some((work, report))
+    }
+
+    /// Work from above is under way, its report not taken yet.
+    pub(super) fn works(&self) -> bool {
+        self.doing.is_some()
+    }
+
+    pub(super) fn inbox_empty(&self) -> bool {
+        self.inbox.is_empty()
+    }
+
+    /// What is under way is cut off.
+    pub(super) fn work_broken(&mut self) {
+        if let Some(work) = &mut self.doing {
+            work.broken = true;
+        }
+    }
+
+    /// Whether it holds work it may change files with, in `folder`.
+    pub(crate) fn writes_in(&self, folder: &str) -> bool {
+        self.doing.is_some() && !self.is_checker() && self.folder == folder
+    }
+
+    /// The jobs given to `below` that are not over.
+    pub(crate) fn open_jobs_to(&self, below: &str) -> Vec<String> {
+        let theirs = |j: &&crate::job::Entry| j.wire.to.as_deref() == Some(below) && !j.over();
+        let open = self.jobs.iter().filter(theirs);
+        open.map(|job| job.wire.id.clone()).collect()
+    }
+
+    /// Ends what waits for a job that did not end well; `true` when anything did.
+    pub(crate) fn give_up_after(&mut self, now: i64) -> bool {
+        let lost = |job: &crate::job::Entry| {
+            matches!(job.wire.state, JobState::Failed | JobState::Stopped)
+        };
+        let lost: Vec<String> = self
+            .jobs
+            .iter()
+            .filter(|j| lost(j))
+            .map(|j| j.wire.id.clone())
+            .collect();
+        let mut any = false;
+        for job in &mut self.jobs {
+            let stuck = job.wire.to.is_some()
+                && job.wire.state == JobState::Wait
+                && job.wire.after.iter().any(|id| lost.contains(id));
+            if stuck {
+                job.log(LogKind::Text, LOST_BEFORE, now);
+                job.end(JobState::Stopped, now);
+                any = true;
+            }
+        }
+        if any {
+            self.changed();
+        }
+        any
     }
 
     /// The work for this job has started below.

@@ -121,6 +121,15 @@ impl Conductor {
             self.changed();
             return Ok(Vec::new());
         }
+        // Given below: it is sent down again, not run here beside them.
+        if job.wire.to.is_some() {
+            job.wire.state = JobState::Wait;
+            job.wire.ended_at = None;
+            job.wire.error = None;
+            job.log(LogKind::User, "Làm tiếp", now);
+            self.changed();
+            return Ok(Vec::new());
+        }
         let title = job.wire.title.clone();
         let mut words = going_on(&title, job.task.as_deref(), job.wire.branch.as_deref());
         if home {

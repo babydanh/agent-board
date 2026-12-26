@@ -24,6 +24,7 @@ mod memory;
 pub(crate) use memory::kept as kept_notes;
 mod places;
 
+pub(crate) use crate::git::Worktree;
 pub use assign::Work;
 pub use places::hand_out;
 mod seats;
@@ -168,6 +169,8 @@ pub struct Saved {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files_below: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    tree: Option<Worktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waiting: Option<consent::Waiting>,
@@ -178,6 +181,8 @@ pub struct Saved {
 
 #[derive(Debug)]
 struct Process {
+    /// It was started with words that have changed since.
+    stale: bool,
     generation: u64,
     /// A turn runs, or a message was just written.
     busy: bool,
@@ -239,6 +244,8 @@ pub struct Conductor {
     news: news::News,
     /// A place is free for its program.
     may_spawn: bool,
+    /// A worker's own worktree: the repository it is of, and its branch.
+    tree: Option<Worktree>,
     /// Tokens the last answer read.
     context: Option<u64>,
     old: Vec<String>,
@@ -300,6 +307,7 @@ impl Conductor {
             inbox: Vec::new(),
             files_below: BTreeMap::new(),
             rules: None,
+            tree: None,
             doing: None,
             waiting: None,
             old: Vec::new(),
@@ -360,6 +368,21 @@ impl Conductor {
         self.model = Some(WORKER_MODEL.to_owned());
         self.apps = Some(Vec::new());
         self.set_parent(project);
+    }
+
+    /// Gives a worker a worktree of its own, made before its program first starts.
+    pub(crate) fn set_worktree(&mut self, tree: Worktree) {
+        self.tree = Some(tree);
+    }
+
+    #[must_use]
+    pub(crate) fn worktree(&self) -> Option<&Worktree> {
+        self.tree.as_ref()
+    }
+
+    /// Whether another program may be started for it now.
+    pub(crate) fn allow_spawn(&mut self, allowed: bool) {
+        self.may_spawn = allowed;
     }
 
     /// Its repositories.
@@ -431,8 +454,14 @@ impl Conductor {
         let text = text.trim();
         self.rules = (!text.is_empty()).then(|| text.to_owned());
         self.changed();
-        if self.is_active() {
-            return Vec::new();
+        self.renew()
+    }
+
+    /// Its program's instructions changed: it leaves now if at rest, else before its next turn.
+    pub(crate) fn renew(&mut self) -> Vec<Effect> {
+        let active = self.is_active();
+        if let Some(process) = &mut self.process {
+            process.stale = active;
         }
         self.restart_at_rest()
     }
@@ -556,6 +585,7 @@ impl Conductor {
             inbox: saved.inbox,
             files_below: saved.files_below,
             rules: saved.rules,
+            tree: saved.tree,
             doing: saved.doing,
             apps: saved.apps,
             parent: saved.below,
@@ -589,6 +619,7 @@ impl Conductor {
             below: self.parent.clone().filter(|_| self.is_worker()),
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
+            tree: self.tree.clone(),
             rules: self.rules.clone(),
             doing: self.doing.clone(),
             waiting: self.consent.keeping(&self.queued),
@@ -983,6 +1014,18 @@ impl Conductor {
     }
 
     fn deliver(&mut self, line: String) -> Vec<Effect> {
+        // Told something new mid-work: the program with the old words leaves first.
+        let quiet = !self.keeps_process();
+        let kill = self
+            .process
+            .take_if(|p| p.stale && quiet && p.commands.is_empty());
+        if let Some(process) = kill {
+            let generation = process.generation;
+            self.queued.push(line);
+            let mut effects = vec![Effect::Kill { generation }];
+            effects.extend(self.spawn());
+            return effects;
+        }
         match &mut self.process {
             Some(process) if !process.closing => {
                 process.busy = true;
@@ -1023,6 +1066,7 @@ impl Conductor {
             line: line.clone(),
         }));
         self.process = Some(Process {
+            stale: false,
             generation,
             busy: true,
             since: 0,
@@ -1086,6 +1130,7 @@ impl Conductor {
     pub fn stop(&mut self, now: i64) -> Vec<Effect> {
         // What the user stopped needs a new press.
         self.forget_consent();
+        self.work_broken();
         self.news.clear();
         self.queued.clear();
         // What waits for a machine elsewhere must not start after this.
@@ -1102,6 +1147,9 @@ impl Conductor {
     /// Ends what runs on this computer, as closing the app does; parts waiting for another
     /// machine and the user's press stay.
     pub fn halt(&mut self, now: i64) -> Vec<Effect> {
+        if self.is_active() {
+            self.work_broken();
+        }
         self.end_all(JobState::Stopped, now);
         let Some(process) = self.process.take() else {
             self.changed();
@@ -1415,6 +1463,7 @@ impl Conductor {
                 self.on_words(text, now);
             }
             if self.engine() == Engine::Claude
+                && !self.is_worker()
                 && block["name"].as_str().is_some_and(permission::edits)
                 && let Some(id) = block["id"].as_str()
                 && self.own_edits.len() < MAX_OWNERS

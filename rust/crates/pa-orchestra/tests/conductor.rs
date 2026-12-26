@@ -1242,3 +1242,77 @@ fn the_conductor_may_not_edit_files_itself_and_its_subagents_may() {
     let unknown = feed(&mut c, g, &asks("r9", "Edit", "never-seen", None), 6);
     assert_eq!(behavior(&unknown), "allow");
 }
+
+#[test]
+fn a_worker_edits_its_files_itself() {
+    let (mut c, g) = running();
+    c.make_worker("o1");
+    feed(&mut c, g, &calls("own", "Edit"), 3);
+    let effects = feed(&mut c, g, &asks("r1", "Edit", "own", None), 4);
+    assert_eq!(behavior(&effects), "allow");
+}
+
+/// A worker on one piece of work from above, with its program's generation.
+fn working() -> (Conductor, u64) {
+    let mut c = conductor();
+    c.make_worker("o9");
+    let work = json!({ "from": "o9", "job": "j1", "text": "làm" });
+    c.queue_work(serde_json::from_value(work).unwrap());
+    let (_, effects) = c.next_work(1).unwrap();
+    let generation = effects.iter().find_map(|e| match e {
+        Effect::Spawn { generation, .. } => Some(*generation),
+        _ => None,
+    });
+    let generation = generation.unwrap();
+    feed(&mut c, generation, &init("s1"), 2);
+    (c, generation)
+}
+
+#[test]
+fn a_stopped_worker_does_not_report_its_work_as_done() {
+    let (mut c, g) = working();
+    feed(&mut c, g, &say("Tôi đọc mã trước"), 3);
+    c.stop(4);
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.is_err(), "{report:?}");
+}
+
+#[test]
+fn a_full_session_hands_over_its_report_before_it_is_tidied() {
+    let (mut c, g) = working();
+    let full = json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+        "usage": { "input_tokens": 190_000, "output_tokens": 10 },
+        "content": [{ "type": "text", "text": "đã sửa xong" }] } });
+    feed(&mut c, g, &full, 3);
+    let effects = feed(&mut c, g, &result(), 4);
+    assert!(
+        written(&effects).is_empty(),
+        "asked before the report: {effects:?}"
+    );
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.unwrap().contains("đã sửa xong"));
+    let asked = c.tidy_if_full(5);
+    assert!(
+        written(&asked)[0].to_string().contains("notes"),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn bans_given_mid_work_are_in_the_program_of_the_next_turn() {
+    let (mut c, g) = running();
+    assert_eq!(c.set_rules("Để yên kho-cu"), []);
+    feed(&mut c, g, &result(), 3);
+    let effects = c.send("Tiếp", None, 4).unwrap();
+    assert!(
+        matches!(
+            effects[..],
+            [
+                Effect::Kill { .. },
+                Effect::Spawn { .. },
+                Effect::Write { .. }
+            ]
+        ),
+        "{effects:?}"
+    );
+}

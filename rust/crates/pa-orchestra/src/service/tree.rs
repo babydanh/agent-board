@@ -3,10 +3,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
 use crate::conductor::Conductor;
-use crate::wire::{PlanPart, Role};
+use crate::wire::{JobState, PlanPart, Role};
+use crate::{Child, Made};
 
 /// Workers one project may have.
 const MAX_WORKERS: usize = 12;
@@ -99,13 +101,14 @@ impl Service {
             if let Some(giver) = state.find(&work.from) {
                 giver.reported(&work.job, &name, &report, now);
             }
-            // A worker is off as soon as it has reported; its session is kept.
-            if state.conductors[at].is_worker() {
-                off.push((
-                    state.conductors[at].id().to_owned(),
-                    state.conductors[at].restart_at_rest(),
-                ));
+            // A full session writes its notes now; else a worker is off as soon as it has
+            // reported, and its session is kept.
+            let conductor = &mut state.conductors[at];
+            let mut effects = conductor.tidy_if_full(now);
+            if effects.is_empty() && conductor.is_worker() {
+                effects = conductor.restart_at_rest();
             }
+            off.push((conductor.id().to_owned(), effects));
             did = true;
         }
         for (id, effects) in off {
@@ -124,6 +127,9 @@ impl Service {
             .flat_map(Conductor::due_below)
             .collect();
         let mut did = false;
+        for conductor in &mut state.conductors {
+            did |= conductor.give_up_after(now);
+        }
         for due in above {
             let Some(below) = state.find(&due.to) else {
                 // Removed: the job cannot run.
@@ -154,6 +160,13 @@ impl Service {
             for effect in effects {
                 self.carry_out(state, &id, effect);
             }
+            if folder_taken(&state.conductors, at) {
+                continue;
+            }
+            let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
+            let live = state.conductors.iter().filter(|c| c.has_process()).count();
+            // Without a place it queues; `share_places` gives it one later.
+            state.conductors[at].allow_spawn(live < most);
             if let Some((work, effects)) = state.conductors[at].next_work(now) {
                 did = true;
                 if let Some(giver) = state.find(&work.from) {
@@ -166,6 +179,53 @@ impl Service {
         }
         did
     }
+}
+
+const REMOVED: &str = "Người làm phần này đã bị xoá";
+
+/// Tells those above that the work given to `going` will not come.
+pub(super) fn end_jobs_of(state: &mut State, going: &[String]) {
+    let now = now_ms();
+    let names: Vec<(String, String)> = going
+        .iter()
+        .filter_map(|id| state.find(id).map(|c| (id.clone(), c.name().to_owned())))
+        .collect();
+    for conductor in &mut state.conductors {
+        for (id, name) in &names {
+            for job in conductor.open_jobs_to(id) {
+                conductor.reported(&job, name, &Err(REMOVED.to_owned()), now);
+            }
+        }
+    }
+}
+
+/// The worktree made for this worker, for the app's clean-up once it is gone.
+pub(super) fn worktree_of(worker: &Conductor) -> Option<Made> {
+    let tree = worker.worktree()?;
+    Some(Made {
+        project: worker.name().to_owned(),
+        root: tree.repository.clone(),
+        child: Child {
+            job: worker.id().to_owned(),
+            title: worker.name().to_owned(),
+            state: JobState::Done,
+            task: None,
+            folder: Some(worker.folder().to_owned()),
+            branch: Some(tree.branch.clone()),
+            ended_at: Some(now_ms()),
+        },
+    })
+}
+
+/// Whether another worker writes in the folder this one would work in.
+fn folder_taken(all: &[Conductor], at: usize) -> bool {
+    let one = &all[at];
+    if !one.is_worker() || one.is_checker() {
+        return false;
+    }
+    let others = all.iter().enumerate().filter(|(other, _)| *other != at);
+    let mut workers = others.filter(|(_, c)| c.is_worker());
+    workers.any(|(_, c)| c.writes_in(one.folder()))
 }
 
 /// Makes a worker of project `id`, in the repository of the part's app.
@@ -277,7 +337,7 @@ impl Service {
                 .collect()
         };
         for other in below {
-            self.with(&other, |conductor, _| Ok(conductor.restart_at_rest()))?;
+            self.with(&other, |conductor, _| Ok(conductor.renew()))?;
         }
         Ok(())
     }

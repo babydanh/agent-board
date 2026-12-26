@@ -96,6 +96,17 @@ impl Conductor {
         Ok(effects)
     }
 
+    /// Asks a full session for its notes, once its report has been taken.
+    pub fn tidy_if_full(&mut self, now: i64) -> Vec<Effect> {
+        let full = self.context.is_some_and(|tokens| tokens >= CLEAR_AT);
+        // Work from above first hands over its report: the notes would take its place.
+        let owes = self.works();
+        if !full || owes || !self.inbox_empty() || !self.queued.is_empty() {
+            return Vec::new();
+        }
+        self.tidy_session(false, now).unwrap_or_default()
+    }
+
     /// Keeps the words of the reply while notes are waited for.
     pub(super) fn hear_notes(&mut self, text: &str) {
         if self.noting.asked {
@@ -108,9 +119,8 @@ impl Conductor {
     pub(super) fn after_turn(&mut self, ok: bool, now: i64) -> Vec<Effect> {
         if !self.noting.asked {
             let full = self.context.is_some_and(|tokens| tokens >= CLEAR_AT);
-            let rest = ok && full && self.inbox.is_empty() && self.queued.is_empty();
-            if rest {
-                return self.tidy_session(false, now).unwrap_or_default();
+            if ok && full {
+                return self.tidy_if_full(now);
             }
             return Vec::new();
         }

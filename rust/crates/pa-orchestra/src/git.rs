@@ -1,9 +1,11 @@
 //! What is checked out where a project is, read from the files of git itself: the state machine
 //! needs it for two decisions and no program may run for them.
 
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use crate::wire::App;
 
@@ -54,14 +56,51 @@ pub(crate) fn head(folder: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// A new worktree of `repository` at `tree`, on a new branch from what is checked out there.
-pub(crate) fn add_worktree(repository: &Path, tree: &Path, branch: &str) -> bool {
+/// A worker's own worktree: the repository it is of, and its branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Worktree {
+    pub repository: String,
+    pub branch: String,
+}
+
+/// Longest wait for git to lay out or bring forward a worktree.
+const WORKTREE_TIMEOUT: Duration = Duration::from_mins(2);
+
+/// Whether the branch holds commits its repository has not: `false` also before it exists.
+pub(crate) fn unmerged(tree: &Worktree) -> bool {
     let mut git = Command::new("git");
-    git.current_dir(repository)
-        .args(["worktree", "add", "-q", "-b", branch])
-        .arg(tree)
-        .arg("HEAD");
-    git.output().is_ok_and(|out| out.status.success())
+    git.current_dir(&tree.repository)
+        .args(["merge-base", "--is-ancestor", &tree.branch, "HEAD"]);
+    git.output().is_ok_and(|out| out.status.code() == Some(1))
+}
+
+/// git in `folder`, with the user's hooks off: none of them is to hold a worker's start.
+async fn quiet_git(folder: &Path, args: &[&str]) -> bool {
+    let mut git = tokio::process::Command::new("git");
+    git.current_dir(folder)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(WORKTREE_TIMEOUT, git.output()).await;
+    out.is_ok_and(|out| out.is_ok_and(|out| out.status.success()))
+}
+
+/// Makes the worktree at `folder` from what the repository has checked out, or brings one that
+/// is there up to it. `false` when there is none to work in.
+pub(crate) async fn prepare_worktree(tree: &Worktree, folder: &Path) -> bool {
+    let repository = Path::new(&tree.repository);
+    if !folder.join(".git").exists() {
+        let Some(at) = folder.to_str() else {
+            return false;
+        };
+        let args = ["worktree", "add", "-q", "-b", &tree.branch, at, "HEAD"];
+        return quiet_git(repository, &args).await;
+    }
+    if let Some(head) = head(repository) {
+        // Cannot lose anything: what does not fast-forward stays as it is.
+        quiet_git(folder, &["merge", "-q", "--ff-only", &head]).await;
+    }
+    true
 }
 
 /// Files named in a merge's summary; the rest are counted.

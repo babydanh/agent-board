@@ -309,15 +309,19 @@ fn messages(said: &[String]) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// What a worker on another machine is told.
-fn brief(branch: &str, rules: Option<String>) -> String {
+pub(super) fn forbidding(rules: Option<String>, text: &str) -> String {
     let told = rules.map(|rules| format!("Người dùng cấm (giữ nguyên văn):\n{rules}\n\n"));
-    let told = told.unwrap_or_default();
-    told + &format!(
+    told.unwrap_or_default() + text
+}
+
+fn brief(branch: &str, rules: Option<String>) -> String {
+    let words = format!(
         "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
          git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
          xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
          \"TIN NHẮN cho <tên phần>: <nội dung>\":",
-    )
+    );
+    forbidding(rules, &words)
 }
 
 /// One part of a group, by its job.

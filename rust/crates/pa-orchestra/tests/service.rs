@@ -1733,3 +1733,142 @@ async fn the_user_reads_edits_and_removes_a_notebook_and_no_key_stays_in_it() {
     assert!(lab.service.write_notes("nobody", "x").is_err());
     lab.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn omp_is_told_what_the_user_forbids_too() {
+    let mut lab = Lab::new(LONG).await;
+    replace_conductor(&mut lab, Engine::Omp).await;
+    let rules = Command::Rules {
+        id: "o2".to_owned(),
+        text: "Để yên thư mục kho-cu".to_owned(),
+    };
+    lab.run(rules).await.unwrap();
+    lab.tell("o2", "Chào".to_owned()).await;
+    lab.until("the reply", says("Chào")).await;
+    let told = value_after(&lab.noted("argv.log")[0], "--append-system-prompt").unwrap();
+    assert!(told.contains("kho-cu"), "{told}");
+    lab.end().await;
+}
+
+/// Two parts of one plan for two different workers.
+fn planning_two(one: (&str, &str), other: (&str, &str), after: &[&str]) -> String {
+    let part = json!([
+        { "id": "1", "title": "Một", "after": [], "to": one.0, "task": one.1 },
+        { "id": "2", "title": "Hai", "after": after, "to": other.0, "task": other.1 },
+    ]);
+    format!("ECHO ```plan\n{part}\n```")
+}
+
+fn states(all: &[Orchestra], id: &str) -> Vec<JobState> {
+    let found = all.iter().find(|o| o.id == id);
+    found.map_or_else(Vec::new, |o| o.jobs.iter().map(|j| j.state).collect())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_after_one_that_failed_does_not_wait_for_ever() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let plan = planning_two(("Web", "CRASH now"), ("App", "ECHO sau"), &["1"]);
+    lab.tell("o1", plan).await;
+    lab.press("o1").await;
+    lab.all("both over", |all| {
+        states(all, "o1") == [JobState::Failed, JobState::Stopped]
+    })
+    .await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_worker_at_work_ends_the_job_it_had() {
+    let lab = busy_worker().await;
+    let worker = workers(&lab.service.orchestras())[0].id.clone();
+    lab.run(Command::Remove { id: worker }).await.unwrap();
+    lab.all("the job over", |all| {
+        states(all, "o1") == [JobState::Failed]
+    })
+    .await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_workers_keep_to_the_limit_of_programs() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.service.set_conductor_limit(2);
+    let plan = planning_two(("Web", "ASK git push"), ("App", "ASK git push"), &[]);
+    lab.tell("o1", plan).await;
+    lab.press("o1").await;
+    lab.all("one asks", |all| {
+        workers(all).iter().any(|w| w.ask.is_some())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let all = lab.service.orchestras();
+    let asking = workers(&all).iter().filter(|w| w.ask.is_some()).count();
+    assert_eq!(asking, 1, "{all:#?}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_workers_in_one_folder_take_turns() {
+    let lab = busy_worker().await;
+    lab.tell("o1", planning_files("App", "ECHO xong app", &["src/b.ts"]))
+        .await;
+    lab.press("o1").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let all = lab.service.orchestras();
+    assert!(!reported(&all, "o1", "xong app"), "{all:#?}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_report_of_a_worker_in_its_own_worktree_names_its_branch() {
+    let lab = busy_worker().await;
+    lab.tell(
+        "o1",
+        planning_files("Web", "ECHO xong trang b", &["src/b.ts"]),
+    )
+    .await;
+    lab.press("o1").await;
+    lab.all("the branch", |all| reported(all, "o1", "Nhánh orchestra/"))
+        .await;
+    let all = lab.service.orchestras();
+    let second = workers(&all)[1];
+    let (id, folder) = (second.id.clone(), second.folder.clone());
+    lab.run(Command::Remove { id }).await.unwrap();
+    let made = lab.service.made();
+    assert!(
+        made.iter()
+            .any(|m| m.child.folder.as_deref() == Some(&folder)),
+        "not the app's to clean up: {made:?}"
+    );
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn going_on_with_a_workers_part_gives_it_to_the_worker_alone() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "CRASH now")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("failed", |all| states(all, "o1") == [JobState::Failed])
+        .await;
+    let job = all.iter().find(|o| o.id == "o1").unwrap().jobs[0]
+        .id
+        .clone();
+    lab.run(Command::ContinueJob {
+        id: "o1".to_owned(),
+        job_id: job,
+        home: None,
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The project's conductor is not told to go on with it as well.
+    let all = lab.service.orchestras();
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    let told = serde_json::to_string(&project.chat).unwrap();
+    assert!(!told.contains("Làm tiếp"), "{told}");
+    lab.end().await;
+}

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::{State, free_look, next_id, now_ms};
-use crate::conductor::Conductor;
+use crate::conductor::{Conductor, Worktree};
 use crate::wire::PlanPart;
 
 /// Workers that may work at the same time, over all projects.
@@ -79,10 +79,10 @@ pub(super) fn beside(
     let second = state.conductors.iter().filter(crew);
     let mut second = second.filter(|c| c.name().eq_ignore_ascii_case(&name));
     if let Some(second) = second.next() {
-        return second
-            .work_files()
-            .is_none()
-            .then(|| second.id().to_owned());
+        // With commits of its own still unmerged, more work on top would be on old code.
+        let unmerged = second.worktree().is_some_and(crate::git::unmerged);
+        let free = second.work_files().is_none() && !unmerged;
+        return free.then(|| second.id().to_owned());
     }
     let working = state.conductors.iter().filter(|c| c.is_worker());
     if working.filter(|c| c.work_files().is_some()).count() >= MAX_AT_ONCE {
@@ -98,13 +98,12 @@ fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Opt
     let id = next_id(state);
     let tree = Path::new(&repository).join(format!(".claude/worktrees/orchestra-{id}"));
     let branch = format!("orchestra/{id}-{}", now_ms());
-    // Without a worktree of its own it would write over the first one's files.
-    if !crate::git::add_worktree(Path::new(&repository), &tree, &branch) {
-        return None;
-    }
+    // Without a repository it could only write over the first one's files.
+    crate::git::head(Path::new(&repository))?;
     let look = free_look(state);
     let mut worker = Conductor::new(&id, name, &tree.to_string_lossy(), look);
     worker.make_worker(project);
+    worker.set_worktree(Worktree { repository, branch });
     // Cannot be refused: it has not started.
     let _ = worker.choose_account(account);
     state.conductors.push(worker);

@@ -54,6 +54,9 @@ impl Machines {
             "machines.plan" => {
                 let PlanWork { id, machine, text } = request.params()?;
                 let orchestra = self.orchestra(&id)?;
+                // What the user forbids goes with the work, wherever it runs.
+                let rules = self.context.service.rules_of(&orchestra.id);
+                let text = plans::forbidding(rules, &text);
                 data(self.cloud.plan(&orchestra, &machine, &text).await?)
             }
             "machines.give" => {
