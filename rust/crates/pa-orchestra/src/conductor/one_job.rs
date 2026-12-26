@@ -121,6 +121,11 @@ impl Conductor {
             self.changed();
             return Ok(Vec::new());
         }
+        // Its worker had it on another machine: brought home, it is the worker's again.
+        if home && let Some(worker) = self.away.remove(id) {
+            job.wire.to = Some(worker);
+            job.wire.machine = None;
+        }
         // Given below: it is sent down again, not run here beside them.
         if job.wire.to.is_some() {
             job.wire.state = JobState::Wait;

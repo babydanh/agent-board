@@ -19,7 +19,7 @@ use tokio::task::AbortHandle;
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::homes::Home;
 use super::parts::{self, Part, Parts, Stage, Wanted};
-use super::route::{Choice, Place, Placed, route};
+use super::route::{Choice, Place, Placed, joined, route};
 use crate::orchestra::feature::{
     Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
 };
@@ -146,6 +146,14 @@ fn names(orchestra: &str, plan: &str, n: usize) -> (String, String) {
     (format!("orch/{slug}"), slug)
 }
 
+/// The program the sessions of a conductor's parts run.
+fn engine_of(orchestra: &Orchestra) -> &'static str {
+    match orchestra.engine {
+        Some(Engine::Omp) => "omp",
+        _ => "claude",
+    }
+}
+
 /// The one worker every part of a group is for.
 fn one_worker<'a>(jobs: &[String], workers: &'a BTreeMap<String, String>) -> Option<&'a String> {
     let first = workers.get(jobs.first()?)?;
@@ -242,7 +250,8 @@ fn folder_of(orchestra: &Orchestra, app: &str) -> String {
     found.map_or_else(|| orchestra.folder.clone(), |one| one.folder.clone())
 }
 
-/// A session works in one repository: a machine's group is split where its apps differ.
+/// A session works in one repository for one worker: a machine's group is split where the apps
+/// or the workers differ.
 fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart]) -> Vec<Placed> {
     let mut split = Vec::new();
     for group in placed {
@@ -250,12 +259,14 @@ fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart])
             split.push(group);
             continue;
         }
-        let mut apps: Vec<(String, Vec<String>)> = Vec::new();
+        let mut apps: Vec<((String, String), Vec<String>)> = Vec::new();
         for job in &group.job_ids {
-            let app = app_of(orchestra, parts, job);
-            match apps.iter_mut().find(|(name, _)| *name == app) {
+            let worker = parts.iter().find(|part| part.job_id == *job);
+            let worker = worker.map_or_else(String::new, |part| part.to.to_lowercase());
+            let key = (app_of(orchestra, parts, job), worker);
+            match apps.iter_mut().find(|(one, _)| *one == key) {
                 Some((_, jobs)) => jobs.push(job.clone()),
-                None => apps.push((app, vec![job.clone()])),
+                None => apps.push((key, vec![job.clone()])),
             }
         }
         split.extend(apps.into_iter().map(|(_, job_ids)| Placed {
@@ -265,6 +276,46 @@ fn by_repository(placed: Vec<Placed>, orchestra: &Orchestra, parts: &[PlanPart])
         }));
     }
     split
+}
+
+/// Makes each new record wait for those of the same press that its parts come after, and tells it
+/// where their work is. Parts that only share files go in plan order.
+fn in_turn(records: &mut [Part], parts: &[PlanPart]) {
+    let of = |record: &Part| -> Vec<&PlanPart> {
+        let theirs = parts.iter();
+        theirs
+            .filter(|part| record.job_ids.contains(&part.job_id))
+            .collect()
+    };
+    let after = |a: &[&PlanPart], b: &[&PlanPart]| {
+        a.iter()
+            .any(|one| b.iter().any(|two| one.after.contains(&two.job_id)))
+    };
+    let waits: Vec<Vec<usize>> = (0..records.len())
+        .map(|mine| {
+            let own = of(&records[mine]);
+            let first = |theirs: &usize| {
+                let other = of(&records[*theirs]);
+                let shares = own
+                    .iter()
+                    .any(|one| other.iter().any(|two| joined(one, two)));
+                *theirs != mine
+                    && (after(&own, &other) || (*theirs < mine && shares && !after(&other, &own)))
+            };
+            (0..records.len()).filter(first).collect()
+        })
+        .collect();
+    for (mine, theirs) in waits.into_iter().enumerate() {
+        for other in theirs {
+            let (jobs, branch) = (records[other].job_ids.clone(), records[other].back());
+            let record = &mut records[mine];
+            record.waits.extend(jobs);
+            record.text = format!(
+                "Phần trước ở nhánh origin/{branch}: fetch rồi merge nó trước khi làm.\n\n{}",
+                record.text
+            );
+        }
+    }
 }
 
 /// What a press agrees to send: every repository's head and address.
@@ -339,7 +390,13 @@ fn brief(branch: &str, rules: Option<String>) -> String {
 
 /// One part of a group, by its job.
 fn step(part: &PlanPart) -> (String, String) {
-    let line = format!("{}: {}", part.title, part.task);
+    let mut line = format!("{}: {}", part.title, part.task);
+    if !part.done.is_empty() {
+        line = format!("{line}\n   Xong khi: {}", part.done);
+    }
+    if !part.check.is_empty() {
+        line = format!("{line}\n   Lệnh kiểm: {}", part.check);
+    }
     (part.job_id.clone(), line)
 }
 
@@ -535,7 +592,16 @@ impl Routes {
         let mut by_job = ask.machines;
         let back = if ask.run_at.is_none() {
             let workers = self.workers_of(&orchestra.id, &parts);
-            self.back_home(&workers, &there, &open, &mut by_job)
+            let mode = self.mode_of(&orchestra);
+            let movable = |job: &String| parts.iter().any(|p| p.job_id == *job && !p.home);
+            let mut wanted = workers.clone();
+            wanted.retain(|job, _| movable(job));
+            let places: Vec<Place> = match mode.as_deref() {
+                Some("home") => Vec::new(),
+                None | Some("cloud") => open.clone(),
+                Some(name) => open.iter().filter(|p| p.machine == name).cloned().collect(),
+            };
+            self.back_home(&wanted, &there, &places, &mut by_job)
         } else {
             BTreeMap::new()
         };
@@ -558,10 +624,16 @@ impl Routes {
             let named = group.machine.as_ref().map(|machine| {
                 remote += 1;
                 let (branch, slug) = names(&orchestra.id, &plan.plan_id, remote);
-                let home = one_worker(&group.job_ids, &workers);
-                let home = home.and_then(|worker| self.parts.homes.of(worker));
-                let back = home.filter(|home| home.machine == *machine);
-                let slug = back.map_or(slug, |home| home.slug);
+                let app = app_of(&orchestra, &parts, &group.job_ids[0]);
+                let repo = there
+                    .projects
+                    .get(&app)
+                    .map(|project| project.repo.as_str());
+                let known = one_worker(&group.job_ids, &workers).and_then(|worker| {
+                    let repo = repo.unwrap_or_default();
+                    self.session_name(worker, machine, repo, engine_of(&orchestra))
+                });
+                let slug = known.unwrap_or(slug);
                 (branch, format!("cloud/{machine}-{slug}"))
             });
             let (branch, back) = named.unzip();
@@ -616,7 +688,10 @@ impl Routes {
         let free = |p: &&Place| p.machine != HOME && p.on && p.ready && p.free > 0;
         for (job, worker) in workers {
             // It works there now: what comes next waits for it in the same session.
-            if let Some((machine, _, _)) = self.parts.live_of(worker) {
+            let live = self.parts.live_of(worker);
+            if let Some((machine, _, _)) =
+                live.filter(|(there, ..)| places.iter().any(|p| p.machine == *there))
+            {
                 by_job.entry(job.clone()).or_insert_with(|| {
                     why.insert(job.clone(), BACK_HOME);
                     machine
@@ -643,6 +718,26 @@ impl Routes {
         why
     }
 
+    /// The name a worker's next part on `machine` goes under, when it has a session there.
+    fn session_name(
+        &self,
+        worker: &str,
+        machine: &str,
+        repo: &str,
+        engine: &str,
+    ) -> Option<String> {
+        if engine != "claude" || self.context.service.is_checker(worker) {
+            return None;
+        }
+        let live = self.parts.live_of(worker);
+        if let Some((_, slug, _)) = live.filter(|(there, ..)| there == machine) {
+            return Some(slug);
+        }
+        let home = self.parts.homes.of(worker);
+        let home = home.filter(|home| home.machine == machine && home.repo == repo);
+        home.map(|home| home.slug)
+    }
+
     /// Gives a part its worker: the session it had on that machine, or a new one told what the
     /// worker has noted and where its last work went.
     fn for_worker(&self, record: &mut Part, workers: &BTreeMap<String, String>, before: &[Part]) {
@@ -653,9 +748,12 @@ impl Routes {
         if record.engine != "claude" {
             return;
         }
+        let mut shown = self.session_name(worker, &record.machine, &record.repo, &record.engine);
         let home = self.parts.homes.of(worker);
         let same = |home: &&Home| home.machine == record.machine && home.repo == record.repo;
-        let back = home.as_ref().filter(same);
+        // One that checks starts anew every time, here as there.
+        let checker = self.context.service.is_checker(worker);
+        let back = home.as_ref().filter(same).filter(|_| !checker);
         // Behind work of the same worker, pressed now or earlier: its name and session, started
         // when that one is over.
         let pressed = before
@@ -665,9 +763,9 @@ impl Routes {
             .and_then(|one| Some((one.machine.clone(), one.slug.clone(), one.session.clone()?)));
         let live = self.parts.live_of(worker).or(pressed);
         record.queued = live.is_some();
-        let queued = live.filter(|(machine, ..)| *machine == record.machine);
+        let queued = live.filter(|(machine, ..)| *machine == record.machine && !checker);
         if let Some((_, slug, session)) = queued {
-            record.listed[1] = format!("cloud/{}-{slug}", record.machine);
+            shown = Some(slug.clone());
             record.slug = slug;
             record.session = Some(session);
             record.resume = true;
@@ -680,10 +778,15 @@ impl Routes {
                 record.session = Some(home.session.clone());
                 record.resume = true;
                 record.earlier = earlier;
-                record.listed[1] = format!("cloud/{}-{}", record.machine, home.slug);
             }
             _ if record.resume => {}
             _ => record.session = pa_os::system::random_uuid().ok(),
+        }
+        // What the press showed, never what it turned out to be: another name is asked again.
+        // Nothing was shown to the press above, and nothing is added to it.
+        let shown = shown.unwrap_or_else(|| record.slug.clone());
+        if let Some(back) = record.listed.get_mut(1) {
+            *back = format!("cloud/{}-{shown}", record.machine);
         }
         let notes = self.context.service.read_notes(worker).unwrap_or_default();
         if !notes.trim().is_empty() {
@@ -771,10 +874,7 @@ impl Routes {
         let parts = placeable(&orchestra, &plan, &there);
         let placed = self.as_pressed(&parts, &there, &run.machines)?;
         let placed = by_repository(placed, &orchestra, &parts);
-        let engine = match orchestra.engine {
-            Some(Engine::Omp) => "omp",
-            _ => "claude",
-        };
+        let engine = engine_of(&orchestra);
         // What was shown is what is sent, and to where.
         if !there.projects.is_empty() && seen(&there) != run.seen {
             return Err(SEEN_OTHER.to_owned());
@@ -835,6 +935,7 @@ impl Routes {
                 earlier: Vec::new(),
                 queued: false,
                 held: false,
+                waits: Vec::new(),
             });
         }
         let short = self.context.service.home_short();
@@ -853,6 +954,7 @@ impl Routes {
             let (before, rest) = records.split_at_mut(at);
             self.for_worker(&mut rest[0], &workers, before);
         }
+        in_turn(&mut records, &parts);
         // Before the list of parts: a close in between then shows, instead of running twice.
         self.context.service.flush().await;
         self.parts.add(records);
@@ -998,6 +1100,8 @@ impl Routes {
             taken
         };
         let fleet = Logged(self.fleet.as_ref());
+        self.parts
+            .busy_home(self.context.service.workers_busy_here());
         let tidied = self.parts.poll(&fleet, &slots, &wanted, &tell).await;
         for done in tidied {
             let service = &self.context.service;
@@ -1316,4 +1420,4 @@ mod message_tests {
 
 #[cfg(test)]
 #[path = "plans_tests.rs"]
-mod tests;
+pub(super) mod tests;

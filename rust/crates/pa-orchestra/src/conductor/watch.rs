@@ -37,7 +37,10 @@ impl Watch {
             && let (Some(id), Some(command)) =
                 (block["id"].as_str(), block["input"]["command"].as_str())
         {
-            self.shells.push((id.to_owned(), is_check(command, check)));
+            // One sent to the background answers before it has run: no proof.
+            let waited = block["input"]["run_in_background"] != true;
+            let proves = waited && is_check(command, check);
+            self.shells.push((id.to_owned(), proves));
         }
         self.steps += 1;
         self.reach(self.steps >= MAX_STEPS, STEPS)

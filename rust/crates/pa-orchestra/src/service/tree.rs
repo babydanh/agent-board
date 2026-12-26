@@ -30,7 +30,8 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
             if state.find(&below).is_some_and(|one| one.is_worker())
                 && let Some(giver) = state.find(id)
             {
-                giver.set_away(&part.job_id, &below, &part.files);
+                let terms = terms_of(giver, part);
+                giver.set_away(&part.job_id, &below, &part.files, terms);
             }
             continue;
         }
@@ -42,17 +43,41 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
         };
         given.insert(below.clone(), files);
         if let Some(conductor) = state.find(id) {
-            let apps: Vec<String> = conductor.apps().iter().map(|a| a.name.clone()).collect();
-            let terms = Terms {
-                deep: deep(&apps, &part.files),
-                done: part.done.clone(),
-                check: part.check.clone(),
-                heavy: part.heavy,
-                join: part.join.clone(),
-            };
+            let terms = terms_of(conductor, part);
             conductor.set_below(&part.job_id, &below, &part.files, terms);
         }
     }
+}
+
+fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
+    let apps: Vec<String> = giver.apps().iter().map(|a| a.name.clone()).collect();
+    Terms {
+        deep: deep(&apps, &part.files),
+        done: part.done.clone(),
+        check: part.check.clone(),
+        heavy: part.heavy,
+        join: part.join.clone(),
+    }
+}
+
+/// Where the work of the workers before `job` is, for one that checks it: the branches that are
+/// not merged into the project's folder.
+fn done_beside(state: &State, giver: &str, job: &str) -> String {
+    let find = |id: &str| state.conductors.iter().find(|one| one.id() == id);
+    let workers = find(giver).map(|one| one.workers_before(job));
+    let lines = workers.into_iter().flatten().filter_map(|worker| {
+        let worker = find(&worker)?;
+        let tree = worker.worktree()?;
+        if !crate::git::unmerged(tree) {
+            return None;
+        }
+        let commit = crate::git::head(std::path::Path::new(worker.folder()))?;
+        let branch = &tree.branch;
+        Some(format!(
+            "Bản cần soát ở nhánh {branch} (chưa gộp), commit {commit}."
+        ))
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Whether work is across repositories, or on the shape of an API: the files say so.
@@ -104,9 +129,11 @@ fn below(
     if let Some(worker) = workers().find(named) {
         let worker = worker.id().to_owned();
         // Elsewhere it takes no folder of this computer, so no second one is needed; one that
-        // is at work there already is treated as busy.
-        let away_busy = state.find(&worker).is_some_and(|one| one.is_elsewhere());
-        if !here && !away_busy {
+        // is at work already, there or here, is treated as busy.
+        let busy = state
+            .find(&worker)
+            .is_some_and(|one| one.work_files().is_some());
+        if !here && !busy {
             return Some(worker);
         }
         // Said to belong to what it is doing: no second worker is asked about.
@@ -195,7 +222,10 @@ impl Service {
         for conductor in &mut state.conductors {
             did |= conductor.give_up_after(now);
         }
-        for due in above {
+        for mut due in above {
+            if state.find(&due.to).is_some_and(|one| one.is_checker()) {
+                due.work.look = done_beside(state, &due.work.from, &due.work.job);
+            }
             let Some(below) = state.find(&due.to) else {
                 // Removed: the job cannot run.
                 if let Some(giver) = state.find(&due.work.from) {

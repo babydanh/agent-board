@@ -37,6 +37,10 @@ pub(super) struct Fake {
     emptied: Mutex<bool>,
     /// The machine's `cloud-giao` cannot tidy.
     refuses_tidy: Mutex<bool>,
+    /// Where the transcript of a reopened session stood.
+    pub(super) resumed_from: Mutex<Option<u64>>,
+    /// The most bytes one look at a transcript answers; 0 is all of it.
+    pub(super) window: Mutex<usize>,
 }
 
 impl Fake {
@@ -84,7 +88,10 @@ impl Fleet for Arc<Fake> {
                         sessions.push(args[2].as_str().unwrap().to_owned());
                     }
                 }
-                refused.map_or(Ok(Value::Null), |(why, _)| Err(why.to_owned()))
+                let from = *held(&self.resumed_from);
+                let from = from.filter(|_| args[6]["resume"] == true);
+                let said = from.map_or(Value::Null, |from| json!({ "from": from }));
+                refused.map_or(Ok(said), |(why, _)| Err(why.to_owned()))
             }
             "tailTask" => {
                 let text = held(&self.text).clone();
@@ -96,7 +103,13 @@ impl Fleet for Arc<Fake> {
                 } else {
                     "dang-lam"
                 };
-                Ok(json!({ "from": from, "text": &text[from..], "status": status }))
+                let window = *held(&self.window);
+                let end = if window == 0 {
+                    text.len()
+                } else {
+                    text.len().min(from + window)
+                };
+                Ok(json!({ "from": from, "text": &text[from..end], "status": status }))
             }
             "stopTask" if *held(&self.stuck) => Err("Không tắt được".to_owned()),
             "stopTask" => {
@@ -176,6 +189,7 @@ impl Lab {
             earlier: Vec::new(),
             queued: false,
             held: false,
+            waits: Vec::new(),
         }
     }
 
@@ -1040,4 +1054,22 @@ async fn a_session_that_is_gone_is_replaced_by_a_new_one() {
     assert_eq!(asked[1]["resume"], false);
     assert_ne!(asked[1]["id"], asked[0]["id"]);
     lab.end();
+}
+
+/// A new session on another machine knows where the last work went, as at the press.
+#[test]
+fn a_resumed_part_moved_at_its_start_is_told_the_earlier_branch() {
+    let (root, _origin, orchestra) = project();
+    let mut part = super::plans::tests::sent(&orchestra.folder, "j1", "danh3");
+    part.session = Some("s".to_owned());
+    part.resume = true;
+    let old = part.back();
+    part.machine = "danh4".to_owned();
+    super::parts::new_session(&mut part, "danh3");
+    assert!(
+        part.text.contains(&format!("origin/{old}")),
+        "{}",
+        part.text
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

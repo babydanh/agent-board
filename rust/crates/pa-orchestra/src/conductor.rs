@@ -426,15 +426,43 @@ impl Conductor {
     }
 
     /// A job here went to another machine with this worker.
-    pub(crate) fn set_away(&mut self, job: &str, worker: &str, files: &[String]) {
+    pub(crate) fn set_away(&mut self, job: &str, worker: &str, files: &[String], terms: Terms) {
         self.away.insert(job.to_owned(), worker.to_owned());
         self.files_below.insert(job.to_owned(), files.to_vec());
+        // Kept for when it is brought home: it goes to its worker again, on the same terms.
+        self.terms.insert(job.to_owned(), terms);
         self.changed();
     }
 
     /// By job, the worker that has it elsewhere.
     pub(crate) fn away(&self) -> &BTreeMap<String, String> {
         &self.away
+    }
+
+    /// The jobs `worker` has on another machine that are not over.
+    pub(crate) fn away_jobs(&self, worker: &str) -> Vec<String> {
+        let theirs = self.jobs.iter().filter(|job| {
+            job.wire.machine.is_some()
+                && !job.over()
+                && self.away.get(&job.wire.id).is_some_and(|one| one == worker)
+        });
+        theirs.map(|job| job.wire.id.clone()).collect()
+    }
+
+    /// The workers whose parts `job` comes after.
+    pub(crate) fn workers_before(&self, job: &str) -> Vec<String> {
+        let find = |id: &str| self.jobs.iter().find(|one| one.wire.id == id);
+        let after = find(job).into_iter().flat_map(|one| &one.wire.after);
+        after.filter_map(|id| find(id)?.wire.to.clone()).collect()
+    }
+
+    pub(crate) fn busy_here(&self) -> bool {
+        let works = self.doing.is_some() || !self.inbox.is_empty() || self.is_active();
+        self.is_worker() && works
+    }
+
+    pub(crate) fn elsewhere_machine(&self) -> Option<&str> {
+        self.elsewhere.as_ref().map(|there| there.machine.as_str())
     }
 
     /// Whether any of its jobs still is on another machine.
@@ -476,10 +504,6 @@ impl Conductor {
         self.elsewhere = elsewhere;
         self.changed();
         true
-    }
-
-    pub(crate) fn is_elsewhere(&self) -> bool {
-        self.elsewhere.is_some()
     }
 
     /// Gives a worker a worktree of its own, made before its program first starts.

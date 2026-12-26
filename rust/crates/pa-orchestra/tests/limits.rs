@@ -214,3 +214,23 @@ fn other_work_for_a_big_session_starts_from_its_notes() {
     assert_eq!(written.len(), 1, "{written:?}");
     assert!(written[0].contains("Ghi sổ"), "{written:?}");
 }
+
+/// A command sent to the background answers at once, without the check having run.
+#[test]
+fn a_check_run_in_the_background_is_no_proof() {
+    let (mut c, generation) = working("/tmp/x", "cargo test");
+    let call = json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_use", "id": "t1", "name": "Bash",
+          "input": { "command": "cargo test", "run_in_background": true } }] } });
+    feed(&mut c, generation, &call);
+    let started = json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_result", "tool_use_id": "t1",
+          "content": "Command running in background with ID: b1" }] } });
+    feed(&mut c, generation, &started);
+    let said = end(
+        &mut c,
+        generation,
+        "Đã làm: sửa\nĐã kiểm: cargo test\nCòn lại: không",
+    );
+    assert!(said.is_err(), "{said:?}");
+}

@@ -388,6 +388,12 @@ impl Service {
             }
             Command::Remove { id } => self.remove(&id),
             Command::Send { id, text, job_id } => {
+                // Words here would start a second program of one at work on another machine.
+                if let Some(machine) = self.away_machine(&id) {
+                    return Err(format!(
+                        "Thợ đang làm ở {machine}: nhắn cho dự án, hoặc bấm Dừng rồi giao lại"
+                    ));
+                }
                 self.check_session(&id).await?;
                 self.with(&id, |conductor, now| {
                     conductor.send(&text, job_id.as_deref(), now)
@@ -396,7 +402,10 @@ impl Service {
             Command::Answer { id, ask_id, values } => self.with(&id, |conductor, now| {
                 conductor.answer_at(&ask_id, &values, now)
             }),
-            Command::Stop { id } => self.with(&id, |conductor, now| Ok(conductor.stop(now))),
+            Command::Stop { id } => {
+                self.stop_away(&id)?;
+                self.with(&id, |conductor, now| Ok(conductor.stop(now)))
+            }
             Command::StopJob { id, job_id } => {
                 self.with(&id, |conductor, now| conductor.stop_job(&job_id, now))
             }
@@ -710,6 +719,45 @@ impl Service {
             conductor.tidied(job_ids, machine);
             Ok(Vec::new())
         });
+    }
+
+    /// Whether one is there only to check: it starts anew every time.
+    #[must_use]
+    pub fn is_checker(&self, id: &str) -> bool {
+        let mut state = lock(&self.state);
+        state.find(id).is_some_and(|one| one.is_checker())
+    }
+
+    /// The workers with work, or words of the user, under way on this computer.
+    #[must_use]
+    pub fn workers_busy_here(&self) -> std::collections::BTreeSet<String> {
+        let state = lock(&self.state);
+        let busy = state.conductors.iter().filter(|one| one.busy_here());
+        busy.map(|one| one.id().to_owned()).collect()
+    }
+
+    /// The machine one is at work on, when that is not this computer.
+    fn away_machine(&self, id: &str) -> Option<String> {
+        let mut state = lock(&self.state);
+        state.find(id)?.elsewhere_machine().map(str::to_owned)
+    }
+
+    /// Stops what a worker has on other machines: those jobs are its project's.
+    fn stop_away(self: &Arc<Self>, worker: &str) -> Result<(), String> {
+        let held: Vec<(String, String)> = {
+            let state = lock(&self.state);
+            let conductors = state.conductors.iter();
+            conductors
+                .flat_map(|one| {
+                    let jobs = one.away_jobs(worker).into_iter();
+                    jobs.map(|job| (one.id().to_owned(), job))
+                })
+                .collect()
+        };
+        for (project, job) in held {
+            self.with(&project, |conductor, now| conductor.stop_job(&job, now))?;
+        }
+        Ok(())
     }
 
     /// Writes the conductors now, without waiting for the usual pause. Whether it worked.

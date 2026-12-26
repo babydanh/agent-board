@@ -55,7 +55,7 @@ pub(super) struct Placed {
 }
 
 /// Whether two parts have to share a machine.
-fn joined(a: &PlanPart, b: &PlanPart) -> bool {
+pub(super) fn joined(a: &PlanPart, b: &PlanPart) -> bool {
     a.after.contains(&b.job_id)
         || b.after.contains(&a.job_id)
         || a.files.iter().any(|file| b.files.contains(file))

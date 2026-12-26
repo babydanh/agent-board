@@ -20,6 +20,8 @@ const REPORT_BYTES: usize = 2000;
 const STOPPED: &str = "Bị dừng trước khi báo";
 const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
 const ADDED: &str = "(App) Thêm vào việc đang làm, báo chung một lần khi xong cả hai:";
+const LEFT_OUT: &str =
+    "Người dùng đã dừng phần việc sau: đừng làm tiếp phần đó, các phần khác làm như cũ.";
 const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
@@ -64,6 +66,9 @@ pub struct Work {
     /// What was checked out when a worker started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     head: Option<String>,
+    /// For one that checks: where the work to check is, when not in its own folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub look: String,
     /// Stopped under way: whatever was said so far is no report.
     #[serde(default)]
     broken: bool,
@@ -156,6 +161,7 @@ impl Conductor {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
                 head: None,
+                look: String::new(),
                 broken: false,
                 done: terms.done,
                 check: terms.check,
@@ -223,19 +229,42 @@ impl Conductor {
     pub fn take_back(&mut self, wanted: impl Fn(&Work) -> bool, now: i64) -> Vec<Effect> {
         let before = self.inbox.len();
         self.inbox.retain(&wanted);
-        if let Some(doing) = &mut self.doing {
-            doing.also.retain(&wanted);
-        }
         if before != self.inbox.len() {
             self.changed();
         }
-        let kept = |doing: &Work| wanted(doing) || !doing.also.is_empty();
-        if self.doing.as_ref().is_none_or(kept) {
+        let mut dropped = Vec::new();
+        if let Some(doing) = &mut self.doing {
+            let joined = std::mem::take(&mut doing.also);
+            let (kept, gone): (Vec<Work>, Vec<Work>) = joined.into_iter().partition(&wanted);
+            doing.also = kept;
+            dropped.extend(gone.into_iter().map(|one| one.text));
+            // The first one was stopped and another goes on: that one leads now.
+            if !wanted(doing) && !doing.also.is_empty() {
+                let mut next = doing.also.remove(0);
+                next.head.clone_from(&doing.head);
+                next.also = std::mem::take(&mut doing.also);
+                dropped.push(std::mem::replace(doing, next).text);
+            }
+        }
+        if !dropped.is_empty() && self.doing.as_ref().is_some_and(&wanted) {
+            return self.leave_out(&dropped, now);
+        }
+        if self.doing.as_ref().is_none_or(&wanted) {
             return Vec::new();
         }
         self.doing = None;
         self.changed();
         self.stop(now)
+    }
+
+    /// Tells a program that one of the jobs it has was stopped.
+    fn leave_out(&mut self, dropped: &[String], now: i64) -> Vec<Effect> {
+        let words = format!("{LEFT_OUT}\n{}", dropped.join("\n"));
+        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
+        let effects = self.deliver(line.to_string());
+        self.say(ChatBody::User { text: words }, now);
+        self.changed();
+        effects
     }
 
     /// Nothing runs, nothing is asked, nothing is on its way.
@@ -288,7 +317,12 @@ impl Conductor {
         }
         let mut work = self.inbox.remove(0);
         // Other work does not need what a big session holds: it starts from the notes.
-        let mut effects = self.tidy_if_big(now);
+        // A checker starts anew below: it has no session worth making small first.
+        let mut effects = if self.is_checker() {
+            Vec::new()
+        } else {
+            self.tidy_if_big(now)
+        };
         self.watch = Watch::default();
         // To tell afterwards whether it committed anything.
         if self.is_worker() && !self.is_checker() {
@@ -325,7 +359,11 @@ impl Conductor {
             return fields::hand_over(&work.text, &work.done, &work.check);
         }
         let commit = crate::git::head(Path::new(&self.folder));
-        fields::to_check(&work.done, commit.as_deref(), &work.check)
+        let told = fields::to_check(&work.done, commit.as_deref(), &work.check);
+        if work.look.is_empty() {
+            return told;
+        }
+        format!("{told}\n{}", work.look)
     }
 
     /// Its last words since it was asked.

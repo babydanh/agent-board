@@ -110,3 +110,31 @@ fn a_hand_over_without_its_fields_is_sent_back_to_the_planner() {
     assert_eq!(parts[0].done, "trang chủ mở được");
     assert_eq!(parts[0].check, "", "\"không\" names no command");
 }
+
+/// A checker starts a new session every time, so a full one is never asked for notes first: the
+/// program it was about to start must not be lost.
+#[test]
+fn a_checker_with_a_full_session_still_starts_its_next_check() {
+    let folder = env!("CARGO_MANIFEST_DIR");
+    let (mut c, generation, _) = worker("Kiểm thử", folder, "lưu không mất người");
+    let full = json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+        "content": [{ "type": "text", "text": WHOLE }],
+        "usage": { "input_tokens": 10, "cache_read_input_tokens": 180_000,
+            "cache_creation_input_tokens": 0 } } });
+    feed(&mut c, generation, &full);
+    feed(
+        &mut c,
+        generation,
+        &json!({ "type": "result", "subtype": "success",
+        "is_error": false, "result": "ok" }),
+    );
+    assert!(c.finished_work().is_some());
+    c.exited(generation, "", 3);
+    let work = json!({ "from": "o1", "job": "j2", "text": "Soát", "done": "xong", "check": "" });
+    c.queue_work(serde_json::from_value::<Work>(work).unwrap());
+    let (_, effects) = c.next_work(4).unwrap();
+    assert!(
+        effects.iter().any(|e| matches!(e, Effect::Spawn { .. })),
+        "no program was started"
+    );
+}

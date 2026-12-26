@@ -121,3 +121,18 @@ fn work_that_shapes_an_api_is_done_on_the_bigger_model() {
     c.next_work(5).unwrap();
     assert_eq!(c.model(), Some("sonnet"), "back for ordinary work");
 }
+
+/// Stopping one of two joined jobs: the worker is told to leave that one out.
+#[test]
+fn a_joined_job_that_is_stopped_is_taken_out_of_the_running_work() {
+    for stopped in ["j1", "j2"] {
+        let (mut c, _) = working(&json!({}));
+        c.join_work(work("j2", &json!({ "join": "add" })), 3)
+            .unwrap();
+        let told = written(&c.take_back(|one| one.job != stopped, 4));
+        assert!(
+            told.contains("dừng") && told.contains(&format!("việc {stopped}")),
+            "{stopped}: {told}"
+        );
+    }
+}

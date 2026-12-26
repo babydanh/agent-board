@@ -6,7 +6,7 @@ use pa_orchestra::service::{Config, Service};
 use serde_json::{Value, json};
 
 use super::super::cloud::mark;
-use super::super::parts::{Part, Parts, Stage};
+use super::super::parts::{Part, Parts, Stage, Wanted};
 use super::super::parts_tests::Fake;
 use super::super::tests::{git, held, project};
 use super::Routes;
@@ -121,7 +121,7 @@ async fn one_conductor_works_here_and_on_two_machines_and_leaves_no_session_open
 }
 
 /// A part of the press, not started yet.
-fn sent(folder: &str, job: &str, machine: &str) -> Part {
+pub(in crate::orchestra) fn sent(folder: &str, job: &str, machine: &str) -> Part {
     let work = std::path::PathBuf::from(folder);
     let origin = git(&work, &["remote", "get-url", "--push", "origin"]);
     Part {
@@ -157,6 +157,7 @@ fn sent(folder: &str, job: &str, machine: &str) -> Part {
         earlier: Vec::new(),
         queued: false,
         held: false,
+        waits: Vec::new(),
     }
 }
 
@@ -685,6 +686,20 @@ fn finish_with_notes(fake: &Fake) {
     *held(&fake.finished) = true;
 }
 
+/// The service over `file`, once whatever held it has let go.
+async fn started(file: std::path::PathBuf) -> Arc<Service> {
+    // A child another test is starting can hold the lock for a moment after it was let go.
+    let mut tries = 0;
+    loop {
+        match Service::start(config(file.clone())).await {
+            Ok(service) => break service,
+            Err(error) => assert!(tries < 100, "{error}"),
+        }
+        tries += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 /// A service over a saved plan of one part for the worker "Backend".
 async fn worker_plan(root: &std::path::Path, folder: &str, plan: &str, job: &str) -> Arc<Service> {
     let file = root.join("orchestra.json");
@@ -700,16 +715,7 @@ async fn worker_plan(root: &std::path::Path, folder: &str, plan: &str, job: &str
     project["jobs"].as_array_mut().unwrap().push(waiting);
     project["plan"] = json!({ "planId": plan, "parts": [part] });
     std::fs::write(&file, saved.to_string()).unwrap();
-    // A child another test is starting can hold the lock for a moment after it was let go.
-    let mut tries = 0;
-    let service = loop {
-        match Service::start(config(file.clone())).await {
-            Ok(service) => break service,
-            Err(error) => assert!(tries < 100, "{error}"),
-        }
-        tries += 1;
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    };
+    let service = started(file).await;
     service.keep_head(root.join("head")).await.unwrap();
     service
 }
@@ -829,6 +835,232 @@ async fn a_worker_is_not_tidied_before_its_notebook_is_written() {
             .unwrap()
             .contains("Dùng cổng 3000")
     );
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A worker whose first work on danh3 is over, and a second plan for it that waits.
+async fn worked_once(plan: &str) -> (std::path::PathBuf, Arc<Service>, Arc<Fake>, Value) {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    switch_on(&root, &["danh3", "danh4"]);
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    press_on(&routes, "p1", "j4", "danh3").await;
+    let first = last_task(&fake);
+    finish_with_notes(&fake);
+    routes.follow().await;
+    service.shutdown().await;
+    drop((routes, service));
+    let service = worker_plan(&root, &orchestra.folder, plan, "j5").await;
+    *held(&fake.finished) = false;
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    (root, service, fake, first)
+}
+
+fn over(root: &std::path::Path, service: &Arc<Service>, fake: &Arc<Fake>) -> Routes {
+    routes_over(root, service, fake, Parts::new(root.join("remote.json")))
+}
+
+/// The plan from above for one that has a machine of its own: routed, asked, and nothing breaks.
+#[tokio::test]
+async fn a_plan_from_above_for_a_worker_with_a_machine_asks_before_it_pushes() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    let routes = over(&root, &service, &fake);
+    routes.run_below("o1").await;
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 1, "not before the consent");
+    let after = service.orchestra("o1").unwrap();
+    assert!(after.jobs.iter().any(|j| j.consent.is_some()), "{after:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What the user chose, and a part that needs this computer, beat the worker's last machine.
+#[tokio::test]
+async fn the_mode_and_a_home_part_beat_the_last_machine() {
+    let cases = [
+        (Some("home"), false, None),
+        (Some("danh4"), false, Some("danh4")),
+        (None, true, None),
+    ];
+    for (mode, home, expected) in cases {
+        let (root, service, fake, _) = worked_once("p2").await;
+        service.shutdown().await;
+        let file = root.join("orchestra.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut saved: Value = serde_json::from_str(&text).unwrap();
+        for one in saved["orchestras"].as_array_mut().unwrap() {
+            if one["id"] == "o1" {
+                one["plan"]["parts"][0]["home"] = json!(home);
+                if let Some(mode) = mode {
+                    one["mode"] = json!(mode);
+                }
+            }
+        }
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let service = started(file).await;
+        service.keep_head(root.join("head")).await.unwrap();
+        let routes = over(&root, &service, &fake);
+        let preview = routes.preview(ask("o1")).await.unwrap();
+        let group = &preview.groups[0];
+        assert_eq!(group.machine.as_deref(), expected, "{mode:?} {home}");
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// A reopened session is read from where it stood: its old words are not news.
+#[tokio::test]
+async fn a_reopened_session_is_read_from_where_it_stood() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    let old = held(&fake.text).len() as u64;
+    *held(&fake.resumed_from) = Some(old);
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p2", "j5", "danh3").await;
+    routes.follow().await;
+    let looked = held(&fake.calls)
+        .iter()
+        .rfind(|(name, _)| *name == "tailTask")
+        .map(|(_, args)| args[2].clone());
+    assert_eq!(looked, Some(json!(old)));
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The list of sessions is kept a while: the one of the work before is not the new one started.
+#[tokio::test]
+async fn an_old_listing_does_not_pass_for_a_started_session() {
+    let (root, service, fake, first) = worked_once("p2").await;
+    held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p2", "j5", "danh3").await;
+    assert_eq!(fake.count("createTask"), 1);
+    let job = state_of(&service, "j5");
+    assert_eq!(job, "wait", "not taken for running");
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 2);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What it said before it said it was done is read to the end, however much that is.
+#[tokio::test]
+async fn a_finished_session_is_read_to_its_end() {
+    let (root, _origin, orchestra) = project();
+    let service = worker_plan(&root, &orchestra.folder, "p1", "j4").await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let routes = over(&root, &service, &fake);
+    press_on(&routes, "p1", "j4", "danh3").await;
+    finish_with_notes(&fake);
+    let notes = held(&fake.text).clone();
+    let filler = json!({ "type": "assistant", "message": { "content":
+        [{ "type": "text", "text": "đang làm" }] } });
+    let filler = format!("{filler}\n").repeat(20);
+    *held(&fake.window) = filler.len().max(notes.len());
+    *held(&fake.text) = format!("{filler}{notes}");
+    routes.follow().await;
+    let kept = service.read_notes(&worker_of(&service)).unwrap();
+    assert!(kept.contains("Dùng cổng 3000"), "{kept}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Two workers, one after the other: a session each, the second told where the first left it.
+#[tokio::test]
+async fn parts_of_two_workers_get_a_session_each_one_after_the_other() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    let mut saved = planned(&orchestra.folder);
+    let job = |id: &str| json!({ "id": id, "title": id, "after": [], "state": "wait", "tail": [] });
+    let part = |id: &str, to: &str, after: &[&str]| {
+        json!({ "jobId": id, "title": id, "to": to, "after": after, "files": [],
+            "heavy": false, "home": false, "task": "Làm", "done": "chạy được",
+            "check": "npm test" })
+    };
+    saved["orchestras"][0]["jobs"] = json!([job("j4"), job("j5")]);
+    saved["orchestras"][0]["plan"] = json!({ "planId": "p1",
+        "parts": [part("j4", "Backend", &[]), part("j5", "Web", &["j4"])] });
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    service.keep_head(root.join("head")).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", Some(Vec::new()))];
+    switch_on(&root, &["danh3", "danh4"]);
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    assert_eq!(preview.groups.len(), 2, "a session each");
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": "p1",
+        "machines": { "j4": "danh3", "j5": "danh3" }, "seen": preview.seen }))
+    .unwrap();
+    routes.run(run).await.unwrap();
+    routes.follow().await;
+    assert_eq!(
+        fake.count("createTask"),
+        1,
+        "the second waits for the first"
+    );
+    let first = last_task(&fake);
+    let told = first[3].as_str().unwrap();
+    assert!(
+        told.contains("chạy được") && told.contains("npm test"),
+        "{told}"
+    );
+    finish_with_notes(&fake);
+    routes.follow().await;
+    held(&fake.machines)[0].1 = Some(Vec::new());
+    routes.follow().await;
+    assert_eq!(fake.count("createTask"), 2);
+    let second = last_task(&fake);
+    assert_ne!(second[2], first[2]);
+    let before = format!("origin/cloud/danh3-{}", first[2].as_str().unwrap());
+    assert!(second[3].as_str().unwrap().contains(&before), "{second}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The branch shown to agree to is the one the machine is asked to push.
+#[tokio::test]
+async fn the_branch_shown_for_a_worker_is_the_one_it_is_given() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    // As if the session it has there were of another repository.
+    let file = root.join("workers.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut homes: Value = serde_json::from_str(&text).unwrap();
+    for home in homes.as_object_mut().unwrap().values_mut() {
+        home["repo"] = json!("khac");
+    }
+    std::fs::write(&file, homes.to_string()).unwrap();
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let shown = preview.groups[0].back.clone().unwrap();
+    press_on(&routes, "p2", "j5", "danh3").await;
+    assert_eq!(fake.count("createTask"), 2, "nothing more to agree to");
+    let task = last_task(&fake);
+    assert_eq!(shown, format!("cloud/danh3-{}", task[2].as_str().unwrap()));
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A worker at work on this computer is not started on a machine meanwhile.
+#[tokio::test]
+async fn a_part_waits_while_its_worker_is_at_work_here() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    let routes = over(&root, &service, &fake);
+    let preview = routes.preview(ask("o1")).await.unwrap();
+    let run = serde_json::from_value(json!({ "id": "o1", "planId": "p2",
+        "machines": { "j5": "danh3" }, "seen": preview.seen }))
+    .unwrap();
+    routes.run(run).await.unwrap();
+    routes.parts.busy_home([worker_of(&service)].into());
+    let slots = || routes.slots();
+    let go = |_: &str, _: &str| Wanted::Go;
+    routes.parts.poll(&fake, &slots, &go, &|_| true).await;
+    assert_eq!(fake.count("createTask"), 1);
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }

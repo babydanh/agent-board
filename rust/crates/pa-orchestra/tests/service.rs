@@ -2200,3 +2200,155 @@ async fn a_reviewer_of_the_user_is_called_when_needed_reads_only_and_goes_off() 
     assert!(prompts_of(&lab, "security-reviewer")[0].contains("Tìm lỗ hổng."));
     lab.end().await;
 }
+
+/// A project whose plan from above has sent its worker's part to danh3. Answers the lab, the job
+/// and the worker.
+async fn worker_elsewhere() -> (Lab, String, String) {
+    let lab = Lab::new(LONG).await;
+    lab.service.route_with(Box::new(|_| true));
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let head = lab.service.orchestras();
+    let head = head.iter().find(|o| o.role.is_some()).unwrap().id.clone();
+    lab.tell(&head, planning("Cáo", "PLAN App|ECHO xong màn hình"))
+        .await;
+    lab.press(&head).await;
+    let all = lab
+        .all("the plan below", |all| {
+            all.iter().any(|o| o.id == "o1" && o.plan.is_some())
+        })
+        .await;
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    let plan = project.plan.clone().unwrap();
+    let job = plan.parts[0].job_id.clone();
+    let away = [(job.clone(), "danh3".to_owned(), "Cloud trước".to_owned())];
+    let models = std::collections::BTreeMap::new();
+    lab.service
+        .approve_plan("o1", &plan.plan_id, &away, &models)
+        .unwrap();
+    let all = lab
+        .all("the worker elsewhere", |all| {
+            workers(all).iter().any(|w| w.machine.is_some())
+        })
+        .await;
+    let worker = workers(&all)[0].id.clone();
+    (lab, job, worker)
+}
+
+/// Words and the stop button must reach the work, not a second program of the worker here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_elsewhere_is_not_started_here_by_a_message_and_stop_reaches_its_job() {
+    let (lab, job, worker) = worker_elsewhere().await;
+    let said = lab
+        .run(Command::Send {
+            id: worker.clone(),
+            text: "thêm nút".to_owned(),
+            job_id: None,
+        })
+        .await;
+    assert!(said.unwrap_err().contains("danh3"));
+    lab.run(Command::Stop { id: worker }).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap();
+    let entry = project.jobs.iter().find(|j| j.id == job).unwrap();
+    assert_eq!(entry.state, JobState::Stopped, "{entry:#?}");
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_brought_home_goes_to_its_worker_again() {
+    let (lab, job, worker) = worker_elsewhere().await;
+    assert!(lab.service.remote_update(
+        "o1",
+        &RemoteUpdate {
+            job_ids: vec![job.clone()],
+            machine: "danh3".to_owned(),
+            state: JobState::Failed,
+            reason: Some("Mất liên lạc".to_owned()),
+            branch: None,
+            consent: None,
+            lines: Vec::new(),
+            changes: None,
+            silent: false,
+        }
+    ));
+    lab.run(Command::ContinueJob {
+        id: "o1".to_owned(),
+        job_id: job,
+        home: Some(true),
+    })
+    .await
+    .unwrap();
+    // The worker itself does it, here: it says the words of its own part.
+    lab.all("its worker at it", |all| {
+        said(all, &worker, "xong màn hình")
+    })
+    .await;
+    lab.end().await;
+}
+
+/// One at work here is not sent to a machine beside itself on other files: a second one takes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_busy_here_does_not_also_run_on_a_machine() {
+    let lab = busy_worker().await;
+    lab.tell("o1", planning_files("Web", "ECHO trang b", &["src/b.ts"]))
+        .await;
+    let all = lab
+        .all("a plan", |all| {
+            all.iter().any(|o| o.id == "o1" && o.plan.is_some())
+        })
+        .await;
+    let plan = all.iter().find(|o| o.id == "o1").unwrap().plan.clone();
+    let plan = plan.unwrap();
+    let job = plan.parts[0].job_id.clone();
+    let away = [(job, "danh3".to_owned(), "Cloud trước".to_owned())];
+    let models = std::collections::BTreeMap::new();
+    lab.service
+        .approve_plan("o1", &plan.plan_id, &away, &models)
+        .unwrap();
+    lab.all("a second worker", |all| workers(all).len() == 2)
+        .await;
+    lab.end().await;
+}
+
+/// The checker is told the branch and commit of what it checks, when that is not in its folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checker_is_told_the_branch_of_work_done_beside() {
+    let lab = busy_worker().await;
+    lab.tell("o1", planning_files("Web", "ECHO trang b", &["src/b.ts"]))
+        .await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second report", |all| reported(all, "o1", "trang b"))
+        .await;
+    let tree = workers(&all)[1].folder.clone();
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?} {ran:?}");
+        String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+    };
+    std::fs::write(format!("{tree}/b.ts"), "b").unwrap();
+    git(&["add", "b.ts"]);
+    git(&["commit", "-qm", "b"]);
+    let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    let parts = json!([
+        { "id": "1", "title": "Sửa b", "after": [], "to": "Web 2", "task": "ECHO sửa tiếp",
+          "done": "xong việc", "check": "không", "files": ["src/b.ts"] },
+        { "id": "2", "title": "Soát", "after": ["1"], "to": "Kiểm thử", "task": "Soát",
+          "done": "đạt", "check": "không" }]);
+    lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
+    lab.press("o1").await;
+    lab.all("the checker told", |all| {
+        workers(all).iter().any(|w| {
+            w.name == "Kiểm thử"
+                && w.chat.iter().any(
+                    |item| matches!(&item.body, ChatBody::User { text } if text.contains(&branch)),
+                )
+        })
+    })
+    .await;
+    lab.end().await;
+}
