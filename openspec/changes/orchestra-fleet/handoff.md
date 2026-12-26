@@ -17,36 +17,42 @@ The OpenSpec change `orchestra-fleet`, round 2: the app looks and behaves like t
 | --- | --- |
 | 6.3 | the Windows installer (no webkit and no Windows here) |
 | 7.25 | WebView2 memory level: a COM call in `unsafe` code of the Windows app; `unsafe` is forbidden in the workspace and it cannot be built here |
-| 9.4 | one real `claude` run: the one the app starts on this machine is not signed in. On a signed-in machine: `PA_REAL_CLAUDE=1 cargo test -p pa-orchestra --test real_cli a_real_conductor -- --ignored --nocapture` |
+| 12.6-12.8, 12.10, 12.12-12.16 | partly built or not built; each task says what is missing |
 
-## Pictures (GOAL2 item 2)
+9.4 ran on the home machine and passed (told by the main session).
 
-`/var/tmp/orch-shots/pairs/` on the cloud machine, 21 files, outside the repository: mock left,
-app right, taken at `a053f06e`. The one later code commit (`a97ca991`) changes which rows of a
-re-read clean-up list are ticked, not how anything looks. A fresh reviewer subagent that had not
-written the code, given only the pairs, the task list, FEEDBACK.md, ORC3.md and a list of what is
-not a design difference (sample data, camera zoom, still motion, quiet app-only controls, "▶ Chạy
-thử", true wording, the mock's own faults, ORC3 changes), answered "same design" for all 21 (tenth
-round). It noted, without failing a pair: the bird-house icon of the git legend sits 2-3 px high,
-the crown label touches the right edge at 375, and on canvas-768 the first view cuts the right-hand
-child cards.
+## Pictures (GOAL2 item 2): NOT MET
 
-Shooting: a fresh app per scene with `mock_api.py`, a fake instabox and seeded sessions. Headless
-Chromium on this machine now and then drops every socket at once (a Node client beside it stays
-connected), so a shot waits 5 s after the last drop. The drops found three real faults, now fixed:
-a plan preview, the clean-up lists and their ticks did not survive a lost line.
+21 pairs in `/var/tmp/orch-shots/pairs/` (cloud machine, outside the repository), taken at
+`aa9aade0`. A fresh judge subagent that had not written the code opened all 21 and answered
+**"not same design" for all 21**. The round-2 verdict of 21 "same design" (at `a053f06e`) no longer
+holds: the user's later files changed the design.
+
+- Asked for after the mock-up: the "Tổng" tier and project frame (ORC5), flat faces in place of the
+  mock's squares (ORC5f).
+- In the app only: "⋯", search and the status dot in the top bar, "⋯" in the rail, the "Mặc định"
+  model, the words sent to another machine in a plan, the list of branches under a plan.
+- In the mock only: "▶ Chạy thử".
+- A real gap: with work running the canvas is cut at the right at 768 and 375 on opening. The tree
+  is wider since "Tổng", and the first view does not go below a zoom of 0.45 (names stay readable).
+
+`dd60af0f` came after the pictures: the head's empty folder `orchestra-head` showed as a repository
+tab on the git page (seen in the git pairs) and as a folder for a new session.
+
+Shooting: a fresh app per scene with `mock_api.py`, a fake instabox and seeded sessions.
 
 ## Commits
 
 `git log --oneline 5a51b840..HEAD`; round 2 is `d101b147..HEAD`.
 
-## Checks (on `a97ca991`, before group 11)
+## Checks
 
-`cargo fmt --check` 0; `cargo clippy -p pa-orchestra|pa-server|pa-services|pa-os --all-targets --
--D warnings` 0; `cargo test`: pa-domain 675, pa-os 126 (1 ignored), pa-services 728 (1 ignored),
-pa-orchestra 182 (6 ignored), pa-server 409 (1 ignored), 0 failed; `tsc -b` 0; `eslint src test` 0;
-vitest 2200/2200; `format:check` 0; `build:webview` 0; `openspec validate orchestra-fleet --strict`
-0; `node --test fleet/cloud-giao.test.mjs` 9/9.
+Rust, on `aa9aade0` (no Rust file changed after it): `cargo fmt --check` 0; `cargo clippy -p
+pa-orchestra -p pa-server -p pa-services -p pa-os -p pa-cli --all-targets -- -D warnings` 0; `cargo
+test` failed 0: pa-domain 675, pa-os 126, pa-services 733, pa-orchestra 237, pa-server 440.
+Web, on `dd60af0f`: `tsc -b` 0; `eslint src test` 0; vitest 2229/2229 (203 files); `npm run
+build:webview` 0. 40 live cards (19 in view are drawn), frame limit off: frames under 20 ms idle
+98.8 %, moving 97.2 %; flyers none under reduced motion.
 
 ## Consent (GOAL2 item 3)
 
@@ -58,18 +64,23 @@ vitest 2200/2200; `format:check` 0; `build:webview` 0; `openspec validate orches
 
 ## Reviews
 
-A general, a React and a security reviewer saw `d101b147..044d1bac`: no P0, 1 P1 and 13 P2.
-Fixed in `d866ec33`, `6440127f`, `aff008de`, `97f3b835`. One P2 did not happen when measured: the
-app's bare `ask` for Edit/Write does not hide the user's own path rule (Claude Code 2.1.354 reports
-`userSettings` for it, and `safetyCheck` under `.git/`), so nothing was changed there.
+General, React and security reviewers saw this branch's diff up to `59ca9ba3`; the React reviewer
+was also sent `dd60af0f`. No P0, P1 or P2 is left open in what they reported.
 
-The same three saw what came after, up to `a97ca991`. Found and fixed: a waiting plan read as
-asleep once its program closed; the message box changing its addressee while one types; a failed
-child hiding the conductor's own error; a preview that was not of the plan on screen could be
-pressed; a re-read clean-up list ticking back what was unticked (P1) and ticking what had only been
-kept (P2). Last verdicts: no open P0, P1 or P2. P3 left: a lost clean-up or sleep command's notice
-is cleared when the list is read again; the message box can change its addressee while it has the
-caret but no text; a tree of more than 198 files drops leaves (the server sends at most 150).
+P3 left: closing the app while a project answers can end its report as "Bị dừng trước khi báo"; a
+lost clean-up or sleep command's notice is cleared when the list is read again; the message box can
+change its addressee while it has the caret but no text; a tree of more than 198 files drops leaves.
+
+## Workers and the head (ORC5, group 12)
+
+Done: one head "Tổng", several apps to a project, work handed down and reported up, workers that are
+resumed, words forbidden by the user, no work lost, the user reads and edits notebooks.
+
+Not done: see the unticked tasks. The largest: a real haiku run of make, work, off, on, clear
+(`cargo test -p pa-orchestra --test real -- --ignored`; claude is not signed in for a child process
+on this machine), a worker's return to its cloud machine (12.6), memory tiers 3 and 4.
+
+`fleet/cloud-giao` has `--don` now: run `dong-bo-cloud` before using remote parts.
 
 ## Engine load (ENGINE.md, ENGINE2.md)
 
