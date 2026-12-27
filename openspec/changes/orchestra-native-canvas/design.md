@@ -44,5 +44,12 @@
 - **Proof** (4.4): what the app saw, not what a worker says: each run of the part's check with its exit code and the
   end of its output, here or in a cloud machine's transcript, and pictures the report names that are in the
   worker's folder. At most 20 a job, over all attempts, with secrets hidden. A read-only link shows none.
+- **Habits** (4.5): `habit.ask` makes the conductor write the correction down as one block, shown as
+  `orchestra.habit`. Only `habit.keep` writes it, with the user's text: a rule in `.claude/rules/` or a skill in
+  `.claude/skills/` of the project, never committed by the app. An older one of the same name needs `replace`.
+- **Routines** (4.6, 4.7): a new commit in the project, or the hour, wakes one. Its script runs in the project's
+  folder: nothing printed ends it, another exit code than 0 is a failed run, anything printed goes to a worker of
+  its own in a new session. A run by hand always asks the model, since that is the part to try. A failed run takes
+  the right to run alone away again. Other events (a mail, a red build) are left to the hourly script.
 - Left as they are: `link` as a proof (nothing the app can check itself), and proof of the short-lived subagents
   of a conductor without workers, whose part has no check.

@@ -29,3 +29,28 @@ is shown again. Terminals and the reporting of agents that need the user SHALL c
 
 - **WHEN** the window is minimised and later shown
 - **THEN** no cursor blink, theme or file look ran meanwhile, and the canvas is up to date once shown
+
+### Requirement: A correction holds from the next session on
+
+The engine SHALL turn a correction of the user into a proposed rule or skill, and SHALL write it into the project
+only when the user agrees.
+
+#### Scenario: The user agrees to a habit
+
+- **WHEN** the user keeps the proposed habit
+- **THEN** its file is in the project's `.claude` folder and the next new session follows it
+
+### Requirement: Repeated work asks a model only when a script found something
+
+A routine SHALL be woken by a new commit or at most once an hour, SHALL run its script first, and SHALL run alone
+only after a clean run by hand.
+
+#### Scenario: A day without events
+
+- **WHEN** a routine looks for a whole day and its script prints nothing
+- **THEN** no model is asked
+
+#### Scenario: A run fails
+
+- **WHEN** a routine that runs alone fails
+- **THEN** it stops running alone until it has run clean by hand again
