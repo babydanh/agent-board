@@ -121,6 +121,7 @@ pub(super) fn shown(mut orchestra: Orchestra, home: &Path) -> Orchestra {
     orchestra.machine = None;
     orchestra.mode = None;
     orchestra.plan = None;
+    orchestra.habit = None;
     orchestra.talk.clear();
     orchestra.apps.clear();
     orchestra.ask.iter_mut().for_each(|one| ask(one, &folders));

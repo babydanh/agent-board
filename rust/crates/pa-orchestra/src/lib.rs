@@ -10,6 +10,7 @@ pub mod contract;
 mod copies;
 mod defaults;
 mod git;
+mod habit;
 mod job;
 mod lines;
 mod omp;

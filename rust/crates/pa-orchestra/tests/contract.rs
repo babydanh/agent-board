@@ -5,17 +5,19 @@ use std::fmt::Debug;
 use std::path::PathBuf;
 
 use pa_orchestra::contract::{
-    Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, history,
-    library, machines, notes, route, sessions, share, terminal, tidy, tools, tree, usage, voice,
+    Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, habit,
+    history, library, machines, notes, route, sessions, share, terminal, tidy, tools, tree, usage,
+    voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 18] = [
-    "accounts", "changes", "defaults", "desktop", "engines", "history", "library", "machines",
-    "notes", "route", "sessions", "share", "terminal", "tidy", "tools", "tree", "usage", "voice",
+const FEATURES: [&str; 19] = [
+    "accounts", "changes", "defaults", "desktop", "engines", "habit", "history", "library",
+    "machines", "notes", "route", "sessions", "share", "terminal", "tidy", "tools", "tree",
+    "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -45,6 +47,9 @@ where
 fn check(name: &str, sample: &Value) {
     match name {
         "changes.diff" => exchange::<changes::Diff, changes::DiffPage>(sample),
+        "habit.ask" => exchange::<habit::Ask, ()>(sample),
+        "habit.keep" => exchange::<habit::Keep, ()>(sample),
+        "habit.drop" => exchange::<habit::Named, ()>(sample),
         "notes.read" => exchange::<notes::Named, notes::Notes>(sample),
         "notes.write" => exchange::<notes::Write, ()>(sample),
         "engines.list" => exchange::<NoParams, engines::Engines>(sample),

@@ -18,6 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 mod beside;
+mod habits;
 mod roles;
 mod tree;
 

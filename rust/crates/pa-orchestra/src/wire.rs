@@ -257,6 +257,19 @@ pub struct Plan {
     pub parts: Vec<PlanPart>,
 }
 
+/// A correction of the user's, written down to hold from now on. It waits for their yes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Habit {
+    /// Names its file.
+    pub name: String,
+    /// When it applies, in one sentence.
+    pub when: String,
+    /// A rule for every session; else a skill for when it fits.
+    pub always: bool,
+    /// What to do.
+    pub text: String,
+}
+
 /// One line of the conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatItem {
@@ -373,6 +386,9 @@ pub struct Orchestra {
     /// The parts that wait for the user to press run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
+    /// The habit that waits for the user's yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habit: Option<Habit>,
     /// Its jobs, in start order.
     pub jobs: Vec<Job>,
     /// Its conversation.

@@ -13,17 +13,17 @@ pub use crate::accounts::Chosen;
 use crate::job::{self, Child, Entry, clip};
 use crate::question::{self, Answered, Pending};
 use crate::wire::{
-    Account, App, ChatBody, ChatItem, Engine, Job, JobState, LogKind, LogLine, Orchestra,
+    Account, App, ChatBody, ChatItem, Engine, Habit, Job, JobState, LogKind, LogLine, Orchestra,
     OrchestraState, Plan, Role, Talk,
 };
-use crate::{omp, permission, plan, prompt};
+use crate::{habit, omp, permission, plan, prompt};
 
 mod assign;
 mod consent;
 mod memory;
 pub(crate) use memory::filtered;
-pub(crate) use memory::kept as kept_notes;
 pub use memory::{ask_notes_at_end, notes_in};
+pub(crate) use memory::{filtered as filtered_notes, kept as kept_notes};
 mod fields;
 pub use fields::from_folder;
 mod places;
@@ -177,6 +177,8 @@ pub struct Saved {
     /// The plan that waits for the user's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    habit: Option<Habit>,
     /// What ended elsewhere and the conductor has not been told.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     news: Vec<String>,
@@ -306,6 +308,8 @@ pub struct Conductor {
     terms: BTreeMap<String, assign::Terms>,
     /// Questions asked before the app last closed, still waiting.
     held: Vec<crate::wire::Ask>,
+    /// The habit that waits for the user's yes.
+    habit: Option<Habit>,
     /// What is to be sent back to the program once its turn ends.
     send_back: Option<String>,
     /// Plans sent back in a row.
@@ -350,6 +354,7 @@ impl Conductor {
             history: Vec::new(),
             model: None,
             talk: Vec::new(),
+            habit: None,
             mode: None,
             plan: None,
             news: Vec::new(),
@@ -646,6 +651,28 @@ impl Conductor {
             .collect()
     }
 
+    /// The user corrects how it works: it writes that down as a habit, which waits for their yes.
+    ///
+    /// # Errors
+    /// As for [`Conductor::send`].
+    pub fn ask_habit(&mut self, words: &str, now: i64) -> Result<Vec<Effect>, &'static str> {
+        let words = words.trim();
+        if words.is_empty() {
+            return Err(EMPTY_MESSAGE);
+        }
+        if self.queued.len() >= MAX_QUEUED {
+            return Err(TOO_MANY);
+        }
+        Ok(self.tell(&habit::ask(words), &format!("Sửa nếp: {words}"), now))
+    }
+
+    /// The habit goes: kept in the project, or not wanted.
+    pub fn drop_habit(&mut self) {
+        if self.habit.take().is_some() {
+            self.changed();
+        }
+    }
+
     /// Ends a program that has nothing running; the session goes on at its next start.
     pub(crate) fn restart_at_rest(&mut self) -> Vec<Effect> {
         let commands = self
@@ -729,6 +756,7 @@ impl Conductor {
             jobs,
             chat: saved.chat.into(),
             talk: saved.talk,
+            habit: saved.habit,
             asks: VecDeque::new(),
             owners: HashMap::new(),
             own_edits: HashSet::new(),
@@ -800,6 +828,7 @@ impl Conductor {
             talk: self.talk.clone(),
             mode: self.mode.clone(),
             plan: self.consent.pending().cloned(),
+            habit: self.habit.clone(),
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
             lead: self.is_lead(),
@@ -1052,6 +1081,7 @@ impl Conductor {
             context: self.context,
             ask: self.ask_of(None).or_else(|| self.held.first().cloned()),
             plan: self.consent.pending().cloned(),
+            habit: self.habit.clone(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),
             talk: self.talk.clone(),
@@ -1181,6 +1211,11 @@ impl Conductor {
             entry.log(LogKind::User, text, now);
             words = format!("(Về việc \"{}\") {text}", entry.wire.title);
         }
+        Ok(self.tell(&words, text, now))
+    }
+
+    /// Gives the program `words`; the conversation shows them as `shown`.
+    fn tell(&mut self, words: &str, shown: &str, now: i64) -> Vec<Effect> {
         let mut effects = Vec::new();
         if !self.is_active() {
             if self.cold(now) {
@@ -1195,11 +1230,11 @@ impl Conductor {
             self.news.again();
         }
         effects.extend(self.tell_news());
-        let text = clip(text, MAX_CHAT_BYTES);
+        let text = clip(shown, MAX_CHAT_BYTES);
         self.say(ChatBody::User { text }, now);
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         effects.extend(self.deliver(line.to_string()));
-        Ok(effects)
+        effects
     }
 
     /// Finished jobs belong to the turn before; planned ones may still come.
@@ -1773,6 +1808,11 @@ impl Conductor {
 
     fn on_words(&mut self, text: &str, now: i64) {
         let (shown, planned) = plan::take(text);
+        let (shown, habit) = habit::take(&shown);
+        if habit.is_some() {
+            self.habit = habit;
+            self.changed();
+        }
         if !planned.is_empty() {
             self.on_plan(&planned, plan::goal(text));
         }

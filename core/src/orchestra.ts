@@ -23,6 +23,16 @@ export interface OrchestraAsk {
   plain?: boolean;
 }
 
+/** A correction of the user's, written down to hold from now on: a file of the project. */
+export interface OrchestraHabit {
+  name: string;
+  /** When it applies, in one sentence. */
+  when: string;
+  /** A rule for every session; else a skill for when it fits. */
+  always: boolean;
+  text: string;
+}
+
 /** One thing the app itself saw of a job: a run of its check, or a picture that is there. */
 export interface OrchestraProof {
   at: number;
@@ -181,6 +191,8 @@ export interface Orchestra {
   /** The parts that wait for the user to press run; no child starts before. */
   /** `goal`: what the conductor understood is wanted, why, and what must stay as it is. */
   plan?: { planId: string; goal?: string; parts: OrchestraPlanPart[] };
+  /** The habit that waits for the user's yes. */
+  habit?: OrchestraHabit;
   /** Jobs of the current turn and any still active, in start order. */
   jobs: OrchestraJob[];
   chat: OrchestraChatItem[];
@@ -592,6 +604,11 @@ export interface OrchestraLeftover {
 
 /** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
 export interface OrchestraRequests {
+  /** The user corrects how a conductor works: it proposes an `OrchestraHabit`. */
+  'habit.ask': { params: { id: string; words: string }; reply: null };
+  /** Writes the habit that waits into the project, with this text; `replace`: over an older one. */
+  'habit.keep': { params: { id: string; text: string; replace?: boolean }; reply: null };
+  'habit.drop': { params: { id: string }; reply: null };
   /** A conductor's notebook; writing empty text removes it. */
   'notes.read': { params: { id: string }; reply: { text: string } };
   'notes.write': { params: { id: string; text: string }; reply: null };

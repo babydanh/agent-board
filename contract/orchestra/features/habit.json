@@ -1,0 +1,26 @@
+{
+  "requests": {
+    "habit.ask": {
+      "params": {
+        "id": "o1",
+        "words": "Đừng sửa file sinh tự động"
+      },
+      "reply": null
+    },
+    "habit.keep": {
+      "params": {
+        "id": "o1",
+        "text": "Không sửa file trong gen/",
+        "replace": true
+      },
+      "reply": null
+    },
+    "habit.drop": {
+      "params": {
+        "id": "o1"
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

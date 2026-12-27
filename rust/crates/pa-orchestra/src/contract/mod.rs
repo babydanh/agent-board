@@ -9,6 +9,7 @@ pub mod changes;
 pub mod defaults;
 pub mod desktop;
 pub mod engines;
+pub mod habit;
 pub mod history;
 pub mod library;
 pub mod machines;
