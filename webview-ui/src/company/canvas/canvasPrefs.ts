@@ -6,7 +6,8 @@
 
 import type { Moved, MovedTiles } from './tileLayout.js';
 
-const KEY = 'company.canvas.v1';
+/** v2: a place on the canvas of the small cards means nothing among the terminals. */
+const KEY = 'company.canvas.v2';
 
 export interface CanvasPrefs {
   view: 'canvas' | 'kanban' | 'text';
