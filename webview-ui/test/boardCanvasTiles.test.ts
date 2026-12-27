@@ -1,0 +1,148 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
+import type { Box, LayoutItem } from '../src/company/canvas/canvasLayout.js';
+import { conductorItem } from '../src/company/canvas/canvasModel.js';
+import { parseCanvasPrefs } from '../src/company/canvas/canvasPrefs.js';
+import { Tile } from '../src/company/canvas/Tile.js';
+import { frameKey, layoutTiles, moveTiles } from '../src/company/canvas/tileLayout.js';
+import { ClientContext } from '../src/orchestra/hooks.js';
+import { connect } from './orchestra/support.js';
+
+const lead = (key: string, children: LayoutItem[] = []): LayoutItem => ({
+  key,
+  size: 'lead',
+  children,
+});
+const job = (key: string): LayoutItem => ({ key, size: 'live', children: [] });
+const scene = [
+  {
+    id: 'g',
+    strip: false,
+    items: [
+      lead('head', [
+        lead('shop', ['s1', 's2', 's3', 's4', 's5'].map(job)),
+        lead('cup', [lead('web', [job('w1')])]),
+        lead('idle'),
+      ]),
+    ],
+  },
+];
+const apart = (a: Box, b: Box) =>
+  a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+
+describe('terminals on the canvas', () => {
+  const layout = layoutTiles(scene);
+  const box = (key: string) => layout.items.get(key)!;
+
+  it('never lie over each other', () => {
+    const all = [...layout.items.values()];
+    for (const [i, a] of all.entries())
+      for (const b of all.slice(i + 1)) expect(apart(a, b)).toBe(true);
+  });
+  it('stand in one frame for each project, and the head in none', () => {
+    expect(layout.frames.map((one) => one.lead)).toEqual(['shop', 'cup', 'idle']);
+    const cup = layout.frames[1].box;
+    expect(apart(cup, box('w1'))).toBe(false);
+    expect(layout.frames.every((one) => apart(one.box, box('head')))).toBe(true);
+    for (const [i, a] of layout.frames.entries())
+      for (const b of layout.frames.slice(i + 1)) expect(apart(a.box, b.box)).toBe(true);
+  });
+  it('fill the shape of a window, so the first look can be close', () => {
+    const many = ['a', 'b', 'c', 'd', 'e'].map((key) => lead(key));
+    const { width, height } = layoutTiles([
+      {
+        ...scene[0],
+        items: [lead('head', [lead('big', [job('x'), job('y'), job('z')]), ...many])],
+      },
+    ]);
+    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.5);
+  });
+  it('go where they are dragged, a frame with all that is in it', () => {
+    const one = moveTiles(layout, { s1: { dx: 30, dy: 5, dw: 40, dh: 0 } });
+    expect(one.items.get('s1')).toMatchObject({ x: box('s1').x + 30, width: box('s1').width + 40 });
+    expect(one.items.get('shop')).toEqual(box('shop'));
+    const all = moveTiles(layout, { [frameKey('cup')]: { dx: 100, dy: 0, dw: 0, dh: 0 } });
+    expect(all.items.get('w1')!.x).toBe(box('w1').x + 100);
+    expect(all.items.get('s1')).toEqual(box('s1'));
+  });
+  it('stay where they were left, and a broken memory is let go', () => {
+    const at = { dx: 1, dy: 2, dw: 0, dh: 0 };
+    const kept = parseCanvasPrefs(JSON.stringify({ moved: { a: at, b: { dx: 'x' } } }));
+    expect(kept.moved).toEqual({ a: at });
+  });
+});
+
+describe('what a terminal shows', () => {
+  const work = (over: Partial<OrchestraJob> = {}): OrchestraJob => ({
+    id: 'j1',
+    title: 'Sửa giá',
+    after: [],
+    state: 'run',
+    tail: ['Đọc gia.ts', '+ const gia = 1'],
+    ...over,
+  });
+  const conductor = (over: Partial<Orchestra> = {}): Orchestra => ({
+    id: 'o1',
+    name: 'Bán hàng',
+    folder: '/w',
+    look: 0,
+    state: 'idle',
+    chat: [
+      { id: 'c1', at: 1, kind: 'user', text: 'Sửa giỏ hàng' },
+      { id: 'c2', at: 2, kind: 'job', jobId: 'j1' },
+    ],
+    jobs: [work()],
+    ...over,
+  });
+  const show = (orchestra: Orchestra, jobId?: string, readOnly = false) => {
+    const item = conductorItem(orchestra, null);
+    const child = item.children[0];
+    const face = jobId && child.kind === 'face' ? child.face : item.face;
+    const tile = createElement(Tile, {
+      face,
+      orchestra,
+      box: { x: 0, y: 0, width: 480, height: 300 },
+      readOnly,
+      follow: false,
+      onOpen: () => {},
+      onHalt: () => {},
+      onToggle: () => {},
+      onAct: () => Promise.resolve(''),
+      onGrab: () => {},
+    });
+    return renderToStaticMarkup(createElement(ClientContext, { value: connect([]).client }, tile));
+  };
+
+  it('is the talk with a conductor, and a box to write to it', () => {
+    const html = show(conductor());
+    expect(html).toContain('Sửa giỏ hàng');
+    expect(html).toContain('Sửa giá');
+    expect(html).toContain('aria-label="Nhắn Bán hàng"');
+  });
+  it('is what a child prints, where it runs and what it changed', () => {
+    const changes = { added: 51, removed: 12, files: 4, at: 1, stale: false };
+    const html = show(
+      conductor({ jobs: [work({ machine: 'danh1', branch: 'viec/b1', changes })] }),
+      'j1',
+    );
+    for (const said of ['Đọc gia.ts', 'danh1', 'viec/b1', '4 tệp', '+51', '−12'])
+      expect(html).toContain(said);
+  });
+  it('asks for the push in place', () => {
+    const html = show(conductor({ jobs: [work({ state: 'wait', consent: 'orch/a' })] }), 'j1');
+    expect(html).toContain('Cho đẩy');
+    expect(html).toContain('orch/a');
+  });
+  it('shows the last proof', () => {
+    const proofs = [{ at: 1, ok: true, command: 'npm test', exit: 0 }];
+    expect(show(conductor({ jobs: [work({ state: 'done', proofs })] }), 'j1')).toContain(
+      'npm test',
+    );
+  });
+  it('takes no words on a shared link', () => {
+    expect(show(conductor(), undefined, true)).not.toContain('<input');
+  });
+});

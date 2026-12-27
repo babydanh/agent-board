@@ -4,14 +4,17 @@
  */
 
 import './canvas.css';
+import './tiles.css';
 
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
 import type { Orchestra, OrchestraJob, OrchestraJobTotal } from '../../../../core/src/orchestra.js';
+import { ClientContext } from '../../orchestra/hooks.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
 import type { LaneExtra } from '../components/CompanyBoard.js';
+import { Icon } from '../components/Icon.js';
 import {
   ShellBoard,
   ShellComposer,
@@ -50,6 +53,7 @@ import {
 import { type CanvasPrefs, keepAwake, readCanvasPrefs, writeCanvasPrefs } from './canvasPrefs.js';
 import { CanvasRail } from './CanvasRail.js';
 import { sameCanvasState } from './canvasSame.js';
+import { CanvasTools, type Tool } from './CanvasTools.js';
 import { ChangeTotals } from './ChangeTotals.js';
 import type { ChildAction } from './ChildCard.js';
 import { childRequest } from './childRequest.js';
@@ -355,6 +359,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   // One plan at a time; the next shows when this one is answered.
   const planned = orchestras.find((one) => one.plan !== undefined);
 
+  // The bar at the top shows how large the picture is; the canvas draws it there.
+  const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
+  const [sideOpen, setSideOpen] = useState(false);
+  const keepMoved = useCallback(
+    (moved: CanvasPrefs['moved']) => setPrefs((old) => ({ ...old, moved })),
+    [],
+  );
+
   // With no session chosen the canvas writes to a conductor of what it shows.
   useNews(orchestras, prefs.notify);
   // The plan closed without an answer; it waits under a button.
@@ -368,6 +380,55 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     fullBox || chosenSession || !available || conductorClient.getState().readOnly
       ? undefined
       : conductorOf(spokenGroups(groups, aimed), orchestras);
+
+  const writeTo = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-key="${conductorFaceId(id)}"] input`)?.focus();
+  const rearranged = Object.keys(prefs.moved).length > 0;
+  const tools: Tool[][] = [
+    [
+      ...(spokenTo
+        ? [
+            {
+              label: `Giao việc cho ${spokenTo.name}`,
+              icon: 'pencil' as const,
+              run: () => writeTo(spokenTo.id),
+            },
+          ]
+        : []),
+      {
+        label: 'Cần bạn',
+        icon: 'help',
+        count: needs.length,
+        run: () => setDialog('needs'),
+      },
+    ],
+    [
+      { label: 'Phiên mới', icon: 'terminal', run: () => setDialog('new') },
+      { label: 'Nhạc trưởng', icon: 'music', run: () => openConductor('all') },
+      { label: 'Nhắn phiên khác', icon: 'send', run: () => setFullBox(true) },
+      { label: 'Tìm', icon: 'search', run: () => shell.setPaletteOpen(true) },
+    ],
+    [
+      {
+        label: 'Dự án và máy',
+        icon: 'cloud',
+        pressed: sideOpen,
+        run: () => setSideOpen((open) => !open),
+      },
+      { label: 'Cây git', icon: 'git-branch', run: () => shell.selectPage('ledger') },
+      {
+        label: 'Bảng việc',
+        icon: 'columns',
+        run: () => setPrefs((old) => ({ ...old, view: 'kanban' })),
+      },
+    ],
+    [
+      ...(rearranged
+        ? [{ label: 'Xếp lại các ô', icon: 'layers' as const, run: () => keepMoved({}) }]
+        : []),
+      { label: 'Dọn', icon: 'archive', run: () => setDialog('tidy') },
+    ],
+  ];
 
   return (
     <FaceIdsContext value={faces}>
@@ -391,7 +452,23 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
           {boardPage ? (
             <>
               {/* The page of all children and the tree have their own bar. */}
-              <header className="cv-top" hidden={onWall || shell.ledgerShown}>
+              <header
+                className="cv-top"
+                data-canvas={onCanvas}
+                hidden={onWall || shell.ledgerShown}
+              >
+                {onCanvas && (
+                  <button
+                    type="button"
+                    className="cv-side-toggle"
+                    title="Dự án và máy"
+                    aria-label="Dự án và máy"
+                    aria-expanded={sideOpen}
+                    onClick={() => setSideOpen((open) => !open)}
+                  >
+                    <Icon name="menu" />
+                  </button>
+                )}
                 <select
                   className="cv-project"
                   aria-label="Dự án"
@@ -425,6 +502,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                   </button>
                 )}
                 <span className="min-w-0 flex-1" />
+                {onCanvas && <span ref={setZoomSlot} />}
                 {available && !conductorClient.getState().readOnly && (
                   <>
                     <button type="button" className="cv-tidy" onClick={() => setDialog('tidy')}>
@@ -505,39 +583,45 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                               : null
                           }
                         >
-                          <div className="cv-board">
+                          <div className="cv-board" data-side={sideOpen}>
                             <SidePanel
                               projects={projects}
                               chosen={project}
                               onProject={pickProject}
                               orchestras={orchestras}
                             />
-                            <BoardCanvas
-                              orchestras={orchestras}
-                              groups={ordered}
-                              project={project}
-                              state={drawn}
-                              nodes={treeNodes}
-                              cloud={fleetAvailable}
-                              targetPath={focusFolder(state)}
-                              addressed={spokenTo && conductorFaceId(spokenTo.id)}
-                              camera={prefs.camera}
-                              beside={
-                                planned && planned.plan!.planId !== shut ? PLAN_SPACE : undefined
-                              }
-                              onCamera={keepCamera}
-                              onFace={openFace}
-                              onWork={openWork}
-                              onGroup={aimAt}
-                              onFold={fold}
-                              onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
-                              unfolded={unfolded}
-                              onMenu={shell.openMenu}
-                              onChild={actOnChild}
-                              onHalt={(id) => void halt(id)}
-                              readOnly={conductorClient.getState().readOnly}
-                            />
+                            <ClientContext value={conductorClient}>
+                              <BoardCanvas
+                                moved={prefs.moved}
+                                onMoved={keepMoved}
+                                zoomSlot={zoomSlot}
+                                orchestras={orchestras}
+                                groups={ordered}
+                                project={project}
+                                state={drawn}
+                                nodes={treeNodes}
+                                cloud={fleetAvailable}
+                                targetPath={focusFolder(state)}
+                                addressed={spokenTo && conductorFaceId(spokenTo.id)}
+                                camera={prefs.camera}
+                                beside={
+                                  planned && planned.plan!.planId !== shut ? PLAN_SPACE : undefined
+                                }
+                                onCamera={keepCamera}
+                                onFace={openFace}
+                                onWork={openWork}
+                                onGroup={aimAt}
+                                onFold={fold}
+                                onAllWork={() => setPrefs((old) => ({ ...old, view: 'kanban' }))}
+                                unfolded={unfolded}
+                                onMenu={shell.openMenu}
+                                onChild={actOnChild}
+                                onHalt={(id) => void halt(id)}
+                                readOnly={conductorClient.getState().readOnly}
+                              />
+                            </ClientContext>
                           </div>
+                          {spokenTo !== undefined && <CanvasTools groups={tools} />}
                           {available && !conductorClient.getState().readOnly && (
                             <>
                               {planned &&
@@ -562,7 +646,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                           )}
                           {/* A conductor's panel has its own box: one box at a time. */}
                           {(conductor === null || conductor === 'all') && (
-                            <div className="cv-dock">
+                            <div className="cv-dock" data-conductor={spokenTo !== undefined}>
                               {fullBox && !chosenSession && (
                                 <button
                                   type="button"

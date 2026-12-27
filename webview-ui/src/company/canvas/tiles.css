@@ -1,0 +1,522 @@
+/*
+ * The canvas as a ground full of terminals: a cool dark ground, thin bars, one frame in its own
+ * colour for each project, and flat tiles that read like a terminal.
+ */
+.company-ui.cv-shell {
+  --color-bg: #14141d;
+  --color-panel: #181825;
+  --color-raised: #1e1e2e;
+  --color-hover: #2a2b3d;
+  --color-selected: #26283a;
+  --color-well: #11111b;
+  --color-hairline: #313244;
+  --color-border: #6c7086;
+  --color-accent: #89b4fa;
+  --color-accent-bright: #b4d0fb;
+  --color-text: #cdd6f4;
+  --color-text-secondary: #bac2de;
+  --color-text-muted: #9095ad;
+  --color-danger: #f38ba8;
+  --color-status-active: #89b4fa;
+  --color-status-success: #a6e3a1;
+  --tile-asks: #f2a33a;
+}
+
+/* Thin bars */
+.cv-rail {
+  width: 56px;
+  border-right: 1px solid var(--color-hairline);
+}
+.cv-rail button {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+.cv-rail button[aria-current='page'] {
+  color: var(--color-text);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+.cv-rail > button[aria-current='page']::before {
+  position: absolute;
+  top: 11px;
+  left: -8px;
+  width: 3px;
+  height: 18px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-accent);
+  content: '';
+}
+.cv-top {
+  border-bottom: 1px solid var(--color-hairline);
+}
+.cv-side-toggle {
+  display: none;
+}
+.cv-zoom {
+  padding: 2px 6px;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cv-zoom:hover,
+.cv-side-toggle:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+@media (min-width: 900px) {
+  .cv-top[data-canvas='true'] {
+    position: relative;
+    gap: 10px;
+    min-height: 34px;
+    padding: 0 12px;
+  }
+  .cv-top[data-canvas='true'] .cv-side-toggle {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 26px;
+    cursor: pointer;
+    border-radius: 6px;
+    color: var(--color-text-muted);
+  }
+  /* The name of what is shown stands in the middle of the bar. */
+  .cv-top[data-canvas='true'] .cv-project {
+    position: absolute;
+    left: 50%;
+    padding: 2px 8px;
+    translate: -50% 0;
+    color: var(--color-text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: center;
+    text-align-last: center;
+  }
+  .cv-top[data-canvas='true'] :is(.cv-count, .cv-next) {
+    font-size: 12px;
+  }
+  /* Both are in the bar at the foot. */
+  .cv-top[data-canvas='true']:has(~ * .cv-tools, ~ .cv-tools) :is(.cv-tidy, .cv-new) {
+    display: none;
+  }
+  .cv-board:not([data-side='true']) .cv-side {
+    display: none;
+  }
+  .cv-side {
+    position: absolute;
+    z-index: 6;
+    border: 1px solid var(--color-hairline);
+    border-radius: 12px;
+    box-shadow: 0 14px 40px rgb(0 0 0 / 45%);
+  }
+  .board-canvas[data-tiles='true'] .zoom {
+    display: none;
+  }
+  /* Every terminal has its own box to write in. */
+  .cv-dock[data-conductor='true'] {
+    display: none;
+  }
+}
+
+/* The tools at the foot */
+.cv-tools {
+  display: none;
+}
+@media (min-width: 900px) {
+  .cv-tools {
+    position: absolute;
+    z-index: 5;
+    bottom: 12px;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    translate: -50% 0;
+    border: 1px solid var(--color-hairline);
+    border-radius: 12px;
+    background: var(--color-raised);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 40%);
+  }
+}
+.cv-tools button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  font-size: 16px;
+}
+.cv-tools button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.cv-tools button[aria-pressed='true'] {
+  background: var(--color-hover);
+  color: var(--color-accent);
+}
+.cv-tools em {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--tile-asks);
+  color: #1a1a1a;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 15px;
+}
+.cv-tools hr {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  border: 0;
+  background: var(--color-hairline);
+}
+
+/* A group has no frame of its own: its projects have one each. */
+.cv-group[data-tiles='true'] {
+  border-color: transparent;
+  background: none;
+  pointer-events: none;
+}
+.cv-group[data-tiles='true'] .cv-family > *,
+.cv-group[data-tiles='true'] .cv-strip {
+  pointer-events: auto;
+}
+.cv-group[data-tiles='true'] .cv-family > .cv-edges {
+  pointer-events: none;
+}
+.cv-group[data-tiles='true'] .cv-node {
+  border-color: transparent;
+  background: none;
+}
+.cv-group[data-tiles='true'] .cv-node::after,
+.cv-group[data-tiles='true'] .cv-slot > .cv-face::before {
+  display: none;
+}
+.cv-group[data-tiles='true'] .cv-head {
+  padding: 0;
+}
+.cv-group[data-tiles='true'] .cv-title {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+.cv-group[data-tiles='true'] .cv-head-tools {
+  position: static;
+  padding: 0;
+}
+.cv-group[data-tiles='true'] .cv-waiting {
+  position: static;
+}
+.cv-group[data-tiles='true'] .cv-edge {
+  stroke-width: 1.8;
+  opacity: 0.55;
+}
+.cv-group[data-tiles='true'] .cv-edge-dash {
+  display: none;
+}
+.cv-group[data-tiles='true'] .cv-wire[data-state='wait'] .cv-edge {
+  stroke-dasharray: none;
+  opacity: 0.35;
+}
+.cv-group[data-tiles='true'] .cv-wire[data-state='run'] .cv-edge {
+  stroke: hsl(var(--face-hue) 75% 66%);
+  opacity: 0.9;
+}
+.cv-group[data-tiles='true'] .cv-wire[data-head='true'] .cv-edge {
+  stroke: #7f849c;
+  opacity: 0.7;
+}
+
+/* A project */
+.cv-frame {
+  position: absolute;
+  border: 1px solid hsl(var(--face-hue) 45% 46%);
+  border-radius: 22px;
+  background: hsl(var(--face-hue) 45% 50% / 9%);
+}
+.cv-frame > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 24px;
+  cursor: grab;
+  touch-action: none;
+  color: hsl(var(--face-hue) 85% 72%);
+  font-size: 17px;
+  font-weight: 700;
+}
+.cv-frame > header .session-face {
+  width: 20px;
+  height: 20px;
+}
+.cv-frame > header b {
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one in use lies on top of what it was dragged over. */
+.cv-group[data-tiles='true'] .cv-slot:is(:focus-within, :active, :has([data-selected='true'])) {
+  z-index: 2;
+}
+
+/* A terminal */
+.cv-tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: 10px;
+  background: var(--color-raised);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 28%);
+}
+.cv-tile[data-head='true'] {
+  border: 2px solid #8f93a8;
+}
+.cv-tile[data-asks='true'] {
+  border: 2px solid var(--tile-asks);
+}
+.cv-tile[data-selected='true'],
+.cv-tile:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgb(137 180 250 / 35%);
+}
+.cv-tile > header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 9px;
+  cursor: grab;
+  touch-action: none;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+:is(.cv-tile, .cv-frame) > header:active {
+  cursor: grabbing;
+}
+.cv-tile > header b {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-tile > header small {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cv-tile > header small span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-tile > header small span::first-letter {
+  text-transform: uppercase;
+}
+.cv-tile i {
+  font-style: normal;
+}
+.cv-tile-tools {
+  display: flex;
+  flex-shrink: 0;
+  opacity: 0;
+}
+.cv-tile:is(:hover, :focus-within) .cv-tile-tools {
+  opacity: 1;
+}
+.cv-tile-tools button {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.cv-tile-tools button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+/* Reversed, so the newest line stays in sight without a script. */
+.cv-tile-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-height: 0;
+  padding: 4px 9px;
+  overflow-y: auto;
+  color: var(--color-text);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hover) transparent;
+}
+/* A short text still starts at the top. */
+.cv-tile-text > div {
+  margin-bottom: auto;
+}
+.cv-tile:focus-within .cv-tile-text {
+  cursor: text;
+  user-select: text;
+}
+.cv-tile [data-tone='add'] {
+  color: var(--color-status-success);
+}
+.cv-tile :is([data-tone='del'], [data-tone='error'], [data-tone='job-failed']) {
+  color: var(--color-danger);
+}
+.cv-tile :is([data-tone='act'], [data-tone='job-wait'], [data-tone='job-stopped']) {
+  color: var(--color-text-muted);
+}
+.cv-tile [data-tone='job-run'] {
+  color: var(--color-accent);
+}
+.cv-tile [data-tone='job-ask'] {
+  color: var(--tile-asks);
+}
+.cv-tile [data-tone='job-done'] {
+  color: var(--color-status-success);
+}
+.cv-tile [data-tone='user'] {
+  margin: 10px 0;
+  font-weight: 700;
+}
+.cv-tile [data-tone='user']:first-child {
+  margin-top: 0;
+}
+.cv-tile [data-tone='text'] {
+  margin: 6px 0;
+}
+.cv-tile-proof {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  margin: 0 7px 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 7px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cv-tile-proof code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-status-success);
+  text-overflow: ellipsis;
+}
+.cv-tile-proof[data-ok='false'] code {
+  color: var(--color-danger);
+}
+.cv-tile-trouble,
+.cv-tile-say p {
+  margin: 0 9px 6px;
+  color: var(--color-danger);
+  font-size: 12px;
+}
+.cv-tile-say {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  margin: 0 6px 6px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 7px;
+  background: rgb(255 255 255 / 3%);
+}
+.cv-tile-say input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: 13px;
+  outline: none;
+}
+.cv-tile-say input::placeholder {
+  color: var(--color-text-muted);
+}
+.cv-tile-say button {
+  padding: 0 12px;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.cv-tile-say button:hover {
+  color: var(--color-text);
+}
+.orchestra-ui.cv-ask.cv-tile-ask {
+  flex-shrink: 0;
+  max-height: 70%;
+  margin: 0 6px 6px;
+  overflow-y: auto;
+}
+.cv-tile-ask .q {
+  margin: 0;
+  padding: 4px 4px 2px;
+}
+.cv-tile-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+/* From far away text is a grey: only who is where and how it stands is drawn, large. */
+.board-canvas[data-tiny='true'] .cv-tile > :not(header),
+.board-canvas[data-tiny='true'] .cv-tile-tools {
+  display: none;
+}
+.board-canvas[data-tiny='true'] .cv-tile > header {
+  flex-wrap: wrap;
+  height: auto;
+  padding: 12px 14px;
+  font-size: 30px;
+}
+.board-canvas[data-tiny='true'] .cv-tile > header small {
+  flex-basis: 100%;
+  font-size: 25px;
+}
+.board-canvas[data-tiny='true'] .cv-tile > header b {
+  max-width: none;
+}
+.board-canvas[data-tiny='true'] .cv-tile > header .session-face {
+  width: 38px;
+  height: 38px;
+}
+.board-canvas[data-tiny='true'] .cv-frame > header {
+  font-size: 30px;
+}

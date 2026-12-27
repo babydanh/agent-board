@@ -25,6 +25,9 @@ const ARROW_STEP = 80;
 /** A pointer that moved less than this was a click. */
 const DRAG_FROM = 5;
 const EDGE = 20;
+/** What the wheel scrolls itself: a command, and the terminal one works in. */
+const PRESSES = '.q, .cv-tile:focus-within';
+const SCROLLS = '.cmd, .cv-tile:focus-within';
 
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [ARROW_STEP, 0],
@@ -90,7 +93,7 @@ export function Surface({
   useEffect(() => {
     const element = root.current!;
     const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && (event.target as Element).closest('.cmd')) return;
+      if (!event.ctrlKey && (event.target as Element).closest(SCROLLS)) return;
       event.preventDefault();
       if (event.ctrlKey) {
         const rect = element.getBoundingClientRect();
@@ -107,7 +110,7 @@ export function Surface({
 
   const down = (event: PointerEvent) => {
     press.current = null;
-    if (event.button !== 0 || (event.target as Element).closest('.q')) return;
+    if (event.button !== 0 || (event.target as Element).closest(PRESSES)) return;
     press.current = { x: event.clientX, y: event.clientY, dragged: false };
   };
   const drag = (event: PointerEvent) => {
@@ -125,7 +128,7 @@ export function Surface({
 
   const keys = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    if ((event.target as Element).closest('input, .cmd')) return;
+    if ((event.target as Element).closest('input, .cmd, .cv-tile')) return;
     const arrow = ARROWS[event.key];
     if (arrow) move({ type: 'pan', dx: arrow[0], dy: arrow[1] });
     else if (event.key === '+' || event.key === '=') zoomBy(ZOOM_IN);

@@ -4,6 +4,8 @@
  * agents went to rest only a moment ago.
  */
 
+import type { Moved, MovedTiles } from './tileLayout.js';
+
 const KEY = 'company.canvas.v1';
 
 export interface CanvasPrefs {
@@ -15,6 +17,8 @@ export interface CanvasPrefs {
   unfolded: readonly string[];
   /** Tell of a child that ended while the page is out of sight. */
   notify: boolean;
+  /** The terminals the user dragged or stretched, by key. */
+  moved: MovedTiles;
 }
 
 const VIEWS = ['canvas', 'kanban', 'text'] as const;
@@ -24,7 +28,15 @@ export const DEFAULT_PREFS: CanvasPrefs = {
   camera: null,
   unfolded: [],
   notify: false,
+  moved: {},
 };
+
+function parseMoved(value: unknown): MovedTiles {
+  if (typeof value !== 'object' || value === null) return {};
+  const known = (one: Partial<Moved> | null) =>
+    [one?.dx, one?.dy, one?.dw, one?.dh].every(Number.isFinite);
+  return Object.fromEntries(Object.entries(value).filter(([, one]) => known(one)));
+}
 
 function parseCamera(value: unknown): CanvasPrefs['camera'] {
   if (typeof value !== 'object' || value === null) return null;
@@ -42,6 +54,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
       camera: parseCamera(value?.['camera']),
       unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
       notify: value?.['notify'] === true,
+      moved: parseMoved(value?.['moved']),
     };
   } catch {
     return DEFAULT_PREFS;

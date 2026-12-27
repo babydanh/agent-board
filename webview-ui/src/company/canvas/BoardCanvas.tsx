@@ -5,6 +5,7 @@
 
 import {
   type CSSProperties,
+  type PointerEvent as Press,
   useCallback,
   useEffect,
   useMemo,
@@ -13,10 +14,12 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
 import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
 import { type Camera, camera as moveCamera, START } from '../../orchestra/camera.js';
+import { draftKey } from '../../orchestra/client.js';
 import { Surface } from '../../orchestra/Surface.js';
 import type { AgentMenuRequest, AgentMenuSubject } from '../agentMenu.js';
 import type { CompanyViewState } from '../companyState.js';
@@ -39,6 +42,7 @@ import {
   type CanvasGroup,
   type CanvasItem,
   type CanvasWork,
+  faceLook,
   facesIn,
   LIGHT_ABOVE,
   menuSubjectOf,
@@ -51,6 +55,15 @@ import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
+import { Tile } from './Tile.js';
+import {
+  frameKey,
+  layoutTiles,
+  type MovedTiles,
+  moveTiles,
+  type TileLayout,
+} from './tileLayout.js';
+import { followedKeys, wallCards } from './wallCards.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
@@ -58,6 +71,9 @@ const DOCK_SPACE = 116;
 const READING_ZOOM = 0.45;
 /** Below this width of the window the tree stands in one column: beside the panel, three do not fit. */
 const NARROW_WINDOW = 900;
+/** Terminals are large: their first fit may go lower, and below `TINY` only names are drawn. */
+const TILES_ZOOM = 0.3;
+const TINY = 0.4;
 /** Kept between an opened face and the edge of the window. */
 const REVEAL_MARGIN = 48;
 const REST_STEP = 30;
@@ -93,6 +109,11 @@ export interface BoardCanvasProps {
   /** Stops a conductor's whole orchestra. */
   onHalt: (id: string) => void;
   readOnly: boolean;
+  /** Where the user dragged the terminals. */
+  moved: MovedTiles;
+  onMoved: (moved: MovedTiles) => void;
+  /** The place in the bar above for how large the picture is. */
+  zoomSlot?: HTMLElement | null;
   /** For the load of each machine. */
   orchestras: readonly Orchestra[];
 }
@@ -293,18 +314,18 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const [camera, move] = useReducer(moveCamera, props.camera, startCamera);
   const width0 = useSyncExternalStore(watchWindow, () => window.innerWidth);
   const narrow = width0 < NARROW_WINDOW;
-  const layout = useMemo(
-    () =>
-      layoutCanvas(
-        groups.map((group) => ({
-          id: group.id,
-          strip: group.resting.length + group.moreWork > 0,
-          items: group.items.map((item) => toLayout(item)),
-        })),
-        narrow,
-      ),
-    [groups, narrow],
-  );
+  // On a wide window terminals; on a phone the small cards, one under another.
+  const base = useMemo<TileLayout>(() => {
+    const drawn = groups.map((group) => ({
+      id: group.id,
+      strip: group.resting.length + group.moreWork > 0,
+      items: group.items.map((item) => toLayout(item)),
+    }));
+    return narrow ? { ...layoutCanvas(drawn, true), frames: [], links: [] } : layoutTiles(drawn);
+  }, [groups, narrow]);
+  const [dragged, setDragged] = useState<MovedTiles | null>(null);
+  const moved = dragged ?? props.moved;
+  const layout = useMemo(() => (narrow ? base : moveTiles(base, moved)), [base, narrow, moved]);
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
   const world = useRef<HTMLDivElement>(null);
   // A card moves out of the one a wire brings it from.
@@ -312,7 +333,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
     () => new Map(layout.edges.map((edge) => [edge.to, edge.from])),
     [layout],
   );
-  useMotion(world, layout.items, parents);
+  // A dragged terminal is under the pointer already: only a new layout glides.
+  useMotion(world, base.items, parents);
   useEffectsOf(world, layout.items, props.orchestras);
   const faces = useMemo(
     () =>
@@ -366,6 +388,52 @@ export function BoardCanvas(props: BoardCanvasProps) {
   );
 
   const { x, y, k, held } = camera;
+  const zoom = useRef(k);
+  useEffect(() => {
+    zoom.current = k;
+  }, [k]);
+  const { onMoved } = props;
+  const grab = (event: Press, key: string, how: 'move' | 'size') => {
+    if (event.button !== 0 || (event.target as Element).closest('button')) return;
+    // Else the ground would be dragged along.
+    event.stopPropagation();
+    const was = moved[key] ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
+    const from = { x: event.clientX, y: event.clientY };
+    const over = new AbortController();
+    let next: MovedTiles | null = null;
+    let frame = 0;
+    const move = (at: PointerEvent) => {
+      const dx = (at.clientX - from.x) / zoom.current;
+      const dy = (at.clientY - from.y) / zoom.current;
+      const now =
+        how === 'move'
+          ? { ...was, dx: was.dx + dx, dy: was.dy + dy }
+          : { ...was, dw: was.dw + dx, dh: was.dh + dy };
+      next = { ...moved, [key]: now };
+      // One picture a frame, however often the mouse reports.
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        setDragged(next);
+      });
+    };
+    const drop = () => {
+      over.abort();
+      cancelAnimationFrame(frame);
+      if (next) onMoved(next);
+      setDragged(null);
+    };
+    window.addEventListener('pointermove', move, { signal: over.signal });
+    window.addEventListener('pointerup', drop, { signal: over.signal });
+    window.addEventListener('pointercancel', drop, { signal: over.signal });
+  };
+  const followed = useMemo(
+    () => followedKeys(wallCards(props.orchestras, null, true)),
+    [props.orchestras],
+  );
+  const conductors = useMemo(
+    () => new Map(props.orchestras.map((one) => [one.id, one])),
+    [props.orchestras],
+  );
   useEffect(() => {
     const timer = window.setTimeout(() => onCamera(held ? { x, y, k, narrow } : null), 300);
     return () => window.clearTimeout(timer);
@@ -435,6 +503,26 @@ export function BoardCanvas(props: BoardCanvasProps) {
         />
       );
     const { job, subject, hue, selected, waits, runsOn, model: mail } = item.face;
+    const conductor =
+      subject.kind === 'conductor' || subject.kind === 'job'
+        ? conductors.get(subject.id)
+        : undefined;
+    if (!narrow && conductor !== undefined)
+      return (
+        <Tile
+          key={item.key}
+          face={item.face}
+          orchestra={conductor}
+          box={box}
+          readOnly={props.readOnly}
+          follow={job !== undefined && k >= TINY && followed.has(draftKey(conductor.id, job.id))}
+          onOpen={openFace}
+          onHalt={() => props.onHalt(conductor.id)}
+          onToggle={() => props.onFold(item.face.id)}
+          onAct={(action) => (job ? props.onChild(conductor.id, job, action) : Promise.resolve(''))}
+          onGrab={grab}
+        />
+      );
     if (job !== undefined && subject.kind === 'job')
       return (
         <ChildCard
@@ -521,13 +609,14 @@ export function BoardCanvas(props: BoardCanvasProps) {
     );
   const drawWire = (group: CanvasGroup, edge: CanvasEdge) => {
     const state = stateOf(group, edge);
-    const hue = hues.get(edge.to) ?? 0;
+    const hue = (narrow ? undefined : faces.get(edge.to)?.hue) ?? hues.get(edge.to) ?? 0;
     const ends = { 'data-wire': edge.to, 'data-from': edge.from, d: edge.path };
     return (
       <g
         key={`${edge.from}>${edge.to}`}
         className="cv-wire"
         data-state={state}
+        data-head={faces.get(edge.from)?.head}
         data-project={edge.from === projectKey(group.id)}
         style={{ '--face-hue': hue } as CSSProperties}
       >
@@ -552,6 +641,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         data-target={target && chosen === undefined}
         data-addressed={group.items.some((item) => item.key === props.addressed)}
         data-stacked={narrow}
+        data-tiles={!narrow}
       >
         {/* The world's own places, seen from this corner of it: a project's agents are read, and
             reached with Tab, inside their project. */}
@@ -580,6 +670,24 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 <BandHead name={band.name} orchestras={props.orchestras} />
               </div>
             ))}
+          {layout.frames
+            .filter((one) => layout.groupOf.get(one.lead) === group.id)
+            .map((one) => {
+              const face = faces.get(one.lead);
+              if (face === undefined) return null;
+              return (
+                <div
+                  key={one.lead}
+                  className="cv-frame"
+                  style={{ ...groupAt(one.box), '--face-hue': face.hue } as CSSProperties}
+                >
+                  <header onPointerDown={(event) => grab(event, frameKey(one.lead), 'move')}>
+                    <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
+                    <b>{face.name}</b>
+                  </header>
+                </div>
+              );
+            })}
           <svg className="cv-edges">{edgesOf(group).map((edge) => drawWire(group, edge))}</svg>
           {flat(group.items).filter(drawn).map(drawSlot)}
           {group.items.map(drawGate)}
@@ -602,6 +710,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ref={world}
       className="board-canvas"
       data-testid="board-canvas"
+      data-tiny={!narrow && k < TINY}
+      data-tiles={!narrow}
       onFocus={(event) =>
         setFocused(event.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
       }
@@ -613,11 +723,23 @@ export function BoardCanvas(props: BoardCanvasProps) {
         reserved={DOCK_SPACE}
         beside={props.beside}
         list={false}
-        floor={narrow ? PHONE_ZOOM : READING_ZOOM}
+        floor={narrow ? PHONE_ZOOM : layout.frames.length > 0 ? TILES_ZOOM : READING_ZOOM}
         tall={layout.height}
       >
         {groups.map(drawGroup)}
       </Surface>
+      {props.zoomSlot &&
+        createPortal(
+          <button
+            type="button"
+            className="cv-zoom"
+            title="Vừa khung"
+            onClick={() => move({ type: 'refit' })}
+          >
+            {Math.round(k * 100)}%
+          </button>,
+          props.zoomSlot,
+        )}
     </div>
   );
 }

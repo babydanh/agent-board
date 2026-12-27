@@ -65,7 +65,7 @@ export interface CanvasLayout {
 export const projectKey = (group: string): string => `project:${group}`;
 
 const CARD = 232;
-const SIZES = {
+export const SIZES = {
   lead: { width: 216, height: 118 },
   face: { width: CARD, height: 76 },
   sub: { width: CARD, height: 56 },
@@ -101,7 +101,7 @@ const NARROW_SIDE = 14;
 export const PHONE_ZOOM = 0.8;
 
 /** A card and what stands to the right of it. */
-interface Tree {
+export interface Tree {
   item: LayoutItem;
   next: Tree[];
   height: number;
@@ -125,7 +125,7 @@ const stack = (parts: readonly { height: number }[], gap = GAP_Y) =>
   parts.reduce((sum, part) => sum + part.height + gap, -gap);
 
 /** The sibling a card waits for; none when the chain of waits is broken or comes round. */
-function waitsFor(item: LayoutItem, siblings: readonly LayoutItem[]): string | undefined {
+export function waitsFor(item: LayoutItem, siblings: readonly LayoutItem[]): string | undefined {
   const seen = new Set([item.key]);
   for (let next = item.after; next !== undefined;) {
     if (seen.has(next)) return undefined;
@@ -138,7 +138,7 @@ function waitsFor(item: LayoutItem, siblings: readonly LayoutItem[]): string | u
 }
 
 /** Who stands right of whom: its own children, and the siblings that wait for it. */
-function grow(item: LayoutItem, siblings: readonly LayoutItem[]): Tree {
+export function grow(item: LayoutItem, siblings: readonly LayoutItem[]): Tree {
   const own = item.children.filter((child) => waitsFor(child, item.children) === undefined);
   const waiting = siblings.filter((other) => waitsFor(other, siblings) === item.key);
   const next = [
@@ -220,7 +220,7 @@ function placeGate(tree: Tree, out: Placing): void {
   for (const from of tree.next.flatMap(leaves)) out.edges.push({ from, to: gate });
 }
 
-function boundsOf(boxes: readonly Box[]): Box {
+export function boundsOf(boxes: readonly Box[]): Box {
   const x = Math.min(...boxes.map((box) => box.x));
   const y = Math.min(...boxes.map((box) => box.y));
   const width = Math.max(...boxes.map((box) => box.x + box.width)) - x;
@@ -314,7 +314,7 @@ function layoutGroup(group: LayoutGroup) {
 }
 
 /** A curve from the right side of one card to the left side of another. */
-function wire(from: Box, to: Box): string {
+export function wire(from: Box, to: Box): string {
   const a = { x: from.x + from.width, y: from.y + from.height / 2 };
   const b = { x: to.x, y: to.y + to.height / 2 };
   const bend = Math.max(CURVE_MIN, Math.abs(b.x - a.x) / 2);

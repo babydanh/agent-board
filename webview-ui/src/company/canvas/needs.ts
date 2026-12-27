@@ -71,15 +71,19 @@ function pushOf(conductors: readonly Orchestra[], job: OrchestraJob) {
   if (branch === undefined) return undefined;
   const worker = job.to === undefined ? undefined : conductors.find((one) => one.id === job.to);
   if (worker?.jobs.some((one) => one.consent === branch)) return undefined;
-  const ask: OrchestraAsk = {
-    id: `push:${job.id}:${branch}`,
+  return { ask: pushAsk(job.id, branch), push: { jobId: job.id, branch } };
+}
+
+/** The question whether a job may push these branches. */
+export function pushAsk(jobId: string, branch: string): OrchestraAsk {
+  return {
+    id: `push:${jobId}:${branch}`,
     kind: 'permission',
     text: 'Đẩy nhánh mới lên GitHub?',
     detail: branch,
     options: [],
     multi: false,
   };
-  return { ask, push: { jobId: job.id, branch } };
 }
 
 export function needsYou(conductors: readonly Orchestra[]): Need[] {

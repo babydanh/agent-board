@@ -1,0 +1,301 @@
+/**
+ * Tile: a conductor or one of its children as a terminal on the canvas: who it is and where it
+ * works on top, what it says and does in the middle, the box to write to it below. What it asks is
+ * answered in that box's place.
+ */
+
+import {
+  type CSSProperties,
+  memo,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+
+import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import { Ask } from '../../orchestra/Ask.js';
+import { draftKey } from '../../orchestra/client.js';
+import { useClient, useOrchestra } from '../../orchestra/hooks.js';
+import { Icon } from '../components/Icon.js';
+import { SessionFace } from '../projects/SessionFace.js';
+import type { Box } from './canvasLayout.js';
+import { type CanvasFace, faceLook } from './canvasModel.js';
+import { sameValue } from './canvasSame.js';
+import type { ChildAction } from './ChildCard.js';
+import { reasonOf } from './jobWords.js';
+import { HOME_NAME } from './machines.js';
+import { pushAsk } from './needs.js';
+import { bulleted, plain } from './plain.js';
+import { PushAsk } from './PushAsk.js';
+
+/** The newest lines a tile draws; the whole of it is in the panel. */
+const LINES = 60;
+
+export type Grab = (event: PointerEvent, key: string, how: 'move' | 'size') => void;
+
+interface Props {
+  face: CanvasFace;
+  /** The conductor, also of a child. */
+  orchestra: Orchestra;
+  box: Box;
+  readOnly: boolean;
+  /** Its log is read as it is written. */
+  follow: boolean;
+  onOpen: (face: CanvasFace) => void;
+  onHalt: () => void;
+  /** Opens or closes the branch below a project. */
+  onToggle: () => void;
+  /** Resolves with why it did not go, or with nothing. */
+  onAct: (action: ChildAction) => Promise<string>;
+  onGrab: Grab;
+}
+
+/** How a line of a terminal is coloured: what was added, taken away, passed or failed. */
+function toneOf(line: string): string | undefined {
+  if (/^\s*(\+|✓|✔)/.test(line)) return 'add';
+  if (/^\s*(-(?!\s)|−|✗|✘|×)/.test(line)) return 'del';
+  return /^\s*[●•⎿]/.test(line) ? 'act' : undefined;
+}
+
+const Line = memo(function Line({ text, tone }: { text: string; tone?: string }) {
+  return <div data-tone={tone ?? toneOf(text)}>{text}</div>;
+});
+
+/** The talk with a conductor; a job it gave is one line of it. */
+function Talk({ orchestra }: { orchestra: Orchestra }) {
+  const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
+  return orchestra.chat.slice(-LINES).map((item) => {
+    if (item.kind === 'job') {
+      const job = jobs.get(item.jobId);
+      return job && <Line key={item.id} text={`● ${job.title}`} tone={`job-${job.state}`} />;
+    }
+    const said = item.kind === 'user' ? `› ${item.text}` : plain(item.text);
+    return <Line key={item.id} text={said} tone={item.kind} />;
+  });
+}
+
+/** What a child was told, then what it prints. */
+function Log({ id, job, follow }: { id: string; job: OrchestraJob; follow: boolean }) {
+  const client = useClient();
+  const jobId = job.id;
+  useEffect(() => {
+    if (!follow) return;
+    client.openLog(id, jobId);
+    return () => client.closeLog(id, jobId);
+  }, [client, id, jobId, follow]);
+  const log = useSyncExternalStore(
+    client.subscribe,
+    () => client.getState().logs[draftKey(id, jobId)],
+    () => undefined,
+  );
+  const lines = log?.lines.length
+    ? log.lines.slice(-LINES).map((line) => [line.seq, line.text] as const)
+    : job.tail.map((text, at) => [at, text] as const);
+  return (
+    <>
+      <Line text={`› ${job.title}`} tone="user" />
+      {lines.map(([key, text]) => (
+        <Line key={key} text={bulleted(plain(text))} />
+      ))}
+      {job.state === 'failed' && job.error && <Line text={reasonOf(job.error)} tone="error" />}
+    </>
+  );
+}
+
+function Proof({ job }: { job: OrchestraJob }) {
+  const last = job.proofs?.at(-1);
+  if (last === undefined) return null;
+  return (
+    <p className="cv-tile-proof" data-ok={last.ok}>
+      <b>Bằng chứng</b>
+      <code>
+        {last.ok ? '✓' : '✗'} {last.command ?? last.file ?? last.text}
+      </code>
+      {last.exit !== undefined && <span>mã {last.exit}</span>}
+    </p>
+  );
+}
+
+function WriteBox({ id, jobId, name }: { id: string; jobId?: string; name: string }) {
+  const client = useClient();
+  const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
+  return (
+    <form
+      className="cv-tile-say"
+      onSubmit={(event) => {
+        event.preventDefault();
+        client.sendDraft(id, jobId);
+      }}
+    >
+      <input
+        value={draft?.text ?? ''}
+        readOnly={draft?.busy}
+        placeholder="Nhắn…"
+        aria-label={`Nhắn ${name}`}
+        autoComplete="off"
+        onChange={(event) => client.setDraft(id, jobId, event.target.value)}
+      />
+      <button type="submit" disabled={draft?.busy}>
+        Gửi
+      </button>
+      {draft?.error && <p role="alert">{draft.error}</p>}
+    </form>
+  );
+}
+
+/** What it asks stands where one writes to it; else the box to write in. */
+function Foot({
+  orchestra,
+  job,
+  name,
+}: {
+  orchestra: Orchestra;
+  job?: OrchestraJob;
+  name: string;
+}) {
+  const { id } = orchestra;
+  const ask = job ? job.ask : orchestra.ask;
+  const branch = job?.consent;
+  let asked: ReactNode = null;
+  if (ask) asked = <Ask key={ask.id} orchestraId={id} ask={ask} />;
+  else if (job && branch !== undefined)
+    asked = (
+      <PushAsk
+        item={{ orchestraId: id, who: name, ask: pushAsk(job.id, branch) }}
+        push={{ jobId: job.id, branch }}
+      />
+    );
+  if (asked) return <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>;
+  return <WriteBox id={id} jobId={job?.id} name={name} />;
+}
+
+function Where({
+  face,
+  orchestra,
+  job,
+}: Pick<Props, 'face' | 'orchestra'> & { job?: OrchestraJob }) {
+  const counted = job?.changes;
+  const words = [
+    face.waits ?? face.stateLabel,
+    (job ?? orchestra).machine ?? HOME_NAME.toLowerCase(),
+    job?.branch,
+    counted && `${counted.files} tệp`,
+    job ? undefined : face.changes,
+  ];
+  return (
+    <small>
+      <span>{words.filter(Boolean).join(' · ')}</span>
+      {counted && (
+        <>
+          <i data-tone="add">+{counted.added}</i> <i data-tone="del">−{counted.removed}</i>
+        </>
+      )}
+    </small>
+  );
+}
+
+/** The functions are new at every render of the canvas, yet always do the same for one tile. */
+function sameTile(a: Props, b: Props): boolean {
+  const still = { onOpen: null, onHalt: null, onToggle: null, onAct: null, onGrab: null };
+  return sameValue({ ...a, ...still }, { ...b, ...still });
+}
+
+export const Tile = memo(function Tile(props: Props) {
+  const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
+  const { job } = face;
+  const [trouble, setTrouble] = useState('');
+  const act = async (action: ChildAction) => setTrouble(await onAct(action));
+  const busy = orchestra.jobs.some((one) => ['wait', 'run', 'ask'].includes(one.state));
+  const again = job && (job.state === 'failed' || job.state === 'stopped');
+  const stops = job ? !again && job.state !== 'done' : busy;
+  const key = face.id;
+  const style = {
+    left: box.x,
+    top: box.y,
+    width: box.width,
+    height: box.height,
+    '--face-hue': face.hue,
+  } as CSSProperties;
+  return (
+    <section
+      className="cv-tile"
+      style={style}
+      aria-label={[face.name, face.stateLabel].join(', ')}
+      data-mood={face.mood}
+      data-head={face.head}
+      data-asks={job?.consent !== undefined || face.mood === 'waiting'}
+      data-selected={face.selected}
+    >
+      <header onPointerDown={(event) => onGrab(event, key, 'move')}>
+        <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
+        <b title={job?.task}>{face.name}</b>
+        <Where face={face} orchestra={orchestra} job={job} />
+        <span className="cv-tile-tools">
+          {face.branch !== undefined && (
+            <button type="button" aria-expanded={face.branch.open} onClick={onToggle}>
+              {face.branch.count} thợ
+            </button>
+          )}
+          {!readOnly && again && (
+            <button type="button" title="Chạy lại" onClick={() => void act('continue')}>
+              <Icon name="play" />
+            </button>
+          )}
+          {!readOnly && job?.state === 'failed' && job.machine !== undefined && (
+            <button type="button" title="Về máy nhà" onClick={() => void act('home')}>
+              <Icon name="house" />
+            </button>
+          )}
+          {!readOnly && stops && (
+            <button
+              type="button"
+              title={job ? 'Dừng' : 'Tắt cả đàn'}
+              onClick={() => (job ? void act('stop') : onHalt())}
+            >
+              <Icon name="power" />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Mở rộng"
+            aria-label={`Mở ${face.name}`}
+            onClick={() => onOpen(face)}
+          >
+            <Icon name="maximize" />
+          </button>
+        </span>
+      </header>
+      {/* Newest at the bottom, and it stays there as lines come. Not read out: many print at once. */}
+      <div
+        className="cv-tile-text"
+        role="log"
+        aria-live="off"
+        aria-label={`Chữ của ${face.name}`}
+        tabIndex={0}
+      >
+        <div>
+          {job ? (
+            <Log id={orchestra.id} job={job} follow={follow} />
+          ) : (
+            <Talk orchestra={orchestra} />
+          )}
+          {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
+        </div>
+      </div>
+      {job && <Proof job={job} />}
+      {trouble && (
+        <p className="cv-tile-trouble" role="alert">
+          {trouble}
+        </p>
+      )}
+      {!readOnly && <Foot orchestra={orchestra} job={job} name={face.name} />}
+      <span
+        className="cv-tile-grip"
+        aria-hidden="true"
+        onPointerDown={(event) => onGrab(event, key, 'size')}
+      />
+    </section>
+  );
+}, sameTile);
