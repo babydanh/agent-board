@@ -125,7 +125,7 @@ pub fn load_or_create_token(home: &Path, rotate: bool) -> Result<String, String>
 
 /// Writes `bytes` to `file` through a temp file and a rename, creating
 /// `dir` with mode 0700 first; the file is created with mode 0600.
-fn persist(dir: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn persist(dir: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     if !dir.is_dir() {
         create_private_dir(dir)?;
     }

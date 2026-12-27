@@ -119,7 +119,7 @@ impl Conductor {
         self.consent.ask = ask;
     }
 
-    pub(super) fn offer_plan(&mut self, entries: &[plan::Entry], jobs: &[String]) {
+    pub(super) fn offer_plan(&mut self, entries: &[plan::Entry], jobs: &[String], goal: String) {
         self.consent.approved.clear();
         self.consent.models.clear();
         self.places.clear();
@@ -156,7 +156,11 @@ impl Conductor {
             self.new_id('p'),
             random.get(..4).unwrap_or_default()
         );
-        self.consent.pending = Some(Plan { plan_id, parts });
+        self.consent.pending = Some(Plan {
+            plan_id,
+            goal,
+            parts,
+        });
     }
 
     /// The answer to a request that would start a child; `None` for any other request.

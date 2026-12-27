@@ -32,3 +32,17 @@
 - 20 terminals, 5 flooding: 406-430 MB, against 300. With 4,000 lines of history 355 MB, with 2,000 326-347 MB: the
   default stays 10,000. Everyday canvases (10 to 21 blocks) take 167-178 MB.
 - Tried and taken back: mimalloc, fat LTO with one codegen unit, 4,000 lines (no less CPU a frame, more memory).
+
+## Stage 4: how the window meets the engine
+
+- **Two programs.** The engine stays the Orchestra server (`pixel-agents orchestra --port 3198`), the window is a
+  client of its `/ws/orchestra`. The window can close, hide or crash while the work goes on.
+- **Finding it.** The engine writes `~/.pixel-agents/orchestra-server.json` (port, pid, token; this user only) once
+  it answers, and takes it away when it stops. The token is never logged. One engine for a home: the lock on
+  `orchestra.json` refuses a second one, so the old app and the new window never both write it.
+- **Goal** (4.3): the plan block may be an object with `goal` and `parts`; a bare list still works.
+- **Proof** (4.4): what the app saw, not what a worker says: each run of the part's check with its exit code and the
+  end of its output, here or in a cloud machine's transcript, and pictures the report names that are in the
+  worker's folder. At most 20 a job, over all attempts, with secrets hidden. A read-only link shows none.
+- Left as they are: `link` as a proof (nothing the app can check itself), and proof of the short-lived subagents
+  of a conductor without workers, whose part has no check.

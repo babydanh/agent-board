@@ -159,6 +159,8 @@ pub(in crate::orchestra) fn sent(folder: &str, job: &str, machine: &str) -> Part
         held: false,
         waits: Vec::new(),
         after_branches: Vec::new(),
+        checks: Vec::new(),
+        checking: Vec::new(),
     }
 }
 

@@ -6,6 +6,7 @@
 //! process exit; [`Running::shutdown`] ends the sockets and every Claude process.
 
 mod client;
+mod door;
 pub mod feature;
 mod registry;
 mod shared;
@@ -169,6 +170,7 @@ pub struct Running {
     service: Arc<Service>,
     features: Arc<Registry>,
     board: Option<Arc<Board>>,
+    door: door::Door,
 }
 
 struct Shared {
@@ -189,6 +191,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).await?;
     let port = listener.local_addr()?.port();
     let token = random_uuid()?;
+    let home = config.home.clone();
     let service = Service::start(ServiceConfig {
         file: config.home.join(SERVER_JSON_DIR).join(FILE_NAME),
         claude: config.claude.clone(),
@@ -254,7 +257,10 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         // Its own door: a secret only the programs started here know.
         .merge(mail);
     let server = axum::serve(listener, router).with_graceful_shutdown(asked(stopped));
+    // Last: whoever finds the file finds a server that answers.
+    let door = door::Door::open(&home, port, &token);
     Ok(Running {
+        door,
         port,
         token_url: format!("http://127.0.0.1:{port}/?token={token}"),
         stop,
@@ -280,6 +286,7 @@ impl Running {
 
     /// Ends the sockets, the features and the Claude processes, saves, and frees the port.
     pub async fn shutdown(mut self) {
+        self.door.close();
         let _ = self.stop.send(true);
         self.features.shutdown().await;
         self.service.shutdown().await;

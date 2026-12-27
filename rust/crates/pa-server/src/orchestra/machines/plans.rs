@@ -7,6 +7,7 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
+use pa_orchestra::conductor::from_folder;
 use pa_orchestra::contract::route::{
     Allow, Ask, Group, HOME, Kept, KeptOn, Limits, Mode, Move, Preview, Readiness, Ready, Run,
     Settings, Slot,
@@ -406,9 +407,18 @@ fn step(part: &PlanPart) -> (String, String) {
         line = format!("{line}\n   Xong khi: {}", part.done);
     }
     if !part.check.is_empty() {
-        line = format!("{line}\n   Lệnh kiểm: {}", part.check);
+        // Alone in its call, its exit code can be read from the transcript.
+        let alone = "một mình nó trong một lần gọi";
+        line = format!("{line}\n   Lệnh kiểm ({alone}): {}", part.check);
     }
     (part.job_id.clone(), line)
+}
+
+/// By job, the command that proves it, run from the top of its repository.
+fn checks_of(parts: &[&PlanPart], folder: &str) -> Vec<(String, String)> {
+    let with = parts.iter().filter(|part| !part.check.is_empty());
+    with.map(|part| (part.job_id.clone(), from_folder(&part.check, folder)))
+        .collect()
 }
 
 impl Routes {
@@ -932,9 +942,7 @@ impl Routes {
                 remote.push((job.clone(), machine.clone(), group.reason.clone()));
             }
             let mut listed = vec![branch.clone(), format!("cloud/{machine}-{slug}")];
-            if !listed_to_user {
-                listed.clear();
-            }
+            listed.retain(|_| listed_to_user);
             let model = one_model(&group.job_ids, &run.models)?;
             records.push(Part {
                 listed,
@@ -968,6 +976,8 @@ impl Routes {
                 held: false,
                 waits: Vec::new(),
                 after_branches: Vec::new(),
+                checks: checks_of(&theirs, &folder_of(&orchestra, &app)),
+                checking: Vec::new(),
             });
         }
         let short = self.context.service.home_short();
@@ -1139,6 +1149,7 @@ impl Routes {
                 branch: update.branch,
                 consent: update.consent,
                 lines: update.lines,
+                proofs: update.proofs,
             };
             let taken = self.context.service.remote_update(&update.orchestra, &seen);
             self.send_from(&update.orchestra, &seen);

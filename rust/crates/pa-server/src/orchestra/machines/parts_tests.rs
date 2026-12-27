@@ -186,6 +186,8 @@ impl Lab {
             held: false,
             waits: Vec::new(),
             after_branches: Vec::new(),
+            checks: Vec::new(),
+            checking: Vec::new(),
         }
     }
 
@@ -304,6 +306,44 @@ async fn a_restart_keeps_the_parts_and_the_text_goes_on_where_it_stopped() {
     let said = look(&again, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(said[0].lines, ["hai"]);
     assert_eq!(lab.fake.count("createTask"), 1, "not started a second time");
+    lab.end();
+}
+
+/// The command is seen at one look and its end at the next, after a restart of the app.
+#[tokio::test]
+async fn a_check_that_ran_on_the_machine_is_a_proof_of_its_job() {
+    let lab = Lab::new(&[]);
+    let mut part = lab.part("j1");
+    part.checks = vec![("j1".to_owned(), "node --test".to_owned())];
+    lab.parts.add(vec![part]);
+    lab.poll(&[]).await;
+    let bash = |id: &str, command: &str| {
+        json!({ "type": "assistant", "message": { "content": [
+            { "type": "tool_use", "id": id, "name": "Bash", "input": { "command": command } }] } })
+    };
+    let ended = |id: &str, failed: bool, text: &str| {
+        json!({ "type": "user", "message": { "content": [
+            { "type": "tool_result", "tool_use_id": id, "is_error": failed, "content": text }] } })
+    };
+    let first = format!(
+        "{}\n{}\n",
+        bash("b1", "ls"),
+        bash("b2", "cd /x/backend && node --test")
+    );
+    held(&lab.fake.text).clone_from(&first);
+    let said = look(&lab.parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
+    assert_eq!(said[0].proofs, []);
+    let again = Parts::new(lab.root.join("remote.json"));
+    let ends = [
+        ended("b1", false, "a.rs"),
+        ended("b2", true, "Exit code 2\n1 hỏng"),
+    ];
+    *held(&lab.fake.text) = format!("{first}{}\n{}\n", ends[0], ends[1]);
+    let said = look(&again, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
+    let [(job, proof)] = said[0].proofs.as_slice() else {
+        panic!("one proof: {:?}", said[0].proofs);
+    };
+    assert_eq!((job.as_str(), proof.ok, proof.exit), ("j1", false, Some(2)));
     lab.end();
 }
 

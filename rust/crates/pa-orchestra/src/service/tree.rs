@@ -192,6 +192,7 @@ impl Service {
             for one in work.jobs() {
                 if let Some(giver) = state.find(&one.from) {
                     giver.ended_below(&one.job, end.clone());
+                    giver.proved(&one.job, &work.proofs);
                     giver.reported(&one.job, &name, &report, now);
                 }
             }

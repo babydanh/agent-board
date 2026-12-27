@@ -14,6 +14,8 @@ const MAX_TASK: usize = 20_000;
 /// Characters of why a part stays here: it is one short line on a card.
 const MAX_WHY: usize = 60;
 const MAX_LINE: usize = 300;
+/// Characters of the goal: a few lines above the parts.
+const MAX_GOAL: usize = 600;
 
 /// One planned part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +47,7 @@ pub struct Entry {
     pub join: String,
 }
 
-/// Splits `text` into what the user reads and the plan. A block that is not a JSON list plans
+/// Splits `text` into what the user reads and the plan. A block without a JSON list of parts plans
 /// nothing; it is hidden all the same.
 pub fn take(text: &str) -> (String, Vec<Entry>) {
     let Some((before, rest)) = text.split_once(OPEN) else {
@@ -62,9 +64,25 @@ pub fn take(text: &str) -> (String, Vec<Entry>) {
     (format!("{before}{gap}{after}"), entries(block))
 }
 
+/// The goal the block of `text` says beside its parts; empty when it is a bare list.
+pub fn goal(text: &str) -> String {
+    let block = text.split_once(OPEN).map(|(_, rest)| rest);
+    let block = block.and_then(|rest| rest.split(CLOSE).next());
+    let said = block.and_then(|block| serde_json::from_str::<Value>(block).ok());
+    let said = said.as_ref().and_then(|said| said["goal"].as_str());
+    let lines = said.unwrap_or_default().lines().map(str::trim);
+    let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+    lines.join("\n").chars().take(MAX_GOAL).collect()
+}
+
 fn entries(block: &str) -> Vec<Entry> {
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(block) else {
-        return Vec::new();
+    let items = match serde_json::from_str::<Value>(block) {
+        Ok(Value::Array(items)) => items,
+        Ok(Value::Object(mut said)) => match said.remove("parts") {
+            Some(Value::Array(items)) => items,
+            _ => return Vec::new(),
+        },
+        _ => return Vec::new(),
     };
     let mut plan: Vec<Entry> = Vec::new();
     for item in items.iter().take(MAX_ENTRIES) {
@@ -203,6 +221,22 @@ mod tests {
         assert_eq!(plan[0].why, "cần khoá VNPay");
         assert_eq!(plan[1].why, "");
         assert_eq!(plan[2].why.chars().count(), 60);
+    }
+
+    #[test]
+    fn a_block_may_say_the_goal_beside_its_parts() {
+        let text = "Mình chia.\n```plan\n{\"goal\":\" Lưu đội hình không mất người \\n\\n Giữ nguyên API \",\"parts\":[{\"id\":\"1\",\"title\":\"Sửa\"}]}\n```";
+        let (shown, plan) = take(text);
+        assert_eq!((shown.as_str(), titles(&plan)), ("Mình chia.", vec!["Sửa"]));
+        assert_eq!(goal(text), "Lưu đội hình không mất người\nGiữ nguyên API");
+    }
+
+    #[test]
+    fn a_goal_is_kept_short_and_a_bare_list_has_none() {
+        let long = "x".repeat(2_000);
+        let text = format!("```plan\n{{\"goal\":\"{long}\",\"parts\":[]}}\n```");
+        assert_eq!(goal(&text).chars().count(), MAX_GOAL);
+        assert_eq!(goal("```plan\n[{\"id\":\"1\",\"title\":\"A\"}]\n```"), "");
     }
 
     #[test]

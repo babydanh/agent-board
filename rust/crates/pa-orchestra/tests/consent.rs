@@ -193,6 +193,7 @@ fn there(id: &str, state: JobState, line: &str) -> RemoteUpdate {
         lines: vec![line.to_owned()],
         changes: None,
         silent: false,
+        proofs: Vec::new(),
     }
 }
 
@@ -936,6 +937,7 @@ fn a_part_tidied_from_its_machine_says_so_once_it_is_done() {
         lines: Vec::new(),
         changes: None,
         silent: false,
+        proofs: Vec::new(),
     };
     c.remote(&seen, 1);
     c.tidied(&parts, "danh3");

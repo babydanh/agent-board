@@ -312,3 +312,24 @@ async fn a_shutdown_ends_sockets_and_processes_and_frees_the_port() {
     );
     lab.end().await;
 }
+
+/// A window of its own finds the running server by this file, which goes with the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_server_is_found_by_its_file_until_it_stops() {
+    let lab = Lab::new().await;
+    let file = lab.root.join("home/.pixel-agents/orchestra-server.json");
+    let said: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(said["port"], lab.server.port);
+    assert_eq!(said["pid"], std::process::id());
+    assert_eq!(said["token"], lab.token());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let root = lab.root.clone();
+    lab.server.shutdown().await;
+    assert!(!file.exists());
+    let _ = std::fs::remove_dir_all(root);
+}

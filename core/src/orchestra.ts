@@ -23,7 +23,22 @@ export interface OrchestraAsk {
   plain?: boolean;
 }
 
+/** One thing the app itself saw of a job: a run of its check, or a picture that is there. */
+export interface OrchestraProof {
+  at: number;
+  /** Whether it speaks for the work. */
+  ok: boolean;
+  command?: string;
+  exit?: number;
+  /** The end of what the command printed. */
+  text?: string;
+  /** A picture or a recording on this computer. */
+  file?: string;
+}
+
 export interface OrchestraJob {
+  /** What the app saw that proves it, oldest first, over all its attempts. */
+  proofs?: OrchestraProof[];
   /** The last thing a child on another machine said. */
   report?: string;
   /** What it changed, as last counted. */
@@ -164,7 +179,8 @@ export interface Orchestra {
   /** A question from the conductor itself; a subagent's question is on its job. */
   ask?: OrchestraAsk;
   /** The parts that wait for the user to press run; no child starts before. */
-  plan?: { planId: string; parts: OrchestraPlanPart[] };
+  /** `goal`: what the conductor understood is wanted, why, and what must stay as it is. */
+  plan?: { planId: string; goal?: string; parts: OrchestraPlanPart[] };
   /** Jobs of the current turn and any still active, in start order. */
   jobs: OrchestraJob[];
   chat: OrchestraChatItem[];

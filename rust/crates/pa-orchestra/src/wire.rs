@@ -123,6 +123,27 @@ pub struct Changed {
     pub stale: bool,
 }
 
+/// One thing the app itself saw of a job: a run of its check, or a picture that is there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
+    /// When it was seen, in Unix milliseconds.
+    pub at: i64,
+    /// Whether it speaks for the work.
+    pub ok: bool,
+    /// The command that ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Its exit code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i64>,
+    /// The end of what it printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// A picture or a recording on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
 /// One subagent's work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +200,9 @@ pub struct Job {
     /// The last thing a child on another machine said: data, never an order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// What the app saw that proves it, oldest first, over all its attempts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proofs: Vec<Proof>,
 }
 
 /// One part of a plan the user has not answered.
@@ -226,6 +250,9 @@ pub struct PlanPart {
 pub struct Plan {
     /// Names exactly this plan.
     pub plan_id: String,
+    /// What the conductor understood is wanted, why, and what must stay as it is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub goal: String,
     /// Its parts, in order.
     pub parts: Vec<PlanPart>,
 }

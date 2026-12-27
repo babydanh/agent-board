@@ -1047,6 +1047,7 @@ async fn a_part_ending_elsewhere_wakes_a_sleeping_conductor() {
             lines: Vec::new(),
             changes: None,
             silent: false,
+            proofs: Vec::new(),
         }
     ));
     for _ in 0..200 {
@@ -1484,6 +1485,7 @@ async fn a_worker_on_a_machine_reports_up_the_tree_when_it_is_done_there() {
             lines: vec!["xong màn hình".to_owned()],
             changes: None,
             silent: false,
+            proofs: Vec::new(),
         }
     ));
     lab.all("the report at the head", |all| {
@@ -2314,6 +2316,7 @@ async fn a_part_brought_home_goes_to_its_worker_again() {
             lines: Vec::new(),
             changes: None,
             silent: false,
+            proofs: Vec::new(),
         }
     ));
     lab.run(Command::ContinueJob {

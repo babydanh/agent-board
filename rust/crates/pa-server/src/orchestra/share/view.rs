@@ -104,6 +104,7 @@ fn job(job: &mut Job, folders: &Folders) {
     job.consent = None;
     job.task = None;
     job.report = None;
+    job.proofs = Vec::new();
     job.ask.iter_mut().for_each(|one| ask(one, folders));
 }
 

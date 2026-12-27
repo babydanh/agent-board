@@ -25,9 +25,11 @@ pub(crate) use memory::filtered;
 pub(crate) use memory::kept as kept_notes;
 pub use memory::{ask_notes_at_end, notes_in};
 mod fields;
+pub use fields::from_folder;
 mod places;
 pub(crate) mod points;
 mod watch;
+pub use watch::{is_check, proof_of};
 
 pub(crate) use crate::git::Worktree;
 pub(crate) use assign::Terms;
@@ -1772,7 +1774,7 @@ impl Conductor {
     fn on_words(&mut self, text: &str, now: i64) {
         let (shown, planned) = plan::take(text);
         if !planned.is_empty() {
-            self.on_plan(&planned);
+            self.on_plan(&planned, plan::goal(text));
         }
         let shown = shown.trim();
         if !shown.is_empty() {
@@ -1782,7 +1784,7 @@ impl Conductor {
     }
 
     /// A new plan replaces what is left of the one before.
-    fn on_plan(&mut self, planned: &[plan::Entry]) {
+    fn on_plan(&mut self, planned: &[plan::Entry], goal: String) {
         // One that gives to workers says when each part is done and how that is proven.
         if self.role.is_none()
             && self.parent.is_some()
@@ -1810,7 +1812,7 @@ impl Conductor {
             jobs.push(id.clone());
             ids.insert(entry.id.clone(), id);
         }
-        self.offer_plan(planned, &jobs);
+        self.offer_plan(planned, &jobs, goal);
         self.drop_old_jobs();
         self.changed();
     }
@@ -1860,7 +1862,8 @@ impl Conductor {
             self.withdraw(|ask| ask.tool_use == id);
             if owner.is_none() && self.works() {
                 let text = job::result_text(&block["content"]);
-                if let Some(words) = self.watch.result(block, &text) {
+                let check = self.check();
+                if let Some(words) = self.watch.result(block, &text, &check, now) {
                     let text = words.to_owned();
                     self.say(ChatBody::Error { text }, now);
                 }

@@ -1,7 +1,13 @@
 //! What the app sees for itself while work from above runs: the check and its exit code, and the
 //! points where it stops letting things through and asks the user.
 
+use std::path::Path;
+
 use serde_json::Value;
+
+use crate::job::{clip, result_text};
+use crate::redact::redact;
+use crate::wire::Proof;
 
 /// Failed runs of the check before the user is asked.
 const MAX_FIX_ROUNDS: u32 = 3;
@@ -11,6 +17,15 @@ const MAX_SAME_ERROR: u32 = 3;
 const MAX_STEPS: u32 = 150;
 /// Bytes of an error that tell it from another.
 const ERROR_MARK_BYTES: usize = 200;
+/// Proofs kept of one job.
+const MAX_PROOFS: usize = 20;
+/// The end of what a check printed, as a proof shows it.
+const PROOF_LINES: usize = 3;
+const PROOF_BYTES: usize = 400;
+/// What a report may name as a picture or a recording of the result.
+const SHOWN: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"];
+/// Pictures taken from one report.
+const MAX_FILES: usize = 6;
 
 const ROUNDS: &str = "Lệnh kiểm đã trượt 3 lần: cho chạy tiếp thì bấm cho phép, không thì Dừng";
 const REPEATED: &str = "Cùng một lỗi lặp 3 lần: cho chạy tiếp thì bấm cho phép, không thì Dừng";
@@ -26,6 +41,8 @@ pub(super) struct Watch {
     shells: Vec<(String, bool)>,
     /// The exit code of the last run of the check.
     pub(super) code: Option<i64>,
+    /// Every run of the check, oldest first.
+    pub(super) proofs: Vec<Proof>,
     /// A limit was reached: everything that would be let through is asked of the user.
     pub(super) stuck: bool,
 }
@@ -47,13 +64,21 @@ impl Watch {
     }
 
     /// Its result is back.
-    pub(super) fn result(&mut self, block: &Value, text: &str) -> Option<&'static str> {
+    pub(super) fn result(
+        &mut self,
+        block: &Value,
+        text: &str,
+        check: &str,
+        now: i64,
+    ) -> Option<&'static str> {
         let id = block["tool_use_id"].as_str()?;
         let at = self.shells.iter().position(|(one, _)| one == id);
         let shell = at.map(|at| self.shells.remove(at).1);
         let failed = block["is_error"] == true;
         if shell == Some(true) {
-            self.code = Some(if failed { exit_code(text) } else { 0 });
+            let code = if failed { exit_code(text) } else { 0 };
+            self.code = Some(code);
+            self.proofs.push(ran(check, code, text, now));
         }
         if !failed {
             return None;
@@ -81,16 +106,82 @@ impl Watch {
 
     /// The user let it go on: the counts start anew.
     pub(super) fn go_on(&mut self) {
-        let code = self.code;
+        let (code, proofs) = (self.code, std::mem::take(&mut self.proofs));
         *self = Self {
             code,
+            proofs,
             ..Self::default()
         };
     }
 }
 
+/// Adds to the proofs of a job; the oldest go when there are too many.
+pub(super) fn keep(kept: &mut Vec<Proof>, new: impl Iterator<Item = Proof>) {
+    kept.extend(new);
+    kept.drain(..kept.len().saturating_sub(MAX_PROOFS));
+}
+
+/// The proof the result of a check gives: `block` is its `tool_result`.
+#[must_use]
+pub fn proof_of(check: &str, block: &Value, at: i64) -> Proof {
+    let text = result_text(&block["content"]);
+    let failed = block["is_error"] == true;
+    ran(check, if failed { exit_code(&text) } else { 0 }, &text, at)
+}
+
+/// One run of a check, with the end of what it printed.
+fn ran(check: &str, code: i64, text: &str, at: i64) -> Proof {
+    let shown = redact(text);
+    let lines: Vec<&str> = shown.lines().filter(|l| !l.trim().is_empty()).collect();
+    let end = lines[lines.len().saturating_sub(PROOF_LINES)..].join("\n");
+    Proof {
+        at,
+        ok: code == 0,
+        command: Some(redact(check)),
+        exit: Some(code),
+        text: Some(clip(&end, PROOF_BYTES)).filter(|end| !end.is_empty()),
+        file: None,
+    }
+}
+
+/// The pictures a report names that are there, in `folder` or below it.
+pub(super) fn pictures(report: &str, folder: &Path, at: i64) -> Vec<Proof> {
+    let Ok(folder) = folder.canonicalize() else {
+        return Vec::new();
+    };
+    let quotes = |c: char| c.is_whitespace() || "`'\"()[]<>,;".contains(c);
+    let named = report.split(quotes).filter(|word| {
+        let kind = Path::new(word.trim_end_matches('.')).extension();
+        let kind = kind.and_then(|kind| kind.to_str());
+        kind.is_some_and(|kind| SHOWN.iter().any(|one| kind.eq_ignore_ascii_case(one)))
+    });
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    for word in named {
+        let there = folder.join(word.trim_end_matches('.')).canonicalize();
+        let ours = there.ok().filter(|file| file.starts_with(&folder));
+        if let Some(file) = ours.filter(|file| file.is_file() && !files.contains(file)) {
+            files.push(file);
+        }
+    }
+    files.truncate(MAX_FILES);
+    let proof = |file: std::path::PathBuf| Proof {
+        at,
+        ok: true,
+        file: Some(plain(&file)),
+        ..Proof::default()
+    };
+    files.into_iter().map(proof).collect()
+}
+
+/// A path without the mark Windows puts before a resolved one.
+fn plain(file: &Path) -> String {
+    let file = file.to_string_lossy();
+    file.strip_prefix(r"\\?\").unwrap_or(&file).to_owned()
+}
+
 /// Only the check itself, perhaps after a `cd`: anything after it would give another exit code.
-fn is_check(command: &str, check: &str) -> bool {
+#[must_use]
+pub fn is_check(command: &str, check: &str) -> bool {
     if check.is_empty() {
         return false;
     }

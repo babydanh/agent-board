@@ -21,7 +21,8 @@ pub(super) fn command(check: &str) -> String {
 }
 
 /// The check as it is run by one that stands in `folder`: without going there first.
-pub(super) fn from_folder(check: &str, folder: &str) -> String {
+#[must_use]
+pub fn from_folder(check: &str, folder: &str) -> String {
     let folder = Path::new(folder);
     let there = check.trim().strip_prefix("cd ");
     let there = there.and_then(|rest| rest.split_once("&&"));

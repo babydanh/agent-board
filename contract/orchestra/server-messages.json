@@ -10,6 +10,7 @@
         "state": "asking",
         "plan": {
           "planId": "p1",
+          "goal": "Lưu đội hình không mất người dự bị\nGiữ nguyên API",
           "parts": [
             {
               "jobId": "j3",
@@ -34,6 +35,15 @@
             "reason": "Việc nặng",
             "tail": [
               "12 test qua"
+            ],
+            "proofs": [
+              {
+                "at": 1797950050000,
+                "ok": true,
+                "command": "pnpm test doi",
+                "exit": 0,
+                "text": "12 test qua"
+              }
             ],
             "startedAt": 1797950000000,
             "endedAt": 1797950060000

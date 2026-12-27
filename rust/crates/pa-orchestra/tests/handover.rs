@@ -192,3 +192,97 @@ fn a_report_without_the_check_seen_is_sent_back_once() {
     say(&mut c, generation, WHOLE);
     assert!(c.finished_work().unwrap().1.is_ok());
 }
+
+#[test]
+fn the_goal_is_shown_with_the_plan() {
+    let mut c = Conductor::new("p1", "Dự án", "/tmp/x", 0);
+    let effects = c.send("Làm đi", None, 1).unwrap();
+    let generation = started(&mut c, &effects);
+    let block = json!({ "goal": "Lưu đội hình không mất người",
+        "parts": [{ "id": "1", "title": "Phần", "after": [] }] });
+    say(&mut c, generation, &format!("```plan\n{block}\n```"));
+    let plan = c.view().plan.unwrap();
+    assert_eq!(plan.goal, "Lưu đội hình không mất người");
+    assert_eq!(plan.parts.len(), 1);
+}
+
+/// One run of the check that ends with `failed`, or well.
+fn checked(c: &mut Conductor, generation: u64, id: &str, printed: &str, failed: bool) {
+    let call = json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "node --test" } }] } });
+    feed(c, generation, &call);
+    let back = json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [
+        { "type": "tool_result", "tool_use_id": id, "is_error": failed, "content": printed }] } });
+    feed(c, generation, &back);
+}
+
+#[test]
+fn every_run_of_the_check_goes_up_as_a_proof() {
+    let (mut c, generation) = given("/tmp/giai/backend", "node --test");
+    checked(&mut c, generation, "b1", "Exit code 3\n1 hỏng", true);
+    ran(&mut c, generation, "ls");
+    checked(&mut c, generation, "b2", "12 qua", false);
+    say(&mut c, generation, WHOLE);
+    let (work, _) = c.finished_work().unwrap();
+    let seen: Vec<_> = work.proofs.iter().map(|p| (p.ok, p.exit)).collect();
+    assert_eq!(seen, [(false, Some(3)), (true, Some(0))]);
+    assert_eq!(work.proofs[1].command.as_deref(), Some("node --test"));
+    assert_eq!(work.proofs[1].text.as_deref(), Some("12 qua"));
+}
+
+#[test]
+fn a_proof_shows_no_secret_the_check_printed() {
+    let (mut c, generation) = given("/tmp/giai/backend", "node --test");
+    let secret = format!("ghp_{}", "a1B2".repeat(9));
+    checked(&mut c, generation, "b1", &format!("token {secret}"), false);
+    say(&mut c, generation, WHOLE);
+    let (work, _) = c.finished_work().unwrap();
+    let text = work.proofs[0].text.clone().unwrap();
+    assert!(!text.contains(&secret), "{text}");
+}
+
+/// Only a picture that is there, in the worker's own folder, proves anything.
+#[test]
+fn a_picture_named_in_the_report_is_a_proof_when_it_is_there() {
+    let dir = std::env::temp_dir().join(format!("pa-proof-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    std::fs::write(dir.join("build").join("sau.png"), "x").unwrap();
+    std::fs::write(dir.with_extension("png"), "x").unwrap();
+    let (mut c, generation) = given(&dir.to_string_lossy(), "");
+    let outside = format!("../{}.png", dir.file_name().unwrap().to_string_lossy());
+    let report = format!(
+        "Đã làm: sửa\nĐã kiểm: `build/sau.png`, build/khong-co.png, {outside}\nCòn lại: không"
+    );
+    say(&mut c, generation, &report);
+    let (work, _) = c.finished_work().unwrap();
+    let files: Vec<_> = work.proofs.iter().filter_map(|p| p.file.clone()).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(dir.with_extension("png"));
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].ends_with("sau.png"), "{files:?}");
+}
+
+#[test]
+fn a_job_keeps_the_proofs_of_every_attempt() {
+    let mut c = Conductor::new("p1", "Dự án", "/tmp/x", 0);
+    c.set_parent("o0");
+    let effects = c.send("Làm đi", None, 1).unwrap();
+    let generation = started(&mut c, &effects);
+    say(&mut c, generation, &plan("trang chủ mở được"));
+    let job = c.view().jobs[0].id.clone();
+    let (mut w, going) = given("/tmp/giai/backend", "node --test");
+    checked(&mut w, going, "b1", "12 qua", false);
+    say(&mut w, going, WHOLE);
+    let (work, _) = w.finished_work().unwrap();
+    for _ in 0..30 {
+        c.proved(&job, &work.proofs);
+    }
+    let kept = c.view().jobs[0].proofs.clone();
+    assert_eq!((kept.len(), kept[0].exit), (20, Some(0)));
+    let wire = serde_json::to_value(&kept[0]).unwrap();
+    assert_eq!(wire["ok"], true);
+    assert!(
+        wire.get("file").is_none(),
+        "what is not known is left out: {wire}"
+    );
+}

@@ -1,8 +1,9 @@
 //! Jobs that run on another machine: the app follows them and says what it sees.
 
+use super::watch::keep;
 use super::{Conductor, Effect};
 use crate::job::report_of;
-use crate::wire::{Changed, JobState, LogKind};
+use crate::wire::{Changed, JobState, LogKind, Proof};
 
 /// How the app marks a line that only names a tool the child used.
 pub const TOOL_MARK: &str = "→ ";
@@ -28,6 +29,8 @@ pub struct RemoteUpdate {
     pub changes: Option<(u32, u32, u32)>,
     /// The machine said nothing this time.
     pub silent: bool,
+    /// By job, the runs of its check seen there.
+    pub proofs: Vec<(String, Proof)>,
 }
 
 impl Conductor {
@@ -84,6 +87,8 @@ impl Conductor {
             } else if let Some(changes) = &mut job.wire.changes {
                 changes.stale |= seen.silent;
             }
+            let proofs = seen.proofs.iter().filter(|(id, _)| *id == job.wire.id);
+            keep(&mut job.wire.proofs, proofs.map(|(_, proof)| proof.clone()));
             for line in &seen.lines {
                 job.log(LogKind::Text, line, now);
             }

@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::fields;
-use super::watch::Watch;
+use super::watch::{Watch, keep, pictures};
 use super::{Conductor, Effect};
 use crate::wire::LogKind;
-use crate::wire::{ChatBody, JobState};
+use crate::wire::{ChatBody, JobState, Proof};
 
 /// Lines of a report that show on the job above.
 const REPORT_LINES: usize = 3;
@@ -72,6 +72,9 @@ pub struct Work {
     /// Stopped under way: whatever was said so far is no report.
     #[serde(default)]
     broken: bool,
+    /// What the app saw that proves it, once it is over.
+    #[serde(skip)]
+    pub proofs: Vec<Proof>,
 }
 
 /// What a job given below carries besides its words.
@@ -172,6 +175,7 @@ impl Conductor {
                 head: terms.head,
                 look: String::new(),
                 broken: false,
+                proofs: Vec::new(),
                 done: terms.done,
                 check: terms.check,
                 heavy: terms.heavy,
@@ -431,8 +435,9 @@ impl Conductor {
         if !self.is_free() || self.waits_elsewhere() {
             return None;
         }
-        let work = self.doing.take()?;
+        let mut work = self.doing.take()?;
         self.changed();
+        work.proofs = std::mem::take(&mut self.watch.proofs);
         if let Some(error) = &self.error {
             return Some((work, Err(error.clone())));
         }
@@ -440,6 +445,11 @@ impl Conductor {
             .last_words()
             .filter(|_| !work.broken)
             .ok_or_else(|| STOPPED.to_owned());
+        if let Ok(words) = &report {
+            let said = self.chat.back().map_or(0, |item| item.at);
+            let shown = pictures(words, Path::new(&self.folder), said);
+            work.proofs.extend(shown);
+        }
         // Its word that it is done is not enough: the commit is looked for.
         let before = work.head.as_deref();
         let none = before
@@ -578,6 +588,16 @@ impl Conductor {
             terms.head.as_deref()?,
             terms.end.as_deref(),
         ))
+    }
+
+    /// Adds what the app saw of a job to what it saw of the attempts before.
+    pub fn proved(&mut self, job_id: &str, proofs: &[Proof]) {
+        let job = self.jobs.iter_mut().find(|job| job.wire.id == job_id);
+        let Some(job) = job.filter(|job| !job.over() && !proofs.is_empty()) else {
+            return;
+        };
+        keep(&mut job.wire.proofs, proofs.iter().cloned());
+        self.changed();
     }
 
     /// What was given below came back.

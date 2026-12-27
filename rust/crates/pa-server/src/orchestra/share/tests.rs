@@ -96,6 +96,10 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
     orchestra.jobs[0].task = Some("fix C:/Users/An/.env".to_owned());
     orchestra.jobs[0].consent = Some("cloud/danh-secret".to_owned());
     orchestra.jobs[0].report = Some("khoá ở C:/Users/An/.env".to_owned());
+    orchestra.jobs[0].proofs = vec![pa_orchestra::wire::Proof {
+        text: Some("khoá ở C:/Users/An/.env".to_owned()),
+        ..Default::default()
+    }];
     orchestra.rules = Some("đừng đụng C:/Users/An/.env".to_owned());
     let seen = shown(orchestra, Path::new("C:/Users/An"));
     let pa_orchestra::wire::Orchestra {
@@ -148,9 +152,11 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
             task,
             model: _,
             report,
+            proofs,
             changes: _,
         } = job;
         assert_eq!(report, None);
+        assert_eq!(proofs, []);
         assert_eq!(tail, Vec::<String>::new());
         assert_eq!((folder, error, machine, reason), (None, None, None, None));
         assert_eq!((consent, task), (None, None));
@@ -205,6 +211,7 @@ fn the_plan_the_messages_and_the_way_to_a_machine_stay_with_the_owner() {
     let mut orchestra = sample();
     orchestra.plan = Some(pa_orchestra::wire::Plan {
         plan_id: "p1".to_owned(),
+        goal: String::new(),
         parts: Vec::new(),
     });
     orchestra.talk.push(pa_orchestra::wire::Talk {

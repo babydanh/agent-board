@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use pa_orchestra::conductor::TOOL_MARK;
+use pa_orchestra::conductor::{TOOL_MARK, is_check, proof_of};
 use pa_orchestra::contract::route::{HOME, Slot};
-use pa_orchestra::wire::JobState;
+use pa_orchestra::wire::{JobState, Proof};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -131,6 +131,12 @@ pub(super) struct Part {
     /// Branches that earlier parts in the same folder pushed, with their commit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) earlier: Vec<(String, String)>,
+    /// By job, the command that proves it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) checks: Vec<(String, String)>,
+    /// Checks under way there: the tool use, and the job it proves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) checking: Vec<(String, String)>,
 }
 
 /// A group whose work came home and is gone from its machine.
@@ -176,6 +182,8 @@ pub(super) struct Update {
     /// A branch the user has to agree to before anything is pushed.
     pub(super) consent: Option<String>,
     pub(super) lines: Vec<String>,
+    /// By job, the runs of its check seen in the transcript.
+    pub(super) proofs: Vec<(String, Proof)>,
     pub(super) worker: Option<String>,
     pub changes: Counts,
     pub silent: bool,
@@ -228,6 +236,44 @@ impl Part {
             .find(|branch| !self.listed.contains(branch))
     }
 
+    /// What a line of the transcript shows of the checks: one that starts is remembered, one that
+    /// ends is a proof.
+    fn proven(&mut self, line: &str) -> Vec<(String, Proof)> {
+        if self.checks.is_empty() {
+            return Vec::new();
+        }
+        let event: Value = serde_json::from_str(line).unwrap_or_default();
+        let mut proofs = Vec::new();
+        for block in event["message"]["content"].as_array().into_iter().flatten() {
+            let ran = block["input"]["command"].as_str();
+            if let (Some(id), Some(command)) = (block["id"].as_str(), ran) {
+                let waited = block["input"]["run_in_background"] != true;
+                let here = |(_, check): &&(String, String)| waited && is_check(command, check);
+                let started = self.checks.iter().filter(here);
+                let started: Vec<_> = started
+                    .map(|(job, _)| (id.to_owned(), job.clone()))
+                    .collect();
+                self.checking.extend(started);
+            }
+            let Some(id) = block["tool_use_id"].as_str() else {
+                continue;
+            };
+            let ended: Vec<String> = self
+                .checking
+                .extract_if(.., |(one, _)| one == id)
+                .map(|(_, job)| job)
+                .collect();
+            for job in ended {
+                let check = self.checks.iter().find(|(one, _)| *one == job);
+                let check = check.map_or("", |(_, check)| check);
+                #[expect(clippy::cast_possible_truncation, reason = "milliseconds of today")]
+                let at = now_ms() as i64;
+                proofs.push((job, proof_of(check, block, at)));
+            }
+        }
+        proofs
+    }
+
     fn update(&self, state: JobState, reason: Option<&str>) -> Update {
         Update {
             orchestra: self.orchestra.clone(),
@@ -240,6 +286,7 @@ impl Part {
                 .then(|| self.unlisted())
                 .flatten(),
             lines: Vec::new(),
+            proofs: Vec::new(),
             changes: None,
             silent: self.silent,
             worker: self.worker.clone(),
@@ -893,7 +940,8 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
         // Its sessions are reopened a while after it boots: none yet is not one lost.
         part.since = (now_ms() + BOOT_GRACE_MS).ceil();
     }
-    let (lines, finished, changes) = tail(fleet, part).await;
+    let mut proofs = Vec::new();
+    let (lines, finished, changes) = tail(fleet, part, &mut proofs).await;
     let gone = !has_session(entry, &part.slug);
     // The fleet keeps a listing for a while: one taken before the session knows nothing of it.
     // `since` is ahead of the clock while a machine that is back reopens its sessions.
@@ -919,6 +967,7 @@ async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option
     part.reachable = state == JobState::Run && !gone;
     let mut update = part.update(state, reason);
     update.lines = lines;
+    update.proofs = proofs;
     update.changes = changes;
     Some(update)
 }
@@ -933,7 +982,11 @@ fn counts(said: &Value) -> Counts {
 
 /// What the session said since the last poll, whether it said it is finished (`None` where the
 /// machine cannot tell), and what it counted.
-async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>, Counts) {
+async fn tail(
+    fleet: &dyn Fleet,
+    part: &mut Part,
+    proofs: &mut Vec<(String, Proof)>,
+) -> (Vec<String>, Option<bool>, Counts) {
     let (mut lines, mut changes) = (Vec::new(), None);
     for _ in 0..MAX_LOOKS {
         let args = json!([part.machine, part.slug, part.offset]);
@@ -950,7 +1003,10 @@ async fn tail(fleet: &dyn Fleet, part: &mut Part) -> (Vec<String>, Option<bool>,
         let next = from + u64::try_from(whole).unwrap_or(0);
         let moved = next != part.offset;
         part.offset = next;
-        lines.extend(text[..whole].lines().filter_map(said));
+        for line in text[..whole].lines() {
+            proofs.extend(part.proven(line));
+            lines.extend(said(line));
+        }
         let skip = lines.len().saturating_sub(MAX_LINES);
         lines.drain(..skip);
         // One look answers only so much: a finished session is read to its end.
