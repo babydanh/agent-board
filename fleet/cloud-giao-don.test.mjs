@@ -74,6 +74,10 @@ test('what is done and pushed is removed, and a second time is harmless', { skip
   writeFileSync(join(m.tree, 'node_modules', 'x'), 'cache');
   mkdirSync(join(m.tree, '.tsc-cache'));
   writeFileSync(join(m.tree, '.tsc-cache', 'x'), 'cache');
+  // The code index hides itself with a .gitignore of its own.
+  mkdirSync(join(m.tree, '.codegraph'));
+  writeFileSync(join(m.tree, '.codegraph', '.gitignore'), '*\n');
+  writeFileSync(join(m.tree, '.codegraph', 'codegraph.db'), 'index');
   const first = m.don(SLUG, m.sha);
   assert.equal(first.code, 0, first.said);
   assert.match(first.said, /^OK /m);

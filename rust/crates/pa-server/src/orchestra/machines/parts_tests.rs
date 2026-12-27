@@ -597,13 +597,13 @@ async fn a_part_recorded_before_branches_were_listed_asks_first() {
     old.listed = Vec::new();
     let parts = Parts::new(lab.root.join("old.json"));
     parts.add(vec![old]);
-    // Both branches, one question each.
-    for branch in ["cloud/danh3-orch-o1-j1", "orch/j1"] {
-        let said = look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
-        assert_eq!(said[0].consent.as_deref(), Some(branch));
-        assert_eq!(lab.pushed(), "main");
-        assert!(parts.allow("o1", "j1", branch));
-    }
+    // Both branches, one question.
+    let both = "orch/j1, cloud/danh3-orch-o1-j1";
+    let said = look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
+    assert_eq!(said[0].consent.as_deref(), Some(both));
+    assert_eq!(lab.pushed(), "main");
+    assert!(!parts.allow("o1", "j1", "orch/j1"), "a yes to one of them");
+    assert!(parts.allow("o1", "j1", both));
     look(&parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
     assert_eq!(lab.pushed(), "main\norch/j1");
     lab.end();

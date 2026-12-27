@@ -46,6 +46,8 @@ const BOOT_GRACE_MS: f64 = 180_000.0;
 const FOR_NOW: [&str; 2] = ["May da du", "đang bị InstaBox cho nghỉ"];
 const NOT_PUSHED: &str = "Không đẩy được nhánh lên origin";
 const NOT_AGREED: &str = "Cần đồng ý đẩy nhánh mới";
+/// Between two branches of one question; no branch's name can hold it.
+const BETWEEN: &str = ", ";
 /// What `cloud-giao` says when the session to return to is not on the machine.
 const SESSION_GONE: &str = "Khong con phien cu";
 
@@ -228,12 +230,13 @@ impl Part {
         format!("cloud/{}-{}", self.machine, self.slug)
     }
 
-    /// The first branch of this part that no press has listed. What goes back comes first: it is
-    /// the one that changes when a part moves or starts again.
+    /// The branches of this part that no press has listed, as one question names them: the one
+    /// that is sent, then the one that comes back, in the order a press lists them.
     fn unlisted(&self) -> Option<String> {
-        let ours = [self.back(), self.branch.clone()];
-        ours.into_iter()
-            .find(|branch| !self.listed.contains(branch))
+        let ours = [self.branch.clone(), self.back()];
+        let new = ours.into_iter().filter(|one| !self.listed.contains(one));
+        let new: Vec<String> = new.collect();
+        (!new.is_empty()).then(|| new.join(BETWEEN))
     }
 
     /// What a line of the transcript shows of the checks: one that starts is remembered, one that
@@ -449,15 +452,15 @@ impl Parts {
         moved.is_some()
     }
 
-    /// The user agrees to the branch a waiting group now needs, named as it was shown to them.
+    /// The user agrees to the branches a waiting group now needs, named as they were shown.
     pub(super) fn allow(&self, orchestra: &str, job: &str, branch: &str) -> bool {
         let mut all = lock(&self.all);
         let found = all.iter_mut().find(|part| {
             let theirs = part.orchestra == orchestra && part.job_ids.iter().any(|j| j == job);
             theirs && part.stage == Stage::Waiting && part.unlisted().as_deref() == Some(branch)
         });
-        // Only the one named: a second unlisted branch is asked about on its own.
-        let agreed = found.map(|part| part.listed.push(branch.to_owned()));
+        let named = branch.split(BETWEEN).map(str::to_owned);
+        let agreed = found.map(|part| part.listed.extend(named));
         drop(all);
         self.save();
         agreed.is_some()

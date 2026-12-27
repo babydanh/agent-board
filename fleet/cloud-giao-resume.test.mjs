@@ -98,7 +98,10 @@ test('a new session takes the number the app chose', { skip: !posix }, async () 
   const m = machine();
   const run = m.give('--session', SESSION);
   assert.equal(run.code, 0, run.said);
-  assert.match(await m.started(), new RegExp(`--session-id\\n${SESSION}\\n`));
+  const argv = await m.started();
+  assert.match(argv, new RegExp(`--session-id\\n${SESSION}\\n`));
+  // The app brings the branch home: nobody asked for a pull request.
+  assert.match(argv, /da push, KHONG tao PR/);
   const book = JSON.parse(readFileSync(join(m.dir, '.cloud-viec', `${SLUG}.json`), 'utf8'));
   assert.equal(book.session, SESSION);
 });

@@ -659,6 +659,19 @@ fn a_stopped_part_offers_no_push() {
 }
 
 #[test]
+fn a_part_that_was_agreed_to_no_longer_says_it_waits_for_a_yes() {
+    let (mut c, _, id) = pressed();
+    let mut waiting = there(&id, JobState::Wait, "");
+    waiting.consent = Some("cloud/danh3-x".to_owned());
+    waiting.reason = Some("Cần đồng ý đẩy nhánh mới".to_owned());
+    c.remote(&waiting, 4);
+    let mut runs = there(&id, JobState::Run, "đang test");
+    runs.reason = None;
+    c.remote(&runs, 5);
+    assert_eq!(job(&c, "Chạy test").reason, None);
+}
+
+#[test]
 fn the_chosen_model_stays_when_the_users_own_rule_asks() {
     let (mut c, generation) = planned();
     feed(&mut c, generation, &done());

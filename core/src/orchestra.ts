@@ -74,7 +74,7 @@ export interface OrchestraJob {
   machine?: string;
   /** Why it was put there. */
   reason?: string;
-  /** A branch nothing is pushed for until the user agrees to it. */
+  /** The branches nothing is pushed for until the user agrees to them, with ", " between two. */
   consent?: string;
   /** What the plan told it to do. */
   task?: string;

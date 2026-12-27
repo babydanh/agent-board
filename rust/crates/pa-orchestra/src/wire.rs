@@ -185,7 +185,7 @@ pub struct Job {
     /// Why it was put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// A branch nothing is pushed for until the user agrees to it.
+    /// The branches nothing is pushed for until the user agrees to them, with ", " between two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<String>,
     /// What the plan told it to do.

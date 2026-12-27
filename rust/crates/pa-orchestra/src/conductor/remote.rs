@@ -73,6 +73,10 @@ impl Conductor {
             }
             let before = job.wire.clone();
             job.wire.machine = Some(seen.machine.clone());
+            // Agreed to: that it waited for a yes says nothing any more.
+            if job.wire.consent.is_some() && seen.consent.is_none() {
+                job.wire.reason = None;
+            }
             job.wire.reason = seen.reason.clone().or_else(|| job.wire.reason.take());
             job.wire.branch = seen.branch.clone().or_else(|| job.wire.branch.take());
             job.wire.consent.clone_from(&seen.consent);

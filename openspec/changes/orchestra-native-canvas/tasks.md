@@ -17,7 +17,7 @@
 ## 4. Engine
 
 - [x] 4.1 Hand over work, plan, "Cần bạn", stop and continue, +/- from the engine. Criterion: one real job, Tổng to three workers
-- [ ] 4.2 Cloud workers as live blocks. Criterion: a job goes to the cloud, comes home and is cleaned
+- [x] 4.2 Cloud workers as live blocks. Criterion: a job goes to the cloud, comes home and is cleaned
 
 - [x] 4.3 The conductor says the goal, the reason and the limits back in at most three lines above the plan; the user corrects it before run. Criterion: engine test, then one real job
 - [x] 4.4 A part ends with proof the user can open (check output, link, file or picture), kept per attempt. Criterion: a part without proof is not shown as done

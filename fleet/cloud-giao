@@ -114,7 +114,7 @@ if [ "${1:-}" = "--don" ]; then
     # Chỉ bỏ qua cache dựng lại được (.tsc-cache do cloud-giao tự chép vào).
     left=$(git -C "$cwd" status --porcelain --ignored --untracked-files=normal) || keep "khong doc duoc worktree"
     # Được git bỏ qua mới là cache; thư mục chưa commit trùng tên thì không.
-    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|\.next|\.turbo|\.tsc-cache|\.dart_tool|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$') || true
+    left=$(printf '%s\n' "$left" | grep -Ev '^(!! ([^ ]*/)?(node_modules|\.next|\.turbo|\.tsc-cache|\.dart_tool|\.codegraph|__pycache__)/|\?\? ([^ ]*/)?\.tsc-cache/)$') || true
     # Tên build/dist/coverage/target ai cũng đặt được: chỉ là đồ dựng lại khi nằm cạnh file khai báo việc dựng.
     rest=
     while IFS= read -r line; do
@@ -279,7 +279,9 @@ START="$start" SLUG="$slug" CWD="$cwd" SESSION="$session" BRANCH="$branch" MAY="
 const e = process.env, f = `${e.HOME}/.cloud-viec/${e.SLUG}.json`;
 require("fs").writeFileSync(f, JSON.stringify({ slug: e.SLUG, cwd: e.CWD, session: e.ENGINE === "claude" ? e.SESSION : null, engine: e.ENGINE,
   branch: e.BRANCH, may: e.MAY, kind: e.KIND, status: "dang-lam", start: Number(e.START), createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });'
-printf '\n\n(Khi xong viec: da push va tao PR, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$slug" >> "$prompt"
+# Việc Orchestra giao thì app tự đưa nhánh về và gộp: không ai cần PR.
+xong="da push va tao PR"; [[ $slug == orch-* ]] && xong="da push, KHONG tao PR (app tu dua nhanh ve)"
+printf '\n\n(Khi xong viec: %s, hoac viec khong can sua code, thi chay ngay lenh: cloud-xong %s)\n' "$xong" "$slug" >> "$prompt"
 
 flag=--session-id; [ -z "$resume" ] || flag=--resume
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
