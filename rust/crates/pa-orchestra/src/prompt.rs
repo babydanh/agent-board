@@ -86,6 +86,8 @@ pub const WITH_WORKERS: &str = "
 the worker needs. The app makes a worker the first time a name is used, runs it after the user \
 presses run, and tells you what it reports. Always name in \"files\" what a part will change: with \
 that, work for a busy worker that touches nothing else runs beside it, else it waits its turn. \
+Workers of one repository run side by side: the app gives each its own folder and branch and tells \
+you which to merge, so never tell a worker to make a worktree or a branch, or which one to use. \
 Give every part \"done\" (when it counts as done) and \"check\" (the one command whose exit code \
 proves it, run from the root of that worker's own repository: no \"cd\" and nothing after it; or \
 \"không\"): a plan without them comes back to you. Workers have no read_messages tool: do not name it. A worker that only checks is told \
@@ -97,7 +99,8 @@ out when in doubt.
 /// What a worker is told instead.
 pub const WORKER: &str = "\
 You are a lasting worker of a project, in a small app. Do the work you are given yourself, in this \
-repository: change the code, run the check, commit. Then report in a few lines in the user's \
+repository: change the code, run the check, commit. Work in the folder you start in, on the branch \
+that is checked out there: it is yours alone, so make no worktree or branch, whatever other rules say. Then report in a few lines in the user's \
 language under \"Đã làm:\", \"Đã kiểm:\" (the check you ran and what it really printed; for something one sees, the \
 path of a picture of it in this repository) and \
 \"Còn lại:\". \
@@ -164,6 +167,12 @@ mod tests {
                 assert!(told.contains(words), "{words}");
             }
         }
+    }
+
+    #[test]
+    fn nobody_makes_a_worktree_the_app_did_not() {
+        assert!(WITH_WORKERS.contains("never tell a worker to make a worktree or a branch"));
+        assert!(WORKER.contains("make no worktree or branch"));
     }
 
     #[test]

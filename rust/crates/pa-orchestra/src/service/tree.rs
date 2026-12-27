@@ -63,22 +63,30 @@ fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
     }
 }
 
-/// Where the work of the workers before `job` is, for one that checks it: the branches that are
-/// not merged into the project's folder.
-fn done_beside(state: &State, giver: &str, job: &str) -> String {
+/// Where the work of the workers before `job` is, told to `to`, which checks it or goes on from it:
+/// the branches that are not merged into the project's folder.
+fn done_beside(state: &State, giver: &str, job: &str, to: &str) -> String {
     let find = |id: &str| state.conductors.iter().find(|one| one.id() == id);
-    let workers = find(giver).map(|one| one.workers_before(job));
-    let lines = workers.into_iter().flatten().filter_map(|worker| {
-        let worker = find(&worker)?;
+    let checks = find(to).is_some_and(Conductor::is_checker);
+    let mut before = find(giver).map_or_else(Vec::new, |one| one.workers_before(job));
+    before.sort();
+    before.dedup();
+    let lines = before.iter().filter(|id| *id != to).filter_map(|worker| {
+        let worker = find(worker)?;
         let tree = worker.worktree()?;
         if !crate::git::unmerged(tree) {
             return None;
         }
         let commit = crate::git::head(std::path::Path::new(worker.folder()))?;
         let branch = &tree.branch;
-        Some(format!(
-            "Bản cần soát ở nhánh {branch} (chưa gộp), commit {commit}."
-        ))
+        Some(if checks {
+            format!("Bản cần soát ở nhánh {branch} (chưa gộp), commit {commit}.")
+        } else {
+            format!(
+                "(App) Phần trước ở nhánh {branch} (chưa gộp), commit {commit}: trước khi làm, \
+                 đưa nó vào nhánh của bạn bằng `git merge --no-edit {branch}`."
+            )
+        })
     });
     lines.collect::<Vec<_>>().join("\n")
 }
@@ -229,9 +237,7 @@ impl Service {
             did |= conductor.give_up_after(now);
         }
         for mut due in above {
-            if state.find(&due.to).is_some_and(|one| one.is_checker()) {
-                due.work.look = done_beside(state, &due.work.from, &due.work.job);
-            }
+            due.work.look = done_beside(state, &due.work.from, &due.work.job, &due.to);
             let Some(below) = state.find(&due.to) else {
                 // Removed: the job cannot run.
                 if let Some(giver) = state.find(&due.work.from) {
@@ -359,7 +365,15 @@ fn folder_taken(all: &[Conductor], at: usize) -> bool {
     workers.any(|(_, c)| c.writes_in(one.folder()))
 }
 
-/// Makes a worker of project `id`, in the repository of the part's app.
+/// Whether a worker that changes files has this repository as its folder already.
+fn shared_folder(state: &State, folder: &str) -> bool {
+    let mut others = state.conductors.iter();
+    others.any(|c| c.is_worker() && !c.is_checker() && c.folder() == folder)
+        && crate::git::head(folder.as_ref()).is_some()
+}
+
+/// Makes a worker of project `id`, in the repository of the part's app: the first one there works
+/// in its folder, each further one in a worktree of its own, so that none waits for another.
 fn hire(state: &mut State, id: &str, part: &PlanPart) -> String {
     let (folder, engine_of) = state.find(id).map_or_else(Default::default, |project| {
         let apps = project.apps();
@@ -375,6 +389,12 @@ fn hire(state: &mut State, id: &str, part: &PlanPart) -> String {
     let look = free_look(state);
     let mut worker = Conductor::new(&worker_id, &part.to, &folder, look);
     worker.make_worker(id);
+    if !worker.is_checker() && shared_folder(state, &folder) {
+        let (own, tree) = super::beside::own_tree(&worker_id, &folder);
+        worker = Conductor::new(&worker_id, &part.to, &own, look);
+        worker.make_worker(id);
+        worker.set_worktree(tree);
+    }
     // Cannot be refused: it has not started.
     let _ = worker.choose_account(engine_of);
     state.conductors.push(worker);

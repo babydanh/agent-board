@@ -16,15 +16,16 @@
 
 ## 4. Engine
 
-- [ ] 4.1 Hand over work, plan, "Cần bạn", stop and continue, +/- from the engine. Criterion: one real job, Tổng to three workers
+- [x] 4.1 Hand over work, plan, "Cần bạn", stop and continue, +/- from the engine. Criterion: one real job, Tổng to three workers
 - [ ] 4.2 Cloud workers as live blocks. Criterion: a job goes to the cloud, comes home and is cleaned
 
 - [x] 4.3 The conductor says the goal, the reason and the limits back in at most three lines above the plan; the user corrects it before run. Criterion: engine test, then one real job
-- [ ] 4.4 A part ends with proof the user can open (check output, link, file or picture), kept per attempt. Criterion: a part without proof is not shown as done
+- [x] 4.4 A part ends with proof the user can open (check output, link, file or picture), kept per attempt. Criterion: a part without proof is not shown as done
 - [x] 4.5 "Sửa nếp": a correction becomes a saved rule or skill in the project's repository, shown to the user first. Criterion: the next new session follows it
 - [x] 4.6 Routines: woken by an event first, by a timer at most once an hour, always in a fresh session, a script first and the model only when the script finds something. Criterion: a day without events costs no model call
 - [x] 4.7 A routine must have run once by hand with a clean result before it may run alone. Criterion: engine test
-- [ ] 4.8 The window shows what 4.5 to 4.7 need: a habit to keep, change or drop, and the routines with run, run alone and remove. Criterion: pictures against a real engine
+- [x] 4.8 The window shows what 4.5 to 4.7 need: a habit to keep, change or drop, and the routines with run, run alone and remove. Criterion: pictures against a real engine
+- [x] 4.9 Workers of one repository run side by side: the first in its folder, each further one in a worktree the app makes. Found by the trial of 4.1, where three workers waited for one another. Criterion: three workers at work at once on one real job
 
 ## 5. Replace
 

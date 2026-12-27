@@ -58,9 +58,10 @@ pub(super) fn lacking(entries: &[plan::Entry]) -> Option<String> {
     (!lines.is_empty()).then(|| {
         format!(
             "(App) Kế hoạch chưa được nhận: {}. In lại cả kế hoạch, mỗi phần có \"to\" đủ \
-             \"task\", \"done\" (khi nào tính là xong) và \"check\" (đúng một lệnh, hoặc \
-             \"{NO_CHECK}\").",
-            lines.join("; ")
+             \"task\", \"done\" (khi nào tính là xong) và \"check\" (đúng một lệnh trên \
+             một dòng, tối đa {} ký tự, hoặc \"{NO_CHECK}\").",
+            lines.join("; "),
+            plan::MAX_CHECK
         )
     })
 }

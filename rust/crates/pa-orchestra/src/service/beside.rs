@@ -91,23 +91,33 @@ pub(super) fn beside(
     hire_beside(state, project, first, &name)
 }
 
+/// The folder and branch of worker `id`'s own copy of `repository`, made when it first starts.
+pub(super) fn own_tree(id: &str, repository: &str) -> (String, Worktree) {
+    let folder = Path::new(repository).join(format!(".claude/worktrees/orchestra-{id}"));
+    let tree = Worktree {
+        repository: repository.to_owned(),
+        branch: format!("orchestra/{id}-{}", now_ms()),
+        forked: String::new(),
+    };
+    (folder.to_string_lossy().into_owned(), tree)
+}
+
 fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Option<String> {
-    let (repository, account) = state
-        .find(first)
-        .map(|c| (c.folder().to_owned(), c.account().cloned()))?;
+    let (repository, account) = state.find(first).map(|c| {
+        // The first one may itself work in a copy.
+        let own = c.worktree().map(|tree| tree.repository.clone());
+        let repository = own.unwrap_or_else(|| c.folder().to_owned());
+        (repository, c.account().cloned())
+    })?;
     let id = next_id(state);
-    let tree = Path::new(&repository).join(format!(".claude/worktrees/orchestra-{id}"));
-    let branch = format!("orchestra/{id}-{}", now_ms());
     // Without a repository it could only write over the first one's files.
     let forked = crate::git::head(Path::new(&repository))?;
+    let (folder, mut tree) = own_tree(&id, &repository);
+    tree.forked = forked;
     let look = free_look(state);
-    let mut worker = Conductor::new(&id, name, &tree.to_string_lossy(), look);
+    let mut worker = Conductor::new(&id, name, &folder, look);
     worker.make_worker(project);
-    worker.set_worktree(Worktree {
-        repository,
-        branch,
-        forked,
-    });
+    worker.set_worktree(tree);
     // Cannot be refused: it has not started.
     let _ = worker.choose_account(account);
     state.conductors.push(worker);

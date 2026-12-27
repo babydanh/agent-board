@@ -66,7 +66,7 @@ pub struct Work {
     /// What was checked out when a worker started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) head: Option<String>,
-    /// For one that checks: where the work to check is, when not in its own folder.
+    /// Where the work before it is, when that is not in its own folder.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
     /// Stopped under way: whatever was said so far is no report.
@@ -377,14 +377,14 @@ impl Conductor {
 
     /// The words it is given: with criteria, the fixed fields; one that checks gets no more.
     fn told(&self, work: &Work) -> String {
-        if work.done.is_empty() {
-            return work.text.clone();
-        }
-        if !self.is_checker() {
-            return fields::hand_over(&work.text, &work.done, &work.check);
-        }
-        let commit = crate::git::head(Path::new(&self.folder));
-        let told = fields::to_check(&work.done, commit.as_deref(), &work.check);
+        let told = if work.done.is_empty() {
+            work.text.clone()
+        } else if self.is_checker() {
+            let commit = crate::git::head(Path::new(&self.folder));
+            fields::to_check(&work.done, commit.as_deref(), &work.check)
+        } else {
+            fields::hand_over(&work.text, &work.done, &work.check)
+        };
         if work.look.is_empty() {
             return told;
         }

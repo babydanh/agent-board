@@ -13,7 +13,8 @@ const MAX_FILE: usize = 200;
 const MAX_TASK: usize = 20_000;
 /// Characters of why a part stays here: it is one short line on a card.
 const MAX_WHY: usize = 60;
-const MAX_LINE: usize = 300;
+/// Characters of a part's command.
+pub(crate) const MAX_CHECK: usize = 1_000;
 /// Characters of the goal: a few lines above the parts.
 const MAX_GOAL: usize = 600;
 
@@ -113,7 +114,7 @@ fn entries(block: &str) -> Vec<Entry> {
                 .collect(),
             why: why(item),
             done: criterion(&item["done"]),
-            check: line(&item["check"]),
+            check: check(&item["check"]),
             join: ["urgent", "add"]
                 .into_iter()
                 .find(|flag| item[*flag] == true)
@@ -130,11 +131,12 @@ fn criterion(value: &Value) -> String {
     said.join(" ").chars().take(MAX_TASK).collect()
 }
 
-/// A short line of a part, as it stands.
-fn line(value: &Value) -> String {
+/// The one command of a part. Cut short it would fail or prove something else: one that is too long,
+/// or of several lines, counts as missing, and the plan is asked for again.
+fn check(value: &Value) -> String {
     let said = value.as_str().unwrap_or("").trim();
-    let said = said.lines().next().unwrap_or("");
-    said.chars().take(MAX_LINE).collect()
+    let whole = said.lines().count() <= 1 && said.chars().count() <= MAX_CHECK;
+    if whole { said } else { "" }.to_owned()
 }
 
 /// One line, and only of a part that stays here.
@@ -180,6 +182,19 @@ mod tests {
             "```plan\n[{\"id\":\"1\",\"title\":\"A\",\"done\":\"lưu được\\nmở lại còn\"}]\n```",
         );
         assert_eq!(plan[0].done, "lưu được mở lại còn");
+    }
+
+    #[test]
+    fn a_check_is_whole_or_none_since_a_cut_one_proves_nothing() {
+        let of = |check: &str| {
+            let block = serde_json::json!([{ "id": "1", "title": "A", "check": check }]);
+            take(&format!("```plan\n{block}\n```")).1[0].check.clone()
+        };
+        let long = format!("bash -c '{}'", "x".repeat(500));
+        assert_eq!(of(&long), long);
+        assert_eq!(of(&"x".repeat(1_001)), "");
+        assert_eq!(of("set -e\npnpm test"), "");
+        assert_eq!(of(" pnpm test \n"), "pnpm test");
     }
 
     #[test]

@@ -2358,6 +2358,94 @@ async fn a_worker_busy_here_does_not_also_run_on_a_machine() {
     lab.end().await;
 }
 
+/// Two new workers of one repository do not wait for each other's folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn workers_of_one_repository_run_side_by_side_from_the_first_press() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    let part = |id: &str, to: &str, file: &str| {
+        json!({ "id": id, "title": to, "after": [], "to": to, "files": [file],
+            "done": "xong việc", "check": "không", "task": "ASK git push" })
+    };
+    let parts = json!([
+        part("1", "Backend", "backend/a.js"),
+        part("2", "Web", "web/b.js"),
+        part("3", "App", "app/c.js"),
+    ]);
+    lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("all three at work", |all| {
+            workers(all).iter().filter(|w| w.ask.is_some()).count() == 3
+        })
+        .await;
+    let crew = workers(&all);
+    assert_eq!(crew[0].folder, project);
+    for one in &crew[1..] {
+        let tree = std::path::Path::new(&one.folder).join(".git");
+        assert!(tree.is_file(), "{}", one.folder);
+    }
+    lab.end().await;
+}
+
+/// Work that goes on from work done beside is told where that is: it is not in its folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_part_is_told_the_branch_of_the_one_it_goes_on_from() {
+    let lab = busy_worker().await;
+    let part = |id: &str, after: &[&str], to: &str, task: &str| {
+        json!({ "id": id, "title": to, "after": after, "to": to, "files": ["src/b.ts"],
+            "done": "xong việc", "check": "không", "task": task })
+    };
+    let parts = json!([part("1", &[], "Trang", "ASK git push")]);
+    lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second at work", |all| {
+            workers(all).iter().filter(|w| w.ask.is_some()).count() == 2
+        })
+        .await;
+    let tree = workers(&all)[1].folder.clone();
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?} {ran:?}");
+        String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+    };
+    git(&["commit", "-q", "--allow-empty", "-m", "b"]);
+    let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    let parts = json!([
+        part("1", &[], "Trang", "ECHO sửa tiếp"),
+        part("2", &["1"], "Ghép", "ECHO ghép"),
+    ]);
+    lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
+    lab.press("o1").await;
+    let asked = workers(&all)[1].clone();
+    let ask = asked.ask.unwrap();
+    lab.run(Command::Answer {
+        id: asked.id,
+        ask_id: ask.id,
+        values: vec!["allow".to_owned()],
+    })
+    .await
+    .unwrap();
+    lab.all("the later one told", |all| {
+        workers(all).iter().any(|w| {
+            w.name == "Ghép"
+                && w.chat.iter().any(
+                    |item| matches!(&item.body, ChatBody::User { text } if text.contains(&format!("git merge --no-edit {branch}"))),
+                )
+        })
+    })
+    .await;
+    lab.end().await;
+}
+
 /// The checker is told the branch and commit of what it checks, when that is not in its folder.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_checker_is_told_the_branch_of_work_done_beside() {

@@ -53,3 +53,13 @@
   the right to run alone away again. Other events (a mail, a red build) are left to the hourly script.
 - Left as they are: `link` as a proof (nothing the app can check itself), and proof of the short-lived subagents
   of a conductor without workers, whose part has no check.
+
+### Workers of one repository
+
+The first worker of a repository works in its folder. Each further one that changes files gets a worktree
+of its own (`.claude/worktrees/orchestra-<id>`, branch `orchestra/<id>-<time>`) that stays with it, so
+none waits for another's folder. One that only checks stays in the folder and is told the branches. A part
+that goes on from work not merged yet is told which branch to merge first. Neither the conductor nor a
+worker makes worktrees: a commit elsewhere is not seen by the app, and the job counted as failed.
+
+A part's check is run whole or not at all: one over 1000 characters or of several lines is asked for again.
