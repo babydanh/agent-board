@@ -23,3 +23,12 @@
 - Mixed, far and zoom benches: 39-84% of a core, 171-177 MB private, p95 47-70 ms.
 - The 16.7 ms bar was not met. The window was not in front and the PC was busy, so this is not a verdict:
   repeat with the PC idle and the window in front, before task 3 starts. Vietnamese typing is still untested.
+
+## Gate 1, second measure (Windows, 2026-12-27, second screen, window without focus, 30 frames a second)
+
+- The benches drew the Templum Agent's pill, which this build leaves off. It looks for `claude` through every folder
+  of PATH on each frame. Without it (fork commit `377dc3a`), CPU a frame: mixed 26-27 to 8 ms, far 22 to 7-8 ms.
+- Dragging and circling the canvas: 22-24% of a core, against the 25% bar. In front, at the screen's full rate, it was not measured again.
+- 20 terminals, 5 flooding: 406-430 MB, against 300. With 4,000 lines of history 355 MB, with 2,000 326-347 MB: the
+  default stays 10,000. Everyday canvases (10 to 21 blocks) take 167-178 MB.
+- Tried and taken back: mimalloc, fat LTO with one codegen unit, 4,000 lines (no less CPU a frame, more memory).
