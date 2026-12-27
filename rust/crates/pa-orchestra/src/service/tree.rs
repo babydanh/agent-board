@@ -496,6 +496,18 @@ impl Service {
         rules_over(&super::lock(&self.state), id)
     }
 
+    /// Where the children of `id` run from now on: "home", "cloud", a machine, or "" for what holds
+    /// for all. The caller checked it.
+    ///
+    /// # Errors
+    /// When nobody has that id, or the app is closing.
+    pub fn set_mode(self: &Arc<Self>, id: &str, mode: String) -> Result<(), String> {
+        self.with(id, |conductor, _| {
+            conductor.set_mode(Some(mode).filter(|mode| !mode.is_empty()));
+            Ok(Vec::new())
+        })
+    }
+
     pub(super) fn set_rules(self: &Arc<Self>, id: &str, text: &str) -> Result<(), String> {
         if text.len() > MAX_RULES {
             return Err(TOO_LONG.to_owned());

@@ -11,7 +11,7 @@ use super::super::parts_tests::Fake;
 use super::super::tests::{git, held, project};
 use super::Routes;
 use crate::orchestra::feature::Context;
-use pa_orchestra::contract::route::Ask;
+use pa_orchestra::contract::route::{Ask, Mode};
 
 /// A conductor saved with a part here and one on each of two machines.
 fn saved(folder: &str) -> Value {
@@ -924,6 +924,35 @@ async fn the_mode_and_a_home_part_beat_the_last_machine() {
         service.shutdown().await;
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_project_that_is_there_can_be_told_where_its_work_runs() {
+    let (root, service, fake, _) = worked_once("p2").await;
+    let routes = over(&root, &service, &fake);
+    let mode = |mode: &str| Mode {
+        id: Some("o1".to_owned()),
+        mode: mode.to_owned(),
+    };
+    // "": the app picks again, as for one that never said.
+    for (said, expected) in [
+        ("home", None),
+        ("danh4", Some("danh4")),
+        ("", Some("danh3")),
+    ] {
+        routes.choose_mode(mode(said)).unwrap();
+        let preview = routes.preview(ask("o1")).await.unwrap();
+        assert_eq!(preview.groups[0].machine.as_deref(), expected, "{said}");
+    }
+    assert!(routes.choose_mode(mode("a b")).is_err());
+    let nobody = Mode {
+        id: Some("o99".to_owned()),
+        ..mode("home")
+    };
+    assert!(routes.choose_mode(nobody).is_err());
+    assert_eq!(routes.saved().mode, "", "the one for all is left alone");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// The list of sessions is kept a while: the one of the work before is not the new one started.

@@ -733,8 +733,8 @@ export interface OrchestraRequests {
   'route.kept': { params: NoParams; reply: { items: OrchestraCloudKept[] } };
   /** Whether the origin of the project at 'folder' answers. Asked, never pushed to. */
   'route.ready': { params: { folder: string }; reply: { github: boolean } };
-  /** Where new parts run for every conductor that did not say: "", "home" or "cloud". */
-  'route.mode': { params: { mode: string }; reply: null };
+  /** Where new parts run, of 'id' or of every conductor that did not say: "", "home" or "cloud". */
+  'route.mode': { params: { id?: string; mode: string }; reply: null };
   'route.switch': { params: OrchestraMachineSlot; reply: null };
   'route.limits': { params: OrchestraLimits; reply: null };
   /** The user said yes to the plan. */

@@ -118,9 +118,12 @@ pub struct KeptOn {
     pub kb: u64,
 }
 
-/// Where new parts run, for every conductor that did not say.
+/// Where new parts run: of the conductor `id`, or of every one that did not say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// "" leaves it to the app; for one conductor, to what holds for all.
     pub mode: String,
 }
 

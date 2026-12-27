@@ -473,10 +473,13 @@ impl Routes {
         std::fs::write(&self.switches, text).map_err(|_| NOT_SAVED.to_owned())
     }
 
-    /// Where new parts run, for every conductor that did not say.
-    fn choose_mode(&self, mode: String) -> Result<(), String> {
+    /// Where new parts run: of one conductor, or of every one that did not say.
+    fn choose_mode(&self, Mode { id, mode }: Mode) -> Result<(), String> {
         if !mode.is_empty() && !is_name(&mode, "-") {
             return Err(BAD_SWITCH.to_owned());
+        }
+        if let Some(id) = id {
+            return self.context.service.set_mode(&id, mode);
         }
         self.keep(&Settings {
             mode,
@@ -1279,8 +1282,7 @@ impl Routes {
                 Ok(Value::Null)
             }
             "route.mode" => {
-                let Mode { mode } = request.params()?;
-                self.choose_mode(mode)?;
+                self.choose_mode(request.params()?)?;
                 Ok(Value::Null)
             }
             "route.allow" => {
