@@ -31,7 +31,8 @@ Cập nhật: 2026-12-27 · bởi: claude (danh4) · nhánh: cloud/danh4-cmd-o-t
 - Test đỏ: `two_workers_in_one_folder_take_turns` (`rust/crates/pa-orchestra/tests/service.rs`). Trả `pa-orchestra` về đúng HEAD cũ vẫn đỏ. Commit 547ef39a cho hai thợ của một kho chạy song song, còn test này vẫn đòi chúng chờ nhau. Chưa sửa vì ngoài phạm vi 7.3.
 - Chạy thật (Chromium ẩn, trang đã build, engine thật với claude giả): bấm cmd ở ô việc, gõ `pwd; echo xin-$((40+2))` ra đúng worktree của việc và `xin-42`; ô không có worktree hiện lý do và nút "Mở lại"; không ô việc nào tự mở shell.
 - Chưa thử: cmd của việc trên một máy cloud thật (danh4 không có `instabox`); mới kiểm bằng máy giả chạy đúng script và đúng dòng lệnh. Chưa thử trên Windows.
-- Tiếp theo: thử hai mục trên ở máy người dùng.
+- **Chưa đẩy được nhánh**: `git push` → mã 128, GitHub trả 403. `GH_TOKEN` trên danh4 đọc được repo nhưng thiếu quyền ghi (Contents: write). Commit chỉ có trong worktree trên danh4.
+- Tiếp theo: cấp quyền ghi cho token rồi chạy `git push origin HEAD:refs/heads/cloud/danh4-cmd-o-tho`; sau đó thử hai mục trên ở máy người dùng.
 
 ## Đã thử
 
