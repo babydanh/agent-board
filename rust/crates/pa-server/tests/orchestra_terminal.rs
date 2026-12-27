@@ -159,3 +159,76 @@ async fn a_shell_needs_a_conductor() {
     assert_eq!(refused, Err("Không thấy nhạc trưởng này".to_owned()));
     lab.end().await;
 }
+
+/// Job 1 has a worktree of its own, job 2 has none; their ids.
+async fn jobs(lab: &Lab, ws: &mut Ws, id: &str) -> (String, String) {
+    let line = |n: u8, isolation: Value| {
+        let call = json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [
+            { "type": "tool_use", "id": format!("tool{n}"), "name": "Agent", "input": { "isolation": isolation } }] } });
+        let started = json!({ "type": "system", "subtype": "task_started", "task_id": format!("task{n}"),
+            "tool_use_id": format!("tool{n}"), "description": format!("Việc {n}"), "subagent_type": "general-purpose", "is_backgrounded": true });
+        format!("{call}\n{started}\n")
+    };
+    let stream = lab.root.join("stream.jsonl");
+    let text = line(1, json!("worktree")) + &line(2, Value::Null);
+    std::fs::write(&stream, text).unwrap();
+    let text = format!("REPLAY {}", stream.display());
+    ask(ws, "s", &json!({ "type": "send", "id": id, "text": text })).await;
+    let two = |m: &Value| m["orchestra"]["jobs"].as_array().map(Vec::len) == Some(2);
+    let jobs = until(ws, two).await["orchestra"]["jobs"].clone();
+    let job = |at: usize| jobs[at]["id"].as_str().unwrap().to_owned();
+    (job(0), job(1))
+}
+
+fn of_job(id: &str, job: &str) -> Value {
+    json!({ "id": id, "jobId": job, "cols": 100, "rows": 30 })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_of_a_job_runs_in_its_worktree_and_is_listed_with_that_job_only() {
+    let (lab, mut ws, id) = lab().await;
+    let tree = lab.root.join("project/.claude/worktrees/agent-task1");
+    std::fs::create_dir_all(&tree).unwrap();
+    let (first, _) = jobs(&lab, &mut ws, &id).await;
+    let opened = request(&mut ws, "terminal.start", of_job(&id, &first)).await;
+    let of_first = opened.unwrap()["terminalId"].as_str().unwrap().to_owned();
+    follow(&mut ws, &of_first).await;
+    type_line(&mut ws, &of_first, "echo made > made.txt").await;
+    type_line(&mut ws, &of_first, "echo one-two").await;
+    read_until(&mut ws, "one-two").await;
+    for _ in 0..100 {
+        if tree.join("made.txt").exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(tree.join("made.txt").exists());
+
+    assert_eq!(list(&mut ws, &id).await, Vec::<Value>::new());
+    let of_conductor = start(&mut ws, &id).await;
+    let conductors = list(&mut ws, &id).await;
+    assert_eq!(conductors.len(), 1);
+    assert_eq!(conductors[0]["terminalId"], json!(of_conductor));
+    let params = json!({ "id": id, "jobId": first });
+    let jobs = request(&mut ws, "terminal.list", params).await.unwrap();
+    assert_eq!(jobs["terminals"].as_array().unwrap().len(), 1);
+    assert_eq!(jobs["terminals"][0]["terminalId"], json!(of_first));
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_without_its_worktree_gets_no_shell_of_the_project() {
+    let (lab, mut ws, id) = lab().await;
+    let (gone, none) = jobs(&lab, &mut ws, &id).await;
+    let mut refused = Vec::new();
+    for job in [gone.as_str(), none.as_str(), "nothing"] {
+        refused.push(request(&mut ws, "terminal.start", of_job(&id, job)).await);
+    }
+    let words = [
+        "Worktree của việc này không còn",
+        "Việc này không có worktree riêng",
+        "Không thấy việc này",
+    ];
+    assert_eq!(refused, words.map(|why| Err(why.to_owned())));
+    lab.end().await;
+}

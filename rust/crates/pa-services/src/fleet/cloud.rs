@@ -22,9 +22,9 @@ use super::instabox::{Answer, Forward, Launcher, config_homes};
 use super::js::{slice_utf16, utf16_len};
 use super::scripts::{
     LAVISH_DELETE_SCRIPT, PANE_PEEK_SCRIPT, PANE_PROMPTS_SCRIPT, SESSION_RESTART_SCRIPT,
-    TASK_CLEAN_SCRIPT, TASK_READY_SCRIPT, TMUX_PANES_SCRIPT, cooldown_reason, image_upload_script,
-    is_image_base64, is_image_name, listed_machines, machine_names, parse_pane_peek,
-    parse_pane_prompts, parse_tmux_panes,
+    TASK_CLEAN_SCRIPT, TASK_FOLDER_SCRIPT, TASK_READY_SCRIPT, TMUX_PANES_SCRIPT, cooldown_reason,
+    image_upload_script, is_image_base64, is_image_name, listed_machines, machine_names,
+    parse_pane_peek, parse_pane_prompts, parse_tmux_panes,
 };
 use super::snapshot::js_num;
 use crate::ledger::process::RunResult;
@@ -385,6 +385,33 @@ impl CloudControl {
             return Err(error);
         }
         Ok(id)
+    }
+
+    /// `taskShell`: the program, arguments and variables that open a shell in the worktree of a
+    /// task, over the ssh of [`Self::open_terminal`]. The caller runs it in a terminal of its own.
+    pub(crate) async fn task_shell(&self, machine: &str, slug: &str) -> Result<Value, FleetError> {
+        if !is_machine(machine) || !is_task_slug(slug) {
+            return Err(FleetError::bad_input("invalid task"));
+        }
+        let home = self.wake(machine).await?;
+        let answer = self
+            .exec_script(machine, &home, "60", &[slug], TASK_FOLDER_SCRIPT)
+            .await;
+        if answer.stdout.lines().any(|line| line == "GONE") {
+            return Err(FleetError::failed(
+                "Worktree của việc này không còn trên máy đó",
+            ));
+        }
+        Self::expect_ok(&answer, format!("shell exit {}", answer.code))?;
+        let folder = answer.stdout.lines().find_map(|l| l.strip_prefix("OK "));
+        // No double quote in it: it crosses the command line of Windows on its way.
+        let line = format!(
+            "cd {} && exec env TERM=xterm-256color ${{SHELL:-/bin/bash}} -l",
+            shell_quote(folder.unwrap_or_default())
+        );
+        let (file, args) = self.launcher.shell(machine, &line);
+        Ok(json!({ "file": file, "args": args,
+            "env": { "XDG_CONFIG_HOME": home, "TERM": "xterm-256color" } }))
     }
 
     async fn exec_script(

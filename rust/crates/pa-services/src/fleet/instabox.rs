@@ -112,6 +112,26 @@ impl Launcher {
         }
     }
 
+    /// The program and its arguments that run `line` in a terminal of `machine`.
+    pub(crate) fn shell(&self, machine: &str, line: &str) -> (String, Vec<String>) {
+        self.shell_over(ssh_machine(), machine, line)
+    }
+
+    fn shell_over(
+        &self,
+        own: Option<(String, String)>,
+        machine: &str,
+        line: &str,
+    ) -> (String, Vec<String>) {
+        if let Some((_, to)) = own.filter(|(name, _)| name == machine) {
+            // Quiet: what ssh says when it fails names the user and the address.
+            let ssh = ["-q", "-tt", "-o", "ConnectTimeout=10", "--", &to, line];
+            return ("ssh".to_owned(), ssh.map(str::to_owned).to_vec());
+        }
+        let ssh = ["ssh", machine, "--", "-tt", line].map(str::to_owned);
+        (self.file.clone(), [self.args.as_slice(), &ssh].concat())
+    }
+
     fn command(&self, args: &[String], home: &Path) -> Command {
         let over = ssh_machine().and_then(|(name, to)| over_ssh(args, &name, &to));
         let mut command = match &over {
@@ -430,6 +450,22 @@ mod ssh_tests {
         };
         hide_ssh_failure(&mut answer);
         assert!(!answer.stderr.contains("10.0.0.9"), "{}", answer.stderr);
+    }
+
+    #[test]
+    fn a_shell_on_that_machine_is_ssh_itself_and_says_no_address_when_it_fails() {
+        let launcher = Launcher {
+            file: "instabox".to_owned(),
+            args: Vec::new(),
+        };
+        let mac = Some(("mac".to_owned(), "danh@host".to_owned()));
+        let (file, args) = launcher.shell_over(mac.clone(), "mac", "cd /w");
+        assert_eq!(file, "ssh");
+        assert!(args.contains(&"-q".to_owned()), "{args:?}");
+        assert_eq!(args[args.len() - 3..], ["--", "danh@host", "cd /w"]);
+        let (file, args) = launcher.shell_over(mac, "danh3", "cd /w");
+        assert_eq!(file, "instabox");
+        assert_eq!(args, ["ssh", "danh3", "--", "-tt", "cd /w"]);
     }
 
     #[test]

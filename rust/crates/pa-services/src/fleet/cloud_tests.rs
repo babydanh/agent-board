@@ -475,3 +475,90 @@ async fn a_tail_carries_what_the_machine_counted() {
     assert_eq!((old.changes, old.text.as_str()), (None, "hai\n"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A pretended machine whose home is a temporary folder: `exec` runs the command right there. With
+/// `work`, the record of the task `viec` names that folder of it.
+#[cfg(unix)]
+fn machine_at_home(name: &str, work: Option<&str>) -> (CloudControl, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("pa-fleet-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".cloud-viec")).expect("temp dir");
+    if let Some(work) = work {
+        // As cloud-giao writes it.
+        let record = json!({ "slug": "viec", "cwd": dir.join(work), "kind": "web" });
+        let record = serde_json::to_string_pretty(&record).expect("json");
+        std::fs::write(dir.join(".cloud-viec/viec.json"), record).expect("record");
+    }
+    let script = dir.join("cli.cjs");
+    std::fs::write(
+        &script,
+        "const [home, command, ...args] = process.argv.slice(2);\n\
+         if (command === 'ls') console.log(JSON.stringify([{ name: 'danh1', state: 'running' }]));\n\
+         if (command === 'exec') {\n\
+           const [file, ...rest] = args.slice(args.indexOf('--') + 1);\n\
+           const env = { ...process.env, HOME: home };\n\
+           const { status } = require('child_process').spawnSync(file, rest, { stdio: 'inherit', env });\n\
+           process.exit(status);\n\
+         }\n",
+    )
+    .expect("script");
+    let launcher = Launcher {
+        file: "node".to_owned(),
+        args: [&script, &dir]
+            .map(|path| path.to_string_lossy().into_owned())
+            .to_vec(),
+    };
+    (CloudControl::new(dir.clone(), launcher), dir)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_of_a_task_is_started_over_ssh_in_its_worktree() {
+    let (cloud, dir) = machine_at_home("shell", Some("it's work"));
+    std::fs::create_dir_all(dir.join("it's work")).expect("worktree");
+    let shell = cloud.task_shell("danh1", "viec").await.expect("a shell");
+    assert_eq!(shell["file"], "node");
+    assert_eq!(shell["env"]["TERM"], "xterm-256color");
+    assert_eq!(shell["env"]["XDG_CONFIG_HOME"], json!(dir.join(".config")));
+    let args: Vec<&str> = shell["args"]
+        .as_array()
+        .expect("args")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    // After the script and its folder, which stand for the CLI.
+    assert_eq!(args[2..6], ["ssh", "danh1", "--", "-tt"]);
+    // ssh joins the rest with spaces for the shell of the machine.
+    let login = dir.join("login");
+    std::fs::write(&login, "#!/bin/sh\npwd\n").expect("login");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&login, mode).expect("mode");
+    let ran = std::process::Command::new("sh")
+        .args(["-c", &args[6..].join(" ")])
+        .env("SHELL", &login)
+        .output()
+        .expect("sh");
+    let _ = std::fs::remove_dir_all(&dir);
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    assert!(printed.trim().ends_with("/it's work"), "{ran:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_whose_worktree_is_gone_from_its_machine_gets_no_shell() {
+    for (name, work) in [("shell-gone", Some("gone")), ("shell-unknown", None)] {
+        let (cloud, dir) = machine_at_home(name, work);
+        let refused = cloud.task_shell("danh1", "viec").await;
+        let _ = std::fs::remove_dir_all(dir);
+        let why = "Worktree của việc này không còn trên máy đó";
+        assert_eq!(refused, Err(FleetError::failed(why)));
+    }
+}
+
+#[tokio::test]
+async fn no_shell_is_asked_for_a_name_that_could_be_an_option_or_a_command() {
+    for (machine, slug) in [("-oProxy", "viec"), ("danh1", "a;b"), ("danh1", "../x")] {
+        let refused = cloud().task_shell(machine, slug).await;
+        assert_eq!(refused, Err(FleetError::bad_input("invalid task")));
+    }
+}

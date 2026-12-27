@@ -1,4 +1,4 @@
-//! F5: terminals in the project's folder.
+//! F5: terminals in the project's folder, or where a job works.
 #![expect(missing_docs, reason = "documented in core/src/orchestra.ts")]
 
 use serde::{Deserialize, Serialize};
@@ -7,12 +7,18 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct List {
     pub id: String,
+    /// The shell of this job; without it, the conductor's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Start {
     pub id: String,
+    /// The shell of this job; without it, the conductor's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
     pub cols: u16,
     pub rows: u16,
 }

@@ -1,4 +1,4 @@
-//! One client's use of the features: its requests in order per feature (the folder dialog on its
+//! One client's use of the features: its requests in order per feature (the slow ones on their
 //! own), the topics it has open, and the bytes it is sending.
 
 use std::collections::{HashMap, VecDeque};
@@ -26,8 +26,8 @@ const MAX_TOPICS: usize = 32;
 /// Unused uploads of one client; the oldest make place.
 const MAX_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
 
-/// Open for as long as the user looks for a folder, so nothing may wait behind it.
-const FOLDER_DIALOG: &str = "desktop.pickFolder";
+/// Nothing may wait behind these: a folder is looked for, a machine is woken for its shell.
+const SLOW: [&str; 2] = ["desktop.pickFolder", "terminal.start"];
 
 const BUSY: &str = "Đang bận, thử lại sau";
 const TOO_MANY_TOPICS: &str = "Đang mở quá nhiều thứ";
@@ -114,11 +114,8 @@ impl Client {
         let request: contract::Request = read(frame)?;
         let (name, feature) = self.registry.feature(&request.name, self.number)?;
         let upload = self.take_upload(&request.params)?;
-        let line = if request.name == FOLDER_DIALOG {
-            FOLDER_DIALOG
-        } else {
-            name
-        };
+        let slow = SLOW.into_iter().find(|slow| *slow == request.name);
+        let line = slow.unwrap_or(name);
         let queue = self.queues.entry(line).or_insert_with(|| {
             let (queue, requests) = mpsc::channel(MAX_QUEUED);
             self.workers

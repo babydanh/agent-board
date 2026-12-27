@@ -109,6 +109,12 @@ done
 echo "Da tat Claude nhung chua thay no mo lai trong 15 giay: xem phien $slug"
 exit 5
 "#;
+/// The folder a task works in, as cloud-giao noted it; `GONE` when it is not there any more.
+pub(crate) const TASK_FOLDER_SCRIPT: &str = r#"set -u
+cwd="$(sed -n 's/^ *"cwd": "\(.*\)",*$/\1/p' "$HOME/.cloud-viec/$1.json" 2>/dev/null | head -n 1)"
+case "$cwd" in /*) [ -d "$cwd" ] && { echo "OK $cwd"; exit 0; } ;; esac
+echo GONE
+"#;
 /// What a machine lacks to take work of a repository; `$1` is its folder name. Nothing is changed.
 pub(crate) const TASK_READY_SCRIPT: &str = r#"set -u
 root="${CLOUD_ROOT:-/data/home}"

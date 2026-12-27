@@ -41,4 +41,4 @@
 
 - [x] 7.1 A real shell in the tile of a conductor, with a switch to the talk. Criterion: a command typed in the tile answers, in headless Chrome against a real engine
 - [x] 7.2 Tiles dragged by any part, frames by their ground, and a tile moved before stays. Criterion: the same run, measured before and after
-- [ ] 7.3 A shell in the worktree of a job, and on the cloud machine of a cloud job
+- [x] 7.3 A shell in the worktree of a job, and on the cloud machine of a cloud job. Criterion: `cargo test -p pa-server --test orchestra_terminal` → exit 0, and a command typed in the tile of a job answers from its worktree in headless Chrome

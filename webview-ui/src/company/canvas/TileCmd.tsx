@@ -1,4 +1,7 @@
-/** TileCmd: the shell of a conductor's folder, in its tile on the canvas. One types right in it. */
+/**
+ * TileCmd: the shell of a conductor's folder, or where a job works, in its tile on the canvas. One
+ * types right in it.
+ */
 
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
@@ -8,7 +11,7 @@ import { reportUnscaled } from './scaledPointer.js';
 /** The way out by keyboard; every other key belongs to the shell. */
 const LEAVE_KEY = 'F6';
 
-export function TileCmd({ id, name }: { id: string; name: string }) {
+export function TileCmd({ id, jobId, name }: { id: string; jobId?: string; name: string }) {
   const client = useClient();
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState('');
@@ -20,7 +23,7 @@ export function TileCmd({ id, name }: { id: string; name: string }) {
     void import('../../orchestra/terminal/screen.js').then(({ openScreen }) => {
       if (gone) return;
       const events = { onFound: () => {}, onOver: setOver };
-      close = openScreen(screen, client, id, events, { focus: false });
+      close = openScreen(screen, client, id, events, { focus: false, jobId });
     });
     const release = reportUnscaled(screen);
     return () => {
@@ -28,7 +31,7 @@ export function TileCmd({ id, name }: { id: string; name: string }) {
       release();
       close?.();
     };
-  }, [client, id, round]);
+  }, [client, id, jobId, round]);
   const keys = (event: KeyboardEvent) => {
     event.stopPropagation();
     if (event.key !== LEAVE_KEY) return;

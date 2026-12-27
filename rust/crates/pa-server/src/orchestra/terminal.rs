@@ -1,6 +1,6 @@
-//! F5: terminals in the project's folder, through the terminal service of the Board. The user types
-//! there, so nothing asks. A shell stays while nobody looks; it ends when it is closed, with its
-//! conductor and with the app.
+//! F5: terminals in the project's folder or where a job works, through the terminal service of the
+//! Board. The user types there, so nothing asks. A shell stays while nobody looks; it ends when it is
+//! closed, with its conductor or job and with the app.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,10 +13,12 @@ use pa_orchestra::contract::terminal::{Input, List, Named, Push as Shown, Resize
 use pa_orchestra::contract::terminal::{Terminal, Terminals as Listed};
 use pa_orchestra::is_parents_variable;
 use pa_orchestra::service::Service;
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio::sync::{OnceCell, oneshot};
 
 use super::feature::{Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data};
+use super::machines::cloud::{self, Fleet};
 use crate::company::services::Services;
 use crate::terminals::{Frame, Session, Spawn, Terminals};
 
@@ -34,31 +36,49 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
 const NO_FOLDER: &str = "Không thấy thư mục dự án";
+const NO_JOB: &str = "Không thấy việc này";
+const NO_WORKTREE: &str = "Việc này không có worktree riêng";
+const WORKTREE_GONE: &str = "Worktree của việc này không còn";
+const NOT_THERE_YET: &str = "Việc này chưa chạy trên máy đó";
 const GONE: &str = "Terminal này đã đóng";
 const TOO_MANY: &str = "Đang mở quá nhiều terminal";
 const UNAVAILABLE: &str = "Chưa mở được terminal";
 
 fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
-    Arc::new(Shells {
-        context: Arc::clone(context),
-        terminals: OnceCell::new(),
-        open: Arc::default(),
-        last: AtomicI64::new(0),
-    })
+    Arc::new(Shells::new(context))
 }
 
 type OpenShells = Arc<Mutex<BTreeMap<String, Shell>>>;
 
 struct Shells {
     context: Arc<Context>,
+    fleet: Box<dyn Fleet>,
     terminals: OnceCell<Arc<Terminals>>,
     /// The shells that run, by `terminalId`.
     open: OpenShells,
     last: AtomicI64,
 }
 
+/// Where a shell opens.
+#[derive(Debug, PartialEq)]
+enum Place {
+    /// In a folder of this computer.
+    Here(String),
+    /// In the worktree of a task on another machine.
+    There { machine: String, slug: String },
+}
+
+/// What runs in a terminal.
+#[derive(Deserialize)]
+struct Program {
+    file: String,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+}
+
 struct Shell {
     conductor: String,
+    job: Option<String>,
     title: String,
     session: Arc<Session>,
     /// Dropped with the shell, which ends the task that watches its conductor.
@@ -69,7 +89,37 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Where a job works; its own worktree or its worker's folder on this computer.
+fn place(service: &Service, id: &str, job: Option<&str>) -> Result<Place, String> {
+    let orchestra = service.orchestra(id).ok_or(NO_CONDUCTOR)?;
+    let Some(job) = job else {
+        return Ok(Place::Here(orchestra.folder));
+    };
+    let job = orchestra.jobs.into_iter().find(|one| one.id == job);
+    let job = job.ok_or(NO_JOB)?;
+    if let Some(machine) = job.machine {
+        // A task's branch there is named after the machine and the task.
+        let task = job.branch.as_deref().unwrap_or_default();
+        let task = task.strip_prefix(&format!("cloud/{machine}-"));
+        let slug = task.ok_or(NOT_THERE_YET)?.to_owned();
+        return Ok(Place::There { machine, slug });
+    }
+    let worker = job.to.and_then(|worker| service.orchestra(&worker));
+    let folder = job.folder.or(worker.map(|worker| worker.folder));
+    Ok(Place::Here(folder.ok_or(NO_WORKTREE)?))
+}
+
 impl Shells {
+    fn new(context: &Arc<Context>) -> Self {
+        Self {
+            context: Arc::clone(context),
+            fleet: Box::new(cloud::Service::default()),
+            terminals: OnceCell::new(),
+            open: Arc::default(),
+            last: AtomicI64::new(0),
+        }
+    }
+
     async fn terminals(&self) -> Result<&Arc<Terminals>, String> {
         let start = || async {
             let settings = pa_services::Settings::default();
@@ -88,7 +138,9 @@ impl Shells {
 
     fn list(&self, wanted: &List) -> Listed {
         let open = lock(&self.open);
-        let mine = open.iter().filter(|(_, s)| s.conductor == wanted.id);
+        let mine = open
+            .iter()
+            .filter(|(_, s)| s.conductor == wanted.id && s.job == wanted.job_id);
         let terminals = mine.map(|(id, shell)| Terminal {
             terminal_id: id.clone(),
             title: shell.title.clone(),
@@ -99,23 +151,25 @@ impl Shells {
     }
 
     async fn start(&self, wanted: Start) -> Result<Terminal, String> {
-        let service = &self.context.service;
-        let folder = service.orchestra(&wanted.id).ok_or(NO_CONDUCTOR)?.folder;
-        if !tokio::fs::metadata(&folder).await.is_ok_and(|m| m.is_dir()) {
-            return Err(NO_FOLDER.to_owned());
-        }
+        let place = place(&self.context.service, &wanted.id, wanted.job_id.as_deref())?;
         if lock(&self.open).len() >= MAX_OPEN {
             return Err(TOO_MANY.to_owned());
         }
-        let shell = self.context.config.shell.clone().unwrap_or_else(user_shell);
-        let title = title(&shell.file);
+        let missing = if wanted.job_id.is_some() {
+            WORKTREE_GONE
+        } else {
+            NO_FOLDER
+        };
+        let (title, cwd, program) = self.program(place, missing).await?;
+        let mut env = blanked(std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()));
+        env.extend(program.env);
         let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let session = self.terminals().await?.create(&Spawn {
             id: number,
-            file: shell.file,
-            args: shell.args,
-            cwd: folder,
-            env: blanked(std::env::vars_os().filter_map(|(name, _)| name.into_string().ok())),
+            file: program.file,
+            args: program.args,
+            cwd,
+            env,
         });
         let session = session.ok_or(UNAVAILABLE)?;
         session.resize(wanted.cols.into(), wanted.rows.into());
@@ -123,15 +177,49 @@ impl Shells {
             terminal_id: format!("t{number}"),
             title,
         };
-        self.keep(wanted.id, &terminal, session);
+        self.keep(wanted.id, wanted.job_id, &terminal, session);
         Ok(terminal)
     }
 
-    /// Lists the shell until it exits, and ends it when its conductor is removed.
-    fn keep(&self, conductor: String, terminal: &Terminal, session: Arc<Session>) {
+    /// The title, the folder here and the program of a shell; `missing` when its folder is not there.
+    async fn program(
+        &self,
+        place: Place,
+        missing: &str,
+    ) -> Result<(String, String, Program), String> {
+        let folder = match place {
+            Place::Here(folder) => folder,
+            Place::There { machine, slug } => {
+                let program = self.fleet.call("taskShell", json!([machine, slug])).await?;
+                let program = Program::deserialize(program).map_err(|_| UNAVAILABLE)?;
+                let home = self.context.config.home.to_string_lossy().into_owned();
+                return Ok((machine, home, program));
+            }
+        };
+        if !tokio::fs::metadata(&folder).await.is_ok_and(|m| m.is_dir()) {
+            return Err(missing.to_owned());
+        }
+        let shell = self.context.config.shell.clone().unwrap_or_else(user_shell);
+        let program = Program {
+            file: shell.file,
+            args: shell.args,
+            env: BTreeMap::new(),
+        };
+        Ok((title(&program.file), folder, program))
+    }
+
+    /// Lists the shell until it exits, and ends it when its conductor or its job is removed.
+    fn keep(
+        &self,
+        conductor: String,
+        job: Option<String>,
+        terminal: &Terminal,
+        session: Arc<Session>,
+    ) {
         let (runs, ended) = oneshot::channel();
         let shell = Shell {
             conductor: conductor.clone(),
+            job: job.clone(),
             title: terminal.title.clone(),
             session: Arc::clone(&session),
             _runs: runs,
@@ -143,17 +231,22 @@ impl Shells {
         let service = Arc::clone(&self.context.service);
         tokio::spawn(async move {
             tokio::select! {
-                () = removed(&service, &conductor) => session.dispose(),
+                () = removed(&service, &conductor, job.as_deref()) => session.dispose(),
                 _ = ended => {}
             }
         });
     }
 }
 
-/// Resolves once the conductor is gone.
-async fn removed(service: &Service, conductor: &str) {
+/// Resolves once the conductor, or its job, is gone.
+async fn removed(service: &Service, conductor: &str, job: Option<&str>) {
     let mut changes = service.changes();
-    while service.orchestra(conductor).is_some() {
+    let there = || {
+        let orchestra = service.orchestra(conductor)?;
+        job.is_none_or(|job| orchestra.jobs.iter().any(|one| one.id == job))
+            .then_some(())
+    };
+    while there().is_some() {
         tokio::time::sleep(LOOK_EVERY).await;
         if changes.changed().await.is_err() {
             return;
@@ -305,6 +398,135 @@ fn user_shell() -> RunnerCommand {
 mod tests {
     use super::*;
     use crate::orchestra::feature;
+
+    /// A fleet whose machine is this computer: its shell says who asked.
+    struct Here;
+
+    impl Fleet for Here {
+        fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {
+            let said = format!("{method} {} {}", args[0], args[1]).replace('"', "");
+            let (file, args) = if cfg!(windows) {
+                (
+                    "cmd.exe",
+                    ["/D", "/K", &format!("echo {said}")].map(str::to_owned),
+                )
+            } else {
+                (
+                    "/bin/sh",
+                    [
+                        "-c".to_owned(),
+                        format!("echo {said} $WHO; cat"),
+                        String::new(),
+                    ],
+                )
+            };
+            let shell = json!({ "file": file, "args": args, "env": { "WHO": "me" } });
+            Box::pin(async move { Ok(shell) })
+        }
+    }
+
+    /// The conductor `o1` with a job on `danh3` that started, one that waits, and the worker `o2`
+    /// that has a job of it.
+    async fn conductors() -> (PathBuf, Arc<Service>, Shells) {
+        let id = pa_os::system::random_uuid().unwrap();
+        let root = std::env::temp_dir().join(format!("pa-server-terminal-{id}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let job = |id: &str, more: Value| {
+            let mut job = json!({ "id": id, "title": id, "after": [], "state": "run", "tail": [] });
+            job.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            job
+        };
+        let jobs = [
+            job(
+                "j1",
+                json!({ "machine": "danh3", "branch": "cloud/danh3-orch-o1-p1-0" }),
+            ),
+            job("j2", json!({ "machine": "danh3" })),
+            job("j3", json!({ "to": "o2" })),
+            job(
+                "j4",
+                json!({ "machine": "danh4", "branch": "cloud/danh3-orch-o1-p1-0" }),
+            ),
+        ];
+        let one = |id: &str, folder: PathBuf, jobs: &[Value]| {
+            json!({ "id": id, "name": id, "folder": folder, "look": 0, "session": null, "next": 9,
+                "jobs": jobs, "chat": [] })
+        };
+        let saved = json!({ "next": 3, "orchestras":
+            [one("o1", root.clone(), &jobs), one("o2", root.join("worker"), &[])] });
+        let file = root.join("orchestra.json");
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let service = Service::start(pa_orchestra::service::Config {
+            file,
+            claude: "no-such-program".into(),
+            extra_args: Vec::new(),
+            idle: Duration::from_mins(1),
+            omp: None,
+            sessions: None,
+        });
+        let service = service.await.unwrap();
+        let context = Arc::new(Context {
+            config: crate::orchestra::Config::new(root.clone(), root.clone()),
+            service: Arc::clone(&service),
+        });
+        let shells = Shells {
+            fleet: Box::new(Here),
+            ..Shells::new(&context)
+        };
+        (root, service, shells)
+    }
+
+    fn start_of(job: &str) -> Start {
+        let params = json!({ "id": "o1", "jobId": job, "cols": 80, "rows": 24 });
+        serde_json::from_value(params).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_job_on_another_machine_gets_a_shell_there() {
+        let (root, service, shells) = conductors().await;
+        let terminal = shells.start(start_of("j1")).await.unwrap();
+        assert_eq!(terminal.title, "danh3");
+        let session = shells.session(&terminal.terminal_id).unwrap();
+        let mut frames = session.attach().await;
+        let mut text = String::new();
+        while !text.contains("taskShell danh3 orch-o1-p1-0") {
+            let frame = tokio::time::timeout(Duration::from_secs(15), frames.recv());
+            match frame.await.unwrap().unwrap() {
+                Frame::Replay { data, .. } | Frame::Output(data) => text += &data,
+                Frame::Exit(code) => panic!("ended with {code}: {text}"),
+            }
+        }
+        Arc::new(shells).shutdown().await;
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_job_not_started_on_its_machine_gets_no_shell() {
+        let (root, service, shells) = conductors().await;
+        for job in ["j2", "j4"] {
+            let refused = shells.start(start_of(job)).await;
+            assert_eq!(refused, Err("Việc này chưa chạy trên máy đó".to_owned()));
+        }
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_job_of_a_worker_is_where_the_worker_works() {
+        let (root, service, shells) = conductors().await;
+        let place = super::place(&service, "o1", Some("j3")).unwrap();
+        assert_eq!(
+            place,
+            Place::Here(root.join("worker").to_string_lossy().into_owned())
+        );
+        let refused = shells.start(start_of("j3")).await;
+        assert_eq!(refused, Err("Worktree của việc này không còn".to_owned()));
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_long_screen_is_cut_into_pieces_a_message_holds() {

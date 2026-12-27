@@ -7,18 +7,22 @@ interface Size {
   rows: number;
 }
 
-/** The conductor's shell that runs, else a new one; nothing for a tab that was left (`gone`). */
+/**
+ * The shell that runs for the conductor, or for one job of it, else a new one; nothing for a tab
+ * that was left (`gone`).
+ */
 export async function findOrStart(
   client: OrchestraClient,
   id: string,
   { cols, rows }: Size,
   gone: () => boolean,
+  jobId?: string,
 ): Promise<Result<OrchestraTerminal | undefined>> {
-  const listed = await client.request('terminal.list', { id });
+  const listed = await client.request('terminal.list', { id, jobId });
   if (!listed.ok) return listed;
   const running = listed.data.terminals.at(-1);
   if (running || gone()) return { ok: true, data: running };
-  return client.request('terminal.start', { id, cols, rows });
+  return client.request('terminal.start', { id, jobId, cols, rows });
 }
 
 /** What one frame may carry, not cut inside a character. */

@@ -43,10 +43,7 @@ export type Grab = (
   onPress?: () => void,
 ) => void;
 
-const VIEWS = [
-  ['cmd', 'cmd'],
-  ['talk', 'chat'],
-] as const;
+const VIEWS = ['cmd', 'talk'] as const;
 
 /** What a press in a tile is for itself: it does not take hold of the tile. */
 const OWN_PRESS = 'button, input, select, textarea, a, .q';
@@ -242,8 +239,10 @@ export const Tile = memo(function Tile(props: Props) {
   const again = job && (job.state === 'failed' || job.state === 'stopped');
   const stops = job ? !again && job.state !== 'done' : busy;
   const key = face.id;
-  // Until somebody talks to it, a conductor's tile is the shell of its project.
-  const view = readOnly || job ? 'talk' : (picked ?? (orchestra.chat.length > 0 ? 'talk' : 'cmd'));
+  // Until somebody talks to it, a conductor's tile is the shell of its project. A job's shell opens
+  // only when it is asked for: each takes memory.
+  const first = job || orchestra.chat.length > 0 ? 'talk' : 'cmd';
+  const view = readOnly ? 'talk' : (picked ?? first);
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Anywhere on it takes hold of it; the one typed in is held by its bar, its text is marked.
   const press = (event: PointerEvent) => {
@@ -277,16 +276,16 @@ export const Tile = memo(function Tile(props: Props) {
         <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         <b title={job?.task}>{face.name}</b>
         <Where face={face} orchestra={orchestra} job={job} />
-        {!readOnly && !job && !folded && (
+        {!readOnly && !folded && (
           <span className="cv-tile-views" role="group" aria-label="Xem">
-            {VIEWS.map(([one, words]) => (
+            {VIEWS.map((one) => (
               <button
                 key={one}
                 type="button"
                 aria-pressed={view === one}
                 onClick={() => setPicked(one)}
               >
-                {words}
+                {one === 'cmd' ? 'cmd' : job ? 'log' : 'chat'}
               </button>
             ))}
           </span>
@@ -338,7 +337,7 @@ export const Tile = memo(function Tile(props: Props) {
         <>
           <div className="cv-tile-body">
             {view === 'cmd' ? (
-              <TileCmd id={orchestra.id} name={face.name} />
+              <TileCmd id={orchestra.id} jobId={job?.id} name={face.name} />
             ) : (
               // Newest at the bottom, and it stays there as lines come. Not read out: many print.
               <div

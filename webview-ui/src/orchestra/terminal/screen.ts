@@ -58,19 +58,22 @@ function show(term: Terminal, push: OrchestraTerminalPush, onOver: ScreenEvents[
   term.write(push.data);
 }
 
-/** Draws the conductor's shell in `box`. The returned function stops drawing; the shell stays. */
+/**
+ * Draws the shell of a conductor, or of one job of it, in `box`. The returned function stops
+ * drawing; the shell stays.
+ */
 export function openScreen(
   box: HTMLElement,
   client: OrchestraClient,
   id: string,
   { onFound, onOver }: ScreenEvents,
-  { focus = true } = {},
+  { focus = true, jobId }: { focus?: boolean; jobId?: string } = {},
 ): () => void {
   const { term, fit } = draw(box);
   let gone = false;
   let close = () => {};
   const follow = async () => {
-    const found = await findOrStart(client, id, term, () => gone);
+    const found = await findOrStart(client, id, term, () => gone, jobId);
     if (gone) return;
     if (!found.ok) return onOver(found.message);
     const terminal = found.data!;

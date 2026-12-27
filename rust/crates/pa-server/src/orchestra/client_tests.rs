@@ -37,11 +37,11 @@ impl Feature for Fake {
     fn call(self: Arc<Self>, request: Request) -> Task<Answer> {
         Box::pin(async move {
             match request.name.as_str() {
-                "fake.say" | "desktop.saveImage" => {
+                "fake.say" | "desktop.saveImage" | "terminal.input" => {
                     self.0.said.lock().unwrap().push(request.params.clone());
                     Ok(request.params)
                 }
-                "fake.wait" | "desktop.pickFolder" => {
+                "fake.wait" | "desktop.pickFolder" | "terminal.start" => {
                     self.0.go.notified().await;
                     self.0.said.lock().unwrap().push(json!("waited"));
                     Ok(Value::Null)
@@ -127,6 +127,10 @@ impl Lab {
             name: "desktop",
             build: Some(build),
         };
+        let terminal = Spec {
+            name: "terminal",
+            build: Some(build),
+        };
         let later = Spec {
             name: "later",
             build: None,
@@ -134,7 +138,7 @@ impl Lab {
         Self {
             home,
             notes,
-            registry: Arc::new(Registry::new(vec![fake, desktop, later], context)),
+            registry: Arc::new(Registry::new(vec![fake, desktop, terminal, later], context)),
             service,
             stop: watch::channel(false).0,
         }
@@ -252,6 +256,18 @@ async fn an_open_folder_dialog_does_not_hold_up_the_rest_of_the_desktop() {
         "2",
         &frame("desktop.saveImage", &json!("image")),
     );
+    assert_eq!(next(&mut client).await["commandId"], "2");
+    lab.notes.go.notify_one();
+    assert_eq!(next(&mut client).await["commandId"], "1");
+    lab.end().await;
+}
+
+#[tokio::test]
+async fn a_shell_that_waits_for_its_machine_does_not_hold_up_typing_in_another() {
+    let lab = Lab::new().await;
+    let mut client = lab.client();
+    say(&mut client, "1", &frame("terminal.start", &json!({})));
+    say(&mut client, "2", &frame("terminal.input", &json!("ls")));
     assert_eq!(next(&mut client).await["commandId"], "2");
     lab.notes.go.notify_one();
     assert_eq!(next(&mut client).await["commandId"], "1");

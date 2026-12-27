@@ -2,7 +2,8 @@
   "requests": {
     "terminal.list": {
       "params": {
-        "id": "o1"
+        "id": "o1",
+        "jobId": "j2"
       },
       "reply": {
         "terminals": [
@@ -16,6 +17,7 @@
     "terminal.start": {
       "params": {
         "id": "o1",
+        "jobId": "j2",
         "cols": 100,
         "rows": 30
       },

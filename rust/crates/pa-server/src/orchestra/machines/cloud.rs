@@ -42,13 +42,13 @@ const PUSH_FAILED: &str = "Không đẩy được nhánh lên origin";
 const ASLEEP: &str = "Máy đang ngủ";
 
 /// The fleet service of the Board, or a stand-in in tests.
-pub(super) trait Fleet: Send + Sync {
+pub(in crate::orchestra) trait Fleet: Send + Sync {
     fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>>;
 }
 
 /// The real one, started at the first question.
 #[derive(Default)]
-pub(super) struct Service(Arc<OnceCell<Services>>);
+pub(in crate::orchestra) struct Service(Arc<OnceCell<Services>>);
 
 impl Fleet for Service {
     fn call(&self, method: &'static str, args: Value) -> Task<Result<Value, String>> {

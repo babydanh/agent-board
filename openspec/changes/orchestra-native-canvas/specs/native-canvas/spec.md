@@ -64,6 +64,20 @@ The tile of a conductor SHALL show a running shell of its project's folder that 
 - **WHEN** the user presses the tile of an idle conductor and types a command
 - **THEN** the command runs in the folder of that project and its output shows in the tile
 
+### Requirement: The tile of a job opens a shell where the job works
+
+The tile of a job SHALL show its log until the user asks for the shell. The shell SHALL open in the worktree of the job, on the cloud machine for a job that runs there, and SHALL NOT open in the project's folder when that worktree is gone.
+
+#### Scenario: Looking into the work of a job
+
+- **WHEN** the user chooses cmd in the tile of a job and types a command
+- **THEN** the command runs in the worktree of that job and its output shows in the tile
+
+#### Scenario: The worktree is gone
+
+- **WHEN** the user chooses cmd for a job whose worktree was removed
+- **THEN** the tile says so and no shell starts
+
 ### Requirement: A tile is held anywhere
 
 A tile that is not typed in SHALL be dragged by any part of it at every zoom, a frame by its ground, and a tile moved before SHALL stay where it was put.

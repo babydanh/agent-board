@@ -661,9 +661,14 @@ export interface OrchestraRequests {
   'tools.list': { params: { id: string }; reply: { servers: string[] } };
   /** Without 'tools', every server; empty, none but the Board's. Refused while it works. */
   'tools.choose': { params: { id: string; tools?: string[] }; reply: null };
-  'terminal.list': { params: { id: string }; reply: { terminals: OrchestraTerminal[] } };
+  /** With 'jobId', the shells of that job; without it, only those of the conductor. */
+  'terminal.list': {
+    params: { id: string; jobId?: string };
+    reply: { terminals: OrchestraTerminal[] };
+  };
+  /** With 'jobId', in the worktree of that job, on the machine it runs on. */
   'terminal.start': {
-    params: { id: string; cols: number; rows: number };
+    params: { id: string; jobId?: string; cols: number; rows: number };
     reply: OrchestraTerminal;
   };
   'terminal.input': { params: { terminalId: string; data: string }; reply: null };

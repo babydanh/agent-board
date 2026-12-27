@@ -37,6 +37,15 @@ describe('the terminal of a conductor', () => {
     expect(request).toHaveBeenLastCalledWith('terminal.start', { id: 'o1', ...size });
   });
 
+  it('looks for and starts the one of a job when it is given', async () => {
+    const { client, request } = fake([]);
+    await findOrStart(client, 'o1', size, () => false, 'j2');
+    expect(request.mock.calls).toEqual([
+      ['terminal.list', { id: 'o1', jobId: 'j2' }],
+      ['terminal.start', { id: 'o1', jobId: 'j2', ...size }],
+    ]);
+  });
+
   it('starts nothing for a tab that was left meanwhile', async () => {
     const { client, request } = fake([]);
     await findOrStart(client, 'o1', size, () => true);

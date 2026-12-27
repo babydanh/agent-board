@@ -588,6 +588,7 @@ impl Fleet {
                         .await
                         .map(Value::from)
                 }
+                "taskShell" => cloud.task_shell(&text(0), &text(1)).await,
                 "createTask" => cloud
                     .create_task(
                         &text(0),

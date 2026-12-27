@@ -147,6 +147,14 @@ describe('what a terminal shows', () => {
     for (const said of ['Đọc gia.ts', 'danh1', 'viec/b1', '4 tệp', '+51', '−12'])
       expect(html).toContain(said);
   });
+  it('offers the shell of a job and starts none by itself', () => {
+    const html = show(conductor(), 'j1');
+    expect(html).toContain('<button type="button" aria-pressed="false">cmd</button>');
+    expect(html).toContain('<button type="button" aria-pressed="true">log</button>');
+    expect(html).toContain('Đọc gia.ts');
+    expect(html).not.toContain('cmd của');
+    expect(show(conductor(), 'j1', true)).not.toContain('>cmd</button>');
+  });
   it('asks for the push in place', () => {
     const html = show(conductor({ jobs: [work({ state: 'wait', consent: 'orch/a' })] }), 'j1');
     expect(html).toContain('Cho đẩy');
