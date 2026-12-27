@@ -8,6 +8,12 @@
         "folder": "C:/work/sporto",
         "look": 0,
         "state": "asking",
+        "habit": {
+          "name": "test-truoc",
+          "when": "sửa lỗi",
+          "always": true,
+          "text": "Viết test đỏ trước khi sửa"
+        },
         "plan": {
           "planId": "p1",
           "goal": "Lưu đội hình không mất người dự bị\nGiữ nguyên API",
