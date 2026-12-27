@@ -6,8 +6,8 @@
 
 ## 2. Look (fork)
 
-- [ ] 2.1 Faces: nine flat shapes, one eye colour, eyes tell the state. Criterion: picture compared with the mock-up
-- [ ] 2.2 Project frames and Tổng, wires between them. Criterion: picture compared with the mock-up
+- [x] 2.1 Faces: nine flat shapes, one eye colour, eyes tell the state. Criterion: picture compared with the mock-up
+- [x] 2.2 Project frames and Tổng, wires between them. Criterion: picture compared with the mock-up
 
 ## 3. Gate on the user's PC
 
