@@ -297,7 +297,8 @@ fn window(app: &AppHandle, url: Url) -> tauri::Result<()> {
     config.url = WebviewUrl::External(url);
     let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
     if let Some((x, y)) = aside(app)? {
-        builder = builder.position(x, y).focused(false);
+        // That screen is free, and the canvas wants room.
+        builder = builder.position(x, y).maximized(true).focused(false);
     }
     builder
         // No second window: a link of the page opens in the user's browser.

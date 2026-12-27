@@ -50,31 +50,31 @@ export interface TileLayout extends CanvasLayout {
 
 export const frameKey = (lead: string): string => `frame:${lead}`;
 
-const WIDTH = 480;
-const HEAD = { width: WIDTH, height: 380 };
-const LEAD = { width: WIDTH, height: 300 };
-const WORKER = { width: WIDTH, height: 244 };
+const WIDTH = 460;
+const HEAD = { width: WIDTH, height: 340 };
+const LEAD = { width: WIDTH, height: 270 };
+const WORKER = { width: WIDTH, height: 230 };
 /** The height of a folded tile: its bar and the border. */
 const BAR = 36;
 export const STILL: Moved = { dx: 0, dy: 0, dw: 0, dh: 0 };
 export const TILE_LEAST = { width: 280, height: 140 };
 const GAP = 24;
 /** Between a conductor and its workers, and between the head and the frames. */
-const REACH = 90;
-const FAR = 160;
+const REACH = 80;
+const FAR = 90;
 /** Between rows of frames, where the wires from the head run, and between frames of a row. */
-const APART = 96;
-const ASIDE = 48;
+const APART = 60;
+const ASIDE = 28;
 /** Workers of one conductor stand in columns of this many. */
 const ROWS = 3;
-const FRAME_PAD = 24;
-const FRAME_TOP = 50;
-const EDGE = 60;
+const FRAME_PAD = 16;
+const FRAME_TOP = 44;
+const EDGE = 28;
 const STRIP = 68;
 const NAME = { width: 360, height: 40 };
 /** How far above a frame its wire runs, how far in it comes down, and how round it turns. */
-const DOWN = 46;
-const CORNER = 12;
+const DOWN = 32;
+const CORNER = 10;
 /** How wide a window is for its height. */
 const SHAPE = 1.9;
 

@@ -58,7 +58,7 @@ describe('terminals on the canvas', () => {
         items: [lead('head', [lead('big', [job('x'), job('y'), job('z')]), ...many])],
       },
     ]);
-    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.5);
+    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.6);
   });
   it('go where they are dragged, a frame with all that is in it', () => {
     const one = moveTiles(layout, { s1: { dx: 30, dy: 5, dw: 40, dh: 0 } });
@@ -124,6 +124,14 @@ describe('what a terminal shows', () => {
     return renderToStaticMarkup(createElement(ClientContext, { value: connect([]).client }, tile));
   };
 
+  it('is a real shell for a conductor nobody has talked to yet', () => {
+    const html = show(conductor({ chat: [], jobs: [work()] }));
+    expect(html).toContain('aria-label="cmd của Bán hàng"');
+    expect(html).toContain('aria-label="Nhắn Bán hàng"');
+  });
+  it('starts no shell on a shared link', () => {
+    expect(show(conductor({ chat: [] }), undefined, true)).not.toContain('cmd của');
+  });
   it('is the talk with a conductor, and a box to write to it', () => {
     const html = show(conductor());
     expect(html).toContain('Sửa giỏ hàng');

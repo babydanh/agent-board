@@ -54,3 +54,21 @@ only after a clean run by hand.
 
 - **WHEN** a routine that runs alone fails
 - **THEN** it stops running alone until it has run clean by hand again
+
+### Requirement: A tile holds a real shell
+
+The tile of a conductor SHALL show a running shell of its project's folder that is typed in on the canvas, and SHALL offer the talk with the conductor beside it.
+
+#### Scenario: Typing a command on the canvas
+
+- **WHEN** the user presses the tile of an idle conductor and types a command
+- **THEN** the command runs in the folder of that project and its output shows in the tile
+
+### Requirement: A tile is held anywhere
+
+A tile that is not typed in SHALL be dragged by any part of it at every zoom, a frame by its ground, and a tile moved before SHALL stay where it was put.
+
+#### Scenario: Dragging two tiles in turn
+
+- **WHEN** the user drags one tile by its text and then another
+- **THEN** each follows the pointer and the first one stays where it was left

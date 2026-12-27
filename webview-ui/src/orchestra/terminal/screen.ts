@@ -14,7 +14,9 @@ import {
 import type { OrchestraClient } from '../client.js';
 import { findOrStart, typist } from './session.js';
 
-const FONT = '"Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace';
+// Nerd fonts come after: only for the signs of a decorated prompt, which the others lack.
+const FONT =
+  '"Cascadia Mono", Consolas, "MesloLGM Nerd Font Mono", "MesloLGS NF", "DejaVu Sans Mono", Menlo, monospace';
 
 /** Tab and Escape belong to the shell. */
 export const LEAVE_KEY = 'F6';
@@ -62,6 +64,7 @@ export function openScreen(
   client: OrchestraClient,
   id: string,
   { onFound, onOver }: ScreenEvents,
+  { focus = true } = {},
 ): () => void {
   const { term, fit } = draw(box);
   let gone = false;
@@ -90,7 +93,7 @@ export function openScreen(
       },
       (why) => why && onOver(why),
     );
-    term.focus();
+    if (focus) term.focus();
   };
   void follow();
   const resized = new ResizeObserver(() => fit.fit());

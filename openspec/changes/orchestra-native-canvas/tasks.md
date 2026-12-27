@@ -36,3 +36,9 @@
 - [x] 6.1 Conductors and children as terminal tiles, one frame for each project, wires from Tổng; dragged, stretched and folded, and kept so. Criterion: `vitest run test/boardCanvasTiles.test.ts` → exit 0, new tests red first
 - [x] 6.2 Colours, thin top bar with the zoom, bar of tools at the foot. Criterion: `responsive-check.ts` → exit 0, pictures compared with Templum's
 - [x] 6.3 Installed and looked at with the user's own projects
+
+## 7. Shells on the canvas
+
+- [x] 7.1 A real shell in the tile of a conductor, with a switch to the talk. Criterion: a command typed in the tile answers, in headless Chrome against a real engine
+- [x] 7.2 Tiles dragged by any part, frames by their ground, and a tile moved before stays. Criterion: the same run, measured before and after
+- [ ] 7.3 A shell in the worktree of a job, and on the cloud machine of a cloud job

@@ -10,6 +10,7 @@ import {
   type PointerEvent,
   type ReactNode,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -29,11 +30,28 @@ import { HOME_NAME } from './machines.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
+import { TileCmd } from './TileCmd.js';
 
 /** The newest lines a tile draws; the whole of it is in the panel. */
 const LINES = 60;
 
-export type Grab = (event: PointerEvent, key: string, how: 'move' | 'size') => void;
+/** `onPress`: it was let go where it was taken. */
+export type Grab = (
+  event: PointerEvent,
+  key: string,
+  how: 'move' | 'size',
+  onPress?: () => void,
+) => void;
+
+const VIEWS = [
+  ['cmd', 'cmd'],
+  ['talk', 'chat'],
+] as const;
+
+/** What a press in a tile is for itself: it does not take hold of the tile. */
+const OWN_PRESS = 'button, input, select, textarea, a, .q';
+/** Where one types in a tile. */
+const TYPES_IN = '.xterm-helper-textarea, .cv-tile-say input';
 
 interface Props {
   face: CanvasFace;
@@ -216,12 +234,25 @@ export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
   const { folded, onFold } = props;
   const { job } = face;
+  const root = useRef<HTMLElement>(null);
+  const [picked, setPicked] = useState<'cmd' | 'talk'>();
   const [trouble, setTrouble] = useState('');
   const act = async (action: ChildAction) => setTrouble(await onAct(action));
   const busy = orchestra.jobs.some((one) => ['wait', 'run', 'ask'].includes(one.state));
   const again = job && (job.state === 'failed' || job.state === 'stopped');
   const stops = job ? !again && job.state !== 'done' : busy;
   const key = face.id;
+  // Until somebody talks to it, a conductor's tile is the shell of its project.
+  const view = readOnly || job ? 'talk' : (picked ?? (orchestra.chat.length > 0 ? 'talk' : 'cmd'));
+  const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
+  // Anywhere on it takes hold of it; the one typed in is held by its bar, its text is marked.
+  const press = (event: PointerEvent) => {
+    const target = event.target as Element;
+    if (target.closest(OWN_PRESS)) return;
+    const typing = root.current!.contains(document.activeElement);
+    if (typing && !target.closest('header')) return;
+    onGrab(event, key, 'move', type);
+  };
   const style = {
     left: box.x,
     top: box.y,
@@ -231,8 +262,10 @@ export const Tile = memo(function Tile(props: Props) {
   } as CSSProperties;
   return (
     <section
+      ref={root}
       className="cv-tile"
       style={style}
+      onPointerDown={press}
       aria-label={[face.name, face.stateLabel].join(', ')}
       data-mood={face.mood}
       data-head={face.head}
@@ -240,10 +273,24 @@ export const Tile = memo(function Tile(props: Props) {
       data-selected={face.selected}
       data-folded={folded}
     >
-      <header onPointerDown={(event) => onGrab(event, key, 'move')}>
+      <header>
         <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         <b title={job?.task}>{face.name}</b>
         <Where face={face} orchestra={orchestra} job={job} />
+        {!readOnly && !job && !folded && (
+          <span className="cv-tile-views" role="group" aria-label="Xem">
+            {VIEWS.map(([one, words]) => (
+              <button
+                key={one}
+                type="button"
+                aria-pressed={view === one}
+                onClick={() => setPicked(one)}
+              >
+                {words}
+              </button>
+            ))}
+          </span>
+        )}
         <span className="cv-tile-tools">
           {face.branch !== undefined && (
             <button type="button" aria-expanded={face.branch.open} onClick={onToggle}>
@@ -289,22 +336,30 @@ export const Tile = memo(function Tile(props: Props) {
       </header>
       {!folded && (
         <>
-          {/* Newest at the bottom, and it stays there as lines come. Not read out: many print at once. */}
-          <div
-            className="cv-tile-text"
-            role="log"
-            aria-live="off"
-            aria-label={`Chữ của ${face.name}`}
-            tabIndex={0}
-          >
-            <div>
-              {job ? (
-                <Log id={orchestra.id} job={job} follow={follow} />
-              ) : (
-                <Talk orchestra={orchestra} />
-              )}
-              {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
-            </div>
+          <div className="cv-tile-body">
+            {view === 'cmd' ? (
+              <TileCmd id={orchestra.id} name={face.name} />
+            ) : (
+              // Newest at the bottom, and it stays there as lines come. Not read out: many print.
+              <div
+                className="cv-tile-text"
+                role="log"
+                aria-live="off"
+                aria-label={`Chữ của ${face.name}`}
+                tabIndex={0}
+              >
+                <div>
+                  {job ? (
+                    <Log id={orchestra.id} job={job} follow={follow} />
+                  ) : (
+                    <Talk orchestra={orchestra} />
+                  )}
+                  {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
+                </div>
+              </div>
+            )}
+            {/* Over a tile nobody types in: it is dragged by its text and does not mark it. */}
+            <div className="cv-tile-cover" />
           </div>
           {job && <Proof job={job} />}
           {trouble && (
@@ -316,7 +371,10 @@ export const Tile = memo(function Tile(props: Props) {
           <span
             className="cv-tile-grip"
             aria-hidden="true"
-            onPointerDown={(event) => onGrab(event, key, 'size')}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              onGrab(event, key, 'size');
+            }}
           />
         </>
       )}

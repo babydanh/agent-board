@@ -243,13 +243,15 @@
   border: 1px solid hsl(var(--face-hue) 45% 46%);
   border-radius: 22px;
   background: hsl(var(--face-hue) 45% 50% / 9%);
+  cursor: grab;
+  touch-action: none;
 }
 .cv-frame > header {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 46px;
-  padding: 0 24px;
+  height: 42px;
+  padding: 0 18px;
   cursor: grab;
   touch-action: none;
   color: hsl(var(--face-hue) 85% 72%);
@@ -279,10 +281,14 @@
   flex-direction: column;
   box-sizing: border-box;
   overflow: hidden;
+  /* Below its bar. */
+  padding-top: 32px;
   border: 1px solid var(--color-hairline);
   border-radius: 10px;
   background: var(--color-raised);
   box-shadow: 0 8px 22px rgb(0 0 0 / 28%);
+  cursor: grab;
+  touch-action: none;
 }
 .cv-tile[data-head='true'] {
   border: 2px solid #8f93a8;
@@ -296,8 +302,11 @@
   box-shadow: 0 0 0 3px rgb(137 180 250 / 35%);
 }
 .cv-tile > header {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
   display: flex;
-  flex-shrink: 0;
+  background: var(--color-raised);
   align-items: center;
   gap: 8px;
   height: 32px;
@@ -307,7 +316,7 @@
   color: var(--color-text-secondary);
   font-size: 13px;
 }
-:is(.cv-tile, .cv-frame) > header:active {
+:is(.cv-tile, .cv-frame):active {
   cursor: grabbing;
 }
 .cv-tile > header b {
@@ -341,7 +350,7 @@
 .cv-tile-tools {
   display: flex;
   flex-shrink: 0;
-  opacity: 0;
+  opacity: 0.45;
 }
 .cv-tile:is(:hover, :focus-within) .cv-tile-tools {
   opacity: 1;
@@ -489,29 +498,41 @@
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 14px;
-  height: 14px;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
   cursor: nwse-resize;
   touch-action: none;
 }
+.cv-tile-grip::after {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border: solid var(--color-text-muted);
+  border-width: 0 2px 2px 0;
+  border-radius: 0 0 5px;
+  content: '';
+}
 
-/* From far away text is a grey: only who is where and how it stands is drawn, large. */
-.board-canvas[data-tiny='true'] .cv-tile > :not(header),
-.board-canvas[data-tiny='true'] .cv-tile-tools {
+/* From far away the bar grows over the text, which keeps its size: a shell is not laid out anew. */
+.board-canvas[data-tiny='true'] .cv-tile-tools,
+.board-canvas[data-tiny='true'] .cv-tile-views {
   display: none;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header {
   flex-wrap: wrap;
   height: auto;
-  padding: 12px 14px;
+  padding: 10px 14px;
   font-size: 30px;
-}
-.board-canvas[data-tiny='true'] .cv-tile > header small {
-  flex-basis: 100%;
-  font-size: 25px;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header b {
   max-width: none;
+}
+.board-canvas[data-tiny='true'] .cv-tile > header small {
+  flex-basis: 100%;
+  font-size: 24px;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header .session-face {
   width: 38px;
@@ -519,4 +540,70 @@
 }
 .board-canvas[data-tiny='true'] .cv-frame > header {
   font-size: 30px;
+}
+
+/* The shell */
+.cv-tile-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.cv-tile-cover {
+  position: absolute;
+  inset: 0;
+}
+.cv-tile:focus-within .cv-tile-cover {
+  display: none;
+}
+.cv-tile-cmd {
+  --stage: var(--color-well);
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0 6px 6px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--color-well);
+  cursor: text;
+}
+.cv-tile-cmd > div {
+  position: absolute;
+  inset: 6px 4px 4px 8px;
+}
+.cv-tile-cmd .xterm .xterm-viewport {
+  background: none;
+}
+.cv-tile-cmd > p {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  background: var(--color-raised);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.cv-tile-cmd > p button {
+  cursor: pointer;
+  color: var(--color-accent);
+}
+.cv-tile-views {
+  display: flex;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-hairline);
+  border-radius: 6px;
+}
+.cv-tile-views button {
+  padding: 1px 8px;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+.cv-tile-views button[aria-pressed='true'] {
+  background: var(--color-hover);
+  color: var(--color-text);
 }

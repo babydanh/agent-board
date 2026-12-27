@@ -5,7 +5,6 @@
 
 import {
   type CSSProperties,
-  type PointerEvent as Press,
   useCallback,
   useEffect,
   useMemo,
@@ -55,7 +54,7 @@ import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
-import { Tile } from './Tile.js';
+import { type Grab, Tile } from './Tile.js';
 import {
   frameKey,
   layoutTiles,
@@ -75,6 +74,8 @@ const NARROW_WINDOW = 900;
 /** Terminals are large: their first fit may go lower, and below `TINY` only names are drawn. */
 const TILES_ZOOM = 0.3;
 const TINY = 0.4;
+/** A pointer that moved less than this (px) only pressed. */
+const DRAG_FROM = 4;
 /** Kept between an opened face and the edge of the window. */
 const REVEAL_MARGIN = 48;
 const REST_STEP = 30;
@@ -394,23 +395,30 @@ export function BoardCanvas(props: BoardCanvasProps) {
     zoom.current = k;
   }, [k]);
   const { onMoved } = props;
-  const grab = (event: Press, key: string, how: 'move' | 'size') => {
+  // A tile is not drawn again for the moves of others, so what it was given knows only older ones.
+  const places = useRef(moved);
+  useEffect(() => {
+    places.current = moved;
+  }, [moved]);
+  const grab: Grab = (event, key, how, onPress) => {
     if (event.button !== 0 || (event.target as Element).closest('button')) return;
     // Else the ground would be dragged along.
     event.stopPropagation();
-    const was = moved[key] ?? STILL;
+    const all = places.current;
+    const was = all[key] ?? STILL;
     const from = { x: event.clientX, y: event.clientY };
     const over = new AbortController();
     let next: MovedTiles | null = null;
     let frame = 0;
     const move = (at: PointerEvent) => {
-      const dx = (at.clientX - from.x) / zoom.current;
-      const dy = (at.clientY - from.y) / zoom.current;
+      const [across, down] = [at.clientX - from.x, at.clientY - from.y];
+      if (next === null && Math.hypot(across, down) < DRAG_FROM) return;
+      const [dx, dy] = [across / zoom.current, down / zoom.current];
       const now =
         how === 'move'
           ? { ...was, dx: was.dx + dx, dy: was.dy + dy }
           : { ...was, dw: was.dw + dx, dh: was.dh + dy };
-      next = { ...moved, [key]: now };
+      next = { ...all, [key]: now };
       // One picture a frame, however often the mouse reports.
       frame ||= requestAnimationFrame(() => {
         frame = 0;
@@ -421,6 +429,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       over.abort();
       cancelAnimationFrame(frame);
       if (next) onMoved(next);
+      else onPress?.();
       setDragged(null);
     };
     window.addEventListener('pointermove', move, { signal: over.signal });
@@ -516,11 +525,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
           orchestra={conductor}
           box={box}
           readOnly={props.readOnly}
-          follow={job !== undefined && k >= TINY && followed.has(draftKey(conductor.id, job.id))}
+          follow={job !== undefined && followed.has(draftKey(conductor.id, job.id))}
           folded={moved[item.key]?.folded === true}
           onFold={() => {
-            const was = moved[item.key] ?? STILL;
-            onMoved({ ...moved, [item.key]: { ...was, folded: !was.folded } });
+            const all = places.current;
+            const was = all[item.key] ?? STILL;
+            onMoved({ ...all, [item.key]: { ...was, folded: !was.folded } });
           }}
           onOpen={openFace}
           onHalt={() => props.onHalt(conductor.id)}
@@ -686,8 +696,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
                   key={one.lead}
                   className="cv-frame"
                   style={{ ...groupAt(one.box), '--face-hue': face.hue } as CSSProperties}
+                  onPointerDown={(event) => grab(event, frameKey(one.lead), 'move')}
                 >
-                  <header onPointerDown={(event) => grab(event, frameKey(one.lead), 'move')}>
+                  <header>
                     <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
                     <b>{face.name}</b>
                   </header>

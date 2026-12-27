@@ -104,8 +104,10 @@ export function Surface({
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : LINE_PX;
       move({ type: 'pan', dx: -event.deltaX * unit, dy: -event.deltaY * unit });
     };
-    element.addEventListener('wheel', wheel, { passive: false });
-    return () => element.removeEventListener('wheel', wheel);
+    // First here: a terminal under the pointer keeps the wheel for itself, also with Ctrl.
+    const how = { passive: false, capture: true };
+    element.addEventListener('wheel', wheel, how);
+    return () => element.removeEventListener('wheel', wheel, how);
   }, [move]);
 
   const down = (event: PointerEvent) => {
