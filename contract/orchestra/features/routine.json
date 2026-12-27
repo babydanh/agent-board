@@ -1,0 +1,57 @@
+{
+  "requests": {
+    "routine.list": {
+      "params": {},
+      "reply": {
+        "routines": [
+          {
+            "id": "r1",
+            "owner": "o1",
+            "name": "Canh lỗi",
+            "on": "hour",
+            "script": "npm run -s soi-loi",
+            "words": "Sửa lỗi vừa thấy",
+            "proven": true,
+            "alone": true,
+            "running": true,
+            "last": {
+              "at": 1798364086079,
+              "ended": "quiet",
+              "text": ""
+            }
+          }
+        ]
+      }
+    },
+    "routine.add": {
+      "params": {
+        "owner": "o1",
+        "name": "Canh lỗi",
+        "on": "commit",
+        "script": "npm run -s soi-loi",
+        "words": "Sửa lỗi vừa thấy"
+      },
+      "reply": null
+    },
+    "routine.run": {
+      "params": {
+        "id": "r1"
+      },
+      "reply": null
+    },
+    "routine.alone": {
+      "params": {
+        "id": "r1",
+        "on": true
+      },
+      "reply": null
+    },
+    "routine.remove": {
+      "params": {
+        "id": "r1"
+      },
+      "reply": null
+    }
+  },
+  "topics": {}
+}

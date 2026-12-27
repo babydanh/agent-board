@@ -27,6 +27,7 @@ mod mailbox;
 mod notes;
 mod omp;
 mod relay;
+mod routines;
 mod sessions;
 mod share;
 mod terminal;
@@ -67,7 +68,7 @@ use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 
 /// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
-const FEATURES: [Spec; 19] = [
+const FEATURES: [Spec; 20] = [
     accounts::SPEC,
     changes::SPEC,
     defaults::SPEC,
@@ -81,6 +82,7 @@ const FEATURES: [Spec; 19] = [
     machines::SPEC,
     machines::plans::SPEC,
     notes::SPEC,
+    routines::SPEC,
     sessions::SPEC,
     share::SPEC,
     terminal::SPEC,
@@ -231,6 +233,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         },
     ));
     features.resume(machines::plans::SPEC.name);
+    features.resume(routines::SPEC.name);
     let (stop, stopped) = watch::channel(false);
     let shared = Arc::new(Shared {
         token: token.clone(),

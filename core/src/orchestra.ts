@@ -602,6 +602,26 @@ export interface OrchestraLeftover {
   bytes?: number;
 }
 
+/** Work a project repeats: a script looks first, a model is asked only when it printed something. */
+export interface OrchestraRoutine {
+  id: string;
+  /** The project's conductor; a worker of the routine's name does the work, in a new session each time. */
+  owner: string;
+  name: string;
+  /** What wakes it: a new commit in the project, or the timer, at most once an hour. */
+  on: 'commit' | 'hour';
+  /** Prints what was found, or nothing. Another exit code than 0 is a failed run. */
+  script: string;
+  /** What the model is asked to do with it. */
+  words: string;
+  /** It ran by hand with a clean result: only then it may run alone. */
+  proven: boolean;
+  alone: boolean;
+  running?: boolean;
+  /** 'quiet': nothing was found and no model asked. 'text': its last words, or why it failed. */
+  last?: { at: number; ended: 'quiet' | 'done' | 'failed'; text: string };
+}
+
 /** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
 export interface OrchestraRequests {
   /** The user corrects how a conductor works: it proposes an `OrchestraHabit`. */
@@ -609,6 +629,16 @@ export interface OrchestraRequests {
   /** Writes the habit that waits into the project, with this text; `replace`: over an older one. */
   'habit.keep': { params: { id: string; text: string; replace?: boolean }; reply: null };
   'habit.drop': { params: { id: string }; reply: null };
+  'routine.list': { params: Record<string, never>; reply: { routines: OrchestraRoutine[] } };
+  'routine.add': {
+    params: Pick<OrchestraRoutine, 'owner' | 'name' | 'on' | 'script' | 'words'>;
+    reply: null;
+  };
+  /** Runs it by hand, the model included; 'routine.list' tells how it ended. */
+  'routine.run': { params: { id: string }; reply: null };
+  /** Refused before a clean run by hand; a failed run turns it off. */
+  'routine.alone': { params: { id: string; on: boolean }; reply: null };
+  'routine.remove': { params: { id: string }; reply: null };
   /** A conductor's notebook; writing empty text removes it. */
   'notes.read': { params: { id: string }; reply: { text: string } };
   'notes.write': { params: { id: string; text: string }; reply: null };

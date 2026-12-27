@@ -6,18 +6,18 @@ use std::path::PathBuf;
 
 use pa_orchestra::contract::{
     Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, habit,
-    history, library, machines, notes, route, sessions, share, terminal, tidy, tools, tree, usage,
-    voice,
+    history, library, machines, notes, route, routine, sessions, share, terminal, tidy, tools,
+    tree, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 19] = [
+const FEATURES: [&str; 20] = [
     "accounts", "changes", "defaults", "desktop", "engines", "habit", "history", "library",
-    "machines", "notes", "route", "sessions", "share", "terminal", "tidy", "tools", "tree",
-    "usage", "voice",
+    "machines", "notes", "route", "routine", "sessions", "share", "terminal", "tidy", "tools",
+    "tree", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -69,6 +69,10 @@ fn check(name: &str, sample: &Value) {
         "history.read" => exchange::<history::Read, history::Lines>(sample),
         "machines.plan" => exchange::<machines::PlanWork, machines::Plan>(sample),
         "machines.give" => exchange::<machines::Give, ()>(sample),
+        "routine.list" => exchange::<NoParams, routine::Routines>(sample),
+        "routine.add" => exchange::<routine::Add, ()>(sample),
+        "routine.run" | "routine.remove" => exchange::<routine::Named, ()>(sample),
+        "routine.alone" => exchange::<routine::Alone, ()>(sample),
         "route.preview" => exchange::<route::Ask, route::Preview>(sample),
         "route.run" => exchange::<route::Run, ()>(sample),
         "route.settings" | "route" => exchange::<NoParams, route::Settings>(sample),

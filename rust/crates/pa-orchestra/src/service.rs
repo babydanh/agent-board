@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 mod beside;
 mod habits;
 mod roles;
+mod routines;
 mod tree;
 
 use crate::accounts::{self, Chosen};

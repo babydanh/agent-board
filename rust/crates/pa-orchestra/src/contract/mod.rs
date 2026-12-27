@@ -15,6 +15,7 @@ pub mod library;
 pub mod machines;
 pub mod notes;
 pub mod route;
+pub mod routine;
 pub mod sessions;
 pub mod share;
 pub mod terminal;
