@@ -25,7 +25,7 @@
 - [x] 4.6 Routines: woken by an event first, by a timer at most once an hour, always in a fresh session, a script first and the model only when the script finds something. Criterion: a day without events costs no model call
 - [x] 4.7 A routine must have run once by hand with a clean result before it may run alone. Criterion: engine test
 - [x] 4.8 The window shows what 4.5 to 4.7 need: a habit to keep, change or drop, and the routines with run, run alone and remove. Criterion: pictures against a real engine
-- [x] 4.9 Workers of one repository run side by side: the first in its folder, each further one in a worktree the app makes. Found by the trial of 4.1, where three workers waited for one another. Criterion: three workers at work at once on one real job
+- [x] 4.9 Workers of one repository run side by side: each in a worktree the app makes, one that is alone in the folder. Found by the trial of 4.1, where three workers waited for one another. Criterion: three workers at work at once on one real job
 
 ## 5. Replace
 

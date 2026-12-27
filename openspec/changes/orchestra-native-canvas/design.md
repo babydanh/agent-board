@@ -56,9 +56,11 @@
 
 ### Workers of one repository
 
-The first worker of a repository works in its folder. Each further one that changes files gets a worktree
+A worker that is alone in a repository works in its folder. When a plan names several that change files,
+or one is there already, each new one gets a worktree
 of its own (`.claude/worktrees/orchestra-<id>`, branch `orchestra/<id>-<time>`) that stays with it, so
-none waits for another's folder. One that only checks stays in the folder and is told the branches. A part
+none waits for another's folder or commits on the
+branch the user has open. One that only checks stays in the folder and is told the branches. A part
 that goes on from work not merged yet is told which branch to merge first. Neither the conductor nor a
 worker makes worktrees: a commit elsewhere is not seen by the app, and the job counted as failed.
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
-use crate::conductor::{Conductor, Terms, Work, heavy_waits};
+use crate::conductor::{Conductor, Terms, Work, heavy_waits, names_checker};
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
@@ -22,7 +22,7 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
     let mut given: HashMap<String, Vec<String>> = HashMap::new();
     for part in parts.iter().filter(|part| !part.to.is_empty()) {
         let here = !away.contains(&part.job_id);
-        let Some(below) = below(state, id, part, &given, here) else {
+        let Some(below) = below(state, id, part, parts, &given, here) else {
             continue;
         };
         if !here {
@@ -122,6 +122,7 @@ fn below(
     state: &mut State,
     id: &str,
     part: &PlanPart,
+    parts: &[PlanPart],
     given: &HashMap<String, Vec<String>>,
     here: bool,
 ) -> Option<String> {
@@ -158,7 +159,7 @@ fn below(
     if workers().count() >= MAX_WORKERS {
         return None;
     }
-    Some(hire(state, id, part))
+    Some(hire(state, id, part, parts))
 }
 
 /// The press above counts for a plan made below it that only hands work further down.
@@ -368,28 +369,45 @@ fn folder_taken(all: &[Conductor], at: usize) -> bool {
 /// Whether a worker that changes files has this repository as its folder already.
 fn shared_folder(state: &State, folder: &str) -> bool {
     let mut others = state.conductors.iter();
-    others.any(|c| c.is_worker() && !c.is_checker() && c.folder() == folder)
-        && crate::git::head(folder.as_ref()).is_some()
+    others.any(|c| {
+        let copy_of = c.worktree().is_some_and(|tree| tree.repository == folder);
+        c.is_worker() && !c.is_checker() && (c.folder() == folder || copy_of)
+    })
 }
 
-/// Makes a worker of project `id`, in the repository of the part's app: the first one there works
-/// in its folder, each further one in a worktree of its own, so that none waits for another.
-fn hire(state: &mut State, id: &str, part: &PlanPart) -> String {
-    let (folder, engine_of) = state.find(id).map_or_else(Default::default, |project| {
-        let apps = project.apps();
-        let named = |name: &str| {
-            let app = apps.iter().find(|a| a.name.eq_ignore_ascii_case(name));
-            app.map(|a| a.folder.clone())
-        };
-        let folder = named(&part.app).or_else(|| named(&part.to));
-        let folder = folder.unwrap_or_else(|| project.folder().to_owned());
-        (folder, project.account().cloned())
+/// The repository of the part's app, else the project's folder.
+fn folder_of(project: &Conductor, part: &PlanPart) -> String {
+    let apps = project.apps();
+    let named = |name: &str| {
+        let app = apps.iter().find(|a| a.name.eq_ignore_ascii_case(name));
+        app.map(|a| a.folder.clone())
+    };
+    let folder = named(&part.app).or_else(|| named(&part.to));
+    folder.unwrap_or_else(|| project.folder().to_owned())
+}
+
+/// Makes a worker of project `id`, in the repository of the part's app. One that is alone there works
+/// in its folder. Of several, by the workers there are or by the plan's `parts`, each new one gets a
+/// worktree of its own: none waits for another or commits on the branch the user has open.
+fn hire(state: &mut State, id: &str, part: &PlanPart, parts: &[PlanPart]) -> String {
+    let found = state.find(id).map(|project| {
+        let folder = folder_of(project, part);
+        let several = parts.iter().any(|other| {
+            let changes = !other.to.is_empty() && !names_checker(&other.to);
+            changes
+                && other.to.to_lowercase() != part.to.to_lowercase()
+                && folder_of(project, other) == folder
+        });
+        (folder, several, project.account().cloned())
     });
+    let (folder, several, engine_of) = found.unwrap_or_default();
+    let several =
+        (several || shared_folder(state, &folder)) && crate::git::head(folder.as_ref()).is_some();
     let worker_id = next_id(state);
     let look = free_look(state);
     let mut worker = Conductor::new(&worker_id, &part.to, &folder, look);
     worker.make_worker(id);
-    if !worker.is_checker() && shared_folder(state, &folder) {
+    if several && !worker.is_checker() {
         let (own, tree) = super::beside::own_tree(&worker_id, &folder);
         worker = Conductor::new(&worker_id, &part.to, &own, look);
         worker.make_worker(id);
@@ -465,7 +483,7 @@ impl Service {
             check: String::new(),
             join: String::new(),
         };
-        hire(&mut state, id, &part);
+        hire(&mut state, id, &part, &[]);
         self.unsaved.notify_one();
         drop(state);
         self.ring();

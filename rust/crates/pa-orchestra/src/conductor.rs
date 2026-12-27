@@ -135,6 +135,17 @@ const CHECKER_STARTS: [&str; 2] = ["kiểm thử", "soát"];
 const CHECKER_WORDS: [&str; 2] = ["review", "reviewer"];
 /// Only as the whole name: "test-writer" writes tests.
 const CHECKER_WHOLE: [&str; 2] = ["test", "tester"];
+
+/// Whether a worker of this name only checks.
+pub(crate) fn names_checker(name: &str) -> bool {
+    let name = name.to_lowercase();
+    // The second of a name does the same work.
+    let name = name.trim_end_matches(" 2");
+    let mut words = name.split([' ', '-', '_']);
+    CHECKER_STARTS.iter().any(|start| name.starts_with(start))
+        || words.any(|word| CHECKER_WORDS.contains(&word))
+        || CHECKER_WHOLE.contains(&name)
+}
 /// A conductor saved while it was on work from above: that work is over.
 const INTERRUPTED: &str = "Bị dừng vì app đóng";
 /// Work of a worker on another machine.
@@ -583,14 +594,7 @@ impl Conductor {
 
     /// A check is made with fresh eyes: nothing of an earlier one, and no way to change code.
     pub(crate) fn is_checker(&self) -> bool {
-        let name = self.name.to_lowercase();
-        // The second of a name does the same work.
-        let name = name.trim_end_matches(" 2");
-        let mut words = name.split([' ', '-', '_']);
-        let checks = CHECKER_STARTS.iter().any(|start| name.starts_with(start))
-            || words.any(|word| CHECKER_WORDS.contains(&word))
-            || CHECKER_WHOLE.contains(&name);
-        self.is_worker() && checks
+        self.is_worker() && names_checker(&self.name)
     }
 
     /// What the user forbids here, as typed.

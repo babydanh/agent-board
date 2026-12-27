@@ -2381,11 +2381,10 @@ async fn workers_of_one_repository_run_side_by_side_from_the_first_press() {
             workers(all).iter().filter(|w| w.ask.is_some()).count() == 3
         })
         .await;
-    let crew = workers(&all);
-    assert_eq!(crew[0].folder, project);
-    for one in &crew[1..] {
+    // The first one too: in the project's folder it would commit on the branch the user has open.
+    for one in workers(&all) {
         let tree = std::path::Path::new(&one.folder).join(".git");
-        assert!(tree.is_file(), "{}", one.folder);
+        assert!(one.folder != project && tree.is_file(), "{}", one.folder);
     }
     lab.end().await;
 }

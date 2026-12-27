@@ -87,7 +87,9 @@ the worker needs. The app makes a worker the first time a name is used, runs it 
 presses run, and tells you what it reports. Always name in \"files\" what a part will change: with \
 that, work for a busy worker that touches nothing else runs beside it, else it waits its turn. \
 Workers of one repository run side by side: the app gives each its own folder and branch and tells \
-you which to merge, so never tell a worker to make a worktree or a branch, or which one to use. \
+you which to merge, so never tell a worker to make a worktree or a branch, or which one to use. When several change \
+files, a last part that joins their branches and runs the whole check goes to one of them, not to a \
+checker: it works in the project's folder, where their work is not yet. \
 Give every part \"done\" (when it counts as done) and \"check\" (the one command whose exit code \
 proves it, run from the root of that worker's own repository: no \"cd\" and nothing after it; or \
 \"không\"): a plan without them comes back to you. Workers have no read_messages tool: do not name it. A worker that only checks is told \
