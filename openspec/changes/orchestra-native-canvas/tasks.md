@@ -1,8 +1,8 @@
 ## 1. Light (fork, on danh1)
 
-- [ ] 1.1 Cap redraws of unfocused terminals at 10 a second. Criterion: `cargo test -p templum` → exit 0, new test red first
-- [ ] 1.2 Hide and show a block, and a group of blocks; saved. Criterion: `cargo test -p templum` → exit 0
-- [ ] 1.3 Rest while minimised. Criterion: `cargo test -p templum` → exit 0
+- [x] 1.1 Cap redraws of unfocused terminals at 10 a second. Criterion: `cargo test -p templum` → exit 0, new test red first
+- [x] 1.2 Hide and show a block, and a group of blocks; saved. Criterion: `cargo test -p templum` → exit 0
+- [x] 1.3 Rest while minimised. Criterion: `cargo test -p templum` → exit 0
 
 ## 2. Look (fork)
 
