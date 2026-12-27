@@ -37,6 +37,7 @@ const markup = (omp = false, shown = preview) =>
     createElement(PlanView, {
       id: 'o1',
       name: 'Họa Mi',
+      goal: 'Bán được trên điện thoại',
       project: 'agent-board',
       parts: [part('j1', 'Giao diện'), part('j2', 'Viết test', ['j1'])],
       preview: shown,
@@ -56,6 +57,10 @@ const markup = (omp = false, shown = preview) =>
   );
 
 describe('the plan beside the canvas', () => {
+  it('says first what the conductor understood is wanted', () => {
+    expect(markup()).toContain('Bán được trên điện thoại');
+  });
+
   it('says a sleeping machine that was picked will be woken', () => {
     expect(markup(false, { ...preview, asleep: ['danh'] })).toContain(
       'danh đang ngủ, sẽ đánh thức',

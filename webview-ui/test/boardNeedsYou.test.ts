@@ -3,8 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type { Orchestra } from '../../core/src/orchestra.js';
+import { answerHere } from '../src/company/canvas/answerHere.js';
 import { asSuggested, needsYou, sameAsked } from '../src/company/canvas/needs.js';
 import { NeedsList, SuggestedCheck } from '../src/company/canvas/NeedsYou.js';
+import { OrchestraClient } from '../src/orchestra/client.js';
+import { ClientContext } from '../src/orchestra/hooks.js';
 
 const at = (id: string, over: Partial<Orchestra> = {}): Orchestra => ({
   id,
@@ -56,6 +59,42 @@ describe('one box for everything that waits for the user', () => {
     );
     expect(html).toContain('Giải đấu › Backend');
     expect(html).toContain('trả lời a2');
+  });
+});
+
+describe('a branch that waits to be pushed', () => {
+  const job = (id: string, over = {}) => ({
+    id,
+    title: 'Sửa giá',
+    after: [],
+    state: 'wait' as const,
+    tail: [],
+    machine: 'danh1',
+    consent: 'orch/a, cloud/danh1-a',
+    ...over,
+  });
+
+  it('is asked in the box too, and allowed there', () => {
+    const items = needsYou([at('q', { name: 'Bot', jobs: [job('j1')] })]);
+    expect(items.map((one) => [one.who, one.push])).toEqual([
+      ['Bot › Sửa giá', { jobId: 'j1', branch: 'orch/a, cloud/danh1-a' }],
+    ]);
+    const client = new OrchestraClient(() => {
+      throw new Error('no server');
+    });
+    const html = renderToStaticMarkup(
+      createElement(ClientContext, { value: client }, answerHere(items[0])),
+    );
+    expect(html).toContain('cloud/danh1-a');
+    expect(html).toContain('Cho đẩy');
+  });
+
+  it('is asked once when the job was handed to a worker', () => {
+    const items = needsYou([
+      at('p', { jobs: [job('j1', { to: 'w' })] }),
+      at('w', { role: 'worker', parent: 'p', jobs: [job('j2')] }),
+    ]);
+    expect(items.map((one) => one.jobId)).toEqual(['j2']);
   });
 });
 

@@ -125,6 +125,8 @@ function Row(props: RowProps) {
 interface Props {
   id: string;
   name: string;
+  /** What the conductor understood is wanted. */
+  goal?: string;
   project: string;
   parts: readonly OrchestraPlanPart[];
   preview: OrchestraRoutePreview | undefined;
@@ -163,6 +165,7 @@ export function PlanView(props: Props) {
           <Icon name="close" />
         </button>
       </header>
+      {props.goal && <p className="cv-plan-note">{props.goal}</p>}
       {!preview && !props.error && <p role="status">Đang chia việc…</p>}
       <ol>
         {parts.map((part, at) => (

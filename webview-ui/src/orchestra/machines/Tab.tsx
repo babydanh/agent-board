@@ -6,6 +6,7 @@ import type { OrchestraMachinePlan } from '../../../../core/src/orchestra.js';
 import type { ConductorProps } from '../features.js';
 import { useClient, useTopic } from '../hooks.js';
 import { MachineList, PlanCard, WorkLine } from './views.js';
+import { WhereRuns } from './WhereRuns.js';
 
 export default function Tab({ orchestra }: ConductorProps) {
   const client = useClient();
@@ -39,6 +40,7 @@ export default function Tab({ orchestra }: ConductorProps) {
 
   return (
     <div className="pane">
+      {orchestra.role !== 'worker' && <WhereRuns orchestra={orchestra} />}
       {work.data && <WorkLine work={work.data} />}
       <MachineList machines={machines.data} chosen={chosen} onChoose={setChosen} />
       {plan ? (

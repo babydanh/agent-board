@@ -182,6 +182,21 @@ async fn open(app: &AppHandle, running: &mut Option<Running>) -> Result<(), Stri
     window(app, url).map_err(|error| format!("Không mở được cửa sổ: {error}"))
 }
 
+/// Where the window opens after `--aside`: on a screen besides the main one, whose corner this is
+/// near. The keyboard stays where it is, so a script that starts the app never covers the user.
+fn aside(app: &AppHandle) -> tauri::Result<Option<(f64, f64)>> {
+    const MARGIN: f64 = 60.0;
+    if !std::env::args_os().any(|arg| arg == "--aside") {
+        return Ok(None);
+    }
+    let main = app.primary_monitor()?.map(|monitor| *monitor.position());
+    let other = (app.available_monitors()?.into_iter()).find(|one| Some(*one.position()) != main);
+    Ok(other.map(|monitor| {
+        let corner = monitor.position().to_logical::<f64>(monitor.scale_factor());
+        (corner.x + MARGIN, corner.y + MARGIN)
+    }))
+}
+
 async fn start(app: &AppHandle) -> Result<Running, String> {
     let dist = page::find(app.path().resource_dir().ok().as_deref())?;
     let home = std::env::home_dir().ok_or("Không tìm thấy thư mục home.")?;
@@ -280,7 +295,11 @@ fn window(app: &AppHandle, url: Url) -> tauri::Result<()> {
     };
     let mut config = config.clone();
     config.url = WebviewUrl::External(url);
-    WebviewWindowBuilder::from_config(app, &config)?
+    let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
+    if let Some((x, y)) = aside(app)? {
+        builder = builder.position(x, y).focused(false);
+    }
+    builder
         // No second window: a link of the page opens in the user's browser.
         .on_new_window(|url, _| {
             navigation::open_outside(&url);

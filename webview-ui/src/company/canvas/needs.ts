@@ -1,6 +1,6 @@
 /** What the conductors wait on the user for. */
 
-import type { Orchestra, OrchestraAsk } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraAsk, OrchestraJob } from '../../../../core/src/orchestra.js';
 
 export interface Need {
   orchestraId: string;
@@ -9,6 +9,8 @@ export interface Need {
   /** Its project, then who waits. */
   who: string;
   ask: OrchestraAsk;
+  /** Not a question of a program: the branches this job may push once the user agrees. */
+  push?: { jobId: string; branch: string };
   /** Others who asked the very same thing: one answer goes to all of them. */
   also?: Need[];
 }
@@ -63,17 +65,34 @@ export function byProject(needs: readonly Need[]): { project: string; items: Nee
   return [...groups].map(([project, items]) => ({ project, items }));
 }
 
+/** The job that may not push yet, as a question; one handed on is asked for where it runs. */
+function pushOf(conductors: readonly Orchestra[], job: OrchestraJob) {
+  const branch = job.consent;
+  if (branch === undefined) return undefined;
+  const worker = job.to === undefined ? undefined : conductors.find((one) => one.id === job.to);
+  if (worker?.jobs.some((one) => one.consent === branch)) return undefined;
+  const ask: OrchestraAsk = {
+    id: `push:${job.id}:${branch}`,
+    kind: 'permission',
+    text: 'Đẩy nhánh mới lên GitHub?',
+    detail: branch,
+    options: [],
+    multi: false,
+  };
+  return { ask, push: { jobId: job.id, branch } };
+}
+
 export function needsYou(conductors: readonly Orchestra[]): Need[] {
   const byId = new Map(conductors.map((one) => [one.id, one]));
   return conductors.flatMap((one) => {
     const project = one.role === 'worker' ? byId.get(one.parent ?? '')?.name : undefined;
     const name = [project, one.name].filter(Boolean).join(' › ');
     const own = one.ask ? [{ orchestraId: one.id, who: name, ask: one.ask }] : [];
-    const jobs = one.jobs.flatMap((job) =>
-      job.ask
-        ? [{ orchestraId: one.id, jobId: job.id, who: `${name} › ${job.title}`, ask: job.ask }]
-        : [],
-    );
+    const jobs = one.jobs.flatMap((job) => {
+      const asked = job.ask ? { ask: job.ask } : pushOf(conductors, job);
+      const who = `${name} › ${job.title}`;
+      return asked ? [{ orchestraId: one.id, jobId: job.id, who, ...asked }] : [];
+    });
     return [...own, ...jobs];
   });
 }

@@ -107,6 +107,7 @@ export function PlanPanel({ client, orchestra, onClose, onReasons }: Props) {
     <PlanView
       id={orchestra.id}
       name={orchestra.name}
+      goal={plan.goal}
       project={orchestra.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? orchestra.folder}
       parts={plan.parts}
       preview={preview}
