@@ -30,3 +30,9 @@
 ## 5. Replace
 
 - [ ] 5.1 Move the remaining pages, compare feature by feature, keep the old installer
+
+## 6. The look in the Orchestra window
+
+- [x] 6.1 Conductors and children as terminal tiles, one frame for each project, wires from Tổng; dragged, stretched and folded, and kept so. Criterion: `vitest run test/boardCanvasTiles.test.ts` → exit 0, new tests red first
+- [x] 6.2 Colours, thin top bar with the zoom, bar of tools at the foot. Criterion: `responsive-check.ts` → exit 0, pictures compared with Templum's
+- [ ] 6.3 Installed and looked at with the user's own projects

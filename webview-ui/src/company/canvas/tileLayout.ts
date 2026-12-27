@@ -23,6 +23,8 @@ export interface Moved {
   dy: number;
   dw: number;
   dh: number;
+  /** Only its bar is drawn. */
+  folded?: boolean;
 }
 export type MovedTiles = Readonly<Record<string, Moved>>;
 
@@ -52,6 +54,9 @@ const WIDTH = 480;
 const HEAD = { width: WIDTH, height: 380 };
 const LEAD = { width: WIDTH, height: 300 };
 const WORKER = { width: WIDTH, height: 244 };
+/** The height of a folded tile: its bar and the border. */
+const BAR = 36;
+export const STILL: Moved = { dx: 0, dy: 0, dw: 0, dh: 0 };
 export const TILE_LEAST = { width: 280, height: 140 };
 const GAP = 24;
 /** Between a conductor and its workers, and between the head and the frames. */
@@ -231,7 +236,7 @@ export function moveTiles(layout: TileLayout, moved: MovedTiles): TileLayout {
       x: box.x + (own?.dx ?? 0) + (frame?.dx ?? 0),
       y: box.y + (own?.dy ?? 0) + (frame?.dy ?? 0),
       width: Math.max(TILE_LEAST.width, box.width + (own?.dw ?? 0)),
-      height: Math.max(TILE_LEAST.height, box.height + (own?.dh ?? 0)),
+      height: own?.folded ? BAR : Math.max(TILE_LEAST.height, box.height + (own?.dh ?? 0)),
     });
   }
   const frames = layout.frames.map((one) => ({

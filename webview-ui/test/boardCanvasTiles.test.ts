@@ -68,6 +68,12 @@ describe('terminals on the canvas', () => {
     expect(all.items.get('w1')!.x).toBe(box('w1').x + 100);
     expect(all.items.get('s1')).toEqual(box('s1'));
   });
+  it('fold to their bar and come back as large as they were', () => {
+    const at = { dx: 0, dy: 0, dw: 40, dh: 60 };
+    const folded = moveTiles(layout, { s1: { ...at, folded: true } }).items.get('s1')!;
+    expect(folded.height).toBeLessThan(50);
+    expect(moveTiles(layout, { s1: at }).items.get('s1')!.height).toBe(box('s1').height + 60);
+  });
   it('stay where they were left, and a broken memory is let go', () => {
     const at = { dx: 1, dy: 2, dw: 0, dh: 0 };
     const kept = parseCanvasPrefs(JSON.stringify({ moved: { a: at, b: { dx: 'x' } } }));
@@ -97,7 +103,7 @@ describe('what a terminal shows', () => {
     jobs: [work()],
     ...over,
   });
-  const show = (orchestra: Orchestra, jobId?: string, readOnly = false) => {
+  const show = (orchestra: Orchestra, jobId?: string, readOnly = false, folded = false) => {
     const item = conductorItem(orchestra, null);
     const child = item.children[0];
     const face = jobId && child.kind === 'face' ? child.face : item.face;
@@ -106,6 +112,8 @@ describe('what a terminal shows', () => {
       orchestra,
       box: { x: 0, y: 0, width: 480, height: 300 },
       readOnly,
+      folded,
+      onFold: () => {},
       follow: false,
       onOpen: () => {},
       onHalt: () => {},
@@ -141,6 +149,13 @@ describe('what a terminal shows', () => {
     expect(show(conductor({ jobs: [work({ state: 'done', proofs })] }), 'j1')).toContain(
       'npm test',
     );
+  });
+  it('draws nothing but its bar when folded, and still says that it asks', () => {
+    const jobs = [work({ state: 'wait', consent: 'orch/a', tail: ['Đọc gia.ts'] })];
+    const html = show(conductor({ jobs }), 'j1', false, true);
+    expect(html).not.toContain('Đọc gia.ts');
+    expect(html).not.toContain('Cho đẩy');
+    expect(html).toContain('data-asks="true"');
   });
   it('takes no words on a shared link', () => {
     expect(show(conductor(), undefined, true)).not.toContain('<input');

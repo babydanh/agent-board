@@ -41,6 +41,9 @@ interface Props {
   orchestra: Orchestra;
   box: Box;
   readOnly: boolean;
+  /** Only its bar is drawn; it works on. */
+  folded: boolean;
+  onFold: () => void;
   /** Its log is read as it is written. */
   follow: boolean;
   onOpen: (face: CanvasFace) => void;
@@ -198,12 +201,20 @@ function Where({
 
 /** The functions are new at every render of the canvas, yet always do the same for one tile. */
 function sameTile(a: Props, b: Props): boolean {
-  const still = { onOpen: null, onHalt: null, onToggle: null, onAct: null, onGrab: null };
+  const still = {
+    onFold: null,
+    onOpen: null,
+    onHalt: null,
+    onToggle: null,
+    onAct: null,
+    onGrab: null,
+  };
   return sameValue({ ...a, ...still }, { ...b, ...still });
 }
 
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
+  const { folded, onFold } = props;
   const { job } = face;
   const [trouble, setTrouble] = useState('');
   const act = async (action: ChildAction) => setTrouble(await onAct(action));
@@ -227,6 +238,7 @@ export const Tile = memo(function Tile(props: Props) {
       data-head={face.head}
       data-asks={job?.consent !== undefined || face.mood === 'waiting'}
       data-selected={face.selected}
+      data-folded={folded}
     >
       <header onPointerDown={(event) => onGrab(event, key, 'move')}>
         <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
@@ -259,6 +271,14 @@ export const Tile = memo(function Tile(props: Props) {
           )}
           <button
             type="button"
+            title={folded ? 'Hiện lại' : 'Thu gọn'}
+            aria-expanded={!folded}
+            onClick={onFold}
+          >
+            <Icon name={folded ? 'chevron-down' : 'chevron-up'} />
+          </button>
+          <button
+            type="button"
             title="Mở rộng"
             aria-label={`Mở ${face.name}`}
             onClick={() => onOpen(face)}
@@ -267,35 +287,39 @@ export const Tile = memo(function Tile(props: Props) {
           </button>
         </span>
       </header>
-      {/* Newest at the bottom, and it stays there as lines come. Not read out: many print at once. */}
-      <div
-        className="cv-tile-text"
-        role="log"
-        aria-live="off"
-        aria-label={`Chữ của ${face.name}`}
-        tabIndex={0}
-      >
-        <div>
-          {job ? (
-            <Log id={orchestra.id} job={job} follow={follow} />
-          ) : (
-            <Talk orchestra={orchestra} />
+      {!folded && (
+        <>
+          {/* Newest at the bottom, and it stays there as lines come. Not read out: many print at once. */}
+          <div
+            className="cv-tile-text"
+            role="log"
+            aria-live="off"
+            aria-label={`Chữ của ${face.name}`}
+            tabIndex={0}
+          >
+            <div>
+              {job ? (
+                <Log id={orchestra.id} job={job} follow={follow} />
+              ) : (
+                <Talk orchestra={orchestra} />
+              )}
+              {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
+            </div>
+          </div>
+          {job && <Proof job={job} />}
+          {trouble && (
+            <p className="cv-tile-trouble" role="alert">
+              {trouble}
+            </p>
           )}
-          {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
-        </div>
-      </div>
-      {job && <Proof job={job} />}
-      {trouble && (
-        <p className="cv-tile-trouble" role="alert">
-          {trouble}
-        </p>
+          {!readOnly && <Foot orchestra={orchestra} job={job} name={face.name} />}
+          <span
+            className="cv-tile-grip"
+            aria-hidden="true"
+            onPointerDown={(event) => onGrab(event, key, 'size')}
+          />
+        </>
       )}
-      {!readOnly && <Foot orchestra={orchestra} job={job} name={face.name} />}
-      <span
-        className="cv-tile-grip"
-        aria-hidden="true"
-        onPointerDown={(event) => onGrab(event, key, 'size')}
-      />
     </section>
   );
 }, sameTile);

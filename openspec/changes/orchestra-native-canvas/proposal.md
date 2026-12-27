@@ -1,5 +1,8 @@
 # Orchestra on a native canvas (Templum)
 
+> 2026-12-27: the user stopped the fork as an app. The work goes on in the Orchestra window (Tauri), whose canvas
+> now looks and moves like Templum's (group 6 of the tasks). What was added to the engine for 4.3 to 4.9 stays.
+
 ## Why
 
 The page inside the Tauri app costs too much: with the window open the app used 40-98% of a core and about

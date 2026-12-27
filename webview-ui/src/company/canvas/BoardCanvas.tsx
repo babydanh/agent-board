@@ -61,6 +61,7 @@ import {
   layoutTiles,
   type MovedTiles,
   moveTiles,
+  STILL,
   type TileLayout,
 } from './tileLayout.js';
 import { followedKeys, wallCards } from './wallCards.js';
@@ -397,7 +398,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     if (event.button !== 0 || (event.target as Element).closest('button')) return;
     // Else the ground would be dragged along.
     event.stopPropagation();
-    const was = moved[key] ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
+    const was = moved[key] ?? STILL;
     const from = { x: event.clientX, y: event.clientY };
     const over = new AbortController();
     let next: MovedTiles | null = null;
@@ -516,6 +517,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
           box={box}
           readOnly={props.readOnly}
           follow={job !== undefined && k >= TINY && followed.has(draftKey(conductor.id, job.id))}
+          folded={moved[item.key]?.folded === true}
+          onFold={() => {
+            const was = moved[item.key] ?? STILL;
+            onMoved({ ...moved, [item.key]: { ...was, folded: !was.folded } });
+          }}
           onOpen={openFace}
           onHalt={() => props.onHalt(conductor.id)}
           onToggle={() => props.onFold(item.face.id)}
