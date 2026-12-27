@@ -70,7 +70,10 @@ export type FeatureName =
   | 'share'
   | 'desktop'
   | 'rules'
-  | 'notes';
+  | 'notes'
+  | 'habit'
+  | 'routines'
+  | 'proofs';
 
 /**
  * The registry. A feature lives in `./<name>/` and takes its places here, on its own lines only;
@@ -120,6 +123,12 @@ export const FEATURES: Record<FeatureName, FeatureSlots> = {
   rules: { conductorTab: { label: 'Cấm', load: () => import('./rules/Tab.js') } },
 
   notes: { conductorTab: { label: 'Sổ nhớ', load: () => import('./notes/Tab.js') } },
+
+  habit: { conductorTab: { label: 'Sửa nếp', load: () => import('./habit/Tab.js') } },
+
+  routines: { conductorTab: { label: 'Việc lặp', load: () => import('./routines/Tab.js') } },
+
+  proofs: { jobTab: { label: 'Bằng chứng', load: () => import('./proofs/Tab.js') } },
 
   // F12
   desktop: {

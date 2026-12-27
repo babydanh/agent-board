@@ -1290,6 +1290,30 @@ input[type='checkbox'] {
   overflow-wrap: anywhere;
 }
 
+.pane .add {
+  color: var(--ok);
+}
+.pane .del {
+  color: var(--bad);
+}
+.pane ul,
+.pane ol,
+.pane li,
+ol.pane {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  list-style: none;
+}
+.pane ul,
+.pane ol {
+  padding: 0;
+}
+.pane .alone {
+  display: flex;
+  align-items: center;
+}
+
 /* A window over the page: search, the sessions elsewhere. */
 .pop {
   position: absolute;

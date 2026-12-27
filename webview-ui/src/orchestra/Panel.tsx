@@ -21,6 +21,7 @@ import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
 import { draftKey } from './client.js';
 import { LOOKS } from './constants.js';
+import { HabitCard } from './habit/HabitCard.js';
 import { type PanelTarget, useClient, useCommand, useOrchestra } from './hooks.js';
 import { Icon } from './Icon.js';
 import { MessageForm } from './MessageForm.js';
@@ -134,6 +135,7 @@ interface ChatProps {
 }
 
 function Chat({ orchestra: o, onOpen }: ChatProps) {
+  const readOnly = useOrchestra((s) => s.readOnly);
   const follow = useFollow(o);
   const jobs = new Map(o.jobs.map((job) => [job.id, job]));
   return (
@@ -151,6 +153,7 @@ function Chat({ orchestra: o, onOpen }: ChatProps) {
         />
       ))}
       {o.ask && <Ask key={o.ask.id} orchestraId={o.id} ask={o.ask} />}
+      {o.habit && !readOnly && <HabitCard key={o.habit.name} id={o.id} habit={o.habit} />}
     </div>
   );
 }

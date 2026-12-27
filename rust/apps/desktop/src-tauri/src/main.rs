@@ -51,11 +51,13 @@ fn main() {
                 PermissionResponse::Deny
             }
         })
-        .on_window_event(|_window, _event| {
+        .on_window_event(|window, event| {
             #[cfg(windows)]
-            if matches!(_event, tauri::WindowEvent::Resized(_)) {
-                memory::follow(_window);
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                memory::follow(window);
             }
+            #[cfg(not(windows))]
+            let _ = (window, event);
         })
         .manage(server::Server::default())
         .setup(|app| {
