@@ -40,6 +40,10 @@ export function lastAsked(orchestra: Orchestra): string | undefined {
     .at(-1);
 }
 
+/** A worker with nothing to do: it stays, with what it knows, until it is given work or removed. */
+export const atRest = ({ role, state, ask, screen, queued }: Orchestra): boolean =>
+  role === 'worker' && state === 'idle' && !ask && !screen && !queued;
+
 /** Its last word is the user's and it is at something: the words are there and wait to be read. */
 export function isUnread({ chat, steps, state }: Orchestra): boolean {
   const last = chat.at(-1);

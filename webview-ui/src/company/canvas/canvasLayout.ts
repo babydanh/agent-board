@@ -26,6 +26,8 @@ export interface LayoutItem {
   gate?: string;
   /** Another session of its parent's folder, which its parent does not direct. */
   peer?: boolean;
+  /** A worker with nothing to do: it is drawn low. */
+  rests?: boolean;
 }
 
 /** The ground behind the children of one machine, with its name. */

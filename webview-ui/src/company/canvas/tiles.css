@@ -506,6 +506,12 @@
 .cv-tile[data-wide='true'] .cv-out {
   max-height: 480px;
 }
+.cv-tile-tools .cv-tile-undo {
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
 .cv-tile-tools .cv-tile-opens {
   white-space: nowrap;
 }
@@ -867,4 +873,41 @@
 .cv-tile-cmd > p button {
   cursor: pointer;
   color: var(--color-accent);
+}
+
+/* A worker with nothing to do: it is there, with what it knows, and asks for no look. */
+.cv-tile[data-rest='true'] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--color-raised) 55%, var(--color-bg));
+  box-shadow: none;
+}
+.cv-tile[data-rest='true'] .cv-tile-text {
+  color: var(--color-text-secondary);
+}
+/* Ten seconds to take it back: what is left of them runs along the top. */
+.cv-tile[data-leaving='true'] > :not(header) {
+  opacity: 0.35;
+}
+.cv-tile[data-leaving='true'] .cv-tile-tools {
+  opacity: 1;
+}
+.cv-tile[data-leaving='true']::after {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  height: 3px;
+  background: var(--color-accent);
+  content: '';
+  transform-origin: left;
+  animation: cv-tile-leaves 10s linear forwards;
+}
+@keyframes cv-tile-leaves {
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-tile[data-leaving='true']::after {
+    animation-timing-function: steps(5);
+  }
 }

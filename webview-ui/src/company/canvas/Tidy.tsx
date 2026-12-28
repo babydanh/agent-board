@@ -10,6 +10,7 @@ import type { OrchestraClient } from '../../orchestra/client.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { CloudKept } from './CloudKept.js';
+import { CrewTidy } from './CrewTidy.js';
 import { Dialog } from './Dialog.js';
 import { QuietSessions } from './QuietSessions.js';
 import { whenOpen } from './signIn.js';
@@ -67,7 +68,7 @@ function useTidy(client: OrchestraClient) {
     const stayed = kept.length === 0 ? '' : ` Giữ lại ${kept.length}: ${kept[0].reason}.`;
     await load(`Đã dọn ${removed.length}.${stayed}`);
   };
-  return { ...state, toggle, remove };
+  return { ...state, toggle, remove, reload: () => load('') };
 }
 
 /** Asked again when the line is back, like the lists beside it. */
@@ -111,7 +112,7 @@ function Row({ item, children }: { item: OrchestraLeftover; children?: React.Rea
 }
 
 export function Tidy({ client, running, onClose }: Props) {
-  const { items, spared, busy, message, toggle, remove } = useTidy(client);
+  const { items, spared, busy, message, toggle, remove, reload } = useTidy(client);
   const { removable, kept } = splitLeftovers(items ?? []);
   const chosen = removable.filter((item) => !spared.has(item.path));
   const cloud = useCloudKept(client);
@@ -146,6 +147,7 @@ export function Tidy({ client, running, onClose }: Props) {
           </ul>
         </section>
       )}
+      <CrewTidy client={client} onDone={() => void reload()} />
       <CloudKept items={cloud.items ?? []} />
       {cloud.trouble && <p role="alert">{cloud.trouble}</p>}
       <QuietSessions client={client} />

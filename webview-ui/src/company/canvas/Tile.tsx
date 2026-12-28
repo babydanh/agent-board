@@ -34,9 +34,10 @@ import { reasonOf, stateWords } from './jobWords.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
+import { removingOf } from './removing.js';
 import { Parts, Rich } from './Rich.js';
 import { partsOf } from './richLines.js';
-import { isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
+import { atRest, isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
 import { TraceOutput } from './TraceOutput.js';
@@ -394,6 +395,14 @@ function useScreen(orchestra: Orchestra, live: boolean) {
   return { seen, opening, refused, ask, leave };
 }
 
+/** A worker on its way out, and how it is sent there and taken back. */
+function useRemoving(id: string) {
+  const removing = removingOf(useClient());
+  const read = () => removing.getState()[id];
+  const leaving = useSyncExternalStore(removing.subscribe, read, read);
+  return { ...leaving, start: () => removing.start(id), undo: () => removing.undo(id) };
+}
+
 /** What it is and what it was last asked, under its bar. */
 function What({ face, orchestra, role }: Pick<Props, 'face' | 'orchestra'> & { role: Role }) {
   const asked = lastAsked(orchestra);
@@ -438,6 +447,12 @@ export const Tile = memo(function Tile(props: Props) {
     orchestra.state === 'asking' &&
     !orchestra.ask &&
     !orchestra.plan;
+  const leave = useRemoving(orchestra.id);
+  // Its files and its branch stay. One that works is stopped first.
+  const goes = !job && !readOnly && role === 'worker';
+  const leaving = goes && leave.waits === true;
+  const atWork = orchestra.state === 'running' || orchestra.state === 'asking';
+  const said = trouble || screen.refused || (goes && leave.error);
   const inCmd = screen.seen || screen.opening;
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Large, it is there to be worked in.
@@ -481,6 +496,8 @@ export const Tile = memo(function Tile(props: Props) {
       data-folded={folded}
       data-project={!framed && !job && !face.head}
       data-wide={wide}
+      data-rest={!job && atRest(orchestra)}
+      data-leaving={leaving}
     >
       <header
         onDoubleClick={(event) => {
@@ -498,6 +515,21 @@ export const Tile = memo(function Tile(props: Props) {
         )}
         <Where face={face} orchestra={orchestra} job={job} />
         <span className="cv-tile-tools">
+          {leaving && (
+            <button type="button" className="cv-tile-undo" onClick={leave.undo}>
+              Hoàn tác
+            </button>
+          )}
+          {goes && !leaving && !atWork && (
+            <button
+              type="button"
+              title="Gỡ thợ, tệp và nhánh vẫn còn"
+              aria-label={`Gỡ ${face.name}`}
+              onClick={leave.start}
+            >
+              <Icon name="trash" />
+            </button>
+          )}
           {face.branch !== undefined && (
             <button type="button" aria-expanded={face.branch.open} onClick={onToggle}>
               {face.branch.count} thợ
@@ -617,9 +649,9 @@ export const Tile = memo(function Tile(props: Props) {
             <div className="cv-tile-cover" />
           </div>
           {job && <Proof job={job} />}
-          {(trouble || screen.refused) && (
+          {said && (
             <p className="cv-tile-trouble" role="alert">
-              {trouble || screen.refused}
+              {said}
             </p>
           )}
           {!readOnly && (!screen.seen || orchestra.ask) && (

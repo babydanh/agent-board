@@ -18,6 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 mod beside;
+mod crew;
 mod desk;
 mod habits;
 mod moving;
@@ -27,6 +28,7 @@ mod routines;
 mod traces;
 mod tree;
 
+pub use self::crew::Member;
 pub use self::desk::PAGES;
 pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};

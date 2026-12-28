@@ -1,5 +1,6 @@
 //! Clean-up: the worktrees sessions left behind, and the removal of those that may go.
 
+mod crew;
 pub(super) mod quiet;
 mod tidy_git;
 
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pa_orchestra::contract::tidy::{
-    KeptPath, Leftover, LeftoverState, List, Remove, Removed, Sleep,
+    Crew, KeptPath, Leftover, LeftoverState, List, Remove, Removed, Sleep,
 };
 use pa_orchestra::wire::JobState;
 use pa_orchestra::{Made, repository};
@@ -250,6 +251,11 @@ impl Cleanup {
                 let Remove { paths } = request.params()?;
                 let _one = self.removing.lock().await;
                 data(remove(&self.records(), &paths).await)
+            }
+            "tidy.crew" => {
+                let Crew { id, go } = request.params()?;
+                let _one = self.removing.lock().await;
+                data(crew::tidy(&self.context.service, id.as_deref(), go).await)
             }
             _ => Err(UNKNOWN_COMMAND.to_owned()),
         }

@@ -81,10 +81,12 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 6. Keep and remove
 
-- [ ] 6.1 Placeholder card at rest; bin in the tile header; undo 10 s; "Dọn thợ đã xong" (D10). Never removes a worktree with uncommitted or unmerged work. Check: cargo and vitest → exit 0
+- [x] 6.1 Placeholder card at rest; bin in the tile header; undo 10 s; "Dọn thợ đã xong" (D10). Never removes a worktree with uncommitted or unmerged work. Check: cargo and vitest → exit 0
   - Files: `conductor.rs`, `service/tree.rs`, mới `pa-server/src/orchestra/cleanup/crew.rs`, `canvas/{Tile.tsx,Tidy.tsx,removing.ts}`
   - Giao: `tidy.crew`; gỡ chờ 10 giây ở trang rồi mới gửi `remove`: trang đóng giữa chừng thì không gỡ gì
   - Test: `tests/crew.rs`, `boardCanvasCrew.test.ts` (TC-CREW-01…)
+  - Kết quả: vitest 2376 xanh → 0 (TC-CREW-01…03: 9); `cargo test -p pa-server --lib cleanup` → 0 (7 xanh), `--test orchestra_crew` → 0; tsc, eslint, fmt, clippy (`pa-orchestra`, `pa-server`) → 0; cả bộ cargo 914 xanh, 5 đỏ đúng danh sách của bản gốc
+  - Tệp thật: `service/crew.rs`, `cleanup/crew.rs`, `tests/orchestra_crew.rs`, `canvas/{removing.ts,CrewTidy.tsx,Tile.tsx,tileLayout.ts}`
 
 ## 7. Proof
 

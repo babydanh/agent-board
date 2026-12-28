@@ -72,6 +72,8 @@ const WIDTH = 460;
 const HEAD = { width: 600, height: 340 };
 const LEAD = { width: WIDTH, height: 520 };
 const WORKER = { width: WIDTH, height: 270 };
+/** What it was asked, the end of what it said, and the box to write to it. */
+const RESTING = { width: WIDTH, height: 168 };
 /** The height of a folded tile: its bar and the border. */
 const BAR = 36;
 export const UNTOUCHED: Moved = { dw: 0, dh: 0 };
@@ -125,7 +127,7 @@ function clearOf(box: Box, standing: readonly Box[]): Box {
 function sizeOf(item: LayoutItem, depth: number): Size {
   const lead = item.size === 'lead';
   if (!lead && !['child', 'live', 'ask'].includes(item.size)) return SIZES[item.size];
-  const { height } = lead && depth === 0 ? LEAD : WORKER;
+  const { height } = item.rests ? RESTING : lead && depth === 0 ? LEAD : WORKER;
   return { width: WIDTH - depth * INDENT, height };
 }
 
