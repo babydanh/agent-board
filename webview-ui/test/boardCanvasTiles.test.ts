@@ -131,11 +131,12 @@ describe('what a terminal shows', () => {
     return renderToStaticMarkup(createElement(ClientContext, { value: connect([]).client }, tile));
   };
 
-  it('is where work is given to a conductor nobody has talked to yet, its shell one press away', () => {
+  it('is one terminal that is the conductor itself: no empty shell to type in by mistake', () => {
     const html = show(conductor({ chat: [], jobs: [] }));
-    expect(html).not.toContain('cmd của');
-    expect(html).toContain('<button type="button" aria-pressed="false">cmd</button>');
-    expect(html).toContain('<button type="button" aria-pressed="true">chat</button>');
+    expect(html).not.toContain('cmd');
+    expect(html).not.toContain('>chat<');
+    expect(html).not.toContain('>Gửi<');
+    expect(html).toContain('data-prompt="true"');
     expect(html).toContain('placeholder="Giao việc…"');
     expect(show(conductor())).toContain('placeholder="Nhắn…"');
   });

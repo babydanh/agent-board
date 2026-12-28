@@ -143,16 +143,23 @@ interface WriteProps {
   jobId?: string;
   name: string;
   placeholder: string;
+  /** Typed as in a terminal: a prompt before it, sent with Enter. */
+  prompt: boolean;
   /** The answer is in the talk, not in the shell. */
   onSent: () => void;
 }
 
-function WriteBox({ id, jobId, name, placeholder, onSent }: WriteProps) {
+function WriteBox({ id, jobId, name, placeholder, prompt, onSent }: WriteProps) {
   const client = useClient();
   const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
   return (
     <form
       className="cv-tile-say"
+      data-prompt={prompt}
+      onMouseDown={(event) => {
+        // The ground around the prompt must not take the caret away from it.
+        if (prompt && !(event.target as Element).closest('input')) event.preventDefault();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         client.sendDraft(id, jobId);
@@ -167,9 +174,11 @@ function WriteBox({ id, jobId, name, placeholder, onSent }: WriteProps) {
         autoComplete="off"
         onChange={(event) => client.setDraft(id, jobId, event.target.value)}
       />
-      <button type="submit" disabled={draft?.busy}>
-        Gửi
-      </button>
+      {!prompt && (
+        <button type="submit" disabled={draft?.busy}>
+          Gửi
+        </button>
+      )}
       {draft?.error && <p role="alert">{draft.error}</p>}
     </form>
   );
@@ -199,7 +208,7 @@ function Foot({
     );
   if (asked) return <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>;
   const placeholder = !job && orchestra.chat.length === 0 ? 'Giao việc…' : 'Nhắn…';
-  return <WriteBox id={id} jobId={job?.id} {...{ name, placeholder, onSent }} />;
+  return <WriteBox id={id} jobId={job?.id} prompt={!job} {...{ name, placeholder, onSent }} />;
 }
 
 function Where({
@@ -252,9 +261,10 @@ export const Tile = memo(function Tile(props: Props) {
   const again = job && (job.state === 'failed' || job.state === 'stopped');
   const stops = job ? !again && job.state !== 'done' : busy;
   const key = face.id;
-  // A shell opens only when it is asked for: each takes memory, and a program started in it is not
-  // the conductor.
-  const view = readOnly ? 'talk' : (picked ?? 'talk');
+  // A job's shell opens only when it is asked for: each takes memory. A conductor has none here: what
+  // is typed in its tile goes to the conductor. The shell of its folder is in the panel.
+  const shells = job !== undefined && !readOnly;
+  const view = shells ? (picked ?? 'talk') : 'talk';
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Anywhere on it takes hold of it; the one typed in is held by its bar, its text is marked.
   const press = (event: PointerEvent) => {
@@ -275,6 +285,7 @@ export const Tile = memo(function Tile(props: Props) {
     <section
       ref={root}
       className="cv-tile"
+      data-terminal={!job}
       style={style}
       onPointerDown={press}
       aria-label={[face.name, face.stateLabel].join(', ')}
@@ -292,7 +303,7 @@ export const Tile = memo(function Tile(props: Props) {
           </>
         )}
         <Where face={face} orchestra={orchestra} job={job} />
-        {!readOnly && !folded && (
+        {shells && !folded && (
           <span className="cv-tile-views" role="group" aria-label="Xem">
             {VIEWS.map((one) => (
               <button
@@ -301,7 +312,7 @@ export const Tile = memo(function Tile(props: Props) {
                 aria-pressed={view === one}
                 onClick={() => setPicked(one)}
               >
-                {one === 'cmd' ? 'cmd' : job ? 'log' : 'chat'}
+                {one === 'cmd' ? 'cmd' : 'log'}
               </button>
             ))}
           </span>
@@ -362,6 +373,9 @@ export const Tile = memo(function Tile(props: Props) {
                 aria-live="off"
                 aria-label={`Chữ của ${face.name}`}
                 tabIndex={0}
+                onClick={() => {
+                  if (!job && window.getSelection()?.isCollapsed !== false) type();
+                }}
               >
                 <div>
                   {job ? (

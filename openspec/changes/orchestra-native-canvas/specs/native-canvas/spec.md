@@ -55,19 +55,19 @@ only after a clean run by hand.
 - **WHEN** a routine that runs alone fails
 - **THEN** it stops running alone until it has run clean by hand again
 
-### Requirement: A tile holds a real shell
+### Requirement: The tile of a conductor is the conductor
 
-The tile of a conductor SHALL show the talk with it until the user asks for the shell, and SHALL then show a running shell of its project's folder that is typed in on the canvas. A message sent from the tile SHALL bring the talk back.
+The tile of a conductor SHALL be one terminal: the talk with it, and a prompt below it. What is typed there SHALL go to the conductor, and a press anywhere in the tile SHALL lead to the prompt. The tile SHALL offer no shell of its own; the shell of the project's folder SHALL be in the panel beside the canvas.
 
 #### Scenario: Giving the first work
 
 - **WHEN** nobody has talked to a conductor yet
 - **THEN** its tile says where to give it work and no shell runs
 
-#### Scenario: Typing a command on the canvas
+#### Scenario: Typing on the canvas
 
-- **WHEN** the user chooses cmd in the tile of a conductor and types a command
-- **THEN** the command runs in the folder of that project and its output shows in the tile
+- **WHEN** the user presses the black ground of a conductor's tile, types and presses Enter
+- **THEN** the words stand in the talk and the conductor gets them
 
 ### Requirement: The panel tells what goes on
 

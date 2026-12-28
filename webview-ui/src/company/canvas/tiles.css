@@ -494,6 +494,42 @@
   margin: 0;
   padding: 4px 4px 2px;
 }
+/* A conductor is one black terminal: the talk, and the line one types on below it. */
+.cv-tile[data-terminal='true'] .cv-tile-text {
+  margin: 0 6px;
+  padding: 8px 10px 0;
+  border-radius: 7px 7px 0 0;
+  background: var(--color-well);
+}
+/* The prompt follows the last line, as in a terminal, and the ground below it is its own. */
+.cv-tile[data-terminal='true'] .cv-tile-body {
+  flex: 0 1 auto;
+}
+.cv-tile-say[data-prompt='true'] {
+  flex: 1 0 34px;
+  align-content: flex-start;
+  align-items: center;
+  cursor: text;
+  margin-top: 0;
+  border: 0;
+  border-radius: 0 0 7px 7px;
+  background: var(--color-well);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+}
+.cv-tile-say[data-prompt='true']::before {
+  content: '›';
+  padding-left: 10px;
+  color: var(--color-accent);
+  font-weight: 700;
+}
+.cv-tile-say[data-prompt='true'] input {
+  padding-left: 8px;
+  font-family: inherit;
+}
+/* The caret and the edge of the tile tell where one types. */
+.cv-tile-say[data-prompt='true'] input:focus-visible {
+  outline: none;
+}
 .cv-tile-grip {
   position: absolute;
   right: 0;
