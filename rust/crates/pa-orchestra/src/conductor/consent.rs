@@ -402,7 +402,9 @@ impl Conductor {
             let mut placed = remote.iter().filter(|(job_id, ..)| job_id == id);
             placed.any(|(_, machine, _)| !machine.is_empty())
         };
-        let is_here = |id: &str| !is_below(id) && !away(id);
+        // The head does nothing itself: what found no project is told apart, as failed.
+        let lead = self.is_lead();
+        let is_here = |id: &str| !lead && !is_below(id) && !away(id);
         let quoted = |wanted: &dyn Fn(&str) -> bool| {
             let parts = plan.parts.iter().filter(|part| wanted(&part.job_id));
             let names: Vec<String> = parts.map(|part| format!("\"{}\"", part.title)).collect();

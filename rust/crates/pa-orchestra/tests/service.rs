@@ -1446,6 +1446,73 @@ async fn one_press_at_the_head_runs_through_a_project_to_its_worker_and_back() {
     lab.end().await;
 }
 
+impl Lab {
+    async fn head(&self) -> String {
+        self.service
+            .keep_head(self.root.join("tổng"))
+            .await
+            .unwrap();
+        let all = self.service.orchestras();
+        all.iter().find(|o| o.role.is_some()).unwrap().id.clone()
+    }
+}
+
+/// TC-HEAD-01: the head often calls a project by its folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_is_found_by_the_name_of_its_folder_too() {
+    let lab = Lab::new(LONG).await;
+    let head = lab.head().await;
+    let folder = lab.project().replace('\\', "/");
+    let named = folder.rsplit('/').next().unwrap().to_uppercase();
+    lab.tell(&head, planning(&named, "ECHO xong màn hình"))
+        .await;
+    lab.press(&head).await;
+    lab.all("the report at the head", |all| {
+        reported(all, &head, "xong màn hình")
+    })
+    .await;
+    lab.end().await;
+}
+
+/// TC-HEAD-02: nothing waits for ever for a project that is not there; the head is told the names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_for_no_project_fails_at_once_and_names_those_there_are() {
+    let lab = Lab::new(LONG).await;
+    let head = lab.head().await;
+    lab.tell(&head, planning("Không có", "ECHO một")).await;
+    lab.press(&head).await;
+    let all = lab
+        .all("the failed part", |all| {
+            let head = all.iter().find(|o| o.id == head).unwrap();
+            head.jobs.iter().any(|job| job.state == JobState::Failed)
+        })
+        .await;
+    let head = all.iter().find(|o| o.id == head).unwrap();
+    let why = head.jobs[0].error.as_deref().unwrap();
+    assert!(why.contains("Không có") && why.contains("Cáo"), "{why}");
+    lab.end().await;
+}
+
+/// TC-HEAD-03: what every project does now lies beside the head, to be read at any time.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_head_can_read_how_every_project_is() {
+    let lab = Lab::new(LONG).await;
+    lab.head().await;
+    lab.tell("o1", "ECHO đã sửa đăng nhập".to_owned()).await;
+    let file = lab.root.join("tổng").join("projects.md");
+    let seen = async {
+        loop {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            if text.contains("đã sửa đăng nhập") && text.contains("## Cáo (rảnh)") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(LONG, seen).await.unwrap();
+    lab.end().await;
+}
+
 /// The card shows a short piece of the task; the one below gets every word of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_task_reaches_the_one_below_whole() {

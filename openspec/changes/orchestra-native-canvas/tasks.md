@@ -57,3 +57,4 @@
 - [x] 8.7 A wire goes straight into the side of a frame with a free way, and the name of a group stands on its head. Criterion: `vitest run test/boardCanvasTiles.test.ts` → exit 0, red first
 - [x] 8.8 A tile fills the window and goes back; a project of one tile has no frame around it. Criterion: `vitest run test/boardCanvasTiles.test.ts` → exit 0, red first
 - [x] 8.9 A tile grows and shrinks from every side and corner; the head is told which projects there are. Criterion: `vitest run test/boardCanvasTiles.test.ts`, `cargo test -p pa-orchestra --test service` → exit 0, red first
+- [x] 8.10 The head finds a project by its folder's name too, hears at once of a part for no project, and reads `projects.md` for how each one is; a terminal whose session was moved in is put right. Criterion: `cargo test -p pa-orchestra --test service`, `cargo test -p pa-os --test terminal` → exit 0, red first

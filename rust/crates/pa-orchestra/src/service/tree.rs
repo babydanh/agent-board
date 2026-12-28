@@ -130,8 +130,17 @@ fn below(
     let (lead, has_head) = (above.is_lead(), above.parent().is_some());
     let named = |c: &&Conductor| c.name().to_lowercase() == part.to.to_lowercase();
     if lead {
-        let mut projects = state.conductors.iter().filter(|c| c.parent() == Some(id));
-        return projects.find(named).map(|c| c.id().to_owned());
+        let projects = || state.conductors.iter().filter(|c| c.parent() == Some(id));
+        // The head may say the folder instead of the name.
+        let to = part.to.replace('\\', "/").to_lowercase();
+        let in_folder = |c: &&Conductor| {
+            let folder = c.folder().to_lowercase();
+            folder == to || folder.rsplit('/').next() == Some(to.as_str())
+        };
+        let found = projects()
+            .find(named)
+            .or_else(|| projects().find(in_folder));
+        return found.map(|c| c.id().to_owned());
     }
     // Three steps: a worker gives nothing further down, and without a head there are none.
     if !has_head || above.is_worker() {
@@ -175,7 +184,7 @@ impl Service {
     /// Takes back what is no longer wanted, takes reports up and starts what is due, until nothing
     /// more follows. `true` when anything did.
     pub(super) fn settle(self: &Arc<Self>, state: &mut State) -> bool {
-        let mut any = mark_elsewhere(state);
+        let mut any = mark_elsewhere(state) | refuse_unplaced(state);
         while self.step_down(state) || self.step_up(state) {
             any = true;
             mark_elsewhere(state);
@@ -300,6 +309,29 @@ impl Service {
         }
         did
     }
+}
+
+/// A part the head gave to no project there is can never start: it fails now, and the head hears why.
+fn refuse_unplaced(state: &mut State) -> bool {
+    let Some(at) = state.conductors.iter().position(Conductor::is_lead) else {
+        return false;
+    };
+    let lost = state.conductors[at].unplaced();
+    if lost.is_empty() {
+        return false;
+    }
+    let head = state.conductors[at].id();
+    let projects = state.conductors.iter().filter(|c| c.parent() == Some(head));
+    let names: Vec<&str> = projects.map(Conductor::name).collect();
+    let why = format!(
+        "Không có dự án nào mang tên ghi ở \"to\", nên phần này chưa được giao. Các dự án: {}. \
+         Ghi lại kế hoạch với đúng tên.",
+        names.join(", ")
+    );
+    for job in &lost {
+        state.conductors[at].reported(job, "App", &Err(why.clone()), now_ms());
+    }
+    true
 }
 
 /// Writes on each worker what it has on another machine.

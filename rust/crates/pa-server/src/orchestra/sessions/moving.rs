@@ -16,6 +16,7 @@ const BUSY: &str = "Cmd này đang làm, chờ nó xong lượt";
 const ASKS: &str = "Cmd này đang chờ bạn trả lời";
 const COMMAND: &str = "Còn lệnh đang chạy trong cmd này";
 const UNKNOWN: &str = "Chưa rõ cmd này đang làm gì";
+const MOVED: &str = "Phiên này đã chuyển vào Orchestra. Đóng khung này được rồi.";
 const REFUSED: &str = "Không đóng được cmd này";
 
 pub(super) fn state_of(status: &str, command: bool) -> OpenState {
@@ -97,7 +98,7 @@ impl Sessions {
         let Place::Claude(path) = listed.at else {
             return Err(ONLY_CLAUDE.to_owned());
         };
-        if !quiet::end(pid).await {
+        if !quiet::end(pid, MOVED).await {
             return Err(REFUSED.to_owned());
         }
         let lines = blocking(move || claude::conversation(&path)).await?;

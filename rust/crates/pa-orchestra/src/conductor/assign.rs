@@ -151,6 +151,18 @@ impl Conductor {
         }
     }
 
+    /// The pressed jobs that were given to no one below.
+    pub(crate) fn unplaced(&self) -> Vec<String> {
+        let planned = self.consent.pending().map(|plan| plan.parts.as_slice());
+        let planned = planned.unwrap_or_default();
+        let lost = self.jobs.iter().filter(|job| {
+            job.wire.state == JobState::Wait
+                && job.wire.to.is_none()
+                && !planned.iter().any(|part| part.job_id == job.wire.id)
+        });
+        lost.map(|job| job.wire.id.clone()).collect()
+    }
+
     /// The pressed jobs given below whose earlier ones are done, with what each is told.
     #[must_use]
     pub fn due_below(&self) -> Vec<Due> {

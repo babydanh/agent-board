@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 mod beside;
 mod habits;
 mod moving;
+mod overview;
 mod roles;
 mod routines;
 mod tree;
@@ -309,6 +310,7 @@ impl Service {
             tokio::spawn(keep_time(Arc::clone(&service))),
             tokio::spawn(keep_saved(Arc::clone(&service))),
             tokio::spawn(keep_awake(Arc::clone(&service))),
+            tokio::spawn(overview::keep(Arc::clone(&service))),
         ];
         *lock(&service.tasks) = tasks;
         // Reports of work the last run of the app cut off.

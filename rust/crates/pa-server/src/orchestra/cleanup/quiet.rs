@@ -24,6 +24,7 @@ const COMMAND: &str = "Đang có lệnh chạy";
 const UNKNOWN: &str = "Chưa rõ đang làm gì";
 const GONE: &str = "Không còn phiên này";
 const REFUSED: &str = "Không tắt được";
+const SLEPT: &str = "Orchestra đã tắt phiên này cho nhẹ máy. Mở lại: claude --resume";
 const NO_TABLE: &str = "Không đọc được danh sách tiến trình";
 
 /// One line of the process table. Its command line is looked at, never kept or shown.
@@ -222,8 +223,10 @@ pub(super) async fn list(context: &Context, now: i64) -> Result<Quiet, String> {
     })
 }
 
-/// Asks the program to end; its conversation is on disk and `--resume` goes on with it.
-pub(in crate::orchestra) async fn end(pid: u32) -> bool {
+/// Asks the program to end; its conversation is on disk and `--resume` goes on with it. `words` stay
+/// in its terminal.
+pub(in crate::orchestra) async fn end(pid: u32, words: &str) -> bool {
+    let terminal = pa_os::terminal::of(pid);
     let pid = pid.to_string();
     let mut command = if cfg!(windows) {
         let mut command = hidden("taskkill.exe");
@@ -236,7 +239,12 @@ pub(in crate::orchestra) async fn end(pid: u32) -> bool {
     };
     command.stdin(Stdio::null()).kill_on_drop(true);
     let done = tokio::time::timeout(ASK_TIMEOUT, command.output()).await;
-    done.is_ok_and(|out| out.is_ok_and(|out| out.status.success()))
+    let ended = done.is_ok_and(|out| out.is_ok_and(|out| out.status.success()));
+    if ended && let Some(terminal) = terminal {
+        // Only for the eye: the session has ended either way.
+        let _ = terminal.restore(words);
+    }
+    ended
 }
 
 /// Looks again at the press: a session that started working meanwhile is left alone.
@@ -251,7 +259,7 @@ pub(super) async fn sleep(context: &Context, ids: &[String], now: i64) -> Result
         let why = match one {
             None => Some(GONE.to_owned()),
             Some((_, session)) if session.reason.is_some() => session.reason.clone(),
-            Some((pid, _)) => (!end(*pid).await).then(|| REFUSED.to_owned()),
+            Some((pid, _)) => (!end(*pid, SLEPT).await).then(|| REFUSED.to_owned()),
         };
         match why {
             None => done.slept.push(id.clone()),
