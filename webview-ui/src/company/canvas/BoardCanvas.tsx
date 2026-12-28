@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -335,7 +336,14 @@ export function BoardCanvas(props: BoardCanvasProps) {
       items: group.items.map((item) => toLayout(item)),
     }));
     return narrow
-      ? { ...layoutCanvas(drawn, true), frames: [], links: [], kinds: new Map(), rows: [] }
+      ? {
+          ...layoutCanvas(drawn, true),
+          frames: [],
+          links: [],
+          kinds: new Map(),
+          origins: new Map(),
+          corner: { x: 0, y: 0 },
+        }
       : layoutTiles(drawn, moved);
   }, [groups, narrow, moved]);
   /** What the pointer holds and how far it took it. */
@@ -421,6 +429,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
     zoom.current = k;
   }, [k]);
   const { onMoved } = props;
+  // Something put left of all or above it moves the corner of the ground: what is seen stays.
+  const corner = useRef({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const was = corner.current;
+    corner.current = base.corner;
+    const [dx, dy] = [was.x - base.corner.x, was.y - base.corner.y];
+    if (held && (dx !== 0 || dy !== 0)) move({ type: 'pan', dx: dx * k, dy: dy * k });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a moved corner asks for it
+  }, [base.corner.x, base.corner.y]);
   // A tile is not drawn again for the moves of others, so what it was given knows only older ones.
   const places = useRef({ moved, base });
   useEffect(() => {
@@ -434,7 +451,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     const over = new AbortController();
     let next: Shift | null = null;
     let frame = 0;
-    const move = (at: PointerEvent) => {
+    const follow = (at: PointerEvent) => {
       const [across, down] = [at.clientX - from.x, at.clientY - from.y];
       if (next === null && Math.hypot(across, down) < DRAG_FROM) return;
       const [dx, dy] = [across / zoom.current, down / zoom.current];
@@ -453,11 +470,14 @@ export function BoardCanvas(props: BoardCanvasProps) {
       over.abort();
       cancelAnimationFrame(frame);
       const now = places.current;
-      if (next) onMoved((how === 'move' ? dropped : stretched)(now.base, now.moved, key, next));
-      else onPress?.();
+      if (next) {
+        // From here on the picture is the user's: a new fit would take the tile elsewhere.
+        move({ type: 'pan', dx: 0, dy: 0 });
+        onMoved((how === 'move' ? dropped : stretched)(now.base, now.moved, key, next));
+      } else onPress?.();
       setDragged(null);
     };
-    window.addEventListener('pointermove', move, { signal: over.signal });
+    window.addEventListener('pointermove', follow, { signal: over.signal });
     window.addEventListener('pointerup', drop, { signal: over.signal });
     window.addEventListener('pointercancel', drop, { signal: over.signal });
   };
@@ -470,10 +490,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
     () => new Map(props.orchestras.map((one) => [one.id, one])),
     [props.orchestras],
   );
+  // Told from the corner, which is not known yet when the page opens again.
+  const [left, top] = [x + base.corner.x * k, y + base.corner.y * k];
   useEffect(() => {
-    const timer = window.setTimeout(() => onCamera(held ? { x, y, k, narrow } : null), 300);
+    const kept = held ? { x: left, y: top, k, narrow } : null;
+    const timer = window.setTimeout(() => onCamera(kept), 300);
     return () => window.clearTimeout(timer);
-  }, [x, y, k, held, narrow, onCamera]);
+  }, [left, top, k, held, narrow, onCamera]);
   // One column and many share no places, nor do one project and all: the picture starts again.
   const place = `${narrow}:${props.project ?? ''}`;
   const shownPlace = useRef(place);

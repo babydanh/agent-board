@@ -6,8 +6,8 @@
 
 import type { Moved, MovedTiles } from './tileLayout.js';
 
-/** v3: a place and a zoom from before the tree read from top to bottom show another part of it. */
-const KEY = 'company.canvas.v3';
+/** v4: a place and a zoom from before the projects stood in one row show another part of it. */
+const KEY = 'company.canvas.v4';
 
 export interface CanvasPrefs {
   view: 'canvas' | 'kanban' | 'text';
@@ -20,7 +20,7 @@ export interface CanvasPrefs {
   notify: boolean;
   /** The conductors' panel stands at the side. */
   panel: boolean;
-  /** The terminals the user stretched, folded or put in order, by key. */
+  /** The terminals the user stretched, folded or put somewhere, by key. */
   moved: MovedTiles;
 }
 
@@ -37,7 +37,8 @@ export const DEFAULT_PREFS: CanvasPrefs = {
 
 function parseMoved(value: unknown): MovedTiles {
   if (typeof value !== 'object' || value === null) return {};
-  const known = (one: Partial<Moved> | null) => [one?.dw, one?.dh].every(Number.isFinite);
+  const known = (one: Partial<Moved> | null) =>
+    [one?.dw, one?.dh, one?.x ?? 0, one?.y ?? 0].every(Number.isFinite);
   return Object.fromEntries(Object.entries(value).filter(([, one]) => known(one)));
 }
 

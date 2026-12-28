@@ -58,16 +58,6 @@ describe('terminals on the canvas', () => {
     for (const [i, a] of layout.frames.entries())
       for (const b of layout.frames.slice(i + 1)) expect(apart(a.box, b.box)).toBe(true);
   });
-  it('fill the shape of a window, so the first look can be close', () => {
-    const many = ['a', 'b', 'c', 'd', 'e'].map((key) => lead(key));
-    const { width, height } = layoutTiles([
-      {
-        ...scene[0],
-        items: [lead('head', [lead('big', [job('x'), job('y'), job('z')]), ...many])],
-      },
-    ]);
-    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.62);
-  });
   it('TC-DOWN-01 read from top to bottom: the head, its projects, and the workers of each', () => {
     const middle = (one: Box) => one.x + one.width / 2;
     const row = layout.frames.map((one) => one.box);
@@ -91,37 +81,27 @@ describe('terminals on the canvas', () => {
     expect(spots[0][1]).toBe(0);
   });
 
-  it('TC-GRID-01 stand in straight columns and rows, whatever is in the frames', () => {
-    const many = ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => lead(key));
-    const mixed = layoutTiles([
-      { ...scene[0], items: [lead('head', [lead('big', [job('x')]), ...many])] },
+  it('TC-ROW-01 stand in one row, however many there are and whatever is in them', () => {
+    const many = Array.from({ length: 11 }, (_, i) => lead(`p${i}`));
+    const { frames } = layoutTiles([
+      { ...scene[0], items: [lead('head', [lead('big', ['x', 'y', 'z'].map(job)), ...many])] },
     ]);
-    const boxes = mixed.frames.map((one) => one.box);
-    const left = Math.min(...boxes.map((one) => one.x));
-    const step = 520;
-    for (const one of boxes) expect((one.x - left) % step).toBe(0);
-    const [big, a] = boxes;
-    expect(a.y).toBe(big.y);
+    const boxes = frames.map((one) => one.box);
+    expect(new Set(boxes.map((one) => one.y)).size).toBe(1);
+    const gaps = boxes.slice(1).map((one, i) => one.x - boxes[i].x - boxes[i].width);
+    expect(new Set(gaps)).toEqual(new Set([28]));
   });
 
-  it('TC-BIG-01 stand as wide as the window allows, so that each is seen large', () => {
-    const rest = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((key) => lead(key));
-    const sales = lead('sales', [{ ...lead('two'), peer: true }]);
-    const { width, height } = layoutTiles([
-      { ...scene[0], items: [lead('head', [sales, ...rest])] },
-    ]);
-    expect(Math.min(1840 / width, 850 / height)).toBeGreaterThan(0.68);
-  });
-
-  it('TC-PEER-01 have the other sessions of a project beside its conductor, without a wire', () => {
+  it('TC-PEER-01 have the other sessions of a project below its workers, without a wire', () => {
     const peer = { ...lead('two'), peer: true };
     const { items, frames, edges } = layoutTiles([
       { ...scene[0], items: [lead('head', [lead('one', [job('w'), peer]), lead('b')])] },
     ]);
     const [one, two] = [items.get('one')!, items.get('two')!];
-    expect(two.y).toBe(one.y);
-    expect(two.x).toBeGreaterThan(one.x + one.width);
-    expect(items.get('w')!.y).toBeGreaterThan(one.y + one.height);
+    const worker = items.get('w')!;
+    expect(two.x).toBe(one.x);
+    expect(worker.y).toBeGreaterThan(one.y + one.height);
+    expect(two.y).toBeGreaterThan(worker.y + worker.height);
     expect(frames.find((frame) => frame.lead === 'one')!.keys).toContain('two');
     expect(edges.some((edge) => edge.to === 'two')).toBe(false);
   });
@@ -184,29 +164,61 @@ describe('terminals on the canvas', () => {
     expect(large.get('s1')!.height).toBe(box('s1').height + 60);
     expect(large.get('s2')!.y).toBe(box('s2').y + 60);
   });
-  it('TC-DROP-01 change places where they are dropped, and all is in order again', () => {
-    const far = (from: Box, to: Box) => ({ ...STILL, dx: to.x - from.x, dy: to.y - from.y });
-    const [shop, , idle] = layout.frames.map((one) => one.box);
-    const order = dropped(layout, {}, frameKey('idle'), far(idle, shop));
-    const now = layoutTiles(scene, order);
-    expect(now.frames.map((one) => one.lead)).toEqual(['idle', 'shop', 'cup']);
-    // One that came later stands last.
+  it('TC-FREE-01 stay where they are dropped, and nothing else moves', () => {
+    const at = (now: typeof layout, key: string) => {
+      const [one, head] = [now.items.get(key)!, now.items.get('head')!];
+      return [one.x - head.x, one.y - head.y];
+    };
+    const drop = (key: string, dx: number, dy: number, was = {}) =>
+      dropped(layoutTiles(scene, was), was, key, { ...STILL, dx, dy });
+    const moved = drop(frameKey('idle'), 200, 700);
+    const now = layoutTiles(scene, moved);
+    expect(at(now, 'idle')).toEqual([at(layout, 'idle')[0] + 200, at(layout, 'idle')[1] + 700]);
+    for (const key of ['shop', 's1', 'cup', 'w1']) expect(at(now, key)).toEqual(at(layout, key));
+    // Also when others come and work begins.
     const more = [
-      { ...scene[0], items: [lead('head', [lead('new'), ...scene[0].items[0].children])] },
+      { ...scene[0], items: [lead('head', [...scene[0].items[0].children, lead('new')])] },
     ];
-    expect(
-      layoutTiles(more, order)
-        .frames.map((one) => one.lead)
-        .at(-1),
-    ).toBe('new');
-    const workers = layoutTiles(scene, dropped(layout, {}, 's3', far(box('s3'), box('s1')))).items;
-    expect(workers.get('s3')).toEqual(box('s1'));
-    // Let go near its own place, nothing is remembered.
-    expect(dropped(layout, {}, 's1', { ...STILL, dx: 20 })).toEqual({});
-    expect(dropped(layout, {}, 'head', { ...STILL, dx: 900 })).toEqual({});
+    const later = layoutTiles(more, moved);
+    const from = (one: typeof layout) => {
+      const [a, b] = [one.items.get('idle')!, one.items.get('shop')!];
+      return [a.x - b.x, a.y - b.y];
+    };
+    expect(from(later)).toEqual(from(now));
+    // The head and a worker as well; the wires follow.
+    const all = layoutTiles(scene, drop('s2', 60, 900, drop('head', -700, 0)));
+    expect(all.items.get('head')!.x - all.items.get('shop')!.x).toBe(
+      box('head').x - box('shop').x - 700,
+    );
+    expect(all.items.get('s2')!.y - all.items.get('shop')!.y).toBe(
+      box('s2').y - box('shop').y + 900,
+    );
+  });
+  it('TC-FREE-02 dropped on another they stand beside it, and stay when that one leaves', () => {
+    const [shop, , idle] = layout.frames.map((one) => one.box);
+    const on = { ...STILL, dx: shop.x - idle.x + 40, dy: 100 };
+    const moved = dropped(layout, {}, frameKey('idle'), on);
+    const now = layoutTiles(scene, moved);
+    const all = [...now.frames.map((one) => one.box), now.items.get('head')!];
+    for (const [i, a] of all.entries())
+      for (const b of all.slice(i + 1)) expect(apart(a, b)).toBe(true);
+    const gone = dropped(now, moved, frameKey('shop'), { ...STILL, dx: 0, dy: 3000 });
+    const from = (one: typeof layout) => {
+      const [a, b] = [one.items.get('idle')!, one.items.get('head')!];
+      return [a.x - b.x, a.y - b.y];
+    };
+    expect(from(layoutTiles(scene, gone))).toEqual(from(now));
+  });
+  it('TC-FREE-03 are reached around what stands between', () => {
+    const [shop, , idle] = layout.frames.map((one) => one.box);
+    const under = { ...STILL, dx: shop.x - idle.x, dy: shop.height + 200 };
+    const { edges, frames } = layoutTiles(scene, dropped(layout, {}, frameKey('idle'), under));
+    const path = edges.find((one) => one.to === 'idle')!.path;
+    const xs = path.match(/-?[\d.]+/g)!.map(Number);
+    expect(xs.some((x, i) => i % 2 === 0 && x < frames[0].box.x)).toBe(true);
   });
   it('keep their sizes, and a broken memory is let go', () => {
-    const at = { dw: 1, dh: 2, rank: 3 };
+    const at = { dw: 1, dh: 2, x: 3, y: -4 };
     const kept = parseCanvasPrefs(JSON.stringify({ moved: { a: at, b: { dw: 'x' } } }));
     expect(kept.moved).toEqual({ a: at });
   });

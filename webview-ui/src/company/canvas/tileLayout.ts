@@ -1,10 +1,7 @@
 /**
- * tileLayout: where the terminals stand on a wide window, read from top to bottom. The head is on
- * top; below it every project is a frame with its conductor, its workers below that and other
- * sessions of the same folder beside it. The workers stand in as many columns as let everything be
- * seen largest. The frames fill straight rows and columns; one
- * that is dragged changes places with others, so that all stays in order whatever comes and goes.
- * Pure and DOM-free.
+ * tileLayout: where the terminals stand on a wide window, read from top to bottom: the head, in one
+ * row below it a frame for every project, and in each the conductor, its workers and then other
+ * sessions of the same folder. What the user dragged stays exactly there. Pure and DOM-free.
  */
 
 import {
@@ -27,8 +24,10 @@ export interface Moved {
   dh: number;
   /** Only its bar is drawn. */
   folded?: boolean;
-  /** Its turn among those beside it; those without one come after. */
-  rank?: number;
+  /** Where the user put it: the head and the frames from the corner of their group, a tile in a
+   * frame from its conductor. */
+  x?: number;
+  y?: number;
 }
 export type MovedTiles = Readonly<Record<string, Moved>>;
 
@@ -51,7 +50,7 @@ export interface TileFrame {
 interface Link {
   from: string;
   to: string;
-  /** The target stands beside it, below it, or past others: in a later column or row. */
+  /** The target stands beside it, below it, or below in a later column. */
   how: 'beside' | 'below' | 'past';
 }
 
@@ -60,43 +59,41 @@ export interface TileLayout extends CanvasLayout {
   links: Link[];
   /** The size each tile has by its kind alone. */
   kinds: Map<string, Size>;
-  /** Tiles that can change places with each other, in their order. */
-  rows: string[][];
+  /** What the place of each tile and frame is told from. */
+  origins: Map<string, Point>;
+  /** Where the corner of the first group is: it goes out as things are put left of it or above. */
+  corner: Point;
 }
 
 export const frameKey = (lead: string): string => `frame:${lead}`;
 
-const WIDTH = 460;
-const HEAD = { width: WIDTH, height: 300 };
-const LEAD = { width: WIDTH, height: 270 };
-const WORKER = { width: WIDTH, height: 200 };
+/** Narrow, so that a whole row of them is seen at once. */
+const WIDTH = 340;
+const HEAD = { width: 460, height: 300 };
+const LEAD = { width: WIDTH, height: 420 };
+const WORKER = { width: WIDTH, height: 230 };
 /** The height of a folded tile: its bar and the border. */
 const BAR = 36;
 export const UNTOUCHED: Moved = { dw: 0, dh: 0 };
 export const STILL: Shift = { dx: 0, dy: 0, dw: 0, dh: 0 };
 export const TILE_LEAST = { width: 280, height: 140 };
 const GAP = 24;
-/** Between rows of frames, and how far above a frame the wire from the head runs. */
+/** Between the head and the frames, and how far above a frame the wire from the head runs. */
 const APART = 60;
 const LANE = APART / 2;
-/** Left of all frames, where the wires to later rows go down. */
-const TRUNK = 24;
 const ASIDE = 28;
-/** How many workers of one conductor may stand one under another; the earlier wins a tie. */
-const ROWS = [4, 3, 2, 1];
+/** Workers of one conductor stand in columns of this many. */
+const ROWS = 4;
 /** How far a worker stands in from its conductor; the wire comes down in between. */
 const INDENT = 36;
 const FRAME_PAD = 16;
-/** From one column of frames to the next, and from one column of workers to the next. */
-const STEP = WIDTH + 2 * FRAME_PAD + ASIDE;
+const FRAME_WIDTH = WIDTH + 2 * FRAME_PAD;
 const FRAME_TOP = 44;
 const EDGE = 28;
 const STRIP = 68;
 const NAME = { width: 360, height: 40 };
 /** How round a wire turns. */
 const CORNER = 10;
-/** How wide a window is for its height. */
-const SHAPE = 2.1;
 
 type Places = Map<string, Box>;
 type Size = Pick<Box, 'width' | 'height'>;
@@ -105,16 +102,24 @@ interface Point {
   y: number;
 }
 /** What is gathered while the tiles are placed. */
-interface Placing extends Pick<TileLayout, 'links' | 'kinds' | 'rows'> {
+interface Placing extends Pick<TileLayout, 'links' | 'kinds'> {
   moved: MovedTiles;
-  /** Workers of one conductor stand in columns of this many. */
-  column: number;
+  /** Tiles the user put somewhere, with all that follows them. */
+  put: Set<string>;
 }
 
-/** In the order the user gave them; what came later keeps its own order at the end. */
-function ranked<T>(list: readonly T[], keyOf: (one: T) => string, moved: MovedTiles): T[] {
-  const rank = (one: T) => moved[keyOf(one)]?.rank ?? Number.MAX_SAFE_INTEGER;
-  return [...list].sort((a, b) => rank(a) - rank(b));
+function placeOf(key: string, moved: MovedTiles): Point | undefined {
+  const { x, y } = moved[key] ?? {};
+  return x === undefined || y === undefined ? undefined : { x, y };
+}
+
+const meets = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** The box where it is, or else right below what already stands there. */
+function clearOf(box: Box, standing: readonly Box[]): Box {
+  const hit = standing.find((one) => meets(box, one));
+  return hit === undefined ? box : clearOf({ ...box, y: hit.y + hit.height + GAP }, standing);
 }
 
 function sizeOf(item: LayoutItem, depth: number): Size {
@@ -135,35 +140,36 @@ function place(key: string, at: Point, kind: Size, to: Placing): Box {
   };
 }
 
-/** Where the next column starts, right of what is this wide. */
-const nextColumn = (wide: number) => Math.ceil((wide + GAP) / STEP) * STEP;
-
-/** Puts a tile, below it all that follows it, and right of that the other sessions of its folder.
+/** Puts a tile, below it all that follows it, and below that the other sessions of its folder.
  * Gives the room they take. */
-function placeTree(tree: Tree, at: Point, depth: number, places: Places, to: Placing): Size {
+function placeTree(tree: Tree, given: Point, depth: number, places: Places, to: Placing): Size {
   const { key } = tree.item;
-  const byRank = (list: readonly Tree[]) => ranked(list, (one) => one.item.key, to.moved);
-  const peers = byRank(tree.next.filter((one) => one.item.peer));
-  const others = byRank(tree.next.filter((one) => !one.item.peer));
-  to.rows.push(...[peers, others].map((list) => list.map((one) => one.item.key)));
+  const own = placeOf(key, to.moved);
+  const at = own ?? given;
+  if (own) to.put.add(key);
+  const follow = (next: Tree, spot: Point, deep: number) => {
+    if (to.put.has(key)) to.put.add(next.item.key);
+    return placeTree(next, spot, deep, places, to);
+  };
+  const peers = tree.next.filter((one) => one.item.peer);
+  const others = tree.next.filter((one) => !one.item.peer);
   const box = place(key, at, sizeOf(tree.item, depth), to);
   places.set(key, box);
-  const columns = others.every((one) => one.next.length === 0) ? to.column : Infinity;
+  const rows = others.every((one) => one.next.length === 0) ? ROWS : Infinity;
   const first = box.height + GAP;
   let [x, wide, down, tall] = [0, box.width, first, first];
   others.forEach((next, i) => {
-    if (i > 0 && i % columns === 0) [x, down] = [nextColumn(wide), first];
-    const size = placeTree(next, { x: at.x + x + INDENT, y: at.y + down }, depth + 1, places, to);
-    to.links.push({ from: key, to: next.item.key, how: i < columns ? 'below' : 'past' });
+    if (i > 0 && i % rows === 0) [x, down] = [wide + GAP, first];
+    const size = follow(next, { x: at.x + x + INDENT, y: at.y + down }, depth + 1);
+    to.links.push({ from: key, to: next.item.key, how: i < rows ? 'below' : 'past' });
     wide = Math.max(wide, x + INDENT + size.width);
     down += size.height + GAP;
     tall = Math.max(tall, down);
   });
   for (const peer of peers) {
-    x = nextColumn(wide);
-    const size = placeTree(peer, { x: at.x + x, y: at.y }, depth, places, to);
-    wide = x + size.width;
-    tall = Math.max(tall, size.height + GAP);
+    const size = follow(peer, { x: at.x, y: at.y + tall }, depth);
+    wide = Math.max(wide, size.width);
+    tall += size.height + GAP;
   }
   return { width: wide, height: tall - GAP };
 }
@@ -186,58 +192,40 @@ const around = (boxes: readonly Box[]): Box => {
   };
 };
 
-/** Frames from left to right in even columns, a new row where `wide` is passed. Gives where each
- * one's box goes. */
-function rowsOf(blocks: readonly Block[], wide: number): Box[] {
-  const rows: { block: Block; x: number }[][] = [];
-  let x = Infinity;
-  for (const block of blocks) {
-    if (x + block.box.width > wide) {
-      rows.push([]);
-      x = 0;
-    }
-    rows.at(-1)!.push({ block, x });
-    x += Math.ceil((block.box.width + ASIDE) / STEP) * STEP;
-  }
-  let y = 0;
-  return rows.flatMap((row) => {
-    const top = y;
-    const tall = Math.max(...row.map(({ block }) => block.box.height));
-    y += tall + APART;
-    return row.map(({ block, x: left }) => ({ ...block.box, x: left, y: top }));
-  });
-}
-
-/** How far a window has to shrink these, below what ends at `top`. */
-const costOf = (boxes: readonly Box[], top: number) => {
-  if (boxes.length === 0) return 0;
-  const { width, height } = boundsOf(boxes);
-  return Math.max(width / SHAPE, top + height);
-};
-
-/** The rows that can be shown largest in a window, below what ends at `top`. */
-function fillRows(blocks: readonly Block[], top: number): Box[] {
-  if (blocks.length === 0) return [];
-  let wide = 0;
-  const tries = blocks.map(({ box }) =>
-    rowsOf(blocks, Math.max(box.width, (wide += box.width + ASIDE))),
-  );
-  return tries.reduce((a, b) => (costOf(b, top) < costOf(a, top) ? b : a));
-}
-
-/** The tiles, as far as `by` from where they were. */
-function shifted(from: Places, by: Point, into: Places): void {
-  for (const [key, box] of from) into.set(key, { ...box, x: box.x + by.x, y: box.y + by.y });
-}
-
+/** A project, its conductor at the corner. */
 function blockOf(tree: Tree, to: Placing): Block {
   const { key } = tree.item;
   const own: Places = new Map();
   // Alone it is its frame, and as wide as one.
   if (tree.next.length === 0)
-    own.set(key, place(key, { x: 0, y: 0 }, { ...LEAD, width: STEP - ASIDE }, to));
+    own.set(key, place(key, { x: 0, y: 0 }, { ...LEAD, width: FRAME_WIDTH }, to));
   else placeTree(tree, { x: 0, y: 0 }, 0, own, to);
+  const standing = [...own].filter(([one]) => !to.put.has(one)).map(([, box]) => box);
+  for (const [one, box] of own) {
+    if (!to.put.has(one)) continue;
+    own.set(one, clearOf(box, standing));
+    standing.push(own.get(one)!);
+  }
   return { lead: key, places: own, box: around([...own.values()]) };
+}
+
+/** The frames in one row that starts at `from`, those the user put somewhere there. */
+function rowOf(blocks: readonly Block[], from: Point, standing: Box[], moved: MovedTiles): Box[] {
+  let { x } = from;
+  // Each keeps its place in the row, so that the others stay when one is taken out.
+  const row = blocks.map(({ box }) => {
+    const slot = { ...box, x, y: from.y };
+    x += box.width + ASIDE;
+    return slot;
+  });
+  const put = blocks.map((one) => placeOf(frameKey(one.lead), moved));
+  standing.push(...row.filter((_, i) => put[i] === undefined));
+  return row.map((slot, i) => {
+    if (put[i] === undefined) return slot;
+    const box = clearOf({ ...slot, ...put[i] }, standing);
+    standing.push(box);
+    return box;
+  });
 }
 
 function layoutGroup(group: LayoutGroup, to: Placing) {
@@ -247,47 +235,40 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
     .filter((item) => waitsFor(item, group.items) === undefined)
     .map((item) => grow(item, group.items));
   const leads = roots.filter((root) => root.item.size === 'lead');
-  // Only the head directs conductors that direct others; its own work stands under it.
+  // Only the head directs conductors that direct others; its own work stands beside it.
   const head = leads.find((root) => root.next.some((next) => next.item.size === 'lead'));
   const below = head?.next.filter((next) => next.item.size === 'lead') ?? [];
-  const projects = [...below, ...leads.filter((root) => root !== head)];
-  const sorted = ranked(projects, (one) => frameKey(one.item.key), moved);
+  const blocks = [...below, ...leads.filter((root) => root !== head)].map((tree) =>
+    blockOf(tree, to),
+  );
+  const wide = blocks.reduce((sum, { box }) => sum + box.width + ASIDE, -ASIDE);
+  const slot = { x: Math.max(0, (wide - HEAD.width) / 2), y: 0 };
+  const headAt = head && placeOf(head.item.key, moved);
+  const headBox = head && place(head.item.key, headAt ?? slot, HEAD, to);
   const loose = [
     ...(head?.next.filter((next) => next.item.size !== 'lead') ?? []),
     ...roots.filter((root) => root.item.size !== 'lead'),
   ];
-  const headBox = head && place(head.item.key, { x: 0, y: 0 }, HEAD, to);
-  // What hangs from the head itself stands right of it, over the projects.
-  const aside: Places = new Map();
+  const beside = headBox ? slot.x + headBox.width + APART : 0;
   let y = 0;
-  for (const tree of loose) y += placeTree(tree, { x: 0, y }, 1, aside, to).height + GAP;
+  for (const tree of loose) y += placeTree(tree, { x: beside, y }, 1, places, to).height + GAP;
+  if (head && headBox) places.set(head.item.key, headBox);
   const over = Math.max(headBox?.height ?? 0, y - GAP);
-  const top = over > 0 ? over + APART : 0;
-  const tries = ROWS.map((column) => {
-    const own: Placing = { ...to, column, links: [], rows: [] };
-    const made = sorted.map((tree) => blockOf(tree, own));
-    return { own, blocks: made, rows: fillRows(made, top) };
+  const from = {
+    x: head ? Math.max(0, (HEAD.width - wide) / 2) : 0,
+    y: over > 0 ? over + APART : 0,
+  };
+  const boxes = rowOf(blocks, from, [...places.values()], moved);
+  blocks.forEach(({ box, places: own }, i) => {
+    for (const [key, one] of own)
+      places.set(key, { ...one, x: one.x + boxes[i].x - box.x, y: one.y + boxes[i].y - box.y });
   });
-  const best = tries.reduce((a, b) => (costOf(b.rows, top) < costOf(a.rows, top) ? b : a));
-  const { blocks, rows } = best;
-  links.push(...best.own.links);
-  to.rows.push(
-    ...best.own.rows,
-    blocks.map((one) => frameKey(one.lead)),
-  );
-  const wide = rows.length > 0 ? boundsOf(rows).width : 0;
-  const middle = Math.max(0, (wide - (headBox?.width ?? 0)) / 2);
-  const left = headBox ? Math.max(0, (headBox.width - wide) / 2) : 0;
-  blocks.forEach(({ box, places: own }, i) =>
-    shifted(own, { x: left + rows[i].x - box.x, y: top + rows[i].y - box.y }, places),
-  );
-  if (head && headBox) places.set(head.item.key, { ...headBox, x: middle });
-  shifted(aside, { x: headBox ? middle + headBox.width + APART : 0, y: 0 }, places);
-  const past = new Set(blocks.filter((_, i) => rows[i].y > 0).map((one) => one.lead));
-  for (const { item } of head?.next ?? []) {
-    const how = item.size !== 'lead' ? 'beside' : past.has(item.key) ? 'past' : 'below';
-    links.push({ from: head!.item.key, to: item.key, how });
-  }
+  for (const { item } of head?.next ?? [])
+    links.push({
+      from: head!.item.key,
+      to: item.key,
+      how: item.size === 'lead' ? 'below' : 'beside',
+    });
   const frames = blocks.map(({ lead, places: own }) => ({ lead, keys: [...own.keys()] }));
   return { places, frames };
 }
@@ -309,23 +290,35 @@ function bent(points: readonly Point[]): string {
   return `M${first.x} ${first.y}${steps.join('')}`;
 }
 
-/** Out of the foot of the head and down into the top of a frame; to a later row down beside the
- * frames, whose left side is at `left`. */
-function intoFrame(from: Box, to: Box, past: boolean, left: number): string {
+/** From the side of the head to a frame that stands beside or above it. */
+function across(from: Box, to: Box): string {
+  const right = to.x + to.width / 2 > from.x + from.width / 2;
+  const [x, end] = right ? [from.x + from.width, to.x] : [from.x, to.x + to.width];
+  const [y, middle] = [from.y + from.height / 2, to.y + to.height / 2];
+  const bend = (right ? 1 : -1) * Math.max(LANE, Math.abs(end - x) / 2);
+  return `M${x} ${y}C${x + bend} ${y} ${end - bend} ${middle} ${end} ${middle}`;
+}
+
+/** Out of the foot of the head and down into the top of a frame, around the frames between. */
+function intoFrame(from: Box, to: Box, frames: readonly Box[]): string {
   const start = { x: from.x + from.width / 2, y: from.y + from.height };
   // Above its conductor, also when workers stand in more columns.
-  const [lane, middle] = [to.y - LANE, to.x + Math.min(to.width, STEP - ASIDE) / 2];
-  const first = start.y + LANE;
+  const [lane, middle] = [to.y - LANE, to.x + Math.min(to.width, FRAME_WIDTH) / 2];
+  if (lane < start.y) return across(from, to);
+  const turn = Math.min(lane, start.y + LANE);
+  const column = { x: middle, y: turn, width: 1, height: to.y - turn };
+  const between = frames.filter((one) => one !== to && meets(one, column));
+  const side = Math.min(to.x, ...between.map((one) => one.x)) - ASIDE / 2;
   return bent([
     start,
-    ...(past
+    { x: start.x, y: turn },
+    ...(between.length > 0
       ? [
-          { x: start.x, y: first },
-          { x: left - TRUNK, y: first },
-          { x: left - TRUNK, y: lane },
+          { x: side, y: turn },
+          { x: side, y: lane },
+          { x: middle, y: lane },
         ]
-      : [{ x: start.x, y: lane }]),
-    { x: middle, y: lane },
+      : [{ x: middle, y: turn }]),
     { x: middle, y: to.y },
   ]);
 }
@@ -365,47 +358,68 @@ export function stretch(was: Shift, side: Side, dx: number, dy: number, base: Si
   return next;
 }
 
-/** What is remembered once a tile was stretched by `shift`: its size, not where its sides were. */
-export function stretched(
-  { items, kinds }: TileLayout,
-  moved: MovedTiles,
-  key: string,
-  shift: Shift,
-): MovedTiles {
-  const [box, kind] = [items.get(key), kinds.get(key)];
-  if (!box || !kind) return moved;
-  const was = moved[key];
-  const dw = shift.dw === 0 ? (was?.dw ?? 0) : box.width + shift.dw - kind.width;
-  const dh = shift.dh === 0 ? (was?.dh ?? 0) : box.height + shift.dh - kind.height;
-  return { ...moved, [key]: { ...was, dw, dh } };
+/** The nearest place to a box where nothing stands: beside, above or below what it lies on. */
+function nearestClear(box: Box, standing: readonly Box[]): Box {
+  const free = (one: Box) => !standing.some((other) => meets(one, other));
+  if (free(box)) return box;
+  const xs = standing.flatMap((one) => [one.x - box.width - ASIDE, one.x + one.width + ASIDE]);
+  const ys = standing.flatMap((one) => [one.y - box.height - APART, one.y + one.height + APART]);
+  const spots = [
+    ...xs.map((x) => ({ ...box, x })),
+    ...ys.map((y) => ({ ...box, y })),
+    ...xs.flatMap((x) => ys.map((y) => ({ ...box, x, y }))),
+  ];
+  const far = (one: Box) => Math.hypot(one.x - box.x, one.y - box.y);
+  // Right of and below everything is always one of them.
+  return spots.filter(free).reduce((a, b) => (far(b) < far(a) ? b : a));
 }
 
-/** What is remembered once a tile or a frame was dropped: it takes the place nearest to it, and
- * those from there on move up. */
+/** What stands around a tile or a frame: the others of its project, or the other projects. */
+function neighbours({ items, frames, projects }: TileLayout, key: string): Box[] {
+  const home = frames.find((one) => frameKey(one.lead) !== key && one.keys.includes(key));
+  if (home) return home.keys.flatMap((one) => (one === key ? [] : [items.get(one)!]));
+  const framed = new Set(frames.flatMap((one) => one.keys));
+  return [
+    ...frames.filter((one) => frameKey(one.lead) !== key).map((one) => one.box),
+    ...[...items].filter(([one]) => one !== key && !framed.has(one)).map(([, box]) => box),
+    ...(framed.has(key) || !items.has(key) ? projects.values() : []),
+  ];
+}
+
+/** What is remembered once a tile or a frame was dropped: where it is now, or right beside what
+ * already stands there. */
 export function dropped(
+  layout: TileLayout,
+  moved: MovedTiles,
+  key: string,
+  { dx, dy }: Pick<Shift, 'dx' | 'dy'>,
+): MovedTiles {
+  const box = layout.frames.find((one) => frameKey(one.lead) === key)?.box ?? layout.items.get(key);
+  const from = layout.origins.get(key);
+  if (!box || !from) return moved;
+  const now = nearestClear({ ...box, x: box.x + dx, y: box.y + dy }, neighbours(layout, key));
+  const at = { x: Math.round(now.x - from.x), y: Math.round(now.y - from.y) };
+  return { ...moved, [key]: { ...(moved[key] ?? UNTOUCHED), ...at } };
+}
+
+/** What is remembered once a tile was stretched by `shift`. */
+export function stretched(
   layout: TileLayout,
   moved: MovedTiles,
   key: string,
   shift: Shift,
 ): MovedTiles {
-  const frames = new Map(layout.frames.map((one) => [frameKey(one.lead), one.box]));
-  const middle = (of: string): Point => {
-    const box = (frames.get(of) ?? layout.items.get(of))!;
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  };
-  const row = layout.rows.find((keys) => keys.includes(key));
-  if (row === undefined) return moved;
-  const from = middle(key);
-  const far = (of: string) => {
-    const at = middle(of);
-    return Math.hypot(at.x - from.x - shift.dx, at.y - from.y - shift.dy);
-  };
-  const nearest = row.reduce((a, b) => (far(b) < far(a) ? b : a));
-  if (nearest === key) return moved;
-  const order = row.filter((one) => one !== key);
-  order.splice(row.indexOf(nearest), 0, key);
-  const ranks = order.map((one, rank) => [one, { ...(moved[one] ?? UNTOUCHED), rank }] as const);
-  return { ...moved, ...Object.fromEntries(ranks) };
+  const [box, kind] = [layout.items.get(key), layout.kinds.get(key)];
+  if (!box || !kind) return moved;
+  const was = moved[key];
+  const dw = shift.dw === 0 ? (was?.dw ?? 0) : box.width + shift.dw - kind.width;
+  const dh = shift.dh === 0 ? (was?.dh ?? 0) : box.height + shift.dh - kind.height;
+  const sized = { ...moved, [key]: { ...was, dw, dh } };
+  if (shift.dx === 0 && shift.dy === 0) return sized;
+  // Its left side or its top was taken along: the other side stays. Alone it is its frame.
+  const frame = layout.frames.find((one) => one.lead === key);
+  if (frame && frame.keys.length > 1) return sized;
+  return dropped(layout, sized, frame ? frameKey(key) : key, shift);
 }
 
 const WIDE_EDGE = 12;
@@ -441,14 +455,11 @@ export function moveTiles(layout: TileLayout, held: Readonly<Record<string, Shif
     box: around(one.keys.map((key) => items.get(key)!)),
   }));
   const frameOf = new Map(frames.map((one) => [one.lead, one.box]));
-  const leftOf = (head: string) =>
-    Math.min(
-      ...layout.links.flatMap((one) => (one.from === head ? (frameOf.get(one.to)?.x ?? []) : [])),
-    );
+  const boxes = frames.map((one) => one.box);
   const edges = layout.links.map(({ from, to, how }) => {
     const [a, b] = [items.get(from)!, items.get(to)!];
     const frame = framed.has(from) ? undefined : frameOf.get(to);
-    if (frame) return { from, to, path: intoFrame(a, frame, how === 'past', leftOf(from)) };
+    if (frame) return { from, to, path: intoFrame(a, frame, boxes) };
     return { from, to, path: how === 'beside' ? wire(a, b) : intoWorker(a, b, how === 'past') };
   });
   // The name of a group stands on its head, wherever that is.
@@ -475,11 +486,12 @@ export function layoutTiles(groups: readonly LayoutGroup[], moved: MovedTiles = 
     frames: [],
     links: [],
     kinds: new Map(),
-    rows: [],
+    origins: new Map(),
+    corner: { x: 0, y: 0 },
   };
   let top = 0;
   for (const group of groups) {
-    const { places, frames } = layoutGroup(group, { ...layout, moved, column: ROWS[0] });
+    const { places, frames } = layoutGroup(group, { ...layout, moved, put: new Set() });
     const outer = frames.map((one) => around(one.keys.map((key) => places.get(key)!)));
     const inner = boundsOf([{ x: 0, y: 0, ...NAME, height: 0 }, ...places.values(), ...outer]);
     const [dx, dy] = [EDGE - inner.x, top + EDGE + NAME.height - inner.y];
@@ -488,6 +500,12 @@ export function layoutTiles(groups: readonly LayoutGroup[], moved: MovedTiles = 
       layout.groupOf.set(key, group.id);
     }
     layout.frames.push(...frames.map((one) => ({ ...one, box: inner })));
+    if (layout.groups.size === 0) layout.corner = { x: dx, y: dy };
+    for (const key of places.keys()) layout.origins.set(key, { x: dx, y: dy });
+    for (const { lead, keys } of frames) {
+      for (const key of keys) layout.origins.set(key, layout.items.get(lead)!);
+      layout.origins.set(frameKey(lead), { x: dx, y: dy });
+    }
     layout.projects.set(group.id, { x: EDGE, y: top + 8, ...NAME });
     const size = {
       width: inner.width + 2 * EDGE,
