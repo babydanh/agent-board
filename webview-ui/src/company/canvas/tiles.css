@@ -624,9 +624,19 @@
 }
 .orchestra-ui.cv-ask.cv-tile-ask {
   flex-shrink: 0;
-  max-height: 70%;
+  max-height: 85%;
   margin: 0 6px 6px;
   overflow-y: auto;
+}
+/* However long the question, its buttons stay in sight. */
+.cv-tile-ask .cmd {
+  max-height: 72px;
+}
+.cv-tile-ask .btns {
+  position: sticky;
+  bottom: 0;
+  padding: 6px 0;
+  background: var(--color-panel);
 }
 .cv-tile-ask .q {
   margin: 0;

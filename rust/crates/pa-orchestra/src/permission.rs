@@ -76,9 +76,47 @@ const INTERPRETERS: [&str; 18] = [
 /// The user's own scripts that push to a branch which deploys.
 const LANDS: [&str; 2] = ["merge-lane", "staging-sync"];
 /// Programs whose arguments only name or show things, so "deploy" in them deploys nothing.
-const READERS: [&str; 16] = [
-    "cat", "ls", "head", "tail", "less", "wc", "grep", "rg", "find", "diff", "echo", "printf",
-    "sed", "awk", "git", "test",
+const READERS: [&str; 26] = [
+    "cat",
+    "ls",
+    "head",
+    "tail",
+    "less",
+    "wc",
+    "grep",
+    "rg",
+    "find",
+    "diff",
+    "echo",
+    "printf",
+    "sed",
+    "awk",
+    "git",
+    "test",
+    "cd",
+    "pushd",
+    "jq",
+    "stat",
+    "tree",
+    "sort",
+    "mkdir",
+    "get-content",
+    "get-childitem",
+    "select-string",
+];
+/// Interpreters of code that is no shell: a "deploy" in it is a name unless the code [`LAUNCHES`].
+const CODE: [&str; 6] = ["python", "python3", "node", "bun", "perl", "ruby"];
+/// What code starts another program or calls a server with, in lower case.
+const LAUNCHES: [&str; 9] = [
+    "exec",
+    "spawn",
+    "system",
+    "subprocess",
+    "popen",
+    "fork",
+    "fetch",
+    "request",
+    "http",
 ];
 /// Git options that take the next word as their value.
 const GIT_VALUE_OPTIONS: [&str; 5] = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
@@ -303,17 +341,49 @@ fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
     let interprets = words
         .iter()
         .any(|word| INTERPRETERS.contains(&program(word).as_str()));
+    let code = words
+        .iter()
+        .any(|word| CODE.contains(&program(word).as_str()));
     let nested = |word: &String| {
         let runs_text = interprets && word.contains([' ', '(', '\n']);
+        let word = if code { &only_named(word) } else { word };
         (runs_text || word.contains("$(") || word.contains('`'))
             && command_asks(word, depth + 1, rights)
     };
+    let reads = READERS.contains(&command.as_str()) || (command == "gh" && gh_reads(words));
     let lands = |word: &String| LANDS.iter().any(|name| word.contains(name));
     words.iter().any(|word| names_secret(word))
         || (words.iter().any(lands) && !READERS.contains(&command.as_str()))
         || words.iter().any(nested)
         || (0..words.len()).any(|at| publishes(&program(&words[at]), &words[at + 1..], rights))
-        || (!READERS.contains(&command.as_str()) && words.iter().any(|word| deploys(word)))
+        || (!reads
+            && words.iter().any(|word| {
+                let is_text = code && word.contains([' ', '(', '\n']);
+                if is_text {
+                    deploys(&only_named(word))
+                } else {
+                    deploys(word)
+                }
+            }))
+}
+
+/// Whether a `gh` command only shows things, a workflow or a run named "deploy" too.
+fn gh_reads(words: &[String]) -> bool {
+    let has = |any: &[&str]| words.iter().any(|word| any.contains(&word.as_str()));
+    let starts = has(&["rerun", "cancel", "delete", "enable", "disable"]);
+    !starts
+        && has(&[
+            "list", "view", "watch", "download", "checks", "diff", "status",
+        ])
+}
+
+/// Code without the "deploy" in names and paths, when it starts nothing.
+fn only_named(code: &str) -> String {
+    let small = code.to_ascii_lowercase();
+    if LAUNCHES.iter().any(|call| small.contains(call)) {
+        return code.to_owned();
+    }
+    small.replace("deploy", "")
 }
 
 /// Whether `name rest…` pushes, merges or publishes. Tried at every word, so `env X=1 git push` counts.
@@ -512,7 +582,12 @@ fn without_documents(text: &str) -> String {
             .split(|c: char| c.is_whitespace() || "|;&()\"'".contains(c))
             .any(|word| INTERPRETERS.contains(&program(word).as_str()))
         {
-            for line in body {
+            let code = head
+                .split_whitespace()
+                .any(|word| CODE.contains(&program(word).as_str()));
+            let body = body.join("\n");
+            let body = if code { only_named(&body) } else { body };
+            for line in body.lines() {
                 kept.push('\n');
                 kept.push_str(&line.replace(['"', '\''], " "));
             }
@@ -710,6 +785,32 @@ mod tests {
             "npm ci # git push later",
         ] {
             assert!(!bash(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn reading_what_is_named_deploy_does_not_ask() {
+        for command in [
+            "cd V:/x; gh run list --workflow=deploy.yml --limit 30 --json headSha --jq '.[]|@tsv'; echo",
+            "gh -R a/b run view 12 --log | grep deploy",
+            "gh workflow view deploy.yml",
+            "cd deploy/vps && ls",
+            "cd /v/x; ls deploy/vps; cat deploy/vps/cards.json; node -e \"const r=require('module').createRequire(process.cwd()+'/apps/api/package.json');const fs=require('fs');const m=r('mammoth');console.log(fs.readFileSync('deploy/vps/a.docx'))\"",
+            "python - <<'EOF'\nprint(open('deploy/vps/cards.json').read())\nEOF",
+            "jq .a deploy/vps/cards.json",
+        ] {
+            assert!(!bash(command), "{command}");
+        }
+        for command in [
+            "gh workflow run deploy.yml",
+            "gh run rerun 12 --workflow=deploy.yml",
+            "cd deploy && ./deploy.sh",
+            "ssh host 'cd /opt/x && ./deploy.sh'",
+            "node scripts/deploy.mjs",
+            "node -e \"require('child_process').execSync('npm run deploy')\"",
+            "python - <<'EOF'\nimport os\nos.system('npm run deploy')\nEOF",
+        ] {
+            assert!(bash(command), "{command}");
         }
     }
 

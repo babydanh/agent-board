@@ -136,7 +136,7 @@ const HEAD_DENIED: &str = "Bash,PowerShell,Monitor,Edit,Write,NotebookEdit,Agent
 /// A worker is the last step: it gives nothing further down.
 const WORKER_DENIED: &str = "Agent,Task";
 /// The head and a project only direct.
-const PROJECT_DENIED: &str = "Edit,Write,NotebookEdit";
+const PROJECT_DENIED: &str = "Edit,Write,NotebookEdit,Agent,Task";
 /// Who checks reads and runs, and changes nothing.
 const CHECKER_DENIED: &str = "Agent,Task,Edit,Write,NotebookEdit";
 /// A worker's model unless the user picks another.
