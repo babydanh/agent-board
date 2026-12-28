@@ -559,6 +559,19 @@ pub(super) fn is_project(conductor: &Conductor) -> bool {
     !matches!(conductor.role(), Some(Role::Lead | Role::Worker))
 }
 
+/// The projects the head `id` can give work to; nothing for any other conductor.
+pub(super) fn projects_told(state: &State, id: &str) -> String {
+    let all = state.conductors.iter();
+    if !all.clone().any(|c| c.is_lead() && c.id() == id) {
+        return String::new();
+    }
+    let lines: Vec<String> = all
+        .filter(|c| c.parent() == Some(id))
+        .map(|c| format!("- {}: {}", c.name(), c.folder()))
+        .collect();
+    format!("\n\n# {}\n{}", crate::prompt::PROJECTS, lines.join("\n"))
+}
+
 /// The folders of the workers go with their project.
 pub(super) fn crew_of(state: &State, id: &str) -> Vec<usize> {
     let all = state.conductors.iter().enumerate();

@@ -1368,6 +1368,7 @@ impl Service {
         if let Some(rules) = tree::rules_over(state, id) {
             added = format!("\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
         }
+        added.push_str(&tree::projects_told(state, id));
         let conductor = state.find(id)?;
         if let Some(folder) = self.roles.get() {
             added.push_str(&roles::told(folder, conductor));

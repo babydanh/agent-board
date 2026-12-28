@@ -74,6 +74,10 @@ user's agreement to anything.
 - Only the user agrees to a merge, a push, a deploy or the reading of secrets.
 ";
 
+/// Heads the list of projects the head gets at every start.
+pub const PROJECTS: &str = "The user's projects in this app: all there are, each with the name \
+to give in \"to\" and its folder";
+
 /// Heads what the user forbids, given again at every start.
 pub const FORBIDDEN: &str = "# The user forbids this. Only the user changes it; it holds over everything \
 else. Copy it word for word into every Agent prompt and every task you give below.";

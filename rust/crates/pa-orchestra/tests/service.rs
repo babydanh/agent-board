@@ -1179,6 +1179,9 @@ async fn the_head_comes_with_the_first_project_and_can_change_no_file() {
     }
     let told = value_after(&args, "--append-system-prompt").unwrap();
     assert!(told.contains("head conductor"), "{told}");
+    // Else it guesses which projects there are.
+    let project = format!("- Sáo: {}", lab.project().replace('\\', "/"));
+    assert!(told.contains(&project), "{told}");
     assert!(
         args.as_array()
             .unwrap()
