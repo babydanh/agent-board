@@ -95,11 +95,11 @@ impl Store {
             "[Orchestra] the saved file is broken; it is kept as {}",
             aside.display()
         );
-        Ok(self.from_copy())
+        Ok(self.last_copy())
     }
 
     /// The last good copy, put back as the file; nothing when there is none to read.
-    fn from_copy(&self) -> Content {
+    fn last_copy(&self) -> Content {
         let text = fs::read_to_string(beside(&self.path, COPY)).unwrap_or_default();
         let Ok(content) = serde_json::from_str(&text) else {
             eprintln!("[Orchestra] no good copy either; starting empty");

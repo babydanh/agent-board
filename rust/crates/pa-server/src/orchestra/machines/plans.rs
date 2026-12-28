@@ -1047,16 +1047,20 @@ impl Routes {
         // One that failed is not kept: it is asked again at the next look.
         *seen = listing.ok().map(|list| (std::time::Instant::now(), list));
         seen.as_ref()
-            .map(|(_, list)| list.clone())
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |(_, list)| list.clone())
     }
 
     /// Sends a plan below, again after each of `waits` while it does not go; then it waits for the
     /// user's button. Why it waits is said on the conductor.
     async fn keep_sending(&self, id: &str, plan_id: &str, waits: &[Duration]) {
         let mut waits = waits.iter();
-        while let Some(why) = self.run_below(id).await {
+        while let Some(why) = self.run_below(id, None).await {
             let wait = waits.next();
+            // Not to be asked, the user is not made to press either: it runs here.
+            let here = wait.is_none() && !self.context.service.asks_first();
+            if here && self.run_below(id, Some(HOME)).await.is_none() {
+                return;
+            }
             self.say_unsent(id, plan_id, &why, wait.is_some());
             let Some(wait) = wait else { return };
             tokio::time::sleep(*wait).await;
@@ -1129,13 +1133,13 @@ impl Routes {
     /// branch; where no machine can take it, it waits for the user. With the question off neither
     /// waits: the branch is agreed to, and what finds no machine runs here. Answers why when it
     /// did not go.
-    async fn run_below(&self, id: &str) -> Option<String> {
+    async fn run_below(&self, id: &str, run_at: Option<&str>) -> Option<String> {
         let Ok(orchestra) = self.orchestra(id) else {
             return None;
         };
         let ask = Ask {
             id: id.to_owned(),
-            run_at: None,
+            run_at: run_at.map(str::to_owned),
             machines: BTreeMap::new(),
         };
         let preview = match self.preview(ask).await {

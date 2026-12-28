@@ -825,8 +825,8 @@ impl Conductor {
         let mut queued = queued;
         let cut = saved.doing.is_some() && queued.is_empty();
         if cut && saved.session.is_some() && saved.news.is_empty() && jobs.iter().all(Entry::over) {
-            let content = json!({ "role": "user", "content": GO_ON });
-            queued.push(json!({ "type": "user", "message": content }).to_string());
+            let words = json!({ "role": "user", "content": GO_ON });
+            queued.push(json!({ "type": "user", "message": words }).to_string());
         }
         let lost = cut && saved.session.is_none();
         Self {

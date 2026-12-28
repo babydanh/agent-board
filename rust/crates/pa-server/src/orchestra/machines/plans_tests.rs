@@ -563,7 +563,7 @@ async fn a_plan_from_above_goes_to_the_cloud_and_still_asks_before_a_push() {
         *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
         switch_on(&root, if on { &["danh3"] } else { &[] });
         let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
-        routes.run_below("o1").await;
+        routes.run_below("o1", None).await;
         let after = service.orchestra("o1").unwrap();
         if on {
             assert_eq!(after.plan, None, "covered by the press above");
@@ -584,7 +584,7 @@ async fn a_plan_from_above_goes_to_the_cloud_and_still_asks_before_a_push() {
 /// nor a plan no machine can take.
 #[tokio::test]
 async fn with_the_question_off_a_plan_goes_by_itself() {
-    for on in [true, false] {
+    for (on, sent) in [(true, true), (false, true), (true, false)] {
         let (root, _origin, orchestra) = project();
         let file = root.join("orchestra.json");
         let mut saved = planned(&orchestra.folder);
@@ -600,11 +600,13 @@ async fn with_the_question_off_a_plan_goes_by_itself() {
         *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
         switch_on(&root, if on { &["danh3"] } else { &[] });
         let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
-        routes.run_below("o1").await;
+        // What no machine took in the end runs here, also with one switched on.
+        let here = (!sent).then_some(pa_orchestra::contract::route::HOME);
+        assert_eq!(routes.run_below("o1", here).await, None);
         routes.follow().await;
         let after = service.orchestra("o1").unwrap();
         assert_eq!(after.plan, None, "machine on: {on}");
-        assert_eq!(fake.count("createTask"), usize::from(on));
+        assert_eq!(fake.count("createTask"), usize::from(on && sent));
         assert!(after.jobs.iter().all(|j| j.consent.is_none()));
         service.shutdown().await;
         std::fs::remove_dir_all(root).unwrap();
@@ -915,7 +917,7 @@ fn over(root: &std::path::Path, service: &Arc<Service>, fake: &Arc<Fake>) -> Rou
 async fn a_plan_from_above_for_a_worker_with_a_machine_asks_before_it_pushes() {
     let (root, service, fake, _) = worked_once("p2").await;
     let routes = over(&root, &service, &fake);
-    routes.run_below("o1").await;
+    routes.run_below("o1", None).await;
     routes.follow().await;
     assert_eq!(fake.count("createTask"), 1, "not before the consent");
     let after = service.orchestra("o1").unwrap();
@@ -1289,7 +1291,7 @@ async fn what_comes_after_a_part_brought_home_waits_for_it() {
 async fn a_new_part_of_a_worker_lists_its_own_name_when_the_press_showed_none() {
     let (root, service, fake, _) = worked_once("p2").await;
     let routes = over(&root, &service, &fake);
-    routes.run_below("o1").await;
+    routes.run_below("o1", None).await;
     let mut record = routes.parts.all()[0].clone();
     let worker = record.worker.clone().unwrap();
     record.slug = "new-slug".to_owned();

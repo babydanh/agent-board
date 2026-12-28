@@ -61,7 +61,10 @@ fn a_corrupt_file_is_set_aside_not_overwritten() {
     let aside: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| *p != path)
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|kind| kind.to_string_lossy().starts_with("corrupt-"))
+        })
         .collect();
     assert_eq!(
         std::fs::read_to_string(&aside[0]).unwrap(),
