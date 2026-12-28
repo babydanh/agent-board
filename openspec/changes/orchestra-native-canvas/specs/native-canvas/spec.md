@@ -57,12 +57,26 @@ only after a clean run by hand.
 
 ### Requirement: A tile holds a real shell
 
-The tile of a conductor SHALL show a running shell of its project's folder that is typed in on the canvas, and SHALL offer the talk with the conductor beside it.
+The tile of a conductor SHALL show the talk with it until the user asks for the shell, and SHALL then show a running shell of its project's folder that is typed in on the canvas. A message sent from the tile SHALL bring the talk back.
+
+#### Scenario: Giving the first work
+
+- **WHEN** nobody has talked to a conductor yet
+- **THEN** its tile says where to give it work and no shell runs
 
 #### Scenario: Typing a command on the canvas
 
-- **WHEN** the user presses the tile of an idle conductor and types a command
+- **WHEN** the user chooses cmd in the tile of a conductor and types a command
 - **THEN** the command runs in the folder of that project and its output shows in the tile
+
+### Requirement: The panel tells what goes on
+
+The panel of a conductor on the canvas SHALL open with those below it and what each does now, its own jobs, a plan that waits and its last words, and SHALL offer the whole talk beside it.
+
+#### Scenario: A project at work
+
+- **WHEN** the user opens the panel of the head while a project works
+- **THEN** the project stands there with the job it does, and a press opens it
 
 ### Requirement: The tile of a job opens a shell where the job works
 

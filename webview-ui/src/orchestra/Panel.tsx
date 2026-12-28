@@ -28,6 +28,7 @@ import { MessageForm } from './MessageForm.js';
 import { CONDUCTOR_TABS, JOB_TABS } from './parts.js';
 import { Part } from './slots.js';
 import { JOB_WORD } from './view.js';
+import { Watch } from './Watch.js';
 
 const NEAR_END = 30;
 
@@ -159,13 +160,19 @@ function Chat({ orchestra: o, onOpen }: ChatProps) {
 }
 
 /** The tabs of the features, beside the conversation or the job's log. */
-function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | 'actions'>) {
+function PanelBody({ orchestra: o, job, onOpen, watch }: Omit<PanelProps, 'onClose' | 'actions'>) {
   const readOnly = useOrchestra((s) => s.readOnly);
-  const [tab, setTab] = useState(-1);
+  const watches = watch && !job && !readOnly;
+  const first = watches ? -2 : -1;
+  const [tab, setTab] = useState(first);
   const tabs = readOnly ? [] : job ? JOB_TABS : CONDUCTOR_TABS;
+  const labels = [job ? 'Nhật ký' : 'Trò chuyện', ...tabs.map((t) => t.label)];
+  if (watches) labels.unshift('Theo dõi');
   const Body = tabs[tab]?.Body;
   const main = job ? (
     <JobLog orchestraId={o.id} job={job} />
+  ) : tab === -2 ? (
+    <Watch orchestra={o} onOpen={onOpen} />
   ) : (
     <Chat orchestra={o} onOpen={onOpen} />
   );
@@ -173,12 +180,12 @@ function PanelBody({ orchestra: o, job, onOpen }: Omit<PanelProps, 'onClose' | '
     <>
       {tabs.length > 0 && (
         <div className="tabs view" role="group" aria-label="Mục">
-          {[job ? 'Nhật ký' : 'Trò chuyện', ...tabs.map((t) => t.label)].map((label, i) => (
+          {labels.map((label, i) => (
             <button
               key={label}
               type="button"
-              aria-pressed={tab === i - 1}
-              onClick={() => setTab(i - 1)}
+              aria-pressed={tab === i + first}
+              onClick={() => setTab(i + first)}
             >
               {label}
             </button>
@@ -374,11 +381,13 @@ interface PanelProps {
   job?: OrchestraJob;
   onOpen: (target: PanelTarget) => void;
   onClose: () => void;
+  /** What goes on below the conductor comes first; the talk stands elsewhere on the page too. */
+  watch?: boolean;
   /** More buttons beside the close button. */
   actions?: ReactNode;
 }
 
-export function Panel({ orchestra: o, job, onOpen, onClose, actions }: PanelProps) {
+export function Panel({ orchestra: o, job, onOpen, onClose, watch, actions }: PanelProps) {
   const close = useRef<HTMLButtonElement>(null);
   const key = `${o.id}/${job?.id ?? ''}`;
   useEffect(() => close.current?.focus({ preventScroll: true }), [key]);
@@ -402,7 +411,7 @@ export function Panel({ orchestra: o, job, onOpen, onClose, actions }: PanelProp
           <Icon name="close" />
         </button>
       </header>
-      <PanelBody key={key} orchestra={o} job={job} onOpen={onOpen} />
+      <PanelBody key={key} orchestra={o} job={job} onOpen={onOpen} watch={watch} />
     </aside>
   );
 }

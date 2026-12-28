@@ -84,6 +84,8 @@ const Line = memo(function Line({ text, tone }: { text: string; tone?: string })
 /** The talk with a conductor; a job it gave is one line of it. */
 function Talk({ orchestra }: { orchestra: Orchestra }) {
   const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
+  if (orchestra.chat.length === 0)
+    return <Line text={`Giao việc cho ${orchestra.name} ở ô dưới.`} />;
   return orchestra.chat.slice(-LINES).map((item) => {
     if (item.kind === 'job') {
       const job = jobs.get(item.jobId);
@@ -136,7 +138,15 @@ function Proof({ job }: { job: OrchestraJob }) {
   );
 }
 
-function WriteBox({ id, jobId, name }: { id: string; jobId?: string; name: string }) {
+interface WriteProps {
+  id: string;
+  jobId?: string;
+  name: string;
+  /** The answer is in the talk, not in the shell. */
+  onSent: () => void;
+}
+
+function WriteBox({ id, jobId, name, onSent }: WriteProps) {
   const client = useClient();
   const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
   return (
@@ -145,12 +155,13 @@ function WriteBox({ id, jobId, name }: { id: string; jobId?: string; name: strin
       onSubmit={(event) => {
         event.preventDefault();
         client.sendDraft(id, jobId);
+        onSent();
       }}
     >
       <input
         value={draft?.text ?? ''}
         readOnly={draft?.busy}
-        placeholder="Nhắn…"
+        placeholder={`Nhắn ${name}…`}
         aria-label={`Nhắn ${name}`}
         autoComplete="off"
         onChange={(event) => client.setDraft(id, jobId, event.target.value)}
@@ -168,11 +179,11 @@ function Foot({
   orchestra,
   job,
   name,
+  onSent,
 }: {
   orchestra: Orchestra;
   job?: OrchestraJob;
-  name: string;
-}) {
+} & Pick<WriteProps, 'name' | 'onSent'>) {
   const { id } = orchestra;
   const ask = job ? job.ask : orchestra.ask;
   const branch = job?.consent;
@@ -186,7 +197,7 @@ function Foot({
       />
     );
   if (asked) return <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>;
-  return <WriteBox id={id} jobId={job?.id} name={name} />;
+  return <WriteBox id={id} jobId={job?.id} name={name} onSent={onSent} />;
 }
 
 function Where({
@@ -239,10 +250,9 @@ export const Tile = memo(function Tile(props: Props) {
   const again = job && (job.state === 'failed' || job.state === 'stopped');
   const stops = job ? !again && job.state !== 'done' : busy;
   const key = face.id;
-  // Until somebody talks to it, a conductor's tile is the shell of its project. A job's shell opens
-  // only when it is asked for: each takes memory.
-  const first = job || orchestra.chat.length > 0 ? 'talk' : 'cmd';
-  const view = readOnly ? 'talk' : (picked ?? first);
+  // A shell opens only when it is asked for: each takes memory, and a program started in it is not
+  // the conductor.
+  const view = readOnly ? 'talk' : (picked ?? 'talk');
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Anywhere on it takes hold of it; the one typed in is held by its bar, its text is marked.
   const press = (event: PointerEvent) => {
@@ -366,7 +376,14 @@ export const Tile = memo(function Tile(props: Props) {
               {trouble}
             </p>
           )}
-          {!readOnly && <Foot orchestra={orchestra} job={job} name={face.name} />}
+          {!readOnly && (
+            <Foot
+              orchestra={orchestra}
+              job={job}
+              name={face.name}
+              onSent={() => setPicked('talk')}
+            />
+          )}
           <span
             className="cv-tile-grip"
             aria-hidden="true"

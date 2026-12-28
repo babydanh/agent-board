@@ -164,6 +164,7 @@ export function ConductorPane({
           job={conductor.jobs.find((job) => job.id === target.jobId)}
           onOpen={onOpen}
           onClose={onClose}
+          watch
           actions={
             (conductor.state === 'running' || conductor.state === 'asking') && (
               // Its own key: the panel's title, a sibling in the header, is keyed by the conductor's id.

@@ -124,10 +124,13 @@ describe('what a terminal shows', () => {
     return renderToStaticMarkup(createElement(ClientContext, { value: connect([]).client }, tile));
   };
 
-  it('is a real shell for a conductor nobody has talked to yet', () => {
-    const html = show(conductor({ chat: [], jobs: [work()] }));
-    expect(html).toContain('aria-label="cmd của Bán hàng"');
-    expect(html).toContain('aria-label="Nhắn Bán hàng"');
+  it('is where work is given to a conductor nobody has talked to yet, its shell one press away', () => {
+    const html = show(conductor({ chat: [], jobs: [] }));
+    expect(html).not.toContain('cmd của');
+    expect(html).toContain('<button type="button" aria-pressed="false">cmd</button>');
+    expect(html).toContain('<button type="button" aria-pressed="true">chat</button>');
+    expect(html).toContain('Giao việc cho Bán hàng ở ô dưới');
+    expect(html).toContain('placeholder="Nhắn Bán hàng…"');
   });
   it('starts no shell on a shared link', () => {
     expect(show(conductor({ chat: [] }), undefined, true)).not.toContain('cmd của');
