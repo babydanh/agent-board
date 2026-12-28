@@ -69,9 +69,9 @@ export const frameKey = (lead: string): string => `frame:${lead}`;
 
 /** Narrow, so that a whole row of them is seen at once. */
 const WIDTH = 340;
-const HEAD = { width: 460, height: 300 };
-const LEAD = { width: WIDTH, height: 420 };
-const WORKER = { width: WIDTH, height: 230 };
+const HEAD = { width: 460, height: 340 };
+const LEAD = { width: WIDTH, height: 520 };
+const WORKER = { width: WIDTH, height: 270 };
 /** The height of a folded tile: its bar and the border. */
 const BAR = 36;
 export const UNTOUCHED: Moved = { dw: 0, dh: 0 };
