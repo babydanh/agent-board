@@ -260,6 +260,18 @@ fn may_narrow(account: Option<&str>) -> Option<Vec<(String, String)>> {
     Some(kept)
 }
 
+/// Shows a start without the user's settings their skills all the same: as those of a plugin, which
+/// brings no hook and needs no copy. `None` when there are none in `home`.
+fn skills_of(home: &Path) -> Option<[String; 2]> {
+    let there = home.join("skills").is_dir();
+    there.then(|| {
+        [
+            "--plugin-dir".to_owned(),
+            home.to_string_lossy().into_owned(),
+        ]
+    })
+}
+
 fn now_ms() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |since| {
@@ -1428,6 +1440,12 @@ impl Service {
             Program::Claude { account, .. } if worker => may_narrow(account.as_deref()),
             _ => None,
         };
+        if narrow.is_some() {
+            // An account of its own may have none: then those of the usual one.
+            let homes = [conductor.account_dir(), None].map(claude_home);
+            let skills = homes.iter().flatten().find_map(|home| skills_of(home));
+            extra_args.extend(skills.into_iter().flatten());
+        }
         let launch = Launch {
             program,
             folder,
@@ -1908,7 +1926,19 @@ mod awake_tests {
 
 #[cfg(test)]
 mod narrow_tests {
-    use super::may_narrow;
+    use super::{may_narrow, skills_of};
+
+    #[test]
+    fn a_narrow_start_is_shown_where_the_users_skills_are() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let home = std::env::temp_dir().join(format!("pa-skills-{id}"));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(skills_of(&home), None);
+        std::fs::create_dir_all(home.join("skills")).unwrap();
+        let said = home.to_string_lossy().into_owned();
+        assert_eq!(skills_of(&home), Some(["--plugin-dir".to_owned(), said]));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn settings_that_reach_the_model_keep_a_start_whole() {

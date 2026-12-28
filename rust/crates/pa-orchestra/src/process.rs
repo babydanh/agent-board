@@ -431,15 +431,10 @@ fn is_session_variable(name: &str) -> bool {
     SESSION_VARIABLES.iter().any(|known| matches(known))
 }
 
-/// Leaves the user's own settings and skills out of a start, so it reads far less. Only with
-/// [`guard_settings`], which keeps what must be asked and what is never done.
-pub const NARROW_FLAGS: [&str; 4] = [
-    "--setting-sources",
-    "project,local",
-    // The skills, not every command: `/compact` stays.
-    "--disallowed-tools",
-    "Skill",
-];
+/// Leaves the user's own settings out of a start, and with them their hooks. Their skills come back
+/// by an argument of their own. Only with [`guard_settings`], which keeps what must be asked and
+/// what is never done.
+pub const NARROW_FLAGS: [&str; 2] = ["--setting-sources", "project,local"];
 
 /// The app's own settings of every Claude Code it starts; without `asks`, of a terminal with full
 /// rights.
@@ -790,7 +785,7 @@ mod tests {
             };
             let start = screen_start(launch, "/w".to_owned(), accepted)
                 .unwrap_or_else(|why| panic!("{why}"));
-            assert!(start.args.windows(4).any(|flags| flags == NARROW_FLAGS));
+            assert!(start.args.windows(2).any(|flags| flags == NARROW_FLAGS));
             let has = |pair: [&str; 2]| start.args.windows(2).any(|two| two == pair);
             assert!(has(["--disallowed-tools", "Agent,Task,Edit"]));
             assert_eq!(start.env, [("GIT".to_owned(), "b".to_owned())]);

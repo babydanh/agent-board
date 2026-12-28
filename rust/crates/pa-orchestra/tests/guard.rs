@@ -119,15 +119,9 @@ fn guards(asks: bool) {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A narrow start reads less, yet the program can still make its own session smaller: turning
-/// off every command would take `/compact` with it.
+/// A narrow start leaves the user's settings and hooks out, and neither the commands nor the skills.
 #[test]
-fn a_narrow_start_keeps_the_commands_and_drops_the_skills() {
+fn a_narrow_start_keeps_the_commands_and_the_skills() {
     let flags = pa_orchestra::NARROW_FLAGS;
-    assert!(!flags.contains(&"--disable-slash-commands"), "{flags:?}");
-    assert!(
-        flags
-            .windows(2)
-            .any(|two| two == ["--disallowed-tools", "Skill"])
-    );
+    assert_eq!(flags, ["--setting-sources", "project,local"]);
 }

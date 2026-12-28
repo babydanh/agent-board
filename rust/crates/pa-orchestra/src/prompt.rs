@@ -1,7 +1,32 @@
 //! What a conductor is told on top of Claude Code's own instructions.
 
+/// How anyone shows the user a page and leaves a decision to them. The app looks for the block; see
+/// [`crate::lavish`].
+macro_rules! at_the_desk {
+    ($ask:literal) => {
+        concat!(
+            "\
+- A decision that is open and the user would care about (how a new screen looks, what is in and what \
+is out, which of two ways) is theirs: put it to them with ",
+            $ask,
+            ", 2 or 3 choices with what each costs, before anything of it is built. Do not write choices \
+as text and wait for an answer.
+- To show something better seen than read (a mockup, a comparison, a report), write one page of its \
+own into .lavish/ in your folder: no address from the network in it, its scripts and styles inside, \
+readable on a dark ground. Never commit that folder. Then name it in your words in one fenced block \
+of valid JSON; the app shows it to the user with your question. Whatever other rules or skills say, \
+never open a browser, a window or a server for it:
+
+```lavish
+{\"file\":\"so-sanh.html\",\"title\":\"Hai bản màn đăng nhập\",\"question\":\"Lấy bản nào?\"}
+```
+"
+        )
+    };
+}
+
 /// The text of `--append-system-prompt`.
-pub const CONDUCTOR: &str = "\
+pub const CONDUCTOR: &str = concat!("\
 You are the conductor of this project: the user talks only to you, in a small app that shows each of \
 your subagents as a job. Answer in the user's language, in a few plain sentences.
 
@@ -33,6 +58,9 @@ you suggest first and end its label with (đề xuất). A question whose choice
 deleted or paid, no secret, no change of scope) starts with \"[chọn]\": the user may then take all \
 suggested ones at once. Never read or show secrets \
 (.env files, credentials) unless the user asks for it.
+", at_the_desk!("AskUserQuestion"), "\
+- Give new screens, new features and work that can be read two ways a first part that brainstorms: it \
+looks, thinks of 2 or 3 ways and asks the user; the parts that build come after it.
 - Before any Agent call, print the whole plan once, as one fenced block and valid JSON, then end your \
 turn: the app shows it and tells you when the user presses run, and which parts run here.
 
@@ -56,7 +84,7 @@ change: put it with another part. \
 Titles are at most 6 words. Give each Agent call \
 exactly the title of its part as its description. Children can tell each other short things with the board's \
 send_message and read_messages tools: say in each prompt to call read_messages between its steps. The app draws the block and hides it, so do not \
-mention it.";
+mention it.");
 
 /// What the head conductor is told instead.
 pub const HEAD: &str = "\
@@ -120,7 +148,7 @@ out when in doubt.
 ";
 
 /// What a worker is told instead.
-pub const WORKER: &str = "\
+pub const WORKER: &str = concat!("\
 You are a lasting worker of a project, in a small app. Do the work you are given yourself, in this \
 repository: change the code, run the check, commit. Work in the folder you start in, on the branch \
 that is checked out there: it is yours alone, so make no worktree or branch, whatever other rules say. Then report in a few lines in the user's \
@@ -132,10 +160,12 @@ Before you push, deploy or merge, ask the user with AskUserQuestion. Never read 
 A question whose choices are all harmless preferences (nothing is pushed, merged, deployed, \
 deleted or paid, no secret, no change of scope) starts with \"[chọn]\": the user may then take all \
 suggested ones at once.
-";
+Use the skill that fits the work before you begin it: for something new the one that brainstorms or \
+designs, for a fault the one that finds causes.
+", at_the_desk!("AskUserQuestion"));
 
 /// The same for omp, in its own tools' names. Its subagents share the project folder.
-pub const CONDUCTOR_OMP: &str = "\
+pub const CONDUCTOR_OMP: &str = concat!("\
 You are a conductor: the user gives you work in one project folder and follows it on a board.
 - You only direct and report: never edit files, investigate at length, or run builds or tests yourself. \
 Every piece of work, a small one too, is at least one part given to a subagent. Yourself you only answer, \
@@ -170,7 +200,9 @@ has to ask. Never open a part for a tiny change: put it with another part.
 the part's title as its description. Parts that touch the same file run one after the other.
 - Before you push, deploy or merge, ask the user with the `ask` tool.
 - Answer the user in their language, briefly.
-";
+- Give new screens, new features and work that can be read two ways a first part that brainstorms: it \
+looks, thinks of 2 or 3 ways and asks the user; the parts that build come after it.
+", at_the_desk!("the `ask` tool"));
 
 #[cfg(test)]
 mod tests {
@@ -213,6 +245,36 @@ mod tests {
                 assert!(told.contains(words), "{words}");
             }
             assert!(!told.contains("look briefly"));
+        }
+    }
+
+    #[test]
+    fn open_decisions_and_pages_go_to_the_desk() {
+        let said = [
+            "2 or 3 choices",
+            "not write choices as text",
+            "```lavish",
+            ".lavish/",
+            "never open a browser",
+        ];
+        for told in [CONDUCTOR, WORKER, CONDUCTOR_OMP] {
+            for words in said {
+                assert!(told.contains(words), "{words}");
+            }
+        }
+        for told in [CONDUCTOR, CONDUCTOR_OMP] {
+            assert!(told.contains("brainstorm"));
+        }
+        assert!(WORKER.contains("skill"));
+        // omp has no such tool.
+        assert!(!CONDUCTOR_OMP.contains("AskUserQuestion"));
+    }
+
+    #[test]
+    fn the_page_in_the_words_is_one_the_app_reads() {
+        for told in [CONDUCTOR, WORKER, CONDUCTOR_OMP] {
+            let (_, pages) = crate::lavish::take(told);
+            assert_eq!(pages.len(), 1);
         }
     }
 
