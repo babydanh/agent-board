@@ -35,6 +35,19 @@ impl Service {
         Some((blank.id().to_owned(), blank.name().to_owned()))
     }
 
+    /// Whether [`Service::move_in`] would take a session of `folder`: asked before its program
+    /// elsewhere is ended. May block.
+    ///
+    /// # Errors
+    /// As for `move_in`: the folder is gone, there are too many conductors, or the app closes.
+    pub fn room_for(&self, folder: &str) -> Result<(), String> {
+        if self.blank_in(folder).is_some() {
+            return Ok(());
+        }
+        real_folder(folder)?;
+        has_room(&lock(&self.state))
+    }
+
     /// Goes on here with a session whose program elsewhere the caller has ended: in the blank
     /// conductor of its folder, else in one of its own beside those of that folder. Its id.
     ///
@@ -53,18 +66,7 @@ impl Service {
         });
         let (folder, apps) = found.await.map_err(|error| error.to_string())??;
         let mut state = lock(&self.state);
-        if state.closed {
-            return Err(CLOSING.to_owned());
-        }
-        if state
-            .conductors
-            .iter()
-            .filter(|c| tree::is_project(c))
-            .count()
-            >= MAX_CONDUCTORS as usize
-        {
-            return Err(TOO_MANY.to_owned());
-        }
+        has_room(&state)?;
         let name = free_name(&state, &folder);
         let look = free_look(&state);
         let id = next_id(&mut state);
@@ -74,6 +76,18 @@ impl Service {
         self.add(state, conductor);
         Ok(id)
     }
+}
+
+/// Whether one more project may begin.
+fn has_room(state: &State) -> Result<(), String> {
+    if state.closed {
+        return Err(CLOSING.to_owned());
+    }
+    let projects = state.conductors.iter().filter(|c| tree::is_project(c));
+    if projects.count() >= MAX_CONDUCTORS as usize {
+        return Err(TOO_MANY.to_owned());
+    }
+    Ok(())
 }
 
 /// The name of the folder's first conductor, else of the folder, with a number when it is taken.
@@ -98,4 +112,33 @@ fn free_name(state: &State, folder: &str) -> String {
         .map(numbered)
         .find(|name| !taken(name))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::service::Config;
+
+    #[tokio::test]
+    async fn a_folder_that_is_gone_is_refused_before_anything_is_ended() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let home = std::env::temp_dir().join(format!("pa-room-{id}"));
+        std::fs::create_dir_all(&home).unwrap();
+        let service = Service::start(Config {
+            file: home.join("orchestra.json"),
+            claude: "no-such-program".into(),
+            extra_args: Vec::new(),
+            idle: std::time::Duration::from_mins(1),
+            omp: None,
+            sessions: None,
+        })
+        .await
+        .unwrap();
+        assert_eq!(service.room_for(home.to_str().unwrap()), Ok(()));
+        let gone = home.join("gone");
+        assert!(service.room_for(gone.to_str().unwrap()).is_err());
+        service.shutdown().await;
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

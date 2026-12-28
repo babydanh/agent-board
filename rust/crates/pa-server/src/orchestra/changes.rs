@@ -12,7 +12,7 @@ use pa_orchestra::contract::changes::{
     ChangedFile, Changes, Diff, FileState, JobTotal, Open, Totals,
 };
 use pa_orchestra::permission::names_secret;
-use pa_orchestra::wire::Job;
+use pa_orchestra::wire::{Job, JobState, Orchestra};
 
 use self::git::run;
 use super::feature::{Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data};
@@ -22,8 +22,10 @@ pub(super) const SPEC: Spec = Spec {
     build: Some(build),
 };
 
-/// How often an open tab looks again.
+/// How often an open tab looks whether there is something new.
 const EVERY: Duration = Duration::from_secs(3);
+/// Running work that says nothing new is still read this often: a command writes files silently.
+const AT_LATEST: Duration = Duration::from_secs(10);
 const MAX_FILES: usize = 300;
 const MAX_UNTRACKED: usize = 100;
 /// The commit a branch starts from is shown with this many letters.
@@ -59,6 +61,30 @@ struct Place {
     tip: String,
     /// The folder is a worktree, which the card names.
     named: bool,
+}
+
+/// What shows that a job did something since it was read, and whether it still runs.
+fn sign(orchestras: &[Orchestra], id: &str, job: &str) -> (String, bool) {
+    let own = orchestras.iter().find(|one| one.id == id);
+    let Some(job) = own.and_then(|one| one.jobs.iter().find(|j| j.id == job)) else {
+        return (String::new(), false);
+    };
+    let worker = orchestras
+        .iter()
+        .find(|one| Some(&one.id) == job.to.as_ref());
+    let said = worker.and_then(|one| one.chat.last());
+    let mark = format!(
+        "{:?}|{}|{}",
+        job.state,
+        job.tail.last().map_or("", String::as_str),
+        said.map_or("", |item| item.id.as_str())
+    );
+    (mark, matches!(job.state, JobState::Run | JobState::Ask))
+}
+
+/// Finished work is read once; after that only what moved, or runs and was not read for long.
+fn due(read: Option<(&str, Instant)>, running: bool, mark: &str, now: Instant) -> bool {
+    read.is_none_or(|(last, at)| last != mark || (running && now.duration_since(at) >= AT_LATEST))
 }
 
 impl Reader {
@@ -169,6 +195,25 @@ impl Reader {
             if shown.as_ref() != Some(&totals) {
                 push.send(&totals).await?;
                 shown = Some(totals);
+            }
+            tokio::time::sleep(EVERY).await;
+        }
+    }
+
+    /// Follows one job's files while its tab is open.
+    async fn watch_changes(&self, id: &str, job: &str, push: Push) -> Result<(), String> {
+        let mut shown = None;
+        let mut read: Option<(String, Instant)> = None;
+        loop {
+            let (mark, running) = sign(&self.context.service.orchestras(), id, job);
+            let last = read.as_ref().map(|(mark, at)| (mark.as_str(), *at));
+            if due(last, running, &mark, Instant::now()) {
+                let changes = self.changes(id, job).await?;
+                read = Some((mark, Instant::now()));
+                if shown.as_ref() != Some(&changes) {
+                    push.send(&changes).await?;
+                    shown = Some(changes);
+                }
             }
             tokio::time::sleep(EVERY).await;
         }
@@ -287,15 +332,23 @@ impl Feature for Reader {
                 return self.watch_totals(push).await;
             }
             let Open { id, job_id } = request.params()?;
-            let mut shown = None;
-            loop {
-                let changes = self.changes(&id, &job_id).await?;
-                if shown.as_ref() != Some(&changes) {
-                    push.send(&changes).await?;
-                    shown = Some(changes);
-                }
-                tokio::time::sleep(EVERY).await;
-            }
+            self.watch_changes(&id, &job_id, push).await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_work_is_read_once_and_running_work_when_something_is_new() {
+        let start = Instant::now();
+        let later = start + AT_LATEST;
+        assert!(due(None, false, "done", start));
+        assert!(!due(Some(("done", start)), false, "done", later));
+        assert!(!due(Some(("run", start)), true, "run", start + EVERY));
+        assert!(due(Some(("run", start)), true, "run|edit", start + EVERY));
+        assert!(due(Some(("run", start)), true, "run", later));
     }
 }

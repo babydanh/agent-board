@@ -16,6 +16,10 @@ use crate::job::Made;
 const RENAME_TRIES: u32 = 50;
 const RENAME_PAUSE: Duration = Duration::from_millis(20);
 
+/// How old the last good copy may get before a save renews it.
+const COPY_AGE: Duration = Duration::from_mins(10);
+const COPY: &str = "bak";
+
 const IN_USE: &str = "Orchestra đang mở ở nơi khác";
 
 /// The file's content.
@@ -68,7 +72,8 @@ impl Store {
     }
 
     /// What was saved; nothing when there is no file. A file that is not ours to read as JSON is
-    /// moved aside first, so the next save cannot overwrite what the user may still want.
+    /// moved aside first, so the next save cannot overwrite what the user may still want, and the
+    /// last good copy takes its place.
     ///
     /// # Errors
     /// The file exists but cannot be read, or the corrupt one cannot be moved.
@@ -79,12 +84,48 @@ impl Store {
             Err(error) => return Err(error),
         };
         if let Ok(content) = serde_json::from_slice(&bytes) {
+            self.keep_copy();
             return Ok(content);
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let stamp = now.map_or(0, |since| since.as_millis());
-        fs::rename(&self.path, beside(&self.path, &format!("corrupt-{stamp}")))?;
-        Ok(Content::default())
+        let aside = beside(&self.path, &format!("corrupt-{stamp}"));
+        fs::rename(&self.path, &aside)?;
+        eprintln!(
+            "[Orchestra] the saved file is broken; it is kept as {}",
+            aside.display()
+        );
+        Ok(self.from_copy())
+    }
+
+    /// The last good copy, put back as the file; nothing when there is none to read.
+    fn from_copy(&self) -> Content {
+        let text = fs::read_to_string(beside(&self.path, COPY)).unwrap_or_default();
+        let Ok(content) = serde_json::from_str(&text) else {
+            eprintln!("[Orchestra] no good copy either; starting empty");
+            return Content::default();
+        };
+        eprintln!("[Orchestra] went back to the last good copy");
+        if let Err(error) = put(&self.path, &text) {
+            eprintln!("[Orchestra] could not put the copy back: {error}");
+        }
+        content
+    }
+
+    /// Copies the file, known to be good, beside itself. A failure never stops the app.
+    fn keep_copy(&self) {
+        let copied =
+            fs::read_to_string(&self.path).and_then(|text| put(&beside(&self.path, COPY), &text));
+        if let Err(error) = copied {
+            eprintln!("[Orchestra] could not keep a copy: {error}");
+        }
+    }
+
+    fn copy_is_old(&self) -> bool {
+        let written = fs::metadata(beside(&self.path, COPY)).and_then(|copy| copy.modified());
+        written
+            .ok()
+            .is_none_or(|at| at.elapsed().is_ok_and(|age| age >= COPY_AGE))
     }
 
     /// Replaces the file.
@@ -101,7 +142,11 @@ impl Store {
             &format!("{}.tmp", pa_os::system::random_uuid()?),
         );
         let written = write_whole(&temporary, content);
-        replace(&self.path, &temporary, written)
+        replace(&self.path, &temporary, written)?;
+        if self.copy_is_old() {
+            self.keep_copy();
+        }
+        Ok(())
     }
 }
 
