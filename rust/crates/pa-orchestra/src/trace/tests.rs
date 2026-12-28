@@ -346,3 +346,49 @@ async fn a_disk_that_refuses_is_said_once_it_takes_lines_again() {
     assert_eq!(all.len(), 2, "{all:?}");
     assert!(all[0].contains("Bỏ 2 lệnh") && all[1] == "o1 ba", "{all:?}");
 }
+
+#[test]
+fn a_setting_is_hidden_behind_a_line_number_and_a_file_name_too() {
+    for line in [
+        "     1\tSENDGRID=ab12",
+        "     3→SENDGRID=ab12",
+        ".env:3:SENDGRID=ab12",
+        ".env-4-SENDGRID=ab12",
+        "3:SENDGRID=ab12",
+        "export SENDGRID=ab12",
+        "SENDGRID=ab12",
+    ] {
+        let shown = crate::conductor::filtered(line);
+        assert!(
+            shown.contains("SENDGRID=") && !shown.contains("ab12"),
+            "{shown}"
+        );
+    }
+    for line in ["cmake -DBUILD=ON ..", "const MAX = 3;", "a.b=c"] {
+        assert_eq!(crate::conductor::filtered(line), line);
+    }
+}
+
+/// The file of a long output is read only when it is one, or the writer would wait for ever.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_no_plain_file_is_not_opened() {
+    let id = pa_os::system::random_uuid().unwrap();
+    let folder = std::env::temp_dir()
+        .join(format!("pa-own-{id}"))
+        .join("tool-results");
+    std::fs::create_dir_all(&folder).unwrap();
+    let real = folder.join("a.txt");
+    std::fs::write(&real, "đủ").unwrap();
+    let link = folder.join("b.txt");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let pipe = folder.join("c.txt");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    assert_eq!(super::own_file(&real), Some(("đủ".to_owned(), 0)));
+    assert_eq!(
+        (super::own_file(&link), super::own_file(&pipe)),
+        (None, None)
+    );
+    std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+}

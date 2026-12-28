@@ -5,7 +5,7 @@
 
 import type { OrchestraDeskItem } from '../../../../core/src/orchestra.js';
 import { Icon } from '../components/Icon.js';
-import { pageHref } from './deskQueue.js';
+import { aloneHref, pageHref } from './deskQueue.js';
 
 export function DeskFrame({ page }: { page: NonNullable<OrchestraDeskItem['page']> }) {
   const href = pageHref(page.url);
@@ -20,7 +20,7 @@ export function DeskFrame({ page }: { page: NonNullable<OrchestraDeskItem['page'
     <figure className="cv-desk-page">
       <figcaption>
         <b>{page.title}</b>
-        <a className="cv-desk-b" href={href} target="_blank" rel="noopener noreferrer">
+        <a className="cv-desk-b" href={aloneHref(href)} target="_blank" rel="noopener noreferrer">
           <Icon name="external" /> Mở riêng
         </a>
       </figcaption>

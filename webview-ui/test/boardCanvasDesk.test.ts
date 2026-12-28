@@ -157,6 +157,18 @@ describe('TC-DESK-03 answering', () => {
     expect(ids(desk.getState().entries)).toEqual(['b', 'c']);
   });
 
+  it('takes no key for an item that came in place of another before it can be read', () => {
+    const { desk, push } = open([item('a'), item('b'), item('c')]);
+    expect(desk.isUnread()).toBe(false);
+    push([item('b', { kind: 'permission' }), item('c')]);
+    expect(desk.getState().shown).toBe('b');
+    expect(desk.isUnread()).toBe(true);
+    expect(desk.isUnread(Date.now() + 1000)).toBe(false);
+    // What the user goes to is theirs at once.
+    desk.show('c');
+    expect(desk.isUnread()).toBe(false);
+  });
+
   it('neither skips nor answers another one on a double press', async () => {
     const { desk, sent, settle } = open([item('a'), item('b'), item('c')]);
     desk.choose('Đỏ');
@@ -372,6 +384,8 @@ describe('TC-DESK-10 a page a program made', () => {
     expect(html).toContain('sandbox="allow-scripts"');
     expect(html).toMatch(/referrerpolicy="no-referrer"/i);
     expect(html).toContain('title="So sánh"');
+    // Alone in a tab it would be free to go elsewhere.
+    expect(html).toContain(`href="${page.url.replace('/orchestra-page/', '/orchestra-view/')}"`);
     expect(html).toMatch(/<a [^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
     expect(draw({ kind: 'page', page })).toContain('<iframe');
   });

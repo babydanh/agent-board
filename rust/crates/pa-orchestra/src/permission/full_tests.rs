@@ -8,7 +8,7 @@ fn asks(command: &str) -> bool {
 }
 
 /// None of these reaches anyone but this computer, or only shows things.
-const EVERYDAY: [&str; 65] = [
+const EVERYDAY: [&str; 77] = [
     "gh run list --workflow=deploy.yml --limit 5",
     "gh run view 12 --log-failed | tail -50",
     "gh run watch 12 --exit-status",
@@ -74,10 +74,22 @@ const EVERYDAY: [&str; 65] = [
     "curl -s localhost:3000/health | jq .",
     "kubectl get deployments -A",
     "vercel logs shop-abc",
+    "npm install -D semantic-release @changesets/cli",
+    "pnpm changeset status",
+    "git push -u origin cloud/v2-cart",
+    "gh api repos/o/r/contents/README.md --jq .content",
+    "gh api repos/o/r/git/refs/heads/main",
+    "gh api repos/o/r/pulls/3/comments/9/replies -f body='xong'",
+    "gh workflow list",
+    "kubectl rollout status deployment/web",
+    "terraform plan",
+    "jq '.items[].key' a.json",
+    "jq .data.key a.json",
+    "gh auth status",
 ];
 
 /// Each of these is seen by others, or shows what is secret.
-const REACHES: [&str; 40] = [
+const REACHES: [&str; 72] = [
     "git push",
     "git push origin",
     "git push origin HEAD",
@@ -118,6 +130,38 @@ const REACHES: [&str; 40] = [
     "grep KEY .env.local",
     "cat ~/.ssh/id_ed25519",
     "cat ~/.aws/credentials",
+    "git push origin v1.2.0",
+    "git push origin 1.2.0-beta.1",
+    "git push origin tag v1.2.0",
+    "git push origin refs/tags/x",
+    "git push origin HEAD:heads/main",
+    "git push origin HEAD:refs/heads/main",
+    "git push origin feat/x:heads/staging",
+    "gh workflow run release.yml",
+    "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc",
+    "gh api --method PUT repos/o/r/contents/a.txt -f message=x",
+    "gh api repos/o/r/actions/workflows/1/dispatches -f ref=main",
+    "gh api -XPOST repos/o/r/releases -f tag_name=v1",
+    "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }'",
+    "pnpm vercel --prod",
+    "yarn vercel --prod",
+    "bun x vercel --prod",
+    "npx changeset publish",
+    "pnpm changeset publish",
+    "npx lerna publish",
+    "npx semantic-release",
+    "gem push x.gem",
+    "terraform destroy -auto-approve",
+    "kubectl delete pod web",
+    "helm rollback shop 1",
+    "gh auth token",
+    "gh auth status --show-token",
+    "cat ~/.npmrc",
+    "cat ~/.netrc",
+    "cat ~/.pypirc",
+    "cat ~/.config/gh/hosts.yml",
+    "cat server.pem",
+    "cat certs/server.key",
 ];
 
 #[test]
@@ -209,4 +253,27 @@ fn a_tool_that_runs_text_is_read_like_a_command() {
     assert!(needs_user(&request("print(1)")), "without full rights");
     let other = json!({ "tool_name": "github", "always_ask": true, "input": { "op": "pr_push" } });
     assert!(needs_user_even_so(&other), "nothing here to read");
+}
+
+#[test]
+fn a_tool_that_writes_to_a_shared_branch_asks_and_one_that_reads_it_does_not() {
+    let asks = |tool: &str, input: serde_json::Value| {
+        needs_user_even_so(&json!({ "tool_name": tool, "input": input }))
+    };
+    for (tool, branch) in [
+        ("mcp__github__create_or_update_file", "main"),
+        ("mcp__github__delete_file", "refs/heads/staging"),
+        ("mcp__github__create_release", "x"),
+        ("mcp__github__run_workflow", "x"),
+    ] {
+        assert!(asks(tool, json!({ "branch": branch })), "{tool}");
+    }
+    for (tool, branch) in [
+        ("mcp__github__create_or_update_file", "feat/x"),
+        ("mcp__github__get_file_contents", "main"),
+        ("mcp__github__list_commits", "main"),
+        ("mcp__github__get_latest_release", "x"),
+    ] {
+        assert!(!asks(tool, json!({ "branch": branch })), "{tool}");
+    }
 }

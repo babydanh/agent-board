@@ -131,6 +131,7 @@ export function DeskPage(props: Props) {
     const act = keyChoice({ key, altKey, ctrlKey, metaKey, repeat, target }, entry);
     if (!act) return;
     event.preventDefault();
+    if (desk.isUnread()) return;
     if ('choose' in act) desk.choose(act.choose);
     else void desk.send();
   };

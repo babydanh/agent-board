@@ -323,6 +323,29 @@ async fn a_question_back_wakes_one_that_rests() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_page_named_again_is_another_item() {
+    let mut lab = Lab::new().await;
+    let again = PAGE.replace("Lấy bản nào?", "Xoá bản cũ nhé?");
+    lab.play("Trang", &[said(PAGE), over()]).await;
+    let old = lab.until("one", |items| items.len() == 1).await;
+    let file = lab.root.join("again.jsonl");
+    std::fs::write(&file, format!("{}\n{}", said(&again), over())).unwrap();
+    lab.send("o1", &format!("REPLAY {}", file.display())).await;
+    let new = lab
+        .until("the new one", |items| items[0].text == "Xoá bản cũ nhé?")
+        .await;
+    assert_eq!(new.len(), 1);
+    let late = lab.service.answer_desk(&old[0].id, vec!["Ừ".to_owned()]);
+    assert!(late.await.is_err());
+    lab.service
+        .answer_desk(&new[0].id, vec!["Ừ".to_owned()])
+        .await
+        .unwrap();
+    lab.until("nothing", <[Item]>::is_empty).await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_page_is_found_by_its_secret_name_only_while_its_conductor_is_there() {
     let mut lab = Lab::new().await;
     lab.play("Trang", &[said(PAGE), over()]).await;

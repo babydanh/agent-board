@@ -93,6 +93,7 @@ export function keyChoice(
 }
 
 const PAGES = '/orchestra-page/';
+const VIEWS = '/orchestra-view/';
 
 /** The address of a program's page, or nothing when it leads anywhere else. */
 export function pageHref(url: string): string | undefined {
@@ -103,6 +104,9 @@ export function pageHref(url: string): string | undefined {
   if (read.origin !== base || !read.pathname.startsWith(PAGES)) return undefined;
   return read.pathname + read.search + read.hash;
 }
+
+/** The same page for a tab of its own, where the server puts it into a frame too. */
+export const aloneHref = (href: string): string => VIEWS + href.slice(PAGES.length);
 
 const KINDS: Record<DeskEntry['kind'], string> = {
   question: 'Câu hỏi',
@@ -133,6 +137,9 @@ export interface Draft {
   busy: boolean;
   error: string;
 }
+
+/** How long a key is not taken for an item that came by itself. */
+const UNREAD_MS = 700;
 
 export const EMPTY_DRAFT: Draft = { chosen: [], other: false, own: '', busy: false, error: '' };
 
@@ -165,6 +172,8 @@ export interface DeskState {
  * loses nothing, and every draft belongs to one item, so no words reach another.
  */
 export class Desk {
+  /** When an item took the place of another by itself. */
+  private replaced = -Infinity;
   readonly client: OrchestraClient;
   private state: DeskState = { entries: [], drafts: {} };
   private items: readonly OrchestraDeskItem[] = [];
@@ -204,6 +213,7 @@ export class Desk {
       ? next.shown
       : (nextOf(before, next.shown, entries) ?? entries[0]?.id);
     const drafts = Object.fromEntries(Object.entries(next.drafts).filter(([id]) => has(id)));
+    if (has(shown) && next.shown !== undefined && shown !== next.shown) this.replaced = Date.now();
     this.state = { entries, shown, drafts };
     for (const listener of this.listeners) listener();
   }
@@ -222,7 +232,13 @@ export class Desk {
     });
   }
 
+  /** Too new to have been read: a key on its way was meant for the one before. */
+  isUnread(now = Date.now()): boolean {
+    return now - this.replaced < UNREAD_MS;
+  }
+
   show(id: string): void {
+    this.replaced = -Infinity;
     this.refresh({ shown: id });
   }
 

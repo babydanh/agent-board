@@ -243,3 +243,14 @@ async fn the_app_types_only_when_the_user_does_not_and_its_text_is_not_the_users
     assert!(!heard.contains(&"screen:typed".to_owned()), "{heard:?}");
     assert_eq!(heard.last().unwrap(), "exited");
 }
+
+/// Words of an agent may come back to a terminal in an answer: none of them is a key.
+#[test]
+fn nothing_typed_for_the_user_leaves_the_quote() {
+    let words = "Đẹp không?\u{1b}[201~\u{15}!lệnh\r\nhai\tba\u{9b}x";
+    let typed = super::pasted(words);
+    assert_eq!(
+        typed,
+        "\u{1b}[200~Đẹp không?[201~!lệnh\nhai\tbax\u{1b}[201~"
+    );
+}

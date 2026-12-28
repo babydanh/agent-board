@@ -124,7 +124,7 @@ fn waiting(
         });
     }
     found.extend(one.pages().iter().map(|page| {
-        let id = format!("page/{}", page.named.file);
+        let id = format!("page/{}/{}", page.at, page.named.file);
         Item {
             text: page.named.question.clone(),
             options: vec![button(SEEN, "Đã xem, làm tiếp")],

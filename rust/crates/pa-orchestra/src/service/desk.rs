@@ -14,7 +14,7 @@ use crate::wire::Command;
 
 const FILE: &str = "desk.json";
 const PAUSE: Duration = Duration::from_millis(500);
-/// Where the server shows the pages of the desk.
+/// Where the server shows the pages of the desk: only to a frame.
 pub const PAGES: &str = "/orchestra-page/";
 const MAX_WORDS: usize = 8 * 1024;
 const GONE: &str = "Mục này không còn chờ nữa";
@@ -140,7 +140,7 @@ impl Service {
 
     fn done_with(self: &Arc<Self>, item: &Item) {
         if item.kind == Kind::Page {
-            let file = item.id.rsplit_once("page/").map_or("", |(_, file)| file);
+            let file = item.id.rsplit_once('/').map_or("", |(_, file)| file);
             let _ = self.with(&item.owner, |one, _| {
                 one.drop_page(file);
                 Ok(Vec::new())

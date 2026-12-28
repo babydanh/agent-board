@@ -56,6 +56,9 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 - Mục 4: trang lavish phục vụ dưới tên bí mật, đổi mỗi lần mở app; chỉ html, css, js, ảnh, tối đa 8 MB; mở tab riêng vẫn bị `sandbox` như trong khung.
 - Botkeep `code_security_review` không hỗ trợ Rust và không đọc được TSX của khung trang (lỗi cú pháp của công cụ): coi như chưa kiểm bằng Botkeep; thay bằng một lượt soát an toàn riêng.
 - Test `company::broker::…peers_that_drop_at_once…` đỏ một lần khi máy tải nặng, chạy riêng 30/30 xanh; file đó không sửa.
+- Mục 4 sau lượt soát an toàn: "Mở riêng" mở một trang của app có khung bên trong, vì ở tab trần trang có thể tự chuyển sang địa chỉ khác. Phím tắt bị bỏ qua 0,7 giây khi mục trên bàn tự đổi. Tin gõ vào màn hình thật được lọc ký tự điều khiển. Lời xin phép của công cụ lạ hiện tên công cụ và toàn bộ tham số.
+- Toàn quyền hỏi thêm: đẩy thẻ phiên bản, `heads/main`, mọi `gh workflow run`, `gh api` ghi vào nhánh/tệp/bản phát hành, `vercel` qua pnpm/yarn/bun, `changeset`/`lerna`/`semantic-release`, `gem push`, `terraform destroy`, `kubectl delete`, công cụ GitHub ghi thẳng vào nhánh chung, và tệp chứa khoá (`.npmrc`, `.netrc`, `.pem`, `.key`, `gh auth token`).
+- Mục 5: chương trình ngầm nhìn thấy kỹ năng của người dùng nhờ `--plugin-dir <thư mục Claude>`; cài đặt và hook riêng của họ vẫn không nạp nên khởi động không chậm hơn (đo ~170 ms), lời gửi mô hình tăng từ 60 KB lên 75 KB với 126 kỹ năng. Kỹ năng nằm trong plugin cài từ chợ thì chưa có. Tài khoản riêng không có kỹ năng thì lấy của tài khoản thường.
 
 ## Khi xong
 

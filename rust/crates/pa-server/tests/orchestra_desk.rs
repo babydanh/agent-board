@@ -98,6 +98,23 @@ async fn a_page_is_shown_with_no_network_and_no_way_to_the_app() {
     lab.end().await;
 }
 
+/// Alone in a tab nothing would keep a page from going elsewhere, so there it stands in a frame too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_in_a_tab_of_its_own_stands_in_a_frame_of_the_app() {
+    let (lab, _ws, item) = shown().await;
+    let url = item["page"]["url"].as_str().unwrap().to_owned();
+    let alone = url.replace("/orchestra-page/", "/orchestra-view/");
+    let page = get(&lab, &alone).await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains(&format!("sandbox=\"allow-scripts\" src=\"{url}\"")));
+    assert!(!page.contains("bản một") && !page.contains("<script"));
+    let head = page.split("\r\n\r\n").next().unwrap().to_lowercase();
+    assert!(head.contains("default-src 'none'") && head.contains("frame-src 'self'"));
+    let odd = get(&lab, "/orchestra-view/a/%22%3E%3Cscript%3E\"'<b>").await;
+    assert!(!odd.contains("<script>") && !odd.contains("<b>"), "{odd}");
+    lab.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_but_the_folder_of_pages_is_shown() {
     let (lab, _ws, item) = shown().await;
@@ -147,6 +164,11 @@ async fn nothing_but_the_folder_of_pages_is_shown() {
         std::fs::rename(&pages, lab.root.join("kho")).unwrap();
         link(&lab.root.join("kho"), &pages);
         assert!(!get(&lab, &url).await.starts_with("HTTP/1.1 200"));
+        // Nor to the rest of the project.
+        std::fs::remove_file(&pages).unwrap();
+        link(&lab.root.join("project"), &pages);
+        let outside = get(&lab, &format!("{folder}ngoai.html")).await;
+        assert!(!outside.starts_with("HTTP/1.1 200"), "{outside}");
     }
     lab.end().await;
 }

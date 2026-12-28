@@ -66,16 +66,18 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
   - Files: `service/desk.rs`, `conductor.rs`, `question.rs`; test `tests/desk.rs`
   - Giao: `Service::ask_back(id, text)`; người hỏi đang kẹt trong AskUserQuestion thì câu hỏi được trả lời bằng câu hỏi lại
   - Kết quả: `cargo test -p pa-orchestra --test desk` → exit 0 (người hỏi đang kẹt và người hỏi đang nghỉ)
-- [ ] 4.4 Lavish pages (D8). Check: cargo tests for path escapes (`..`, links, drive letters, encoded), headers and types → exit 0; security review without P0/P1
+- [x] 4.4 Lavish pages (D8). Check: cargo tests for path escapes (`..`, links, drive letters, encoded), headers and types → exit 0; security review without P0/P1
   - Files: mới `pa-orchestra/src/lavish.rs` (đọc khối ```lavish), `pa-server/src/orchestra/pages.rs` (đường `/orchestra-page/<key>/…`), `canvas/DeskFrame.tsx`
   - Giao: `lavish::of(text) -> Option<Lavish{file,title,question}>`, `pages::open(root, path) -> Option<File>`
   - Test: `pages::tests::*` (`..`, link ra ngoài, ổ đĩa, ký tự mã hoá, loại file, header)
+  - Kết quả: `cargo test -p pa-server --test orchestra_desk` → 0 (4 xanh); `cargo test -p pa-orchestra --test desk` → 0 (7 xanh). Soát an toàn riêng: 3 P1, 4 P2, 3 P3, đã sửa hết, mỗi lỗi có test đỏ trước (`nothing_typed_for_the_user_leaves_the_quote`, `a_permission_shows_the_tool_and_all_it_was_given`, 32 lệnh mới trong `REACHES`, `a_setting_is_hidden_behind_a_line_number_and_a_file_name_too`, `a_page_in_a_tab_of_its_own_stands_in_a_frame_of_the_app`, `a_page_named_again_is_another_item`)
 
 ## 5. Words and skills
 
-- [ ] 5.1 Skills for all (D9); prompts of conductor, workers, omp: skills, brainstorm through the desk, lavish block, no window. The rule that a conductor hands everything on in its first answer stays. Check: prompt and process tests → exit 0
+- [x] 5.1 Skills for all (D9); prompts of conductor, workers, omp: skills, brainstorm through the desk, lavish block, no window. The rule that a conductor hands everything on in its first answer stays. Check: prompt and process tests → exit 0
   - Files: `prompt.rs`, `process.rs` (`NARROW_FLAGS`), `conductor.rs` (danh sách cấm)
   - Test: `process::tests`, `prompt::tests`
+  - Kết quả: `cargo test -p pa-orchestra --lib` → 0 (113 xanh, có `prompt::tests` 6, `narrow` 3); clippy → 0; vitest 2367 xanh → 0; cả bộ cargo 912 xanh, 5 đỏ đúng danh sách của bản gốc
 
 ## 6. Keep and remove
 

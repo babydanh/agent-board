@@ -314,8 +314,13 @@ fn record_of(ran: Ran) -> Record {
 
 /// An output the program wrote to a file, and the bytes of its middle that were not even read.
 fn own_file(path: &Path) -> Option<(String, u64)> {
+    // Looked at before it is opened: a pipe in its place would never open.
+    let plain = fs::symlink_metadata(path).is_ok_and(|about| about.is_file());
+    if !plain {
+        return None;
+    }
     let mut file = File::open(path).ok()?;
-    let about = file.metadata().ok().filter(fs::Metadata::is_file)?;
+    let about = file.metadata().ok()?;
     let mut bytes = Vec::new();
     if about.len() <= MAX_OWN_FILE {
         file.take(MAX_OWN_FILE).read_to_end(&mut bytes).ok()?;

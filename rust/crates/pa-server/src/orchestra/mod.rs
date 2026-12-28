@@ -263,6 +263,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
         .route("/api/health", get(health))
         .route("/ws/orchestra", get(socket::route))
         .route(pages::ROUTE, get(pages::route))
+        .route(pages::ALONE, get(pages::alone))
         .merge(pages)
         .layer(middleware::from_fn_with_state(Arc::clone(&shared), guard))
         .with_state(shared)

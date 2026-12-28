@@ -37,7 +37,7 @@ const COMMAND_RULES: [&str; 18] = [
     "*credentials*",
 ];
 /// File and other rules; `//` starts at the root of any drive.
-const OTHER_RULES: [&str; 10] = [
+const OTHER_RULES: [&str; 12] = [
     // Starting a child: the app answers, by the plan the user approved.
     "Agent",
     "Task",
@@ -49,6 +49,8 @@ const OTHER_RULES: [&str; 10] = [
     "Edit(//**/*credentials*)",
     "mcp__github__merge_pull_request",
     "mcp__github__push_files",
+    "mcp__github__create_or_update_file",
+    "mcp__github__delete_file",
 ];
 const SHELL_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 
@@ -153,8 +155,9 @@ const AT_HOME: [&str; 18] = [
     "i", "ci", "add", "vitest", "jest", "eslint", "tsc",
 ];
 /// What docker and kubectl only show with.
-const SHOWS: [&str; 10] = [
+const SHOWS: [&str; 11] = [
     "logs", "ps", "inspect", "images", "stats", "port", "top", "get", "describe", "history",
+    "status",
 ];
 /// Branches others work on or that deploy.
 const SHARED_BRANCHES: [&str; 13] = [
@@ -183,8 +186,18 @@ const TEXT_ENDINGS: [&str; 12] = [
 
 /// Endings of a `.env` file that holds names without values.
 const PATTERN_ENDINGS: [&str; 3] = ["example", "sample", "template"];
-/// Private keys as ssh names them.
-const KEY_FILES: [&str; 3] = ["id_rsa", "id_ed25519", "id_ecdsa"];
+/// Private keys as ssh names them, and files that hold the login of a tool.
+const KEY_FILES: [&str; 7] = [
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    ".npmrc",
+    ".netrc",
+    "_netrc",
+    ".pypirc",
+];
+/// Endings of files with a private key.
+const KEY_ENDINGS: [&str; 4] = ["pem", "key", "p12", "pfx"];
 
 /// Tools that change files.
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
@@ -236,9 +249,20 @@ pub fn deny_rules() -> Vec<String> {
 
 /// What a terminal of the user with full rights still asks for: there the program itself decides,
 /// so these are patterns, see [`needs_user_even_so`].
-const REACHES_OTHERS: [&str; 34] = [
+const REACHES_OTHERS: [&str; 63] = [
     "gh pr merge *",
-    "gh workflow run *deploy*",
+    "gh workflow run *",
+    "gh api *-X*git/refs*",
+    "gh api *--method*git/refs*",
+    "gh api *git/refs*-f *",
+    "gh api *-X*contents/*",
+    "gh api *--method*contents/*",
+    "gh api *dispatches*",
+    "gh api *-X*releases*",
+    "gh api *createCommitOnBranch*",
+    "gh api */merge*",
+    "gh auth token*",
+    "gh auth status *--show-token*",
     "gh release create *",
     "*merge-lane.py*--push*",
     "*staging-sync.py*",
@@ -268,19 +292,40 @@ const REACHES_OTHERS: [&str; 34] = [
     "vercel",
     "vercel *",
     "npx vercel*",
+    "bunx vercel*",
+    "bun x vercel*",
+    "pnpm vercel*",
+    "yarn vercel*",
+    "*changeset publish*",
+    "*lerna publish*",
+    "npx semantic-release*",
+    "pnpm semantic-release*",
+    "gem push *",
+    "terraform destroy*",
+    "kubectl delete *",
+    "helm rollback *",
     "cat .env*",
     "cat */.env*",
     "cat *credentials*",
+    "cat *.npmrc*",
+    "cat *.netrc*",
+    "cat *.pypirc*",
+    "cat *gh/hosts.yml*",
+    "cat *.pem",
+    "cat *.key",
 ];
 /// How a push goes on that names no branch, or one others work on; behind `git push` and
 /// `git -C … push`.
-const SHARED_PUSHES: [&str; 10] = [
+const SHARED_PUSHES: [&str; 13] = [
     "",
     " origin",
     " -u origin",
     " *HEAD",
     " *--all*",
     " *--tags*",
+    " * tag *",
+    " *refs/tags/*",
+    " *:tags/*",
     " *--mirror*",
     " *--delete*",
     " * :*",
@@ -293,9 +338,13 @@ pub(crate) fn few_ask_rules() -> Vec<String> {
     let endings = SHARED_PUSHES.map(str::to_owned).into_iter();
     // By their whole name, at the end or before another word: `feat/main-menu` is no `main`.
     let named = SHARED_BRANCHES.iter().flat_map(|name| {
-        [" * ", " *:"].map(|before| [format!("{before}{name}"), format!("{before}{name} *")])
+        [" * ", " *:", " *heads/"]
+            .map(|before| [format!("{before}{name}"), format!("{before}{name} *")])
     });
+    // A tag that names a version starts a release.
+    let versions = (0..10).flat_map(|digit| [format!(" * v{digit}*.*"), format!(" * {digit}*.*")]);
     let pushes: Vec<String> = endings
+        .chain(versions)
         .chain(named.flatten())
         .flat_map(|ending| {
             [
@@ -309,7 +358,9 @@ pub(crate) fn few_ask_rules() -> Vec<String> {
         let all = others.chain(pushes.iter().cloned());
         all.map(move |rule| format!("{tool}({rule})"))
     });
-    let secrets = OTHER_RULES.iter().filter(|rule| rule.starts_with("Read("));
+    let secrets = OTHER_RULES
+        .iter()
+        .filter(|rule| rule.starts_with("Read(") || rule.starts_with("mcp__"));
     shells
         .chain(secrets.map(|rule| (*rule).to_owned()))
         .collect()
@@ -365,14 +416,35 @@ fn must_ask(request: &Value, rights: Rights) -> bool {
         Some("Bash" | "PowerShell" | "Monitor") => input["command"]
             .as_str()
             .is_none_or(|text| command_asks(text, 0, rights)),
-        Some(tool) if tool.starts_with("mcp__") => {
-            let mut words = tool.split('_');
-            words.any(|word| ["merge", "push", "deploy", "publish"].contains(&word))
-                || path_asks(input)
-        }
+        Some(tool) if tool.starts_with("mcp__") => tool_reaches(tool, input) || path_asks(input),
         Some("Glob") => input["pattern"].as_str().is_some_and(names_secret) || path_asks(input),
         Some(_) => path_asks(input),
     }
+}
+
+/// Whether a tool of a server changes what others see, by its name and the branch it is given.
+fn tool_reaches(tool: &str, input: &Value) -> bool {
+    let has = |any: &[&str]| tool.split('_').any(|word| any.contains(&word));
+    if has(&["merge", "push", "deploy", "publish"]) {
+        return true;
+    }
+    if has(&["get", "list", "search", "read", "download", "view"]) {
+        return false;
+    }
+    let shared = |key: &str| input[key].as_str().is_some_and(is_shared);
+    has(&["release", "dispatch", "trigger", "workflow"]) || shared("branch")
+}
+
+/// Whether a push to `to` reaches a branch of others or makes a tag.
+fn is_shared(to: &str) -> bool {
+    let name = to.strip_prefix("refs/").unwrap_or(to);
+    let name = name.strip_prefix("heads/").unwrap_or(name);
+    let version = name.strip_prefix('v').unwrap_or(name);
+    let is_version = version.starts_with(|c: char| c.is_ascii_digit())
+        && version.contains('.')
+        && !version.contains('/');
+    let tag = name == "tag" || name.starts_with("tags/");
+    SHARED_BRANCHES.contains(&name) || tag || is_version
 }
 
 /// Whether a shell command throws away work: refused whoever asks and however it is written.
@@ -465,7 +537,9 @@ fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
     let publishes_at = |at: usize| {
         let name = program(&words[at]);
         // A package of this name may be installed, a file may be about it.
-        (at == 0 || name != "vercel") && publishes(&name, &words[at + 1..], rights)
+        let by_name = matches!(name.as_str(), "vercel" | "semantic-release");
+        let starts = at == 0 || (at == 1 && is(&["pnpm", "yarn", "bun"]));
+        (starts || !by_name) && publishes(&name, &words[at + 1..], rights)
     };
     shows_secret(&command, words)
         || (words.iter().any(lands) && !is(&READERS))
@@ -500,6 +574,7 @@ fn command_at(words: &[String]) -> usize {
             // The time comes behind the options.
             "timeout" => options(at + 1) + 1,
             "npx" | "bunx" | "nohup" => options(at + 1),
+            "bun" if words.get(at + 1).is_some_and(|word| word == "x") => options(at + 2),
             "npm" | "pnpm" | "yarn" => match behind("exec").or_else(|| behind("dlx")) {
                 Some(exec) => options(at + exec + 1),
                 None => return at,
@@ -517,6 +592,10 @@ fn shows_secret(command: &str, words: &[String]) -> bool {
     let has = |wanted: &str| words.iter().any(|word| word == wanted);
     if NAMERS.contains(&command) || (command == "git" && has("check-ignore")) {
         return false;
+    }
+    let token = ["token", "--show-token", "-t"].iter().any(|word| has(word));
+    if command == "gh" && has("auth") && token {
+        return true;
     }
     let searches = matches!(command, "grep" | "rg") && !has("-e") && !has("-f");
     // What is searched for comes first and is no file.
@@ -606,6 +685,8 @@ fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
             };
             word("pr").or_else(|| word("mr")).is_some_and(merges)
                 || releases
+                || (has("workflow") && has("run"))
+                || (has("api") && changes_the_repository(rest))
                 || (has("api") && rest.iter().any(calls))
         }
         "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "poetry" | "uv" | "dart" | "flutter" => {
@@ -615,8 +696,16 @@ fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
             before.any(|word| word == "publish") && !has("--dry-run")
         }
         "docker" | "docker-compose" => has("push") || has("--push"),
-        "terraform" | "kubectl" => has("apply"),
-        "helm" => has("upgrade") || has("install"),
+        "terraform" => has("apply") || has("destroy"),
+        "kubectl" => ["apply", "delete", "patch", "replace", "scale"]
+            .iter()
+            .any(|order| has(order)),
+        "helm" => ["upgrade", "install", "rollback", "uninstall"]
+            .iter()
+            .any(|order| has(order)),
+        "changeset" | "lerna" => has("publish"),
+        "semantic-release" => !has("--dry-run"),
+        "gem" => has("push"),
         "twine" => has("upload"),
         "vercel" => {
             let shown = [
@@ -636,6 +725,32 @@ fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
     }
 }
 
+/// Whether a call of `gh api` writes to a branch, a tag or a release, or starts a workflow.
+fn changes_the_repository(rest: &[String]) -> bool {
+    let any = |starts: &[&str]| {
+        let mut words = rest.iter();
+        words.any(|word| starts.iter().any(|start| word.starts_with(start)))
+    };
+    let reads = rest.iter().any(|word| word == "GET" || word == "-XGET");
+    let writes = !reads
+        && any(&[
+            "-X",
+            "--method",
+            "-f",
+            "-F",
+            "--field",
+            "--raw-field",
+            "--input",
+        ]);
+    let places = ["git/refs", "/contents/", "/dispatches", "/releases"];
+    let orders = ["createCommitOnBranch", "updateRef", "createRef"];
+    let names = |all: &[&str]| {
+        rest.iter()
+            .any(|word| all.iter().any(|one| word.contains(one)))
+    };
+    (writes && names(&places)) || names(&orders)
+}
+
 /// Whether a `git push` names every branch it goes to, and none that deploys.
 fn pushes_own_branch(rest: &[String]) -> bool {
     let after = rest.iter().skip_while(|word| *word != "push").skip(1);
@@ -653,10 +768,9 @@ fn pushes_own_branch(rest: &[String]) -> bool {
     let plain = options.iter().all(|one| harmless.contains(&one.as_str()));
     let own = |word: &&String| {
         let to = word.rsplit(':').next().unwrap_or(word);
-        let to = to.trim_start_matches("refs/heads/");
         !word.starts_with(['+', ':'])
             && !to.is_empty()
-            && !SHARED_BRANCHES.contains(&to)
+            && !is_shared(to)
             && !to.contains(['$', '`', '*'])
     };
     plain && named.len() > 1 && named[1..].iter().all(own)
@@ -712,14 +826,24 @@ fn deploys(word: &str) -> bool {
     word.contains("deploy") && !word.contains(".test.") && !word.contains(".spec.")
 }
 
+/// Whether it reads as the name of a file; `.items[].key` is a place in a JSON.
+fn names_file(part: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || "-_.*".contains(c);
+    !part.starts_with('.') && part.chars().all(plain)
+}
+
 /// Whether a word names a `.env*` or credentials file.
 #[must_use]
 pub fn names_secret(word: &str) -> bool {
+    if word.replace('\\', "/").ends_with("gh/hosts.yml") {
+        return true;
+    }
     word.split(['/', '\\', '=', ':', '@', ',']).any(|part| {
         let part = part.to_ascii_lowercase();
         let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
         (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
             || KEY_FILES.contains(&part.as_str())
+            || (KEY_ENDINGS.contains(&ending) && names_file(&part))
             // With the token in it a child could answer in the user's place.
             || part == "orchestra-server.json"
             || (part.contains("credentials")

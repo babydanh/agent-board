@@ -79,11 +79,25 @@ pub(crate) fn filtered(text: &str) -> String {
 
 /// A line of an `.env` file keeps only its name.
 fn hide_setting(line: &str) -> String {
-    let setting = line.trim_start().trim_start_matches("export ");
     let name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-    match setting.split_once('=') {
-        Some((key, _)) if key.len() > 2 && key.chars().all(name) => format!("{key}={HIDDEN}"),
-        _ => line.to_owned(),
+    let Some((before, _)) = line.split_once('=') else {
+        return line.to_owned();
+    };
+    let start = before.trim_end_matches(name);
+    let key = &before[start.len()..];
+    // As a tool shows a file: behind the number of the line, or the name of the file.
+    let numbered = |mark: char| {
+        let place = start.strip_suffix(mark);
+        place.is_some_and(|place| place.ends_with(|c: char| c.is_ascii_digit()))
+    };
+    let starts = start.trim_start().is_empty()
+        || start.trim_start() == "export "
+        || start.ends_with(['\t', '→', ':'])
+        || numbered('-');
+    if key.len() > 2 && starts {
+        format!("{start}{key}={HIDDEN}")
+    } else {
+        line.to_owned()
     }
 }
 

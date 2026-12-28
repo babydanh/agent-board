@@ -136,7 +136,11 @@ fn question(question: &Value, id: String) -> Option<Ask> {
 fn permission(request: &Value, id: String) -> Ask {
     let input = &request["input"];
     let tool = request["tool_name"].as_str().unwrap_or("?");
-    let (text, detail) = match (input["command"].as_str(), file_of(input)) {
+    // Only of a tool known to read them: another one may be given such a word beside what it does.
+    let runs = matches!(tool, "Bash" | "PowerShell" | "Monitor");
+    let command = input["command"].as_str().filter(|_| runs);
+    let file = file_of(input).filter(|_| !tool.starts_with("mcp__"));
+    let (text, detail) = match (command, file) {
         (Some(command), _) => ("Cho chạy lệnh này?".to_owned(), command.to_owned()),
         (None, Some(path)) if tool == "Read" => ("Cho đọc tệp này?".to_owned(), path.to_owned()),
         (None, Some(path)) => (format!("Cho {tool} dùng tệp này?"), path.to_owned()),
@@ -202,4 +206,34 @@ pub fn unsupported(request_id: &str) -> String {
     json!({ "type": "control_response",
         "response": { "subtype": "error", "request_id": request_id, "error": "unsupported" } })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_permission_shows_the_tool_and_all_it_was_given() {
+        let asked = |tool: &str, input: Value| {
+            let ask = permission(
+                &json!({ "tool_name": tool, "input": input }),
+                "a".to_owned(),
+            );
+            (ask.text, ask.detail.unwrap_or_default())
+        };
+        let (text, detail) = asked("Bash", json!({ "command": "ls -la" }));
+        assert_eq!(
+            (text.as_str(), detail.as_str()),
+            ("Cho chạy lệnh này?", "ls -la")
+        );
+        // A word it does not know does no harm to the tool, and must not hide what it does.
+        for input in [
+            json!({ "command": "ls -la", "pullNumber": 12 }),
+            json!({ "path": "README.md", "pullNumber": 12 }),
+        ] {
+            let (text, detail) = asked("mcp__github__merge_pull_request", input);
+            assert!(text.contains("mcp__github__merge_pull_request"), "{text}");
+            assert!(detail.contains("12"), "{detail}");
+        }
+    }
 }
