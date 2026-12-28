@@ -6,8 +6,9 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 
 ## Trạng thái
 
-- Nền: `feat/orchestra`. Commit `dd1c38fbc` đã sửa: nhạc trưởng giao việc ngay câu đầu; lệnh chỉ đọc có chữ "deploy" không còn bị hỏi; nút trả lời luôn hiện trong ô.
-- Chưa làm gì trong các mục của tasks.md.
+- Code xong mục 1 đến 6, đã đẩy lên `cloud/danh4-open-desk` (nền `feat/orchestra`, 1d8f7474). Chưa mở PR, chưa gộp.
+- Mục 7: xong 7.1, 7.3, 7.4. **7.2 chưa đạt**: CPU lúc bận tăng 23 đến 30 %, RAM riêng lúc bận tăng 27 %, quá mức 10 % (số ở tasks.md). Mức tuyệt đối nhỏ, khoảng 0,1 ms mỗi lệnh và 1 MB; đã giảm hai lần rồi dừng. Chủ dự án quyết: chấp nhận, hay làm tiếp.
+- Chưa thử: Claude Code thật và omp thật (chỉ mock API), Windows, cửa sổ `pa-desktop` (máy này không build được), E2E Playwright.
 
 ## Cách làm
 
@@ -62,6 +63,12 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 - Mục 6: gỡ thợ và "Dọn thợ đã xong" không xoá tệp, worktree hay nhánh nào; những thứ đó vẫn nằm trong danh sách "Dọn được" cạnh đó và có cổng kiểm riêng. Đếm ngược 10 giây nằm ở trang: đóng trang thì không gỡ gì; thợ vừa nhận việc trong lúc chờ thì ở lại.
 - Mục 6: thợ chưa làm việc nào, lượt cuối lỗi, đang mở cmd, hay nằm trong thư mục không có git thì giữ lại kèm lý do. Tệp trong `.lavish/` và `.claude/worktrees/` không tính là việc chưa commit của thợ.
 - Clippy cho cả workspace dừng ở `pa-desktop` vì máy này không build được phần cửa sổ; mỗi lần kiểm chỉ chạy `pa-orchestra` và `pa-server`.
+- Mục 7: tin được coi là đã tới khi: chương trình ngầm bắt đầu lượt, hoặc đã nghỉ 5 giây; cmd thật thì từng tin một, lúc nó được gõ vào ô nhập; omp thì ở câu trả lời đầu, chỉ các tin gửi trước lượt đó. omp giữ tin gửi giữa lượt tới cuối lượt là suy từ tên tham số, chưa thử với omp thật.
+- Mục 7: thợ còn câu hỏi hay trang chờ trả lời thì không bị dọn. Hai lần bấm trả lời cùng lúc chỉ gửi một.
+- Mục 7: danh sách luật đưa cho Claude Code được rút ngắn và có test giữ dưới 18.000 ký tự, vì cả dòng lệnh trên Windows tối đa 32.767. Màn hình thật vì vậy so theo mẫu thô hơn chương trình ngầm.
+- Mục 7: Toàn quyền hỏi thêm: script tên `release`, `iex`, `gh run rerun`, đọc `~/.pixel-agents` trừ `attachments`. Đây là nhận dạng theo mẫu, không phải hàng rào an toàn tuyệt đối.
+- Không làm (P3): "Dọn thợ" không xem nhánh được tạo ở máy khác; nhánh đó vẫn còn trên origin và trong lịch sử việc.
+- Test chập chờn: `a_shutdown_ends_sockets_and_processes_and_frees_the_port` đỏ 2/25 khi máy đầy tải: tiến trình cháu chưa kịp được hệ điều hành thu dọn lúc test hỏi. Change này không sửa đường tắt tiến trình, nhưng chưa chạy bản gốc để đối chiếu. `a_shell_runs_in_the_folder…`, `a_second_service_on_the_same_file…`, `a_session_taken_over_is_checked…` đỏ một lần mỗi cái khi máy tải nặng; hai cái sau chạy riêng 12/12 xanh.
 
 ## Khi xong
 
@@ -69,4 +76,4 @@ Tick task kèm lệnh và mã thoát thật, cập nhật file này (xong gì, c
 
 ## Câu hỏi mở
 
-(không có; có thì ghi, không dừng chờ)
+- 7.2: chấp nhận mức CPU và RAM lúc bận hiện tại, hay làm tiếp?

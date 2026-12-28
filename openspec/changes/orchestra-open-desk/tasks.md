@@ -41,7 +41,7 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
   - Files: `canvas/Tile.tsx`, mới `canvas/TraceOutput.tsx`, `canvas/tiles.css`; test `boardCanvasTrace.test.ts` (TC-TRACE-01…)
   - Nhận: `trace.read`, `LogLine.trace`
   - Kết quả: `npx vitest run` → exit 0 (2366 xanh); `tsc -b` → 0; eslint → 0
-- [ ] 3.3 "Vết" view of a project and of everything: time, who, command, exit, duration; narrow by worker, words, failed; drawn by window so 10,000 lines stay smooth. Check: vitest and a picture → no overflow
+- [x] 3.3 "Vết" view of a project and of everything: time, who, command, exit, duration; narrow by worker, words, failed; drawn by window so 10,000 lines stay smooth. Check: vitest and a picture → no overflow
   - Files: mới `canvas/{TraceView.tsx,traceRows.ts,trace.css}`, `CanvasShell.tsx`, `CanvasRail.tsx`; test `boardCanvasTrace.test.ts`
   - Nhận: `trace.list` (theo trang), `trace.read`
   - Giao: `windowOf(scrollTop, height, count, rowHeight) -> {from, to}`
@@ -90,8 +90,21 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 7. Proof
 
-- [ ] 7.1 One run against the mock API through the real binary: 3 projects, 6 workers of which 4 ask, 1 lavish page, 1 written A/B, a message to every conductor; all conductors answer, the desk holds all, a restart loses nothing. Check: the script's exit code 0
+- [x] 7.1 One run against the mock API through the real binary: 3 projects, 6 workers of which 4 ask, 1 lavish page, 1 written A/B, a message to every conductor; all conductors answer, the desk holds all, a restart loses nothing. Check: the script's exit code 0
   - Files: `scripts/open-desk-mock.mjs` hoặc test trong `pa-server/tests`, chạy bằng chương trình giả có sẵn
+  - Kết quả: `node scripts/open-desk-mock.mjs <pixel-agents> <thư mục trang>` → EXIT 0, cả 7 dòng `ok`; chạy lại sau lần sửa cuối với bản release của commit 2b0204fa
 - [ ] 7.2 Weight before and after: idle and busy CPU, RAM, time to draw; not more than 10 % worse. Numbers here
-- [ ] 7.3 Pictures at 375, 768, 1440, 1920 of canvas, desk, trace; looked at, faults fixed, looked at again
-- [ ] 7.4 Reviews by fresh subagents (Rust, React, security, reviewer); P0/P1 fixed and tested
+  - **Chưa đạt nên không tick**: CPU và RAM lúc bận tăng quá 10 %; lúc nghỉ, thời gian chạy và vẽ trang thì đạt. Trung vị 6 lượt mỗi bản, chạy xen kẽ, bản gốc 1d8f7474 → bản này; 4 thợ, mỗi thợ 200 lệnh:
+    - CPU lúc nghỉ: 0 → 0 ms trong 20 giây (đo ở lượt trước, 9 lượt mỗi bản)
+    - CPU của app lúc bận: 365 → 475 ms (+30,1%) cho 800 lệnh trong khoảng 27 giây
+    - Thời gian làm xong: 27706 → 27256 ms (-1,6%)
+    - RAM riêng của app (`RssAnon`, 5 lượt mỗi bản): lúc nghỉ 1,4 → 1,5 MB (+2,2 %); lúc bận 3,7 → 4,7 MB (+27,2 %, thêm 1 MB)
+    - RAM cả phần tệp chương trình (RSS, cao nhất): 16,4 → 21,1 MB (+28,7%); số này của chính bản gốc trôi từ 16,4 đến 18,9 MB giữa các đợt đo nên chỉ để tham khảo
+    - Vẽ xong canvas: 72 → 75 ms (+4,9%)
+  - Đã giảm hai lần: vết ghi gom 100 ms một lượt; bàn trả lời tính lại nhiều nhất 10 lần mỗi giây thay vì ở mỗi dòng của mỗi thợ. Phần đo được của việc ghi vết là khoảng 0,04 ms mỗi lệnh; phần còn lại chưa tách ra được
+- [x] 7.3 Pictures at 375, 768, 1440, 1920 of canvas, desk, trace; looked at, faults fixed, looked at again
+  - Kết quả: chromium ẩn chụp canvas, bàn, trang, vết ở 4 cỡ; tràn ngang 0 ở mọi ảnh, cả hai lần. Lần đầu thấy một lỗi (vết hiện JSON thô của câu hỏi), đã sửa và chụp lại. Bấm thử thật: hỏi lại, máy khác trả lời khi đang gõ, thanh bên khi bàn mở, Gỡ/Hoàn tác, Dọn
+  - Khi thu nhỏ canvas, nút trên ô thợ quá nhỏ nên ẩn đi (như trước change này); lúc đó con trỏ bàn phím không chuyển sang "Hoàn tác"
+- [x] 7.4 Reviews by fresh subagents (Rust, React, security, reviewer); P0/P1 fixed and tested
+  - Kết quả: React 1 P1, 4 P2, 4 P3; Rust 2 P1, 3 P2, 4 P3; an toàn 6 P1, 3 P2; không có P0. Lượt soát lại các bản sửa: 1 P1, 4 P2, 3 P3. Mọi P1 và P2 đã sửa, có test; một P3 không làm (xem handoff.md). Bản sửa của lượt cuối (2b0204fa) chưa có người soát khác đọc
+  - vitest 2395 xanh → 0; tsc, eslint, fmt, clippy (`pa-orchestra`, `pa-server`) → 0; cargo test 927 xanh, 6 đỏ → 1: 5 đỏ có sẵn từ bản gốc và `a_shutdown_ends_sockets_and_processes_and_frees_the_port` (chập chờn khi máy tải nặng, xem handoff.md)
