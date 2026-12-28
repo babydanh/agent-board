@@ -6,8 +6,8 @@
 
 import type { Moved, MovedTiles } from './tileLayout.js';
 
-/** v2: a place on the canvas of the small cards means nothing among the terminals. */
-const KEY = 'company.canvas.v2';
+/** v3: a place and a zoom from before the tree read from top to bottom show another part of it. */
+const KEY = 'company.canvas.v3';
 
 export interface CanvasPrefs {
   view: 'canvas' | 'kanban' | 'text';

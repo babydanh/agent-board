@@ -1,7 +1,8 @@
 /**
  * tileLayout: where the terminals stand on a wide window, read from top to bottom. The head is on
- * top; below it every project is a frame with its conductor, its workers one under another below
- * that, and then other sessions of the same folder. The frames fill straight rows and columns; one
+ * top; below it every project is a frame with its conductor, its workers below that and other
+ * sessions of the same folder beside it. The workers stand in as many columns as let everything be
+ * seen largest. The frames fill straight rows and columns; one
  * that is dragged changes places with others, so that all stays in order whatever comes and goes.
  * Pure and DOM-free.
  */
@@ -81,8 +82,8 @@ const LANE = APART / 2;
 /** Left of all frames, where the wires to later rows go down. */
 const TRUNK = 24;
 const ASIDE = 28;
-/** Workers of one conductor stand in columns of this many. */
-const ROWS = 4;
+/** How many workers of one conductor may stand one under another; the earlier wins a tie. */
+const ROWS = [4, 3, 2, 1];
 /** How far a worker stands in from its conductor; the wire comes down in between. */
 const INDENT = 36;
 const FRAME_PAD = 16;
@@ -95,7 +96,7 @@ const NAME = { width: 360, height: 40 };
 /** How round a wire turns. */
 const CORNER = 10;
 /** How wide a window is for its height. */
-const SHAPE = 1.9;
+const SHAPE = 2.1;
 
 type Places = Map<string, Box>;
 type Size = Pick<Box, 'width' | 'height'>;
@@ -106,6 +107,8 @@ interface Point {
 /** What is gathered while the tiles are placed. */
 interface Placing extends Pick<TileLayout, 'links' | 'kinds' | 'rows'> {
   moved: MovedTiles;
+  /** Workers of one conductor stand in columns of this many. */
+  column: number;
 }
 
 /** In the order the user gave them; what came later keeps its own order at the end. */
@@ -132,7 +135,10 @@ function place(key: string, at: Point, kind: Size, to: Placing): Box {
   };
 }
 
-/** Puts a tile, below it all that follows it, and below that the other sessions of its folder.
+/** Where the next column starts, right of what is this wide. */
+const nextColumn = (wide: number) => Math.ceil((wide + GAP) / STEP) * STEP;
+
+/** Puts a tile, below it all that follows it, and right of that the other sessions of its folder.
  * Gives the room they take. */
 function placeTree(tree: Tree, at: Point, depth: number, places: Places, to: Placing): Size {
   const { key } = tree.item;
@@ -142,11 +148,11 @@ function placeTree(tree: Tree, at: Point, depth: number, places: Places, to: Pla
   to.rows.push(...[peers, others].map((list) => list.map((one) => one.item.key)));
   const box = place(key, at, sizeOf(tree.item, depth), to);
   places.set(key, box);
-  const columns = others.every((one) => one.next.length === 0) ? ROWS : Infinity;
+  const columns = others.every((one) => one.next.length === 0) ? to.column : Infinity;
   const first = box.height + GAP;
   let [x, wide, down, tall] = [0, box.width, first, first];
   others.forEach((next, i) => {
-    if (i > 0 && i % columns === 0) [x, down] = [Math.ceil((wide + GAP) / STEP) * STEP, first];
+    if (i > 0 && i % columns === 0) [x, down] = [nextColumn(wide), first];
     const size = placeTree(next, { x: at.x + x + INDENT, y: at.y + down }, depth + 1, places, to);
     to.links.push({ from: key, to: next.item.key, how: i < columns ? 'below' : 'past' });
     wide = Math.max(wide, x + INDENT + size.width);
@@ -154,9 +160,10 @@ function placeTree(tree: Tree, at: Point, depth: number, places: Places, to: Pla
     tall = Math.max(tall, down);
   });
   for (const peer of peers) {
-    const size = placeTree(peer, { x: at.x, y: at.y + tall }, depth, places, to);
-    wide = Math.max(wide, size.width);
-    tall += size.height + GAP;
+    x = nextColumn(wide);
+    const size = placeTree(peer, { x: at.x + x, y: at.y }, depth, places, to);
+    wide = x + size.width;
+    tall = Math.max(tall, size.height + GAP);
   }
   return { width: wide, height: tall - GAP };
 }
@@ -201,6 +208,13 @@ function rowsOf(blocks: readonly Block[], wide: number): Box[] {
   });
 }
 
+/** How far a window has to shrink these, below what ends at `top`. */
+const costOf = (boxes: readonly Box[], top: number) => {
+  if (boxes.length === 0) return 0;
+  const { width, height } = boundsOf(boxes);
+  return Math.max(width / SHAPE, top + height);
+};
+
 /** The rows that can be shown largest in a window, below what ends at `top`. */
 function fillRows(blocks: readonly Block[], top: number): Box[] {
   if (blocks.length === 0) return [];
@@ -208,16 +222,22 @@ function fillRows(blocks: readonly Block[], top: number): Box[] {
   const tries = blocks.map(({ box }) =>
     rowsOf(blocks, Math.max(box.width, (wide += box.width + ASIDE))),
   );
-  const cost = (boxes: Box[]) => {
-    const { width, height } = boundsOf(boxes);
-    return Math.max(width / SHAPE, top + height);
-  };
-  return tries.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+  return tries.reduce((a, b) => (costOf(b, top) < costOf(a, top) ? b : a));
 }
 
 /** The tiles, as far as `by` from where they were. */
 function shifted(from: Places, by: Point, into: Places): void {
   for (const [key, box] of from) into.set(key, { ...box, x: box.x + by.x, y: box.y + by.y });
+}
+
+function blockOf(tree: Tree, to: Placing): Block {
+  const { key } = tree.item;
+  const own: Places = new Map();
+  // Alone it is its frame, and as wide as one.
+  if (tree.next.length === 0)
+    own.set(key, place(key, { x: 0, y: 0 }, { ...LEAD, width: STEP - ASIDE }, to));
+  else placeTree(tree, { x: 0, y: 0 }, 0, own, to);
+  return { lead: key, places: own, box: around([...own.values()]) };
 }
 
 function layoutGroup(group: LayoutGroup, to: Placing) {
@@ -231,16 +251,7 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
   const head = leads.find((root) => root.next.some((next) => next.item.size === 'lead'));
   const below = head?.next.filter((next) => next.item.size === 'lead') ?? [];
   const projects = [...below, ...leads.filter((root) => root !== head)];
-  const blocks = ranked(projects, (one) => frameKey(one.item.key), moved).map((tree): Block => {
-    const { key } = tree.item;
-    const own: Places = new Map();
-    const alone = tree.next.length === 0;
-    // Alone it is its frame, and as wide as one.
-    if (alone) own.set(key, place(key, { x: 0, y: 0 }, { ...LEAD, width: STEP - ASIDE }, to));
-    else placeTree(tree, { x: 0, y: 0 }, 0, own, to);
-    return { lead: key, places: own, box: around([...own.values()]) };
-  });
-  to.rows.push(blocks.map((one) => frameKey(one.lead)));
+  const sorted = ranked(projects, (one) => frameKey(one.item.key), moved);
   const loose = [
     ...(head?.next.filter((next) => next.item.size !== 'lead') ?? []),
     ...roots.filter((root) => root.item.size !== 'lead'),
@@ -252,7 +263,18 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
   for (const tree of loose) y += placeTree(tree, { x: 0, y }, 1, aside, to).height + GAP;
   const over = Math.max(headBox?.height ?? 0, y - GAP);
   const top = over > 0 ? over + APART : 0;
-  const rows = fillRows(blocks, top);
+  const tries = ROWS.map((column) => {
+    const own: Placing = { ...to, column, links: [], rows: [] };
+    const made = sorted.map((tree) => blockOf(tree, own));
+    return { own, blocks: made, rows: fillRows(made, top) };
+  });
+  const best = tries.reduce((a, b) => (costOf(b.rows, top) < costOf(a.rows, top) ? b : a));
+  const { blocks, rows } = best;
+  links.push(...best.own.links);
+  to.rows.push(
+    ...best.own.rows,
+    blocks.map((one) => frameKey(one.lead)),
+  );
   const wide = rows.length > 0 ? boundsOf(rows).width : 0;
   const middle = Math.max(0, (wide - (headBox?.width ?? 0)) / 2);
   const left = headBox ? Math.max(0, (headBox.width - wide) / 2) : 0;
@@ -457,7 +479,7 @@ export function layoutTiles(groups: readonly LayoutGroup[], moved: MovedTiles = 
   };
   let top = 0;
   for (const group of groups) {
-    const { places, frames } = layoutGroup(group, { ...layout, moved });
+    const { places, frames } = layoutGroup(group, { ...layout, moved, column: ROWS[0] });
     const outer = frames.map((one) => around(one.keys.map((key) => places.get(key)!)));
     const inner = boundsOf([{ x: 0, y: 0, ...NAME, height: 0 }, ...places.values(), ...outer]);
     const [dx, dy] = [EDGE - inner.x, top + EDGE + NAME.height - inner.y];

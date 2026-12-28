@@ -66,7 +66,7 @@ describe('terminals on the canvas', () => {
         items: [lead('head', [lead('big', [job('x'), job('y'), job('z')]), ...many])],
       },
     ]);
-    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.5);
+    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.62);
   });
   it('TC-DOWN-01 read from top to bottom: the head, its projects, and the workers of each', () => {
     const middle = (one: Box) => one.x + one.width / 2;
@@ -74,11 +74,9 @@ describe('terminals on the canvas', () => {
     const [left, right] = [row[0].x, Math.max(...row.map((one) => one.x + one.width))];
     expect(middle(box('head'))).toBe((left + right) / 2);
     for (const one of row) expect(one.y).toBeGreaterThan(box('head').y + box('head').height);
-    let above = box('shop');
-    for (const key of ['s1', 's2', 's3', 's4']) {
-      expect(box(key).y).toBeGreaterThanOrEqual(above.y + above.height);
+    for (const key of ['s1', 's2', 's3', 's4', 's5']) {
+      expect(box(key).y).toBeGreaterThan(box('shop').y + box('shop').height);
       expect(box(key).x).toBeGreaterThan(box('shop').x);
-      above = box(key);
     }
     expect(box('w1').y).toBeGreaterThan(box('web').y + box('web').height);
   });
@@ -106,16 +104,24 @@ describe('terminals on the canvas', () => {
     expect(a.y).toBe(big.y);
   });
 
-  it('TC-PEER-01 have the other sessions of a project below its workers, without a wire', () => {
+  it('TC-BIG-01 stand as wide as the window allows, so that each is seen large', () => {
+    const rest = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((key) => lead(key));
+    const sales = lead('sales', [{ ...lead('two'), peer: true }]);
+    const { width, height } = layoutTiles([
+      { ...scene[0], items: [lead('head', [sales, ...rest])] },
+    ]);
+    expect(Math.min(1840 / width, 850 / height)).toBeGreaterThan(0.68);
+  });
+
+  it('TC-PEER-01 have the other sessions of a project beside its conductor, without a wire', () => {
     const peer = { ...lead('two'), peer: true };
     const { items, frames, edges } = layoutTiles([
       { ...scene[0], items: [lead('head', [lead('one', [job('w'), peer]), lead('b')])] },
     ]);
     const [one, two] = [items.get('one')!, items.get('two')!];
-    expect(two.x).toBe(one.x);
-    const worker = items.get('w')!;
-    expect(worker.y).toBeGreaterThan(one.y + one.height);
-    expect(two.y).toBeGreaterThan(worker.y + worker.height);
+    expect(two.y).toBe(one.y);
+    expect(two.x).toBeGreaterThan(one.x + one.width);
+    expect(items.get('w')!.y).toBeGreaterThan(one.y + one.height);
     expect(frames.find((frame) => frame.lead === 'one')!.keys).toContain('two');
     expect(edges.some((edge) => edge.to === 'two')).toBe(false);
   });

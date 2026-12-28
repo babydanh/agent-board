@@ -335,7 +335,7 @@
   cursor: grab;
   touch-action: none;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: 15px;
 }
 :is(.cv-tile, .cv-frame):active {
   cursor: grabbing;
@@ -355,7 +355,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .cv-tile > header small span {
@@ -375,7 +375,7 @@
   border: 1px solid var(--color-hairline);
   border-radius: 6px;
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-style: normal;
   font-weight: 600;
 }
@@ -423,7 +423,7 @@
   overflow-y: auto;
   color: var(--color-text);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -518,7 +518,7 @@
   border: 0;
   background: none;
   color: var(--color-text);
-  font-size: 13px;
+  font-size: 15px;
   outline: none;
 }
 .cv-tile-say input::placeholder {
