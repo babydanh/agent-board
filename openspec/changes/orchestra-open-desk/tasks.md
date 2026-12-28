@@ -6,8 +6,13 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 1. Never locked (first: this hurts today)
 
-- [ ] 1.1 Places count workers only; one that waits for an answer holds none; conductors always start. Check: `cargo test -p pa-orchestra` with a test of full places, asking workers and a message to the conductor → exit 0
-- [ ] 1.2 A message in the middle of a turn, or with a question open, is accepted and shown as received; the box is enabled in every state, the label "Đợi chỗ" never shows on a conductor. Check: Rust and vitest tests → exit 0
+- [x] 1.1 Places count workers only; one that waits for an answer holds none; conductors always start. Check: `cargo test -p pa-orchestra` with a test of full places, asking workers and a message to the conductor → exit 0
+  - Files: `pa-orchestra/src/conductor/seats.rs`, `conductor.rs`, `conductor/screen.rs`, `service/tree.rs`, tests `reach.rs`, `consent.rs`, `adding.rs`, `service.rs`
+  - Giao: `places_held(&[Conductor]) -> usize`; `Orchestra.queued` only on a worker
+  - Kết quả: `cargo test -p pa-orchestra` → exit 0 (358 xanh). Tests cũ theo luật cũ đã đổi: `four` là thợ, `two_workers_in_one_folder_take_turns` chạy trong thư mục không phải repo
+- [x] 1.2 A message in the middle of a turn, or with a question open, is accepted and shown as received; the box is enabled in every state, the label "Đợi chỗ" never shows on a conductor. Check: Rust and vitest tests → exit 0
+  - Files: `webview-ui/src/company/canvas/{Tile,Settings}.tsx`, `canvasModel.ts`, `roles.ts`, `orchestra/{client.ts,MessageForm.tsx}`; tests TC-REACH-01…04
+  - Kết quả: vitest 2325 xanh → exit 0; `tsc -b` → 0; eslint → 0; clippy → 0. `cargo test -p pa-server` → 101: 5 test đỏ (`orchestra_routine` 1, `orchestra_sessions` 4) đỏ y hệt trên bản gốc 1d8f7474 trên máy Linux này
 
 ## 2. Full rights
 

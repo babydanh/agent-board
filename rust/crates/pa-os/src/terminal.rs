@@ -5,7 +5,6 @@
 /// The other programs in the terminal of one that is about to be ended.
 #[derive(Debug)]
 pub struct Terminal {
-    #[cfg_attr(not(windows), expect(dead_code, reason = "only Windows needs it"))]
     others: Vec<u32>,
 }
 

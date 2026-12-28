@@ -37,6 +37,7 @@ pub use assign::{Work, heavy_waits};
 pub use places::hand_out;
 mod screen;
 mod seats;
+pub(crate) use seats::places_held;
 pub use seats::{refuse_busy, seat};
 mod history;
 mod mail;
@@ -324,7 +325,7 @@ pub struct Conductor {
     consent: consent::Consent,
     places: places::Places,
     news: news::News,
-    /// A place is free for its program.
+    /// A place is free for its program; only a worker needs one.
     may_spawn: bool,
     /// A worker's own worktree: the repository it is of, and its branch.
     tree: Option<Worktree>,
@@ -1171,7 +1172,7 @@ impl Conductor {
             tools: self.tools.clone(),
             rules: self.rules.clone(),
             asleep: self.asleep(),
-            queued: self.process.is_none() && !self.queued.is_empty(),
+            queued: self.is_worker() && self.process.is_none() && !self.queued.is_empty(),
             screen: self.is_shown(),
             context: self.context,
             ask: self.ask_of(None).or_else(|| self.held.first().cloned()),
@@ -1387,7 +1388,7 @@ impl Conductor {
             }
             None => {
                 self.queued.push(line);
-                if self.may_spawn {
+                if self.may_start() {
                     self.spawn()
                 } else {
                     self.touch();
@@ -1440,8 +1441,10 @@ impl Conductor {
         self.held.iter().chain(live).cloned().collect()
     }
 
-    /// Keeps the open questions, before the app closes and their program goes.
+    /// Keeps the open questions and what the program has not heard yet, before the app closes and
+    /// their program goes.
     pub fn hold_questions(&mut self) {
+        self.queued = self.undelivered();
         self.held = self.waiting_questions();
         self.asks.clear();
     }

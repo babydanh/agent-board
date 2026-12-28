@@ -188,6 +188,19 @@ describe('messages', () => {
     expect(draft.error).toBeTruthy();
   });
 
+  it('TC-REACH-03 keeps what was typed on while the first words were on their way', async () => {
+    const { client, last } = connect([sample()]);
+    client.setDraft('o1', undefined, 'sửa giúp');
+    client.sendDraft('o1', undefined);
+    client.setDraft('o1', undefined, 'và nhớ chạy test');
+    last().receive({ type: 'ack', commandId: last().messages()[0].commandId });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getState().drafts['o1/']).toMatchObject({ text: 'và nhớ chạy test' });
+    expect(client.getState().drafts['o1/'].busy).toBeFalsy();
+    client.sendDraft('o1', undefined);
+    expect(last().messages().at(-1)).toMatchObject({ type: 'send', text: 'và nhớ chạy test' });
+  });
+
   it('does not send blanks', () => {
     const { client, last } = connect([sample()]);
     client.setDraft('o1', undefined, '   ');

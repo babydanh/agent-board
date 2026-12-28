@@ -42,7 +42,6 @@ export function MessageForm(props: Props) {
         {before}
         <input
           value={draft?.text ?? ''}
-          readOnly={draft?.busy}
           placeholder={placeholder}
           aria-label={placeholder}
           autoComplete="off"

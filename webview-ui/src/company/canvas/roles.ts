@@ -39,3 +39,10 @@ export function lastAsked(orchestra: Orchestra): string | undefined {
     .filter((text) => text.length >= LEAST && !SAYS_NOTHING.test(text))
     .at(-1);
 }
+
+/** Its last word is the user's and it is at something: the words are there and wait to be read. */
+export function isUnread({ chat, steps, state }: Orchestra): boolean {
+  const last = chat.at(-1);
+  if (last?.kind !== 'user' || (state !== 'running' && state !== 'asking')) return false;
+  return (steps?.at(-1)?.seq ?? 0) < Number(last.id.slice(1));
+}

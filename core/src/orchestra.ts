@@ -527,7 +527,7 @@ export interface OrchestraCloudKept {
 export interface OrchestraLimits {
   /** Under this many free gigabytes no new child starts here; 0 never holds one back. */
   freeGb: number;
-  /** Conductors with a program at once. */
+  /** Workers with a program at once; a conductor needs no place. */
   conductors: number;
 }
 

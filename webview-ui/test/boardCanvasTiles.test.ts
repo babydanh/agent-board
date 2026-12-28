@@ -406,6 +406,28 @@ describe('what a terminal shows', () => {
     expect(html).not.toContain('Cho đẩy');
     expect(html).toContain('data-asks="true"');
   });
+  it('TC-REACH-01 keeps the box to write in below what it asks', () => {
+    const ask = {
+      id: 'q1',
+      kind: 'question' as const,
+      text: 'Chọn màu nào?',
+      options: [{ value: 'a', label: 'Đỏ' }],
+      multi: false,
+    };
+    const html = show(conductor({ state: 'asking', ask }));
+    expect(html).toContain('Chọn màu nào?');
+    expect(html).toContain('aria-label="Nhắn Bán hàng"');
+    expect(html).not.toMatch(/aria-label="Nhắn Bán hàng"[^>]*(disabled|readonly)/i);
+  });
+  it('TC-REACH-02 says that words sent mid-turn were received, until it goes on after them', () => {
+    const chat = [{ id: 'c7', at: 7, kind: 'user' as const, text: 'Đổi sang màu đỏ' }];
+    const step = (seq: number) => [{ seq, at: seq, kind: 'tool' as const, text: 'git status' }];
+    const at = (over: Partial<Orchestra>) => show(conductor({ chat, jobs: [], ...over }));
+    expect(at({ state: 'running', steps: step(3) })).toContain('Đã nhận');
+    expect(at({ state: 'asking', steps: step(3) })).toContain('Đã nhận');
+    expect(at({ state: 'running', steps: step(9) })).not.toContain('Đã nhận');
+    expect(at({ state: 'idle' })).not.toContain('Đã nhận');
+  });
   it('takes no words on a shared link', () => {
     expect(show(conductor(), undefined, true)).not.toContain('<input');
   });

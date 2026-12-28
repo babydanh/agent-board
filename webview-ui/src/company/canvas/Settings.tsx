@@ -232,7 +232,7 @@ function Limits() {
   );
 }
 
-/** Conductors at once and the memory to keep free. Last, being what the mock-up does not have. */
+/** Workers at once and the memory to keep free. Last, being what the mock-up does not have. */
 function Light() {
   const route = useRoute();
   if (!route?.limits) return null;
@@ -241,8 +241,8 @@ function Light() {
     <section>
       <h3>Giữ máy nhà nhẹ</h3>
       <Stepper
-        name="Nhạc trưởng cùng lúc"
-        on="nhạc trưởng"
+        name="Thợ cùng lúc"
+        on="thợ"
         value={limits.conductors}
         min={1}
         max={MAX_CONDUCTORS_AT_ONCE}

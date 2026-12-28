@@ -36,7 +36,7 @@ impl Conductor {
         self.touch();
         if self.process.is_none() {
             // Without a free place it waits like a message does.
-            return Ok(if self.may_spawn {
+            return Ok(if self.may_start() {
                 self.spawn()
             } else {
                 Vec::new()

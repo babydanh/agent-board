@@ -388,7 +388,9 @@ function conductorMood(conductor: Orchestra): { mood: SessionFaceMood; label: st
   if (awaitsApproval(conductor)) return { mood: 'waiting', label: 'chờ duyệt kế hoạch' };
   if (conductor.asleep === true)
     return { mood: 'sleep', label: conductor.role === 'worker' ? 'Đã tắt, còn nhớ' : 'ngủ' };
-  if (conductor.queued === true) return { mood: 'sleep', label: 'đợi chỗ' };
+  // Only a worker needs a place; a conductor is always reached.
+  if (conductor.queued === true && conductor.role === 'worker')
+    return { mood: 'sleep', label: 'đợi chỗ' };
   return CONDUCTOR_FACE[conductor.state];
 }
 

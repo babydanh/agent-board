@@ -1,5 +1,6 @@
-//! How many conductors have a program at once on this computer. A message to one without a place
-//! waits: an idle program is told to leave for it at once, else it goes out when one ends.
+//! How many workers have a program at once on this computer. A message to one without a place
+//! waits: an idle program is told to leave for it at once, else it goes out when one ends. A
+//! conductor needs no place: the user always reaches it. A worker that waits for the user holds none.
 
 use super::{Conductor, Effect};
 
@@ -11,10 +12,9 @@ pub fn refuse_busy(
     check: impl Fn(&str, Option<&str>) -> Result<(), String>,
 ) -> bool {
     let mut any = false;
-    if all.iter().filter(|one| one.has_process()).count() >= most as usize {
-        return any;
-    }
-    for one in all.iter_mut().filter(|one| one.waits_for_seat()) {
+    let full = places_held(all) >= most as usize;
+    let next = |one: &&mut Conductor| one.waits_for_seat() && !(full && one.is_worker());
+    for one in all.iter_mut().filter(next) {
         let refused = one
             .session_to_check()
             .and_then(|session| check(session, one.account_dir()).err());
@@ -28,19 +28,24 @@ pub fn refuse_busy(
     any
 }
 
-/// Gives the free places to the conductors that wait, makes room by closing idle programs, and
-/// tells the others whether their next message may start one. What to write is by conductor id.
+/// The places in use: workers with a program that is not waiting for the user.
+pub(crate) fn places_held(all: &[Conductor]) -> usize {
+    all.iter().filter(|one| one.holds_place()).count()
+}
+
+/// Starts the conductors that wait, gives the free places to the workers that do, makes room by
+/// closing idle ones, and tells the others whether their next message may start a program. What to
+/// write is by conductor id.
 pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effect>)> {
-    let live = all.iter().filter(|one| one.has_process()).count();
-    let mut free = (most as usize).saturating_sub(live);
+    let mut free = (most as usize).saturating_sub(places_held(all));
     let mut leaving = all.iter().filter(|one| one.leaving()).count();
     let mut told = Vec::new();
     for at in 0..all.len() {
         if !all[at].waits_for_seat() {
             continue;
         }
-        if free > 0 {
-            free -= 1;
+        if free > 0 || !all[at].is_worker() {
+            free -= usize::from(all[at].is_worker());
             let effects = all[at].spawn();
             told.push((all[at].id.clone(), effects));
         } else if leaving > 0 {
@@ -72,15 +77,25 @@ impl Conductor {
         (self.process.is_none() && !self.queued.is_empty()) || self.lacks_screen()
     }
 
-    fn leaving(&self) -> bool {
-        self.process.as_ref().is_some_and(|p| p.closing)
+    fn holds_place(&self) -> bool {
+        let there = |p: &super::Process| !p.asks_there;
+        self.is_worker() && self.process.as_ref().is_some_and(there) && self.asks.is_empty()
     }
 
-    /// Its program only waits to be spoken to.
+    /// Whether its program may be started now.
+    pub(super) fn may_start(&self) -> bool {
+        self.may_spawn || !self.is_worker()
+    }
+
+    fn leaving(&self) -> bool {
+        self.holds_place() && self.process.as_ref().is_some_and(|p| p.closing)
+    }
+
+    /// Its program only waits to be spoken to, and holds a place.
     fn idle(&self, now: i64) -> bool {
         let quiet =
             |p: &super::Process| p.commands.is_empty() || now - p.since >= super::COMMANDS_MS;
         let open = |p: &super::Process| !p.closing && quiet(p);
-        self.process.as_ref().is_some_and(open) && !self.keeps_process()
+        self.holds_place() && self.process.as_ref().is_some_and(open) && !self.keeps_process()
     }
 }

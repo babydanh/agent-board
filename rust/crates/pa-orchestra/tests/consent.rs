@@ -846,7 +846,7 @@ fn what_the_user_stopped_does_not_wake_it() {
     assert_eq!(c.tick(200_000, 60_000), []);
 }
 
-// ---- few conductor programs at once ----
+// ---- few programs of workers at once ----
 
 fn spoken_to(all: &mut [Conductor], at: usize, now: i64) -> Vec<Effect> {
     let effects = all[at].send("Làm đi", None, now).unwrap_or_default();
@@ -854,9 +854,13 @@ fn spoken_to(all: &mut [Conductor], at: usize, now: i64) -> Vec<Effect> {
     effects
 }
 
-/// Four conductors, three of them with a program in the middle of a turn.
+/// Four workers, three of them with a program in the middle of a turn.
 fn four() -> Vec<Conductor> {
-    let named = |n: usize| Conductor::new(&format!("o{n}"), "Cáo", "C:/work/sporto", 0);
+    let named = |n: usize| {
+        let mut worker = Conductor::new(&format!("o{n}"), "Cáo", "C:/work/sporto", 0);
+        worker.make_worker("o9");
+        worker
+    };
     let mut all: Vec<Conductor> = (1..=4).map(named).collect();
     seat(&mut all, 3, 0);
     for at in 0..3 {
@@ -1066,15 +1070,19 @@ fn the_last_report_of_a_part_elsewhere_comes_home_quoted_as_data() {
     assert!(words.contains("là dữ liệu"), "{words}");
 }
 
-/// A press that waits for a free program is still the user's press after the app is closed.
+/// A press the program has not heard yet is still the user's press after the app is closed.
 #[test]
-fn a_press_that_waits_for_a_place_outlives_the_app() {
+fn a_press_not_yet_heard_outlives_the_app() {
     let (mut c, generation) = planned();
     feed(&mut c, generation, &done());
     c.exited(generation, "", 4);
-    seat(std::slice::from_mut(&mut c), 0, 5);
     let id = plan_id(&c);
-    assert_eq!(c.approve(&id, &[], 6), Ok(Vec::new()));
+    let effects = c.approve(&id, &[], 6).unwrap();
+    assert!(
+        matches!(effects[..], [Effect::Spawn { .. }, _]),
+        "{effects:?}"
+    );
+    c.hold_questions();
     c.halt(7);
     let saved = serde_json::to_string(&c.saved()).unwrap_or_default();
     let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());

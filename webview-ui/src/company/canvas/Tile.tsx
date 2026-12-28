@@ -1,7 +1,6 @@
 /**
  * Tile: a conductor or one of its children as a terminal on the canvas: who it is and where it
- * works on top, what it says and does in the middle, the box to write to it below. What it asks is
- * answered in that box's place.
+ * works on top, what it says and does in the middle, what it asks and the box to write to it below.
  */
 
 import {
@@ -32,7 +31,7 @@ import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
 import { Parts, Rich } from './Rich.js';
 import { partsOf } from './richLines.js';
-import { lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
+import { isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
 
@@ -107,12 +106,13 @@ function Step({ step }: { step: OrchestraLogLine }) {
 
 /** The talk with a conductor and what it does itself; a job it gave is one line of it. */
 function Talk({ orchestra }: { orchestra: Orchestra }) {
+  const received = isUnread(orchestra);
   const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
   const items = [
     ...orchestra.chat.map((item) => ({ at: Number(item.id.slice(1)), item })),
     ...(orchestra.steps ?? []).map((step) => ({ at: step.seq, step })),
   ].sort((a, b) => a.at - b.at);
-  return items.slice(-LINES).map((one) => {
+  const lines = items.slice(-LINES).map((one) => {
     if ('step' in one) return <Step key={`s${one.at}`} step={one.step} />;
     const { item } = one;
     if (item.kind === 'job') {
@@ -122,6 +122,12 @@ function Talk({ orchestra }: { orchestra: Orchestra }) {
     const said = { user: `› ${item.text}`, text: item.text, error: plain(item.text) }[item.kind];
     return <Line key={item.id} text={said} tone={item.kind} />;
   });
+  return (
+    <>
+      {lines}
+      {received && <Line text="✓ Đã nhận, sẽ đọc ngay khi tới lượt" tone="busy" />}
+    </>
+  );
 }
 
 /** What a child was told, then what it prints. */
@@ -221,7 +227,6 @@ function WriteBox({ id, jobId, name, placeholder, prompt }: WriteProps) {
     >
       <input
         value={draft?.text ?? ''}
-        readOnly={draft?.busy}
         placeholder={placeholder}
         aria-label={`Nhắn ${name}`}
         autoComplete="off"
@@ -238,7 +243,7 @@ function WriteBox({ id, jobId, name, placeholder, prompt }: WriteProps) {
   );
 }
 
-/** What it asks stands where one writes to it; else the box to write in. */
+/** What it asks, and the box to write in: words there are a message, never the answer. */
 function Foot({
   orchestra,
   job,
@@ -259,9 +264,13 @@ function Foot({
         push={{ jobId: job.id, branch }}
       />
     );
-  if (asked) return <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>;
   const placeholder = !job && orchestra.chat.length === 0 ? 'Giao việc…' : 'Nhắn…';
-  return <WriteBox id={id} jobId={job?.id} prompt={!job} {...{ name, placeholder }} />;
+  return (
+    <>
+      {asked && <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>}
+      <WriteBox id={id} jobId={job?.id} prompt={!job} {...{ name, placeholder }} />
+    </>
+  );
 }
 
 function Where({

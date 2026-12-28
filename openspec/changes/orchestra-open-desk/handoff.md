@@ -36,7 +36,11 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 
 ## Quyết định
 
-(ghi ở đây)
+- Mục 1: ô cài đặt "Nhạc trưởng cùng lúc" đổi thành "Thợ cùng lúc", vì con số đó giờ chỉ đếm thợ; tên trường trên dây giữ nguyên.
+- Mục 1: khi app tắt lúc câu vừa gõ chưa tới chương trình, câu đó được giữ lại và gửi khi mở lại.
+- Gỡ một `expect(dead_code)` thừa ở `pa-os/src/terminal.rs`: nó làm clippy đỏ trên Linux, không đổi hành vi.
+- 5 test `pa-server` đỏ sẵn trên máy Linux này, có từ bản gốc (không do change này): `orchestra_routine` 1, `orchestra_sessions` 4. Mỗi lần kiểm so với đúng danh sách này.
+- `rustc` của máy là script bọc `sh`, làm rơi biến `CARGO_BIN_EXE_*` có dấu gạch; phải gọi thẳng bin của toolchain.
 
 ## Khi xong
 

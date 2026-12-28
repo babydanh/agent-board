@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
-use crate::conductor::{Conductor, Terms, Work, heavy_waits, names_checker};
+use crate::conductor::{Conductor, Terms, Work, heavy_waits, names_checker, places_held};
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
@@ -297,9 +297,9 @@ impl Service {
                 continue;
             }
             let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
-            let live = state.conductors.iter().filter(|c| c.has_process()).count();
             // Without a place it queues; `share_places` gives it one later.
-            state.conductors[at].allow_spawn(live < most);
+            let free = places_held(&state.conductors) < most;
+            state.conductors[at].allow_spawn(free);
             if let Some((work, effects)) = state.conductors[at].next_work(now) {
                 did = true;
                 self.record(&id, "giao", work.text());

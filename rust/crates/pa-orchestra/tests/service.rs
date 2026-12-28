@@ -987,7 +987,7 @@ async fn a_new_session_runs_its_children_where_it_was_told_or_where_is_usual() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_that_waited_for_a_place_is_checked_again_before_it_starts() {
+async fn a_session_is_checked_and_starts_without_waiting_for_a_place() {
     let mut lab = Lab::new(LONG).await;
     lab.run(Command::Remove {
         id: "o1".to_owned(),
@@ -1006,21 +1006,20 @@ async fn a_session_that_waited_for_a_place_is_checked_again_before_it_starts() {
     .await
     .unwrap();
     lab.view = lab.service.view();
+    // Opened again in a terminal meanwhile. Full places are no reason to wait: it is asked at once.
     lab.service.set_conductor_limit(0);
-    lab.run(Command::Send {
+    watched.free.store(false, Ordering::SeqCst);
+    let words = Command::Send {
         id: "o2".to_owned(),
         text: "ECHO một".to_owned(),
         job_id: None,
-    })
-    .await
-    .unwrap();
-    // It is opened again in a terminal while the message waits.
-    watched.free.store(false, Ordering::SeqCst);
-    lab.service.set_conductor_limit(3);
-    let refused = lab.until("the refusal", |o| o.error.is_some()).await;
-    assert_eq!(refused.error.as_deref(), Some("đang chạy"));
-    assert!(!refused.queued);
+    };
+    let refused = lab.run(words.clone()).await;
+    assert_eq!(refused.unwrap_err(), "đang chạy");
     assert!(lab.noted("argv.log").is_empty(), "nothing started");
+    watched.free.store(true, Ordering::SeqCst);
+    lab.run(words).await.unwrap();
+    lab.until("the answer", says("một")).await;
     lab.end().await;
 }
 
@@ -1725,10 +1724,16 @@ async fn the_work_of_a_worker_is_found_from_its_start_to_its_report() {
 
 /// A project whose worker `Web` waits for an answer while it works on `src/a.ts`.
 async fn busy_worker() -> Lab {
+    busy_worker_in(true).await
+}
+
+async fn busy_worker_in(repository: bool) -> Lab {
     let lab = Lab::new(LONG).await;
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
     let project = lab.service.orchestra("o1").unwrap().folder;
-    committed(std::path::Path::new(&project));
+    if repository {
+        committed(std::path::Path::new(&project));
+    }
     lab.tell("o1", planning_files("Web", "ASK git push", &["src/a.ts"]))
         .await;
     lab.press("o1").await;
@@ -2170,24 +2175,46 @@ async fn removing_a_worker_at_work_ends_the_job_it_had() {
 async fn new_workers_keep_to_the_limit_of_programs() {
     let lab = Lab::new(LONG).await;
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
-    lab.service.set_conductor_limit(2);
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    lab.service.set_conductor_limit(1);
+    let plan = planning_two(("Web", "CHILD ngủ"), ("App", "CHILD ngủ"), &[]);
+    lab.tell("o1", plan).await;
+    lab.press("o1").await;
+    lab.all("one waits", |all| workers(all).iter().any(|w| w.queued))
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let all = lab.service.orchestras();
+    let waiting = workers(&all).iter().filter(|w| w.queued).count();
+    assert_eq!(waiting, 1, "{all:#?}");
+    // The one above them answers all the same.
+    lab.tell("o1", "ECHO nghe đây".to_owned()).await;
+    lab.all("the answer", |all| said(all, "o1", "nghe đây"))
+        .await;
+    lab.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workers_that_ask_leave_their_place_to_others() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let project = lab.service.orchestra("o1").unwrap().folder;
+    committed(std::path::Path::new(&project));
+    lab.service.set_conductor_limit(1);
     let plan = planning_two(("Web", "ASK git push"), ("App", "ASK git push"), &[]);
     lab.tell("o1", plan).await;
     lab.press("o1").await;
-    lab.all("one asks", |all| {
-        workers(all).iter().any(|w| w.ask.is_some())
+    lab.all("both ask", |all| {
+        workers(all).iter().filter(|w| w.ask.is_some()).count() == 2
     })
     .await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let all = lab.service.orchestras();
-    let asking = workers(&all).iter().filter(|w| w.ask.is_some()).count();
-    assert_eq!(asking, 1, "{all:#?}");
     lab.end().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_workers_in_one_folder_take_turns() {
-    let lab = busy_worker().await;
+    // No repository: neither can have a worktree of its own.
+    let lab = busy_worker_in(false).await;
     lab.tell("o1", planning_files("App", "ECHO xong app", &["src/b.ts"]))
         .await;
     lab.press("o1").await;
