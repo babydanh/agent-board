@@ -280,7 +280,9 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  overflow: hidden;
+  /* What one takes hold of at the sides stands out a little. */
+  overflow: clip;
+  overflow-clip-margin: var(--hold, 8px);
   /* Below its bar. */
   padding-top: 32px;
   border: 1px solid var(--color-hairline);
@@ -320,6 +322,7 @@
   box-shadow: 0 0 0 3px rgb(137 180 250 / 35%);
 }
 .cv-tile > header {
+  border-radius: 9px 9px 0 0;
   position: absolute;
   z-index: 1;
   inset: 0 0 auto;
@@ -557,20 +560,55 @@
 .cv-tile-say[data-prompt='true'] input:focus-visible {
   outline: none;
 }
+/* Every side and corner is taken hold of, over what lies there. */
 .cv-tile-grip {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 1;
-  width: 20px;
-  height: 20px;
-  cursor: nwse-resize;
+  z-index: 3;
   touch-action: none;
 }
-.cv-tile-grip::after {
+.cv-tile[data-folded='true'] > header {
+  border-radius: 9px;
+}
+.cv-tile-grip:is([data-side='n'], [data-side='s']) {
+  right: 0;
+  left: 0;
+  height: var(--hold, 8px);
+  cursor: ns-resize;
+}
+.cv-tile-grip:is([data-side='e'], [data-side='w']) {
+  top: 0;
+  bottom: 0;
+  width: var(--hold, 8px);
+  cursor: ew-resize;
+}
+.cv-tile-grip[data-side*='n'] {
+  top: calc(var(--hold, 8px) / -2);
+}
+.cv-tile-grip[data-side*='s'] {
+  bottom: calc(var(--hold, 8px) / -2);
+}
+.cv-tile-grip[data-side*='e'] {
+  right: calc(var(--hold, 8px) / -2);
+}
+.cv-tile-grip[data-side*='w'] {
+  left: calc(var(--hold, 8px) / -2);
+}
+.cv-tile-grip:is([data-side='ne'], [data-side='se'], [data-side='sw'], [data-side='nw']) {
+  z-index: 4;
+  width: calc(var(--hold, 8px) * 1.6);
+  height: calc(var(--hold, 8px) * 1.6);
+  cursor: nwse-resize;
+}
+.cv-tile-grip:is([data-side='ne'], [data-side='sw']) {
+  cursor: nesw-resize;
+}
+.cv-tile-grip:is([data-side='n'], [data-side='e'], [data-side='s'], [data-side='w']):hover {
+  background: hsl(var(--face-hue) 75% 66% / 55%);
+}
+.cv-tile-grip[data-side='se']::after {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
+  right: calc(var(--hold, 8px) / 2 + 3px);
+  bottom: calc(var(--hold, 8px) / 2 + 3px);
   width: 8px;
   height: 8px;
   border: solid var(--color-text-muted);

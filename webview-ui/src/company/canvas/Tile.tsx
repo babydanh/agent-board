@@ -31,6 +31,7 @@ import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
 import { TileCmd } from './TileCmd.js';
+import { type Side, SIDES } from './tileLayout.js';
 
 /** The newest lines a tile draws; the whole of it is in the panel. */
 const LINES = 60;
@@ -39,7 +40,7 @@ const LINES = 60;
 export type Grab = (
   event: PointerEvent,
   key: string,
-  how: 'move' | 'size',
+  how: 'move' | Side,
   onPress?: () => void,
 ) => void;
 
@@ -523,16 +524,19 @@ export const Tile = memo(function Tile(props: Props) {
               onSent={() => setPicked('talk')}
             />
           )}
-          {!wide && (
-            <span
-              className="cv-tile-grip"
-              aria-hidden="true"
-              onPointerDown={(event) => {
-                event.stopPropagation();
-                onGrab(event, key, 'size');
-              }}
-            />
-          )}
+          {!wide &&
+            SIDES.map((side) => (
+              <span
+                key={side}
+                className="cv-tile-grip"
+                data-side={side}
+                aria-hidden="true"
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  onGrab(event, key, side);
+                }}
+              />
+            ))}
         </>
       )}
     </section>

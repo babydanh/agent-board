@@ -7,7 +7,13 @@ import type { Box, LayoutItem } from '../src/company/canvas/canvasLayout.js';
 import { conductorItem } from '../src/company/canvas/canvasModel.js';
 import { parseCanvasPrefs } from '../src/company/canvas/canvasPrefs.js';
 import { Tile } from '../src/company/canvas/Tile.js';
-import { frameKey, layoutTiles, moveTiles, wideBox } from '../src/company/canvas/tileLayout.js';
+import {
+  frameKey,
+  layoutTiles,
+  moveTiles,
+  stretch,
+  wideBox,
+} from '../src/company/canvas/tileLayout.js';
 import { ClientContext } from '../src/orchestra/hooks.js';
 import { connect } from './orchestra/support.js';
 
@@ -93,6 +99,23 @@ describe('terminals on the canvas', () => {
     const seen = { left: 200 + wide.x * 0.5, top: -80 + wide.y * 0.5 };
     expect(seen).toEqual({ left: 12, top: 12 });
     expect(wide).toMatchObject({ width: 1376, height: 788, scale: 2 });
+  });
+
+  it('TC-SIZE-01 grow and shrink from every side, the other side stays where it is', () => {
+    const still = { dx: 0, dy: 0, dw: 0, dh: 0 };
+    const base = box('idle');
+    const at = (side: Parameters<typeof stretch>[1], dx: number, dy: number) =>
+      moveTiles(layout, { idle: stretch(still, side, dx, dy, base) }).items.get('idle')!;
+    expect(at('e', 50, 99)).toEqual({ ...base, width: base.width + 50 });
+    expect(at('s', 99, 50)).toEqual({ ...base, height: base.height + 50 });
+    expect(at('w', -50, 99)).toEqual({ ...base, x: base.x - 50, width: base.width + 50 });
+    expect(at('n', 99, -50)).toEqual({ ...base, y: base.y - 50, height: base.height + 50 });
+    const least = at('nw', 9999, 9999);
+    expect([least.x + least.width, least.y + least.height]).toEqual([
+      base.x + base.width,
+      base.y + base.height,
+    ]);
+    expect(least.width).toBeGreaterThan(100);
   });
 
   it('keep the name of the group right above the head, also when the head is dragged', () => {
@@ -230,6 +253,7 @@ describe('what a terminal shows', () => {
     const wide = show(conductor(), undefined, false, false, false, false, 2);
     expect(wide).toContain('aria-label="Thu lại Bán hàng"');
     expect(wide).toContain('scale(2)');
+    expect(html.match(/cv-tile-grip/g)).toHaveLength(8);
     expect(wide).not.toContain('cv-tile-grip');
   });
   it('says where it works only when that is not this computer', () => {

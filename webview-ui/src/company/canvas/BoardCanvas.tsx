@@ -61,6 +61,7 @@ import {
   type MovedTiles,
   moveTiles,
   STILL,
+  stretch,
   type TileLayout,
   wideBox,
 } from './tileLayout.js';
@@ -417,10 +418,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
       const [across, down] = [at.clientX - from.x, at.clientY - from.y];
       if (next === null && Math.hypot(across, down) < DRAG_FROM) return;
       const [dx, dy] = [across / zoom.current, down / zoom.current];
+      const size = base.items.get(key);
       const now =
-        how === 'move'
+        how === 'move' || size === undefined
           ? { ...was, dx: was.dx + dx, dy: was.dy + dy }
-          : { ...was, dw: was.dw + dx, dh: was.dh + dy };
+          : stretch(was, how, dx, dy, size);
       next = { ...all, [key]: now };
       // One picture a frame, however often the mouse reports.
       frame ||= requestAnimationFrame(() => {
@@ -749,6 +751,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
       data-testid="board-canvas"
       data-tiny={!narrow && k < TINY}
       data-tiles={!narrow}
+      // What one takes hold of stays as wide as the pointer needs, however far away.
+      style={{ '--hold': `${8 / k}px` } as CSSProperties}
       onFocus={(event) =>
         setFocused(event.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
       }

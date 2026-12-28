@@ -240,6 +240,25 @@ function overTo(from: Box, to: Box, out: number): string {
   ]);
 }
 
+export const SIDES = ['n', 'e', 's', 'w', 'ne', 'se', 'sw', 'nw'] as const;
+export type Side = (typeof SIDES)[number];
+
+/** A tile whose sides named by `side` were dragged this far; the ones across stay. `base` is its
+ * size in the layout. */
+export function stretch(was: Moved, side: Side, dx: number, dy: number, base: Size): Moved {
+  const next = { ...was };
+  const [left, up] = [side.includes('w'), side.includes('n')];
+  if (left || side.includes('e')) {
+    next.dw = Math.max(TILE_LEAST.width - base.width, was.dw + (left ? -dx : dx));
+    if (left) next.dx = was.dx + was.dw - next.dw;
+  }
+  if (up || side.includes('s')) {
+    next.dh = Math.max(TILE_LEAST.height - base.height, was.dh + (up ? -dy : dy));
+    if (up) next.dy = was.dy + was.dh - next.dh;
+  }
+  return next;
+}
+
 const WIDE_EDGE = 12;
 
 /** The place in the world that fills the window above what covers its foot, and how much larger it is
