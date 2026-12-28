@@ -47,7 +47,10 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
             leaving -= 1;
         } else {
             // One the user looks at goes last.
-            let idle = |seen: bool| all.iter().position(|one| one.idle() && one.screen == seen);
+            let idle = |seen: bool| {
+                all.iter()
+                    .position(|one| one.idle(now) && one.screen == seen)
+            };
             let Some(idle) = idle(false).or_else(|| idle(true)) else {
                 continue;
             };
@@ -74,8 +77,10 @@ impl Conductor {
     }
 
     /// Its program only waits to be spoken to.
-    fn idle(&self) -> bool {
-        let open = |p: &super::Process| !p.closing && p.commands.is_empty();
+    fn idle(&self, now: i64) -> bool {
+        let quiet =
+            |p: &super::Process| p.commands.is_empty() || now - p.since >= super::COMMANDS_MS;
+        let open = |p: &super::Process| !p.closing && quiet(p);
         self.process.as_ref().is_some_and(open) && !self.keeps_process()
     }
 }

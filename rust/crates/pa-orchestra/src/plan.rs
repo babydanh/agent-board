@@ -65,6 +65,11 @@ pub fn take(text: &str) -> (String, Vec<Entry>) {
     (format!("{before}{gap}{after}"), entries(block))
 }
 
+/// Whether `text` holds a plan's block, readable or not.
+pub fn has_block(text: &str) -> bool {
+    text.contains(OPEN)
+}
+
 /// The goal the block of `text` says beside its parts; empty when it is a bare list.
 pub fn goal(text: &str) -> String {
     let block = text.split_once(OPEN).map(|(_, rest)| rest);

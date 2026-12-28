@@ -222,7 +222,7 @@ impl Service {
                 Err(_) => Vec::new(),
             };
             if effects.is_empty() && conductor.is_worker() {
-                effects = conductor.restart_at_rest();
+                effects = conductor.off_duty();
             }
             off.push((conductor.id().to_owned(), effects));
             did = true;
@@ -247,7 +247,6 @@ impl Service {
             did |= conductor.give_up_after(now);
         }
         for mut due in above {
-            due.work.look = done_beside(state, &due.work.from, &due.work.job, &due.to);
             let Some(below) = state.find(&due.to) else {
                 // Removed: the job cannot run.
                 if let Some(giver) = state.find(&due.work.from) {
@@ -265,6 +264,11 @@ impl Service {
                 continue;
             }
             did = true;
+            // Runs git: only for work that is really given now.
+            due.work.look = done_beside(state, &due.work.from, &due.work.job, &due.to);
+            let Some(below) = state.find(&due.to) else {
+                continue;
+            };
             let (from, job, id) = (due.work.from.clone(), due.work.job.clone(), due.to);
             match below.join_work(due.work, now) {
                 Ok(effects) => {

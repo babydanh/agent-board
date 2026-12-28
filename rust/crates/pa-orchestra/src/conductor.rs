@@ -162,6 +162,12 @@ pub(crate) fn names_checker(name: &str) -> bool {
 }
 /// A conductor saved while it was on work from above: that work is over.
 const INTERRUPTED: &str = "Bị dừng vì app đóng";
+const GO_ON: &str = "(App) App đã đóng giữa chừng và vừa mở lại; subagent và lệnh nền lúc đó đã \
+    dừng. Xem `git status` và phần đã làm, rồi làm tiếp việc đang dở tới khi xong và báo cáo như đã dặn.";
+const UNREADABLE: &str = "(App) App không đọc được khối kế hoạch (sai JSON, bị cắt hoặc không có phần \
+    nào). In lại cả khối ```plan với JSON đúng.";
+/// How long a command left running may keep the place of a program that does nothing else.
+const COMMANDS_MS: i64 = 10 * 60_000;
 /// Work of a worker on another machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Elsewhere {
@@ -712,7 +718,15 @@ impl Conductor {
             .process
             .as_ref()
             .is_some_and(|p| !p.commands.is_empty());
-        if self.is_active() || commands {
+        if commands {
+            return Vec::new();
+        }
+        self.off_duty()
+    }
+
+    /// Ends its program between two pieces of work, with the commands it left running.
+    pub(crate) fn off_duty(&mut self) -> Vec<Effect> {
+        if self.is_active() {
             return Vec::new();
         }
         let process = self.process.take();
@@ -807,6 +821,14 @@ impl Conductor {
             entry
         });
         let jobs: Vec<Entry> = jobs.collect();
+        // Cut off in its work: it goes on by itself, unless what it waits for wakes it.
+        let mut queued = queued;
+        let cut = saved.doing.is_some() && queued.is_empty();
+        if cut && saved.session.is_some() && saved.news.is_empty() && jobs.iter().all(Entry::over) {
+            let content = json!({ "role": "user", "content": GO_ON });
+            queued.push(json!({ "type": "user", "message": content }).to_string());
+        }
+        let lost = cut && saved.session.is_none();
         Self {
             id: saved.id,
             name: saved.name,
@@ -825,7 +847,7 @@ impl Conductor {
             steps: VecDeque::new(),
             ended: Vec::new(),
             follows: Vec::new(),
-            error: saved.doing.as_ref().map(|_| INTERRUPTED.to_owned()),
+            error: lost.then(|| INTERRUPTED.to_owned()),
             signed_out: false,
             process: None,
             generation: 0,
@@ -907,7 +929,7 @@ impl Conductor {
             doing: self.doing.clone(),
             away: self.away.clone(),
             elsewhere: self.elsewhere.clone(),
-            waiting: self.consent.keeping(&self.queued),
+            waiting: self.consent.keeping(&self.undelivered()),
             old: self.old.clone(),
         }
     }
@@ -1649,6 +1671,7 @@ impl Conductor {
             job.blame(Some(&why));
         }
         self.end_all(JobState::Failed, now);
+        self.news.unheard(now);
         self.changed();
         // omp refuses to start on a session it has no file for.
         if self.engine() == Engine::Omp
@@ -1956,6 +1979,9 @@ impl Conductor {
         }
         if !planned.is_empty() {
             self.on_plan(&planned, plan::goal(text));
+        } else if plan::has_block(text) && self.sent_back < fields::MAX_SENT_BACK {
+            self.sent_back += 1;
+            self.send_back = Some(UNREADABLE.to_owned());
         }
         let shown = shown.trim();
         if !shown.is_empty() {

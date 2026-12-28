@@ -547,7 +547,7 @@ impl Conductor {
             .filter(|j| lost(j))
             .map(|j| j.wire.id.clone())
             .collect();
-        let mut any = false;
+        let mut ended = Vec::new();
         for job in &mut self.jobs {
             let stuck = job.wire.to.is_some()
                 && job.wire.state == JobState::Wait
@@ -555,13 +555,17 @@ impl Conductor {
             if stuck {
                 job.log(LogKind::Text, LOST_BEFORE, now);
                 job.end(JobState::Stopped, now);
-                any = true;
+                ended.push(format!("\"{}\"", job.wire.title));
             }
         }
-        if any {
-            self.changed();
+        if ended.is_empty() {
+            return false;
         }
-        any
+        let parts = ended.join(", ");
+        self.news
+            .add(format!("Các phần {parts}: {LOST_BEFORE}."), now);
+        self.changed();
+        true
     }
 
     /// The work for this job has started below, from the commit `head`.

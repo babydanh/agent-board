@@ -413,11 +413,17 @@ pub const NARROW_FLAGS: [&str; 4] = [
     "Skill",
 ];
 
-/// The app's own settings of every Claude Code it starts.
+/// The app's own settings of every Claude Code it starts; without `asks`, of a terminal with full
+/// rights.
 #[must_use]
-pub fn guard_settings() -> serde_json::Value {
+pub fn guard_settings(asks: bool) -> serde_json::Value {
+    let ask = if asks {
+        permission::ask_rules()
+    } else {
+        permission::few_ask_rules()
+    };
     json!({
-        "permissions": { "ask": permission::ask_rules(), "deny": permission::deny_rules() },
+        "permissions": { "ask": ask, "deny": permission::deny_rules() },
         // A subagent's worktree starts from what is checked out, not from the remote's main.
         "worktree": { "baseRef": "head" },
     })
@@ -456,10 +462,7 @@ fn shared_arguments(
     denied: Option<&str>,
     asks: bool,
 ) -> io::Result<Vec<String>> {
-    let mut settings = guard_settings();
-    if !asks {
-        settings["permissions"]["ask"] = json!(permission::few_ask_rules());
-    }
+    let mut settings = guard_settings(asks);
     // With none ticked, no server of the user starts at all; else only the ticked names and the
     // app's own message box.
     let ticked = tools.filter(|names| !names.is_empty());
@@ -714,7 +717,7 @@ mod tests {
         let at = start.args.iter().position(|arg| arg == "--settings");
         let given: Value =
             serde_json::from_str(&start.args[at.unwrap_or(0) + 1]).unwrap_or_default();
-        let (given, all) = (&given["permissions"], &guard_settings()["permissions"]);
+        let (given, all) = (&given["permissions"], &guard_settings(true)["permissions"]);
         assert_eq!(given["deny"], all["deny"]);
         assert_eq!(given["ask"] == all["ask"], asks);
         let push = given["ask"].as_array().map_or(&[][..], Vec::as_slice);

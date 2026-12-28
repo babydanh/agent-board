@@ -678,6 +678,40 @@ fn a_long_report_keeps_its_end_and_a_lost_machine_is_told() {
 }
 
 #[test]
+fn a_plan_nobody_can_read_is_asked_for_again() {
+    let (mut c, generation) = running();
+    let words = json!({ "type": "assistant", "message": { "role": "assistant",
+        "content": [{ "type": "text", "text": "Chia:\n```plan\n[{\"id\":\"1\", \"tit" }] } });
+    feed(&mut c, generation, &words);
+    let told = written(&feed(&mut c, generation, &done()));
+    assert!(told.contains("không đọc được"), "{told}");
+}
+
+#[test]
+fn news_goes_out_again_when_the_program_dies_before_it_heard() {
+    let (mut c, generation, id) = pressed();
+    feed(&mut c, generation, &done());
+    c.exited(generation, "", 3);
+    c.remote(&there(&id, JobState::Done, "Thấy 3 lỗi"), 4);
+    let mut now = 10_000;
+    let mut told = 0;
+    for _ in 0..6 {
+        let effects = c.tick(now, 60_000);
+        let started = effects.iter().find_map(|effect| match effect {
+            Effect::Spawn { generation, .. } => Some(*generation),
+            _ => None,
+        });
+        if let Some(generation) = started {
+            assert!(written(&effects).contains("Thấy 3 lỗi"), "{effects:?}");
+            told += 1;
+            c.exited(generation, "hỏng", now + 1);
+        }
+        now += 60_000;
+    }
+    assert_eq!(told, 3, "again, but not for ever");
+}
+
+#[test]
 fn a_stopped_part_offers_no_push() {
     let (mut c, _, id) = pressed();
     let mut waiting = there(&id, JobState::Wait, "chờ");

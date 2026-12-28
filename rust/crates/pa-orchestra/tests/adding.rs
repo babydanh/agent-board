@@ -3,7 +3,7 @@
 //! compared again before a merge.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pa_orchestra::conductor::{Conductor, Effect, Work};
+use pa_orchestra::conductor::{Conductor, Effect, Work, seat};
 use serde_json::{Value, json};
 
 fn feed(c: &mut Conductor, generation: u64, event: &Value) -> Vec<Effect> {
@@ -135,4 +135,49 @@ fn a_joined_job_that_is_stopped_is_taken_out_of_the_running_work() {
             "{stopped}: {told}"
         );
     }
+}
+
+/// The app was closed over its work: opened again it goes on by itself, in the same session.
+#[test]
+fn work_under_way_goes_on_after_the_app_was_closed() {
+    let (c, _) = working(&json!({}));
+    let mut back = Conductor::restore(c.saved());
+    assert!(back.view().error.is_none(), "{:?}", back.view().error);
+    assert!(back.finished_work().is_none(), "not reported as failed");
+    let told = seat(std::slice::from_mut(&mut back), 1, 8);
+    let effects: Vec<Effect> = told.into_iter().flat_map(|(_, effects)| effects).collect();
+    assert!(written(&effects).contains("làm tiếp"), "{effects:?}");
+}
+
+/// What the program had not taken yet when the app closed is said again.
+#[test]
+fn words_not_yet_heard_outlive_the_app() {
+    let mut c = Conductor::new("o1", "Tổng", "/tmp/x", 0);
+    c.send("Quét câu hỏi", None, 1).unwrap();
+    let mut back = Conductor::restore(c.saved());
+    let told = seat(std::slice::from_mut(&mut back), 1, 8);
+    let effects: Vec<Effect> = told.into_iter().flat_map(|(_, effects)| effects).collect();
+    assert!(written(&effects).contains("Quét câu hỏi"), "{effects:?}");
+}
+
+/// A dev server left running must not keep one of the few places for ever.
+#[test]
+fn a_command_left_running_does_not_keep_the_place() {
+    let (mut c, generation) = working(&json!({}));
+    let started = json!({ "type": "system", "subtype": "task_started", "task_id": "b1",
+        "tool_use_id": "u", "is_backgrounded": true, "description": "npm run dev" });
+    feed(&mut c, generation, &started);
+    end(&mut c, generation, "xong");
+    c.finished_work().unwrap().1.unwrap();
+    let mut other = Conductor::new("w2", "Web", "/tmp/y", 1);
+    seat(std::slice::from_mut(&mut other), 0, 3);
+    other.send("Làm", None, 3).unwrap();
+    let mut all = [c, other];
+    let closes = |all: &mut [Conductor], now: i64| {
+        let told = seat(all, 1, now);
+        let mut effects = told.iter().flat_map(|(_, effects)| effects);
+        effects.any(|effect| matches!(effect, Effect::CloseStdin { .. }))
+    };
+    assert!(!closes(&mut all, 60_000), "it may still need it");
+    assert!(closes(&mut all, 11 * 60_000));
 }

@@ -9,6 +9,21 @@ use std::time::Duration;
 
 use crate::wire::App;
 
+/// git without a console window: the app has none, so Windows would open one for each.
+fn quiet() -> Command {
+    #[cfg_attr(
+        not(windows),
+        expect(unused_mut, reason = "only Windows opens a console")
+    )]
+    let mut git = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        git.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    git
+}
+
 /// The top folder of the repository `folder` is in, with forward slashes, and the branch checked
 /// out there (`None` when detached or unreadable). `None` outside a repository.
 #[must_use]
@@ -49,7 +64,7 @@ pub(crate) fn apps_below(folder: &Path) -> Vec<App> {
 
 /// The commit checked out in `folder`; `None` outside a repository.
 pub(crate) fn head(folder: &Path) -> Option<String> {
-    let mut git = Command::new("git");
+    let mut git = quiet();
     git.current_dir(folder)
         .args(["--no-optional-locks", "rev-parse", "HEAD"]);
     let out = git.output().ok().filter(|out| out.status.success())?;
@@ -71,7 +86,7 @@ const WORKTREE_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// Whether the branch holds commits its repository has not: `false` also before it exists.
 pub(crate) fn unmerged(tree: &Worktree) -> bool {
-    let mut git = Command::new("git");
+    let mut git = quiet();
     git.current_dir(&tree.repository)
         .args(["merge-base", "--is-ancestor", &tree.branch, "HEAD"]);
     git.output().is_ok_and(|out| out.status.code() == Some(1))
@@ -82,7 +97,7 @@ pub(crate) fn unmerged(tree: &Worktree) -> bool {
 pub(crate) fn merged_in(tree: &Worktree, folder: &Path) -> bool {
     let repository = Path::new(&tree.repository);
     let git = |at: &Path, args: &[&str]| {
-        let mut git = Command::new("git");
+        let mut git = quiet();
         git.current_dir(at).arg("--no-optional-locks").args(args);
         let out = git.output().ok().filter(|out| out.status.success())?;
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -107,7 +122,7 @@ pub(crate) fn merged_in(tree: &Worktree, folder: &Path) -> bool {
 
 /// git in `folder`, with the user's hooks off: none of them is to hold a worker's start.
 async fn quiet_git(folder: &Path, args: &[&str]) -> bool {
-    let mut git = tokio::process::Command::new("git");
+    let mut git = tokio::process::Command::from(quiet());
     git.current_dir(folder)
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
@@ -145,7 +160,7 @@ const MAX_NAMES: usize = 20;
 /// added and removed, and their names. `None` when git cannot tell.
 pub(crate) fn coming_in(folder: &Path, name: &str) -> Option<String> {
     let range = format!("HEAD...{name}");
-    let mut git = Command::new("git");
+    let mut git = quiet();
     let args = ["diff", "--numstat", "--no-renames", "--end-of-options"];
     let out = git
         .current_dir(folder)
@@ -181,7 +196,7 @@ pub(crate) fn coming_in(folder: &Path, name: &str) -> Option<String> {
 /// parted: compared again right before every merge.
 fn both_changed(folder: &Path, name: &str) -> Vec<String> {
     let said = |args: &[&str]| {
-        let mut git = Command::new("git");
+        let mut git = quiet();
         git.current_dir(folder)
             .arg("--no-optional-locks")
             .args(args);

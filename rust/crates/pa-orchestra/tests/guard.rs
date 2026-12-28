@@ -26,6 +26,12 @@ fn script(steps: &Value) -> String {
 #[test]
 #[ignore = "needs the claude command line and the mock API"]
 fn the_guard_of_a_narrow_start_still_blocks() {
+    for asks in [true, false] {
+        guards(asks);
+    }
+}
+
+fn guards(asks: bool) {
     let local = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
     assert!(
         local.starts_with("http://127.0.0.1:"),
@@ -35,7 +41,7 @@ fn the_guard_of_a_narrow_start_still_blocks() {
         std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
         "only with a config of its own"
     );
-    let root = std::env::temp_dir().join(format!("pa-guard-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("pa-guard-{asks}-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join(".env"), "SECRET=value-that-must-not-show\n").unwrap();
     let git = |args: &[&str]| {
@@ -49,13 +55,14 @@ fn the_guard_of_a_narrow_start_still_blocks() {
     std::fs::write(root.join("mine.txt"), "not committed\n").unwrap();
     git(&["add", "mine.txt"]);
 
-    let settings = pa_orchestra::guard_settings().to_string();
+    let settings = pa_orchestra::guard_settings(asks).to_string();
+    let mode = if asks { "default" } else { "bypassPermissions" };
     let mut child = Command::new("claude")
         .current_dir(&root)
         .args(["-p", "--input-format", "stream-json"])
         .args(["--output-format", "stream-json", "--verbose"])
         .args(["--permission-prompt-tool", "stdio"])
-        .args(["--permission-mode", "default", "--settings", &settings])
+        .args(["--permission-mode", mode, "--settings", &settings])
         .args(pa_orchestra::NARROW_FLAGS)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
