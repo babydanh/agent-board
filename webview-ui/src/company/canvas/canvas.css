@@ -1467,6 +1467,11 @@
   flex: 1;
   min-width: 0;
 }
+.cv-row small {
+  display: block;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
 .cv-dialog .cv-row button:not(.cv-switch) {
   min-width: 32px;
   background: var(--color-raised);

@@ -449,6 +449,9 @@ pub struct LogLine {
     pub kind: LogKind,
     /// The text.
     pub text: String,
+    /// A call or its shortened output: what the trace keeps the whole of it under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<String>,
 }
 
 /// What the server sends.

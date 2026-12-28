@@ -5,19 +5,19 @@ use std::fmt::Debug;
 use std::path::PathBuf;
 
 use pa_orchestra::contract::{
-    Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desktop, engines, habit,
-    history, library, machines, notes, route, routine, sessions, share, terminal, tidy, tools,
-    tree, usage, voice,
+    Close, NoParams, Open, Request, Upload, accounts, changes, defaults, desk, desktop, engines,
+    habit, history, library, machines, notes, route, routine, sessions, share, terminal, tidy,
+    tools, trace, tree, usage, voice,
 };
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const FEATURES: [&str; 20] = [
-    "accounts", "changes", "defaults", "desktop", "engines", "habit", "history", "library",
+const FEATURES: [&str; 22] = [
+    "accounts", "changes", "defaults", "desk", "desktop", "engines", "habit", "history", "library",
     "machines", "notes", "route", "routine", "sessions", "share", "terminal", "tidy", "tools",
-    "tree", "usage", "voice",
+    "trace", "tree", "usage", "voice",
 ];
 
 fn sample(name: &str) -> Value {
@@ -107,6 +107,13 @@ fn check(name: &str, sample: &Value) {
         "defaults.read" => exchange::<NoParams, defaults::Defaults>(sample),
         "defaults.write" => exchange::<defaults::Defaults, ()>(sample),
         "tidy.list" => exchange::<NoParams, tidy::List>(sample),
+        "tidy.crew" => exchange::<tidy::Crew, tidy::TidiedCrew>(sample),
+        "trace.list" => exchange::<trace::List, trace::Lines>(sample),
+        "trace.read" => exchange::<trace::Read, trace::Output>(sample),
+        "desk" => exchange::<NoParams, desk::Desk>(sample),
+        "desk.answer" => exchange::<desk::Answer, ()>(sample),
+        "desk.back" => exchange::<desk::Back, ()>(sample),
+        "desk.later" => exchange::<desk::Later, ()>(sample),
         "tidy.sessions" => exchange::<NoParams, tidy::Quiet>(sample),
         "tidy.sleep" => exchange::<tidy::Sleep, tidy::Slept>(sample),
         "tidy.remove" => exchange::<tidy::Remove, tidy::Removed>(sample),

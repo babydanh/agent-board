@@ -39,6 +39,10 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 - Mục 1: ô cài đặt "Nhạc trưởng cùng lúc" đổi thành "Thợ cùng lúc", vì con số đó giờ chỉ đếm thợ; tên trường trên dây giữ nguyên.
 - Mục 1: khi app tắt lúc câu vừa gõ chưa tới chương trình, câu đó được giữ lại và gửi khi mở lại.
 - Gỡ một `expect(dead_code)` thừa ở `pa-os/src/terminal.rs`: nó làm clippy đỏ trên Linux, không đổi hành vi.
+- Mục 2: "Hỏi trước khi làm" đổi tên thành "Hỏi trước khi chạy kế hoạch" vì giờ nó chỉ còn nghĩa đó. Đẩy nhánh app tự tạo cho một phần: có Toàn quyền thì không hỏi, tắt thì hỏi như cũ.
+- Mục 2: `.env.example/.sample/.template` không tính là file bí mật; khoá ssh thì có. `ls`, `test -f`, `git check-ignore` trên `.env` không đọc nội dung nên không hỏi.
+- Mục 2: màn hình thật do chính Claude Code so theo mẫu, nên ba lệnh vẫn hỏi thừa ở đó: `npm publish --dry-run`, `vercel logs`, `cat .env.example`. Đổi công tắc chỉ có tác dụng với màn hình thật ở lần mở sau; chương trình ngầm thì ngay.
+- Mục 2: công cụ của omp mà app không đọc được nội dung (`github` ghi, ghi vào địa chỉ `://`) vẫn hỏi cả khi có Toàn quyền.
 - 5 test `pa-server` đỏ sẵn trên máy Linux này, có từ bản gốc (không do change này): `orchestra_routine` 1, `orchestra_sessions` 4. Mỗi lần kiểm so với đúng danh sách này.
 - `rustc` của máy là script bọc `sh`, làm rơi biến `CARGO_BIN_EXE_*` có dấu gạch; phải gọi thẳng bin của toolchain.
 

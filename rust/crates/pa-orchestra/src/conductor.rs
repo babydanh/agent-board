@@ -1977,6 +1977,7 @@ impl Conductor {
             at: now,
             kind,
             text,
+            trace: None,
         });
         self.touch();
     }
@@ -2141,10 +2142,10 @@ impl Conductor {
         if permission::destroys(request) {
             return self.write(question::deny(request_id, DESTROYS));
         }
-        let needs_user = if self.consent.asks() {
-            permission::needs_user(request)
-        } else {
+        let needs_user = if self.consent.full_rights() {
             permission::needs_user_even_so(request)
+        } else {
+            permission::needs_user(request)
         };
         if !self.watch.stuck && !needs_user {
             return self.write(question::allow(request_id, &request["input"]));

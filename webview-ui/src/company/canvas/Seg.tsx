@@ -29,10 +29,12 @@ export function Seg({ label, options, value, onChange }: Props) {
 
 export function Toggle({
   label,
+  note,
   on,
   onChange,
 }: {
   label: string;
+  note?: string;
   on: boolean;
   onChange: (on: boolean) => void;
 }) {
@@ -40,6 +42,7 @@ export function Toggle({
     <div className="cv-row">
       <span>
         <b>{label}</b>
+        {note !== undefined && <small>{note}</small>}
       </span>
       <Switch on={on} label={label} onFlip={onChange} />
     </div>

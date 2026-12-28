@@ -2,7 +2,9 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 0. Map
 
-- [ ] 0.1 Read what design.md names, then write below every task its exact `Files:`, `Giao:` / `Nhận:` (signatures) and the test names. Check: `npx openspec validate orchestra-open-desk --strict` → exit 0
+- [x] 0.1 Read what design.md names, then write below every task its exact `Files:`, `Giao:` / `Nhận:` (signatures) and the test names. Check: `npx openspec validate orchestra-open-desk --strict` → exit 0
+  - Khuôn chung (phiên chính giữ): `core/src/orchestra.ts`, `pa-orchestra/src/contract/{trace,desk,tidy,defaults}.rs`, `contract/orchestra/features/{trace,desk,tidy,defaults}.json`, `wire.rs` (`LogLine.trace`)
+  - Kết quả: `openspec validate orchestra-open-desk --strict` → exit 0 (`npx openspec` không có trong repo, dùng bản cài trên máy)
 
 ## 1. Never locked (first: this hurts today)
 
@@ -16,34 +18,70 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 2. Full rights
 
-- [ ] 2.1 `full_rights` apart from `ask_plan`, default on, old files too; switch "Toàn quyền" in the settings with one line saying what still asks. Check: `cargo test -p pa-orchestra -p pa-server` → exit 0
-- [ ] 2.2 Hidden programs and screens get the same rule; walk `permission.rs` with 60 everyday commands of real work (gh, docker logs, node -e, python heredoc, psql read, pnpm, cargo) and none asks, 30 that reach others and all ask. Check: test tables → exit 0
+- [x] 2.1 `full_rights` apart from `ask_plan`, default on, old files too; switch "Toàn quyền" in the settings with one line saying what still asks. Check: `cargo test -p pa-orchestra -p pa-server` → exit 0
+  - Files: `contract/defaults.rs`, `defaults.rs`, `service.rs`, `conductor/consent.rs`, `conductor.rs`, `machines/plans.rs`, `canvas/{Settings,Seg}.tsx`, `newSessionForm.ts`
+  - Giao: `Defaults.full_rights: bool`, `Service::full_rights() -> bool`, `Conductor::set_full_rights(bool)`, `Switches`
+  - Test: `a_file_without_a_word_about_full_rights_has_them_on`, `full_rights_let_commands_run_and_say_nothing_about_plans`, TC-RIGHTS-01
+  - Kết quả: `cargo test -p pa-orchestra -p pa-server` → 101, chỉ 5 test đỏ sẵn của bản gốc (xem 1.2), 859 xanh; clippy → 0; vitest 2326 xanh → 0
+- [x] 2.2 Hidden programs and screens get the same rule; walk `permission.rs` with 60 everyday commands of real work (gh, docker logs, node -e, python heredoc, psql read, pnpm, cargo) and none asks, 30 that reach others and all ask. Check: test tables → exit 0
+  - Files: `permission.rs`, `permission/full_tests.rs`
+  - Giao: `needs_user_even_so(&Value) -> bool` (chương trình ngầm), `few_ask_rules() -> Vec<String>` (màn hình thật, theo mẫu)
+  - Test: `everyday_work_never_asks` (65 lệnh), `what_reaches_others_always_asks` (40), `a_terminal_asks_for_the_same_plain_commands_and_for_nothing_of_the_day`, `a_tool_that_runs_text_is_read_like_a_command`
+  - Kết quả: `cargo test -p pa-orchestra --lib permission` → exit 0 (16 xanh)
 
 ## 3. Trace
 
 - [ ] 3.1 Trace files as in D4: writer, masking, cap, rolling, reading by page. Check: `cargo test -p pa-orchestra trace` → exit 0
+  - Files: mới `pa-orchestra/src/trace.rs`, `pa-orchestra/src/conductor/traced.rs`, `pa-server/src/orchestra/trace.rs`; sửa `conductor.rs`, `job.rs`, `service.rs`, `pa-server/src/orchestra/mod.rs`
+  - Nhận: `contract::trace::{List, Line, Read, Output}`, bộ che `crate::conductor::filtered`
+  - Giao: `trace::Writer::send(Ran)`, `trace::list(&Path, &List, …) -> Page<Line>`, `trace::read(&Path, id) -> Option<Output>`; `LogLine.trace` trên dòng `tool` và `result`
+  - Test: `trace::tests::*` (cắt giữa, lăn file, che khoá, đọc theo trang, sau khi mở lại), `tests/trace.rs`
 - [ ] 3.2 A tile shows "$ command", its output and exit; "+N dòng" opens in place. Check: vitest → exit 0
+  - Files: `canvas/Tile.tsx`, mới `canvas/TraceOutput.tsx`, `canvas/tiles.css`; test `boardCanvasTrace.test.ts` (TC-TRACE-01…)
+  - Nhận: `trace.read`, `LogLine.trace`
 - [ ] 3.3 "Vết" view of a project and of everything: time, who, command, exit, duration; narrow by worker, words, failed; drawn by window so 10,000 lines stay smooth. Check: vitest and a picture → no overflow
+  - Files: mới `canvas/{TraceView.tsx,traceRows.ts,trace.css}`, `CanvasShell.tsx`, `CanvasRail.tsx`; test `boardCanvasTrace.test.ts`
+  - Nhận: `trace.list` (theo trang), `trace.read`
+  - Giao: `windowOf(scrollTop, height, count, rowHeight) -> {from, to}`
 - [ ] 3.4 "Mở cmd" for a worker (D5). Check: `cargo test -p pa-orchestra --test screen` → exit 0
+  - Files: `conductor/screen.rs`, `service.rs`, `tests/screen.rs`, `canvas/Tile.tsx`
+  - Test: `a_worker_at_rest_opens_its_own_cmd`, `a_worker_in_a_turn_opens_it_when_the_turn_is_over`
 
 ## 4. Desk
 
 - [ ] 4.1 The list in the engine (D6), over a restart, no item twice, gone when answered elsewhere. Check: cargo tests → exit 0
+  - Files: mới `pa-orchestra/src/desk.rs`, `pa-orchestra/src/service/desk.rs`, `pa-server/src/orchestra/desk.rs`; sửa `service.rs`, `pa-server/src/orchestra/mod.rs`
+  - Nhận: `Orchestra` (ask, plan, jobs, chat); Giao: chủ đề `desk` đẩy `contract::desk::Desk`; `Service::desk() -> Desk`; file `desk.json`
+  - Test: `tests/desk.rs` (mọi loại vào một danh sách, qua khởi động lại, không trùng, trả lời ở nơi khác thì mất)
 - [ ] 4.2 "Bàn trả lời" as its own place in the left bar with the count, and as a column that can stay open beside the canvas: a queue on the left, one item large with everything needed to decide; keys 1-9 choose, Enter sends, "Hỏi lại", "Để sau"; answering shows the next. Check: vitest → exit 0
+  - Files: mới `canvas/{DeskPage.tsx,DeskItem.tsx,deskQueue.ts,desk.css}`, `CanvasShell.tsx`, `CanvasRail.tsx`, `NeedsPage.tsx`, `NeedsYou.tsx`; test `boardCanvasDesk.test.ts` (TC-DESK-01…)
+  - Nhận: chủ đề `desk`, `desk.answer`, `desk.back`, `desk.later`
+  - Giao: `nextOf(items, id) -> string | undefined`, `keyChoice(event, item)`
 - [ ] 4.3 Asking back (D7). Check: cargo tests with a blocked and with a resting asker → exit 0
+  - Files: `service/desk.rs`, `conductor.rs`, `question.rs`; test `tests/desk.rs`
+  - Giao: `Service::ask_back(id, text)`; người hỏi đang kẹt trong AskUserQuestion thì câu hỏi được trả lời bằng câu hỏi lại
 - [ ] 4.4 Lavish pages (D8). Check: cargo tests for path escapes (`..`, links, drive letters, encoded), headers and types → exit 0; security review without P0/P1
+  - Files: mới `pa-orchestra/src/lavish.rs` (đọc khối ```lavish), `pa-server/src/orchestra/pages.rs` (đường `/orchestra-page/<key>/…`), `canvas/DeskFrame.tsx`
+  - Giao: `lavish::of(text) -> Option<Lavish{file,title,question}>`, `pages::open(root, path) -> Option<File>`
+  - Test: `pages::tests::*` (`..`, link ra ngoài, ổ đĩa, ký tự mã hoá, loại file, header)
 
 ## 5. Words and skills
 
 - [ ] 5.1 Skills for all (D9); prompts of conductor, workers, omp: skills, brainstorm through the desk, lavish block, no window. The rule that a conductor hands everything on in its first answer stays. Check: prompt and process tests → exit 0
+  - Files: `prompt.rs`, `process.rs` (`NARROW_FLAGS`), `conductor.rs` (danh sách cấm)
+  - Test: `process::tests`, `prompt::tests`
 
 ## 6. Keep and remove
 
 - [ ] 6.1 Placeholder card at rest; bin in the tile header; undo 10 s; "Dọn thợ đã xong" (D10). Never removes a worktree with uncommitted or unmerged work. Check: cargo and vitest → exit 0
+  - Files: `conductor.rs`, `service/tree.rs`, mới `pa-server/src/orchestra/cleanup/crew.rs`, `canvas/{Tile.tsx,Tidy.tsx,removing.ts}`
+  - Giao: `tidy.crew`; gỡ chờ 10 giây ở trang rồi mới gửi `remove`: trang đóng giữa chừng thì không gỡ gì
+  - Test: `tests/crew.rs`, `boardCanvasCrew.test.ts` (TC-CREW-01…)
 
 ## 7. Proof
 
 - [ ] 7.1 One run against the mock API through the real binary: 3 projects, 6 workers of which 4 ask, 1 lavish page, 1 written A/B, a message to every conductor; all conductors answer, the desk holds all, a restart loses nothing. Check: the script's exit code 0
+  - Files: `scripts/open-desk-mock.mjs` hoặc test trong `pa-server/tests`, chạy bằng chương trình giả có sẵn
 - [ ] 7.2 Weight before and after: idle and busy CPU, RAM, time to draw; not more than 10 % worse. Numbers here
 - [ ] 7.3 Pictures at 375, 768, 1440, 1920 of canvas, desk, trace; looked at, faults fixed, looked at again
 - [ ] 7.4 Reviews by fresh subagents (Rust, React, security, reviewer); P0/P1 fixed and tested

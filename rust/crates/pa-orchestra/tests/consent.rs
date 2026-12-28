@@ -88,6 +88,31 @@ fn the_plan_waits_for_the_press_and_no_child_starts_before() {
 }
 
 #[test]
+fn full_rights_let_commands_run_and_say_nothing_about_plans() {
+    // Whether it runs without a question.
+    let runs = |c: &mut Conductor, generation, command: &str| {
+        let request = json!({ "type": "control_request", "request_id": command,
+            "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": command,
+                "input": { "command": command } } });
+        !feed(c, generation, &request).is_empty()
+    };
+    let (mut c, generation) = planned();
+    c.set_full_rights(true);
+    assert!(runs(&mut c, generation, "git merge --no-ff orch/w1"));
+    assert!(!runs(&mut c, generation, "npm publish"));
+    assert!(c.view().ask.is_some(), "the publication waits for the user");
+    assert!(c.view().plan.is_some(), "so does the plan");
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    // The other way round: plans run by themselves, commands ask as before.
+    let (mut c, generation) = running();
+    c.set_ask_plan(false);
+    assert!(!runs(&mut c, generation, "git merge --no-ff orch/w1"));
+}
+
+#[test]
 fn without_a_plan_no_child_starts_unless_the_user_switched_the_question_off() {
     let (mut c, generation) = running();
     assert_eq!(

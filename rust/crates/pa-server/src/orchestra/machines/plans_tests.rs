@@ -558,6 +558,7 @@ async fn a_plan_from_above_goes_to_the_cloud_and_still_asks_before_a_push() {
         saved["orchestras"][0]["plan"]["parts"][0]["to"] = json!("Backend");
         std::fs::write(&file, saved.to_string()).unwrap();
         let service = Service::start(config(file)).await.unwrap();
+        asks_for_branches(&service).await;
         service.keep_head(root.join("head")).await.unwrap();
         let fake = Arc::new(Fake::default());
         *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
@@ -578,6 +579,15 @@ async fn a_plan_from_above_goes_to_the_cloud_and_still_asks_before_a_push() {
         service.shutdown().await;
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// Full rights include the push of a branch made for a part; without them it is asked for.
+async fn asks_for_branches(service: &Service) {
+    let chosen = pa_orchestra::contract::defaults::Defaults {
+        full_rights: false,
+        ..Default::default()
+    };
+    service.set_defaults(chosen).await.unwrap();
 }
 
 /// With the question off nothing waits for a hand: neither the plan, nor the push of its branch,
@@ -916,6 +926,7 @@ fn over(root: &std::path::Path, service: &Arc<Service>, fake: &Arc<Fake>) -> Rou
 #[tokio::test]
 async fn a_plan_from_above_for_a_worker_with_a_machine_asks_before_it_pushes() {
     let (root, service, fake, _) = worked_once("p2").await;
+    asks_for_branches(&service).await;
     let routes = over(&root, &service, &fake);
     routes.run_below("o1", None).await;
     routes.follow().await;
@@ -1208,6 +1219,7 @@ async fn chain(
 async fn a_second_workers_branch_is_asked_for_not_taken_as_shown() {
     let (root, _origin, orchestra) = project();
     let service = worker_plan_on(&root, &orchestra.folder, "p1", "j4", "src/a.ts").await;
+    asks_for_branches(&service).await;
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
     switch_on(&root, &["danh3"]);
@@ -1218,6 +1230,7 @@ async fn a_second_workers_branch_is_asked_for_not_taken_as_shown() {
     drop((routes, service));
 
     let service = worker_plan_on(&root, &orchestra.folder, "p2", "j5", "src/b.ts").await;
+    asks_for_branches(&service).await;
     held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
     let routes = over(&root, &service, &fake);
     press_on(&routes, "p2", "j5", "danh3").await;
@@ -1317,6 +1330,7 @@ async fn a_new_part_of_a_worker_lists_its_own_name_when_the_press_showed_none() 
 async fn a_branch_not_yet_agreed_to_is_not_taken_as_shown_for_the_part_behind() {
     let (root, _origin, orchestra) = project();
     let service = worker_plan_on(&root, &orchestra.folder, "p1", "j4", "src/a.ts").await;
+    asks_for_branches(&service).await;
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
     switch_on(&root, &["danh3"]);
@@ -1327,6 +1341,7 @@ async fn a_branch_not_yet_agreed_to_is_not_taken_as_shown_for_the_part_behind() 
     drop((routes, service));
 
     let service = worker_plan_on(&root, &orchestra.folder, "p2", "j5", "src/b.ts").await;
+    asks_for_branches(&service).await;
     service.shutdown().await;
     let file = root.join("orchestra.json");
     let text = std::fs::read_to_string(&file).unwrap();
@@ -1345,6 +1360,7 @@ async fn a_branch_not_yet_agreed_to_is_not_taken_as_shown_for_the_part_behind() 
     }
     std::fs::write(&file, saved.to_string()).unwrap();
     let service = started(file).await;
+    asks_for_branches(&service).await;
     service.keep_head(root.join("head")).await.unwrap();
     held(&fake.machines)[0].1 = Some(vec![first[2].as_str().unwrap().to_owned()]);
     let routes = over(&root, &service, &fake);

@@ -200,6 +200,7 @@ impl Entry {
             at: now,
             kind,
             text: clip(text, MAX_LINE_BYTES),
+            trace: None,
         });
         if self.wire.tail.len() == TAIL_LINES {
             self.wire.tail.remove(0);

@@ -30,6 +30,8 @@ const NO_SCRIPTS: &str = "Workflows are off while the user approves plans: print
 pub(super) struct Consent {
     /// Ask before children start.
     ask: bool,
+    /// Ask only for commands that reach others.
+    full_rights: bool,
     pending: Option<Plan>,
     /// Titles of the parts a press let start on this computer.
     approved: HashSet<String>,
@@ -41,6 +43,7 @@ impl Default for Consent {
     fn default() -> Self {
         Self {
             ask: true,
+            full_rights: false,
             pending: None,
             approved: HashSet::new(),
             models: HashMap::new(),
@@ -91,6 +94,10 @@ impl Consent {
         self.ask
     }
 
+    pub(super) fn full_rights(&self) -> bool {
+        self.full_rights
+    }
+
     pub(super) fn pending(&self) -> Option<&Plan> {
         self.pending.as_ref()
     }
@@ -121,6 +128,11 @@ impl Conductor {
     /// The switch "ask before splitting work".
     pub fn set_ask_plan(&mut self, ask: bool) {
         self.consent.ask = ask;
+    }
+
+    /// The switch "full rights": says nothing about plans.
+    pub fn set_full_rights(&mut self, full: bool) {
+        self.consent.full_rights = full;
     }
 
     pub(super) fn offer_plan(&mut self, entries: &[plan::Entry], jobs: &[String], goal: String) {

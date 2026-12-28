@@ -1213,7 +1213,7 @@ impl Routes {
     }
 
     async fn follow(&self) {
-        if !self.context.service.asks_first() {
+        if self.context.service.full_rights() {
             self.parts.allow_all();
         }
         let slots = || self.slots();

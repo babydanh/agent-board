@@ -1,0 +1,212 @@
+//! Real commands of a day's work, and those that reach others, for a user who gave full rights.
+
+use super::*;
+use serde_json::json;
+
+fn asks(command: &str) -> bool {
+    needs_user_even_so(&json!({ "tool_name": "Bash", "input": { "command": command } }))
+}
+
+/// None of these reaches anyone but this computer, or only shows things.
+const EVERYDAY: [&str; 65] = [
+    "gh run list --workflow=deploy.yml --limit 5",
+    "gh run view 12 --log-failed | tail -50",
+    "gh run watch 12 --exit-status",
+    "gh pr list --search 'merge conflict'",
+    "gh pr create --title 'fix: deploy script' --body 'Do not merge yet'",
+    "gh pr view 3 --json mergeable",
+    "gh api repos/o/r/actions/runs --jq '.workflow_runs[].name'",
+    "gh issue list --label deploy",
+    "docker logs deploy-api --tail 100",
+    "docker ps --filter name=deploy",
+    "docker compose up -d postgres redis",
+    "docker compose logs -f api",
+    "docker exec db psql -U app -c 'select * from deployments limit 5'",
+    "docker inspect deploy_web_1",
+    "docker build -t shop:dev .",
+    "node -e \"console.log(require('./package.json').version)\"",
+    "node -e \"const m=require('./deploy/config.json');console.log(m.vercel)\"",
+    "node scripts/check.mjs --merge --push-notes",
+    "python3 - <<'EOF'\nimport json\nd = json.load(open('deploy/cards.json'))\nprint('publish', len(d))\nEOF",
+    "python3 - <<'EOF'\nrows = ['git push', 'npm publish', 'vercel']\nprint(rows)\nEOF",
+    "python3 -c \"import re; print(re.sub('push', 'merge', 'push'))\"",
+    "psql -h localhost -c 'select id, state from deploys order by at desc'",
+    "psql \"$DATABASE_URL\" -c '\\dt'",
+    "sqlite3 activity.db 'select count(*) from runs'",
+    "redis-cli get deploy:last",
+    "pnpm install --frozen-lockfile",
+    "pnpm --filter web test -- --run",
+    "pnpm --filter api exec tsc --noEmit",
+    "pnpm vitest run src/deploy",
+    "pnpm lint src/deploy/index.ts",
+    "npm ci",
+    "npm run build",
+    "npm install vercel --save-dev",
+    "npm pack --dry-run",
+    "npm publish --dry-run",
+    "npx eslint src/deploy --fix",
+    "npx tsc -p deploy/tsconfig.json --noEmit",
+    "npx prettier --write deploy/README.md",
+    "bunx vitest run deploy.test.ts",
+    "cargo test -p shop deploy",
+    "cargo test publish_is_refused",
+    "cargo clippy --all-targets -- -D warnings",
+    "timeout 600 cargo test deploy -- --nocapture",
+    "cargo build --release && cp target/release/shop deploy/bin/",
+    "git add deploy/vps/compose.yml && git commit -m 'deploy: nginx; git push later'",
+    "git merge --no-ff orch/w3",
+    "git pull --ff-only origin main",
+    "git fetch origin && git rebase origin/main",
+    "git push -u origin feat/cart",
+    "git push origin HEAD:refs/heads/cloud/danh4-cart 2>&1 | tail -3",
+    "git log origin/main..HEAD --oneline -- deploy",
+    "git worktree add ../w2 -b orch/w2",
+    "git diff --stat main -- .env.example",
+    "cat .env.example",
+    "ls -la .env",
+    "test -f .env && echo yes",
+    "git check-ignore .env",
+    "grep -rn '.env' src --include=*.ts",
+    "rg -n 'npm publish|vercel' docs",
+    "grep -rn vercel package.json",
+    "echo 'npm publish' ; printf 'git push origin main\\n'",
+    "mkdir -p deploy/bin && mv a.sh deploy/a.sh && chmod +x deploy/a.sh",
+    "curl -s localhost:3000/health | jq .",
+    "kubectl get deployments -A",
+    "vercel logs shop-abc",
+];
+
+/// Each of these is seen by others, or shows what is secret.
+const REACHES: [&str; 40] = [
+    "git push",
+    "git push origin",
+    "git push origin HEAD",
+    "git push origin main",
+    "git push origin feat/x:main",
+    "git push origin develop",
+    "git push origin release",
+    "git push --all origin",
+    "git push origin --tags",
+    "git push origin --delete feat/x",
+    "cd web && git add . && git push origin staging",
+    "bash -c 'git push origin main'",
+    "python3 -c \"import os; os.system('git push origin main')\"",
+    "gh pr merge 11 --squash",
+    "gh pr -R o/r merge 11",
+    "gh api -X PUT repos/o/r/pulls/12/merge",
+    "gh api -X POST repos/o/r/merges -f base=main -f head=x",
+    "gh workflow run deploy.yml --ref main",
+    "gh release create v1.2.0",
+    "glab mr merge 4",
+    "npm publish",
+    "pnpm -r publish --access public",
+    "npm run publish",
+    "cargo publish -p shop",
+    "twine upload dist/*",
+    "docker push o/shop:1",
+    "docker buildx build --push -t o/shop .",
+    "npm run deploy",
+    "pnpm --filter web deploy:prod",
+    "make deploy",
+    "bash scripts/deploy/local.sh",
+    "ssh host 'cd /opt/x && ./deploy.sh'",
+    "npx vercel --prod",
+    "terraform apply -auto-approve",
+    "kubectl apply -f k8s/",
+    "helm upgrade shop ./chart",
+    "cat .env",
+    "grep KEY .env.local",
+    "cat ~/.ssh/id_ed25519",
+    "cat ~/.aws/credentials",
+];
+
+#[test]
+fn everyday_work_never_asks() {
+    let wrong: Vec<_> = EVERYDAY.iter().filter(|command| asks(command)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn what_reaches_others_always_asks() {
+    let wrong: Vec<_> = REACHES.iter().filter(|command| !asks(command)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Claude Code's own matching, as far as the rules use it: `*` is any text.
+fn fits(pattern: &str, command: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = command.strip_prefix(parts.next().unwrap_or("")) else {
+        return false;
+    };
+    let mut last = "";
+    for part in parts {
+        last = part;
+        let Some(at) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[at + part.len()..];
+    }
+    rest.is_empty() || (pattern.contains('*') && last.is_empty())
+}
+
+/// In a terminal the program matches patterns by itself; written plainly the two rules are one.
+#[test]
+fn a_terminal_asks_for_the_same_plain_commands_and_for_nothing_of_the_day() {
+    let rules = few_ask_rules();
+    let asks = |command: &str| {
+        let mut shell = rules.iter().filter_map(|rule| {
+            let rule = rule.strip_prefix("Bash(")?;
+            rule.strip_suffix(')')
+        });
+        shell.any(|rule| fits(rule, command))
+    };
+    for command in [
+        "git push",
+        "git push origin",
+        "git push origin HEAD",
+        "git push origin main",
+        "git push origin feat/x:main",
+        "git push origin develop",
+        "git push --all origin",
+        "git push origin --tags",
+        "git -C web push origin main",
+        "gh pr merge 11 --squash",
+        "gh workflow run deploy.yml --ref main",
+        "gh release create v1.2.0",
+        "npm publish",
+        "cargo publish -p shop",
+        "docker push o/shop:1",
+        "npm run deploy",
+        "pnpm deploy:prod",
+        "make deploy",
+        "bash scripts/deploy/local.sh",
+        "./deploy.sh",
+        "vercel --prod",
+        "terraform apply -auto-approve",
+        "kubectl apply -f k8s/",
+        "cat .env",
+        "cat web/.env.local",
+    ] {
+        assert!(asks(command), "{command}");
+    }
+    let simple = |command: &&&str| !command.contains([';', '\n', '|']) && !command.contains("&&");
+    // Patterns cannot tell these from what must ask.
+    let known = [
+        "npm publish --dry-run",
+        "vercel logs shop-abc",
+        "cat .env.example",
+    ];
+    for command in EVERYDAY.iter().filter(simple) {
+        assert!(known.contains(command) || !asks(command), "{command}");
+    }
+}
+
+#[test]
+fn a_tool_that_runs_text_is_read_like_a_command() {
+    let request = |command: &str| json!({ "tool_name": "Bash", "always_ask": true, "input": { "command": command } });
+    assert!(!needs_user_even_so(&request("print(1)")));
+    assert!(needs_user_even_so(&request("git push origin main")));
+    assert!(needs_user(&request("print(1)")), "without full rights");
+    let other = json!({ "tool_name": "github", "always_ask": true, "input": { "op": "pr_push" } });
+    assert!(needs_user_even_so(&other), "nothing here to read");
+}

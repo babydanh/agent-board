@@ -17,6 +17,7 @@ pub struct Defaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     pub ask_plan: bool,
+    pub full_rights: bool,
     pub keep_awake: bool,
 }
 
@@ -28,6 +29,7 @@ impl Default for Defaults {
             model: None,
             mode: None,
             ask_plan: true,
+            full_rights: true,
             keep_awake: true,
         }
     }

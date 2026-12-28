@@ -161,6 +161,8 @@ pub struct Service {
     keep_awake: AtomicBool,
     /// The switch "ask before splitting work".
     ask_plan: AtomicBool,
+    /// Commands run without a question, but for what reaches others.
+    full_rights: AtomicBool,
     /// Places for children on this computer; no limit until the app sets one.
     home_limit: AtomicU32,
     conductor_limit: AtomicU32,
@@ -284,6 +286,7 @@ impl Service {
             router: OnceLock::new(),
             keep_awake: AtomicBool::new(switches.keep_awake),
             ask_plan: AtomicBool::new(switches.ask_plan),
+            full_rights: AtomicBool::new(switches.full_rights),
             home_limit: AtomicU32::new(u32::MAX),
             conductor_limit: AtomicU32::new(CONDUCTORS_AT_ONCE),
             memory: Mutex::default(),
@@ -650,11 +653,13 @@ impl Service {
         mode.map(defaults::model).transpose()?;
         let path = self.beside(defaults::FILE);
         let (keep_awake, ask_plan) = (chosen.keep_awake, chosen.ask_plan);
+        let full_rights = chosen.full_rights;
         let saved = tokio::task::spawn_blocking(move || defaults::save(&path, &chosen)).await;
         let saved = saved.map_err(io::Error::other).flatten();
         saved.map_err(|error| error.to_string())?;
         self.keep_awake.store(keep_awake, Ordering::Relaxed);
         self.ask_plan.store(ask_plan, Ordering::Relaxed);
+        self.full_rights.store(full_rights, Ordering::Relaxed);
         self.ring();
         Ok(())
     }
@@ -663,6 +668,12 @@ impl Service {
     #[must_use]
     pub fn asks_first(&self) -> bool {
         self.ask_plan.load(Ordering::Relaxed)
+    }
+
+    /// Whether the user lets every command run that reaches nobody else.
+    #[must_use]
+    pub fn full_rights(&self) -> bool {
+        self.full_rights.load(Ordering::Relaxed)
     }
 
     /// A child works on this computer, and the user wants it kept awake for that.
@@ -1153,6 +1164,7 @@ impl Service {
         }
         let conductor = state.find(id).ok_or(NO_CONDUCTOR)?;
         conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
+        conductor.set_full_rights(self.full_rights());
         let (version, saved) = (conductor.version(), conductor.saved_version());
         let was_busy = conductor.mid_turn();
         let effects = step(conductor, now_ms())?;
@@ -1412,7 +1424,7 @@ impl Service {
             worktree: conductor.worktree().cloned(),
             denied,
             narrow,
-            asks: self.asks_first(),
+            asks: !self.full_rights(),
         };
         let home = match &launch.program {
             Program::Claude { account, .. } => claude_home(account.as_deref()),

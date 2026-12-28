@@ -209,6 +209,8 @@ export interface OrchestraLogLine {
   at: number;
   kind: 'tool' | 'text' | 'result' | 'user';
   text: string;
+  /** A call, or its shortened output: 'trace.read' brings the whole of it. */
+  trace?: string;
 }
 
 export type OrchestraServerMessage =
@@ -591,6 +593,11 @@ export interface OrchestraDefaults {
   mode?: string;
   /** Show the plan and wait before any child starts. */
   askPlan: boolean;
+  /**
+   * Every command runs without a question, except what reaches others: a push to a shared or unnamed
+   * branch, a merge on the forge, a deploy, a publication, a secret file. Left out: on.
+   */
+  fullRights?: boolean;
   /** Keep the computer awake while a child works here. */
   keepAwake: boolean;
 }
@@ -637,6 +644,61 @@ export interface OrchestraRoutine {
   running?: boolean;
   /** 'quiet': nothing was found and no model asked. 'text': its last words, or why it failed. */
   last?: { at: number; ended: 'quiet' | 'done' | 'failed'; text: string };
+}
+
+/** A call of a tool by a conductor, a worker or a child of one, without its output. */
+export interface OrchestraTraceLine {
+  /** Asks for the output. */
+  id: string;
+  at: number;
+  /** The conductor or worker that ran it, and its name. */
+  owner: string;
+  who: string;
+  /** The title of the child, when one ran it. */
+  job?: string;
+  /** As the program names it, such as "Bash". */
+  tool: string;
+  /** The command, the file or what else it was given. */
+  what: string;
+  folder?: string;
+  exit?: number;
+  failed: boolean;
+  /** How long it took, in milliseconds. */
+  ms?: number;
+  /** Lines of output there were. */
+  lines: number;
+}
+
+/** One thing that waits for the user, whoever asks. */
+export interface OrchestraDeskItem {
+  /** The same as long as it is the same question, also after a restart. */
+  id: string;
+  /**
+   * 'choice': the last words of a conductor at rest offer A, B, C. 'page': a page a program made to
+   * be looked at.
+   */
+  kind: 'question' | 'permission' | 'plan' | 'choice' | 'page';
+  /** The conductor or worker that asks, its name, and its project's name. */
+  owner: string;
+  who: string;
+  project: string;
+  /** The child that asks, or the part whose branch waits. */
+  jobId?: string;
+  /** Unix milliseconds. */
+  since: number;
+  text: string;
+  detail?: string;
+  /** For a plan: 'run' and 'drop'. */
+  options: OrchestraAsk['options'];
+  multi: boolean;
+  /** Names the plan of `owner`. */
+  planId?: string;
+  /** `url`: from the page's own address, for a frame without rights. */
+  page?: { title: string; url: string };
+  /** What the user asked back, while it is not answered yet. */
+  askedBack?: { at: number; text: string };
+  /** Put off by the user: it goes to the end. */
+  later?: boolean;
 }
 
 /** Every request of a feature: what it takes, and what 'reply' brings ('null': only 'ack'). */
@@ -787,6 +849,21 @@ export interface OrchestraRequests {
   'voice.write': { params: { upload: string; mime: string }; reply: { text: string } };
   'share.start': { params: { id: string; minutes: number }; reply: OrchestraShare };
   'share.end': { params: { id: string }; reply: null };
+  /**
+   * Newest first. With 'id' what this conductor and all below it ran, else everybody; 'owner' is one
+   * of them. Every word of 'words' must be in the command or its output.
+   */
+  'trace.list': {
+    params: { id?: string; owner?: string; words?: string; failed?: boolean; after?: string };
+    reply: OrchestraPage<OrchestraTraceLine>;
+  };
+  /** `cut`: bytes left out of the middle, which is said there too. */
+  'trace.read': { params: { id: string }; reply: { output: string; cut?: number } };
+  /** The values of the options, or the user's own words. Answers exactly this one. */
+  'desk.answer': { params: { id: string; values: string[] }; reply: null };
+  /** Asks the asker about it; the item stays until it is answered or asked anew. */
+  'desk.back': { params: { id: string; text: string }; reply: null };
+  'desk.later': { params: { id: string; on: boolean }; reply: null };
   'desktop.state': { params: NoParams; reply: OrchestraDesktop };
   /** No 'folder': the user changed their mind. */
   'desktop.pickFolder': { params: NoParams; reply: { folder?: string } };
@@ -801,6 +878,17 @@ export interface OrchestraRequests {
   'tidy.remove': {
     params: { paths: string[] };
     reply: { removed: string[]; kept: { path: string; reason: string }[] };
+  };
+  /**
+   * The workers of project 'id', or of all, that are done, merged and clean. Only with 'go' they are
+   * removed, each looked at again; 'kept' says why the others stay.
+   */
+  'tidy.crew': {
+    params: { id?: string; go: boolean };
+    reply: {
+      gone: { id: string; name: string }[];
+      kept: { id: string; name: string; reason: string }[];
+    };
   };
   /** Claude Code sessions left open and quiet for long; nothing is closed. */
   'tidy.sessions': { params: NoParams; reply: { items: OrchestraQuietSession[] } };
@@ -827,6 +915,8 @@ export interface OrchestraTopics {
   /** 'null': this conductor's work is not on a machine. */
   'machines.work': { params: { id: string }; push: OrchestraMachineWork | null };
   share: { params: { id: string }; push: OrchestraShare };
+  /** Everything that waits for the user, oldest first, what was put off last. */
+  desk: { params: NoParams; push: { items: OrchestraDeskItem[] } };
 }
 
 type NoParams = Record<string, never>;

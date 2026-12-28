@@ -107,7 +107,8 @@ const READERS: [&str; 26] = [
 /// Interpreters of code that is no shell: a "deploy" in it is a name unless the code [`LAUNCHES`].
 const CODE: [&str; 6] = ["python", "python3", "node", "bun", "perl", "ruby"];
 /// What code starts another program or calls a server with, in lower case.
-const LAUNCHES: [&str; 9] = [
+const LAUNCHES: [&str; 10] = [
+    "bun.$",
     "exec",
     "spawn",
     "system",
@@ -120,6 +121,57 @@ const LAUNCHES: [&str; 9] = [
 ];
 /// Git options that take the next word as their value.
 const GIT_VALUE_OPTIONS: [&str; 5] = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+/// Programs that only move, check or ask about what they are given, beside the [`READERS`].
+const HANDLERS: [&str; 17] = [
+    "cp",
+    "mv",
+    "rm",
+    "touch",
+    "chmod",
+    "ln",
+    "tar",
+    "psql",
+    "sqlite3",
+    "redis-cli",
+    "eslint",
+    "tsc",
+    "prettier",
+    "vitest",
+    "jest",
+    "tsc-nhanh",
+    "related-tests",
+];
+/// Programs that print or search their words: `npm publish` among them publishes nothing.
+const PRINTERS: [&str; 9] = [
+    "cat", "ls", "head", "tail", "grep", "rg", "echo", "printf", "jq",
+];
+/// Programs that look whether a file is there, not into it.
+const NAMERS: [&str; 5] = ["ls", "test", "[", "stat", "touch"];
+/// What a package tool or cargo does here: a name behind it is a test, a file or a package.
+const AT_HOME: [&str; 18] = [
+    "test", "t", "nextest", "lint", "check", "clippy", "build", "fmt", "bench", "doc", "install",
+    "i", "ci", "add", "vitest", "jest", "eslint", "tsc",
+];
+/// What docker and kubectl only show with.
+const SHOWS: [&str; 10] = [
+    "logs", "ps", "inspect", "images", "stats", "port", "top", "get", "describe", "history",
+];
+/// Branches others work on or that deploy.
+const SHARED_BRANCHES: [&str; 13] = [
+    "HEAD",
+    "@",
+    "main",
+    "master",
+    "staging",
+    "production",
+    "prod",
+    "dev",
+    "develop",
+    "release",
+    "trunk",
+    "live",
+    "gh-pages",
+];
 /// How deep commands inside commands are read.
 const MAX_DEPTH: usize = 4;
 /// Longest command read; a longer one asks.
@@ -128,6 +180,11 @@ const MAX_COMMAND_BYTES: usize = 100_000;
 const TEXT_ENDINGS: [&str; 12] = [
     "ts", "tsx", "js", "jsx", "rs", "py", "go", "java", "dart", "md", "html", "css",
 ];
+
+/// Endings of a `.env` file that holds names without values.
+const PATTERN_ENDINGS: [&str; 3] = ["example", "sample", "template"];
+/// Private keys as ssh names them.
+const KEY_FILES: [&str; 3] = ["id_rsa", "id_ed25519", "id_ecdsa"];
 
 /// Tools that change files.
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
@@ -179,27 +236,79 @@ pub fn deny_rules() -> Vec<String> {
 
 /// What a terminal of the user with full rights still asks for: there the program itself decides,
 /// so these are patterns, see [`needs_user_even_so`].
-const REACHES_OTHERS: [&str; 12] = [
-    "git push * main*",
-    "git push *:main*",
-    "git push * master*",
-    "git push * staging*",
-    "git -C * push * main*",
-    "git -C * push * staging*",
+const REACHES_OTHERS: [&str; 34] = [
     "gh pr merge *",
+    "gh workflow run *deploy*",
+    "gh release create *",
     "*merge-lane.py*--push*",
     "*staging-sync.py*",
-    "*deploy/local.sh*",
+    "npm run deploy*",
+    "npm run publish*",
+    "pnpm deploy*",
+    "pnpm run deploy*",
+    "yarn deploy*",
+    "bun run deploy*",
+    "make deploy*",
+    "./deploy*",
+    "./*/deploy*.sh*",
+    "bash *deploy*.sh*",
+    "sh *deploy*.sh*",
+    "npm publish",
     "npm publish *",
+    "pnpm publish*",
+    "pnpm -r publish*",
+    "yarn publish*",
+    "cargo publish",
+    "cargo publish *",
+    "docker push *",
+    "docker * --push*",
+    "terraform apply*",
+    "kubectl apply *",
+    "helm upgrade *",
+    "vercel",
     "vercel *",
+    "npx vercel*",
+    "cat .env*",
+    "cat */.env*",
+    "cat *credentials*",
+];
+/// How a push goes on that names no branch, or one others work on; behind `git push` and
+/// `git -C … push`.
+const SHARED_PUSHES: [&str; 10] = [
+    "",
+    " origin",
+    " -u origin",
+    " *HEAD",
+    " *--all*",
+    " *--tags*",
+    " *--mirror*",
+    " *--delete*",
+    " * :*",
+    " * +*",
 ];
 
 /// `ask` rules of such a terminal.
 #[must_use]
 pub(crate) fn few_ask_rules() -> Vec<String> {
-    let shells = SHELL_TOOLS
-        .iter()
-        .flat_map(|tool| REACHES_OTHERS.map(|rule| format!("{tool}({rule})")));
+    let endings = SHARED_PUSHES.map(str::to_owned).into_iter();
+    // By their whole name, at the end or before another word: `feat/main-menu` is no `main`.
+    let named = SHARED_BRANCHES.iter().flat_map(|name| {
+        [" * ", " *:"].map(|before| [format!("{before}{name}"), format!("{before}{name} *")])
+    });
+    let pushes: Vec<String> = endings
+        .chain(named.flatten())
+        .flat_map(|ending| {
+            [
+                format!("git push{ending}"),
+                format!("git -C * push{ending}"),
+            ]
+        })
+        .collect();
+    let shells = SHELL_TOOLS.iter().flat_map(|tool| {
+        let others = REACHES_OTHERS.iter().map(|rule| (*rule).to_owned());
+        let all = others.chain(pushes.iter().cloned());
+        all.map(move |rule| format!("{tool}({rule})"))
+    });
     let secrets = OTHER_RULES.iter().filter(|rule| rule.starts_with("Read("));
     shells
         .chain(secrets.map(|rule| (*rule).to_owned()))
@@ -241,8 +350,10 @@ enum Rights {
 }
 
 fn must_ask(request: &Value, rights: Rights) -> bool {
-    // 'always_ask': a tool of omp the rules below cannot judge.
-    if request["requires_user_interaction"] == true || request["always_ask"] == true {
+    // 'always_ask': a tool of omp the rules below cannot judge, but for the text it runs.
+    let runs_text = request["tool_name"] == "Bash" && rights == Rights::Full;
+    let unread = request["always_ask"] == true && !runs_text;
+    if request["requires_user_interaction"] == true || unread {
         return true;
     }
     if rights == Rights::Asked && !only_the_app_asks(request) {
@@ -336,27 +447,31 @@ fn command_asks(text: &str, depth: usize, rights: Rights) -> bool {
 }
 
 fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
-    let command = words.iter().find(|word| !is_assignment(word));
-    let command = command.map_or_default(|word| program(word));
-    let interprets = words
-        .iter()
-        .any(|word| INTERPRETERS.contains(&program(word).as_str()));
-    let code = words
-        .iter()
-        .any(|word| CODE.contains(&program(word).as_str()));
+    let words = &words[command_at(words)..];
+    let command = words.first().map_or_default(|word| program(word));
+    let is = |all: &[&str]| all.contains(&command.as_str());
+    let any_of = |all: &[&str]| {
+        let mut names = words.iter().map(|word| program(word));
+        names.any(|name| all.contains(&name.as_str()))
+    };
+    let (interprets, code) = (any_of(&INTERPRETERS), any_of(&CODE));
     let nested = |word: &String| {
         let runs_text = interprets && word.contains([' ', '(', '\n']);
         let word = if code { &only_named(word) } else { word };
         (runs_text || word.contains("$(") || word.contains('`'))
             && command_asks(word, depth + 1, rights)
     };
-    let reads = READERS.contains(&command.as_str()) || (command == "gh" && gh_reads(words));
     let lands = |word: &String| LANDS.iter().any(|name| word.contains(name));
-    words.iter().any(|word| names_secret(word))
-        || (words.iter().any(lands) && !READERS.contains(&command.as_str()))
+    let publishes_at = |at: usize| {
+        let name = program(&words[at]);
+        // A package of this name may be installed, a file may be about it.
+        (at == 0 || name != "vercel") && publishes(&name, &words[at + 1..], rights)
+    };
+    shows_secret(&command, words)
+        || (words.iter().any(lands) && !is(&READERS))
         || words.iter().any(nested)
-        || (0..words.len()).any(|at| publishes(&program(&words[at]), &words[at + 1..], rights))
-        || (!reads
+        || (!is(&PRINTERS) && (0..words.len()).any(publishes_at))
+        || (!only_names(&command, words)
             && words.iter().any(|word| {
                 let is_text = code && word.contains([' ', '(', '\n']);
                 if is_text {
@@ -365,6 +480,74 @@ fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
                     deploys(word)
                 }
             }))
+}
+
+/// Where the program that does the work stands: behind assignments and what only runs it.
+fn command_at(words: &[String]) -> usize {
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        let name = program(word);
+        let behind = |wanted: &str| {
+            let rest = words[at..].iter().take(MOST_RUNNER_WORDS);
+            rest.clone().position(|word| word == wanted)
+        };
+        let options = |from: usize| {
+            let rest = words[from..].iter();
+            from + rest.take_while(|word| word.starts_with('-')).count()
+        };
+        at = match name.as_str() {
+            _ if is_assignment(word) || RUNS.contains(&name.as_str()) => at + 1,
+            // The time comes behind the options.
+            "timeout" => options(at + 1) + 1,
+            "npx" | "bunx" | "nohup" => options(at + 1),
+            "npm" | "pnpm" | "yarn" => match behind("exec").or_else(|| behind("dlx")) {
+                Some(exec) => options(at + exec + 1),
+                None => return at,
+            },
+            _ => return at,
+        };
+    }
+    words.len()
+}
+/// How far behind a package tool its `exec` stands: `pnpm --filter web exec`.
+const MOST_RUNNER_WORDS: usize = 5;
+
+/// Whether a command prints a secret file or gives it on, not only looks whether it is there.
+fn shows_secret(command: &str, words: &[String]) -> bool {
+    let has = |wanted: &str| words.iter().any(|word| word == wanted);
+    if NAMERS.contains(&command) || (command == "git" && has("check-ignore")) {
+        return false;
+    }
+    let searches = matches!(command, "grep" | "rg") && !has("-e") && !has("-f");
+    // What is searched for comes first and is no file.
+    let first = words
+        .iter()
+        .skip(1)
+        .position(|word| !word.starts_with('-'))
+        .map(|at| at + 1)
+        .filter(|_| searches);
+    let mut others = words
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| Some(*at) != first);
+    others.any(|(_, word)| names_secret(word))
+}
+
+/// Whether a "deploy" in this command is but a name in it.
+fn only_names(command: &str, words: &[String]) -> bool {
+    let has = |any: &[&str]| words.iter().any(|word| any.contains(&word.as_str()));
+    match command {
+        "gh" => gh_reads(words) || (has(&["pr", "issue"]) && !has(&["workflow"])),
+        "docker" | "docker-compose" | "kubectl" => {
+            // The text a shell in a container runs is read as a command of its own.
+            has(&SHOWS) || (has(&["exec"]) && words.iter().all(|w| !deploys(w) || w.contains(' ')))
+        }
+        "npm" | "pnpm" | "yarn" | "bun" | "cargo" => {
+            let mut before = words.iter().skip(1).take_while(|word| !deploys(word));
+            before.any(|word| AT_HOME.contains(&word.as_str()))
+        }
+        _ => READERS.contains(&command) || HANDLERS.contains(&command),
+    }
 }
 
 /// Whether a `gh` command only shows things, a workflow or a run named "deploy" too.
@@ -377,13 +560,17 @@ fn gh_reads(words: &[String]) -> bool {
         ])
 }
 
-/// Code without the "deploy" in names and paths, when it starts nothing.
+/// Code as the commands it may run. One that starts nothing runs none: what it names is no order.
 fn only_named(code: &str) -> String {
     let small = code.to_ascii_lowercase();
     if LAUNCHES.iter().any(|call| small.contains(call)) {
-        return code.to_owned();
+        // `run(["git", "push"])` is `git push`.
+        return code.replace(['"', '\'', '[', ']', ','], " ");
     }
-    small.replace("deploy", "")
+    let orders = ["deploy", "publish", "push", "merge", "vercel"];
+    orders
+        .iter()
+        .fold(small, |code, order| code.replace(order, ""))
 }
 
 /// Whether `name rest…` pushes, merges or publishes. Tried at every word, so `env X=1 git push` counts.
@@ -400,13 +587,51 @@ fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
             matches!(sub, "push" | "merge" | "pull") || (sub == "subtree" && has("push"))
         }),
         "gh" | "glab" => {
-            (has("merge") && (has("pr") || has("mr")))
-                || (has("api") && rest.iter().any(|word| word.ends_with("/merge")))
+            let word = |wanted: &str| rest.iter().position(|word| word == wanted);
+            let merges = |at: usize| {
+                let mut after = rest[at + 1..].iter();
+                loop {
+                    match after.next().map(String::as_str) {
+                        Some("-R" | "--repo") => drop(after.next()),
+                        Some(option) if option.starts_with('-') => {}
+                        next => break next == Some("merge"),
+                    }
+                }
+            };
+            let releases = has("release") && (has("create") || has("upload") || has("edit"));
+            let calls = |word: &String| {
+                word.ends_with("/merge")
+                    || word.ends_with("/merges")
+                    || word.contains("mergePullRequest")
+            };
+            word("pr").or_else(|| word("mr")).is_some_and(merges)
+                || releases
+                || (has("api") && rest.iter().any(calls))
         }
-        "npm" | "pnpm" | "yarn" | "bun" | "cargo" => has("publish"),
+        "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "poetry" | "uv" | "dart" | "flutter" => {
+            let mut before = rest
+                .iter()
+                .take_while(|word| !["test", "t", "nextest", "--"].contains(&word.as_str()));
+            before.any(|word| word == "publish") && !has("--dry-run")
+        }
         "docker" | "docker-compose" => has("push") || has("--push"),
         "terraform" | "kubectl" => has("apply"),
-        "vercel" => true,
+        "helm" => has("upgrade") || has("install"),
+        "twine" => has("upload"),
+        "vercel" => {
+            let shown = [
+                "logs",
+                "ls",
+                "list",
+                "inspect",
+                "whoami",
+                "dev",
+                "--version",
+            ];
+            !rest
+                .first()
+                .is_some_and(|word| shown.contains(&word.as_str()))
+        }
         _ => false,
     }
 }
@@ -416,23 +641,23 @@ fn pushes_own_branch(rest: &[String]) -> bool {
     let after = rest.iter().skip_while(|word| *word != "push").skip(1);
     let (options, named): (Vec<&String>, Vec<&String>) =
         after.partition(|word| word.starts_with('-'));
-    let harmless = ["-u", "--set-upstream", "-q", "--quiet", "--no-verify"];
+    let harmless = [
+        "-u",
+        "--set-upstream",
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--no-verify",
+    ];
     let plain = options.iter().all(|one| harmless.contains(&one.as_str()));
     let own = |word: &&String| {
         let to = word.rsplit(':').next().unwrap_or(word);
         let to = to.trim_start_matches("refs/heads/");
-        let shared = [
-            "",
-            "HEAD",
-            "@",
-            "main",
-            "master",
-            "staging",
-            "production",
-            "prod",
-            "dev",
-        ];
-        !word.starts_with(['+', ':']) && !shared.contains(&to) && !to.contains(['$', '`', '*'])
+        !word.starts_with(['+', ':'])
+            && !to.is_empty()
+            && !SHARED_BRANCHES.contains(&to)
+            && !to.contains(['$', '`', '*'])
     };
     plain && named.len() > 1 && named[1..].iter().all(own)
 }
@@ -493,7 +718,8 @@ pub fn names_secret(word: &str) -> bool {
     word.split(['/', '\\', '=', ':', '@', ',']).any(|part| {
         let part = part.to_ascii_lowercase();
         let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
-        part.starts_with(".env")
+        (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
+            || KEY_FILES.contains(&part.as_str())
             // With the token in it a child could answer in the user's place.
             || part == "orchestra-server.json"
             || (part.contains("credentials")
@@ -624,6 +850,8 @@ fn end_word(all: &mut [Vec<String>], word: &mut String) {
     }
 }
 
+#[cfg(test)]
+mod full_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
