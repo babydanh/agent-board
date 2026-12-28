@@ -487,14 +487,80 @@
   color: var(--color-status-success);
 }
 .cv-tile [data-tone='user'] {
-  margin: 10px 0;
+  margin: 14px 0 10px;
+  padding: 6px 10px;
+  border-left: 3px solid hsl(var(--face-hue) 85% 72%);
+  border-radius: 0 6px 6px 0;
+  background: hsl(var(--face-hue) 60% 60% / 14%);
+  color: #fff;
   font-weight: 700;
+}
+/* What is said, by what each part of it is. */
+[data-rich]:has(> span:empty) {
+  height: 0.6em;
+}
+[data-rich='title'] {
+  margin-top: 8px;
+  color: #cba6f7;
+  font-weight: 700;
+}
+[data-rich]:is([data-rich='point'], [data-rich='choice']) {
+  display: flex;
+  gap: 1ch;
+}
+[data-rich] > span {
+  min-width: 0;
+}
+[data-mark] {
+  flex-shrink: 0;
+  color: var(--color-accent);
+}
+[data-rich='choice'] {
+  align-items: baseline;
+  margin: 6px 0;
+}
+[data-mark='choice'] {
+  padding: 0 7px;
+  border-radius: 5px;
+  background: #f9e2af;
+  color: #11111b;
+}
+[data-rich='code'] {
+  padding: 0 8px;
+  border-left: 2px solid var(--color-hairline);
+  color: #94e2d5;
+}
+[data-part='code'] {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgb(250 179 135 / 12%);
+  color: #fab387;
+}
+[data-part='strong'] {
+  color: #f9e2af;
+  font-weight: 700;
+}
+[data-part='link'] {
+  color: #89dceb;
+  text-decoration: underline;
+}
+[data-part='good'] {
+  color: #a6e3a1;
+  font-weight: 700;
+}
+[data-part='bad'] {
+  color: #f38ba8;
+  font-weight: 700;
+}
+[data-part='dim'] {
+  color: #6c7086;
 }
 .cv-tile [data-tone='user']:first-child {
   margin-top: 0;
 }
 .cv-tile [data-tone='text'] {
   margin: 6px 0;
+  color: #e6e9f5;
 }
 .cv-tile-proof {
   display: flex;
@@ -670,7 +736,7 @@
   flex-wrap: wrap;
   height: auto;
   padding: 10px 14px;
-  font-size: 30px;
+  font-size: 38px;
 }
 /* Text of the page may move down: only a shell keeps its place. */
 .board-canvas[data-tiny='true'] .cv-tile:not([data-screen='true']) {
@@ -685,15 +751,15 @@
 }
 .board-canvas[data-tiny='true'] .cv-tile > header small {
   flex-basis: 100%;
-  font-size: 24px;
+  font-size: 32px;
 }
 .board-canvas[data-tiny='true'] .cv-tile-role {
   padding: 2px 12px;
-  font-size: 24px;
+  font-size: 32px;
 }
 /* The label says what it is; what it works on is worth the room. */
 .board-canvas[data-tiny='true'] .cv-tile-what {
-  font-size: 24px;
+  font-size: 32px;
 }
 .board-canvas[data-tiny='true'] .cv-tile-what span {
   display: -webkit-box;
@@ -705,11 +771,11 @@
   display: none;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header .session-face {
-  width: 38px;
-  height: 38px;
+  width: 48px;
+  height: 48px;
 }
 .board-canvas[data-tiny='true'] .cv-frame > header {
-  font-size: 30px;
+  font-size: 38px;
 }
 
 /* The shell */

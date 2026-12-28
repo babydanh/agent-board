@@ -3,6 +3,7 @@
 import type { JobState, Orchestra } from '../../../core/src/orchestra.js';
 import { peersOf } from '../company/canvas/canvasModel.js';
 import { plain } from '../company/canvas/plain.js';
+import { Rich } from '../company/canvas/Rich.js';
 import { lastAsked, ROLES } from '../company/canvas/roles.js';
 import { Ask } from './Ask.js';
 import { type PanelTarget, useOrchestra } from './hooks.js';
@@ -91,7 +92,9 @@ export function Watch({
         <div className="r">Chưa có việc nào. Giao ở dưới, ai làm tới đâu hiện ở đây.</div>
       )}
       {last && last.kind !== 'job' && (
-        <div className={last.kind === 'error' ? 'r err' : 'r'}>{plain(last.text)}</div>
+        <div className={last.kind === 'error' ? 'r err' : 'r'}>
+          {last.kind === 'text' ? <Rich text={last.text} /> : plain(last.text)}
+        </div>
       )}
     </div>
   );

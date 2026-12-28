@@ -30,6 +30,8 @@ import { reasonOf, stateWords } from './jobWords.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
+import { Parts, Rich } from './Rich.js';
+import { partsOf } from './richLines.js';
 import { lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
@@ -87,7 +89,13 @@ function toneOf(line: string): string | undefined {
 }
 
 const Line = memo(function Line({ text, tone }: { text: string; tone?: string }) {
-  return <div data-tone={tone ?? toneOf(text)}>{text}</div>;
+  const kind = tone ?? toneOf(text);
+  const said = kind === undefined || kind === 'act' || kind === 'user';
+  return (
+    <div data-tone={kind}>
+      {kind === 'text' ? <Rich text={text} /> : said ? <Parts parts={partsOf(text)} /> : text}
+    </div>
+  );
 });
 
 /** What it did: a call as in Claude Code, and below it what came back. */
@@ -111,7 +119,7 @@ function Talk({ orchestra }: { orchestra: Orchestra }) {
       const job = jobs.get(item.jobId);
       return job && <Line key={item.id} text={`● ${job.title}`} tone={`job-${job.state}`} />;
     }
-    const said = item.kind === 'user' ? `› ${item.text}` : plain(item.text);
+    const said = { user: `› ${item.text}`, text: item.text, error: plain(item.text) }[item.kind];
     return <Line key={item.id} text={said} tone={item.kind} />;
   });
 }
@@ -152,7 +160,7 @@ function Log({
     <>
       <Line text={`› ${job.title}`} tone="user" />
       {lines.map(([key, text]) => (
-        <Line key={key} text={bulleted(plain(text))} />
+        <Line key={key} text={bulleted(text)} />
       ))}
       {stands && <Line text={`✻ ${stands}`} tone="busy" />}
       {job.state === 'failed' && job.error && <Line text={reasonOf(job.error)} tone="error" />}

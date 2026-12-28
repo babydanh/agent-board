@@ -81,7 +81,7 @@ const READING_ZOOM = 0.45;
 /** Below this width of the window the tree stands in one column: beside the panel, three do not fit. */
 export const NARROW_WINDOW = 900;
 /** Terminals are large: their first fit may go lower, and below `TINY` only names are drawn. */
-const TILES_ZOOM = 0.3;
+const TILES_ZOOM = 0.24;
 const TINY = 0.4;
 /** A pointer that moved less than this (px) only pressed. */
 const DRAG_FROM = 4;
@@ -794,7 +794,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ref={world}
       className="board-canvas"
       data-testid="board-canvas"
-      data-tiny={!narrow && k < TINY}
+      data-tiny={!narrow && !wide && k < TINY}
       data-tiles={!narrow}
       // What one takes hold of stays as wide as the pointer needs, however far away.
       style={{ '--hold': `${8 / k}px` } as CSSProperties}
