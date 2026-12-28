@@ -51,6 +51,8 @@ mod remote;
 pub use remote::{RemoteUpdate, TOOL_MARK};
 
 const MAX_JOBS: usize = 40;
+/// A program that rests this long has nothing left to take in.
+const HEARD_MS: i64 = 5_000;
 const MAX_MODEL_NAME: usize = 100;
 /// Bytes of a part's task shown on its card.
 const MAX_TASK: usize = 200;
@@ -218,6 +220,8 @@ pub struct Saved {
     habit: Option<Habit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pages: Vec<at_desk::Shown>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    given: Vec<u64>,
     /// What ended elsewhere and the conductor has not been told.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     news: Vec<String>,
@@ -360,6 +364,8 @@ pub struct Conductor {
     habit: Option<Habit>,
     /// Pages it made for the user to look at.
     pages: Vec<at_desk::Shown>,
+    /// Where in the talk others gave it work: no words of the user.
+    given: Vec<u64>,
     /// What is to be sent back to the program once its turn ends.
     send_back: Option<String>,
     /// Plans sent back in a row.
@@ -408,6 +414,7 @@ impl Conductor {
             talk: Vec::new(),
             habit: None,
             pages: Vec::new(),
+            given: Vec::new(),
             mode: None,
             plan: None,
             news: Vec::new(),
@@ -860,6 +867,7 @@ impl Conductor {
             talk: saved.talk,
             habit: saved.habit,
             pages: saved.pages,
+            given: saved.given,
             asks: VecDeque::new(),
             owners: HashMap::new(),
             own_edits: HashSet::new(),
@@ -936,6 +944,7 @@ impl Conductor {
             plan: self.consent.pending().cloned(),
             habit: self.habit.clone(),
             pages: self.pages.clone(),
+            given: self.given.clone(),
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
             lead: self.is_lead(),
@@ -1457,6 +1466,9 @@ impl Conductor {
     /// their program goes.
     pub fn hold_questions(&mut self) {
         self.queued = self.undelivered();
+        if let Some(process) = &mut self.process {
+            process.unconfirmed.clear();
+        }
         self.held = self.waiting_questions();
         self.asks.clear();
     }
@@ -1627,6 +1639,7 @@ impl Conductor {
 
     /// Time passes: closes a process idle for `idle_ms`, and stops one that does not leave.
     pub fn tick(&mut self, now: i64, idle_ms: i64) -> Vec<Effect> {
+        self.believe_heard(now);
         // Written into a turn under way, it is read only in the next one.
         if self.news.due(now) && !self.mid_turn() {
             return self.tell_news();
@@ -1657,6 +1670,21 @@ impl Conductor {
         // Nobody typed there for long: the next press opens it again.
         self.screen = false;
         self.close(now)
+    }
+
+    /// Not every program says that it took a message in. One that has rested since its turn has it,
+    /// else it would be at work with it; told again by the next app it would be done twice. What is
+    /// for a screen waits there for the prompt, and is followed one by one.
+    fn believe_heard(&mut self, now: i64) {
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        let rests = !process.busy && now - process.since >= HEARD_MS;
+        if rests && process.shown == screen::Shown::Hidden && !process.unconfirmed.is_empty() {
+            process.unconfirmed.clear();
+            self.news.heard();
+            self.changed();
+        }
     }
 
     fn close(&mut self, now: i64) -> Vec<Effect> {
@@ -1991,6 +2019,7 @@ impl Conductor {
         let (shown, planned) = plan::take(text);
         let (shown, habit) = habit::take(&shown);
         let (shown, pages) = lavish::take(&shown);
+        let titles: Vec<String> = pages.iter().map(|page| page.title.clone()).collect();
         self.show_pages(pages, now);
         if habit.is_some() {
             self.habit = habit;
@@ -2002,9 +2031,13 @@ impl Conductor {
             self.sent_back += 1;
             self.send_back = Some(UNREADABLE.to_owned());
         }
-        let shown = shown.trim();
+        // A turn of nothing but a page has said something too.
+        let shown = match shown.trim() {
+            "" => titles.join(", "),
+            shown => shown.to_owned(),
+        };
         if !shown.is_empty() {
-            let text = clip(shown, MAX_CHAT_BYTES);
+            let text = clip(&shown, MAX_CHAT_BYTES);
             self.say(ChatBody::Text { text }, now);
         }
     }

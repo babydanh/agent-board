@@ -66,6 +66,8 @@ pub struct Translator {
     /// The session omp has no file for yet: it writes one when the model first answers.
     unsaved: Option<Value>,
     running: bool,
+    /// The model has not answered yet in this turn.
+    unanswered: bool,
 }
 
 impl Translator {
@@ -151,17 +153,24 @@ impl Translator {
                 on_message(&frame["payload"]["event"], &id, &mut turned);
             }
             Some("message_end") => {
-                if frame["message"]["role"] == "assistant"
-                    && let Some(session) = self.unsaved.take()
-                {
-                    turned.events.push(init(&session));
+                if frame["message"]["role"] == "assistant" {
+                    // Its first answer says that the message is there, as Claude Code's start does.
+                    let first = std::mem::take(&mut self.unanswered);
+                    if let Some(session) = self.unsaved.take() {
+                        turned.events.push(init(&session));
+                    } else if first {
+                        turned.events.push(init(&Value::Null));
+                    }
                 }
                 on_message(&frame, &Value::Null, &mut turned);
             }
             Some("tool_execution_start") if frame["toolName"] == "task" => {
                 self.remember_titles(&frame["args"]);
             }
-            Some("agent_start") => self.running = true,
+            Some("agent_start") => {
+                self.running = true;
+                self.unanswered = true;
+            }
             // Not the end while omp has more to do by itself: a retry, a compaction, a job's news.
             Some("agent_end") if frame["isTerminal"] != false => {
                 self.running = false;
@@ -423,7 +432,12 @@ fn as_claude(tool: &str, input: &Value) -> (String, Value) {
         if tool == "eval" && input.is_object() {
             input["command"] = input["code"].clone();
         }
-        return ("Bash".to_owned(), input);
+        let name = match tool {
+            "eval" => permission::CODE_TOOL,
+            "ssh" => permission::REMOTE_TOOL,
+            _ => "Bash",
+        };
+        return (name.to_owned(), input);
     }
     let secret = texts(&input)
         .chain(input["input"].as_str())

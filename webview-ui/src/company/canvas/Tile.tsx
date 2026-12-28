@@ -14,6 +14,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import type {
   Orchestra,
@@ -34,7 +35,7 @@ import { reasonOf, stateWords } from './jobWords.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
-import { removingOf } from './removing.js';
+import { removingOf, UNDO_MS } from './removing.js';
 import { Parts, Rich } from './Rich.js';
 import { partsOf } from './richLines.js';
 import { atRest, isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
@@ -403,6 +404,15 @@ function useRemoving(id: string) {
   return { ...leaving, start: () => removing.start(id), undo: () => removing.undo(id) };
 }
 
+/** What is left of the wait. Drawn again meanwhile, it goes on from where it was. */
+function LeaveBar({ since }: { since: number }) {
+  // Read once: a running animation counts by itself.
+  const [delay] = useState(() => since - Date.now());
+  return (
+    <i className="cv-tile-leaves" aria-hidden="true" style={{ animationDelay: `${delay}ms` }} />
+  );
+}
+
 /** What it is and what it was last asked, under its bar. */
 function What({ face, orchestra, role }: Pick<Props, 'face' | 'orchestra'> & { role: Role }) {
   const asked = lastAsked(orchestra);
@@ -451,6 +461,11 @@ export const Tile = memo(function Tile(props: Props) {
   // Its files and its branch stay. One that works is stopped first.
   const goes = !job && !readOnly && role === 'worker';
   const leaving = goes && leave.waits === true;
+  /** The button pressed makes way for its counterpart, which takes the keyboard from it. */
+  const swap = (press: () => void, counterpart: string) => {
+    flushSync(press);
+    root.current?.querySelector<HTMLElement>(counterpart)?.focus({ preventScroll: true });
+  };
   const atWork = orchestra.state === 'running' || orchestra.state === 'asking';
   const said = trouble || screen.refused || (goes && leave.error);
   const inCmd = screen.seen || screen.opening;
@@ -515,17 +530,27 @@ export const Tile = memo(function Tile(props: Props) {
         )}
         <Where face={face} orchestra={orchestra} job={job} />
         <span className="cv-tile-tools">
+          {goes && (
+            <span role="status" className="sr-only">
+              {leaving && `Sẽ gỡ ${face.name} sau ${UNDO_MS / 1000} giây`}
+            </span>
+          )}
           {leaving && (
-            <button type="button" className="cv-tile-undo" onClick={leave.undo}>
+            <button
+              type="button"
+              className="cv-tile-undo"
+              onClick={() => swap(leave.undo, '.cv-tile-remove')}
+            >
               Hoàn tác
             </button>
           )}
           {goes && !leaving && !atWork && (
             <button
               type="button"
+              className="cv-tile-remove"
               title="Gỡ thợ, tệp và nhánh vẫn còn"
               aria-label={`Gỡ ${face.name}`}
-              onClick={leave.start}
+              onClick={() => swap(leave.start, '.cv-tile-undo')}
             >
               <Icon name="trash" />
             </button>
@@ -596,6 +621,7 @@ export const Tile = memo(function Tile(props: Props) {
           </button>
         </span>
       </header>
+      {leaving && <LeaveBar since={leave.since ?? 0} />}
       {!folded && (
         <>
           {!job && <What face={face} orchestra={orchestra} role={role} />}

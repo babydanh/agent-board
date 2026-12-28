@@ -118,6 +118,12 @@ impl Conductor {
                 self.touch();
             }
             Some("typing") => process.since = now,
+            // One of the app's messages is in the prompt, and sent.
+            Some("written") if !process.unconfirmed.is_empty() => {
+                process.unconfirmed.remove(0);
+                process.busy = true;
+                self.changed();
+            }
             Some(subtype @ ("asks" | "answered")) => {
                 process.asks_there = subtype == "asks";
                 self.touch();

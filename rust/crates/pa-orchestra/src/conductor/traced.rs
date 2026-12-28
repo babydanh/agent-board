@@ -156,7 +156,8 @@ impl Conductor {
         let mut open: Vec<Call> = traced.open.drain().map(|(_, call)| call).collect();
         open.sort_by_key(|call| call.at);
         traced.ran.extend(open.into_iter().map(|call| Ran {
-            failed: true,
+            // Nobody answered yet: that is no command that went wrong.
+            failed: call.tool != "AskUserQuestion",
             output: CUT_OFF.to_owned(),
             ..call.ran(now)
         }));
@@ -169,8 +170,17 @@ impl Conductor {
     }
 }
 
-/// The whole input of a tool that says nothing known.
+/// The questions a tool asks, or else the whole input of a tool that says nothing known.
 fn told(input: &Value) -> String {
+    let asked: Vec<&str> = input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one["question"].as_str())
+        .collect();
+    if !asked.is_empty() {
+        return asked.join("\n");
+    }
     let empty = input.is_null() || input.as_object().is_some_and(serde_json::Map::is_empty);
     if empty {
         String::new()

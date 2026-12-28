@@ -46,6 +46,8 @@ import { aimAtFolder } from '../folderPick.js';
 import { focusFolder } from '../folderView.js';
 import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.js';
 import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
+import { findShortcutId } from '../shortcuts.js';
+import { isTypingTarget } from '../sidebarPrefs.js';
 import { useMediaQuery } from '../useMediaQuery.js';
 import { BoardCanvas, NARROW_WINDOW } from './BoardCanvas.js';
 import {
@@ -79,6 +81,7 @@ import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
 import { DeskPage } from './DeskPage.js';
 import { Desk } from './deskQueue.js';
+import { keyUnderDesk, leavesDesk } from './leaveDesk.js';
 import { MoveIn } from './MoveIn.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
@@ -127,6 +130,9 @@ function useAwake() {
   );
   return { awake, note };
 }
+
+/** The whole-page desk covers the canvas and its panes; every other view shows them. */
+const withoutDesk = (view: CanvasPrefs['view']) => (view === 'desk' ? 'canvas' : view);
 
 const NOTHING: readonly OrchestraDeskItem[] = [];
 
@@ -280,7 +286,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const openConductor = useCallback((target: ConductorTarget) => {
     latest.current.closeDrawer();
     setConductor(target);
-    setPrefs((old) => ({ ...old, panel: true }));
+    setPrefs((old) => ({ ...old, panel: true, view: withoutDesk(old.view) }));
   }, []);
   const openFace = useCallback(
     (face: CanvasFace) => {
@@ -412,6 +418,22 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const onWall = activePage === 'board' && prefs.view === 'text' && available;
   // The canvas until it is known that there are conductors.
   const onCanvas = activePage === 'board' && prefs.view !== 'kanban' && !onWall && !onDesk;
+  // The Board's own keys for the list and the files. Heard first: open out of sight, it stays open.
+  useEffect(() => {
+    if (!onDesk) return;
+    const press = (event: KeyboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const id = findShortcutId(event, { typing: isTypingTarget(target), groups: ['board'] });
+      const under = keyUnderDesk(id, latest.current);
+      if (!under) return;
+      setPrefs((old) => ({ ...old, view: 'canvas' }));
+      if (under === 'opens') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', press, true);
+    return () => window.removeEventListener('keydown', press, true);
+  }, [onDesk]);
   const deskBeside = onCanvas && prefs.desk && wide && mayAct;
   const showChild = useCallback(
     (id: string, jobId: string) => {
@@ -825,7 +847,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             <ShellPageView client={client} shell={shell} />
           )}
         </div>
-        <ShellDialogs client={client} shell={shell} />
+        <ShellDialogs
+          client={client}
+          shell={{
+            ...shell,
+            runPaletteItem: (item) => {
+              if (onDesk && leavesDesk(item.target)) setView('canvas');
+              shell.runPaletteItem(item);
+            },
+          }}
+        />
         {dialog === 'new' && (
           <NewSession
             client={conductorClient}

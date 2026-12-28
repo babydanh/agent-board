@@ -7,6 +7,7 @@ use crate::conductor::Conductor;
 
 const NEW: &str = "Chưa làm việc nào";
 const AT_WORK: &str = "Đang làm hoặc còn việc chờ";
+const ASKS: &str = "Đang chờ bạn trả lời";
 const FAILED: &str = "Lượt cuối bị lỗi";
 const SHOWN: &str = "Đang mở cmd";
 
@@ -28,6 +29,8 @@ fn busy(state: &State, one: &Conductor) -> Option<&'static str> {
     let view = one.view();
     if one.work_files().is_some() || beside::awaited(state, one.id()) {
         Some(AT_WORK)
+    } else if one.has_on_desk() {
+        Some(ASKS)
     } else if one.failed() {
         Some(FAILED)
     } else if view.screen {

@@ -36,7 +36,7 @@ async fn only_workers_that_are_done_go_and_the_others_say_why() {
     let folder = lab.root.join("dist");
     let two = json!({ "type": "create", "name": "Hai", "folder": folder });
     assert_eq!(call(&mut ws, "two", two).await["type"], "ack");
-    for name in ["Web", "App", "Hỏng"] {
+    for name in ["Web", "App", "Hỏng", "Trang"] {
         let hired = call(
             &mut ws,
             name,
@@ -52,7 +52,18 @@ async fn only_workers_that_are_done_go_and_the_others_say_why() {
         assert_eq!(one["reason"], "Chưa làm việc nào");
         one["id"].as_str().unwrap().to_owned()
     };
-    for (name, text) in [("Web", "ECHO xong"), ("Hỏng", "CRASH")] {
+    let page = lab.root.join("page.jsonl");
+    let block = "```lavish\n{\"file\":\"a.html\",\"title\":\"Hai bản\",\"question\":\"Lấy bản nào?\"}\n```";
+    let said = json!({ "type": "assistant", "parent_tool_use_id": null,
+        "message": { "content": [{ "type": "text", "text": format!("Đã vẽ.\n{block}") }] } });
+    let over = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" });
+    std::fs::write(&page, format!("{said}\n{over}")).unwrap();
+    let page = format!("REPLAY {}", page.display());
+    for (name, text) in [
+        ("Web", "ECHO xong"),
+        ("Hỏng", "CRASH"),
+        ("Trang", page.as_str()),
+    ] {
         let worker = id(name);
         let send = json!({ "type": "send", "id": worker, "text": text });
         assert_eq!(call(&mut ws, "send", send).await["type"], "ack");
@@ -73,7 +84,11 @@ async fn only_workers_that_are_done_go_and_the_others_say_why() {
             json!([{ "id": id("Web"), "name": "Web" }]),
             "{done}"
         );
-        assert_eq!(done["kept"].as_array().unwrap().len(), 2, "{done}");
+        let kept = done["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 3, "{done}");
+        // What it asked is still on the desk.
+        let waits = json!({ "id": id("Trang"), "name": "Trang", "reason": "Đang chờ bạn trả lời" });
+        assert!(kept.contains(&waits), "{done}");
     }
     let after = crew(&mut ws, "after", json!({ "go": true })).await;
     assert_eq!(after["gone"], json!([]), "{after}");

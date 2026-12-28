@@ -885,19 +885,18 @@
   color: var(--color-text-secondary);
 }
 /* Ten seconds to take it back: what is left of them runs along the top. */
-.cv-tile[data-leaving='true'] > :not(header) {
+.cv-tile[data-leaving='true'] > :not(header, .cv-tile-leaves) {
   opacity: 0.35;
 }
 .cv-tile[data-leaving='true'] .cv-tile-tools {
   opacity: 1;
 }
-.cv-tile[data-leaving='true']::after {
+.cv-tile-leaves {
   position: absolute;
   inset: 0 0 auto;
   z-index: 3;
   height: 3px;
   background: var(--color-accent);
-  content: '';
   transform-origin: left;
   animation: cv-tile-leaves 10s linear forwards;
 }
@@ -907,7 +906,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cv-tile[data-leaving='true']::after {
+  .cv-tile-leaves {
     animation-timing-function: steps(5);
   }
 }

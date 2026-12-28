@@ -1,12 +1,14 @@
 /** DeskItem: one thing that waits, large, with everything needed to decide. */
 
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 import { DeskFrame } from './DeskFrame.js';
 import {
   type Desk,
   type DeskEntry,
   type Draft,
+  isTypedIn,
   metaOf,
   takesWords,
   valuesOf,
@@ -16,18 +18,27 @@ import {
 /** The choices that have a key of their own. */
 const KEYS = 9;
 
-/** When a part goes with the keyboard in it, the desk takes it, so the next key still counts. */
-function useKeysBack<T extends HTMLElement>() {
+/**
+ * When a part goes with the keyboard in it, the desk takes it, so the next key still counts.
+ * `typedAt`: typed in, the rest of the words were meant for what is gone, and that desk holds.
+ */
+function useKeysBack<T extends HTMLElement>(typedAt?: Desk) {
   const ref = useRef<T>(null);
   useLayoutEffect(() => {
     const node = ref.current;
     return () => {
-      if (!node?.contains(document.activeElement)) return;
+      const active = document.activeElement;
+      if (!active || !node?.contains(active)) return;
+      const typed = isTypedIn(active);
       const desk = node.closest<HTMLElement>('.cv-desk');
       // Only once it is really gone: StrictMode runs this with the part still there.
-      queueMicrotask(() => !node.isConnected && desk?.focus({ preventScroll: true }));
+      queueMicrotask(() => {
+        if (node.isConnected) return;
+        desk?.focus({ preventScroll: true });
+        if (typed) typedAt?.hold();
+      });
     };
-  }, []);
+  }, [typedAt]);
   return ref;
 }
 
@@ -110,7 +121,6 @@ function Back({ desk, entry, busy, text }: Pick<Props, 'desk' | 'entry'> & Askin
         aria-label={label}
         placeholder={`${label}…`}
         autoComplete="off"
-        autoFocus
         readOnly={busy}
         value={text}
         onChange={(event) => desk.edit({ back: event.target.value })}
@@ -123,11 +133,16 @@ function Back({ desk, entry, busy, text }: Pick<Props, 'desk' | 'entry'> & Askin
 }
 
 export function DeskItem({ desk, entry, draft, now, plan }: Props) {
-  const root = useKeysBack<HTMLElement>();
+  const root = useKeysBack<HTMLElement>(desk);
   const { busy, back, error } = draft;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void desk.send();
+  };
+  // Only the press takes the keyboard there, not the field coming back with its item.
+  const toggleBack = () => {
+    flushSync(() => desk.edit({ back: back === undefined ? '' : undefined }));
+    root.current?.querySelector<HTMLElement>('.cv-desk-back input')?.focus();
   };
   const Body = entry.kind === 'permission' ? 'pre' : 'p';
   const more = !entry.push && (
@@ -136,7 +151,7 @@ export function DeskItem({ desk, entry, draft, now, plan }: Props) {
         type="button"
         className="cv-desk-b"
         aria-expanded={back !== undefined}
-        onClick={() => desk.edit({ back: back === undefined ? '' : undefined })}
+        onClick={toggleBack}
       >
         Hỏi lại
       </button>

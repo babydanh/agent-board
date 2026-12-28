@@ -220,6 +220,7 @@ impl Desk {
             }
             let anew = live.iter().any(|item| {
                 item.owner == back.item.owner
+                    && item.job_id == back.item.job_id
                     && !back.before.contains(&item.id)
                     && takes_place(item.kind, back.item.kind)
             });
@@ -290,3 +291,6 @@ impl Back {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

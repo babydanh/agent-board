@@ -305,6 +305,7 @@ pub(crate) async fn follow(
             sleep(BEFORE_ENTER).await;
             screen.write("\r");
             follower.typed();
+            tell(&json!({ "type": "screen", "subtype": "written" }));
         }
     }
 }

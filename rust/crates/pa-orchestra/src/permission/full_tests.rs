@@ -8,7 +8,17 @@ fn asks(command: &str) -> bool {
 }
 
 /// None of these reaches anyone but this computer, or only shows things.
-const EVERYDAY: [&str; 77] = [
+const EVERYDAY: [&str; 87] = [
+    "grep -rne deploy src",
+    "OUT=\"$(git status --short)\"; echo \"$OUT\"",
+    "cat setup.sh | bash",
+    "echo 'git push origin main' | tee notes.txt",
+    "node -e \"console.log(Object.keys(process.env).length)\"",
+    "find . -name '*.rs' -exec wc -l {} \\;",
+    "cp src/{a,b}.ts out/",
+    "curl -s https://api.github.com/repos/o/r/releases/latest",
+    "cat ~/.pixel-agents/attachments/a.png | wc -c",
+    "awk '{print $1}' deploy/list.txt",
     "gh run list --workflow=deploy.yml --limit 5",
     "gh run view 12 --log-failed | tail -50",
     "gh run watch 12 --exit-status",
@@ -89,7 +99,33 @@ const EVERYDAY: [&str; 77] = [
 ];
 
 /// Each of these is seen by others, or shows what is secret.
-const REACHES: [&str; 72] = [
+const REACHES: [&str; 98] = [
+    "OUT=\"$(git push origin main 2>&1)\"; echo \"$OUT\"",
+    "X=\"$(cat .env)\"; echo \"$X\"",
+    "F=.env; cat $F",
+    "grep '' .env",
+    "grep \"\" .env",
+    "grep -e. .env",
+    "grep -rnie . .env",
+    "rg --regexp=. .env",
+    "git push origin HEAD@{0}:main",
+    "git push origin feat/x{,:main}",
+    "git push origin {main,feat/x}",
+    "git push origin m\\ain",
+    "cat x/{.env,y}",
+    "cat ~/.pixel-agents/*.json",
+    "grep -r token ~/.pixel-agents",
+    "cat ~/.pixel-agents/trace/o1.ndjson",
+    "cat ~/.pixel-agents/standalone-token",
+    "cat deploy.sh | bash",
+    "echo 'git push origin main' | sh",
+    "echo git push origin main | sudo bash -s",
+    "git push origin release/1.2",
+    "git push origin HEAD:hotfix/a",
+    "cat config/prod.env",
+    "gh run rerun 123",
+    "curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge",
+    "curl https://api.github.com/repos/o/r/merges -d '{\"base\":\"main\"}'",
     "git push",
     "git push origin",
     "git push origin HEAD",
@@ -230,6 +266,15 @@ fn a_terminal_asks_for_the_same_plain_commands_and_for_nothing_of_the_day() {
         "kubectl apply -f k8s/",
         "cat .env",
         "cat web/.env.local",
+        "git -c a=b push origin main",
+        "git push origin release/1.2",
+        "bash -c 'git push origin main'",
+        "head .env",
+        "source .env",
+        "cp .env x",
+        "cat ~/.ssh/id_ed25519",
+        "cat ~/.pixel-agents/orchestra-server.json",
+        "gh run rerun 123",
     ] {
         assert!(asks(command), "{command}");
     }
@@ -251,6 +296,25 @@ fn a_tool_that_runs_text_is_read_like_a_command() {
     assert!(!needs_user_even_so(&request("print(1)")));
     assert!(needs_user_even_so(&request("git push origin main")));
     assert!(needs_user(&request("print(1)")), "without full rights");
+    let code = |text: &str| json!({ "tool_name": "Eval", "always_ask": true, "input": { "command": text } });
+    for harmless in [
+        "print(1)",
+        "print('git push origin main')",
+        "json.load(open('deploy/a.json'))",
+    ] {
+        assert!(!needs_user_even_so(&code(harmless)), "{harmless}");
+    }
+    for reaches in [
+        "subprocess.run([\"git\", \"push\", \"origin\", \"main\"])",
+        "os.system('git push origin main')",
+        "await tool.bash({ command: 'git push origin main' })",
+        "!git push origin main",
+        "open('.env').read()",
+    ] {
+        assert!(needs_user_even_so(&code(reaches)), "{reaches}");
+    }
+    let there = json!({ "tool_name": "Ssh", "always_ask": true, "input": { "command": "ls" } });
+    assert!(needs_user_even_so(&there), "another computer");
     let other = json!({ "tool_name": "github", "always_ask": true, "input": { "op": "pr_push" } });
     assert!(needs_user_even_so(&other), "nothing here to read");
 }
@@ -276,4 +340,35 @@ fn a_tool_that_writes_to_a_shared_branch_asks_and_one_that_reads_it_does_not() {
     ] {
         assert!(!asks(tool, json!({ "branch": branch })), "{tool}");
     }
+}
+
+/// What Claude Code finds harmless by itself never comes to the app, but for these rules.
+#[test]
+fn every_key_file_has_a_rule_of_its_own() {
+    for rules in [ask_rules(), few_ask_rules()] {
+        for file in [
+            ".npmrc",
+            ".netrc",
+            "id_ed25519",
+            "*.pem",
+            "*.p12",
+            ".pixel-agents/*.json",
+        ] {
+            let rule = format!("Read(//**/{file})");
+            assert!(rules.contains(&rule), "{rule}");
+        }
+    }
+    let shells = ask_rules();
+    for name in [".npmrc", "id_ed25519", ".pem", ".pixel-agents"] {
+        assert!(shells.contains(&format!("Bash(*{name}*)")), "{name}");
+    }
+}
+
+/// Windows takes 32,767 characters for a whole command line, and the instructions go there too.
+#[test]
+fn the_rules_of_a_terminal_leave_room_on_a_command_line() {
+    let settings = crate::process::guard_settings(false).to_string();
+    // Each quote is written with a backslash there.
+    let written = settings.len() + settings.matches('"').count();
+    assert!(written < 18_000, "{written}");
 }

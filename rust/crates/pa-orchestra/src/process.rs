@@ -170,8 +170,10 @@ impl Handle {
             }
             let folder = launch.folder.to_string_lossy().into_owned();
             let settings = home.join("settings.json");
-            let accepted = || std::fs::read(settings).is_ok_and(|text| accepts_full_rights(&text));
-            let accepted = launch.narrow.is_some() && accepted();
+            let accepted = launch.narrow.is_some()
+                && tokio::fs::read(settings)
+                    .await
+                    .is_ok_and(|text| accepts_full_rights(&text));
             let follower = Follower::new(home, folder.clone(), launch.resume.is_some());
             let start = match screen_start(launch, folder, accepted) {
                 Ok(start) => start,

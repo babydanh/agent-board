@@ -5,7 +5,14 @@
 
 import './desk.css';
 
-import { type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { Orchestra } from '../../../../core/src/orchestra.js';
 import { Icon } from '../components/Icon.js';
@@ -23,7 +30,7 @@ import {
   whoOf,
 } from './deskQueue.js';
 import { PlanPanel } from './PlanPanel.js';
-import type { PlanReasons } from './planRows.js';
+import type { PlanChoices, PlanReasons } from './planRows.js';
 import { RouteProvider } from './routeContext.js';
 
 /** Every answer that would be given, to be read before it is. */
@@ -89,19 +96,31 @@ function Plan({
   onReasons,
 }: Pick<Props, 'desk' | 'orchestras' | 'onReasons'> & { entry: DeskEntry }) {
   const owner = orchestras.find((one) => one.id === entry.owner);
-  if (owner?.plan === undefined || owner.plan.planId !== entry.planId)
+  const { planId = '' } = entry;
+  const keep = useCallback(
+    (choices: PlanChoices) => desk.keepPlan(planId, choices),
+    [desk, planId],
+  );
+  if (owner?.plan === undefined || owner.plan.planId !== planId)
     return <p role="status">Đang mở kế hoạch…</p>;
   return (
     <RouteProvider client={desk.client}>
       {/* desk.css hides its close button: "Để sau" does that here. */}
-      <PlanPanel client={desk.client} orchestra={owner} onClose={() => {}} onReasons={onReasons} />
+      <PlanPanel
+        client={desk.client}
+        orchestra={owner}
+        onClose={() => {}}
+        onReasons={onReasons}
+        choices={desk.planOf(planId)}
+        onChoices={keep}
+      />
     </RouteProvider>
   );
 }
 
 export function DeskPage(props: Props) {
   const { desk, orchestras, loaded, trouble, beside, onBeside, onElsewhere, onReasons } = props;
-  const { entries, shown, drafts } = useSyncExternalStore(
+  const { entries, shown, drafts, held, unsent } = useSyncExternalStore(
     desk.subscribe,
     desk.getState,
     desk.getState,
@@ -110,6 +129,9 @@ export function DeskPage(props: Props) {
   const root = useRef<HTMLElement>(null);
   // What was put up for reading is what gets sent, whatever arrives meanwhile.
   const [checking, setChecking] = useState<readonly Suggested[] | null>(null);
+  // Nothing of it waits any more: what comes next is not covered by an old list.
+  if (checking && !checking.some(({ entry: { id } }) => entries.some((one) => one.id === id)))
+    setChecking(null);
   // The keys count at once on the page; a column leaves the keyboard where it is.
   useEffect(() => {
     if (!beside) root.current?.focus({ preventScroll: true });
@@ -151,6 +173,8 @@ export function DeskPage(props: Props) {
       aria-label="Bàn trả lời"
       tabIndex={-1}
       onKeyDown={press}
+      // Not on the way down: the line above the queue goes, and the press would miss its row.
+      onClick={() => desk.release()}
     >
       <header className="cv-desk-top">
         <h1>Bàn trả lời</h1>
@@ -172,6 +196,14 @@ export function DeskPage(props: Props) {
       {trouble && (
         <p className="cv-error" role="alert">
           {trouble}
+        </p>
+      )}
+      <p className="cv-desk-held" role="status">
+        {held}
+      </p>
+      {unsent > 0 && (
+        <p className="cv-error" role="alert">
+          {unsent} câu chưa gửi được. Câu nào còn trong hàng chờ thì mở ra gửi lại.
         </p>
       )}
       {!entry && !trouble && (
@@ -213,7 +245,7 @@ export function DeskPage(props: Props) {
             <SuggestedCheck
               answers={checking}
               onSend={() => {
-                desk.sendSuggested(checking);
+                void desk.sendSuggested(checking);
                 setChecking(null);
               }}
               onCancel={() => setChecking(null)}

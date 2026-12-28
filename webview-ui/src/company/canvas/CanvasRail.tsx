@@ -53,6 +53,12 @@ interface Entry {
 export function CanvasRail({ shell, view, onView, conductors }: Props) {
   const { activePage, selectPage, navItems, redGuardCount, opened, sidebarCollapsed } = shell;
   const onBoard = activePage === 'board';
+  // The whole-page desk covers the panes: what is open there is out of sight.
+  const inSight = onBoard && view !== 'desk';
+  const toPanes = () => {
+    if (view === 'desk') onView('canvas');
+    if (!onBoard) selectPage('board');
+  };
   const show = (next: CanvasView) => {
     onView(next);
     if (!onBoard) selectPage('board');
@@ -91,10 +97,10 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
           {
             label: 'Nhạc trưởng',
             icon: 'music',
-            pressed: onBoard && conductors.open,
+            pressed: inSight && conductors.open,
             run: () => {
-              if (!onBoard) selectPage('board');
-              if (onBoard || !conductors.open) conductors.onToggle();
+              toPanes();
+              if (inSight || !conductors.open) conductors.onToggle();
             },
           } as const,
         ]),
@@ -102,19 +108,20 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     {
       label: 'Danh sách phiên',
       icon: 'list',
-      pressed: onBoard && !sidebarCollapsed,
+      pressed: inSight && !sidebarCollapsed,
       run: () => {
-        if (!onBoard) selectPage('board');
-        if (onBoard || sidebarCollapsed) shell.toggleSidebar();
+        toPanes();
+        if (inSight || sidebarCollapsed) shell.toggleSidebar();
       },
     },
     {
       label: 'Tệp',
       icon: 'folder',
-      pressed: opened?.kind === 'files',
+      pressed: opened?.kind === 'files' && (inSight || !onBoard),
       run: () => {
-        if (!onBoard && activePage !== 'ledger') selectPage('board');
-        shell.toggleFiles();
+        if (activePage !== 'ledger') toPanes();
+        // Another page let go of it: there it always opens.
+        if (inSight || !onBoard || opened?.kind !== 'files') shell.toggleFiles();
       },
     },
     { label: 'Vai trò & model', icon: 'settings', run: () => shell.setRolesOpen(true) },

@@ -1,6 +1,6 @@
 //! The desk of the service: the list, what is answered there, and the pages on it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +28,8 @@ pub(super) struct Held {
     desk: Desk,
     /// By conductor and file.
     keys: HashMap<(String, String), String>,
+    /// What is being answered right now: the second press comes too late.
+    answering: HashSet<String>,
 }
 
 /// `file` is that of the conductors.
@@ -37,6 +39,7 @@ pub(super) fn load(file: &Path) -> Held {
     Held {
         desk: desk.unwrap_or_default(),
         keys: HashMap::new(),
+        answering: HashSet::new(),
     }
 }
 
@@ -46,7 +49,12 @@ impl Service {
     pub fn desk(&self) -> wire::Desk {
         let state = lock(&self.state);
         let mut held = lock(&self.desk);
-        let Held { desk, keys } = &mut *held;
+        let Held { desk, keys, .. } = &mut *held;
+        // An address goes with its page.
+        keys.retain(|(owner, file), _| {
+            let mut all = state.conductors.iter().filter(|one| one.id() == owner);
+            all.any(|one| one.pages().iter().any(|page| page.named.file == *file))
+        });
         for one in &state.conductors {
             for page in one.pages() {
                 let named = (one.id().to_owned(), page.named.file.clone());
@@ -101,6 +109,14 @@ impl Service {
         id: &str,
         values: Vec<String>,
     ) -> Result<(), String> {
+        if !lock(&self.desk).answering.insert(id.to_owned()) {
+            return Err(GONE.to_owned());
+        }
+        let _press = Press(self, id);
+        self.answer_one(id, values).await
+    }
+
+    async fn answer_one(self: &Arc<Self>, id: &str, values: Vec<String>) -> Result<(), String> {
         let (item, _) = self.on_desk(id)?;
         let values: Vec<String> = values
             .into_iter()
@@ -205,6 +221,15 @@ impl Service {
         lock(&self.desk).desk.put_off(id, on);
         self.ring();
         Ok(())
+    }
+}
+
+/// An answer on its way, also one whose sender goes before it is out.
+struct Press<'a>(&'a Service, &'a str);
+
+impl Drop for Press<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.desk).answering.remove(self.1);
     }
 }
 

@@ -181,6 +181,22 @@ fn a_command_the_end_of_the_program_cut_off_is_kept_as_failed() {
     assert_ne!(all[0].output, "");
 }
 
+#[test]
+fn a_question_is_told_by_its_words_and_has_not_failed_for_want_of_an_answer() {
+    let (mut c, g) = running();
+    let asked = json!({ "questions": [
+        { "question": "Theo cách nào?", "options": [] },
+        { "question": "Khi nào?", "options": [] },
+    ] });
+    feed(&mut c, g, &call("t1", "AskUserQuestion", &asked), 10);
+    c.stop(40);
+    let all = c.take_ran();
+    assert_eq!(
+        (all[0].what.as_str(), all[0].failed),
+        ("Theo cách nào?\nKhi nào?", false)
+    );
+}
+
 struct Lab {
     root: PathBuf,
 }

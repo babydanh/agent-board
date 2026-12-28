@@ -240,7 +240,7 @@ impl Conductor {
         self.changed();
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         let effects = self.deliver(line.to_string());
-        self.say(ChatBody::User { text: words }, now);
+        self.say_given(words, now);
         Ok(effects)
     }
 
@@ -297,7 +297,7 @@ impl Conductor {
         let words = format!("{LEFT_OUT}\n{}", dropped.join("\n"));
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         let effects = self.deliver(line.to_string());
-        self.say(ChatBody::User { text: words }, now);
+        self.say_given(words, now);
         self.changed();
         effects
     }
@@ -377,7 +377,7 @@ impl Conductor {
         self.error = None;
         self.start_turn();
         let told = self.told(&work);
-        self.say(ChatBody::User { text: told.clone() }, now);
+        self.say_given(told.clone(), now);
         let line = json!({ "type": "user", "message": { "role": "user", "content": told } });
         if self.is_checker() {
             effects = self.restart_at_rest();

@@ -336,3 +336,32 @@ fn a_cmd_at_rest_takes_no_place_and_needs_none() {
     feed(&mut all[1], g, &over());
     opened(&seat(&mut all, 3, 8)[0].1);
 }
+
+/// Typed there it is with the program; what still waits for the prompt is not.
+#[test]
+fn what_was_typed_into_the_screen_is_not_told_again() {
+    let (mut c, g) = shown();
+    c.send("Một", None, 5).unwrap();
+    c.send("Hai", None, 5).unwrap();
+    let kept = |c: &Conductor| serde_json::to_value(c.saved()).unwrap()["waiting"].to_string();
+    feed(&mut c, g, &screen("written"));
+    assert!(
+        !kept(&c).contains("Một") && kept(&c).contains("Hai"),
+        "{}",
+        kept(&c)
+    );
+    c.tick(60_000, HOUR);
+    assert!(kept(&c).contains("Hai"), "its turn has not come");
+}
+
+/// A turn of nothing but a page has a report: the title of the page.
+#[test]
+fn a_page_alone_is_a_report() {
+    let (mut c, g) = at_work("Web");
+    let page =
+        "```lavish\n{\"file\":\"a.html\",\"title\":\"Hai bản\",\"question\":\"Lấy bản nào?\"}\n```";
+    feed(&mut c, g, &said(page));
+    feed(&mut c, g, &over());
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.unwrap().contains("Hai bản"));
+}

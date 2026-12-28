@@ -108,8 +108,11 @@ const READERS: [&str; 26] = [
 ];
 /// Interpreters of code that is no shell: a "deploy" in it is a name unless the code [`LAUNCHES`].
 const CODE: [&str; 6] = ["python", "python3", "node", "bun", "perl", "ruby"];
+/// Shells: what is piped into one is a command.
+const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "dash", "powershell", "pwsh"];
 /// What code starts another program or calls a server with, in lower case.
-const LAUNCHES: [&str; 10] = [
+const LAUNCHES: [&str; 11] = [
+    "bash",
     "bun.$",
     "exec",
     "spawn",
@@ -159,14 +162,14 @@ const SHOWS: [&str; 11] = [
     "logs", "ps", "inspect", "images", "stats", "port", "top", "get", "describe", "history",
     "status",
 ];
-/// Branches others work on or that deploy.
+/// Branches others work on or that deploy, the most [`USUAL`] ones first.
 const SHARED_BRANCHES: [&str; 13] = [
     "HEAD",
-    "@",
     "main",
     "master",
     "staging",
     "production",
+    "@",
     "prod",
     "dev",
     "develop",
@@ -174,6 +177,16 @@ const SHARED_BRANCHES: [&str; 13] = [
     "trunk",
     "live",
     "gh-pages",
+];
+const USUAL: usize = 5;
+/// What stands before the `/` in the name of such a branch: `release/1.2`.
+const SHARED_FAMILIES: [&str; 6] = [
+    "release",
+    "releases",
+    "hotfix",
+    "prod",
+    "production",
+    "live",
 ];
 /// How deep commands inside commands are read.
 const MAX_DEPTH: usize = 4;
@@ -199,6 +212,12 @@ const KEY_FILES: [&str; 7] = [
 /// Endings of files with a private key.
 const KEY_ENDINGS: [&str; 4] = ["pem", "key", "p12", "pfx"];
 
+/// The folder of this app. With the token in it a child could answer in the user's place, and the
+/// traces are of other projects too.
+const OWN_FOLDER: &str = ".pixel-agents";
+/// What of it anyone may read: the pictures the user gave.
+const GIVEN: &str = "attachments";
+
 /// Tools that change files.
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
 
@@ -214,12 +233,30 @@ pub fn ask_rules() -> Vec<String> {
     let shells = SHELL_TOOLS
         .iter()
         .flat_map(|tool| COMMAND_RULES.map(|rule| format!("{tool}({rule})")));
+    let keys = SHELL_TOOLS.iter().flat_map(|tool| {
+        let names = KEY_FILES.iter().map(|name| (*name).to_owned());
+        let endings = KEY_ENDINGS.iter().map(|ending| format!(".{ending}"));
+        let all = names.chain(endings).chain([OWN_FOLDER.to_owned()]);
+        all.map(move |name| format!("{tool}(*{name}*)"))
+    });
     shells
+        .chain(keys)
         .chain(OTHER_RULES.iter().map(|rule| (*rule).to_owned()))
+        .chain(key_file_rules())
         // Every edit is put to the app, the user's own allow rules notwithstanding: the
         // conductor's own are refused.
         .chain(EDIT_TOOLS.map(str::to_owned))
         .collect()
+}
+
+/// Claude Code reads a file in its folder without a request unless a rule names it.
+fn key_file_rules() -> impl Iterator<Item = String> {
+    let names = KEY_FILES.iter().map(|name| (*name).to_owned());
+    let endings = KEY_ENDINGS.iter().map(|ending| format!("*.{ending}"));
+    let own = ["*.json", "trace/**", "standalone-token"];
+    let own = own.into_iter().map(|file| format!("{OWN_FOLDER}/{file}"));
+    let all = names.chain(endings).chain(own);
+    all.map(|file| format!("Read(//**/{file})"))
 }
 
 /// What is never run, whoever asks: it throws away work no one can get back.
@@ -249,7 +286,7 @@ pub fn deny_rules() -> Vec<String> {
 
 /// What a terminal of the user with full rights still asks for: there the program itself decides,
 /// so these are patterns, see [`needs_user_even_so`].
-const REACHES_OTHERS: [&str; 63] = [
+const REACHES_OTHERS: [&str; 59] = [
     "gh pr merge *",
     "gh workflow run *",
     "gh api *-X*git/refs*",
@@ -304,19 +341,40 @@ const REACHES_OTHERS: [&str; 63] = [
     "terraform destroy*",
     "kubectl delete *",
     "helm rollback *",
-    "cat .env*",
-    "cat */.env*",
-    "cat *credentials*",
-    "cat *.npmrc*",
-    "cat *.netrc*",
-    "cat *.pypirc*",
-    "cat *gh/hosts.yml*",
-    "cat *.pem",
-    "cat *.key",
+    "gh run rerun*",
+    "curl *-X*api.github.com*",
+    "curl *api.github.com*-X*",
+    "bash -c *git push*",
+    "sh -c *git push*",
+];
+/// Programs that show, take over or copy a file, and the files they are not to.
+const SHOWERS: [&str; 4] = ["cat", "head", "source", "cp"];
+/// An alias of it, `cat` among them, is the same to a rule.
+const SHOWERS_THERE: [&str; 1] = ["Get-Content"];
+const SHOWN: [&str; 15] = [
+    ".env*",
+    "*/.env*",
+    "* .env*",
+    "*credentials*",
+    "*.npmrc*",
+    "*.netrc*",
+    "*.pypirc*",
+    "*id_rsa*",
+    "*id_ed25519*",
+    "*id_ecdsa*",
+    "*gh/hosts.yml*",
+    "*.pem",
+    "*.key",
+    "*.pixel-agents/*.json*",
+    "*.pixel-agents/trace*",
 ];
 /// How a push goes on that names no branch, or one others work on; behind `git push` and
 /// `git -C … push`.
-const SHARED_PUSHES: [&str; 13] = [
+const SHARED_PUSHES: [&str; 17] = [
+    " * release/*",
+    " *:release/*",
+    " * hotfix/*",
+    " *:hotfix/*",
     "",
     " origin",
     " -u origin",
@@ -335,27 +393,30 @@ const SHARED_PUSHES: [&str; 13] = [
 /// `ask` rules of such a terminal.
 #[must_use]
 pub(crate) fn few_ask_rules() -> Vec<String> {
-    let endings = SHARED_PUSHES.map(str::to_owned).into_iter();
     // By their whole name, at the end or before another word: `feat/main-menu` is no `main`.
-    let named = SHARED_BRANCHES.iter().flat_map(|name| {
-        [" * ", " *:", " *heads/"]
-            .map(|before| [format!("{before}{name}"), format!("{before}{name} *")])
-    });
+    let named = |name: &&str| {
+        let all = [" * ", " *:", " *heads/"].map(|before| format!("{before}{name}"));
+        all.map(|one| [format!("{one} *"), one])
+    };
     // A tag that names a version starts a release.
     let versions = (0..10).flat_map(|digit| [format!(" * v{digit}*.*"), format!(" * {digit}*.*")]);
-    let pushes: Vec<String> = endings
-        .chain(versions)
-        .chain(named.flatten())
-        .flat_map(|ending| {
-            [
-                format!("git push{ending}"),
-                format!("git -C * push{ending}"),
-            ]
-        })
-        .collect();
-    let shells = SHELL_TOOLS.iter().flat_map(|tool| {
+    let ends = || SHARED_PUSHES.map(str::to_owned).into_iter();
+    let every = SHARED_BRANCHES.iter().flat_map(named).flatten();
+    let plain = ends().chain(versions).chain(every);
+    let plain = plain.map(|ending| format!("git push{ending}"));
+    // Behind options of git only the most usual names: all this goes on one command line.
+    let usual = SHARED_BRANCHES[..USUAL].iter().flat_map(named).flatten();
+    let behind = ends()
+        .chain(usual)
+        .map(|ending| format!("git -* push{ending}"));
+    let pushes: Vec<String> = plain.chain(behind).collect();
+    let shells = [("Bash", &SHOWERS[..]), ("PowerShell", &SHOWERS_THERE[..])];
+    let shells = shells.into_iter().flat_map(|(tool, showers)| {
         let others = REACHES_OTHERS.iter().map(|rule| (*rule).to_owned());
-        let all = others.chain(pushes.iter().cloned());
+        let shows = showers
+            .iter()
+            .flat_map(|program| SHOWN.map(|file| format!("{program} {file}")));
+        let all = others.chain(shows).chain(pushes.clone());
         all.map(move |rule| format!("{tool}({rule})"))
     });
     let secrets = OTHER_RULES
@@ -363,6 +424,7 @@ pub(crate) fn few_ask_rules() -> Vec<String> {
         .filter(|rule| rule.starts_with("Read(") || rule.starts_with("mcp__"));
     shells
         .chain(secrets.map(|rule| (*rule).to_owned()))
+        .chain(key_file_rules())
         .collect()
 }
 
@@ -400,9 +462,14 @@ enum Rights {
     Full,
 }
 
+/// omp's tool that runs code, no shell command; [`REMOTE_TOOL`] runs one on another computer.
+pub(crate) const CODE_TOOL: &str = "Eval";
+pub(crate) const REMOTE_TOOL: &str = "Ssh";
+
 fn must_ask(request: &Value, rights: Rights) -> bool {
     // 'always_ask': a tool of omp the rules below cannot judge, but for the text it runs.
-    let runs_text = request["tool_name"] == "Bash" && rights == Rights::Full;
+    let read = request["tool_name"] == "Bash" || request["tool_name"] == CODE_TOOL;
+    let runs_text = read && rights == Rights::Full;
     let unread = request["always_ask"] == true && !runs_text;
     if request["requires_user_interaction"] == true || unread {
         return true;
@@ -416,6 +483,9 @@ fn must_ask(request: &Value, rights: Rights) -> bool {
         Some("Bash" | "PowerShell" | "Monitor") => input["command"]
             .as_str()
             .is_none_or(|text| command_asks(text, 0, rights)),
+        Some(CODE_TOOL) => input["command"]
+            .as_str()
+            .is_none_or(|code| command_asks(&only_named(code), 0, rights)),
         Some(tool) if tool.starts_with("mcp__") => tool_reaches(tool, input) || path_asks(input),
         Some("Glob") => input["pattern"].as_str().is_some_and(names_secret) || path_asks(input),
         Some(_) => path_asks(input),
@@ -444,7 +514,8 @@ fn is_shared(to: &str) -> bool {
         && version.contains('.')
         && !version.contains('/');
     let tag = name == "tag" || name.starts_with("tags/");
-    SHARED_BRANCHES.contains(&name) || tag || is_version
+    let family = name.split_once('/').map_or("", |(family, _)| family);
+    SHARED_FAMILIES.contains(&family) || SHARED_BRANCHES.contains(&name) || tag || is_version
 }
 
 /// Whether a shell command throws away work: refused whoever asks and however it is written.
@@ -452,7 +523,7 @@ fn is_shared(to: &str) -> bool {
 pub(crate) fn destroys(request: &Value) -> bool {
     let shell = matches!(
         request["tool_name"].as_str(),
-        Some("Bash" | "PowerShell" | "Monitor")
+        Some("Bash" | "PowerShell" | "Monitor" | CODE_TOOL | REMOTE_TOOL)
     );
     let command = request["input"]["command"].as_str();
     shell && command.is_some_and(|text| command_destroys(text, 0))
@@ -515,11 +586,27 @@ fn command_asks(text: &str, depth: usize, rights: Rights) -> bool {
         return true;
     }
     let all = segments(text);
-    all.iter().any(|words| segment_asks(words, depth, rights))
+    let piped = all.windows(2).any(|pair| {
+        is_bare_shell(&pair[1]) && {
+            let given = &pair[0][command_at(&pair[0])..];
+            let text = given.get(1..).unwrap_or_default().join(" ");
+            deploys(&text) || command_asks(&text, depth + 1, rights)
+        }
+    });
+    piped || all.iter().any(|words| segment_asks(words, depth, rights))
 }
 
-fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
+/// A shell that is given nothing to run: it reads what the command before it prints.
+fn is_bare_shell(words: &[String]) -> bool {
     let words = &words[command_at(words)..];
+    let shell = words
+        .first()
+        .is_some_and(|word| SHELLS.contains(&program(word).as_str()));
+    shell && words[1..].iter().all(|word| word.starts_with('-'))
+}
+
+fn segment_asks(all: &[String], depth: usize, rights: Rights) -> bool {
+    let (settings, words) = all.split_at(command_at(all));
     let command = words.first().map_or_default(|word| program(word));
     let is = |all: &[&str]| all.contains(&command.as_str());
     let any_of = |all: &[&str]| {
@@ -542,6 +629,9 @@ fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
         (starts || !by_name) && publishes(&name, &words[at + 1..], rights)
     };
     shows_secret(&command, words)
+        || settings
+            .iter()
+            .any(|word| names_secret(word) || nested(word))
         || (words.iter().any(lands) && !is(&READERS))
         || words.iter().any(nested)
         || (!is(&PRINTERS) && (0..words.len()).any(publishes_at))
@@ -597,7 +687,12 @@ fn shows_secret(command: &str, words: &[String]) -> bool {
     if command == "gh" && has("auth") && token {
         return true;
     }
-    let searches = matches!(command, "grep" | "rg") && !has("-e") && !has("-f");
+    // `-e x`, `-ex` and `-rnex` alike; a `--` word is one long option.
+    let gives_pattern = |word: &String| match word.strip_prefix("--") {
+        Some(long) => long.starts_with("regexp") || long.starts_with("file"),
+        None => word.starts_with('-') && word.contains(['e', 'f']),
+    };
+    let searches = matches!(command, "grep" | "rg") && !words.iter().any(gives_pattern);
     // What is searched for comes first and is no file.
     let first = words
         .iter()
@@ -642,9 +737,12 @@ fn gh_reads(words: &[String]) -> bool {
 /// Code as the commands it may run. One that starts nothing runs none: what it names is no order.
 fn only_named(code: &str) -> String {
     let small = code.to_ascii_lowercase();
-    if LAUNCHES.iter().any(|call| small.contains(call)) {
+    // `!git push` runs a command in a notebook.
+    let mut lines = small.lines();
+    let orders = lines.any(|line| line.trim_start().starts_with('!'));
+    if orders || LAUNCHES.iter().any(|call| small.contains(call)) {
         // `run(["git", "push"])` is `git push`.
-        return code.replace(['"', '\'', '[', ']', ','], " ");
+        return code.replace(['"', '\'', '[', ']', ',', '!'], " ");
     }
     let orders = ["deploy", "publish", "push", "merge", "vercel"];
     orders
@@ -686,8 +784,19 @@ fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
             word("pr").or_else(|| word("mr")).is_some_and(merges)
                 || releases
                 || (has("workflow") && has("run"))
+                // It may be the one that deploys.
+                || (has("run") && has("rerun"))
                 || (has("api") && changes_the_repository(rest))
                 || (has("api") && rest.iter().any(calls))
+        }
+        "curl" | "wget" => {
+            let writes = |word: &String| {
+                let order = ["PUT", "POST", "PATCH", "DELETE"];
+                let given = ["-d", "--data", "--json", "--post", "-T", "-F"];
+                order.iter().any(|one| word.ends_with(one))
+                    || given.iter().any(|one| word.starts_with(one))
+            };
+            rest.iter().any(|word| word.contains("api.github.com")) && rest.iter().any(writes)
         }
         "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "poetry" | "uv" | "dart" | "flutter" => {
             let mut before = rest
@@ -766,12 +875,14 @@ fn pushes_own_branch(rest: &[String]) -> bool {
         "--no-verify",
     ];
     let plain = options.iter().all(|one| harmless.contains(&one.as_str()));
+    // Anything else the shell or git may read as another name.
+    let plainly = |c: char| c.is_alphanumeric() || "._/-:#".contains(c);
     let own = |word: &&String| {
         let to = word.rsplit(':').next().unwrap_or(word);
         !word.starts_with(['+', ':'])
             && !to.is_empty()
             && !is_shared(to)
-            && !to.contains(['$', '`', '*'])
+            && word.chars().all(plainly)
     };
     plain && named.len() > 1 && named[1..].iter().all(own)
 }
@@ -835,13 +946,22 @@ fn names_file(part: &str) -> bool {
 /// Whether a word names a `.env*` or credentials file.
 #[must_use]
 pub fn names_secret(word: &str) -> bool {
-    if word.replace('\\', "/").ends_with("gh/hosts.yml") {
+    let slashed = word.replace('\\', "/");
+    if slashed.ends_with("gh/hosts.yml") {
         return true;
     }
-    word.split(['/', '\\', '=', ':', '@', ',']).any(|part| {
-        let part = part.to_ascii_lowercase();
-        let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
-        (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
+    if let Some((_, inside)) = slashed.split_once(OWN_FOLDER)
+        && !inside.trim_start_matches('/').starts_with(GIVEN)
+    {
+        return true;
+    }
+    word.split(['/', '\\', '=', ':', '@', ',', '{', '}'])
+        .any(|part| {
+            let part = part.to_ascii_lowercase();
+            let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
+            (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
+            // `process.env` is a word of JavaScript.
+            || (ending == "env" && names_file(&part) && part != "process.env")
             || KEY_FILES.contains(&part.as_str())
             || (KEY_ENDINGS.contains(&ending) && names_file(&part))
             // With the token in it a child could answer in the user's place.
@@ -849,7 +969,7 @@ pub fn names_secret(word: &str) -> bool {
             || (part.contains("credentials")
                 && !part.contains(char::is_whitespace)
                 && !TEXT_ENDINGS.contains(&ending))
-    })
+        })
 }
 
 /// The simple commands of a shell text, each as its words without quotes. Good enough to
@@ -866,16 +986,31 @@ fn segments(text: &str) -> Vec<Vec<String>> {
     }
 }
 
+/// Whether the `{` at `at`, inside a word, belongs to it: `HEAD@{0}`, `a{b,c}`, `${X}`.
+fn is_in_word(chars: &[char], at: usize) -> bool {
+    let mut rest = chars[at..].iter().take_while(|c| !c.is_whitespace());
+    rest.any(|c| *c == '}')
+}
+
 /// Splits at the operators and spaces outside quotes; `Err` with the place of a quote that never ends.
 fn split(chars: &[char]) -> Result<Vec<Vec<String>>, usize> {
     let mut all = vec![Vec::new()];
     let mut word = String::new();
     let mut quote = None;
+    let mut braces = 0;
     let mut at = 0;
     while let Some(&c) = chars.get(at) {
         let next = chars.get(at + 1);
         match (quote, c) {
-            (Some((open, _)), c) if c == open => quote = None,
+            (Some((open, _)), c) if c == open => {
+                // `''` is a word too.
+                if word.is_empty() && next.is_none_or(|c| c.is_whitespace()) {
+                    all.last_mut()
+                        .into_iter()
+                        .for_each(|words| words.push(String::new()));
+                }
+                quote = None;
+            }
             (None, '"' | '\'') => quote = Some((c, at)),
             // An escaped quote opens nothing, and an escaped newline is no newline.
             (None, '\\') if matches!(next, Some('\n' | '"' | '\'')) => at += 1,
@@ -883,6 +1018,14 @@ fn split(chars: &[char]) -> Result<Vec<Vec<String>>, usize> {
                 while chars.get(at + 1).is_some_and(|c| *c != '\n') {
                     at += 1;
                 }
+            }
+            (None, '{') if !word.is_empty() && is_in_word(chars, at) => {
+                braces += 1;
+                word.push(c);
+            }
+            (None, '}') if braces > 0 => {
+                braces -= 1;
+                word.push(c);
             }
             (None, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' | '`') => {
                 end_word(&mut all, &mut word);

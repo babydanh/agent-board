@@ -141,6 +141,48 @@ describe('TC-CREW-02 taking one away', () => {
   });
 });
 
+describe('TC-CREW-04 a wait that ends early or is looked at again', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('ends when its cmd opens or it starts to work, even if both are over in time', () => {
+    for (const [over, why] of [
+      [{ screen: true }, 'Vừa mở cmd'],
+      [{ state: 'running' }, 'Vừa nhận việc'],
+    ] as const) {
+      const { client, last } = connect([worker()]);
+      removingOf(client).start('w1');
+      last().receive({ type: 'update', orchestra: worker(over) });
+      expect(draw(worker(), client)).toContain(why);
+      last().receive({ type: 'update', orchestra: worker() });
+      vi.advanceTimersByTime(20_000);
+      expect(last().messages()).toEqual([]);
+    }
+  });
+
+  it('goes on when its cmd was open before the press', () => {
+    const { client, last } = connect([worker({ screen: true })]);
+    removingOf(client).start('w1');
+    last().receive({ type: 'update', orchestra: worker({ screen: true, name: 'Web 2' }) });
+    vi.advanceTimersByTime(10_000);
+    expect(last().messages()).toMatchObject([{ type: 'remove', id: 'w1' }]);
+  });
+
+  it('shows the bar where it was when it is drawn again', () => {
+    const { client } = connect([worker()]);
+    removingOf(client).start('w1');
+    vi.advanceTimersByTime(4_000);
+    expect(draw(worker(), client)).toContain('animation-delay:-4000ms');
+  });
+
+  it('is said to who does not see the bar', () => {
+    const { client } = connect([worker()]);
+    expect(draw(worker(), client)).toMatch(/role="status"[^>]*><\/span>/);
+    removingOf(client).start('w1');
+    expect(draw(worker(), client)).toMatch(/role="status"[^>]*>Sẽ gỡ Web sau 10 giây/);
+  });
+});
+
 describe('TC-CREW-03 "Dọn thợ đã xong"', () => {
   const show = (gone: { id: string; name: string }[]) =>
     renderToStaticMarkup(

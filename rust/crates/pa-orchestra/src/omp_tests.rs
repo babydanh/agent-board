@@ -79,6 +79,23 @@ fn without_the_gate_the_turn_fails_and_nothing_runs() {
 }
 
 #[test]
+fn the_first_answer_of_every_turn_says_that_the_message_is_there() {
+    let mut t = ready();
+    let answer =
+        json!({ "type": "message_end", "message": { "role": "assistant", "content": [] } });
+    let inits = |t: &mut Translator| {
+        let turned = from(t, &answer);
+        let init = |event: &&Value| event["subtype"] == "init";
+        turned.events.iter().filter(init).count()
+    };
+    for _ in 0..2 {
+        from(&mut t, &json!({ "type": "agent_start" }));
+        assert_eq!((inits(&mut t), inits(&mut t)), (1, 0));
+        from(&mut t, &json!({ "type": "agent_end" }));
+    }
+}
+
+#[test]
 fn a_tool_call_asks_as_claude_does_and_the_answer_goes_back() {
     let mut t = ready();
     for (tool, input, name, wanted) in [
@@ -91,7 +108,7 @@ fn a_tool_call_asks_as_claude_does_and_the_answer_goes_back() {
         (
             "eval",
             json!({ "code": "x()" }),
-            "Bash",
+            "Eval",
             json!({ "command": "x()", "code": "x()" }),
         ),
         (

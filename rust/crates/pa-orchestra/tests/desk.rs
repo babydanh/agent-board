@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use pa_orchestra::contract::desk::{Item, Kind};
 use pa_orchestra::service::{Config, PAGES, Service};
-use pa_orchestra::wire::Command;
+use pa_orchestra::wire::{ChatBody, Command};
 use serde_json::{Value, json};
 
 struct Lab {
@@ -363,5 +363,32 @@ async fn a_page_is_found_by_its_secret_name_only_while_its_conductor_is_there() 
     lab.service.run(Command::Remove { id }).await.unwrap();
     assert!(lab.service.page_folder(key).is_none());
     assert_eq!(lab.service.desk().items, []);
+    lab.end().await;
+}
+
+/// Two devices, or a double press: whoever asked gets one answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_answers_at_once_send_one() {
+    let mut lab = Lab::new().await;
+    lab.play("Trang", &[said(PAGE), over()]).await;
+    let items = lab.until("one", |items| items.len() == 1).await;
+    let id = &items[0].id;
+    let all = 8;
+    let start = Arc::new(tokio::sync::Barrier::new(all));
+    let presses = (0..all).map(|at| {
+        let (service, id, start) = (lab.service.clone(), id.clone(), start.clone());
+        tokio::spawn(async move {
+            start.wait().await;
+            service.answer_desk(&id, vec![format!("Bản {at}")]).await
+        })
+    });
+    let mut taken = 0;
+    for press in presses.collect::<Vec<_>>() {
+        taken += usize::from(press.await.unwrap().is_ok());
+    }
+    assert_eq!(taken, 1);
+    let answered = |body: &ChatBody| matches!(body, ChatBody::User { text } if text.starts_with("(Bàn trả lời)"));
+    let chat = &lab.service.orchestras()[0].chat;
+    assert_eq!(chat.iter().filter(|item| answered(&item.body)).count(), 1);
     lab.end().await;
 }

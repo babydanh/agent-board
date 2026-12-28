@@ -7,6 +7,7 @@ import type { Orchestra, OrchestraDeskItem } from '../../../../core/src/orchestr
 import type { CommandResult, OrchestraClient } from '../../orchestra/client.js';
 import { relativeTimeVi } from '../agentSidebarView.js';
 import { asSuggested, pushesOf, sameAsked } from './needs.js';
+import type { PlanChoices } from './planRows.js';
 
 export interface DeskEntry extends OrchestraDeskItem {
   /** The conductor marked it as a plain choice. */
@@ -73,8 +74,18 @@ interface Pressed {
   ctrlKey: boolean;
   metaKey: boolean;
   repeat: boolean;
-  target: { tagName: string; type?: string };
+  target: Field;
 }
+
+interface Field {
+  tagName: string;
+  type?: string;
+}
+
+/** A field that takes the keys itself. */
+export const isTypedIn = ({ tagName, type = '' }: Field): boolean =>
+  ['TEXTAREA', 'SELECT'].includes(tagName) ||
+  (tagName === 'INPUT' && !['radio', 'checkbox'].includes(type));
 
 /** What a key does to the shown item; nothing while a field is typed in. */
 export function keyChoice(
@@ -83,9 +94,7 @@ export function keyChoice(
 ): { choose: string } | { send: true } | undefined {
   const { key, target } = event;
   if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) return undefined;
-  if (item.kind === 'plan' || ['TEXTAREA', 'SELECT'].includes(target.tagName)) return undefined;
-  if (target.tagName === 'INPUT' && !['radio', 'checkbox'].includes(target.type ?? ''))
-    return undefined;
+  if (item.kind === 'plan' || isTypedIn(target)) return undefined;
   // Enter on a button or a link presses that one.
   if (key === 'Enter') return /^(BUTTON|A)$/.test(target.tagName) ? undefined : { send: true };
   const option = /^[1-9]$/.test(key) ? item.options[Number(key) - 1] : undefined;
@@ -143,6 +152,11 @@ const UNREAD_MS = 700;
 
 export const EMPTY_DRAFT: Draft = { chosen: [], other: false, own: '', busy: false, error: '' };
 
+const isBlank = ({ chosen, own, back }: Draft) => chosen.length === 0 && !own && !back;
+
+const LOST = 'Mục bạn đang gõ không còn chờ nữa. Bấm vào một mục để dùng phím tiếp.';
+const JOINED = 'Câu bạn đang gõ đã gộp với câu giống nó. Bấm vào đây để dùng phím tiếp.';
+
 /** Own words are taken by what is asked, not by what is allowed. */
 export const takesWords = (entry: DeskEntry) =>
   entry.kind !== 'permission' && entry.kind !== 'plan';
@@ -165,6 +179,10 @@ export interface DeskState {
   entries: readonly DeskEntry[];
   shown?: string;
   drafts: Readonly<Record<string, Draft>>;
+  /** Why no key counts until the user picks something; empty when they do. */
+  held: string;
+  /** How many of the suggested answers did not get through. */
+  unsent: number;
 }
 
 /**
@@ -174,8 +192,12 @@ export interface DeskState {
 export class Desk {
   /** When an item took the place of another by itself. */
   private replaced = -Infinity;
+  /** Why the item before went, if not by the user. */
+  private gone = '';
+  /** What was chosen for a plan, by its id, for as long as it waits. */
+  private readonly plans = new Map<string, PlanChoices>();
   readonly client: OrchestraClient;
-  private state: DeskState = { entries: [], drafts: {} };
+  private state: DeskState = { entries: [], drafts: {}, held: '', unsent: 0 };
   private items: readonly OrchestraDeskItem[] = [];
   private all: readonly DeskEntry[] = [];
   /** Answered, but still in the last list the server sent. */
@@ -200,6 +222,8 @@ export class Desk {
       this.all.some((one) => one.id === id && (one.push || items === this.items)),
     );
     this.items = items;
+    for (const id of this.plans.keys())
+      if (!this.all.some((one) => one.planId === id)) this.plans.delete(id);
     this.refresh({});
   }
 
@@ -209,12 +233,23 @@ export class Desk {
     const next = { ...this.state, ...over };
     const entries = sameAsked(this.all.filter((one) => !this.answered.includes(one.id)));
     const has = (id: string | undefined) => entries.some((one) => one.id === id);
+    // One with an equal one now, it is still the one looked at.
+    const joined = entries.find((one) => one.also?.some((twin) => twin.id === next.shown))?.id;
     const shown = has(next.shown)
       ? next.shown
-      : (nextOf(before, next.shown, entries) ?? entries[0]?.id);
-    const drafts = Object.fromEntries(Object.entries(next.drafts).filter(([id]) => has(id)));
+      : (joined ?? nextOf(before, next.shown, entries) ?? entries[0]?.id);
+    const old = next.shown === undefined ? undefined : next.drafts[next.shown];
+    const all = { ...next.drafts };
+    if (joined !== undefined && old && isBlank(all[joined] ?? EMPTY_DRAFT))
+      all[joined] = { ...old, busy: false };
+    const drafts = Object.fromEntries(Object.entries(all).filter(([id]) => has(id)));
     if (has(shown) && next.shown !== undefined && shown !== next.shown) this.replaced = Date.now();
-    this.state = { entries, shown, drafts };
+    if (shown !== this.state.shown) {
+      const was = next.shown;
+      const own = was === undefined || was === shown || old?.busy || this.answered.includes(was);
+      this.gone = own ? '' : joined === undefined ? LOST : JOINED;
+    }
+    this.state = { ...next, entries, shown, drafts };
     for (const listener of this.listeners) listener();
   }
 
@@ -234,16 +269,37 @@ export class Desk {
 
   /** Too new to have been read: a key on its way was meant for the one before. */
   isUnread(now = Date.now()): boolean {
-    return now - this.replaced < UNREAD_MS;
+    return this.state.held !== '' || now - this.replaced < UNREAD_MS;
+  }
+
+  /** The item went while it was typed in: no key counts until the user picks something. */
+  hold(): void {
+    if (this.gone) this.refresh({ held: this.gone });
+  }
+
+  /** The user is at what is shown now. */
+  release(): void {
+    this.gone = '';
+    if (this.state.held) this.refresh({ held: '' });
+  }
+
+  planOf(id: string): PlanChoices | undefined {
+    return this.plans.get(id);
+  }
+
+  keepPlan(id: string, choices: PlanChoices): void {
+    this.plans.set(id, choices);
   }
 
   show(id: string): void {
     this.replaced = -Infinity;
-    this.refresh({ shown: id });
+    this.release();
+    this.refresh({ shown: id, unsent: 0 });
   }
 
   /** What is on its way does not change any more. */
   edit(over: Partial<Draft>): void {
+    this.release();
     const { entry } = this;
     if (entry && !this.draftOf(entry.id).busy) this.put(entry.id, over);
   }
@@ -282,14 +338,19 @@ export class Desk {
     return done;
   }
 
-  private async answer(entry: DeskEntry, values: string[]): Promise<void> {
+  /** Whether it got through to all who asked. */
+  private async answer(entry: DeskEntry, values: string[]): Promise<boolean> {
     const done = await this.run(entry, (one) => this.submit(one, values));
-    if (done.length === 0) return this.refresh({});
+    if (done.length === 0) {
+      this.refresh({});
+      return false;
+    }
     this.answered = [...this.answered, ...done];
     // Of a question asked twice, the one that was refused stays in sight.
     const left = entry.also?.find((one) => !done.includes(one.id))?.id;
     const here = this.state.shown === entry.id && done.includes(entry.id);
     this.refresh(here && left !== undefined ? { shown: left } : {});
+    return left === undefined && done.includes(entry.id);
   }
 
   private submit({ id, owner, push }: DeskEntry, values: string[]): Promise<CommandResult> {
@@ -334,7 +395,11 @@ export class Desk {
     });
   }
 
-  sendSuggested(answers: readonly Suggested[]): void {
-    for (const { entry, value } of answers) void this.answer(entry, [value]);
+  async sendSuggested(answers: readonly Suggested[]): Promise<void> {
+    this.refresh({ unsent: 0 });
+    // One on its way already is not sent again.
+    const free = answers.filter(({ entry }) => !this.draftOf(entry.id).busy);
+    const went = await Promise.all(free.map(({ entry, value }) => this.answer(entry, [value])));
+    this.refresh({ unsent: went.filter((ok) => !ok).length });
   }
 }

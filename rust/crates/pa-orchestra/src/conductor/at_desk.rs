@@ -34,6 +34,11 @@ impl Conductor {
         held.chain(live.map(|pending| (&pending.ask, pending.job.as_deref())))
     }
 
+    /// Whether the user still has to answer something of it: it goes with its questions and pages.
+    pub(crate) fn has_on_desk(&self) -> bool {
+        !self.pages.is_empty() || self.open_asks().next().is_some()
+    }
+
     /// The plan the user is to press; not one that starts by itself.
     pub(crate) fn plan_that_waits(&self) -> Option<&Plan> {
         self.consent
@@ -82,12 +87,21 @@ impl Conductor {
         self.next
     }
 
+    /// Work or a word about it from the one above; it stands in the talk as the user's words do.
+    pub(super) fn say_given(&mut self, text: String, now: i64) {
+        let first = self.chat.front().map_or(0, place);
+        self.given.retain(|at| *at >= first);
+        self.given.push(self.next);
+        self.say(ChatBody::User { text }, now);
+    }
+
     /// How often the user themselves spoke to it since `mark`.
     pub(crate) fn spoken_to_since(&self, mark: u64) -> usize {
         let after = self.chat.iter().rev();
         let after = after.take_while(|item| place(item) >= mark);
         let by_user = |item: &&ChatItem| matches!(&item.body, ChatBody::User { text } if !text.starts_with(BY_APP));
-        after.filter(by_user).count()
+        let given = |item: &&ChatItem| self.given.contains(&place(item));
+        after.filter(by_user).filter(|item| !given(item)).count()
     }
 
     /// The user asks about a question instead of answering it. A program that stands still for the

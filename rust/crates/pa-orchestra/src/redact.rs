@@ -31,6 +31,14 @@ static RULES: LazyLock<Vec<(Option<Regex>, &str)>> = LazyLock::new(|| {
             r#"(?i)(--(?:password|passwd|token|secret|api-key)[= ]+)(?:"[^"]*"|'[^']*'|[^\s"']+)"#,
             "${1}[đã che]",
         ),
+        (
+            r"(?i)\b((?:aws_)?(?:secret_access_key|session_token)\s+)[^\s;&|]+",
+            "${1}[đã che]",
+        ),
+        (
+            r#"(\b(?:mysql|mysqldump|mariadb|sshpass|docker login)\s(?:[^\n;&|]*?\s)?-p\s*)(?:"[^"]*"|'[^']*'|[^\s"';&|]+)"#,
+            "${1}[đã che]",
+        ),
         (r#"(\s(?:-u|--user)\s+["']?[^\s:"']+:)[^\s"']+"#, "${1}[đã che]"),
         (
             r"(?i)\b(bearer\s+)[a-z0-9._~+/=-]{8,}",
@@ -127,6 +135,10 @@ mod tests {
             ("secretKey: \"abc123\"", "abc123"),
             ("mysql --password hunter2 db", "hunter2"),
             ("curl -u admin:hunter2 https://h", "hunter2"),
+            ("aws configure set aws_secret_access_key abc123", "abc123"),
+            ("mysql -uroot -phunter2 db", "hunter2"),
+            ("docker login -u me -p hunter2", "hunter2"),
+            ("sshpass -p 'hunter2' ssh h", "hunter2"),
         ] {
             cases.push((text.to_owned(), secret.to_owned()));
         }
@@ -136,7 +148,13 @@ mod tests {
         }
         let pgp = format!("-----BEGIN PGP {} KEY BLOCK-----\nabc\n", "PRIVATE");
         assert_eq!(redact(&pgp), "[đã che]");
-        for text in ["docker run -u 1000 img", "sort_key=name", "bypass: true"] {
+        for text in [
+            "docker run -u 1000 -p 80:80 img",
+            "sort_key=name",
+            "bypass: true",
+            "mysql -P 3306 -uroot db",
+            "mkdir -p mysql/data",
+        ] {
             assert_eq!(redact(text), text);
         }
     }
