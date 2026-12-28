@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use tokio::task::JoinHandle;
@@ -36,6 +36,8 @@ struct Tree {
     out: Arc<dyn Outbound>,
     requested: bool,
     pending: bool,
+    /// When the board last started a refresh of its own.
+    refreshed: Option<Instant>,
     poll: Option<JoinHandle<()>>,
 }
 
@@ -103,7 +105,10 @@ impl Surface {
             "herdr.agents",
             Arc::new(move |_: &Value| {
                 if let Some(surface) = weak.upgrade() {
-                    surface.schedule_all();
+                    let ids: Vec<String> = lock(&surface.trees).keys().cloned().collect();
+                    for id in ids {
+                        surface.schedule_news(&id);
+                    }
                 }
             }),
         );
@@ -136,6 +141,18 @@ impl Surface {
         }
     }
 
+    /// News of sessions, which comes every few seconds while they work: a build runs over every
+    /// checkout, so a tree younger than the poll stays.
+    fn schedule_news(self: &Arc<Self>, socket_id: &str) {
+        let is_fresh = lock(&self.trees)
+            .get(socket_id)
+            .and_then(|tree| tree.refreshed)
+            .is_some_and(|at| at.elapsed() < PROJECT_TREE_POLL);
+        if !is_fresh {
+            self.schedule(socket_id);
+        }
+    }
+
     /// `scheduleProjectTree`: one refresh 250 ms out, only for a privileged socket that
     /// asked for the tree, and never two pending.
     fn schedule(self: &Arc<Self>, socket_id: &str) {
@@ -160,6 +177,7 @@ impl Surface {
                 let mut trees = lock(&surface.trees);
                 trees.get_mut(&socket_id).map(|tree| {
                     tree.pending = false;
+                    tree.refreshed = Some(Instant::now());
                     (tree.socket.clone(), Arc::clone(&tree.out))
                 })
             };
@@ -275,7 +293,7 @@ impl Surface {
     }
 }
 
-/// The socket's own sender as the ledger sees it: each snapshot it pushes refreshes the tree.
+/// The socket's own sender as the ledger sees it: a snapshot it pushes is news for the tree.
 struct LedgerOut {
     out: Arc<dyn Outbound>,
     surface: Weak<Surface>,
@@ -290,7 +308,7 @@ impl Outbound for LedgerOut {
     fn reply_ref(&self, message: &Value) {
         self.out.reply_ref(message);
         if let Some(surface) = self.surface.upgrade() {
-            surface.schedule(&self.socket_id);
+            surface.schedule_news(&self.socket_id);
         }
     }
 
@@ -342,6 +360,7 @@ impl Ingress for SurfaceIngress {
                 out: Arc::clone(out),
                 requested: false,
                 pending: false,
+                refreshed: None,
                 poll: None,
             },
         );
@@ -506,6 +525,45 @@ mod tests {
             .iter()
             .any(|(_, m)| m["requestId"] == REFRESH_REQUEST_ID);
         assert_eq!((*lock(&sink.0), refreshed), (1, true));
+    }
+
+    /// TC-PROJ-TREE-02: sessions at work tell of themselves every few seconds; the tree is built
+    /// again for them once in a poll, and at once for a change the user made.
+    #[tokio::test]
+    async fn news_of_sessions_refreshes_the_tree_no_more_often_than_the_poll() {
+        let inner = Arc::new(Inner::default());
+        let surface = surface(Arc::clone(&inner)).await;
+        let ingress = SurfaceIngress(Arc::clone(&surface));
+        let out: Arc<dyn Outbound> = Arc::new(Out::default());
+        let socket = SocketInfo {
+            socket_id: "p".to_owned(),
+            privileged: true,
+        };
+        ingress.socket_opened(&socket, &out);
+        ingress.handle(
+            &socket,
+            &msg(&json!({ "type": "projectTreeRequest", "requestId": "r1" })),
+            &out,
+        );
+        let refreshes = || {
+            lock(&inner.0)
+                .iter()
+                .filter(|(_, m)| m["requestId"] == REFRESH_REQUEST_ID)
+                .count()
+        };
+        let ledger_out = LedgerOut {
+            out,
+            surface: Arc::downgrade(&surface),
+            socket_id: socket.socket_id,
+        };
+        for _ in 0..3 {
+            ledger_out.reply_ref(&json!({ "type": "ledgerSnapshot" }));
+            tokio::time::sleep(PROJECT_TREE_DEBOUNCE * 2).await;
+        }
+        assert_eq!(refreshes(), 1);
+        surface.broadcast_observer()(&json!({ "type": "companyWorkspaces" }));
+        tokio::time::sleep(PROJECT_TREE_DEBOUNCE * 2).await;
+        assert_eq!(refreshes(), 2);
     }
 
     /// A read-only socket never gets a tree refresh (`scheduleProjectTree` returns for it,
