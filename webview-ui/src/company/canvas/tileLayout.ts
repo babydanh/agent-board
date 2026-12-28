@@ -79,6 +79,7 @@ const CORNER = 10;
 const SHAPE = 1.9;
 
 type Places = Map<string, Box>;
+type Size = Pick<Box, 'width' | 'height'>;
 interface Point {
   x: number;
   y: number;
@@ -114,7 +115,9 @@ interface Block {
   box: Box;
 }
 
+/** A project of one tile has no frame but that tile. */
 const around = (boxes: readonly Box[]): Box => {
+  if (boxes.length === 1) return boxes[0];
   const inner = boundsOf(boxes);
   return {
     x: inner.x - FRAME_PAD,
@@ -210,9 +213,9 @@ function bent(points: readonly Point[]): string {
 
 /** Out of the right side of the head, up or down beside the frames, and into the side of one at its
  * name. Nothing when that way is not free: another frame stands in it, or there is no room. */
-function besideTo(from: Box, to: Box, others: readonly Box[]): string | undefined {
+function besideTo(from: Box, to: Box, bar: number, others: readonly Box[]): string | undefined {
   const middle = from.y + from.height / 2;
-  const [x, y] = [from.x + from.width + FAR / 2, to.y + FRAME_TOP / 2];
+  const [x, y] = [from.x + from.width + FAR / 2, to.y + bar / 2];
   const inTheWay = (box: Box) =>
     box !== to && box.x < to.x && box.x + box.width > x && box.y < y && box.y + box.height > y;
   if (to.x < x + CORNER || others.some(inTheWay)) return undefined;
@@ -235,6 +238,20 @@ function overTo(from: Box, to: Box, out: number): string {
     { x: down, y },
     { x: down, y: to.y },
   ]);
+}
+
+const WIDE_EDGE = 12;
+
+/** The place in the world that fills the window above what covers its foot, and how much larger it is
+ * drawn there, so that what is in it has its full size. */
+export function wideBox({ x, y, k, size }: Point & { k: number; size: Size }, foot: number) {
+  return {
+    x: (WIDE_EDGE - x) / k,
+    y: (WIDE_EDGE - y) / k,
+    width: size.width - 2 * WIDE_EDGE,
+    height: size.height - WIDE_EDGE - foot,
+    scale: 1 / k,
+  };
 }
 
 /** The layout with what the user dragged where they left it; the wires follow. */
@@ -265,7 +282,11 @@ export function moveTiles(layout: TileLayout, moved: MovedTiles): TileLayout {
     const frame = framed.get(from) === undefined ? frameOf.get(to) : undefined;
     if (frame) {
       const boxes = frames.map((one) => one.box);
-      return { from, to, path: besideTo(a, frame, boxes) ?? overTo(a, frame, FAR / 2) };
+      return {
+        from,
+        to,
+        path: besideTo(a, frame, frame === b ? BAR : FRAME_TOP, boxes) ?? overTo(a, frame, FAR / 2),
+      };
     }
     return { from, to, path: over ? overTo(a, b, REACH / 3) : wire(a, b) };
   });

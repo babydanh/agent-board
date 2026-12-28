@@ -26,8 +26,8 @@ const ARROW_STEP = 80;
 const DRAG_FROM = 5;
 const EDGE = 20;
 /** What the wheel scrolls itself: a command, and the terminal one works in. */
-const PRESSES = '.q, .cv-tile:focus-within';
-const SCROLLS = '.cmd, .cv-tile:focus-within';
+const PRESSES = ".q, .cv-tile:is(:focus-within, [data-wide='true'])";
+const SCROLLS = ".cmd, .cv-tile:is(:focus-within, [data-wide='true'])";
 
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [ARROW_STEP, 0],

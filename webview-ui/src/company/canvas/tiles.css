@@ -290,6 +290,24 @@
   cursor: grab;
   touch-action: none;
 }
+/* A project of one tile: the tile has its colour. */
+.cv-tile[data-project='true'] {
+  border-color: hsl(var(--face-hue) 45% 46%);
+}
+.cv-tile[data-project='true'] > header {
+  background: color-mix(in srgb, hsl(var(--face-hue) 45% 50%) 14%, var(--color-raised));
+}
+.cv-tile[data-project='true'] > header b {
+  color: hsl(var(--face-hue) 85% 72%);
+  font-weight: 700;
+}
+.cv-tile[data-wide='true'] {
+  transform-origin: 0 0;
+  cursor: default;
+}
+.cv-group[data-tiles='true'] .cv-slot:has(> .cv-tile[data-wide='true']) {
+  z-index: 4;
+}
 .cv-tile[data-head='true'] {
   border: 2px solid #8f93a8;
 }
@@ -350,7 +368,7 @@
 .cv-tile-tools {
   display: flex;
   flex-shrink: 0;
-  opacity: 0.45;
+  opacity: 0.75;
 }
 .cv-tile:is(:hover, :focus-within) .cv-tile-tools {
   opacity: 1;

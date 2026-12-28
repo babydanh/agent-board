@@ -27,7 +27,6 @@ import { type CanvasFace, faceLook } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 import type { ChildAction } from './ChildCard.js';
 import { reasonOf } from './jobWords.js';
-import { HOME_NAME } from './machines.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
@@ -62,6 +61,10 @@ interface Props {
   /** The frame around it says who it is. */
   framed: boolean;
   onFold: () => void;
+  /** It fills the window: how much larger it is drawn, against the zoom of the canvas. */
+  scale?: number;
+  /** Fills the window, or goes back to its place. */
+  onWide: () => void;
   /** Its log is read as it is written. */
   follow: boolean;
   /** It is the one typed in last: the head's shows its Claude Code itself. */
@@ -249,7 +252,7 @@ function Where({
   const counted = job?.changes;
   const words = [
     face.waits ?? face.stateLabel,
-    (job ?? orchestra).machine ?? HOME_NAME.toLowerCase(),
+    (job ?? orchestra).machine,
     job?.branch,
     counted && `${counted.files} tệp`,
     job ? undefined : face.changes,
@@ -272,6 +275,7 @@ function Where({
 function sameTile(a: Props, b: Props): boolean {
   const still = {
     onFold: null,
+    onWide: null,
     onLive: null,
     onOpen: null,
     onHalt: null,
@@ -313,7 +317,8 @@ function useScreen(orchestra: Orchestra, live: boolean) {
 
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
-  const { folded, framed, onFold, live, onLive } = props;
+  const { folded, framed, onFold, live, onLive, scale, onWide } = props;
+  const wide = scale !== undefined;
   const { job } = face;
   const root = useRef<HTMLElement>(null);
   const [picked, setPicked] = useState<'cmd' | 'talk'>();
@@ -339,10 +344,14 @@ export const Tile = memo(function Tile(props: Props) {
     !orchestra.ask &&
     !orchestra.plan;
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
+  // Large, it is there to be worked in.
+  useEffect(() => {
+    if (wide) root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
+  }, [wide]);
   // Anywhere on it takes hold of it; the one typed in is held by its bar, its text is marked.
   const press = (event: PointerEvent) => {
     const target = event.target as Element;
-    if (target.closest(OWN_PRESS)) return;
+    if (wide || target.closest(OWN_PRESS)) return;
     const typing = root.current!.contains(document.activeElement);
     if (typing && !target.closest('header')) return;
     onGrab(event, key, 'move', type);
@@ -352,6 +361,7 @@ export const Tile = memo(function Tile(props: Props) {
     top: box.y,
     width: box.width,
     height: box.height,
+    transform: wide ? `scale(${scale})` : undefined,
     '--face-hue': face.hue,
   } as CSSProperties;
   return (
@@ -373,8 +383,14 @@ export const Tile = memo(function Tile(props: Props) {
       data-asks={job?.consent !== undefined || face.mood === 'waiting'}
       data-selected={face.selected}
       data-folded={folded}
+      data-project={!framed && !job && !face.head}
+      data-wide={wide}
     >
-      <header>
+      <header
+        onDoubleClick={(event) => {
+          if (!(event.target as Element).closest('button')) onWide();
+        }}
+      >
         {!framed && (
           <>
             <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
@@ -423,19 +439,29 @@ export const Tile = memo(function Tile(props: Props) {
           )}
           <button
             type="button"
-            title={folded ? 'Hiện lại' : 'Thu gọn'}
-            aria-expanded={!folded}
-            onClick={onFold}
-          >
-            <Icon name={folded ? 'chevron-down' : 'chevron-up'} />
-          </button>
-          <button
-            type="button"
-            title="Mở rộng"
-            aria-label={`Mở ${face.name}`}
+            title="Chi tiết"
+            aria-label={`Chi tiết ${face.name}`}
             onClick={() => onOpen(face)}
           >
-            <Icon name="maximize" />
+            <Icon name="info" />
+          </button>
+          {!wide && (
+            <button
+              type="button"
+              title={folded ? 'Hiện lại' : 'Thu gọn'}
+              aria-expanded={!folded}
+              onClick={onFold}
+            >
+              <Icon name={folded ? 'chevron-down' : 'chevron-up'} />
+            </button>
+          )}
+          <button
+            type="button"
+            title={wide ? 'Thu lại' : 'Mở rộng'}
+            aria-label={`${wide ? 'Thu lại' : 'Mở rộng'} ${face.name}`}
+            onClick={onWide}
+          >
+            <Icon name={wide ? 'minimize' : 'maximize'} />
           </button>
         </span>
       </header>
@@ -497,14 +523,16 @@ export const Tile = memo(function Tile(props: Props) {
               onSent={() => setPicked('talk')}
             />
           )}
-          <span
-            className="cv-tile-grip"
-            aria-hidden="true"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              onGrab(event, key, 'size');
-            }}
-          />
+          {!wide && (
+            <span
+              className="cv-tile-grip"
+              aria-hidden="true"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                onGrab(event, key, 'size');
+              }}
+            />
+          )}
         </>
       )}
     </section>

@@ -7,7 +7,7 @@ import type { Box, LayoutItem } from '../src/company/canvas/canvasLayout.js';
 import { conductorItem } from '../src/company/canvas/canvasModel.js';
 import { parseCanvasPrefs } from '../src/company/canvas/canvasPrefs.js';
 import { Tile } from '../src/company/canvas/Tile.js';
-import { frameKey, layoutTiles, moveTiles } from '../src/company/canvas/tileLayout.js';
+import { frameKey, layoutTiles, moveTiles, wideBox } from '../src/company/canvas/tileLayout.js';
 import { ClientContext } from '../src/orchestra/hooks.js';
 import { connect } from './orchestra/support.js';
 
@@ -81,6 +81,20 @@ describe('terminals on the canvas', () => {
     expect(into(behind, 'cup')[1]).toBe(first.y);
   });
 
+  it('are the frame of their project themselves when they stand alone in it', () => {
+    const alone = layout.frames.find((one) => one.lead === 'idle')!;
+    expect(alone.box).toEqual(box('idle'));
+    expect(layout.frames[0].box.width).toBeGreaterThan(box('shop').width);
+  });
+
+  it('TC-WIDE-01 fill the window at full size, wherever the picture stands', () => {
+    const size = { width: 1400, height: 900 };
+    const wide = wideBox({ x: 200, y: -80, k: 0.5, size }, 100);
+    const seen = { left: 200 + wide.x * 0.5, top: -80 + wide.y * 0.5 };
+    expect(seen).toEqual({ left: 12, top: 12 });
+    expect(wide).toMatchObject({ width: 1376, height: 788, scale: 2 });
+  });
+
   it('keep the name of the group right above the head, also when the head is dragged', () => {
     const name = (layoutNow: typeof layout) => [...layoutNow.projects.values()][0];
     const above = (layoutNow: typeof layout) => {
@@ -142,6 +156,7 @@ describe('what a terminal shows', () => {
     folded = false,
     framed = false,
     live = false,
+    scale?: number,
   ) => {
     const item = conductorItem(orchestra, null);
     const child = item.children[0];
@@ -154,7 +169,9 @@ describe('what a terminal shows', () => {
       folded,
       framed,
       live,
+      scale,
       onLive: () => {},
+      onWide: () => {},
       onFold: () => {},
       follow: false,
       onOpen: () => {},
@@ -205,6 +222,19 @@ describe('what a terminal shows', () => {
     expect(html).not.toContain('>Bán hàng<');
     expect(html).toContain('aria-label="Nhắn Bán hàng"');
     expect(show(conductor())).toContain('>Bán hàng<');
+  });
+  it('TC-WIDE-02 grows from its bar and shrinks back, its details stay a press away', () => {
+    const html = show(conductor());
+    expect(html).toContain('aria-label="Mở rộng Bán hàng"');
+    expect(html).toContain('aria-label="Chi tiết Bán hàng"');
+    const wide = show(conductor(), undefined, false, false, false, false, 2);
+    expect(wide).toContain('aria-label="Thu lại Bán hàng"');
+    expect(wide).toContain('scale(2)');
+    expect(wide).not.toContain('cv-tile-grip');
+  });
+  it('says where it works only when that is not this computer', () => {
+    expect(show(conductor())).not.toContain('máy nhà');
+    expect(show(conductor({ jobs: [work({ machine: 'danh1' })] }), 'j1')).toContain('danh1');
   });
   it('starts no shell on a shared link', () => {
     expect(show(conductor({ chat: [] }), undefined, true)).not.toContain('cmd của');

@@ -62,11 +62,14 @@ import {
   moveTiles,
   STILL,
   type TileLayout,
+  wideBox,
 } from './tileLayout.js';
 import { followedKeys, wallCards } from './wallCards.js';
 
 /** Room the message box covers at the foot of the canvas. */
 const DOCK_SPACE = 116;
+/** What the tool bar takes there, below a tile that fills the window. */
+const TOOLS_SPACE = 68;
 /** A fit shows the whole project down to this; a larger one is panned. */
 const READING_ZOOM = 0.45;
 /** Below this width of the window the tree stands in one column: beside the panel, three do not fit. */
@@ -480,6 +483,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
 
   const [focused, setFocused] = useState<string | null>(null);
   const [live, setLive] = useState<string | null>(null);
+  /** The tile that fills the window. */
+  const [wide, setWide] = useState<string | null>(null);
   const groupAt = (box: Box): CSSProperties => ({
     left: box.x,
     top: box.y,
@@ -489,7 +494,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
   // A big canvas draws only the cards near the window; the wires stay.
   const light = items.length > LIGHT_ABOVE && placed;
   const drawn = ({ item }: { item: CanvasItem }) =>
-    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused], camera);
+    isDrawn(light, layout.items.get(item.key), item.key, [chosen, focused, wide], camera);
   // The slot is what moves: a card keeps its own place inside it.
   const drawSlot = (entry: { item: CanvasItem; depth: number }) => (
     <div
@@ -520,19 +525,24 @@ export function BoardCanvas(props: BoardCanvasProps) {
       subject.kind === 'conductor' || subject.kind === 'job'
         ? conductors.get(subject.id)
         : undefined;
-    if (!narrow && conductor !== undefined)
+    if (!narrow && conductor !== undefined) {
+      const frame = layout.frames.find((one) => one.lead === item.key);
+      const alone = frame?.keys.length === 1;
+      const full = wide === item.key ? wideBox(camera, TOOLS_SPACE) : undefined;
       return (
         <Tile
           key={item.key}
           face={item.face}
           orchestra={conductor}
-          box={box}
+          box={full ?? box}
+          scale={full?.scale}
+          onWide={() => setWide((now) => (now === item.key ? null : item.key))}
           readOnly={props.readOnly}
           follow={job !== undefined && followed.has(draftKey(conductor.id, job.id))}
-          folded={moved[item.key]?.folded === true}
+          folded={!full && moved[item.key]?.folded === true}
           live={live === item.key}
           onLive={() => setLive(item.key)}
-          framed={layout.frames.some((one) => one.lead === item.key)}
+          framed={frame !== undefined && !alone}
           onFold={() => {
             const all = places.current;
             const was = all[item.key] ?? STILL;
@@ -542,9 +552,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
           onHalt={() => props.onHalt(conductor.id)}
           onToggle={() => props.onFold(item.face.id)}
           onAct={(action) => (job ? props.onChild(conductor.id, job, action) : Promise.resolve(''))}
-          onGrab={grab}
+          // Alone it is its project, which keeps its place when others come to stand beside it.
+          onGrab={(event, key, how, onPress) =>
+            grab(event, alone && how === 'move' ? frameKey(key) : key, how, onPress)
+          }
         />
       );
+    }
     if (job !== undefined && subject.kind === 'job')
       return (
         <ChildCard
@@ -693,7 +707,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
               </div>
             ))}
           {layout.frames
-            .filter((one) => layout.groupOf.get(one.lead) === group.id)
+            .filter((one) => layout.groupOf.get(one.lead) === group.id && one.keys.length > 1)
             .map((one) => {
               const face = faces.get(one.lead);
               if (face === undefined) return null;
