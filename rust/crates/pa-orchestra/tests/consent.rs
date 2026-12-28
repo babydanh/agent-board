@@ -1110,3 +1110,35 @@ fn a_machine_that_says_nothing_keeps_the_old_counts_with_their_time() {
         (12, 4_000, true)
     );
 }
+
+#[test]
+fn a_closing_word_does_not_hide_the_report_and_an_old_reason_goes_once_at_work() {
+    let (mut c, _, id) = pressed();
+    let report = "Đã sửa lỗi đăng ký: thiếu kiểm tra email trùng, thêm một test, đã commit \
+                  và push lên nhánh của việc.";
+    let mut silent = there(&id, JobState::Run, report);
+    silent.reason = Some("Chưa rõ: máy đang im lặng".to_owned());
+    c.remote(&silent, 4);
+    c.remote(&there(&id, JobState::Run, "→ Bash"), 5);
+    assert_eq!(job(&c, "Chạy test").reason, None);
+    c.remote(&there(&id, JobState::Done, "Xong"), 6);
+    assert_eq!(job(&c, "Chạy test").report.as_deref(), Some(report));
+}
+
+#[test]
+fn a_plan_that_could_not_be_sent_says_why_on_its_cards_once() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = job(&c, "Chạy test").id;
+    let mut seen = there(&id, JobState::Wait, "");
+    seen.machine = String::new();
+    seen.lines = Vec::new();
+    seen.reason = Some("Chưa gửi được sang máy khác".to_owned());
+    c.remote(&seen, 1_000);
+    let card = job(&c, "Chạy test");
+    assert_eq!((card.machine, card.reason), (None, seen.reason.clone()));
+    let words = written(&c.tick(10_000, 60_000));
+    assert!(words.contains("Chưa gửi được"), "{words}");
+    c.remote(&seen, 11_000);
+    assert_eq!(c.tick(20_000, 60_000), [], "told once");
+}

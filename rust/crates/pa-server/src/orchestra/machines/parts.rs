@@ -50,12 +50,32 @@ const NOT_AGREED: &str = "Cần đồng ý đẩy nhánh mới";
 const BETWEEN: &str = ", ";
 /// What `cloud-giao` says when the session to return to is not on the machine.
 const SESSION_GONE: &str = "Khong con phien cu";
+const LEFT: &str =
+    "Claude trên máy đã thoát mà chưa báo xong (lỗi, chưa đăng nhập hoặc sai tên model)";
+const ASKING: &str = "Phiên trên máy đang dừng lại hỏi, mở phiên đó để trả lời";
+/// The most of a session's question shown on a card.
+const QUESTION_CHARS: usize = 200;
+/// Pushes of one branch that may fail before its part does.
+const MAX_PUSHES: u8 = 5;
+/// How long a machine says nothing before it is woken, once, for the result.
+const WAKE_AFTER_MS: f64 = 600_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Stage {
     Waiting,
     Running,
     Over,
+}
+
+/// What a part is owed only so often; a part that starts over is owed it again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Tries {
+    /// Pushes of its branch that did not go through.
+    pub(super) pushes: u8,
+    /// Since when its machine says nothing; 0 while it answers.
+    pub(super) silent_since: f64,
+    /// Its machine was woken for the result.
+    pub(super) woken: bool,
 }
 
 /// One group of parts on one machine: one session, one branch.
@@ -104,6 +124,8 @@ pub(super) struct Part {
     /// Its branch is on origin already.
     #[serde(default)]
     pub(super) pushed: bool,
+    #[serde(default)]
+    pub(super) tries: Tries,
     /// Sessions of machines it was taken from, to be closed when they answer: machine and name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) left_behind: Vec<(String, String)>,
@@ -531,9 +553,8 @@ impl Parts {
                 part.held = part.stage == Stage::Waiting && ordered && !self.turn(&mut part);
                 let before = part.clone();
                 let started_from = part.stage;
-                let ready = &self.ready;
                 let listing_now = listing.as_deref();
-                let found = step(fleet, ready, &mut part, &slots, listing_now, wanted, count);
+                let found = step(fleet, self, &mut part, &slots, listing_now, wanted, count);
                 // Told before it is saved: a close in between repeats it, never loses it.
                 let update = found.await;
                 let state = update.as_ref().map(|update| update.state);
@@ -774,6 +795,16 @@ impl Parts {
         self.save();
     }
 
+    /// Writes a part down while it is still being worked on.
+    fn record(&self, part: &Part) {
+        let mut all = lock(&self.all);
+        if let Some(found) = all.iter_mut().find(|one| one.key() == part.key()) {
+            found.clone_from(part);
+        }
+        drop(all);
+        self.save();
+    }
+
     fn put_back(&self, part: Part) {
         let mut all = lock(&self.all);
         if let Some(found) = all.iter_mut().find(|one| one.key() == part.key()) {
@@ -810,6 +841,7 @@ fn leave(part: &mut Part) -> Part {
     part.slug.push_str("-r");
     part.offset = 0;
     part.silent = false;
+    part.tries = Tries::default();
     stays
 }
 
@@ -826,6 +858,7 @@ fn revive(part: &mut Part, wanted: &(dyn Fn(&str, &str) -> Wanted + Sync)) -> Op
     part.slug.push_str("-r");
     part.offset = 0;
     part.pushed = false;
+    part.tries = Tries::default();
     stays
 }
 
@@ -838,7 +871,7 @@ fn running_on(parts: &[Part], machine: &str) -> u32 {
 
 async fn step(
     fleet: &dyn Fleet,
-    ready: &Probes,
+    parts: &Parts,
     part: &mut Part,
     slots: &[Slot],
     listing: Option<&[Value]>,
@@ -891,7 +924,7 @@ async fn step(
     let unwanted = part.job_ids.iter().zip(&wishes);
     let unwanted = unwanted.filter(|(_, wish)| **wish != Wanted::Go);
     part.left_out = unwanted.map(|(job, _)| job.clone()).collect();
-    start(fleet, ready, part, slots, listing?, count).await
+    start(fleet, parts, part, slots, listing?, count).await
 }
 
 /// The words a session starts with: the parts nobody dropped, numbered.
@@ -945,44 +978,80 @@ async fn stop(fleet: &dyn Fleet, part: &mut Part, listing: Option<&[Value]>) -> 
     None
 }
 
-/// A part is done when its session says so; one that is gone without saying so has failed.
+/// Its result may be waiting on a machine that went to sleep: woken once for it, after a while.
+async fn wake_once(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) {
+    if part.tries.silent_since == 0.0 {
+        part.tries.silent_since = now_ms().ceil();
+    }
+    let mut names = listing.iter().map(|entry| &entry["agent_id"]);
+    let listed = names.any(|name| name == part.machine.as_str()) && !twin(listing, &part.machine);
+    let waited = now_ms() - part.tries.silent_since;
+    if listed && !part.tries.woken && waited >= WAKE_AFTER_MS {
+        part.tries.woken = true;
+        let _ = fleet.call("wakeMachine", json!([part.machine])).await;
+    }
+}
+
+/// The question a session stopped at, as the machine shows it.
+async fn asking(fleet: &dyn Fleet, part: &Part) -> Option<String> {
+    let args = json!([part.machine, [part.slug]]);
+    let all = fleet.call("peekAsking", args).await.ok()?;
+    let question = all[part.slug.as_str()].as_str()?;
+    Some(question.chars().take(QUESTION_CHARS).collect())
+}
+
+/// Closes a session that has nothing left to do, or asks again later. Its folder stays.
+async fn close(fleet: &dyn Fleet, part: &mut Part) {
+    let args = json!([part.machine, part.slug]);
+    if fleet.call("stopTask", args).await.is_err() {
+        let session = (part.machine.clone(), part.slug.clone());
+        part.left_behind.push(session);
+    }
+}
+
+/// A part is done when its session says so; one that is gone, or whose agent left, without saying
+/// so has failed.
 async fn follow(fleet: &dyn Fleet, part: &mut Part, listing: &[Value]) -> Option<Update> {
     part.reachable = false;
     let was_silent = part.silent;
     part.silent = awake(listing, &part.machine).is_none();
     let Some(entry) = awake(listing, &part.machine) else {
+        wake_once(fleet, part, listing).await;
         return Some(part.update(JobState::Run, Some(ASLEEP)));
     };
+    part.tries.silent_since = 0.0;
     if was_silent {
         // Its sessions are reopened a while after it boots: none yet is not one lost.
         part.since = (now_ms() + BOOT_GRACE_MS).ceil();
     }
     let mut proofs = Vec::new();
-    let (lines, finished, changes) = tail(fleet, part, &mut proofs).await;
+    let (lines, heard, changes) = tail(fleet, part, &mut proofs).await;
     let gone = !has_session(entry, &part.slug);
     // The fleet keeps a listing for a while: one taken before the session knows nothing of it.
     // `since` is ahead of the clock while a machine that is back reopens its sessions.
     let due = part.since <= now_ms() + 1.0;
     let lost = gone && due && entry["received_at"].as_f64() > Some(part.since);
-    let (state, reason) = match finished {
-        Some(true) => (JobState::Done, None),
-        _ if lost && finished.is_some() => (JobState::Failed, Some(LOST)),
+    let (mut state, mut reason) = match heard {
+        Some(Heard::Done) => (JobState::Done, None),
+        Some(Heard::Left) => (JobState::Failed, Some(LEFT.to_owned())),
+        Some(Heard::Works) if lost => (JobState::Failed, Some(LOST.to_owned())),
         _ => (JobState::Run, None),
     };
     if state != JobState::Run {
         part.stage = Stage::Over;
     }
-    // Its work is done and its session would idle on: closed, or asked again later. The folder
-    // stays.
-    if state == JobState::Done && !gone {
-        let args = json!([part.machine, part.slug]);
-        if fleet.call("stopTask", args).await.is_err() {
-            let session = (part.machine.clone(), part.slug.clone());
-            part.left_behind.push(session);
-        }
+    // Over, and its session would idle on and hold a place.
+    if state != JobState::Run && !gone {
+        close(fleet, part).await;
+    }
+    // One that stopped to ask says nothing more; nothing is typed into its question.
+    let quiet = state == JobState::Run && !gone && lines.is_empty();
+    if quiet && let Some(question) = asking(fleet, part).await {
+        state = JobState::Ask;
+        reason = Some(format!("{ASKING}: {question}"));
     }
     part.reachable = state == JobState::Run && !gone;
-    let mut update = part.update(state, reason);
+    let mut update = part.update(state, reason.as_deref());
     update.lines = lines;
     update.proofs = proofs;
     update.changes = changes;
@@ -997,13 +1066,31 @@ fn counts(said: &Value) -> Counts {
     Some((one("added")?, one("removed")?, one("files")?))
 }
 
-/// What the session said since the last poll, whether it said it is finished (`None` where the
-/// machine cannot tell), and what it counted.
+/// What a machine says of its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    Works,
+    /// It said it is finished.
+    Done,
+    /// Its agent has exited without saying so; an older `cloud-giao` never tells.
+    Left,
+}
+
+fn heard(status: &Value) -> Heard {
+    match status.as_str() {
+        Some("xong") => Heard::Done,
+        Some("het") => Heard::Left,
+        _ => Heard::Works,
+    }
+}
+
+/// What the session said since the last poll, where it stands (`None` where the machine cannot
+/// tell), and what it counted.
 async fn tail(
     fleet: &dyn Fleet,
     part: &mut Part,
     proofs: &mut Vec<(String, Proof)>,
-) -> (Vec<String>, Option<bool>, Counts) {
+) -> (Vec<String>, Option<Heard>, Counts) {
     let (mut lines, mut changes) = (Vec::new(), None);
     for _ in 0..MAX_LOOKS {
         let args = json!([part.machine, part.slug, part.offset]);
@@ -1011,7 +1098,7 @@ async fn tail(
             // What is left of a finished one is read the next time.
             return (lines, None, changes);
         };
-        let finished = Some(answer["status"] == "xong");
+        let now = heard(&answer["status"]);
         changes = counts(&answer["changes"]);
         let text = answer["text"].as_str().unwrap_or_default();
         // Only whole lines count: a cut one is read again from its start.
@@ -1026,9 +1113,9 @@ async fn tail(
         }
         let skip = lines.len().saturating_sub(MAX_LINES);
         lines.drain(..skip);
-        // One look answers only so much: a finished session is read to its end.
-        if finished != Some(true) || !moved {
-            return (lines, finished, changes);
+        // One look answers only so much: an ended session is read to its end.
+        if now == Heard::Works || !moved {
+            return (lines, Some(now), changes);
         }
     }
     (lines, None, changes)
@@ -1095,9 +1182,48 @@ async fn other_ready(
     ready.find(|one| free(one))
 }
 
+/// Sends the branch; a push that does not go through is tried again a few times.
+async fn send_branch(part: &mut Part) -> Option<Update> {
+    let sent = push(&part.dir, &part.head, &part.branch, PUSH_TIMEOUT).await;
+    if sent.is_ok() {
+        part.pushed = true;
+        return None;
+    }
+    part.tries.pushes = part.tries.pushes.saturating_add(1);
+    if part.tries.pushes < MAX_PUSHES {
+        return Some(part.update(JobState::Wait, Some(NOT_PUSHED)));
+    }
+    part.stage = Stage::Over;
+    Some(part.update(JobState::Failed, Some(NOT_PUSHED)))
+}
+
+/// What a failed `createTask` comes to; `None` when the session is there all the same. While the
+/// machine cannot be seen the part waits: the session may have been made.
+async fn not_created(fleet: &dyn Fleet, part: &mut Part, why: &str) -> Option<Update> {
+    // A call that ran out of time may have started the session all the same.
+    let again = fleet.call("readRunningTmux", json!([])).await.ok();
+    let list = again.as_ref().and_then(|a| a["machines"].as_array());
+    let Some(entry) = list.and_then(|list| awake(list, &part.machine)) else {
+        return Some(part.update(JobState::Wait, Some(why)));
+    };
+    if has_session(entry, &part.slug) {
+        return None;
+    }
+    if part.resume && why.contains(SESSION_GONE) {
+        let old = part.back();
+        new_session(part, &old);
+        return Some(part.update(JobState::Wait, Some(why)));
+    }
+    if FOR_NOW.iter().any(|words| why.contains(words)) {
+        return Some(part.update(JobState::Wait, Some(why)));
+    }
+    part.stage = Stage::Over;
+    Some(part.update(JobState::Failed, Some(why)))
+}
+
 async fn start(
     fleet: &dyn Fleet,
-    ready: &Probes,
+    parts: &Parts,
     part: &mut Part,
     slots: &[Slot],
     listing: &[Value],
@@ -1106,6 +1232,7 @@ async fn start(
     if part.held {
         return Some(part.update(JobState::Wait, Some(ITS_TURN)));
     }
+    let ready = &parts.ready;
     // Started already, by a call that seemed to fail or before a close: followed, not made twice.
     let there = awake(listing, &part.machine).filter(|_| !twin(listing, &part.machine));
     if there.is_some_and(|entry| has_session(entry, &part.slug)) {
@@ -1163,14 +1290,13 @@ async fn start(
     }
     // Sent once: a machine that refuses for now is asked again every minute, and each push runs
     // the project's hook.
-    if !part.pushed {
-        let sent = push(&part.dir, &part.head, &part.branch, PUSH_TIMEOUT).await;
-        if sent.is_err() {
-            part.stage = Stage::Over;
-            return Some(part.update(JobState::Failed, Some(NOT_PUSHED)));
-        }
-        part.pushed = true;
+    if !part.pushed
+        && let Some(update) = send_branch(part).await
+    {
+        return Some(update);
     }
+    // Before the call, which may take minutes: after a restart the session is then its own.
+    parts.record(part);
     let session = part.session.as_ref();
     let session = session.map(|id| json!({ "id": id, "resume": part.resume }));
     let args = json!([
@@ -1183,29 +1309,10 @@ async fn start(
         session
     ]);
     let sent = fleet.call("createTask", args).await;
-    if let Err(why) = sent {
-        // A call that ran out of time may have started the session all the same.
-        let again = fleet.call("readRunningTmux", json!([])).await.ok();
-        // Nobody can look: asked again later, where the session is seen if it was made.
-        if again.is_none() {
-            return Some(part.update(JobState::Wait, Some(&why)));
-        }
-        let there = again.as_ref().and_then(|answer| {
-            let list = answer["machines"].as_array()?;
-            awake(list, &part.machine)
-        });
-        if !there.is_some_and(|entry| has_session(entry, &part.slug)) {
-            if part.resume && why.contains(SESSION_GONE) {
-                let old = part.back();
-                new_session(part, &old);
-                return Some(part.update(JobState::Wait, Some(&why)));
-            }
-            if FOR_NOW.iter().any(|words| why.contains(words)) {
-                return Some(part.update(JobState::Wait, Some(&why)));
-            }
-            part.stage = Stage::Over;
-            return Some(part.update(JobState::Failed, Some(&why)));
-        }
+    if let Err(why) = sent
+        && let Some(update) = not_created(fleet, part, &why).await
+    {
+        return Some(update);
     }
     part.stage = Stage::Running;
     // Taken after the call: a listing from while it ran knows nothing of the session.

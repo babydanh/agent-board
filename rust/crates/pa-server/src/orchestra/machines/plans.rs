@@ -19,7 +19,7 @@ use tokio::task::AbortHandle;
 
 use super::cloud::{Fleet, Project, Service, is_name, reachable};
 use super::homes::Home;
-use super::parts::{self, Part, Parts, Stage, Wanted};
+use super::parts::{self, Part, Parts, Stage, Tries, Wanted};
 use super::route::{Choice, Place, Placed, groups, joined, route};
 use crate::orchestra::feature::{
     Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND, data,
@@ -36,6 +36,15 @@ const BACK_HOME: &str = "Thợ về máy cũ";
 const HOME_BUSY: &str = "Máy cũ bận hoặc tắt, sang máy khác";
 const NO_REPOSITORY: &str = "Không rõ kho của phần này";
 const EVERY: Duration = Duration::from_secs(20);
+/// With no part elsewhere to follow, how often an open canvas asks for the machines.
+const IDLE_EVERY: Duration = Duration::from_mins(5);
+/// When a plan the app could not send by itself is tried again, one wait after the other.
+const AGAIN: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_mins(2),
+    Duration::from_mins(10),
+];
+const NONE_TAKES: &str = "chưa máy nào nhận được việc này";
 /// Children at once a user can set.
 const MAX_LIMIT: u32 = 3;
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
@@ -393,8 +402,9 @@ pub(super) fn forbidding(rules: Option<String>, text: &str) -> String {
 fn brief(branch: &str, rules: Option<String>) -> String {
     let words = format!(
         "Việc nằm ở nhánh origin/{branch}. Trước tiên chạy: git fetch origin {branch} && \
-         git merge --no-edit origin/{branch}\n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, \
-         xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
+         git merge --no-edit origin/{branch}\n\nChỉ push nhánh cloud/... của chính bạn: tuyệt đối \
+         không push main, master hay staging, không deploy, không merge vào nhánh nào khác.\
+         \n\nLàm lần lượt các phần sau, xong mỗi phần thì commit, xong hết thì push nhánh của bạn. Muốn nhắn phần khác thì viết riêng một dòng \\
          \"TIN NHẮN cho <tên phần>: <nội dung>\":",
     );
     forbidding(rules, &words)
@@ -517,10 +527,13 @@ impl Routes {
 
     /// Settings of this computer and of every machine there is.
     async fn settings(&self) -> Settings {
+        self.settings_of(&self.listing().await.unwrap_or_default())
+    }
+
+    fn settings_of(&self, listing: &[Value]) -> Settings {
         let slots = self.slots();
         let mut names = vec![HOME.to_owned()];
-        let listing = self.listing().await.unwrap_or_default();
-        names.extend(names_of(&listing));
+        names.extend(names_of(listing));
         let machines = names.iter().map(|name| parts::slot(&slots, name)).collect();
         Settings {
             machines,
@@ -969,6 +982,7 @@ impl Routes {
                 reachable: false,
                 silent: false,
                 pushed: false,
+                tries: Tries::default(),
                 left_behind: Vec::new(),
                 tidy: None,
                 worker: None,
@@ -1016,8 +1030,70 @@ impl Routes {
         Ok(())
     }
 
-    /// Takes over the plans below that may leave this computer. Each is tried once: one no
-    /// machine can take waits for the user's button.
+    /// The machines for an open canvas, after a look at the parts elsewhere. With none of those to
+    /// follow the accounts are asked far less often.
+    async fn watched(
+        self: &Arc<Self>,
+        seen: &mut Option<(std::time::Instant, Vec<Value>)>,
+    ) -> Vec<Value> {
+        if let Some((at, listing)) = seen
+            && !self.parts.busy()
+            && at.elapsed() < IDLE_EVERY
+        {
+            return listing.clone();
+        }
+        self.follow_when_due().await;
+        let listing = self.listing().await;
+        // One that failed is not kept: it is asked again at the next look.
+        *seen = listing.ok().map(|list| (std::time::Instant::now(), list));
+        seen.as_ref()
+            .map(|(_, list)| list.clone())
+            .unwrap_or_default()
+    }
+
+    /// Sends a plan below, again after each of `waits` while it does not go; then it waits for the
+    /// user's button. Why it waits is said on the conductor.
+    async fn keep_sending(&self, id: &str, plan_id: &str, waits: &[Duration]) {
+        let mut waits = waits.iter();
+        while let Some(why) = self.run_below(id).await {
+            let wait = waits.next();
+            self.say_unsent(id, plan_id, &why, wait.is_some());
+            let Some(wait) = wait else { return };
+            tokio::time::sleep(*wait).await;
+            let plan = self.orchestra(id).ok().and_then(|o| o.plan);
+            if plan.is_none_or(|plan| plan.plan_id != plan_id) {
+                return;
+            }
+        }
+    }
+
+    fn say_unsent(&self, id: &str, plan_id: &str, why: &str, again: bool) {
+        let plan = self.orchestra(id).ok().and_then(|o| o.plan);
+        let Some(plan) = plan.filter(|plan| plan.plan_id == plan_id) else {
+            return;
+        };
+        let next = if again {
+            "app sẽ thử lại"
+        } else {
+            "app đã thôi thử, cần người dùng bấm Chạy"
+        };
+        let seen = RemoteUpdate {
+            job_ids: plan.parts.into_iter().map(|part| part.job_id).collect(),
+            machine: String::new(),
+            state: JobState::Wait,
+            reason: Some(format!("Chưa gửi được sang máy khác ({why}); {next}")),
+            branch: None,
+            consent: None,
+            lines: Vec::new(),
+            changes: None,
+            silent: false,
+            proofs: Vec::new(),
+        };
+        self.context.service.remote_update(id, &seen);
+    }
+
+    /// Takes over the plans below that may leave this computer. One that does not go is tried a
+    /// few times more, then waits for the user's button.
     fn watch_plans_below(routes: &Arc<Self>, context: &Arc<Context>) {
         let weak = Arc::downgrade(routes);
         let tried = std::sync::Mutex::new(HashSet::new());
@@ -1033,9 +1109,9 @@ impl Routes {
                 return false;
             }
             let key = (orchestra.id.clone(), plan.plan_id.clone());
-            if lock(&tried).insert(key) {
-                let id = orchestra.id.clone();
-                runtime.spawn(async move { routes.run_below(&id).await });
+            if lock(&tried).insert(key.clone()) {
+                let (id, plan_id) = key;
+                runtime.spawn(async move { routes.keep_sending(&id, &plan_id, &AGAIN).await });
             }
             true
         }));
@@ -1051,23 +1127,25 @@ impl Routes {
 
     /// A press at the head covers the plan below. What leaves this computer still asks for its
     /// branch; where no machine can take it, it waits for the user. With the question off neither
-    /// waits: the branch is agreed to, and what finds no machine runs here.
-    async fn run_below(&self, id: &str) {
+    /// waits: the branch is agreed to, and what finds no machine runs here. Answers why when it
+    /// did not go.
+    async fn run_below(&self, id: &str) -> Option<String> {
         let Ok(orchestra) = self.orchestra(id) else {
-            return;
+            return None;
         };
         let ask = Ask {
             id: id.to_owned(),
             run_at: None,
             machines: BTreeMap::new(),
         };
-        let Ok(preview) = self.preview(ask).await else {
-            return;
+        let preview = match self.preview(ask).await {
+            Ok(preview) => preview,
+            Err(why) => return Some(why),
         };
         let asks = self.context.service.asks_first();
         let cloud_wanted = asks && self.mode_of(&orchestra).is_some_and(|mode| mode != "home");
         if preview.groups.iter().all(|group| group.machine.is_none()) && cloud_wanted {
-            return;
+            return Some(preview.trouble.unwrap_or_else(|| NONE_TAKES.to_owned()));
         }
         let machines = preview.groups.iter().flat_map(|group| {
             let machine = group.machine.clone().unwrap_or_default();
@@ -1083,9 +1161,10 @@ impl Routes {
             seen: preview.seen,
             models: BTreeMap::new(),
         };
-        if let Err(error) = self.send(run, !asks).await {
+        let sent = self.send(run, !asks).await;
+        sent.err().inspect(|error| {
             eprintln!("[Orchestra] a plan below was not sent: {error}");
-        }
+        })
     }
 
     fn wanted(&self, id: &str, job: &str) -> Wanted {
@@ -1329,9 +1408,10 @@ impl Feature for Routes {
             if request.name != "route" {
                 return Err(UNKNOWN_COMMAND.to_owned());
             }
+            let mut seen = None;
             loop {
-                self.follow_when_due().await;
-                push.send(&data(self.settings().await)?).await?;
+                let listing = self.watched(&mut seen).await;
+                push.send(&data(self.settings_of(&listing))?).await?;
                 tokio::time::sleep(EVERY).await;
             }
         })
@@ -1361,6 +1441,16 @@ impl Feature for Routes {
 #[cfg(test)]
 mod message_tests {
     use super::{messages, same_parts};
+
+    #[test]
+    fn a_machine_is_told_to_push_only_its_own_branch_and_never_deploy() {
+        let text = super::brief("orch/x", None);
+        assert!(
+            text.contains("không push main, master hay staging"),
+            "{text}"
+        );
+        assert!(text.contains("không deploy"), "{text}");
+    }
 
     #[test]
     fn a_part_that_took_the_place_another_left_was_not_moved_by_hand() {

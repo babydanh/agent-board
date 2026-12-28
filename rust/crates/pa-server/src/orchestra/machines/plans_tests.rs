@@ -6,7 +6,7 @@ use pa_orchestra::service::{Config, Service};
 use serde_json::{Value, json};
 
 use super::super::cloud::mark;
-use super::super::parts::{Part, Parts, Stage, Wanted};
+use super::super::parts::{Part, Parts, Stage, Tries, Wanted};
 use super::super::parts_tests::Fake;
 use super::super::tests::{git, held, project};
 use super::Routes;
@@ -149,6 +149,7 @@ pub(in crate::orchestra) fn sent(folder: &str, job: &str, machine: &str) -> Part
         reachable: false,
         silent: false,
         pushed: false,
+        tries: Tries::default(),
         left_behind: Vec::new(),
         tidy: None,
         worker: None,
@@ -1378,6 +1379,48 @@ async fn what_comes_after_a_part_done_at_home_is_not_sent_to_a_machine() {
     assert_eq!(fake.count("createTask"), 1);
     let why = held(&said).clone();
     assert!(why.iter().any(|one| one.contains("máy nhà")), "{why:?}");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_plan_that_cannot_be_sent_is_tried_again_and_says_why() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    let mut saved = planned(&orchestra.folder);
+    saved["orchestras"][0]["mode"] = json!("cloud");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+    let plan = service.orchestra("o1").unwrap().plan.unwrap();
+    let waits = [std::time::Duration::ZERO];
+    routes.keep_sending("o1", &plan.plan_id, &waits).await;
+    let after = service.orchestra("o1").unwrap();
+    let why = after.jobs.iter().find_map(|job| job.reason.clone());
+    let why = why.unwrap_or_default();
+    assert!(why.starts_with("Chưa gửi được"), "{why}");
+    assert!(why.ends_with("bấm Chạy"), "{why}");
+    assert!(after.plan.is_some(), "it waits for the button");
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn an_open_canvas_with_nothing_elsewhere_does_not_keep_asking_the_accounts() {
+    let (root, _origin, orchestra) = project();
+    let file = root.join("orchestra.json");
+    std::fs::write(&file, planned(&orchestra.folder).to_string()).unwrap();
+    let service = Service::start(config(file)).await.unwrap();
+    let fake = Arc::new(Fake::default());
+    let parts = Parts::new(root.join("remote.json"));
+    let routes = Arc::new(routes_over(&root, &service, &fake, parts));
+    let mut seen = None;
+    routes.watched(&mut seen).await;
+    let asked = fake.count("readRunningTmux");
+    assert!(asked > 0, "the first look is at once");
+    routes.watched(&mut seen).await;
+    assert_eq!(fake.count("readRunningTmux"), asked);
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
