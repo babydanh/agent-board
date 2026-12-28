@@ -182,11 +182,13 @@ function sendBack(cards: Cards, gone: Cards, leaving: Leaving[]) {
   });
 }
 
-/** Moves the cards of `root` from the layout drawn last to this one. */
+/** Moves the cards of `root` from the layout drawn last to this one; while one is `held` by the
+ *  pointer they stand where they are said to. */
 export function useMotion(
   root: RefObject<HTMLElement | null>,
   places: ReadonlyMap<string, Point>,
   parents: ReadonlyMap<string, string>,
+  held = false,
 ) {
   const last = useRef<Picture & { cards: Cards }>({
     places: new Map(),
@@ -198,14 +200,14 @@ export function useMotion(
   useLayoutEffect(() => {
     if (!root.current) return undefined;
     const cards: Cards = new Map(
-      Array.from(root.current.querySelectorAll<HTMLElement>('.cv-slot[data-key]'), (card) => [
-        card.dataset.key ?? '',
-        card,
-      ]),
+      Array.from(
+        root.current.querySelectorAll<HTMLElement>(':is(.cv-slot, .cv-frame)[data-key]'),
+        (card) => [card.dataset.key ?? '', card],
+      ),
     );
     const before = last.current;
     last.current = { places, parents, cards };
-    if (quiet()) return undefined;
+    if (held || quiet()) return undefined;
     const plan = motionPlan(before, { places, parents });
     const granted: (() => void)[] = [];
     const free = <T>(item: T): T[] => {

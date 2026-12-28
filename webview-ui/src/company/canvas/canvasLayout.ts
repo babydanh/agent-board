@@ -24,6 +24,8 @@ export interface LayoutItem {
   after?: string;
   /** The key of the node that everything of this conductor runs into. */
   gate?: string;
+  /** Another session of its parent's folder, which its parent does not direct. */
+  peer?: boolean;
 }
 
 /** The ground behind the children of one machine, with its name. */

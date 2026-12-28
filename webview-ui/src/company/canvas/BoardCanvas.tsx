@@ -56,13 +56,17 @@ import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
 import { type Grab, Tile } from './Tile.js';
 import {
+  dropped,
   frameKey,
   layoutTiles,
   type MovedTiles,
   moveTiles,
+  type Shift,
   STILL,
   stretch,
+  stretched,
   type TileLayout,
+  UNTOUCHED,
   wideBox,
 } from './tileLayout.js';
 import { followedKeys, wallCards } from './wallCards.js';
@@ -115,7 +119,7 @@ export interface BoardCanvasProps {
   /** Stops a conductor's whole orchestra. */
   onHalt: (id: string) => void;
   readOnly: boolean;
-  /** Where the user dragged the terminals. */
+  /** The sizes and the order the user gave the terminals. */
   moved: MovedTiles;
   onMoved: (moved: MovedTiles) => void;
   /** The place in the bar above for how large the picture is. */
@@ -142,6 +146,7 @@ const toLayout = (item: CanvasItem, depth = 0): LayoutItem => ({
   children: item.children.map((child) => toLayout(child, depth + 1)),
   ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
   ...(item.kind === 'face' && item.after !== undefined ? { after: item.after } : {}),
+  ...(item.kind === 'face' && item.face.session === 'peer' ? { peer: true } : {}),
   // The head of all changes no code: it has nothing to check and merge.
   ...(sizeOf(item, depth) === 'lead' && !(item.kind === 'face' && item.face.head)
     ? { gate: gateKey(item.key) }
@@ -320,18 +325,25 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const [camera, move] = useReducer(moveCamera, props.camera, startCamera);
   const width0 = useSyncExternalStore(watchWindow, () => window.innerWidth);
   const narrow = width0 < NARROW_WINDOW;
+  const { moved } = props;
   // On a wide window terminals; on a phone the small cards, one under another.
   const base = useMemo<TileLayout>(() => {
     const drawn = groups.map((group) => ({
       id: group.id,
-      strip: group.resting.length + group.moreWork > 0,
+      // Beside terminals a row of small faces says nothing: they wait behind the button above.
+      strip: (narrow ? group.resting.length : 0) + group.moreWork > 0,
       items: group.items.map((item) => toLayout(item)),
     }));
-    return narrow ? { ...layoutCanvas(drawn, true), frames: [], links: [] } : layoutTiles(drawn);
-  }, [groups, narrow]);
-  const [dragged, setDragged] = useState<MovedTiles | null>(null);
-  const moved = dragged ?? props.moved;
-  const layout = useMemo(() => (narrow ? base : moveTiles(base, moved)), [base, narrow, moved]);
+    return narrow
+      ? { ...layoutCanvas(drawn, true), frames: [], links: [], kinds: new Map(), rows: [] }
+      : layoutTiles(drawn, moved);
+  }, [groups, narrow, moved]);
+  /** What the pointer holds and how far it took it. */
+  const [dragged, setDragged] = useState<{ key: string; shift: Shift } | null>(null);
+  const layout = useMemo(
+    () => (dragged === null ? base : moveTiles(base, { [dragged.key]: dragged.shift })),
+    [base, dragged],
+  );
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
   const world = useRef<HTMLDivElement>(null);
   // A card moves out of the one a wire brings it from.
@@ -339,8 +351,18 @@ export function BoardCanvas(props: BoardCanvasProps) {
     () => new Map(layout.edges.map((edge) => [edge.to, edge.from])),
     [layout],
   );
-  // A dragged terminal is under the pointer already: only a new layout glides.
-  useMotion(world, base.items, parents);
+  // A frame right before what is in it: when not all may glide, those that do go together.
+  const standing = useMemo(() => {
+    const framed = layout.frames
+      .filter((one) => one.keys.length > 1)
+      .flatMap((one) => [
+        [frameKey(one.lead), one.box] as const,
+        ...one.keys.map((key) => [key, layout.items.get(key)!] as const),
+      ]);
+    return new Map([...framed, ...layout.items]);
+  }, [layout]);
+  // A dragged terminal is under the pointer already; let go, it glides to its place.
+  useMotion(world, standing, parents, dragged !== null);
   useEffectsOf(world, layout.items, props.orchestras);
   const faces = useMemo(
     () =>
@@ -400,40 +422,38 @@ export function BoardCanvas(props: BoardCanvasProps) {
   }, [k]);
   const { onMoved } = props;
   // A tile is not drawn again for the moves of others, so what it was given knows only older ones.
-  const places = useRef(moved);
+  const places = useRef({ moved, base });
   useEffect(() => {
-    places.current = moved;
-  }, [moved]);
+    places.current = { moved, base };
+  }, [moved, base]);
   const grab: Grab = (event, key, how, onPress) => {
     if (event.button !== 0 || (event.target as Element).closest('button')) return;
     // Else the ground would be dragged along.
     event.stopPropagation();
-    const all = places.current;
-    const was = all[key] ?? STILL;
     const from = { x: event.clientX, y: event.clientY };
     const over = new AbortController();
-    let next: MovedTiles | null = null;
+    let next: Shift | null = null;
     let frame = 0;
     const move = (at: PointerEvent) => {
       const [across, down] = [at.clientX - from.x, at.clientY - from.y];
       if (next === null && Math.hypot(across, down) < DRAG_FROM) return;
       const [dx, dy] = [across / zoom.current, down / zoom.current];
-      const size = base.items.get(key);
-      const now =
+      const size = places.current.base.items.get(key);
+      next =
         how === 'move' || size === undefined
-          ? { ...was, dx: was.dx + dx, dy: was.dy + dy }
-          : stretch(was, how, dx, dy, size);
-      next = { ...all, [key]: now };
+          ? { ...STILL, dx, dy }
+          : stretch(STILL, how, dx, dy, size);
       // One picture a frame, however often the mouse reports.
       frame ||= requestAnimationFrame(() => {
         frame = 0;
-        setDragged(next);
+        if (next) setDragged({ key, shift: next });
       });
     };
     const drop = () => {
       over.abort();
       cancelAnimationFrame(frame);
-      if (next) onMoved(next);
+      const now = places.current;
+      if (next) onMoved((how === 'move' ? dropped : stretched)(now.base, now.moved, key, next));
       else onPress?.();
       setDragged(null);
     };
@@ -547,17 +567,17 @@ export function BoardCanvas(props: BoardCanvasProps) {
           onLive={() => setLive(item.key)}
           framed={frame !== undefined && !alone}
           onFold={() => {
-            const all = places.current;
-            const was = all[item.key] ?? STILL;
-            onMoved({ ...all, [item.key]: { ...was, folded: !was.folded } });
+            const all = places.current.moved;
+            const was = all[item.key];
+            onMoved({ ...all, [item.key]: { ...(was ?? UNTOUCHED), folded: !was?.folded } });
           }}
           onOpen={openFace}
           onHalt={() => props.onHalt(conductor.id)}
           onToggle={() => props.onFold(item.face.id)}
           onAct={(action) => (job ? props.onChild(conductor.id, job, action) : Promise.resolve(''))}
-          // Alone it is its project, which keeps its place when others come to stand beside it.
+          // The one that directs a project takes all of it along.
           onGrab={(event, key, how, onPress) =>
-            grab(event, alone && how === 'move' ? frameKey(key) : key, how, onPress)
+            grab(event, frame && how === 'move' ? frameKey(key) : key, how, onPress)
           }
         />
       );
@@ -718,6 +738,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 <div
                   key={one.lead}
                   className="cv-frame"
+                  data-key={frameKey(one.lead)}
                   style={{ ...groupAt(one.box), '--face-hue': face.hue } as CSSProperties}
                   onPointerDown={(event) => grab(event, frameKey(one.lead), 'move')}
                 >
@@ -732,9 +753,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           {flat(group.items).filter(drawn).map(drawSlot)}
           {group.items.map(drawGate)}
         </div>
-        {group.resting.length + group.moreWork > 0 && (
+        {(narrow ? group.resting.length : 0) + group.moreWork > 0 && (
           <RestingStrip
-            group={group}
+            group={narrow ? group : { ...group, resting: [] }}
             width={box.width}
             menus={menus}
             props={{ ...props, onFace: openFace }}

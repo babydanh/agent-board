@@ -86,6 +86,8 @@ export interface CanvasFace {
   tier?: string;
   /** What its work changed: "+133 −17 · 4 file", with the worktree for one job. */
   changes?: string;
+  /** Two or more sessions work in its folder: the one that directs there, or one beside it. */
+  session?: 'main' | 'peer';
   /** A project with workers: how many, and whether they are drawn. */
   branch?: { count: number; open: boolean };
   cloud: boolean;
@@ -1096,6 +1098,43 @@ export const TREE_GROUP_ID = 'orchestra';
 const isBusy = (face: CanvasFace) =>
   face.mood === 'work' || face.mood === 'waiting' || face.mood === 'error';
 
+/** Sessions of a folder where another one directs, by that one: who has workers, else the first. */
+function peersOf(
+  under: readonly Orchestra[],
+  all: readonly Orchestra[],
+): Map<Orchestra, Orchestra[]> {
+  const folders = new Map<string, Orchestra[]>();
+  for (const one of under) {
+    const key = pathKey(one.folder);
+    folders.set(key, [...(folders.get(key) ?? []), one]);
+  }
+  return new Map(
+    [...folders.values()].map((here) => {
+      const main = here.find((one) => all.some((other) => other.parent === one.id)) ?? here[0];
+      return [main, here.filter((one) => one !== main)] as const;
+    }),
+  );
+}
+
+/** A project's conductor, with the other sessions of its folder under it. */
+function projectUnder(
+  main: Orchestra,
+  peers: readonly Orchestra[],
+  input: CanvasInput,
+  head: Orchestra,
+): CanvasItem & { face: CanvasFace } {
+  const item = treeUnder(main, input, head);
+  if (peers.length === 0) return item;
+  item.face.session = 'main';
+  for (const peer of peers) {
+    const beside = treeUnder(peer, input, head);
+    beside.face.session = 'peer';
+    beside.face.hue = item.face.hue;
+    item.children.push(beside);
+  }
+  return item;
+}
+
 /** A conductor, those below it, and its own running work. A project without work is closed until
  *  it is opened. */
 function treeUnder(
@@ -1107,7 +1146,12 @@ function treeUnder(
   const under = input.conductors.filter(
     (one) => one.id !== head.id && (one.parent ?? head.id) === conductor.id,
   );
-  const below = under.map((one) => treeUnder(one, input, head));
+  const below =
+    conductor.id === head.id
+      ? [...peersOf(under, input.conductors)].map(([main, peers]) =>
+          projectUnder(main, peers, input, head),
+        )
+      : under.map((one) => treeUnder(one, input, head));
   // Work given below is the card of who has it; what is done and at rest is history.
   const rests = item.face.mood === 'idle' || item.face.mood === 'sleep';
   const own = item.children.filter(

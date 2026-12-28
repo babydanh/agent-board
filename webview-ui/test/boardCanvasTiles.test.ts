@@ -8,9 +8,11 @@ import { conductorItem } from '../src/company/canvas/canvasModel.js';
 import { parseCanvasPrefs } from '../src/company/canvas/canvasPrefs.js';
 import { Tile } from '../src/company/canvas/Tile.js';
 import {
+  dropped,
   frameKey,
   layoutTiles,
   moveTiles,
+  STILL,
   stretch,
   wideBox,
 } from '../src/company/canvas/tileLayout.js';
@@ -66,25 +68,43 @@ describe('terminals on the canvas', () => {
     ]);
     expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.6);
   });
-  it('are reached straight at the side where nothing stands between, else from above', () => {
+  it('are all reached from above at the same spot, the first of a row like the others', () => {
     const last = (path: string) => path.split('L').at(-1)!.split(' ').map(Number);
-    const into = (layoutNow: typeof layout, to: string) =>
-      last(layoutNow.edges.find((one) => one.from === 'head' && one.to === to)!.path);
-    const frame = (layoutNow: typeof layout, lead: string) =>
-      layoutNow.frames.find((one) => one.lead === lead)!.box;
-    const first = frame(layout, 'shop');
-    expect(into(layout, 'shop')).toEqual([first.x, first.y + 22]);
-    // Put right behind the first one, a frame is reached over it.
-    const other = frame(layout, 'cup');
-    const behind = moveTiles(layout, {
-      [frameKey('cup')]: {
-        dx: first.x + first.width + 40 - other.x,
-        dy: first.y - other.y,
-        dw: 0,
-        dh: 0,
-      },
+    const spots = layout.frames.map(({ lead, box: to }) => {
+      const wire = layout.edges.find((one) => one.from === 'head' && one.to === lead)!;
+      const [x, y] = last(wire.path);
+      return [x - to.x, y - to.y];
     });
-    expect(into(behind, 'cup')[1]).toBe(first.y);
+    expect(spots).toEqual([spots[0], spots[0], spots[0]]);
+    expect(spots[0][1]).toBe(0);
+  });
+
+  it('TC-GRID-01 stand in straight columns and rows, whatever is in the frames', () => {
+    const many = ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => lead(key));
+    const mixed = layoutTiles([
+      { ...scene[0], items: [lead('head', [lead('big', [job('x')]), ...many])] },
+    ]);
+    const boxes = mixed.frames.map((one) => one.box);
+    const left = Math.min(...boxes.map((one) => one.x));
+    const step = 520;
+    for (const one of boxes) expect((one.x - left) % step).toBe(0);
+    // One tile beside a taller frame is as tall as that.
+    const [big, a] = boxes;
+    expect(a.y).toBe(big.y);
+    expect(a.height).toBe(big.height);
+  });
+
+  it('TC-PEER-01 have the other sessions of a project below its conductor, without a wire', () => {
+    const peer = { ...lead('two'), peer: true };
+    const { items, frames, edges } = layoutTiles([
+      { ...scene[0], items: [lead('head', [lead('one', [job('w'), peer]), lead('b')])] },
+    ]);
+    const [one, two] = [items.get('one')!, items.get('two')!];
+    expect(two.x).toBe(one.x);
+    expect(two.y).toBeGreaterThan(one.y + one.height);
+    expect(items.get('w')!.y).toBe(one.y);
+    expect(frames.find((frame) => frame.lead === 'one')!.keys).toContain('two');
+    expect(edges.some((edge) => edge.to === 'two')).toBe(false);
   });
 
   it('are the frame of their project themselves when they stand alone in it', () => {
@@ -102,10 +122,9 @@ describe('terminals on the canvas', () => {
   });
 
   it('TC-SIZE-01 grow and shrink from every side, the other side stays where it is', () => {
-    const still = { dx: 0, dy: 0, dw: 0, dh: 0 };
     const base = box('idle');
     const at = (side: Parameters<typeof stretch>[1], dx: number, dy: number) =>
-      moveTiles(layout, { idle: stretch(still, side, dx, dy, base) }).items.get('idle')!;
+      moveTiles(layout, { idle: stretch(STILL, side, dx, dy, base) }).items.get('idle')!;
     expect(at('e', 50, 99)).toEqual({ ...base, width: base.width + 50 });
     expect(at('s', 99, 50)).toEqual({ ...base, height: base.height + 50 });
     expect(at('w', -50, 99)).toEqual({ ...base, x: base.x - 50, width: base.width + 50 });
@@ -137,15 +156,39 @@ describe('terminals on the canvas', () => {
     expect(all.items.get('w1')!.x).toBe(box('w1').x + 100);
     expect(all.items.get('s1')).toEqual(box('s1'));
   });
-  it('fold to their bar and come back as large as they were', () => {
-    const at = { dx: 0, dy: 0, dw: 40, dh: 60 };
-    const folded = moveTiles(layout, { s1: { ...at, folded: true } }).items.get('s1')!;
-    expect(folded.height).toBeLessThan(50);
-    expect(moveTiles(layout, { s1: at }).items.get('s1')!.height).toBe(box('s1').height + 60);
+  it('fold to their bar and come back as large as they were, and the others make room', () => {
+    const at = { dw: 40, dh: 60 };
+    const folded = layoutTiles(scene, { s1: { ...at, folded: true } }).items;
+    expect(folded.get('s1')!.height).toBeLessThan(50);
+    expect(folded.get('s2')!.y).toBeLessThan(box('s2').y);
+    const large = layoutTiles(scene, { s1: at }).items;
+    expect(large.get('s1')!.height).toBe(box('s1').height + 60);
+    expect(large.get('s2')!.y).toBe(box('s2').y + 60);
   });
-  it('stay where they were left, and a broken memory is let go', () => {
-    const at = { dx: 1, dy: 2, dw: 0, dh: 0 };
-    const kept = parseCanvasPrefs(JSON.stringify({ moved: { a: at, b: { dx: 'x' } } }));
+  it('TC-DROP-01 change places where they are dropped, and all is in order again', () => {
+    const far = (from: Box, to: Box) => ({ ...STILL, dx: to.x - from.x, dy: to.y - from.y });
+    const [shop, , idle] = layout.frames.map((one) => one.box);
+    const order = dropped(layout, {}, frameKey('idle'), far(idle, shop));
+    const now = layoutTiles(scene, order);
+    expect(now.frames.map((one) => one.lead)).toEqual(['idle', 'shop', 'cup']);
+    // One that came later stands last.
+    const more = [
+      { ...scene[0], items: [lead('head', [lead('new'), ...scene[0].items[0].children])] },
+    ];
+    expect(
+      layoutTiles(more, order)
+        .frames.map((one) => one.lead)
+        .at(-1),
+    ).toBe('new');
+    const workers = layoutTiles(scene, dropped(layout, {}, 's3', far(box('s3'), box('s1')))).items;
+    expect(workers.get('s3')).toEqual(box('s1'));
+    // Let go near its own place, nothing is remembered.
+    expect(dropped(layout, {}, 's1', { ...STILL, dx: 20 })).toEqual({});
+    expect(dropped(layout, {}, 'head', { ...STILL, dx: 900 })).toEqual({});
+  });
+  it('keep their sizes, and a broken memory is let go', () => {
+    const at = { dw: 1, dh: 2, rank: 3 };
+    const kept = parseCanvasPrefs(JSON.stringify({ moved: { a: at, b: { dw: 'x' } } }));
     expect(kept.moved).toEqual({ a: at });
   });
 });

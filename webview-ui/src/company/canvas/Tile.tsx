@@ -403,6 +403,19 @@ export const Tile = memo(function Tile(props: Props) {
             <b title={job?.task}>{face.name}</b>
           </>
         )}
+        {face.session && (
+          <em
+            className="cv-tile-session"
+            data-main={face.session === 'main'}
+            title={
+              face.session === 'main'
+                ? 'Con điều phối của dự án: Tổng giao việc cho con này'
+                : 'Phiên bạn đưa vào, làm riêng trong cùng thư mục'
+            }
+          >
+            {face.session === 'main' ? 'Orchestra' : 'Phiên riêng'}
+          </em>
+        )}
         <Where face={face} orchestra={orchestra} job={job} />
         <span className="cv-tile-tools">
           {face.branch !== undefined && (

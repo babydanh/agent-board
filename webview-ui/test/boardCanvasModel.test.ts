@@ -819,6 +819,22 @@ describe('one frame under the head', () => {
     ]);
   });
 
+  it('TC-PEER-02 puts another session of the same folder under the one that directs there', () => {
+    const second = at('p2', { name: 'Giải đấu 2', parent: 'h', folder: 'V:\\work\\shop\\' });
+    const groups = build({ conductors: [second, ...conductors] });
+    expect(names(groups[0]?.items ?? [])).toEqual([
+      'Tổng',
+      'Tổng>Giải đấu',
+      'Tổng>Giải đấu>Backend',
+      `Tổng>Giải đấu>Backend>${childName('w', 'j1')}`,
+      'Tổng>Giải đấu>Giải đấu 2',
+      'Tổng>Bot',
+    ]);
+    const main = groups[0]?.items[0]?.children[0];
+    const face = (item?: typeof main) => (item?.kind === 'face' ? item.face.session : undefined);
+    expect([face(main), face(main?.children.at(-1))]).toEqual(['main', 'peer']);
+  });
+
   it('keeps a branch without work closed until it is opened', () => {
     const quiet = conductors.map((one) =>
       one.id === 'w' ? { ...one, state: 'idle' as const, jobs: [] } : { ...one, jobs: [] },
