@@ -1,0 +1,47 @@
+# Handoff: orchestra-open-desk
+
+## Mục tiêu
+
+Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong một đêm, không cần chủ dự án trả lời. Chủ dự án đã duyệt làm a-z ngày 2026-12-29 và đang ngủ.
+
+## Trạng thái
+
+- Nền: `feat/orchestra`. Commit `dd1c38fbc` đã sửa: nhạc trưởng giao việc ngay câu đầu; lệnh chỉ đọc có chữ "deploy" không còn bị hỏi; nút trả lời luôn hiện trong ô.
+- Chưa làm gì trong các mục của tasks.md.
+
+## Cách làm
+
+- Phiên chính giữ kế hoạch, file chung và việc gộp; việc code và soát giao cho subagent, file không chồng nhau. Làm theo thứ tự nhóm 0 → 7; nhóm 3 và 4 chạy song song được sau 4.1.
+- Máy có 4 nhân, 7 GB RAM, đĩa còn ít: một bản build cargo mỗi lúc, `CARGO_TARGET_DIR` và cache đặt ở `/data`; đĩa còn dưới 1,5 GB thì dọn thư mục build của chính việc này.
+- Commit hẹp sau mỗi mục và đẩy ngay lên đúng nhánh cloud của worktree, để đứt giữa chừng không mất.
+- Gặp ngã rẽ: chọn cách nhẹ và ít code hơn, ghi vào "Quyết định" dưới đây, làm tiếp. Kẹt một mục sau 3 vòng: ghi lại, sang mục khác.
+
+## Ràng buộc đang có
+
+- Không mở PR, không gộp, không đẩy nhánh khác, không force, không đụng main. Không stash, reset --hard, clean, restore.
+- Không gọi Claude/omp thật để thử, chỉ dùng mock API có sẵn trong repo. Không đụng phiên tmux của việc khác.
+- Không thêm dependency. Không in, không ghi giá trị khoá hay token; không ghi địa chỉ máy vào code, log, giao diện.
+- Chữ trên app: tiếng Việt, ngắn. Comment trong code: tiếng Anh. Giao diện giữ kiểu hiện có (tối, gọn, mặt phẳng màu), chữ dễ đọc.
+- Hỏi trước khi push nhánh chung, gộp trên GitHub, deploy, publish, đọc file bí mật: giữ nguyên, kể cả khi bật Toàn quyền.
+- Commit không có dòng Co-Authored-By.
+
+## Ràng buộc thay đổi lần này
+
+- "Toàn quyền" tách khỏi "hỏi trước khi chạy kế hoạch" và mặc định bật (chủ dự án yêu cầu).
+
+## Đã thử
+
+- 2026-12-29: giao việc CRM cho Claude thật bằng lời dặn mới → chia việc sau 22 giây, 0 lần tự đọc file.
+- 2026-12-29: Salesbot "Đợi chỗ" trong khi hai thợ chờ trả lời → do `seat()` tính cả thợ đang chờ và cả nhạc trưởng.
+
+## Quyết định
+
+(ghi ở đây)
+
+## Khi xong
+
+Tick task kèm lệnh và mã thoát thật, cập nhật file này (xong gì, chưa xong gì, vì sao), commit, đẩy nhánh, rồi chạy `cloud-xong`.
+
+## Câu hỏi mở
+
+(không có; có thì ghi, không dừng chờ)
