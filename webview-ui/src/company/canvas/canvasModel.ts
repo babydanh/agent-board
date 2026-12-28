@@ -86,8 +86,8 @@ export interface CanvasFace {
   tier?: string;
   /** What its work changed: "+133 −17 · 4 file", with the worktree for one job. */
   changes?: string;
-  /** Another session of a folder where a conductor directs: it works for itself. */
-  peer?: boolean;
+  /** Another session of a folder where a conductor directs: it works for itself. That one's name. */
+  peer?: string;
   /** A project with workers: how many, and whether they are drawn. */
   branch?: { count: number; open: boolean };
   cloud: boolean;
@@ -1099,7 +1099,7 @@ const isBusy = (face: CanvasFace) =>
   face.mood === 'work' || face.mood === 'waiting' || face.mood === 'error';
 
 /** Sessions of a folder where another one directs, by that one: who has workers, else the first. */
-function peersOf(
+export function peersOf(
   under: readonly Orchestra[],
   all: readonly Orchestra[],
 ): Map<Orchestra, Orchestra[]> {
@@ -1127,7 +1127,7 @@ function projectUnder(
   if (peers.length === 0) return item;
   for (const peer of peers) {
     const beside = treeUnder(peer, input, head);
-    beside.face.peer = true;
+    beside.face.peer = main.name;
     beside.face.hue = item.face.hue;
     item.children.push(beside);
   }

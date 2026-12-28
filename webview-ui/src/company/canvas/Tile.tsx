@@ -30,6 +30,7 @@ import { reasonOf, stateWords } from './jobWords.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
+import { lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
 
@@ -326,17 +327,19 @@ function useScreen(orchestra: Orchestra, live: boolean) {
   return { seen, opening, refused, ask };
 }
 
-/** What a tile is, told on its bar. */
-const ROLES = {
-  head: { name: 'Orchestra tổng', does: 'Nhận việc của bạn rồi giao cho orchestra của từng dự án' },
-  lead: { name: 'Orchestra', does: 'Điều phối một dự án: nhận việc rồi chia cho thợ' },
-  worker: { name: 'Thợ', does: 'Làm việc mà orchestra ngay trên nó giao' },
-  peer: { name: 'Phiên riêng', does: 'Phiên bạn đưa vào, làm riêng trong cùng thư mục' },
-};
-function roleOf(face: CanvasFace, orchestra: Orchestra): keyof typeof ROLES {
-  if (face.job || orchestra.role === 'worker') return 'worker';
-  if (face.peer) return 'peer';
-  return orchestra.role === 'lead' ? 'head' : 'lead';
+/** What it is and what it was last asked, under its bar. */
+function What({ face, orchestra, role }: Pick<Props, 'face' | 'orchestra'> & { role: Role }) {
+  const asked = lastAsked(orchestra);
+  return (
+    <p className="cv-tile-what">
+      {role !== 'worker' && <span>{whatItIs(role, orchestra, face.peer)}</span>}
+      {asked && (
+        <span title={asked.slice(0, 400)}>
+          <b>Việc gần nhất:</b> {asked.slice(0, 200)}
+        </span>
+      )}
+    </p>
+  );
 }
 
 export const Tile = memo(function Tile(props: Props) {
@@ -412,8 +415,8 @@ export const Tile = memo(function Tile(props: Props) {
         }}
       >
         {!framed && <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />}
-        <em className="cv-tile-role" data-role={role} title={ROLES[role].does}>
-          {ROLES[role].name}
+        <em className="cv-tile-role" data-role={role} title={whatItIs(role, orchestra, face.peer)}>
+          {ROLES[role]}
         </em>
         {!framed && (
           <>
@@ -476,6 +479,7 @@ export const Tile = memo(function Tile(props: Props) {
       </header>
       {!folded && (
         <>
+          {!job && <What face={face} orchestra={orchestra} role={role} />}
           <div className="cv-tile-body">
             {screen.seen ? (
               <TileCmd id={orchestra.id} name={face.name} />

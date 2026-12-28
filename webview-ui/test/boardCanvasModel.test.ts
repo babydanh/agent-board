@@ -832,7 +832,7 @@ describe('one frame under the head', () => {
     ]);
     const main = groups[0]?.items[0]?.children[0];
     const face = (item?: typeof main) => (item?.kind === 'face' ? item.face.peer : undefined);
-    expect([face(main), face(main?.children.at(-1))]).toEqual([undefined, true]);
+    expect([face(main), face(main?.children.at(-1))]).toEqual([undefined, 'Giải đấu']);
   });
 
   it('keeps a branch without work closed until it is opened', () => {

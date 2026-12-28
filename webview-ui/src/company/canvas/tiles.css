@@ -390,6 +390,29 @@
 .cv-tile-role[data-role='peer'] {
   border-style: dashed;
 }
+.cv-tile-what {
+  display: grid;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-hairline);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.cv-tile-what:empty {
+  display: none;
+}
+.cv-tile-what span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-tile-what b {
+  color: hsl(var(--face-hue) 85% 76%);
+  font-weight: 600;
+}
 .cv-tile-tools {
   display: flex;
   flex-shrink: 0;
@@ -667,6 +690,19 @@
 .board-canvas[data-tiny='true'] .cv-tile-role {
   padding: 2px 12px;
   font-size: 24px;
+}
+/* The label says what it is; what it works on is worth the room. */
+.board-canvas[data-tiny='true'] .cv-tile-what {
+  font-size: 24px;
+}
+.board-canvas[data-tiny='true'] .cv-tile-what span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.board-canvas[data-tiny='true'] .cv-tile-what span:first-child:not(:only-child) {
+  display: none;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header .session-face {
   width: 38px;
