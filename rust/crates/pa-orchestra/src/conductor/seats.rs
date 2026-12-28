@@ -1,6 +1,7 @@
 //! How many workers have a program at once on this computer. A message to one without a place
 //! waits: an idle program is told to leave for it at once, else it goes out when one ends. A
-//! conductor needs no place: the user always reaches it. A worker that waits for the user holds none.
+//! conductor needs no place: the user always reaches it. A worker that waits for the user holds none:
+//! one with an open question, or at rest in a terminal the user types in.
 
 use super::{Conductor, Effect};
 
@@ -44,8 +45,9 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
         if !all[at].waits_for_seat() {
             continue;
         }
-        if free > 0 || !all[at].is_worker() {
-            free -= usize::from(all[at].is_worker());
+        let needs = all[at].needs_place();
+        if free > 0 || !needs {
+            free -= usize::from(needs);
             let effects = all[at].spawn();
             told.push((all[at].id.clone(), effects));
         } else if leaving > 0 {
@@ -77,8 +79,15 @@ impl Conductor {
         (self.process.is_none() && !self.queued.is_empty()) || self.lacks_screen()
     }
 
+    /// It is to work at once; an empty terminal only waits for the user.
+    pub(super) fn needs_place(&self) -> bool {
+        self.is_worker() && !self.queued.is_empty()
+    }
+
     fn holds_place(&self) -> bool {
-        let there = |p: &super::Process| !p.asks_there;
+        let there = |p: &super::Process| {
+            !p.asks_there && (p.busy || p.shown == super::screen::Shown::Hidden)
+        };
         self.is_worker() && self.process.as_ref().is_some_and(there) && self.asks.is_empty()
     }
 

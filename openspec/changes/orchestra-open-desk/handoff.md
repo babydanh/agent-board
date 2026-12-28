@@ -45,6 +45,10 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 - Mục 2: công cụ của omp mà app không đọc được nội dung (`github` ghi, ghi vào địa chỉ `://`) vẫn hỏi cả khi có Toàn quyền.
 - 5 test `pa-server` đỏ sẵn trên máy Linux này, có từ bản gốc (không do change này): `orchestra_routine` 1, `orchestra_sessions` 4. Mỗi lần kiểm so với đúng danh sách này.
 - `rustc` của máy là script bọc `sh`, làm rơi biến `CARGO_BIN_EXE_*` có dấu gạch; phải gọi thẳng bin của toolchain.
+- Mục 3: vết ghi mỗi lệnh một dòng khi lệnh xong. Mã thoát chỉ ghi cho lệnh shell và khi chương trình nói rõ. Đĩa quá chậm thì bỏ bớt lệnh nhưng ghi rõ đã bỏ bao nhiêu. Gỡ một thợ thì tệp vết còn trên đĩa nhưng app không mở được nữa, giống `record/`. Link chia sẻ chỉ xem không gọi được `trace.*`.
+- Mục 3: output quá dài mà Claude Code tự lưu ra tệp thì vết đọc tệp đó, chỉ khi nó nằm trong thư mục `tool-results`.
+- Mục 3: cmd của thợ mở lúc nghỉ thì không giữ chỗ; đang làm một lượt thì giữ. Trang "Vết" có nút "Làm mới", không tự hỏi máy chủ liên tục.
+- Mục 3: cmd của thợ không nạp cài đặt riêng của người dùng, nên chỉ chuyển tiếp việc người dùng đã chấp nhận cảnh báo toàn quyền từ trước; chưa chấp nhận thì Claude Code vẫn hỏi.
 
 ## Khi xong
 

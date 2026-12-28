@@ -31,21 +31,24 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 3. Trace
 
-- [ ] 3.1 Trace files as in D4: writer, masking, cap, rolling, reading by page. Check: `cargo test -p pa-orchestra trace` → exit 0
+- [x] 3.1 Trace files as in D4: writer, masking, cap, rolling, reading by page. Check: `cargo test -p pa-orchestra trace` → exit 0
   - Files: mới `pa-orchestra/src/trace.rs`, `pa-orchestra/src/conductor/traced.rs`, `pa-server/src/orchestra/trace.rs`; sửa `conductor.rs`, `job.rs`, `service.rs`, `pa-server/src/orchestra/mod.rs`
   - Nhận: `contract::trace::{List, Line, Read, Output}`, bộ che `crate::conductor::filtered`
   - Giao: `trace::Writer::send(Ran)`, `trace::list(&Path, &List, …) -> Page<Line>`, `trace::read(&Path, id) -> Option<Output>`; `LogLine.trace` trên dòng `tool` và `result`
   - Test: `trace::tests::*` (cắt giữa, lăn file, che khoá, đọc theo trang, sau khi mở lại), `tests/trace.rs`
-- [ ] 3.2 A tile shows "$ command", its output and exit; "+N dòng" opens in place. Check: vitest → exit 0
+  - Kết quả: `cargo test -p pa-orchestra trace` → exit 0; clippy → 0; fmt → 0. Cả bộ: chỉ đỏ 5 test có sẵn, và một lần `company::broker::…peers_that_drop_at_once…` (file không sửa; chạy riêng 30/30 xanh, chỉ đỏ khi máy đang tải nặng)
+- [x] 3.2 A tile shows "$ command", its output and exit; "+N dòng" opens in place. Check: vitest → exit 0
   - Files: `canvas/Tile.tsx`, mới `canvas/TraceOutput.tsx`, `canvas/tiles.css`; test `boardCanvasTrace.test.ts` (TC-TRACE-01…)
   - Nhận: `trace.read`, `LogLine.trace`
+  - Kết quả: `npx vitest run` → exit 0 (2366 xanh); `tsc -b` → 0; eslint → 0
 - [ ] 3.3 "Vết" view of a project and of everything: time, who, command, exit, duration; narrow by worker, words, failed; drawn by window so 10,000 lines stay smooth. Check: vitest and a picture → no overflow
   - Files: mới `canvas/{TraceView.tsx,traceRows.ts,trace.css}`, `CanvasShell.tsx`, `CanvasRail.tsx`; test `boardCanvasTrace.test.ts`
   - Nhận: `trace.list` (theo trang), `trace.read`
   - Giao: `windowOf(scrollTop, height, count, rowHeight) -> {from, to}`
-- [ ] 3.4 "Mở cmd" for a worker (D5). Check: `cargo test -p pa-orchestra --test screen` → exit 0
+- [x] 3.4 "Mở cmd" for a worker (D5). Check: `cargo test -p pa-orchestra --test screen` → exit 0
   - Files: `conductor/screen.rs`, `service.rs`, `tests/screen.rs`, `canvas/Tile.tsx`
   - Test: `a_worker_at_rest_opens_its_own_cmd`, `a_worker_in_a_turn_opens_it_when_the_turn_is_over`
+  - Kết quả: `cargo test -p pa-orchestra --test screen` → exit 0
 
 ## 4. Desk
 

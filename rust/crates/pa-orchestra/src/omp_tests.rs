@@ -390,3 +390,19 @@ fn a_stop_of_one_task_cancels_that_subagent() {
     let done = json!({ "type": "response", "id": "stop-7", "command": "cancel_subagent", "success": true, "data": { "cancelled": true } });
     assert_eq!(from(&mut t, &done).events, Vec::<Value>::new());
 }
+
+#[test]
+fn a_command_omp_sent_to_the_background_is_told_as_one_that_runs_on() {
+    let frame = |details: Value| {
+        json!({ "type": "message_end", "message": { "role": "toolResult", "toolCallId": "t1",
+            "content": [], "isError": false, "details": details } })
+        .to_string()
+    };
+    let mut translator = Translator::default();
+    let sent = json!({ "async": { "state": "running", "jobId": "b1" } });
+    let turned = translator.turn_in(frame(sent).as_bytes());
+    let more = &turned.events[0]["tool_use_result"];
+    assert_eq!(more["backgroundTaskId"], "b1");
+    let turned = translator.turn_in(frame(json!({})).as_bytes());
+    assert!(turned.events[0].get("tool_use_result").is_none());
+}

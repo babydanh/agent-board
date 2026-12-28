@@ -23,6 +23,7 @@ mod moving;
 mod overview;
 mod roles;
 mod routines;
+mod traces;
 mod tree;
 
 pub use self::moving::Moved;
@@ -41,6 +42,7 @@ pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::screen::Screens;
 use crate::store::{Content, Store};
+use crate::trace::Writer;
 use crate::wire::{App, Command, Engine, Orchestra, Role, ServerMessage};
 
 #[derive(Debug, Clone, Copy)]
@@ -170,6 +172,8 @@ pub struct Service {
     memory: Mutex<Option<Memory>>,
     /// Where the children's message box answers, and its secret.
     mail: Mutex<Option<(String, String)>>,
+    /// What the conductors ran.
+    trace: Writer,
     /// A process started.
     started: Notify,
     /// The timer and the saver.
@@ -206,6 +210,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The app's copies of session files, beside the conductors.
 const COPIES: &str = "sessions";
 const RECORD: &str = "record";
+const TRACE: &str = "trace";
 /// Characters of a commit that name it.
 const SHORT_COMMIT: usize = 8;
 
@@ -282,6 +287,7 @@ impl Service {
         let (held, conductors, next, left, removed) =
             opened.await.map_err(io::Error::other).flatten()?;
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
+        let trace = Writer::new(config.file.with_file_name(TRACE));
         let service = Arc::new(Self {
             router: OnceLock::new(),
             keep_awake: AtomicBool::new(switches.keep_awake),
@@ -306,6 +312,7 @@ impl Service {
             changes: watch::Sender::new(0),
             unsaved: Notify::new(),
             mail: Mutex::default(),
+            trace,
             started: Notify::new(),
             tasks: Mutex::default(),
         });
@@ -453,10 +460,11 @@ impl Service {
             Command::Screen { on: true, .. } if self.screens.get().is_none() => {
                 Err(NOT_BUILT.to_owned())
             }
-            Command::Screen { id, on } => self.with(&id, |conductor, now| {
-                if on {
-                    return conductor.show_screen();
-                }
+            Command::Screen { id, on: true } => {
+                self.check_session(&id).await?;
+                self.with(&id, |conductor, _| conductor.show_screen())
+            }
+            Command::Screen { id, on: false } => self.with(&id, |conductor, now| {
                 conductor.hide_screen(now);
                 Ok(Vec::new())
             }),
@@ -1185,6 +1193,7 @@ impl Service {
         }
         changed |= self.settle(&mut state);
         changed |= self.share_places(&mut state);
+        self.keep_traces(&mut state);
         if state.conductors.iter().any(wants_clock) {
             self.started.notify_one();
         }
@@ -1575,6 +1584,7 @@ impl Service {
                 conductor.hold_questions();
                 conductor.halt(now);
             }
+            self.keep_traces(&mut state);
             let mut ending = std::mem::take(&mut state.ending);
             ending.extend(
                 state
@@ -1596,6 +1606,7 @@ impl Service {
             let _ = task.await;
         }
         self.save().await;
+        let _ = tokio::time::timeout(SHUTDOWN, self.trace.finish()).await;
         *lock(&self.lock) = None;
         self.ring();
     }

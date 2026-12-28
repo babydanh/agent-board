@@ -15,7 +15,12 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Orchestra, OrchestraJob, OrchestraLogLine } from '../../../../core/src/orchestra.js';
+import type {
+  Orchestra,
+  OrchestraEngine,
+  OrchestraJob,
+  OrchestraLogLine,
+} from '../../../../core/src/orchestra.js';
 import { Ask } from '../../orchestra/Ask.js';
 import { draftKey } from '../../orchestra/client.js';
 import { useClient, useOrchestra } from '../../orchestra/hooks.js';
@@ -34,6 +39,8 @@ import { partsOf } from './richLines.js';
 import { isUnread, lastAsked, type Role, roleOf, ROLES, whatItIs } from './roles.js';
 import { TileCmd } from './TileCmd.js';
 import { type Side, SIDES } from './tileLayout.js';
+import { TraceOutput } from './TraceOutput.js';
+import { commandOf, readResult } from './traceRows.js';
 
 /** The newest lines a tile draws; the whole of it is in the panel. */
 const LINES = 60;
@@ -47,9 +54,12 @@ export type Grab = (
 ) => void;
 
 /** What a press in a tile is for itself: it does not take hold of the tile. */
-const OWN_PRESS = 'button, input, select, textarea, a, .q';
+const OWN_PRESS = 'button, input, select, textarea, a, .q, .cv-out';
 /** Where one types in a tile. */
 const TYPES_IN = '.xterm-helper-textarea, .cv-tile-say input';
+
+/** One program works in a session at a time. */
+const OPENS_LATER = 'Mở khi xong lượt';
 
 interface Props {
   face: CanvasFace;
@@ -68,7 +78,7 @@ interface Props {
   onWide: () => void;
   /** Its log is read as it is written. */
   follow: boolean;
-  /** It is the one typed in last: the head's shows its Claude Code itself. */
+  /** It is the one typed in last: only that one may show its Claude Code itself. */
   live: boolean;
   onLive: () => void;
   onOpen: (face: CanvasFace) => void;
@@ -97,15 +107,51 @@ const Line = memo(function Line({ text, tone }: { text: string; tone?: string })
   );
 });
 
-/** What it did: a call as in Claude Code, and below it what came back. */
-function Step({ step }: { step: OrchestraLogLine }) {
-  const back = step.kind === 'result';
-  const text = back ? `  ⎿ ${step.text.replaceAll('\n', '\n    ')}` : `● ${step.text}`;
-  return <Line text={text} tone={back ? 'result' : 'tool'} />;
+/** What came back, below the call: its first lines, or in their place the whole of it. */
+function Result({ step, asks }: { step: OrchestraLogLine; asks: boolean }) {
+  const [open, setOpen] = useState(false);
+  const { text, left, exit } = readResult(step.text);
+  const trace = asks && left !== undefined ? step.trace : undefined;
+  const shown = trace === undefined ? [text, left].filter(Boolean).join('\n') : text;
+  return (
+    <>
+      {open && trace !== undefined ? (
+        <TraceOutput id={trace} />
+      ) : (
+        shown && <Line text={`  ⎿ ${shown.replaceAll('\n', '\n    ')}`} tone="result" />
+      )}
+      {trace !== undefined && (
+        <button
+          type="button"
+          className="cv-tile-more"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Thu lại' : left || 'Xem hết'}
+        </button>
+      )}
+      {exit !== undefined && exit !== 0 && <Line text={`    mã thoát ${exit}`} tone="act" />}
+    </>
+  );
+}
+
+interface StepProps {
+  step: OrchestraLogLine;
+  engine?: OrchestraEngine;
+  /** The whole of an output may be asked for. */
+  asks: boolean;
+}
+
+/** What it did: a command as in a shell, any other call as in Claude Code. */
+function Step({ step, engine, asks }: StepProps) {
+  if (step.kind === 'result') return <Result step={step} asks={asks} />;
+  if (step.kind !== 'tool') return <Line text={bulleted(step.text)} />;
+  const command = commandOf(step.text, engine);
+  return <Line text={command === undefined ? `● ${step.text}` : `$ ${command}`} tone="tool" />;
 }
 
 /** The talk with a conductor and what it does itself; a job it gave is one line of it. */
-function Talk({ orchestra }: { orchestra: Orchestra }) {
+function Talk({ orchestra, asks }: { orchestra: Orchestra; asks: boolean }) {
   const received = isUnread(orchestra);
   const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
   const items = [
@@ -113,7 +159,8 @@ function Talk({ orchestra }: { orchestra: Orchestra }) {
     ...(orchestra.steps ?? []).map((step) => ({ at: step.seq, step })),
   ].sort((a, b) => a.at - b.at);
   const lines = items.slice(-LINES).map((one) => {
-    if ('step' in one) return <Step key={`s${one.at}`} step={one.step} />;
+    if ('step' in one)
+      return <Step key={`s${one.at}`} step={one.step} engine={orchestra.engine} asks={asks} />;
     const { item } = one;
     if (item.kind === 'job') {
       const job = jobs.get(item.jobId);
@@ -136,7 +183,8 @@ function Log({
   job,
   follow,
   waits,
-}: {
+  ...how
+}: Omit<StepProps, 'step'> & {
   id: string;
   job: OrchestraJob;
   follow: boolean;
@@ -155,8 +203,8 @@ function Log({
     () => undefined,
   );
   const lines = log?.lines.length
-    ? log.lines.slice(-LINES).map((line) => [line.seq, line.text] as const)
-    : job.tail.map((text, at) => [at, text] as const);
+    ? log.lines.slice(-LINES).map((line) => <Step key={line.seq} step={line} {...how} />)
+    : job.tail.map((text, at) => <Line key={at} text={bulleted(text)} />);
   // An empty tile looks broken: where it stands and why takes the place of what it prints.
   const stands =
     job.state === 'wait' || (job.state === 'run' && (lines.length === 0 || job.reason))
@@ -165,9 +213,7 @@ function Log({
   return (
     <>
       <Line text={`› ${job.title}`} tone="user" />
-      {lines.map(([key, text]) => (
-        <Line key={key} text={bulleted(text)} />
-      ))}
+      {lines}
       {stands && <Line text={`✻ ${stands}`} tone="busy" />}
       {job.state === 'failed' && job.error && <Line text={reasonOf(job.error)} tone="error" />}
     </>
@@ -316,8 +362,8 @@ function sameTile(a: Props, b: Props): boolean {
 }
 
 /**
- * Whether the tile shows the head's own Claude Code, and how it is asked for. Only one tile does:
- * each takes as much memory as a Claude Code.
+ * Whether the tile shows its own Claude Code, and how it is asked for. Only one tile does: each
+ * takes as much memory as a Claude Code.
  */
 function useScreen(orchestra: Orchestra, live: boolean) {
   const client = useClient();
@@ -338,10 +384,14 @@ function useScreen(orchestra: Orchestra, live: boolean) {
     setRefused(answer.ok ? '' : answer.message);
     if (!answer.ok) setAsked(false);
   };
-  // What is being written in the box is finished there.
-  const seen = live && orchestra.screen === true && draft === '';
+  const leave = () => {
+    setAsked(false);
+    void client.send({ type: 'screen', id, on: false });
+  };
+  // What is being written in the box is finished there; a worker's opens only when it is asked for.
+  const seen = live && orchestra.screen === true && (draft === '' || orchestra.role === 'worker');
   const opening = live && asked && !orchestra.screen && !orchestra.error;
-  return { seen, opening, refused, ask };
+  return { seen, opening, refused, ask, leave };
 }
 
 /** What it is and what it was last asked, under its bar. */
@@ -375,7 +425,12 @@ export const Tile = memo(function Tile(props: Props) {
   // One that starts subagents of its own has none, nor has a worker.
   const directs =
     orchestra.role === 'lead' || (orchestra.parent !== undefined && orchestra.role !== 'worker');
-  const hasScreen = !job && !readOnly && directs && (orchestra.engine ?? 'claude') === 'claude';
+  // It has one: a conductor's opens when one writes to it, a worker's with a button.
+  const hasScreen =
+    !job &&
+    !readOnly &&
+    (directs || orchestra.role === 'worker') &&
+    (orchestra.engine ?? 'claude') === 'claude';
   const screen = useScreen(orchestra, hasScreen && live && !folded);
   const asksThere =
     hasScreen &&
@@ -383,6 +438,7 @@ export const Tile = memo(function Tile(props: Props) {
     orchestra.state === 'asking' &&
     !orchestra.ask &&
     !orchestra.plan;
+  const inCmd = screen.seen || screen.opening;
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Large, it is there to be worked in.
   useEffect(() => {
@@ -414,7 +470,7 @@ export const Tile = memo(function Tile(props: Props) {
       onFocus={(event) => {
         if (!event.target.matches(TYPES_IN)) return;
         onLive();
-        if (hasScreen) void screen.ask();
+        if (hasScreen && directs) void screen.ask();
       }}
       data-screen={screen.seen}
       aria-label={[face.name, face.stateLabel].join(', ')}
@@ -445,6 +501,20 @@ export const Tile = memo(function Tile(props: Props) {
           {face.branch !== undefined && (
             <button type="button" aria-expanded={face.branch.open} onClick={onToggle}>
               {face.branch.count} thợ
+            </button>
+          )}
+          {hasScreen && !directs && !folded && (
+            <button
+              type="button"
+              className="cv-tile-opens"
+              title={!inCmd && orchestra.state === 'running' ? OPENS_LATER : undefined}
+              onClick={() => {
+                if (inCmd) return screen.leave();
+                onLive();
+                void screen.ask();
+              }}
+            >
+              {inCmd ? 'Đóng cmd' : 'Mở cmd'}
             </button>
           )}
           {!readOnly && again && (
@@ -508,15 +578,24 @@ export const Tile = memo(function Tile(props: Props) {
                 aria-live="off"
                 aria-label={`Chữ của ${face.name}`}
                 tabIndex={0}
-                onClick={() => {
+                onClick={(event) => {
+                  // What is pressed or marked in it keeps the caret.
+                  if ((event.target as Element).closest(OWN_PRESS)) return;
                   if (!job && window.getSelection()?.isCollapsed !== false) type();
                 }}
               >
                 <div>
                   {job ? (
-                    <Log id={orchestra.id} job={job} follow={follow} waits={face.waits} />
+                    <Log
+                      id={orchestra.id}
+                      job={job}
+                      follow={follow}
+                      waits={face.waits}
+                      engine={orchestra.engine}
+                      asks={!readOnly}
+                    />
                   ) : (
-                    <Talk orchestra={orchestra} />
+                    <Talk orchestra={orchestra} asks={!readOnly} />
                   )}
                   {!job && orchestra.state === 'running' && <Line text="✻ Đang làm…" tone="busy" />}
                   {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
@@ -526,9 +605,7 @@ export const Tile = memo(function Tile(props: Props) {
                   {screen.opening && (
                     <Line
                       text={
-                        orchestra.state === 'running'
-                          ? 'Xong lượt này sẽ mở cmd'
-                          : 'Đang mở cmd của Claude Code…'
+                        orchestra.state === 'running' ? OPENS_LATER : 'Đang mở cmd của Claude Code…'
                       }
                       tone="busy"
                     />

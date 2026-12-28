@@ -477,6 +477,38 @@
 .cv-tile [data-tone='tool'] {
   margin-top: 4px;
 }
+/* Pressed and scrolled also while the ground over the text takes the pointer. */
+.cv-tile-text :is(.cv-tile-more, .cv-out, .cv-out-note) {
+  position: relative;
+  z-index: 1;
+}
+.cv-tile-more {
+  min-height: 26px;
+  margin-left: 3ch;
+  padding: 0 1ch;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--color-accent);
+  font: inherit;
+}
+.cv-tile-more:hover {
+  background: var(--color-hover);
+}
+.cv-tile-text .cv-out-note {
+  margin-left: 4ch;
+}
+/* Less than a low tile shows, so its end and the button below it are reached. */
+.cv-tile-text .cv-out {
+  max-height: 200px;
+  margin: 4px 0 4px 2ch;
+  border: 1px solid var(--color-hairline);
+}
+.cv-tile[data-wide='true'] .cv-out {
+  max-height: 480px;
+}
+.cv-tile-tools .cv-tile-opens {
+  white-space: nowrap;
+}
 .cv-tile :is([data-tone='job-run'], [data-tone='busy']) {
   color: var(--color-accent);
 }

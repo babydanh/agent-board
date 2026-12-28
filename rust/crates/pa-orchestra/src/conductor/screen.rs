@@ -1,4 +1,4 @@
-//! The head's program in a terminal of the app instead of a hidden one; see [`crate::screen`].
+//! A program in a terminal of the app instead of a hidden one; see [`crate::screen`].
 
 use serde_json::Value;
 
@@ -8,7 +8,8 @@ use crate::wire::{ChatBody, Engine};
 
 /// How many times longer than a hidden program a screen the user looks at may rest.
 const LONGER: i64 = 10;
-const NO_SCREEN: &str = "Chỉ Tổng và các dự án của Tổng, chạy Claude Code, mới có cmd";
+const NO_SCREEN: &str = "Chỉ Tổng, dự án của Tổng và thợ, chạy Claude Code, mới có cmd";
+const ELSEWHERE: &str = "Thợ đang làm ở máy khác: đợi xong rồi mở cmd";
 
 /// Where a program shows itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,16 +28,19 @@ impl Conductor {
     /// # Errors
     /// This conductor has no screen.
     pub fn show_screen(&mut self) -> Result<Vec<Effect>, &'static str> {
-        // Another conductor starts subagents, which only a hidden program tells of.
-        let directs = self.is_lead() || (self.parent.is_some() && !self.is_worker());
-        if !directs || self.engine() != Engine::Claude {
+        // One that stands alone starts subagents, which only a hidden program tells of.
+        let below = self.is_lead() || self.parent.is_some();
+        if !below || self.engine() != Engine::Claude {
             return Err(NO_SCREEN);
+        }
+        if self.elsewhere.is_some() {
+            return Err(ELSEWHERE);
         }
         self.screen = true;
         self.touch();
         if self.process.is_none() {
-            // Without a free place it waits like a message does.
-            return Ok(if self.may_start() {
+            // With words that wait for a place it waits with them.
+            return Ok(if self.may_start() || !self.needs_place() {
                 self.spawn()
             } else {
                 Vec::new()
@@ -59,6 +63,11 @@ impl Conductor {
     /// A screen is wanted and none is there.
     pub(super) fn lacks_screen(&self) -> bool {
         self.screen && self.process.is_none()
+    }
+
+    /// The user wants to see its program, now or as soon as it rests.
+    pub(crate) fn wants_screen(&self) -> bool {
+        self.screen
     }
 
     /// Whether its program is seen in a terminal now.

@@ -163,6 +163,19 @@ fn a_cleared_conversation_is_followed_into_its_new_file() {
     assert_eq!(kinds(&follower.look(PID)), ["system:init", "screen:typed"]);
 }
 
+#[test]
+fn a_result_comes_with_all_the_file_says_of_it() {
+    let lab = Lab::new("result");
+    lab.note("s1", "busy");
+    let mut follower = lab.follower(false);
+    follower.look(PID);
+    let more = json!({ "stdout": "nhiều hơn", "persistedOutputPath": "/x" });
+    let entry = json!({ "type": "user", "toolUseResult": more, "message": { "role": "user",
+        "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "đầu" }] } });
+    lab.put("s1", &entry);
+    assert_eq!(follower.look(PID)[0]["tool_use_result"], more);
+}
+
 #[derive(Default)]
 struct Fake {
     written: Mutex<String>,

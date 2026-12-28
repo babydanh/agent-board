@@ -1,4 +1,4 @@
-//! The head's Claude Code in a terminal of the app: when it takes the place of the hidden program,
+//! A Claude Code in a terminal of the app: when it takes the place of the hidden program,
 //! what is read of it, and when it leaves.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -229,4 +229,110 @@ fn a_user_who_leaves_claude_code_leaves_no_error() {
     assert_eq!(c.exited(g, "", 9), NOTHING);
     let view = c.view();
     assert!(!view.screen && view.error.is_none(), "{view:?}");
+}
+
+/// A worker with work from its project under way in a hidden program.
+fn at_work(name: &str) -> (Conductor, u64) {
+    let mut c = Conductor::new("w1", name, "/tmp/pa-no-repository", 0);
+    c.make_worker("o1");
+    c.queue_work(
+        serde_json::from_value(json!({ "from": "o1", "job": "j1", "text": "Sửa" })).unwrap(),
+    );
+    let (_, effects) = c.next_work(1).unwrap();
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    let generation = *generation;
+    feed(&mut c, generation, &init());
+    (c, generation)
+}
+
+fn said(text: &str) -> Value {
+    json!({ "type": "assistant", "parent_tool_use_id": null,
+        "message": { "content": [{ "type": "text", "text": text }] } })
+}
+
+/// The number of the terminal among the effects.
+fn opened(effects: &[Effect]) -> u64 {
+    let screen = |effect: &Effect| match effect {
+        Effect::Screen { generation, .. } => Some(*generation),
+        _ => None,
+    };
+    effects.iter().find_map(screen).expect("a screen")
+}
+
+#[test]
+fn a_worker_at_rest_opens_its_own_cmd() {
+    let mut c = Conductor::new("w1", "Web", "C:/work", 0);
+    c.make_worker("o1");
+    let effects = c.show_screen().unwrap();
+    assert!(
+        matches!(effects[..], [Effect::Screen { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_worker_in_a_turn_opens_it_when_the_turn_is_over_and_its_report_goes_up() {
+    let (mut c, hidden) = at_work("Web");
+    assert_eq!(c.show_screen().unwrap(), NOTHING);
+    feed(&mut c, hidden, &said("Đã sửa xong"));
+    let effects = feed(&mut c, hidden, &over());
+    // One session, one program: the hidden one is told to go first.
+    assert_eq!(effects[0], Effect::Kill { generation: hidden });
+    opened(&effects);
+    let (_, report) = c.finished_work().unwrap();
+    assert!(report.unwrap().contains("Đã sửa xong"));
+}
+
+#[test]
+fn work_done_in_a_workers_cmd_is_reported_like_any_other() {
+    let mut c = Conductor::new("w1", "Web", "/tmp/pa-no-repository", 0);
+    c.make_worker("o1");
+    let g = opened(&c.show_screen().unwrap());
+    feed(&mut c, g, &screen("ready"));
+    c.queue_work(
+        serde_json::from_value(json!({ "from": "o1", "job": "j1", "text": "Sửa" })).unwrap(),
+    );
+    let (_, effects) = c.next_work(1).unwrap();
+    assert!(
+        matches!(&effects[..], [Effect::Write { generation, .. }] if *generation == g),
+        "{effects:?}"
+    );
+    feed(&mut c, g, &init());
+    feed(&mut c, g, &said("Đã sửa trong cmd"));
+    assert!(c.finished_work().is_none(), "its turn goes on");
+    feed(&mut c, g, &over());
+    assert!(c.finished_work().unwrap().1.unwrap().contains("trong cmd"));
+}
+
+/// It waits for the user like an open question does.
+#[test]
+fn a_cmd_at_rest_takes_no_place_and_needs_none() {
+    use pa_orchestra::conductor::seat;
+    let (busy, _) = at_work("Backend");
+    let mut web = Conductor::new("w2", "Web", "C:/work", 0);
+    web.make_worker("o1");
+    let mut third = Conductor::new("w3", "App", "C:/work", 0);
+    third.make_worker("o1");
+    let mut all = vec![busy, web, third];
+    seat(&mut all, 1, 2);
+    let g = opened(&all[1].show_screen().unwrap());
+    feed(&mut all[1], g, &screen("ready"));
+    // Two places: the third gets the free one though the screen stands.
+    seat(&mut all, 2, 3);
+    let effects = all[2].send("Làm", None, 4).unwrap();
+    assert!(matches!(effects[0], Effect::Spawn { .. }), "{effects:?}");
+    // Words that wait for a place still wait for it.
+    let mut fourth = Conductor::new("w4", "Soát", "C:/work", 0);
+    fourth.make_worker("o1");
+    all.push(fourth);
+    seat(&mut all, 2, 5);
+    assert_eq!(all[3].send("Làm", None, 6).unwrap(), NOTHING);
+    assert_eq!(all[3].show_screen().unwrap(), NOTHING);
+    // In a turn it holds one again.
+    feed(&mut all[1], g, &init());
+    assert_eq!(seat(&mut all, 3, 7), []);
+    feed(&mut all[1], g, &over());
+    opened(&seat(&mut all, 3, 8)[0].1);
 }

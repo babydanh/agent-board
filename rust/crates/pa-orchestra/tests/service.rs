@@ -2633,3 +2633,171 @@ async fn a_checker_is_told_the_branch_of_work_done_beside() {
     .await;
     lab.end().await;
 }
+
+/// A Claude Code in a terminal, as far as the app can see it: what it notes in its config folder.
+#[derive(Debug)]
+struct FakeCmd {
+    /// The config folder, the folder it runs in and its session.
+    account: PathBuf,
+    folder: String,
+    session: String,
+    args: Vec<String>,
+    typed: Mutex<String>,
+    ended: AtomicBool,
+}
+
+impl FakeCmd {
+    const PID: u32 = 7;
+
+    fn note(&self, status: &str) {
+        let folder = self.account.join("sessions");
+        std::fs::create_dir_all(&folder).unwrap();
+        let note = json!({ "pid": Self::PID, "sessionId": self.session, "status": status });
+        std::fs::write(folder.join("7.json"), note.to_string()).unwrap();
+    }
+
+    /// One command, and the words after it.
+    fn work(&self, text: &str) {
+        use std::io::Write as _;
+        self.note("busy");
+        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        let name: String = self.folder.chars().map(plain).collect();
+        let folder = self.account.join("projects").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let call = json!({ "type": "tool_use", "id": "t1", "name": "Bash",
+            "input": { "command": "cargo test" } });
+        let result = json!({ "type": "tool_result", "tool_use_id": "t1", "content": "đạt" });
+        let said = json!({ "type": "text", "text": "Đã làm: sửa trong cmd\nĐã kiểm: đạt\nCòn lại: không" });
+        let line = |role: &str, content: Value| json!({ "type": role, "message": { "role": role, "content": content } });
+        let file = folder.join(format!("{}.jsonl", self.session));
+        let mut file = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap();
+        for entry in [
+            line("user", json!(text)),
+            line("assistant", json!([call])),
+            line("user", json!([result])),
+            line("assistant", json!([said])),
+        ] {
+            writeln!(file, "{entry}").unwrap();
+        }
+        self.note("idle");
+    }
+}
+
+impl pa_orchestra::screen::Screen for FakeCmd {
+    fn pid(&self) -> u32 {
+        Self::PID
+    }
+    fn write(&self, text: &str) {
+        let mut typed = self.typed.lock().unwrap();
+        typed.push_str(text);
+        let sent = typed.strip_suffix('\r').map(|text| {
+            let text = text.trim_start_matches("\u{1b}[200~");
+            text.trim_end_matches("\u{1b}[201~").to_owned()
+        });
+        if let Some(text) = sent {
+            typed.clear();
+            self.work(&text);
+        }
+    }
+    fn is_typing(&self) -> bool {
+        false
+    }
+    fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+    fn close(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The terminals that were opened.
+#[derive(Debug, Default)]
+struct Opened(Mutex<Vec<Arc<FakeCmd>>>);
+
+impl pa_orchestra::screen::Screens for Opened {
+    fn open<'a>(
+        &'a self,
+        _conductor: &'a str,
+        start: pa_orchestra::screen::Start,
+    ) -> pa_orchestra::screen::Opening<'a> {
+        let home = start
+            .env
+            .iter()
+            .find(|(name, _)| name == "CLAUDE_CONFIG_DIR");
+        let args = json!(start.args);
+        let cmd = Arc::new(FakeCmd {
+            account: PathBuf::from(&home.unwrap().1),
+            folder: start.folder,
+            session: value_after(&args, "--resume").unwrap().clone(),
+            args: start.args,
+            typed: Mutex::default(),
+            ended: AtomicBool::new(false),
+        });
+        cmd.note("idle");
+        self.0.lock().unwrap().push(Arc::clone(&cmd));
+        Box::pin(async move { Ok(cmd as _) })
+    }
+}
+
+/// The cmd asked for in the middle of a turn comes after it. Work done in it is reported and
+/// traced like any other, and the end of the work, which sends a worker home, leaves it open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workers_cmd_opens_after_its_turn_and_work_in_it_is_reported() {
+    let lab = Lab::new(LONG).await;
+    let account = lab.root.join("claude-work");
+    std::fs::create_dir(&account).unwrap();
+    let list = json!([{ "name": "Công ty", "dir": account }]);
+    let file = lab.root.join("home").join("orchestra-accounts.json");
+    std::fs::write(file, list.to_string()).unwrap();
+    lab.service.choose_account("o1", Some("Công ty")).unwrap();
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let opened = Arc::new(Opened::default());
+    lab.service.keep_screens(Arc::clone(&opened) as _);
+    lab.tell("o1", planning("Web", "ASK git push")).await;
+    lab.press("o1").await;
+    let asks = |all: &[Orchestra]| workers(all).iter().any(|w| w.ask.is_some());
+    let all = lab.all("the question", asks).await;
+    let worker = workers(&all)[0];
+    let (id, ask) = (worker.id.clone(), worker.ask.clone().unwrap());
+    let screen = Command::Screen {
+        id: id.clone(),
+        on: true,
+    };
+    lab.run(screen).await.unwrap();
+    assert_eq!(opened.0.lock().unwrap().len(), 0, "its turn goes on");
+    let answer = Command::Answer {
+        id: id.clone(),
+        ask_id: ask.id,
+        values: vec!["allow".to_owned()],
+    };
+    lab.run(answer).await.unwrap();
+    let over = |all: &[Orchestra]| {
+        let giver = all.iter().find(|o| o.id == "o1").unwrap();
+        giver.jobs.iter().all(|job| job.ended_at.is_some())
+    };
+    lab.all("the end of the first work", over).await;
+
+    lab.tell("o1", planning("Web", "Làm trong cmd")).await;
+    lab.press("o1").await;
+    let told = |all: &[Orchestra]| reported(all, "o1", "sửa trong cmd");
+    lab.all("the report from the cmd", told).await;
+    let list = serde_json::from_value(json!({ "id": "o1", "owner": id })).unwrap();
+    let ran = lab.service.trace_list(list).await.unwrap().items;
+    let ran: Vec<_> = ran
+        .iter()
+        .map(|one| (one.what.as_str(), one.exit))
+        .collect();
+    assert_eq!(ran, [("cargo test", Some(0))]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let cmds = opened.0.lock().unwrap().clone();
+    assert_eq!(cmds.len(), 1, "the same one all along");
+    let narrow = |arg: &String| arg == "--setting-sources";
+    assert!(cmds[0].args.iter().any(narrow), "{:?}", cmds[0].args);
+    assert!(!cmds[0].ended.load(Ordering::Relaxed), "it stays open");
+    lab.end().await;
+    assert!(cmds[0].ended.load(Ordering::Relaxed));
+}

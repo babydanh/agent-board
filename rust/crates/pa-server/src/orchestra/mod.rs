@@ -32,6 +32,7 @@ mod sessions;
 mod share;
 mod terminal;
 mod tools;
+mod trace;
 mod tree;
 mod usage;
 mod voice;
@@ -68,7 +69,7 @@ use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 
 /// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
-const FEATURES: [Spec; 20] = [
+const FEATURES: [Spec; 21] = [
     accounts::SPEC,
     changes::SPEC,
     defaults::SPEC,
@@ -87,6 +88,7 @@ const FEATURES: [Spec; 20] = [
     share::SPEC,
     terminal::SPEC,
     tools::SPEC,
+    trace::SPEC,
     usage::SPEC,
     voice::SPEC,
 ];

@@ -210,9 +210,10 @@ impl Follower {
         match kind {
             "assistant" => Some(json!({ "type": kind, "parent_tool_use_id": null,
                 "error": entry["error"], "message": message })),
-            "user" if results => {
-                Some(json!({ "type": kind, "parent_tool_use_id": null, "message": message }))
-            }
+            "user" if results => Some(
+                json!({ "type": kind, "parent_tool_use_id": null, "message": message,
+                    "tool_use_result": entry["toolUseResult"] }),
+            ),
             "user" => {
                 let text = words_of(&message["content"]);
                 // Commands, their output and notices are put in as tags.

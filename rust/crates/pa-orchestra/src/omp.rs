@@ -351,9 +351,14 @@ fn on_message(frame: &Value, parent: &Value, turned: &mut Turned) {
         ),
         _ => return,
     };
-    turned.events.push(
-        json!({ "type": kind, "parent_tool_use_id": parent, "message": { "content": content } }),
-    );
+    let mut event =
+        json!({ "type": kind, "parent_tool_use_id": parent, "message": { "content": content } });
+    // Answered before it has run, in Claude Code's words.
+    if message["details"]["async"]["state"] == "running" {
+        let job = &message["details"]["async"]["jobId"];
+        event["tool_use_result"] = json!({ "backgroundTaskId": job });
+    }
+    turned.events.push(event);
 }
 
 fn init(session: &Value) -> Value {

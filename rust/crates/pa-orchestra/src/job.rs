@@ -187,6 +187,11 @@ impl Entry {
     }
 
     pub fn log(&mut self, kind: LogKind, text: &str, now: i64) {
+        self.log_traced(kind, text, now, None);
+    }
+
+    /// The same for a call or its result, which the trace keeps whole under `trace`.
+    pub fn log_traced(&mut self, kind: LogKind, text: &str, now: i64, trace: Option<String>) {
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -200,7 +205,7 @@ impl Entry {
             at: now,
             kind,
             text: clip(text, MAX_LINE_BYTES),
-            trace: None,
+            trace,
         });
         if self.wire.tail.len() == TAIL_LINES {
             self.wire.tail.remove(0);
@@ -232,8 +237,8 @@ pub fn clip(text: &str, max: usize) -> String {
     format!("{}{MARK}", &text[..end])
 }
 
-/// What a tool call does, in one line.
-pub fn tool_line(name: &str, input: &Value) -> String {
+/// The part of a call's input that tells what it does.
+pub fn what_of(input: &Value) -> Option<&str> {
     const TELLING: [&str; 8] = [
         "command",
         "file_path",
@@ -244,8 +249,12 @@ pub fn tool_line(name: &str, input: &Value) -> String {
         "description",
         "path",
     ];
-    let what = TELLING.iter().find_map(|key| input[*key].as_str());
-    match (name, what) {
+    TELLING.iter().find_map(|key| input[*key].as_str())
+}
+
+/// What a tool call does, in one line.
+pub fn tool_line(name: &str, input: &Value) -> String {
+    match (name, what_of(input)) {
         ("Bash" | "PowerShell", Some(command)) => command.to_owned(),
         (_, Some(what)) => format!("{name} {}", file_name(what)),
         (_, None) => name.to_owned(),

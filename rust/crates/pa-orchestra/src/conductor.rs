@@ -37,6 +37,7 @@ pub use assign::{Work, heavy_waits};
 pub use places::hand_out;
 mod screen;
 mod seats;
+mod traced;
 pub(crate) use seats::places_held;
 pub use seats::{refuse_busy, seat};
 mod history;
@@ -79,6 +80,8 @@ const FORGOTTEN: &str = "Không mở lại được phiên cũ: phiên mới nà
     nói. Kiểm lại trước khi tin vào trí nhớ của nó.";
 const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
+/// A child nobody gave a title.
+const NAMELESS: &str = "Việc phụ";
 const NO_JOB: &str = "Không thấy việc này";
 const TOO_MANY: &str = "Đang chờ quá nhiều tin, thử lại sau";
 const ANSWERED: &str = "Câu hỏi này đã xong";
@@ -294,8 +297,8 @@ pub struct Conductor {
     owners: HashMap<String, String>,
     /// Edits the conductor itself asked for, by tool use: its subagents' are not among them.
     own_edits: HashSet<String>,
-    /// Its own tool calls that have not come back.
-    own_calls: HashSet<String>,
+    /// The tool calls that have not come back, and what goes into the trace.
+    traced: traced::Traced,
     /// The newest of them and what came back.
     steps: VecDeque<LogLine>,
     /// Jobs that ended since the last start, and what the last start followed.
@@ -852,7 +855,7 @@ impl Conductor {
             asks: VecDeque::new(),
             owners: HashMap::new(),
             own_edits: HashSet::new(),
-            own_calls: HashSet::new(),
+            traced: traced::Traced::default(),
             steps: VecDeque::new(),
             ended: Vec::new(),
             follows: Vec::new(),
@@ -1591,7 +1594,7 @@ impl Conductor {
         self.asks.clear();
         self.owners.clear();
         self.own_edits.clear();
-        self.own_calls.clear();
+        self.trace_cut_off(now);
         self.places.release();
         let planned = self.consent.pending().is_some();
         for at in 0..self.jobs.len() {
@@ -1809,11 +1812,7 @@ impl Conductor {
 
     fn on_started(&mut self, event: &Value, now: i64) {
         let title = job::title_of(event["description"].as_str().unwrap_or(""));
-        let title = if title.is_empty() {
-            "Việc phụ"
-        } else {
-            &title
-        };
+        let title = if title.is_empty() { NAMELESS } else { &title };
         let task = event["task_id"].as_str();
         let planned = |job: &Entry| job.wire.state == JobState::Wait && job.wire.title == title;
         if !self.ended.is_empty() {
@@ -1947,16 +1946,13 @@ impl Conductor {
         if matches!(name, "Agent" | "Task") {
             return;
         }
-        if let Some(id) = block["id"].as_str()
-            && self.own_calls.len() < MAX_OWNERS
-        {
-            self.own_calls.insert(id.to_owned());
-        }
-        self.step(LogKind::Tool, &job::tool_line(name, &block["input"]), now);
+        let trace = self.trace_call(block, None, now);
+        let line = job::tool_line(name, &block["input"]);
+        self.step(LogKind::Tool, &line, now, trace);
     }
 
     /// Keeps one step, its long output cut to the first lines.
-    fn step(&mut self, kind: LogKind, text: &str, now: i64) {
+    fn step(&mut self, kind: LogKind, text: &str, now: i64, trace: Option<String>) {
         let mut lines = text.trim().lines();
         let kept: Vec<&str> = lines.by_ref().take(STEP_LINES).collect();
         if kept.is_empty() {
@@ -1977,7 +1973,7 @@ impl Conductor {
             at: now,
             kind,
             text,
-            trace: None,
+            trace,
         });
         self.touch();
     }
@@ -2044,6 +2040,9 @@ impl Conductor {
             {
                 self.owners.insert(id.to_owned(), parent.to_owned());
             }
+            let trace = (block["type"] == "tool_use")
+                .then(|| self.trace_call(block, Some((event, at)), now))
+                .flatten();
             let Some(at) = at else { continue };
             if let Some(model) = event["message"]["model"].as_str() {
                 self.jobs[at]
@@ -2058,7 +2057,7 @@ impl Conductor {
                 Some("tool_use") => {
                     let name = block["name"].as_str().unwrap_or("?");
                     let line = job::tool_line(name, &block["input"]);
-                    self.jobs[at].log(LogKind::Tool, &line, now);
+                    self.jobs[at].log_traced(LogKind::Tool, &line, now, trace);
                 }
                 _ => {}
             }
@@ -2074,8 +2073,12 @@ impl Conductor {
             };
             self.owners.remove(id);
             self.own_edits.remove(id);
-            if self.own_calls.remove(id) {
-                self.step(LogKind::Result, &job::result_text(&block["content"]), now);
+            let call = self.traced.take(id);
+            let own = call.as_ref().is_some_and(|call| call.own);
+            let trace = call.map(|call| self.trace_result(call, event, block, now));
+            if own {
+                let text = job::result_text(&block["content"]);
+                self.step(LogKind::Result, &text, now, trace.clone());
             }
             if block["is_error"] == true {
                 self.places.failed(id);
@@ -2092,7 +2095,7 @@ impl Conductor {
             }
             if let Some(at) = owner {
                 let text = job::result_text(&block["content"]);
-                self.jobs[at].log(LogKind::Result, &text, now);
+                self.jobs[at].log_traced(LogKind::Result, &text, now, trace);
                 self.touch();
             }
             if let Some(at) = self.job_named(None, Some(id))

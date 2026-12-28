@@ -1,5 +1,5 @@
 /**
- * TileCmd: the conductor's Claude Code itself, in its tile on the canvas. One types right in it.
+ * TileCmd: the Claude Code of a conductor or a worker itself, in its tile on the canvas. One types right in it.
  */
 
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
@@ -27,8 +27,11 @@ export function TileCmd({ id, name }: Props) {
     void import('../../orchestra/terminal/screen.js').then(({ openScreen }) => {
       if (gone) return;
       const events = { onFound: () => {}, onOver: setOver };
-      // It took the place of the box that was typed in; elsewhere the caret stays where it is.
-      const focus = document.activeElement === document.body;
+      // It took the place of the box that was typed in, or its button was just pressed; elsewhere
+      // the caret stays where it is.
+      const at = document.activeElement;
+      const opener = screen.closest('.cv-tile')?.querySelector('.cv-tile-opens');
+      const focus = at === document.body || (at !== null && at === opener);
       close = openScreen(screen, client, id, events, { focus, own: true });
     });
     const release = reportUnscaled(screen);
