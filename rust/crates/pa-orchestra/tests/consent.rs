@@ -1176,3 +1176,14 @@ fn a_plan_that_could_not_be_sent_says_why_on_its_cards_once() {
     c.remote(&seen, 11_000);
     assert_eq!(c.tick(20_000, 60_000), [], "told once");
 }
+
+#[test]
+fn with_the_question_off_nobody_is_told_to_press() {
+    let (mut c, _) = planned();
+    assert!(!c.brief().0.contains("starts by itself"));
+    c.set_ask_plan(false);
+    assert!(c.brief().0.contains("starts by itself"));
+    let plan = c.plan_to_press().expect("the app presses it");
+    let told = written(&c.approve(&plan.plan_id, &[], 3).unwrap());
+    assert!(!told.contains("bấm"), "{told}");
+}

@@ -419,7 +419,12 @@ impl Conductor {
         // Added to, not replaced: a part asked for again while the plan waited is in there.
         let titles = titles.map(|part| part.title.clone());
         self.consent.approved.extend(titles);
-        let mut words = "Người dùng đã bấm Chạy.".to_owned();
+        let pressed = if self.consent.ask {
+            "Người dùng đã bấm Chạy."
+        } else {
+            "App đã tự cho kế hoạch chạy."
+        };
+        let mut words = pressed.to_owned();
         if !here.is_empty() {
             words = [
                 &words,

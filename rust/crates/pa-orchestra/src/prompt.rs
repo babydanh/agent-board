@@ -85,6 +85,13 @@ to give in \"to\" and its folder";
 pub const FORBIDDEN: &str = "# The user forbids this. Only the user changes it; it holds over everything \
 else. Copy it word for word into every Agent prompt and every task you give below.";
 
+/// Added while the user does not want to be asked before a plan runs.
+pub const BY_ITSELF: &str = "
+- The user turned the question before a plan off: every plan starts by itself as soon as your turn \
+ends, here or elsewhere. Print it all the same, but never tell the user to press, to approve or to \
+wait for a press: say in one line what starts now.
+";
+
 /// Added for a project's conductor below the head: its work goes to lasting workers.
 pub const WITH_WORKERS: &str = "
 - You have lasting workers instead of subagents: never call Agent. In the plan give every part a \

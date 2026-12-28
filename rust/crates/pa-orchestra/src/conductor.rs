@@ -608,6 +608,14 @@ impl Conductor {
     /// The system prompt of its program, and the tools it does not get.
     #[must_use]
     pub fn brief(&self) -> (String, Option<&'static str>) {
+        let (mut words, denied) = self.brief_of_role();
+        if !self.is_worker() && !self.consent.asks() {
+            words += prompt::BY_ITSELF;
+        }
+        (words, denied)
+    }
+
+    fn brief_of_role(&self) -> (String, Option<&'static str>) {
         match self.role {
             Some(Role::Lead) => (prompt::HEAD.to_owned(), Some(HEAD_DENIED)),
             Some(Role::Worker) => {
