@@ -153,6 +153,8 @@ export interface OrchestraApp {
 }
 
 export interface Orchestra {
+  /** Its Claude Code runs in a terminal of the app: 'terminal.list' with `screen` names it. */
+  screen?: boolean;
   /** Tokens in the conversation, as the last answer counted them. */
   context?: number;
   id: string;
@@ -251,6 +253,8 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'send'; id: string; text: string; jobId?: string }
   | { type: 'answer'; id: string; askId: string; values: string[] }
   | { type: 'stop'; id: string }
+  /** The user looks at the head's own Claude Code and types there (`on`), or no longer. */
+  | { type: 'screen'; id: string; on: boolean }
   /** Stops one job; the others go on. It ends as 'stopped'. */
   | { type: 'stopJob'; id: string; jobId: string }
   /** Asks the conductor to go on with a stopped or failed job, from its last commit. */
@@ -663,9 +667,12 @@ export interface OrchestraRequests {
   'tools.list': { params: { id: string }; reply: { servers: string[] } };
   /** Without 'tools', every server; empty, none but the Board's. Refused while it works. */
   'tools.choose': { params: { id: string; tools?: string[] }; reply: null };
-  /** With 'jobId', the shells of that job; without it, only those of the conductor. */
+  /**
+   * With 'jobId', the shells of that job; without it, only those of the conductor. With 'screen',
+   * the conductor's own Claude Code instead.
+   */
   'terminal.list': {
-    params: { id: string; jobId?: string };
+    params: { id: string; jobId?: string; screen?: boolean };
     reply: { terminals: OrchestraTerminal[] };
   };
   /** With 'jobId', in the worktree of that job, on the machine it runs on. */

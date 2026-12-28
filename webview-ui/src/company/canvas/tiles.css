@@ -511,6 +511,9 @@
 .cv-tile[data-terminal='true'] .cv-tile-body {
   flex: 0 1 auto;
 }
+.cv-tile[data-screen='true'] .cv-tile-body {
+  flex: 1;
+}
 .cv-tile-say[data-prompt='true'] {
   flex: 1 0 34px;
   align-content: flex-start;

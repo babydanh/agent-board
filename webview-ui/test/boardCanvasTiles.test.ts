@@ -109,6 +109,7 @@ describe('what a terminal shows', () => {
     readOnly = false,
     folded = false,
     framed = false,
+    live = false,
   ) => {
     const item = conductorItem(orchestra, null);
     const child = item.children[0];
@@ -120,6 +121,8 @@ describe('what a terminal shows', () => {
       readOnly,
       folded,
       framed,
+      live,
+      onLive: () => {},
       onFold: () => {},
       follow: false,
       onOpen: () => {},
@@ -139,6 +142,30 @@ describe('what a terminal shows', () => {
     expect(html).toContain('data-prompt="true"');
     expect(html).toContain('placeholder="Giao việc…"');
     expect(show(conductor())).toContain('placeholder="Nhắn…"');
+  });
+  it('TC-SCREEN-01 is Claude Code itself for the head one types in, and only for that one', () => {
+    const head = conductor({ role: 'lead', screen: true });
+    const cmd = (one: Orchestra, live: boolean, folded = false, readOnly = false) =>
+      show(one, undefined, readOnly, folded, false, live);
+    const html = cmd(head, true);
+    expect(html).toContain('aria-label="cmd của Bán hàng"');
+    // One types in it: no second box below.
+    expect(html).not.toContain('aria-label="Nhắn');
+    expect(cmd(conductor({ parent: 'o9', screen: true }), true)).toContain('cmd của');
+    const drawn = [
+      cmd(head, false),
+      cmd(head, true, true),
+      cmd(head, true, false, true),
+      cmd(conductor({ role: 'lead' }), true),
+      cmd(conductor({ screen: true }), true),
+      cmd(conductor({ role: 'worker', parent: 'o9', screen: true }), true),
+    ];
+    for (const one of drawn) expect(one).not.toContain('cmd của');
+  });
+  it('TC-SCREEN-03 says that Claude Code asks there when one looks elsewhere', () => {
+    const asking = conductor({ role: 'lead', screen: true, state: 'asking' });
+    expect(show(asking)).toContain('Đang hỏi trong cmd');
+    expect(show(conductor({ role: 'lead', state: 'asking' }))).not.toContain('Đang hỏi trong cmd');
   });
   it('leaves the face and the name to the frame around it', () => {
     const html = show(conductor({ chat: [], jobs: [] }), undefined, false, false, true);

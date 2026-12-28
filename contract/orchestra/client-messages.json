@@ -65,5 +65,6 @@
   {"commandId": "k13r", "type": "rules", "id": "o1", "text": "để yên thư mục X"},
   {"commandId": "k13", "type": "create", "name": "Sơn Ca", "folder": "C:/work/shop", "model": "sonnet", "mode": "cloud"},
   {"commandId": "k14", "type": "dropPlan", "id": "o1", "planId": "p1"},
-  {"commandId": "k15", "type": "dropPart", "id": "o1", "planId": "p1", "jobId": "j3"}
+  {"commandId": "k15", "type": "dropPart", "id": "o1", "planId": "p1", "jobId": "j3"},
+  {"commandId": "k16", "type": "screen", "id": "o1", "on": true}
 ]

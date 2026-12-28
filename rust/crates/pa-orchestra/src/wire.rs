@@ -380,6 +380,9 @@ pub struct Orchestra {
     /// A message waits for one of the places of the programs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
+    /// Its Claude Code runs in a terminal of the app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen: bool,
     /// A question from the conductor itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,
@@ -619,6 +622,13 @@ pub enum Command {
     Stop {
         /// The conductor.
         id: String,
+    },
+    /// The user looks at the conductor's own Claude Code and types there, or no longer.
+    Screen {
+        /// The conductor.
+        id: String,
+        /// Whether it is wanted.
+        on: bool,
     },
     /// Stops one job; the others go on.
     StopJob {

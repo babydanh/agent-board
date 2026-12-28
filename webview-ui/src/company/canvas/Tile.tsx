@@ -64,6 +64,9 @@ interface Props {
   onFold: () => void;
   /** Its log is read as it is written. */
   follow: boolean;
+  /** It is the one typed in last: the head's shows its Claude Code itself. */
+  live: boolean;
+  onLive: () => void;
   onOpen: (face: CanvasFace) => void;
   onHalt: () => void;
   /** Opens or closes the branch below a project. */
@@ -269,6 +272,7 @@ function Where({
 function sameTile(a: Props, b: Props): boolean {
   const still = {
     onFold: null,
+    onLive: null,
     onOpen: null,
     onHalt: null,
     onToggle: null,
@@ -278,9 +282,38 @@ function sameTile(a: Props, b: Props): boolean {
   return sameValue({ ...a, ...still }, { ...b, ...still });
 }
 
+/**
+ * Whether the tile shows the head's own Claude Code, and how it is asked for. Only one tile does:
+ * each takes as much memory as a Claude Code.
+ */
+function useScreen(orchestra: Orchestra, live: boolean) {
+  const client = useClient();
+  const { id } = orchestra;
+  const draft = useOrchestra((state) => state.drafts[draftKey(id)]?.text ?? '');
+  const [asked, setAsked] = useState(false);
+  const [refused, setRefused] = useState('');
+  useEffect(() => {
+    if (!live) return;
+    return () => {
+      setAsked(false);
+      void client.send({ type: 'screen', id, on: false });
+    };
+  }, [client, id, live]);
+  const ask = async () => {
+    setAsked(true);
+    const answer = await client.send({ type: 'screen', id, on: true });
+    setRefused(answer.ok ? '' : answer.message);
+    if (!answer.ok) setAsked(false);
+  };
+  // What is being written in the box is finished there.
+  const seen = live && orchestra.screen === true && draft === '';
+  const opening = live && asked && !orchestra.screen && !orchestra.error;
+  return { seen, opening, refused, ask };
+}
+
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
-  const { folded, framed, onFold } = props;
+  const { folded, framed, onFold, live, onLive } = props;
   const { job } = face;
   const root = useRef<HTMLElement>(null);
   const [picked, setPicked] = useState<'cmd' | 'talk'>();
@@ -294,6 +327,17 @@ export const Tile = memo(function Tile(props: Props) {
   // is typed in its tile goes to the conductor. The shell of its folder is in the panel.
   const shells = job !== undefined && !readOnly;
   const view = shells ? (picked ?? 'talk') : 'talk';
+  // One that starts subagents of its own has none, nor has a worker.
+  const directs =
+    orchestra.role === 'lead' || (orchestra.parent !== undefined && orchestra.role !== 'worker');
+  const hasScreen = !job && !readOnly && directs && (orchestra.engine ?? 'claude') === 'claude';
+  const screen = useScreen(orchestra, hasScreen && live && !folded);
+  const asksThere =
+    hasScreen &&
+    orchestra.screen === true &&
+    orchestra.state === 'asking' &&
+    !orchestra.ask &&
+    !orchestra.plan;
   const type = () => root.current?.querySelector<HTMLElement>(TYPES_IN)?.focus();
   // Anywhere on it takes hold of it; the one typed in is held by its bar, its text is marked.
   const press = (event: PointerEvent) => {
@@ -317,6 +361,12 @@ export const Tile = memo(function Tile(props: Props) {
       data-terminal={!job}
       style={style}
       onPointerDown={press}
+      onFocus={(event) => {
+        if (!event.target.matches(TYPES_IN)) return;
+        onLive();
+        if (hasScreen) void screen.ask();
+      }}
+      data-screen={screen.seen}
       aria-label={[face.name, face.stateLabel].join(', ')}
       data-mood={face.mood}
       data-head={face.head}
@@ -392,8 +442,8 @@ export const Tile = memo(function Tile(props: Props) {
       {!folded && (
         <>
           <div className="cv-tile-body">
-            {view === 'cmd' ? (
-              <TileCmd id={orchestra.id} jobId={job?.id} name={face.name} />
+            {view === 'cmd' || screen.seen ? (
+              <TileCmd id={orchestra.id} jobId={job?.id} name={face.name} own={screen.seen} />
             ) : (
               // Newest at the bottom, and it stays there as lines come. Not read out: many print.
               <div
@@ -414,6 +464,19 @@ export const Tile = memo(function Tile(props: Props) {
                   )}
                   {!job && orchestra.state === 'running' && <Line text="✻ Đang làm…" tone="busy" />}
                   {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
+                  {asksThere && (
+                    <Line text="Đang hỏi trong cmd: bấm vào đây để trả lời" tone="error" />
+                  )}
+                  {screen.opening && (
+                    <Line
+                      text={
+                        orchestra.state === 'running'
+                          ? 'Xong lượt này sẽ mở cmd'
+                          : 'Đang mở cmd của Claude Code…'
+                      }
+                      tone="busy"
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -421,12 +484,12 @@ export const Tile = memo(function Tile(props: Props) {
             <div className="cv-tile-cover" />
           </div>
           {job && <Proof job={job} />}
-          {trouble && (
+          {(trouble || screen.refused) && (
             <p className="cv-tile-trouble" role="alert">
-              {trouble}
+              {trouble || screen.refused}
             </p>
           )}
-          {!readOnly && (
+          {!readOnly && (!screen.seen || orchestra.ask) && (
             <Foot
               orchestra={orchestra}
               job={job}

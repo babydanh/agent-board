@@ -1,0 +1,136 @@
+//! The head's program in a terminal of the app instead of a hidden one; see [`crate::screen`].
+
+use serde_json::Value;
+
+use super::{Conductor, Effect};
+use crate::job::clip;
+use crate::wire::{ChatBody, Engine};
+
+/// How many times longer than a hidden program a screen the user looks at may rest.
+const LONGER: i64 = 10;
+const NO_SCREEN: &str = "Chỉ Tổng và các dự án của Tổng, chạy Claude Code, mới có cmd";
+
+/// Where a program shows itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// Nowhere: it is spoken to over its streams.
+    Hidden,
+    /// In a terminal that has nothing to see yet.
+    Opening,
+    /// In a terminal.
+    Screen,
+}
+
+impl Conductor {
+    /// The user wants to see and type in its Claude Code. It opens once the hidden one rests.
+    ///
+    /// # Errors
+    /// This conductor has no screen.
+    pub fn show_screen(&mut self) -> Result<Vec<Effect>, &'static str> {
+        // Another conductor starts subagents, which only a hidden program tells of.
+        let directs = self.is_lead() || (self.parent.is_some() && !self.is_worker());
+        if !directs || self.engine() != Engine::Claude {
+            return Err(NO_SCREEN);
+        }
+        self.screen = true;
+        self.touch();
+        if self.process.is_none() {
+            // Without a free place it waits like a message does.
+            return Ok(if self.may_spawn {
+                self.spawn()
+            } else {
+                Vec::new()
+            });
+        }
+        Ok(self.swap_hidden())
+    }
+
+    /// The user looks elsewhere: the screen stays a moment, or until its turn is over.
+    pub fn hide_screen(&mut self, now: i64) {
+        self.screen = false;
+        if let Some(process) = &mut self.process
+            && process.shown != Shown::Hidden
+        {
+            process.since = process.since.max(now);
+        }
+        self.touch();
+    }
+
+    /// A screen is wanted and none is there.
+    pub(super) fn lacks_screen(&self) -> bool {
+        self.screen && self.process.is_none()
+    }
+
+    /// Whether its program is seen in a terminal now.
+    pub(super) fn is_shown(&self) -> bool {
+        let shown = |p: &super::Process| p.shown == Shown::Screen && !p.closing;
+        self.process.as_ref().is_some_and(shown)
+    }
+
+    pub(super) fn has_screen(&self) -> bool {
+        let screen = |p: &super::Process| p.shown != Shown::Hidden;
+        self.process.as_ref().is_some_and(screen)
+    }
+
+    /// How long its program may rest.
+    pub(super) fn patience(&self, idle_ms: i64) -> i64 {
+        if self.screen && self.has_screen() {
+            idle_ms.saturating_mul(LONGER)
+        } else {
+            idle_ms
+        }
+    }
+
+    /// Puts the wanted screen in the place of a hidden program that rests.
+    pub(super) fn swap_hidden(&mut self) -> Vec<Effect> {
+        let resting = !self.keeps_process() && !self.noting.asked;
+        let hidden = self.process.take_if(|p| {
+            let free = !p.closing && p.commands.is_empty();
+            self.screen && resting && free && p.shown == Shown::Hidden
+        });
+        let Some(process) = hidden else {
+            return Vec::new();
+        };
+        let generation = process.generation;
+        let mut effects = vec![Effect::Kill { generation }];
+        effects.extend(self.spawn());
+        effects
+    }
+
+    /// What the app itself tells of a screen.
+    pub(super) fn on_screen(&mut self, event: &Value, now: i64) {
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        match event["subtype"].as_str() {
+            Some("ready") => {
+                process.shown = Shown::Screen;
+                process.since = now;
+                self.touch();
+            }
+            Some("typing") => process.since = now,
+            Some(subtype @ ("asks" | "answered")) => {
+                process.asks_there = subtype == "asks";
+                self.touch();
+            }
+            Some("session") if event["session_id"].as_str() != self.session.as_deref() => {
+                // Cleared there. The new one has no file until its first turn names it.
+                if self.session.take().is_some() {
+                    self.context = None;
+                    self.changed();
+                }
+            }
+            Some("typed") => {
+                let jobs = self.jobs.iter().any(|job| job.wire.state.is_active());
+                if !jobs {
+                    self.start_turn();
+                }
+                self.error = None;
+                self.signed_out = false;
+                let text = clip(event["text"].as_str().unwrap_or(""), super::MAX_CHAT_BYTES);
+                self.say(ChatBody::User { text }, now);
+            }
+            _ => {}
+        }
+    }
+}

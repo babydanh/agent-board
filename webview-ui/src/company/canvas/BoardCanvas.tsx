@@ -479,6 +479,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
   }, [chosen, width, height, placed]);
 
   const [focused, setFocused] = useState<string | null>(null);
+  const [live, setLive] = useState<string | null>(null);
   const groupAt = (box: Box): CSSProperties => ({
     left: box.x,
     top: box.y,
@@ -529,6 +530,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
           readOnly={props.readOnly}
           follow={job !== undefined && followed.has(draftKey(conductor.id, job.id))}
           folded={moved[item.key]?.folded === true}
+          live={live === item.key}
+          onLive={() => setLive(item.key)}
           framed={layout.frames.some((one) => one.lead === item.key)}
           onFold={() => {
             const all = places.current;

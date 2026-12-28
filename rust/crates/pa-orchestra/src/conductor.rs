@@ -35,6 +35,7 @@ pub(crate) use crate::git::Worktree;
 pub(crate) use assign::Terms;
 pub use assign::{Work, heavy_waits};
 pub use places::hand_out;
+mod screen;
 mod seats;
 pub use seats::{refuse_busy, seat};
 mod history;
@@ -87,6 +88,13 @@ const BAD_ANSWER: &str = "Câu trả lời không hợp lệ";
 pub enum Effect {
     /// Start a process.
     Spawn {
+        /// The process's number.
+        generation: u64,
+        /// The conversation to continue; `None` starts a new one.
+        resume: Option<String>,
+    },
+    /// Start a process in a terminal of the app; what is written to it is typed there.
+    Screen {
         /// The process's number.
         generation: u64,
         /// The conversation to continue; `None` starts a new one.
@@ -235,6 +243,7 @@ pub struct Saved {
 }
 
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 struct Process {
     /// Its instructions changed since its start.
     stale: bool,
@@ -250,10 +259,14 @@ struct Process {
     unconfirmed: Vec<String>,
     /// Background commands that still run; the end of the process would end them.
     commands: HashSet<String>,
+    shown: screen::Shown,
+    /// It asks the user something in its terminal.
+    asks_there: bool,
 }
 
 /// One conductor.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 pub struct Conductor {
     id: String,
     name: String,
@@ -337,6 +350,8 @@ pub struct Conductor {
     watch: watch::Watch,
     /// When the last answer ended.
     rested_at: Option<i64>,
+    /// The user wants its program in a terminal.
+    screen: bool,
 }
 
 impl Conductor {
@@ -812,6 +827,7 @@ impl Conductor {
             sent_back: 0,
             watch: watch::Watch::default(),
             rested_at: None,
+            screen: false,
             rules: saved.rules,
             tree: saved.tree,
             doing: saved.doing,
@@ -1091,7 +1107,8 @@ impl Conductor {
             tools: self.tools.clone(),
             rules: self.rules.clone(),
             asleep: self.asleep(),
-            queued: self.waits_for_seat(),
+            queued: self.process.is_none() && !self.queued.is_empty(),
+            screen: self.is_shown(),
             context: self.context,
             ask: self.ask_of(None).or_else(|| self.held.first().cloned()),
             plan: self.consent.pending().cloned(),
@@ -1131,7 +1148,8 @@ impl Conductor {
 
     fn state(&self) -> OrchestraState {
         let busy = self.process.as_ref().is_some_and(|p| p.busy) || !self.queued.is_empty();
-        let waits = !self.asks.is_empty() || !self.held.is_empty();
+        let there = self.process.as_ref().is_some_and(|p| p.asks_there);
+        let waits = there || !self.asks.is_empty() || !self.held.is_empty();
         if waits || (self.consent.pending().is_some() && !busy) {
             OrchestraState::Asking
         } else if self.is_active() || self.elsewhere.is_some() {
@@ -1320,9 +1338,11 @@ impl Conductor {
         self.generation += 1;
         let generation = self.generation;
         let lines = std::mem::take(&mut self.queued);
-        let mut effects = vec![Effect::Spawn {
-            generation,
-            resume: self.session.clone(),
+        let resume = self.session.clone();
+        let mut effects = vec![if self.screen {
+            Effect::Screen { generation, resume }
+        } else {
+            Effect::Spawn { generation, resume }
         }];
         effects.extend(lines.iter().map(|line| Effect::Write {
             generation,
@@ -1332,11 +1352,18 @@ impl Conductor {
             stale: false,
             untold: None,
             generation,
-            busy: true,
+            // A screen may be opened with nothing to say to it.
+            busy: !self.screen || !lines.is_empty(),
             since: 0,
             closing: false,
             unconfirmed: lines,
             commands: HashSet::new(),
+            shown: if self.screen {
+                screen::Shown::Opening
+            } else {
+                screen::Shown::Hidden
+            },
+            asks_there: false,
         });
         self.touch();
         effects
@@ -1477,6 +1504,7 @@ impl Conductor {
     /// Ends what runs on this computer, as closing the app does; parts waiting for another
     /// machine and the user's press stay.
     pub fn halt(&mut self, now: i64) -> Vec<Effect> {
+        self.screen = false;
         if self.process.as_ref().is_some_and(|p| p.busy) {
             self.work_broken();
         }
@@ -1525,6 +1553,7 @@ impl Conductor {
             return self.tell_news();
         }
         let active = self.keeps_process();
+        let idle_ms = self.patience(idle_ms);
         let Some(process) = &mut self.process else {
             return Vec::new();
         };
@@ -1537,9 +1566,17 @@ impl Conductor {
             effects.extend(self.exited(generation, "", now));
             return effects;
         }
-        if active || !process.commands.is_empty() || now - process.since < idle_ms {
+        let opening = process.shown == screen::Shown::Opening;
+        if active || opening || !process.commands.is_empty() {
             return Vec::new();
         }
+        let rests = now - process.since >= idle_ms;
+        let swapped = self.swap_hidden();
+        if !swapped.is_empty() || !rests {
+            return swapped;
+        }
+        // Nobody typed there for long: the next press opens it again.
+        self.screen = false;
         self.close(now)
     }
 
@@ -1564,7 +1601,13 @@ impl Conductor {
         };
         let jobs_ran = self.jobs.iter().any(here);
         let unanswered = process.busy || !process.unconfirmed.is_empty();
-        let interrupted = (unanswered && !process.closing) || jobs_ran || !self.asks.is_empty();
+        let unseen = process.shown == screen::Shown::Opening;
+        let interrupted =
+            ((unanswered || unseen) && !process.closing) || jobs_ran || !self.asks.is_empty();
+        if process.shown != screen::Shown::Hidden && !process.closing {
+            // Left by the user, or broken: it does not come back on its own.
+            self.screen = false;
+        }
         let detail = detail.trim();
         let gap = if detail.is_empty() { "" } else { ": " };
         let why = format!("{ENDED_EARLY}{gap}{detail}");
@@ -1583,7 +1626,7 @@ impl Conductor {
         if interrupted {
             self.fail(&why, now);
         }
-        if self.queued.is_empty() {
+        if self.queued.is_empty() && !self.lacks_screen() {
             return Vec::new();
         }
         self.spawn()
@@ -1616,7 +1659,12 @@ impl Conductor {
                 }
             }
             Some("control_response") => self.on_response(&event, now),
-            Some("result") => return self.on_result(&event, now),
+            Some("result") => {
+                let mut effects = self.on_result(&event, now);
+                effects.extend(self.swap_hidden());
+                return effects;
+            }
+            Some("screen") => self.on_screen(&event, now),
             _ => {}
         }
         Vec::new()

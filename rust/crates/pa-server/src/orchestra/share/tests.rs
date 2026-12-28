@@ -89,6 +89,7 @@ fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
 fn a_viewer_reads_only_what_was_chosen_for_them() {
     let mut orchestra = sample();
     orchestra.mode = Some("cloud".to_owned());
+    orchestra.screen = true;
     orchestra.steps = vec![pa_orchestra::wire::LogLine {
         seq: 1,
         at: 1,
@@ -141,7 +142,9 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         talk,
         context: _,
         rules,
+        screen,
     } = seen;
+    assert!(!screen);
     assert_eq!((rules, habit), (None, None));
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
     assert_eq!(talk, []);

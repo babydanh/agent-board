@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pa_os::tree::{self, Spawned};
@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use crate::git::{self, Worktree};
 use crate::lines::read_lines;
 use crate::omp::{self, Translator};
+use crate::screen::{self, Follower, Screens, Start};
 use crate::{permission, prompt, store};
 
 /// Longest stdout line read; a longer one is dropped.
@@ -146,6 +147,41 @@ impl Handle {
         }
     }
 
+    /// The same in a terminal of the app, where the user sees it and types too. `home` is where
+    /// this Claude Code writes its files.
+    pub fn on_screen(
+        generation: u64,
+        launch: Launch,
+        (screens, conductor): (Arc<dyn Screens>, String),
+        home: PathBuf,
+        previous: Option<JoinHandle<()>>,
+        on_event: impl Fn(Event<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        let (stdin, lines) = mpsc::channel(STDIN_QUEUE);
+        let (kill, mut killed) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            if !turn_comes(previous, &mut killed).await {
+                return;
+            }
+            let folder = launch.folder.to_string_lossy().into_owned();
+            let follower = Follower::new(home, folder.clone(), launch.resume.is_some());
+            let start = match screen_start(launch, folder) {
+                Ok(start) => start,
+                Err(error) => return on_event(Event::Exited(&error.to_string())),
+            };
+            match screens.open(&conductor, start).await {
+                Ok(screen) => screen::follow(screen, follower, lines, killed, on_event).await,
+                Err(reason) => on_event(Event::Exited(&reason)),
+            }
+        });
+        Self {
+            generation,
+            stdin: Some(stdin),
+            kill: Some(kill),
+            task,
+        }
+    }
+
     /// Queues a line for stdin. A process that lets the queue fill up is stuck and gets killed;
     /// returns false then.
     pub fn write(&mut self, line: String) -> bool {
@@ -180,6 +216,55 @@ impl Handle {
 /// Other programs' handles that must not reach an omp started here, nor a terminal.
 const BOARD_VARIABLES: [&str; 2] = ["HERDR_", "PIXEL_AGENTS_RPC"];
 
+/// Waits for the end of the process before; whether this one is still wanted then.
+async fn turn_comes(previous: Option<JoinHandle<()>>, killed: &mut oneshot::Receiver<()>) -> bool {
+    if let Some(previous) = previous {
+        let _ = tokio::time::timeout(PREVIOUS, previous).await;
+    }
+    matches!(killed.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+}
+
+/// Claude Code as the user starts it, with the app's rules.
+fn screen_start(launch: Launch, folder: String) -> io::Result<Start> {
+    let Program::Claude { program, account } = launch.program else {
+        return Err(io::Error::other(NO_PROGRAM));
+    };
+    let resume = launch.resume.as_deref();
+    let prompt = format!("{}{}", launch.prompt, launch.added);
+    let mut denied: Vec<&str> = launch
+        .denied
+        .iter()
+        .flat_map(|names| names.split(','))
+        .collect();
+    // The app would know nothing of a subagent started there: its workers are the way.
+    for starts in ["Agent", "Task"] {
+        if !denied.contains(&starts) {
+            denied.push(starts);
+        }
+    }
+    let denied = denied.join(",");
+    let mut args = shared_arguments(resume, launch.tools.as_deref(), &prompt, Some(&denied))?;
+    args.extend(launch.extra_args);
+    if let Some(model) = launch.model {
+        args.extend(["--model".to_owned(), model]);
+    }
+    let mut program = PathBuf::from(program);
+    if program.extension().is_none() {
+        program.set_extension(std::env::consts::EXE_EXTENSION);
+    }
+    let mut env = Vec::new();
+    if let Some(home) = account {
+        env.push(("CLAUDE_CONFIG_DIR".to_owned(), home));
+        env.extend(LOGIN_VARIABLES.map(|name| (name.to_owned(), String::new())));
+    }
+    Ok(Start {
+        program: program.to_string_lossy().into_owned(),
+        args,
+        folder,
+        env,
+    })
+}
+
 async fn run(
     launch: Launch,
     previous: Option<JoinHandle<()>>,
@@ -187,10 +272,7 @@ async fn run(
     mut killed: oneshot::Receiver<()>,
     on_event: impl Fn(Event<'_>) + Send + Sync,
 ) {
-    if let Some(previous) = previous {
-        let _ = tokio::time::timeout(PREVIOUS, previous).await;
-    }
-    if !matches!(killed.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+    if !turn_comes(previous, &mut killed).await {
         return;
     }
     let omp = matches!(launch.program, Program::Omp { .. });
@@ -338,9 +420,32 @@ pub fn guard_settings() -> serde_json::Value {
     })
 }
 
-/// The command line. The permission mode is always given: the user's settings may default to one
-/// that never asks. The user's settings and hooks stay on.
+/// The command line of a hidden program: `shared_arguments`, spoken to over its streams.
 fn arguments(
+    resume: Option<&str>,
+    tools: Option<&[String]>,
+    prompt: &str,
+    denied: Option<&str>,
+) -> io::Result<Vec<String>> {
+    let streams = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--forward-subagent-text",
+        "--permission-prompt-tool",
+        "stdio",
+    ];
+    let mut args: Vec<String> = streams.map(str::to_owned).into();
+    args.extend(shared_arguments(resume, tools, prompt, denied)?);
+    Ok(args)
+}
+
+/// What every start is given. The permission mode is always given: the user's settings may default
+/// to one that never asks. The user's settings and hooks stay on.
+fn shared_arguments(
     resume: Option<&str>,
     tools: Option<&[String]>,
     prompt: &str,
@@ -361,15 +466,6 @@ fn arguments(
         None => ("--session-id", pa_os::system::random_uuid()?),
     };
     let args = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--forward-subagent-text",
-        "--permission-prompt-tool",
-        "stdio",
         "--permission-mode",
         "default",
         "--settings",
@@ -564,6 +660,45 @@ mod tests {
             let count = logins.into_iter().filter(|name| gone(name)).count();
             assert_eq!(count, removed, "{launch:?}");
         }
+    }
+
+    #[test]
+    fn a_start_in_a_terminal_keeps_the_rules_and_is_no_hidden_one() {
+        let launch = Launch {
+            program: Program::Claude {
+                program: "claude".into(),
+                account: Some("C:/work-login".to_owned()),
+            },
+            folder: PathBuf::new(),
+            resume: Some("s1".to_owned()),
+            model: Some("opus".to_owned()),
+            extra_args: Vec::new(),
+            tools: Some(Vec::new()),
+            prompt: "Bạn là Tổng".to_owned(),
+            added: String::new(),
+            worktree: None,
+            denied: Some("Bash,Edit"),
+            narrow: None,
+        };
+        let start = screen_start(launch, "C:/w".to_owned()).unwrap_or_else(|why| panic!("{why}"));
+        // A terminal looks for exactly this name on the PATH.
+        let named = format!("claude{}", std::env::consts::EXE_SUFFIX);
+        assert_eq!(start.program, named);
+        let has = |pair: [&str; 2]| start.args.windows(2).any(|two| two == pair);
+        assert!(has(["--permission-mode", "default"]) && has(["--resume", "s1"]));
+        // The app would know nothing of a subagent started there.
+        assert!(has(["--disallowed-tools", "Bash,Edit,Agent,Task"]) && has(["--model", "opus"]));
+        assert!(has(["--append-system-prompt", "Bạn là Tổng"]));
+        let settings = guard_settings().to_string();
+        assert!(has(["--settings", &settings]));
+        for hidden in ["-p", "stream-json", "--permission-prompt-tool"] {
+            assert!(!start.args.iter().any(|arg| arg == hidden), "{hidden}");
+        }
+        assert!(
+            start
+                .env
+                .contains(&("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), String::new()))
+        );
     }
 
     #[test]

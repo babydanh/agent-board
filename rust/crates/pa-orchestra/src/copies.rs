@@ -16,7 +16,7 @@ pub(crate) const CAP: u64 = 200 * 1024 * 1024;
 const MAX_SOURCE: u64 = 100 * 1024 * 1024;
 
 /// Where Claude Code keeps the transcript of a session started in `folder`.
-fn transcript(claude_home: &Path, folder: &str, session: &str) -> PathBuf {
+pub(crate) fn transcript(claude_home: &Path, folder: &str, session: &str) -> PathBuf {
     let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
     let name: String = folder.chars().map(plain).collect();
     claude_home

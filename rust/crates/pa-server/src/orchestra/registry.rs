@@ -1,10 +1,14 @@
 //! The features that run, and the clients that use them.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use pa_orchestra::screen::{Opening, Screens, Start};
+
 use super::feature::{Context, Feature, Spec, UNKNOWN_COMMAND};
+use super::terminal;
 
 const NOT_BUILT: &str = "Chưa có";
 /// Client numbers start at 1.
@@ -17,6 +21,27 @@ pub(super) struct Registry {
     specs: Vec<Spec>,
     context: Arc<Context>,
     state: Mutex<State>,
+}
+
+/// The terminals, for the conductors. The service holds it, and the registry the service: not the
+/// other way round too.
+pub(super) struct Doorway(pub(super) Weak<Registry>);
+
+impl fmt::Debug for Doorway {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Doorway")
+    }
+}
+
+impl Screens for Doorway {
+    fn open<'a>(&'a self, conductor: &'a str, start: Start) -> Opening<'a> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(CLOSING)?;
+            let (_, feature) = registry.feature(terminal::SPEC.name, NO_CLIENT)?;
+            let screens = feature.screens().ok_or(NOT_BUILT)?;
+            screens.open(conductor, start).await
+        })
+    }
 }
 
 #[derive(Default)]

@@ -12,7 +12,7 @@ import {
   TERMINAL_THEME,
 } from '../../constants.js';
 import type { OrchestraClient } from '../client.js';
-import { findOrStart, typist } from './session.js';
+import { findOrStart, findScreen, typist } from './session.js';
 
 // Nerd fonts come after: only for the signs of a decorated prompt, which the others lack.
 const FONT =
@@ -59,21 +59,23 @@ function show(term: Terminal, push: OrchestraTerminalPush, onOver: ScreenEvents[
 }
 
 /**
- * Draws the shell of a conductor, or of one job of it, in `box`. The returned function stops
- * drawing; the shell stays.
+ * Draws the shell of a conductor, or of one job of it, in `box`; with `own`, the conductor's
+ * Claude Code. The returned function stops drawing; the program stays.
  */
 export function openScreen(
   box: HTMLElement,
   client: OrchestraClient,
   id: string,
   { onFound, onOver }: ScreenEvents,
-  { focus = true, jobId }: { focus?: boolean; jobId?: string } = {},
+  { focus = true, jobId, own }: { focus?: boolean; jobId?: string; own?: boolean } = {},
 ): () => void {
   const { term, fit } = draw(box);
   let gone = false;
   let close = () => {};
   const follow = async () => {
-    const found = await findOrStart(client, id, term, () => gone, jobId);
+    const found = own
+      ? await findScreen(client, id)
+      : await findOrStart(client, id, term, () => gone, jobId);
     if (gone) return;
     if (!found.ok) return onOver(found.message);
     const terminal = found.data!;

@@ -109,3 +109,31 @@ A tile that is not typed in SHALL be dragged by any part of it at every zoom, a 
 
 - **WHEN** the user drags one tile by its text and then another
 - **THEN** each follows the pointer and the first one stays where it was left
+
+### Requirement: The tile one types in is Claude Code itself
+
+The tile of the head or of a project below it that the user works in SHALL show the conductor's own
+Claude Code in a terminal, on the same conversation as the drawn talk. Every other tile SHALL be
+drawn. What is typed there and what the app hands over SHALL both be turns of that one conversation.
+
+#### Scenario: Going to another tile
+
+- **WHEN** the user presses another conductor's tile
+- **THEN** the tile left behind is drawn again with the whole talk, its Claude Code finishes its turn
+  and leaves once it has rested, and the next opening goes on with the same conversation
+
+#### Scenario: Work given in the terminal
+
+- **WHEN** the head prints a plan in its terminal and the user presses run
+- **THEN** the project's workers do the parts, and what they report is typed into that terminal and
+  summed up there
+
+#### Scenario: A question nobody sees
+
+- **WHEN** Claude Code asks for a permission in its terminal while the user looks at another tile
+- **THEN** the drawn tile says that it waits, and the app types nothing until it is answered
+
+#### Scenario: A conductor with subagents of its own
+
+- **WHEN** a conductor stands below no head
+- **THEN** it keeps the drawn talk, for the app cannot follow subagents started in a terminal

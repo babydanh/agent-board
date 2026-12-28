@@ -4,14 +4,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pa_domain::company::native_launch::RunnerCommand;
 use pa_orchestra::contract::terminal::{Input, List, Named, Push as Shown, Resize, Start};
 use pa_orchestra::contract::terminal::{Terminal, Terminals as Listed};
 use pa_orchestra::is_parents_variable;
+use pa_orchestra::screen::{self, Opening, Screen, Screens};
 use pa_orchestra::service::Service;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +34,13 @@ const MAX_OPEN: usize = 28;
 const PIECE_BYTES: usize = 40_000;
 /// How often a busy conductor is looked at, to see whether it was removed.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// What a conductor's own Claude Code is listed as.
+const CLAUDE: &str = "Claude Code";
+/// Its size until a page shows it.
+const FIRST_SIZE: (u64, u64) = (100, 30);
+/// How long words typed and not sent keep the app from typing there.
+const DRAFT_LASTS: Duration = Duration::from_mins(2);
 
 const NO_CONDUCTOR: &str = "Không thấy nhạc trưởng này";
 const NO_FOLDER: &str = "Không thấy thư mục dự án";
@@ -81,8 +89,93 @@ struct Shell {
     job: Option<String>,
     title: String,
     session: Arc<Session>,
+    /// Set for a conductor's own Claude Code.
+    seen: Option<Arc<Seen>>,
     /// Dropped with the shell, which ends the task that watches its conductor.
     _runs: oneshot::Sender<()>,
+}
+
+/// A conductor's Claude Code in a terminal.
+struct Seen {
+    session: Arc<Session>,
+    /// When the user last typed something they have not sent.
+    draft: Mutex<Option<Instant>>,
+    over: Arc<AtomicBool>,
+}
+
+impl Seen {
+    /// Follows what the user types: Enter sends it, Ctrl+C and Ctrl+U take it back.
+    fn typed(&self, data: &str) {
+        // Arrows, the mouse and what a terminal answers by itself are no words; a paste is.
+        if data.starts_with('\u{1b}') && !data.starts_with("\u{1b}[200~") {
+            return;
+        }
+        let sent = data.ends_with(['\r', '\u{3}', '\u{15}']);
+        *lock(&self.draft) = (!sent).then(Instant::now);
+    }
+}
+
+impl Screen for Seen {
+    fn pid(&self) -> u32 {
+        self.session.pid()
+    }
+
+    fn write(&self, text: &str) {
+        self.session.write(text);
+    }
+
+    fn is_typing(&self) -> bool {
+        lock(&self.draft).is_some_and(|at| at.elapsed() < DRAFT_LASTS)
+    }
+
+    fn has_ended(&self) -> bool {
+        self.over.load(Ordering::Acquire)
+    }
+
+    fn close(&self) {
+        self.session.dispose();
+    }
+}
+
+impl Screens for Shells {
+    fn open<'a>(&'a self, conductor: &'a str, start: screen::Start) -> Opening<'a> {
+        Box::pin(async move {
+            if !tokio::fs::metadata(&start.folder)
+                .await
+                .is_ok_and(|m| m.is_dir())
+            {
+                return Err(NO_FOLDER.to_owned());
+            }
+            let program = Program {
+                file: start.program,
+                args: start.args,
+                env: start.env.into_iter().collect(),
+            };
+            let (number, session) = self.run(program, start.folder).await?;
+            session.resize(FIRST_SIZE.0, FIRST_SIZE.1);
+            let over = Arc::new(AtomicBool::new(false));
+            let ended = Arc::clone(&over);
+            session.on_exit(move |_| ended.store(true, Ordering::Release));
+            let seen = Arc::new(Seen {
+                session: Arc::clone(&session),
+                draft: Mutex::default(),
+                over,
+            });
+            let terminal = Terminal {
+                terminal_id: format!("t{number}"),
+                title: CLAUDE.to_owned(),
+            };
+            let shown = Some(Arc::clone(&seen));
+            self.keep(conductor.to_owned(), None, &terminal, session, shown);
+            Ok(seen as Arc<dyn Screen>)
+        })
+    }
+}
+
+impl std::fmt::Debug for Shells {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Shells")
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -130,6 +223,24 @@ impl Shells {
         self.terminals.get_or_try_init(start).await
     }
 
+    /// Starts a program in a new terminal, without what ties it to who started this app.
+    async fn run(&self, program: Program, cwd: String) -> Result<(i64, Arc<Session>), String> {
+        if lock(&self.open).len() >= MAX_OPEN {
+            return Err(TOO_MANY.to_owned());
+        }
+        let mut env = blanked(std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()));
+        env.extend(program.env);
+        let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        let session = self.terminals().await?.create(&Spawn {
+            id: number,
+            file: program.file,
+            args: program.args,
+            cwd,
+            env,
+        });
+        Ok((number, session.ok_or(UNAVAILABLE)?))
+    }
+
     fn session(&self, terminal_id: &str) -> Result<Arc<Session>, String> {
         let open = lock(&self.open);
         let shell = open.get(terminal_id).ok_or(GONE)?;
@@ -138,9 +249,10 @@ impl Shells {
 
     fn list(&self, wanted: &List) -> Listed {
         let open = lock(&self.open);
-        let mine = open
-            .iter()
-            .filter(|(_, s)| s.conductor == wanted.id && s.job == wanted.job_id);
+        let mine = open.iter().filter(|(_, s)| {
+            let same = s.conductor == wanted.id && s.job == wanted.job_id;
+            same && s.seen.is_some() == wanted.screen
+        });
         let terminals = mine.map(|(id, shell)| Terminal {
             terminal_id: id.clone(),
             title: shell.title.clone(),
@@ -152,32 +264,19 @@ impl Shells {
 
     async fn start(&self, wanted: Start) -> Result<Terminal, String> {
         let place = place(&self.context.service, &wanted.id, wanted.job_id.as_deref())?;
-        if lock(&self.open).len() >= MAX_OPEN {
-            return Err(TOO_MANY.to_owned());
-        }
         let missing = if wanted.job_id.is_some() {
             WORKTREE_GONE
         } else {
             NO_FOLDER
         };
         let (title, cwd, program) = self.program(place, missing).await?;
-        let mut env = blanked(std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()));
-        env.extend(program.env);
-        let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
-        let session = self.terminals().await?.create(&Spawn {
-            id: number,
-            file: program.file,
-            args: program.args,
-            cwd,
-            env,
-        });
-        let session = session.ok_or(UNAVAILABLE)?;
+        let (number, session) = self.run(program, cwd).await?;
         session.resize(wanted.cols.into(), wanted.rows.into());
         let terminal = Terminal {
             terminal_id: format!("t{number}"),
             title,
         };
-        self.keep(wanted.id, wanted.job_id, &terminal, session);
+        self.keep(wanted.id, wanted.job_id, &terminal, session, None);
         Ok(terminal)
     }
 
@@ -215,6 +314,7 @@ impl Shells {
         job: Option<String>,
         terminal: &Terminal,
         session: Arc<Session>,
+        seen: Option<Arc<Seen>>,
     ) {
         let (runs, ended) = oneshot::channel();
         let shell = Shell {
@@ -222,6 +322,7 @@ impl Shells {
             job: job.clone(),
             title: terminal.title.clone(),
             session: Arc::clone(&session),
+            seen,
             _runs: runs,
         };
         let id = terminal.terminal_id.clone();
@@ -262,7 +363,14 @@ impl Feature for Shells {
                 "terminal.start" => data(self.start(request.params()?).await?),
                 "terminal.input" => {
                     let input: Input = request.params()?;
-                    self.session(&input.terminal_id)?.write(&input.data);
+                    let session = self.session(&input.terminal_id)?;
+                    let seen = lock(&self.open)
+                        .get(&input.terminal_id)
+                        .and_then(|s| s.seen.clone());
+                    if let Some(seen) = seen {
+                        seen.typed(&input.data);
+                    }
+                    session.write(&input.data);
                     Ok(Value::Null)
                 }
                 "terminal.resize" => {
@@ -301,6 +409,10 @@ impl Feature for Shells {
                 }
             }
         })
+    }
+
+    fn screens(self: Arc<Self>) -> Option<Arc<dyn Screens>> {
+        Some(self)
     }
 
     fn busy(&self) -> bool {
@@ -476,6 +588,71 @@ mod tests {
             ..Shells::new(&context)
         };
         (root, service, shells)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_conductors_own_program_is_listed_apart_and_ends_when_closed() {
+        let (root, service, shells) = conductors().await;
+        let shell = user_shell();
+        let start = screen::Start {
+            program: shell.file,
+            args: shell.args,
+            folder: root.to_string_lossy().into_owned(),
+            env: Vec::new(),
+        };
+        let screen = Screens::open(&shells, "o1", start).await.unwrap();
+        let listed = |screen: bool| {
+            let wanted = json!({ "id": "o1", "screen": screen });
+            shells
+                .list(&serde_json::from_value(wanted).unwrap())
+                .terminals
+        };
+        assert_eq!(listed(true)[0].title, CLAUDE);
+        // The panel's shell is another one.
+        assert_eq!(listed(false).len(), 0);
+        assert!(!screen.has_ended());
+        screen.close();
+        for _ in 0..200 {
+            if screen.has_ended() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(screen.has_ended() && listed(true).is_empty());
+        service.shutdown().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_unsent_words_of_the_user_count_as_typing() {
+        let (root, service, shells) = conductors().await;
+        let shell = user_shell();
+        let program = Program {
+            file: shell.file,
+            args: shell.args,
+            env: BTreeMap::new(),
+        };
+        let folder = root.to_string_lossy().into_owned();
+        let (_, session) = shells.run(program, folder).await.unwrap();
+        let seen = Seen {
+            session: Arc::clone(&session),
+            draft: Mutex::default(),
+            over: Arc::default(),
+        };
+        for (data, typing) in [
+            ("\u{1b}[?1;2c", false),
+            ("s", true),
+            ("\u{1b}[A", true),
+            ("\r", false),
+            ("\u{1b}[200~dán\u{1b}[201~", true),
+            ("\u{3}", false),
+        ] {
+            seen.typed(data);
+            assert_eq!(seen.is_typing(), typing, "{data:?}");
+        }
+        session.dispose();
+        service.shutdown().await;
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn start_of(job: &str) -> Start {

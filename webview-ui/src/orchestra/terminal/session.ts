@@ -25,6 +25,17 @@ export async function findOrStart(
   return client.request('terminal.start', { id, jobId, cols, rows });
 }
 
+/** The conductor's own Claude Code; it is never started from here. */
+export async function findScreen(
+  client: OrchestraClient,
+  id: string,
+): Promise<Result<OrchestraTerminal>> {
+  const listed = await client.request('terminal.list', { id, screen: true });
+  if (!listed.ok) return listed;
+  const running = listed.data.terminals.at(-1);
+  return running ? { ok: true, data: running } : { ok: false, message: 'Claude Code vừa đóng' };
+}
+
 /** What one frame may carry, not cut inside a character. */
 function firstPart(text: string): string {
   const part = text.slice(0, TERMINAL_INPUT_CHUNK_MAX_BYTES);

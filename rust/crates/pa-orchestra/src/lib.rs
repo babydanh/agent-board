@@ -20,6 +20,7 @@ mod process;
 mod prompt;
 mod question;
 pub mod redact;
+pub mod screen;
 pub mod service;
 pub mod store;
 pub mod wire;

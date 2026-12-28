@@ -1,6 +1,6 @@
 /**
  * TileCmd: the shell of a conductor's folder, or where a job works, in its tile on the canvas. One
- * types right in it.
+ * types right in it. With `own` it is the conductor's Claude Code itself.
  */
 
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
@@ -11,7 +11,14 @@ import { reportUnscaled } from './scaledPointer.js';
 /** The way out by keyboard; every other key belongs to the shell. */
 const LEAVE_KEY = 'F6';
 
-export function TileCmd({ id, jobId, name }: { id: string; jobId?: string; name: string }) {
+interface Props {
+  id: string;
+  jobId?: string;
+  name: string;
+  own?: boolean;
+}
+
+export function TileCmd({ id, jobId, name, own = false }: Props) {
   const client = useClient();
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState('');
@@ -23,7 +30,9 @@ export function TileCmd({ id, jobId, name }: { id: string; jobId?: string; name:
     void import('../../orchestra/terminal/screen.js').then(({ openScreen }) => {
       if (gone) return;
       const events = { onFound: () => {}, onOver: setOver };
-      close = openScreen(screen, client, id, events, { focus: false, jobId });
+      // It took the place of the box that was typed in; elsewhere the caret stays where it is.
+      const focus = own && document.activeElement === document.body;
+      close = openScreen(screen, client, id, events, { focus, jobId, own });
     });
     const release = reportUnscaled(screen);
     return () => {
@@ -31,7 +40,7 @@ export function TileCmd({ id, jobId, name }: { id: string; jobId?: string; name:
       release();
       close?.();
     };
-  }, [client, id, jobId, round]);
+  }, [client, id, jobId, own, round]);
   const keys = (event: KeyboardEvent) => {
     event.stopPropagation();
     if (event.key !== LEAVE_KEY) return;

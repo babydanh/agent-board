@@ -45,3 +45,10 @@
 - [x] 7.4 The tile of a conductor opens with the talk, its shell one press away; the panel beside the canvas opens with what goes on below the conductor. Found by the user, who gave work to a program in the shell. Criterion: `vitest run test/boardCanvasTiles.test.ts test/boardConductorWatch.test.ts` → exit 0, new tests red first
 - [x] 7.5 The tile of a conductor is one terminal that is the conductor: no shell to choose, which the user took for the conductor twice. Criterion: `vitest run test/boardCanvasTiles.test.ts` → exit 0, red first, and words typed on the black ground stand in the talk in headless Chrome
 - [x] 7.6 The tile of a conductor shows its own tool calls and what came back, as Claude Code does. Criterion: `cargo test -p pa-orchestra --test steps` and `vitest run test/boardCanvasTiles.test.ts` → exit 0, red first
+
+## 8. Claude Code itself on the canvas
+
+- [x] 8.1 An idle window costs next to nothing: the ledger sends only sessions that matter, and an unchanged tree draws nothing. Criterion: `vitest run test/projectStore.test.ts` → exit 0, red first, and the engine measured at rest
+- [x] 8.2 The head's own Claude Code in its tile while the user works there. Criterion: `cargo test -p pa-orchestra --test screen --lib` and `vitest run test/boardCanvasTiles.test.ts test/orchestra/terminal.test.ts` → exit 0, and one real job split from the terminal, its report summed up there
+- [x] 8.3 The same for the projects below the head; a question asked there shows on the drawn tile. Criterion: the same tests, and a real `git push` that stops to ask
+- [ ] 8.4 Installed, and looked at by the user with their own projects

@@ -36,6 +36,7 @@ use crate::git;
 use crate::job::Made;
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
+use crate::screen::Screens;
 use crate::store::{Content, Store};
 use crate::wire::{App, Command, Engine, Orchestra, Role, ServerMessage};
 
@@ -142,6 +143,8 @@ pub struct Service {
     head: OnceLock<String>,
     /// Where the user's own roles are; without it there are none.
     roles: OnceLock<PathBuf>,
+    /// The app's terminals; without them no conductor shows its Claude Code.
+    screens: OnceLock<Arc<dyn Screens>>,
     /// Keeps other apps off the file until the shutdown.
     lock: Mutex<Option<File>>,
     state: Mutex<State>,
@@ -285,6 +288,7 @@ impl Service {
             store,
             head: OnceLock::new(),
             roles: OnceLock::new(),
+            screens: OnceLock::new(),
             lock: Mutex::new(Some(held)),
             state: Mutex::new(State {
                 next: next.max(1),
@@ -372,6 +376,7 @@ impl Service {
     ///
     /// # Errors
     /// Why it was refused, for the user.
+    #[expect(clippy::too_many_lines, reason = "one arm for each command")]
     pub async fn run(self: &Arc<Self>, command: Command) -> Result<(), String> {
         match command {
             Command::Create {
@@ -438,6 +443,16 @@ impl Service {
                 self.stop_away(&id)?;
                 self.with(&id, |conductor, now| Ok(conductor.stop(now)))
             }
+            Command::Screen { on: true, .. } if self.screens.get().is_none() => {
+                Err(NOT_BUILT.to_owned())
+            }
+            Command::Screen { id, on } => self.with(&id, |conductor, now| {
+                if on {
+                    return conductor.show_screen();
+                }
+                conductor.hide_screen(now);
+                Ok(Vec::new())
+            }),
             Command::StopJob { id, job_id } => {
                 self.with(&id, |conductor, now| conductor.stop_job(&job_id, now))
             }
@@ -1176,6 +1191,12 @@ impl Service {
         }
     }
 
+    /// The terminals a conductor's Claude Code may be shown in.
+    pub fn keep_screens(&self, screens: Arc<dyn Screens>) {
+        // Set once, at the start of the app.
+        let _ = self.screens.set(screens);
+    }
+
     /// The user's own roles are read from `folder`, and never written.
     pub fn keep_roles(&self, folder: PathBuf) {
         // Set once, at the start of the app.
@@ -1281,8 +1302,8 @@ impl Service {
                     }
                 }
             }
-            Effect::Spawn { generation, resume } => {
-                let process = self.launch(state, id, generation, resume);
+            Effect::Spawn { .. } | Effect::Screen { .. } => {
+                let process = self.launch(state, id, effect);
                 if let Some(process) = process {
                     state.processes.insert(id.to_owned(), process);
                     self.started.notify_one();
@@ -1308,13 +1329,13 @@ impl Service {
         }
     }
 
-    fn launch(
-        self: &Arc<Self>,
-        state: &mut State,
-        id: &str,
-        generation: u64,
-        resume: Option<String>,
-    ) -> Option<Handle> {
+    fn launch(self: &Arc<Self>, state: &mut State, id: &str, start: Effect) -> Option<Handle> {
+        let screens = self.screens.get().cloned();
+        let (generation, resume, screens) = match start {
+            Effect::Spawn { generation, resume } => (generation, resume, None),
+            Effect::Screen { generation, resume } => (generation, resume, screens),
+            _ => return None,
+        };
         let conductor = state.find(id)?;
         let folder = PathBuf::from(conductor.folder());
         let model = conductor.model().map(str::to_owned);
@@ -1377,19 +1398,26 @@ impl Service {
             denied,
             narrow,
         };
-        if let (Some(session), Program::Claude { account, .. }) = (&launch.resume, &launch.program)
-            && let Some(home) = claude_home(account.as_deref())
-        {
+        let home = match &launch.program {
+            Program::Claude { account, .. } => claude_home(account.as_deref()),
+            Program::Omp { .. } => None,
+        };
+        if let (Some(session), Some(home)) = (&launch.resume, &home) {
             let folder = launch.folder.to_string_lossy();
-            copies::restore(&home, &folder, session, &self.beside(COPIES));
+            copies::restore(home, &folder, session, &self.beside(COPIES));
         }
         // One process per conversation: the new one waits for the end of the old one.
         let previous = state.processes.remove(id).map(Handle::into_task);
         let service = Arc::clone(self);
         let id = id.to_owned();
-        Some(Handle::start(generation, launch, previous, move |event| {
-            service.on_event(&id, generation, &event);
-        }))
+        let place = screens.map(|screens| (screens, id.clone()));
+        let on_event = move |event: Event<'_>| service.on_event(&id, generation, &event);
+        Some(match (place, home) {
+            (Some(place), Some(home)) => {
+                Handle::on_screen(generation, launch, place, home, previous, on_event)
+            }
+            _ => Handle::start(generation, launch, previous, on_event),
+        })
     }
 
     /// Keeps the app's own copy of a conductor's session file, as it is now.

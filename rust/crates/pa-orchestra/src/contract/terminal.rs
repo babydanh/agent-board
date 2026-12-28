@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct List {
     pub id: String,
+    /// The conductor's own Claude Code; without it, the shells the user opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen: bool,
     /// The shell of this job; without it, the conductor's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,

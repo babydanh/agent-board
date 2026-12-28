@@ -232,6 +232,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
             service: Arc::clone(&service),
         },
     ));
+    service.keep_screens(Arc::new(registry::Doorway(Arc::downgrade(&features))));
     features.resume(machines::plans::SPEC.name);
     features.resume(routines::SPEC.name);
     let (stop, stopped) = watch::channel(false);

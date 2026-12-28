@@ -45,7 +45,14 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
             told.push((all[at].id.clone(), effects));
         } else if leaving > 0 {
             leaving -= 1;
-        } else if let Some(idle) = all.iter_mut().find(|one| one.idle()) {
+        } else {
+            // One the user looks at goes last.
+            let idle = |seen: bool| all.iter().position(|one| one.idle() && one.screen == seen);
+            let Some(idle) = idle(false).or_else(|| idle(true)) else {
+                continue;
+            };
+            let idle = &mut all[idle];
+            idle.screen = false;
             let effects = idle.close(now);
             told.push((idle.id.clone(), effects));
         }
@@ -57,9 +64,9 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
 }
 
 impl Conductor {
-    /// A message waits for one of the places of the programs.
+    /// A message or a wanted screen waits for one of the places of the programs.
     pub(super) fn waits_for_seat(&self) -> bool {
-        self.process.is_none() && !self.queued.is_empty()
+        (self.process.is_none() && !self.queued.is_empty()) || self.lacks_screen()
     }
 
     fn leaving(&self) -> bool {

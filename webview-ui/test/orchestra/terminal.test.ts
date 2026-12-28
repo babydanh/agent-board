@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OrchestraClient } from '../../src/orchestra/client.js';
 import { FEATURES } from '../../src/orchestra/features.js';
 import { ClientContext } from '../../src/orchestra/hooks.js';
-import { findOrStart, typist } from '../../src/orchestra/terminal/session.js';
+import { findOrStart, findScreen, typist } from '../../src/orchestra/terminal/session.js';
 import TerminalTab from '../../src/orchestra/terminal/TerminalTab.js';
 import { connect, sample } from './support.js';
 
@@ -50,6 +50,15 @@ describe('the terminal of a conductor', () => {
     const { client, request } = fake([]);
     await findOrStart(client, 'o1', size, () => true);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('TC-SCREEN-02 finds the Claude Code of a conductor and never starts a shell in its place', async () => {
+    const running = { terminalId: 't4', title: 'Claude Code' };
+    const there = fake([running]);
+    expect(await findScreen(there.client, 'o1')).toEqual({ ok: true, data: running });
+    const { client, request } = fake([]);
+    expect(await findScreen(client, 'o1')).toMatchObject({ ok: false });
+    expect(request.mock.calls).toEqual([['terminal.list', { id: 'o1', screen: true }]]);
   });
 
   it('is a tab that offers to close the shell', () => {

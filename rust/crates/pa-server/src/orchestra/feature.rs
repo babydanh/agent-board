@@ -7,6 +7,7 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
+use pa_orchestra::screen::Screens;
 use pa_orchestra::service::Service;
 use pa_orchestra::wire::ServerMessage;
 use serde::Serialize;
@@ -68,6 +69,11 @@ pub trait Feature: Send + Sync {
 
     /// Called once as the server starts, for work that goes on with no page open.
     fn resume(self: Arc<Self>) {}
+
+    /// The terminals of the app, from the one feature that has them.
+    fn screens(self: Arc<Self>) -> Option<Arc<dyn Screens>> {
+        None
+    }
 
     /// Ends everything it started.
     fn shutdown(self: Arc<Self>) -> Task<()> {

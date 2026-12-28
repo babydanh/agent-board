@@ -144,7 +144,9 @@ export function Surface({
   const reveal = (event: FocusEvent) => {
     if (!event.target.matches(':focus-visible') || !event.target.closest('.world')) return;
     const frame = root.current!.getBoundingClientRect();
-    const rect = event.target.getBoundingClientRect();
+    // A terminal keeps what takes its keys far out to the left: the terminal is what is seen.
+    const seen = event.target.closest('.xterm') ?? event.target;
+    const rect = seen.getBoundingClientRect();
     const bottom = frame.bottom - reserved - EDGE;
     const shift = (start: number, end: number, min: number, max: number) =>
       start < min ? min - start : end > max ? max - end : 0;
