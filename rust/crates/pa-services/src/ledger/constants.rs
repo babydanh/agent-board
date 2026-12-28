@@ -56,6 +56,8 @@ pub(crate) const TIMELINE_MAX_SHARED: usize = 200;
 /// Per-bucket cap on distinct intents and files.
 pub(crate) const TIMELINE_LIST_MAX: usize = 20;
 
+/// Ended sessions the view shows, the newest first; the ledger itself never forgets one.
+pub(crate) const ENDED_SESSIONS_MAX: usize = 200;
 pub(crate) const PENDING_MAX: usize = 200;
 pub(crate) const NOTICES_MAX: usize = 50;
 pub(crate) const NOTICE_CONTENT_MAX: usize = 400;

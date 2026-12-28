@@ -2,7 +2,7 @@
 //! scans into the `LedgerView` the board renders: what counts as live, which
 //! checkout a session sits in, which notices and main writes show.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use pa_protocol::messages::{
     LedgerDatabaseStatus, LedgerMainWrite, LedgerMergeBlock, LedgerNotice, LedgerOverlapScan,
@@ -12,9 +12,9 @@ use pa_protocol::messages::{
 use sha2::{Digest, Sha256};
 
 use super::constants::{
-    CALLS_LONG_MS, CALLS_SHORT_MS, DAY_MS, DEFAULT_AGENT_KIND, MAIN_WRITES_MAX, NOTICE_CONTENT_MAX,
-    NOTICES_MAX, PENDING_MAX, SESSION_LIVE_MS, SPAM_CALLS_PER_WINDOW, SPAM_LOOKBACK_MINUTES,
-    SPAM_SAME_INTENT_PER_WINDOW, SPAM_WINDOW_MINUTES,
+    CALLS_LONG_MS, CALLS_SHORT_MS, DAY_MS, DEFAULT_AGENT_KIND, ENDED_SESSIONS_MAX, MAIN_WRITES_MAX,
+    NOTICE_CONTENT_MAX, NOTICES_MAX, PENDING_MAX, SESSION_LIVE_MS, SPAM_CALLS_PER_WINDOW,
+    SPAM_LOOKBACK_MINUTES, SPAM_SAME_INTENT_PER_WINDOW, SPAM_WINDOW_MINUTES,
 };
 use super::db::{EventRow, NoticeRow, PendingRow, SessionRow};
 use super::git::{RepoScan, WorktreeState};
@@ -56,19 +56,23 @@ pub(crate) fn build(input: ViewInput<'_>) -> LedgerView {
             .or_default()
             .push(event);
     }
-    let sessions: Vec<LedgerSession> = input
-        .sessions
-        .iter()
-        .map(|row| {
-            session_view(
-                row,
-                by_session
-                    .get(row.session_id.as_str())
-                    .map_or(&[][..], Vec::as_slice),
-                input.now_ms,
-            )
-        })
-        .collect();
+    let sessions: Vec<LedgerSession> = shown_sessions(
+        input.sessions,
+        input.notices,
+        input.main_writes,
+        input.pending,
+    )
+    .into_iter()
+    .map(|row| {
+        session_view(
+            row,
+            by_session
+                .get(row.session_id.as_str())
+                .map_or(&[][..], Vec::as_slice),
+            input.now_ms,
+        )
+    })
+    .collect();
     let mut by_checkout: HashMap<String, Vec<String>> = HashMap::new();
     for session in sessions.iter().filter(|session| session.open) {
         if let Some(checkout) = &session.checkout {
@@ -127,6 +131,33 @@ pub(crate) fn build(input: ViewInput<'_>) -> LedgerView {
         merge_blocks: input.merge_blocks,
         spam_rule: spam_rule(),
     }
+}
+
+/// The rows the view shows, in their order (open first, then the newest): every open session,
+/// the newest ended ones, and any other that a notice, a main write or a pending checkout names.
+fn shown_sessions<'a>(
+    rows: &'a [SessionRow],
+    notices: &[NoticeRow],
+    main_writes: &[EventRow],
+    pending: &[PendingRow],
+) -> Vec<&'a SessionRow> {
+    let named: HashSet<&str> = notices
+        .iter()
+        .flat_map(|row| [Some(row.to_session.as_str()), row.from_session.as_deref()])
+        .chain(main_writes.iter().map(|row| Some(row.session_id.as_str())))
+        .chain(pending.iter().map(|row| row.session_id.as_deref()))
+        .flatten()
+        .collect();
+    let mut ended = 0;
+    rows.iter()
+        .filter(|row| {
+            if row.ended_at.is_none() {
+                return true;
+            }
+            ended += 1;
+            ended <= ENDED_SESSIONS_MAX || named.contains(row.session_id.as_str())
+        })
+        .collect()
 }
 
 /// The view as the fleet reads it, which looks at open sessions only: a ledger keeps every
@@ -369,6 +400,42 @@ mod tests {
             now,
         );
         assert!(built.sessions[0].live && built.sessions[0].open);
+    }
+
+    /// TC-CPU-LEDGER-01: a ledger in use holds tens of thousands of ended sessions, and the view
+    /// goes to every page each poll.
+    #[test]
+    fn the_view_should_hold_every_open_session_and_only_the_newest_ended_ones() {
+        let mut rows = vec![session("open", None, None)];
+        rows.extend(
+            (0..ENDED_SESSIONS_MAX + 50).map(|n| session(&format!("e{n}"), Some("x"), None)),
+        );
+        let built = view(&rows, &[], 1_765_000_000_000);
+        let ids: Vec<&str> = built
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        let last = format!("e{}", ENDED_SESSIONS_MAX - 1);
+        assert_eq!(
+            (ids.len(), ids[0], *ids.last().unwrap()),
+            (ENDED_SESSIONS_MAX + 1, "open", last.as_str())
+        );
+    }
+
+    /// TC-CPU-LEDGER-02
+    #[test]
+    fn an_old_session_a_notice_names_should_stay_in_the_view() {
+        let rows: Vec<SessionRow> = (0..ENDED_SESSIONS_MAX + 50)
+            .map(|n| session(&format!("e{n}"), Some("x"), None))
+            .collect();
+        let old = format!("e{}", ENDED_SESSIONS_MAX + 40);
+        let notices = [NoticeRow {
+            to_session: old.clone(),
+            ..NoticeRow::default()
+        }];
+        let kept = shown_sessions(&rows, &notices, &[], &[]);
+        assert!(kept.iter().any(|row| row.session_id == old));
     }
 
     /// TC-RAM-LEDGER-02
