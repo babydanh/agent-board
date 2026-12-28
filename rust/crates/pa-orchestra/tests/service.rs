@@ -1174,9 +1174,23 @@ async fn the_head_comes_with_the_first_project_and_can_change_no_file() {
     };
     let args = tokio::time::timeout(LONG, started).await.unwrap();
     let denied = value_after(&args, "--disallowed-tools").unwrap();
-    for tool in ["Bash", "Edit", "Write", "NotebookEdit", "Agent", "Task"] {
+    // The names of other sessions are not its projects.
+    for tool in [
+        "Bash",
+        "Edit",
+        "Write",
+        "NotebookEdit",
+        "Agent",
+        "Task",
+        "ListAgents",
+    ] {
         assert!(denied.split(',').any(|one| one == tool), "{tool}");
     }
+    // Else a session taken up again keeps the words of its first start, whatever is given now.
+    assert_eq!(
+        value_after(&args, "--system-prompt-snapshot").as_deref(),
+        Some("off")
+    );
     let told = value_after(&args, "--append-system-prompt").unwrap();
     assert!(told.contains("head conductor"), "{told}");
     // Else it guesses which projects there are.

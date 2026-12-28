@@ -130,7 +130,7 @@ pub enum Effect {
 }
 
 /// What the head conductor cannot do at all: it only splits, follows and sums up.
-const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task";
+const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task,ListAgents";
 /// A worker is the last step: it gives nothing further down.
 const WORKER_DENIED: &str = "Agent,Task";
 /// The head and a project only direct.

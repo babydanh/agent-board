@@ -472,6 +472,10 @@ fn shared_arguments(
         &settings,
         "--append-system-prompt",
         prompt,
+        // Else a session taken up again keeps the words of its first start: what the user forbade
+        // or a notebook learned since would never reach it.
+        "--system-prompt-snapshot",
+        "off",
         flag,
         &session,
     ];
