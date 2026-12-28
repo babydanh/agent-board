@@ -831,8 +831,8 @@ describe('one frame under the head', () => {
       'Tổng>Bot',
     ]);
     const main = groups[0]?.items[0]?.children[0];
-    const face = (item?: typeof main) => (item?.kind === 'face' ? item.face.session : undefined);
-    expect([face(main), face(main?.children.at(-1))]).toEqual(['main', 'peer']);
+    const face = (item?: typeof main) => (item?.kind === 'face' ? item.face.peer : undefined);
+    expect([face(main), face(main?.children.at(-1))]).toEqual([undefined, true]);
   });
 
   it('keeps a branch without work closed until it is opened', () => {

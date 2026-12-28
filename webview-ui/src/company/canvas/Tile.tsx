@@ -326,11 +326,25 @@ function useScreen(orchestra: Orchestra, live: boolean) {
   return { seen, opening, refused, ask };
 }
 
+/** What a tile is, told on its bar. */
+const ROLES = {
+  head: { name: 'Orchestra tổng', does: 'Nhận việc của bạn rồi giao cho orchestra của từng dự án' },
+  lead: { name: 'Orchestra', does: 'Điều phối một dự án: nhận việc rồi chia cho thợ' },
+  worker: { name: 'Thợ', does: 'Làm việc mà orchestra ngay trên nó giao' },
+  peer: { name: 'Phiên riêng', does: 'Phiên bạn đưa vào, làm riêng trong cùng thư mục' },
+};
+function roleOf(face: CanvasFace, orchestra: Orchestra): keyof typeof ROLES {
+  if (face.job || orchestra.role === 'worker') return 'worker';
+  if (face.peer) return 'peer';
+  return orchestra.role === 'lead' ? 'head' : 'lead';
+}
+
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
   const { folded, framed, onFold, live, onLive, scale, onWide } = props;
   const wide = scale !== undefined;
   const { job } = face;
+  const role = roleOf(face, orchestra);
   const root = useRef<HTMLElement>(null);
   const [trouble, setTrouble] = useState('');
   const act = async (action: ChildAction) => setTrouble(await onAct(action));
@@ -397,24 +411,14 @@ export const Tile = memo(function Tile(props: Props) {
           if (!(event.target as Element).closest('button')) onWide();
         }}
       >
+        {!framed && <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />}
+        <em className="cv-tile-role" data-role={role} title={ROLES[role].does}>
+          {ROLES[role].name}
+        </em>
         {!framed && (
           <>
-            <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
             <b title={job?.task}>{face.name}</b>
           </>
-        )}
-        {face.session && (
-          <em
-            className="cv-tile-session"
-            data-main={face.session === 'main'}
-            title={
-              face.session === 'main'
-                ? 'Con điều phối của dự án: Tổng giao việc cho con này'
-                : 'Phiên bạn đưa vào, làm riêng trong cùng thư mục'
-            }
-          >
-            {face.session === 'main' ? 'Orchestra' : 'Phiên riêng'}
-          </em>
         )}
         <Where face={face} orchestra={orchestra} job={job} />
         <span className="cv-tile-tools">

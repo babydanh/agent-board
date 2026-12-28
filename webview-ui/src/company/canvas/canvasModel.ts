@@ -86,8 +86,8 @@ export interface CanvasFace {
   tier?: string;
   /** What its work changed: "+133 −17 · 4 file", with the worktree for one job. */
   changes?: string;
-  /** Two or more sessions work in its folder: the one that directs there, or one beside it. */
-  session?: 'main' | 'peer';
+  /** Another session of a folder where a conductor directs: it works for itself. */
+  peer?: boolean;
   /** A project with workers: how many, and whether they are drawn. */
   branch?: { count: number; open: boolean };
   cloud: boolean;
@@ -1125,10 +1125,9 @@ function projectUnder(
 ): CanvasItem & { face: CanvasFace } {
   const item = treeUnder(main, input, head);
   if (peers.length === 0) return item;
-  item.face.session = 'main';
   for (const peer of peers) {
     const beside = treeUnder(peer, input, head);
-    beside.face.session = 'peer';
+    beside.face.peer = true;
     beside.face.hue = item.face.hue;
     item.children.push(beside);
   }

@@ -66,7 +66,21 @@ describe('terminals on the canvas', () => {
         items: [lead('head', [lead('big', [job('x'), job('y'), job('z')]), ...many])],
       },
     ]);
-    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.6);
+    expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.5);
+  });
+  it('TC-DOWN-01 read from top to bottom: the head, its projects, and the workers of each', () => {
+    const middle = (one: Box) => one.x + one.width / 2;
+    const row = layout.frames.map((one) => one.box);
+    const [left, right] = [row[0].x, Math.max(...row.map((one) => one.x + one.width))];
+    expect(middle(box('head'))).toBe((left + right) / 2);
+    for (const one of row) expect(one.y).toBeGreaterThan(box('head').y + box('head').height);
+    let above = box('shop');
+    for (const key of ['s1', 's2', 's3', 's4']) {
+      expect(box(key).y).toBeGreaterThanOrEqual(above.y + above.height);
+      expect(box(key).x).toBeGreaterThan(box('shop').x);
+      above = box(key);
+    }
+    expect(box('w1').y).toBeGreaterThan(box('web').y + box('web').height);
   });
   it('are all reached from above at the same spot, the first of a row like the others', () => {
     const last = (path: string) => path.split('L').at(-1)!.split(' ').map(Number);
@@ -88,21 +102,20 @@ describe('terminals on the canvas', () => {
     const left = Math.min(...boxes.map((one) => one.x));
     const step = 520;
     for (const one of boxes) expect((one.x - left) % step).toBe(0);
-    // One tile beside a taller frame is as tall as that.
     const [big, a] = boxes;
     expect(a.y).toBe(big.y);
-    expect(a.height).toBe(big.height);
   });
 
-  it('TC-PEER-01 have the other sessions of a project below its conductor, without a wire', () => {
+  it('TC-PEER-01 have the other sessions of a project below its workers, without a wire', () => {
     const peer = { ...lead('two'), peer: true };
     const { items, frames, edges } = layoutTiles([
       { ...scene[0], items: [lead('head', [lead('one', [job('w'), peer]), lead('b')])] },
     ]);
     const [one, two] = [items.get('one')!, items.get('two')!];
     expect(two.x).toBe(one.x);
-    expect(two.y).toBeGreaterThan(one.y + one.height);
-    expect(items.get('w')!.y).toBe(one.y);
+    const worker = items.get('w')!;
+    expect(worker.y).toBeGreaterThan(one.y + one.height);
+    expect(two.y).toBeGreaterThan(worker.y + worker.height);
     expect(frames.find((frame) => frame.lead === 'one')!.keys).toContain('two');
     expect(edges.some((edge) => edge.to === 'two')).toBe(false);
   });
@@ -249,6 +262,14 @@ describe('what a terminal shows', () => {
     return renderToStaticMarkup(createElement(ClientContext, { value: connect([]).client }, tile));
   };
 
+  it('TC-LABEL-01 says on every tile who it is: the head, an orchestra or a worker', () => {
+    expect(show(conductor({ role: 'lead' }))).toContain('>Orchestra tổng<');
+    expect(show(conductor({ parent: 'o9' }))).toContain('>Orchestra<');
+    // Also where the frame has the name.
+    expect(show(conductor(), undefined, false, false, true)).toContain('>Orchestra<');
+    expect(show(conductor(), 'j1')).toContain('>Thợ<');
+    expect(show(conductor({ role: 'worker', parent: 'o9' }))).toContain('>Thợ<');
+  });
   it('is one terminal that is the conductor itself: no empty shell to type in by mistake', () => {
     const html = show(conductor({ chat: [], jobs: [] }));
     expect(html).not.toContain('cmd');
