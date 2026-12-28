@@ -9,8 +9,10 @@ import type { Moved, MovedTiles } from './tileLayout.js';
 /** v4: a place and a zoom from before the projects stood in one row show another part of it. */
 const KEY = 'company.canvas.v4';
 
+const VIEWS = ['canvas', 'kanban', 'text', 'desk'] as const;
+
 export interface CanvasPrefs {
-  view: 'canvas' | 'kanban' | 'text';
+  view: (typeof VIEWS)[number];
   /**
    * `narrow` says which of the two layouts, one column or many, the place belongs to. Null until the user moves the canvas: it then fits everything by itself.
    */
@@ -20,11 +22,11 @@ export interface CanvasPrefs {
   notify: boolean;
   /** The conductors' panel stands at the side. */
   panel: boolean;
+  /** The desk stays open beside the canvas. */
+  desk: boolean;
   /** The terminals the user stretched, folded or put somewhere, by key. */
   moved: MovedTiles;
 }
-
-const VIEWS = ['canvas', 'kanban', 'text'] as const;
 
 export const DEFAULT_PREFS: CanvasPrefs = {
   view: 'canvas',
@@ -32,6 +34,7 @@ export const DEFAULT_PREFS: CanvasPrefs = {
   unfolded: [],
   notify: false,
   panel: true,
+  desk: false,
   moved: {},
 };
 
@@ -59,6 +62,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
       unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
       notify: value?.['notify'] === true,
       panel: value?.['panel'] !== false,
+      desk: value?.['desk'] === true,
       moved: parseMoved(value?.['moved']),
     };
   } catch {

@@ -18,6 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 mod beside;
+mod desk;
 mod habits;
 mod moving;
 mod overview;
@@ -26,6 +27,7 @@ mod routines;
 mod traces;
 mod tree;
 
+pub use self::desk::PAGES;
 pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};
 use crate::conductor::points;
@@ -174,6 +176,8 @@ pub struct Service {
     mail: Mutex<Option<(String, String)>>,
     /// What the conductors ran.
     trace: Writer,
+    /// What the desk knows that they do not.
+    desk: Mutex<desk::Held>,
     /// A process started.
     started: Notify,
     /// The timer and the saver.
@@ -287,6 +291,7 @@ impl Service {
         let (held, conductors, next, left, removed) =
             opened.await.map_err(io::Error::other).flatten()?;
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
+        let desk = desk::load(&config.file);
         let trace = Writer::new(config.file.with_file_name(TRACE));
         let service = Arc::new(Self {
             router: OnceLock::new(),
@@ -313,12 +318,14 @@ impl Service {
             unsaved: Notify::new(),
             mail: Mutex::default(),
             trace,
+            desk: Mutex::new(desk),
             started: Notify::new(),
             tasks: Mutex::default(),
         });
         let tasks = vec![
             tokio::spawn(keep_time(Arc::clone(&service))),
             tokio::spawn(keep_saved(Arc::clone(&service))),
+            tokio::spawn(desk::keep(Arc::clone(&service))),
             tokio::spawn(keep_awake(Arc::clone(&service))),
             tokio::spawn(overview::keep(Arc::clone(&service))),
         ];
@@ -1606,6 +1613,7 @@ impl Service {
             let _ = task.await;
         }
         self.save().await;
+        desk::close(self).await;
         let _ = tokio::time::timeout(SHUTDOWN, self.trace.finish()).await;
         *lock(&self.lock) = None;
         self.ring();

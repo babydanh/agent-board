@@ -32,7 +32,13 @@ describe('the rail beside the canvas', () => {
       shell,
       view: 'canvas',
       onView: () => {},
-      conductors: { open: false, onToggle: () => {}, onSettings: () => {} },
+      conductors: {
+        open: false,
+        desk: 0,
+        onTrace: () => {},
+        onToggle: () => {},
+        onSettings: () => {},
+      },
     }),
   );
 
@@ -42,6 +48,8 @@ describe('the rail beside the canvas', () => {
       'Canvas',
       'Chữ của mọi con',
       'Cây git',
+      'Bàn trả lời',
+      'Vết',
       'Thêm, 2 rủi ro đỏ',
       'Cài đặt nhạc trưởng',
     ]);

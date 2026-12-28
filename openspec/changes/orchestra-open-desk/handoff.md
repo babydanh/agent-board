@@ -49,6 +49,13 @@ Làm trọn change này (proposal, design, spec, tasks cùng thư mục) trong m
 - Mục 3: output quá dài mà Claude Code tự lưu ra tệp thì vết đọc tệp đó, chỉ khi nó nằm trong thư mục `tool-results`.
 - Mục 3: cmd của thợ mở lúc nghỉ thì không giữ chỗ; đang làm một lượt thì giữ. Trang "Vết" có nút "Làm mới", không tự hỏi máy chủ liên tục.
 - Mục 3: cmd của thợ không nạp cài đặt riêng của người dùng, nên chỉ chuyển tiếp việc người dùng đã chấp nhận cảnh báo toàn quyền từ trước; chưa chấp nhận thì Claude Code vẫn hỏi.
+- Mục 4: danh sách của Bàn trả lời tính từ trạng thái thật mỗi lần có thay đổi; `desk.json` chỉ giữ giờ bắt đầu chờ, "Để sau" và câu hỏi lại. Lời xin phép mất khi tắt app vì chương trình hỏi nó cũng đã tắt; câu hỏi, kế hoạch, lựa chọn, trang thì còn.
+- Mục 4: hỏi lại một người đang kẹt chờ: chương trình nhận câu hỏi lại dưới dạng từ chối kèm lời, để nó trả lời rồi hỏi lại. omp chỉ báo cho mô hình "không", nên gửi thêm câu đó thành tin nhắn. Người hỏi chỉ trả lời bằng lời thì mục cũ ở lại kèm lời đó để người dùng quyết.
+- Mục 4: A/B/C viết trong lời chỉ tính cho nhạc trưởng đang nghỉ; lời của thợ đi về dự án giao việc. Câu hỏi hiện trong cmd thật thì trả lời ngay ở cmd, không vào bàn.
+- Mục 4: "Chạy" kế hoạch vẫn bấm ở chính kế hoạch (cần chọn nơi chạy từng phần); bàn chỉ nhận "Bỏ". Đẩy nhánh của một phần (`job.consent`) nằm chung hàng chờ nhưng không có "Hỏi lại", "Để sau".
+- Mục 4: trang lavish phục vụ dưới tên bí mật, đổi mỗi lần mở app; chỉ html, css, js, ảnh, tối đa 8 MB; mở tab riêng vẫn bị `sandbox` như trong khung.
+- Botkeep `code_security_review` không hỗ trợ Rust và không đọc được TSX của khung trang (lỗi cú pháp của công cụ): coi như chưa kiểm bằng Botkeep; thay bằng một lượt soát an toàn riêng.
+- Test `company::broker::…peers_that_drop_at_once…` đỏ một lần khi máy tải nặng, chạy riêng 30/30 xanh; file đó không sửa.
 
 ## Khi xong
 

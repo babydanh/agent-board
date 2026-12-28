@@ -1,0 +1,249 @@
+/**
+ * DeskPage, "Bàn trả lời": the queue of everything that waits for the user, and one item of it
+ * large. A page of its own, or a column that stays open beside the canvas.
+ */
+
+import './desk.css';
+
+import { type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+
+import type { Orchestra } from '../../../../core/src/orchestra.js';
+import { Icon } from '../components/Icon.js';
+import { useNow } from '../useNow.js';
+import { DeskItem } from './DeskItem.js';
+import {
+  type Desk,
+  deskCount,
+  type DeskEntry,
+  deskGroups,
+  EMPTY_DRAFT,
+  keyChoice,
+  metaOf,
+  type Suggested,
+  whoOf,
+} from './deskQueue.js';
+import { PlanPanel } from './PlanPanel.js';
+import type { PlanReasons } from './planRows.js';
+import { RouteProvider } from './routeContext.js';
+
+/** Every answer that would be given, to be read before it is. */
+export function SuggestedCheck({
+  answers,
+  onSend,
+  onCancel,
+}: {
+  answers: readonly Suggested[];
+  onSend: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <section className="cv-desk-item" aria-label="Theo đề xuất hết">
+      <h2>Các câu trả lời sẽ gửi</h2>
+      <ul className="cv-desk-check">
+        {answers.map(({ entry, value }) => {
+          const { label, hint } = entry.options.find((option) => option.value === value)!;
+          return (
+            <li key={entry.id}>
+              <small>{whoOf(entry)}</small>
+              <p>{entry.text}</p>
+              <b>{label}</b>
+              {hint && <small>{hint}</small>}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="cv-desk-actions">
+        <button type="button" className="cv-desk-b" data-first="true" onClick={onSend}>
+          Gửi các câu này
+        </button>
+        <button type="button" className="cv-desk-b" onClick={onCancel}>
+          Thôi
+        </button>
+      </div>
+    </section>
+  );
+}
+
+interface Props {
+  desk: Desk;
+  orchestras: readonly Orchestra[];
+  /** The server's list has come. */
+  loaded: boolean;
+  /** Why it cannot be read. */
+  trouble: string;
+  /** Stands beside the canvas. */
+  beside: boolean;
+  /** Turns the page into a column and back; without it, the window is too narrow for one. */
+  onBeside?: () => void;
+  onClose: () => void;
+  /** To a session that waits but is no conductor's: it is answered where it runs. */
+  onElsewhere?: () => void;
+  onReasons: (why: PlanReasons) => void;
+}
+
+/** The waiting plan of the conductor that asks, with its own buttons. */
+function Plan({
+  desk,
+  entry,
+  orchestras,
+  onReasons,
+}: Pick<Props, 'desk' | 'orchestras' | 'onReasons'> & { entry: DeskEntry }) {
+  const owner = orchestras.find((one) => one.id === entry.owner);
+  if (owner?.plan === undefined || owner.plan.planId !== entry.planId)
+    return <p role="status">Đang mở kế hoạch…</p>;
+  return (
+    <RouteProvider client={desk.client}>
+      {/* desk.css hides its close button: "Để sau" does that here. */}
+      <PlanPanel client={desk.client} orchestra={owner} onClose={() => {}} onReasons={onReasons} />
+    </RouteProvider>
+  );
+}
+
+export function DeskPage(props: Props) {
+  const { desk, orchestras, loaded, trouble, beside, onBeside, onElsewhere, onReasons } = props;
+  const { entries, shown, drafts } = useSyncExternalStore(
+    desk.subscribe,
+    desk.getState,
+    desk.getState,
+  );
+  const now = useNow();
+  const root = useRef<HTMLElement>(null);
+  // What was put up for reading is what gets sent, whatever arrives meanwhile.
+  const [checking, setChecking] = useState<readonly Suggested[] | null>(null);
+  // The keys count at once on the page; a column leaves the keyboard where it is.
+  useEffect(() => {
+    if (!beside) root.current?.focus({ preventScroll: true });
+  }, [beside]);
+  // As a strip, the queue may have the shown one out of sight.
+  useEffect(() => {
+    root.current
+      ?.querySelector('nav [aria-current]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [shown]);
+  if (desk.client.getState().readOnly) return null;
+
+  const entry = entries.find((one) => one.id === shown);
+  const suggested = desk.suggested();
+  const press = (event: KeyboardEvent) => {
+    if (!entry || checking) return;
+    const { key, altKey, ctrlKey, metaKey, repeat } = event;
+    const target = event.target as HTMLInputElement;
+    const act = keyChoice({ key, altKey, ctrlKey, metaKey, repeat, target }, entry);
+    if (!act) return;
+    event.preventDefault();
+    if ('choose' in act) desk.choose(act.choose);
+    else void desk.send();
+  };
+  const pick = (id: string) => {
+    setChecking(null);
+    desk.show(id);
+    // So that the next Enter sends, and does not press this row again.
+    root.current?.focus({ preventScroll: true });
+  };
+  const waits = deskCount(entries);
+  const side = beside ? 'Mở cả trang' : 'Giữ cạnh canvas';
+  return (
+    <section
+      ref={root}
+      className="cv-desk"
+      data-beside={beside}
+      aria-label="Bàn trả lời"
+      tabIndex={-1}
+      onKeyDown={press}
+    >
+      <header className="cv-desk-top">
+        <h1>Bàn trả lời</h1>
+        <span role="status">{waits > 0 && `${waits} chờ bạn`}</span>
+        {onBeside && (
+          <button type="button" className="cv-x" title={side} aria-label={side} onClick={onBeside}>
+            <Icon name={beside ? 'maximize' : 'columns'} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="cv-x"
+          aria-label="Đóng bàn trả lời"
+          onClick={props.onClose}
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      {trouble && (
+        <p className="cv-error" role="alert">
+          {trouble}
+        </p>
+      )}
+      {!entry && !trouble && (
+        <p className="cv-desk-none">{loaded ? 'Không còn gì chờ bạn.' : 'Đang mở…'}</p>
+      )}
+      {entry && (
+        <div className="cv-desk-body">
+          <nav aria-label="Hàng chờ">
+            {deskGroups(entries).map(({ title, items }) => (
+              <section key={title}>
+                <h2>{title}</h2>
+                <ul>
+                  {items.map((one) => (
+                    <li key={one.id}>
+                      <button
+                        type="button"
+                        aria-current={one.id === shown && !checking ? 'true' : undefined}
+                        data-asked={one.askedBack !== undefined}
+                        onClick={() => pick(one.id)}
+                      >
+                        <small>
+                          {one.later || one.who === one.project ? one.project : whoOf(one)}
+                        </small>
+                        <span>{one.text.trim().split('\n')[0]}</span>
+                        <small>{one.askedBack ? 'Đang trả lời bạn' : metaOf(one, now)}</small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            {suggested.length > 0 && (
+              <button type="button" className="cv-desk-b" onClick={() => setChecking(suggested)}>
+                Theo đề xuất hết ({suggested.length})
+              </button>
+            )}
+          </nav>
+          {checking ? (
+            <SuggestedCheck
+              answers={checking}
+              onSend={() => {
+                desk.sendSuggested(checking);
+                setChecking(null);
+              }}
+              onCancel={() => setChecking(null)}
+            />
+          ) : (
+            <DeskItem
+              key={entry.id}
+              desk={desk}
+              entry={entry}
+              draft={drafts[entry.id] ?? EMPTY_DRAFT}
+              now={now}
+              plan={
+                entry.kind === 'plan' && (
+                  <Plan
+                    key={entry.planId}
+                    desk={desk}
+                    entry={entry}
+                    orchestras={orchestras}
+                    onReasons={onReasons}
+                  />
+                )
+              }
+            />
+          )}
+        </div>
+      )}
+      {onElsewhere && (
+        <button type="button" className="cv-desk-b cv-desk-elsewhere" onClick={onElsewhere}>
+          Đến phiên khác đang chờ
+        </button>
+      )}
+    </section>
+  );
+}

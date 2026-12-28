@@ -16,9 +16,10 @@ use crate::wire::{
     Account, App, ChatBody, ChatItem, Engine, Habit, Job, JobState, LogKind, LogLine, Orchestra,
     OrchestraState, Plan, Role, Talk,
 };
-use crate::{habit, omp, permission, plan, prompt};
+use crate::{habit, lavish, omp, permission, plan, prompt};
 
 mod assign;
+mod at_desk;
 mod consent;
 mod memory;
 pub(crate) use memory::filtered;
@@ -38,6 +39,7 @@ pub use places::hand_out;
 mod screen;
 mod seats;
 mod traced;
+pub(crate) use at_desk::place;
 pub(crate) use seats::places_held;
 pub use seats::{refuse_busy, seat};
 mod history;
@@ -214,6 +216,8 @@ pub struct Saved {
     plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     habit: Option<Habit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pages: Vec<at_desk::Shown>,
     /// What ended elsewhere and the conductor has not been told.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     news: Vec<String>,
@@ -354,6 +358,8 @@ pub struct Conductor {
     held: Vec<crate::wire::Ask>,
     /// The habit that waits for the user's yes.
     habit: Option<Habit>,
+    /// Pages it made for the user to look at.
+    pages: Vec<at_desk::Shown>,
     /// What is to be sent back to the program once its turn ends.
     send_back: Option<String>,
     /// Plans sent back in a row.
@@ -401,6 +407,7 @@ impl Conductor {
             model: None,
             talk: Vec::new(),
             habit: None,
+            pages: Vec::new(),
             mode: None,
             plan: None,
             news: Vec::new(),
@@ -852,6 +859,7 @@ impl Conductor {
             chat: saved.chat.into(),
             talk: saved.talk,
             habit: saved.habit,
+            pages: saved.pages,
             asks: VecDeque::new(),
             owners: HashMap::new(),
             own_edits: HashSet::new(),
@@ -927,6 +935,7 @@ impl Conductor {
             mode: self.mode.clone(),
             plan: self.consent.pending().cloned(),
             habit: self.habit.clone(),
+            pages: self.pages.clone(),
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
             lead: self.is_lead(),
@@ -1981,6 +1990,8 @@ impl Conductor {
     fn on_words(&mut self, text: &str, now: i64) {
         let (shown, planned) = plan::take(text);
         let (shown, habit) = habit::take(&shown);
+        let (shown, pages) = lavish::take(&shown);
+        self.show_pages(pages, now);
         if habit.is_some() {
             self.habit = habit;
             self.changed();

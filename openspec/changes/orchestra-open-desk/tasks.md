@@ -52,17 +52,20 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 
 ## 4. Desk
 
-- [ ] 4.1 The list in the engine (D6), over a restart, no item twice, gone when answered elsewhere. Check: cargo tests → exit 0
+- [x] 4.1 The list in the engine (D6), over a restart, no item twice, gone when answered elsewhere. Check: cargo tests → exit 0
   - Files: mới `pa-orchestra/src/desk.rs`, `pa-orchestra/src/service/desk.rs`, `pa-server/src/orchestra/desk.rs`; sửa `service.rs`, `pa-server/src/orchestra/mod.rs`
   - Nhận: `Orchestra` (ask, plan, jobs, chat); Giao: chủ đề `desk` đẩy `contract::desk::Desk`; `Service::desk() -> Desk`; file `desk.json`
   - Test: `tests/desk.rs` (mọi loại vào một danh sách, qua khởi động lại, không trùng, trả lời ở nơi khác thì mất)
-- [ ] 4.2 "Bàn trả lời" as its own place in the left bar with the count, and as a column that can stay open beside the canvas: a queue on the left, one item large with everything needed to decide; keys 1-9 choose, Enter sends, "Hỏi lại", "Để sau"; answering shows the next. Check: vitest → exit 0
+  - Kết quả: `cargo test -p pa-orchestra --test desk` → exit 0 (6 xanh); `cargo test -p pa-server --test orchestra_desk` → exit 0 (3 xanh); clippy → 0; fmt → 0. Cả bộ: 902 xanh, 5 đỏ có sẵn (xem 1.2)
+- [x] 4.2 "Bàn trả lời" as its own place in the left bar with the count, and as a column that can stay open beside the canvas: a queue on the left, one item large with everything needed to decide; keys 1-9 choose, Enter sends, "Hỏi lại", "Để sau"; answering shows the next. Check: vitest → exit 0
   - Files: mới `canvas/{DeskPage.tsx,DeskItem.tsx,deskQueue.ts,desk.css}`, `CanvasShell.tsx`, `CanvasRail.tsx`, `NeedsPage.tsx`, `NeedsYou.tsx`; test `boardCanvasDesk.test.ts` (TC-DESK-01…)
   - Nhận: chủ đề `desk`, `desk.answer`, `desk.back`, `desk.later`
   - Giao: `nextOf(items, id) -> string | undefined`, `keyChoice(event, item)`
-- [ ] 4.3 Asking back (D7). Check: cargo tests with a blocked and with a resting asker → exit 0
+  - Kết quả: `npx vitest run` → exit 0 (2366 xanh, TC-DESK-01…12); `tsc -b` → 0; eslint → 0. `NeedsPage`, `NeedsYou`, `answerHere` đã gỡ vì Bàn trả lời thay hẳn
+- [x] 4.3 Asking back (D7). Check: cargo tests with a blocked and with a resting asker → exit 0
   - Files: `service/desk.rs`, `conductor.rs`, `question.rs`; test `tests/desk.rs`
   - Giao: `Service::ask_back(id, text)`; người hỏi đang kẹt trong AskUserQuestion thì câu hỏi được trả lời bằng câu hỏi lại
+  - Kết quả: `cargo test -p pa-orchestra --test desk` → exit 0 (người hỏi đang kẹt và người hỏi đang nghỉ)
 - [ ] 4.4 Lavish pages (D8). Check: cargo tests for path escapes (`..`, links, drive letters, encoded), headers and types → exit 0; security review without P0/P1
   - Files: mới `pa-orchestra/src/lavish.rs` (đọc khối ```lavish), `pa-server/src/orchestra/pages.rs` (đường `/orchestra-page/<key>/…`), `canvas/DeskFrame.tsx`
   - Giao: `lavish::of(text) -> Option<Lavish{file,title,question}>`, `pages::open(root, path) -> Option<File>`

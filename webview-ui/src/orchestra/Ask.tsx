@@ -7,8 +7,6 @@ import { useClient, useOrchestra } from './hooks.js';
 interface Props {
   orchestraId: string;
   ask: OrchestraAsk;
-  /** Where else the same question waits: the answer goes there too. */
-  twins?: readonly { orchestraId: string; askId: string }[];
 }
 
 /** The pressed button is about to go: give the keyboard to a message box in sight, or to the job. */
@@ -25,7 +23,7 @@ function handOver(form: HTMLFormElement) {
 }
 
 /** A question or permission request, answered where it shows. */
-export function Ask({ orchestraId, ask, twins }: Props) {
+export function Ask({ orchestraId, ask }: Props) {
   const client = useClient();
   const answer = useOrchestra((s) => s.answers[answerKey(orchestraId, ask.id)]);
   const [own, setOwn] = useState(ask.options.length === 0);
@@ -37,7 +35,6 @@ export function Ask({ orchestraId, ask, twins }: Props) {
   const send = (values: string[]) => {
     if (values.length === 0) return;
     client.answer(orchestraId, ask.id, values);
-    for (const twin of twins ?? []) client.answer(twin.orchestraId, twin.askId, values);
     if (root.current) handOver(root.current);
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {

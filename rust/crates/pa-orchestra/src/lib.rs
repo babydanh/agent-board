@@ -5,13 +5,16 @@
 //! and tells the clients.
 
 mod accounts;
+mod choice;
 pub mod conductor;
 pub mod contract;
 mod copies;
 mod defaults;
+mod desk;
 mod git;
 mod habit;
 mod job;
+pub mod lavish;
 mod lines;
 mod omp;
 pub mod permission;

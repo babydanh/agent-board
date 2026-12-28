@@ -6,10 +6,24 @@
 import './canvas.css';
 import './tiles.css';
 
-import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { ProjectTreeNode } from '../../../../core/src/messages.js';
-import type { Orchestra, OrchestraJob, OrchestraJobTotal } from '../../../../core/src/orchestra.js';
+import type {
+  Orchestra,
+  OrchestraDeskItem,
+  OrchestraJob,
+  OrchestraJobTotal,
+} from '../../../../core/src/orchestra.js';
+import type { OrchestraClient } from '../../orchestra/client.js';
 import { ClientContext } from '../../orchestra/hooks.js';
 import type { CompanyClient } from '../companyClient.js';
 import { BoardTopBar } from '../components/BoardTopBar.js';
@@ -32,6 +46,7 @@ import { aimAtFolder } from '../folderPick.js';
 import { focusFolder } from '../folderView.js';
 import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.js';
 import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
+import { useMediaQuery } from '../useMediaQuery.js';
 import { BoardCanvas, NARROW_WINDOW } from './BoardCanvas.js';
 import {
   asksForChanges,
@@ -62,11 +77,9 @@ import { ConductorDock } from './ConductorDock.js';
 import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
-import { Dialog } from './Dialog.js';
+import { DeskPage } from './DeskPage.js';
+import { Desk } from './deskQueue.js';
 import { MoveIn } from './MoveIn.js';
-import { needsYou } from './needs.js';
-import { NeedsPage } from './NeedsPage.js';
-import { NeedsList } from './NeedsYou.js';
 import { useNews } from './news.js';
 import { NewSession } from './NewSession.js';
 import { PlanPanel } from './PlanPanel.js';
@@ -77,6 +90,7 @@ import { SidePanel } from './SidePanel.js';
 import { SignInNote } from './SignInNote.js';
 import { TextWall } from './TextWall.js';
 import { Tidy } from './Tidy.js';
+import { TraceView } from './TraceView.js';
 import { projectFolders } from './tree/treeRepos.js';
 
 const AWAKE_CHECK_MS = 60_000;
@@ -114,6 +128,32 @@ function useAwake() {
   return { awake, note };
 }
 
+const NOTHING: readonly OrchestraDeskItem[] = [];
+
+/** What waits for the user, followed for as long as the app is open: its count is always shown. */
+function useDesk(client: OrchestraClient, orchestras: readonly Orchestra[], wanted: boolean) {
+  const [desk] = useState(() => new Desk(client));
+  const [items, setItems] = useState<readonly OrchestraDeskItem[]>();
+  const [trouble, setTrouble] = useState('');
+  useEffect(() => {
+    if (!wanted) return;
+    return client.open(
+      'desk',
+      {},
+      (data) => {
+        setItems(data.items);
+        setTrouble('');
+      },
+      (why) => setTrouble(why ?? 'Bàn trả lời đã ngắt. Tải lại trang để mở lại.'),
+    );
+  }, [client, wanted]);
+  useEffect(() => {
+    if (wanted) desk.push(items ?? NOTHING, orchestras);
+  }, [desk, items, orchestras, wanted]);
+  const waits = useSyncExternalStore(desk.subscribe, desk.getCount);
+  return { desk, loaded: items !== undefined, trouble, waits };
+}
+
 /** The projects a new session can be started in: the Board's, then the conductors'. */
 function sessionFolders(
   nodes: readonly ProjectTreeNode[],
@@ -125,6 +165,10 @@ function sessionFolders(
   return [...new Set([...projects, ...projectFolders(orchestras)])];
 }
 
+/** Room for the desk beside the canvas. */
+const WIDE = `(min-width: ${NARROW_WINDOW}px)`;
+/** The desk and the conductors' panel, with some canvas left between them. */
+const ROOM_FOR_BOTH = 1400;
 /** The open plan and its margins. */
 const PLAN_SPACE = 376;
 
@@ -159,21 +203,26 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const headId = orchestras.find((one) => one.role === 'lead')?.id;
   if (!greeted && headId !== undefined) {
     setGreeted(true);
-    if (prefs.panel && window.innerWidth >= NARROW_WINDOW) setConductor({ id: headId });
+    const room = prefs.desk ? ROOM_FOR_BOTH : NARROW_WINDOW;
+    if (prefs.panel && window.innerWidth >= room) setConductor({ id: headId });
   }
   const closePanel = () => {
     setConductor(null);
     setPrefs((old) => ({ ...old, panel: false }));
   };
   const [why, setWhy] = useState<PlanReasons | null>(null);
-  const needs = useMemo(() => needsYou(orchestras), [orchestras]);
+  // A shared link only looks: it has no desk and no trace.
+  const mayAct =
+    available && conductorClient.getState().ready && !conductorClient.getState().readOnly;
+  const { waits, ...deskState } = useDesk(conductorClient, orchestras, mayAct);
+  const wide = useMediaQuery(WIDE);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
   const counts = asksForChanges(orchestras);
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
-  const [dialog, setDialog] = useState<
-    'new' | 'settings' | 'tidy' | 'moveIn' | 'needs' | 'needsPage' | null
-  >(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'moveIn' | 'trace' | null>(
+    null,
+  );
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -334,7 +383,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     .filter((face) => face.mood === 'waiting');
   const nextWaiting =
     waiting[(waiting.findIndex((face) => face.selected) + 1) % Math.max(1, waiting.length)];
-  // Waiting, but no question of a conductor: not answered in the box.
+  // Waiting, but no question of a conductor: not answered at the desk.
   const elsewhere = waiting.find((face) => face.subject.kind !== 'conductor');
 
   const jobCards = useMemo(() => {
@@ -359,9 +408,11 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
 
   const faces = useMemo(() => faceIds(treeNodes), [treeNodes]);
   const boardPage = activePage === 'board' || activePage === 'ledger';
+  const onDesk = activePage === 'board' && prefs.view === 'desk' && mayAct;
   const onWall = activePage === 'board' && prefs.view === 'text' && available;
   // The canvas until it is known that there are conductors.
-  const onCanvas = activePage === 'board' && prefs.view !== 'kanban' && !onWall;
+  const onCanvas = activePage === 'board' && prefs.view !== 'kanban' && !onWall && !onDesk;
+  const deskBeside = onCanvas && prefs.desk && wide && mayAct;
   const showChild = useCallback(
     (id: string, jobId: string) => {
       setPrefs((old) => ({ ...old, view: 'canvas' }));
@@ -369,8 +420,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     },
     [openConductor],
   );
-  // One plan at a time; the next shows when this one is answered.
-  const planned = orchestras.find((one) => one.plan !== undefined);
+  const setView = (view: CanvasPrefs['view']) => setPrefs((old) => ({ ...old, view }));
+  /** Whose trace is shown; without an id, everybody's. */
+  const [traced, setTraced] = useState<string>();
+  const tracedOne = orchestras.find((one) => one.id === traced);
+  const openTrace = (id?: string) => {
+    setTraced(id);
+    setDialog('trace');
+  };
+  // One plan at a time; the next shows when this one is answered. An open desk has them all.
+  const planned = deskBeside ? undefined : orchestras.find((one) => one.plan !== undefined);
 
   // The bar at the top shows how large the picture is; the canvas draws it there.
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
@@ -406,13 +465,18 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               icon: 'pencil' as const,
               run: () => writeTo(spokenTo.id),
             },
+            {
+              label: `Vết của ${spokenTo.name}`,
+              icon: 'file-text' as const,
+              run: () => openTrace(spokenTo.id),
+            },
           ]
         : []),
       {
-        label: 'Cần bạn',
+        label: 'Bàn trả lời',
         icon: 'help',
-        count: needs.length,
-        run: () => setDialog('needs'),
+        count: waits,
+        run: () => setView('desk'),
       },
     ],
     [
@@ -453,19 +517,52 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
         <CanvasRail
           shell={shell}
           view={prefs.view}
-          onView={(view) => setPrefs((old) => ({ ...old, view }))}
+          onView={setView}
           conductors={
             available
               ? {
                   open: conductor !== null,
+                  desk: mayAct ? waits : null,
+                  onTrace: () => openTrace(),
                   onToggle: () => (conductor === null ? openConductor('all') : closePanel()),
                   onSettings: () => setDialog('settings'),
                 }
               : null
           }
         />
-        <div className="cv-main">
-          {boardPage ? (
+        {(onDesk || deskBeside) && (
+          <DeskPage
+            {...deskState}
+            orchestras={orchestras}
+            beside={deskBeside}
+            onBeside={
+              wide
+                ? () => {
+                    if (window.innerWidth < ROOM_FOR_BOTH) setConductor(null);
+                    setPrefs((old) => ({
+                      ...old,
+                      desk: onDesk,
+                      view: onDesk ? 'canvas' : 'desk',
+                    }));
+                  }
+                : undefined
+            }
+            onClose={() =>
+              setPrefs((old) => ({ ...old, desk: false, view: onDesk ? 'canvas' : old.view }))
+            }
+            onElsewhere={
+              elsewhere && onDesk
+                ? () => {
+                    setView('canvas');
+                    openFace(elsewhere);
+                  }
+                : undefined
+            }
+            onReasons={setWhy}
+          />
+        )}
+        <div className="cv-main" hidden={onDesk}>
+          {onDesk ? null : boardPage ? (
             <>
               {/* The page of all children and the tree have their own bar. */}
               <header
@@ -501,20 +598,20 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                     ))}
                 </select>
                 <span className="cv-count">{working} đang chạy</span>
-                {(nextWaiting !== undefined || needs.length > 0) && (
+                {(nextWaiting !== undefined || waits > 0) && (
                   <button
                     type="button"
                     className="cv-next"
                     // Says the number it shows.
-                    aria-label={`${Math.max(waiting.length, needs.length)} chờ bạn, ${
-                      needs.length > 0 ? 'mở ô Cần bạn' : 'mở phiên kế tiếp'
+                    aria-label={`${Math.max(waiting.length, waits)} chờ bạn, ${
+                      waits > 0 ? 'mở Bàn trả lời' : 'mở phiên kế tiếp'
                     }`}
-                    // What conductors ask is answered in one box; else to the next one waiting.
+                    // What conductors ask is answered at the desk; else to the next one waiting.
                     onClick={() =>
-                      needs.length > 0 ? setDialog('needs') : nextWaiting && openFace(nextWaiting)
+                      waits > 0 ? setView('desk') : nextWaiting && openFace(nextWaiting)
                     }
                   >
-                    {Math.max(waiting.length, needs.length)} <span>chờ bạn</span>
+                    {Math.max(waiting.length, waits)} <span>chờ bạn</span>
                   </button>
                 )}
                 <span className="min-w-0 flex-1" />
@@ -742,51 +839,19 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             onClose={() => setDialog(null)}
           />
         )}
-        {dialog === 'needs' && (
-          <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
-            <NeedsList
-              items={needs}
-              onSuggested={
-                conductorClient.getState().readOnly
-                  ? undefined
-                  : (answers) => {
-                      for (const one of answers) {
-                        conductorClient.answer(one.orchestraId, one.askId, [one.value]);
-                      }
-                    }
+        {dialog === 'trace' && (
+          <ClientContext value={conductorClient}>
+            <TraceView
+              id={tracedOne?.id}
+              name={tracedOne?.name}
+              people={
+                tracedOne
+                  ? orchestras.filter((one) => one === tracedOne || one.parent === tracedOne.id)
+                  : orchestras
               }
+              onClose={() => setDialog(null)}
             />
-            {needs.length > 0 && (
-              <button type="button" className="b" onClick={() => setDialog('needsPage')}>
-                Mở trang
-              </button>
-            )}
-            {elsewhere && (
-              <button
-                type="button"
-                className="b"
-                onClick={() => {
-                  setDialog(null);
-                  openFace(elsewhere);
-                }}
-              >
-                Đến phiên đang chờ
-              </button>
-            )}
-          </Dialog>
-        )}
-        {dialog === 'needsPage' && (
-          <Dialog client={conductorClient} title="Cần bạn" onClose={() => setDialog(null)}>
-            <NeedsPage
-              items={needs}
-              onRemark={
-                conductorClient.getState().readOnly
-                  ? undefined
-                  : ({ orchestraId: id, jobId }, text) =>
-                      conductorClient.send({ type: 'send', id, jobId, text: `Góp ý: ${text}` })
-              }
-            />
-          </Dialog>
+          </ClientContext>
         )}
         {dialog === 'moveIn' && (
           <MoveIn

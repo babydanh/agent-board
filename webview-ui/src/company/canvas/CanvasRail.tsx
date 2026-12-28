@@ -1,6 +1,7 @@
 import { Icon } from '../components/Icon.js';
 import type { BoardShellModel } from '../components/useBoardShell.js';
 import type { IconName } from '../iconNames.js';
+import type { CanvasPrefs } from './canvasPrefs.js';
 
 /** One picture per page: the rail shows no words, so no two may look alike. */
 const PAGE_ICONS: Readonly<Partial<Record<string, IconName>>> = {
@@ -14,7 +15,7 @@ const PAGE_ICONS: Readonly<Partial<Record<string, IconName>>> = {
   accounts: 'key',
 };
 
-export type CanvasView = 'canvas' | 'kanban' | 'text';
+export type CanvasView = CanvasPrefs['view'];
 
 interface Props {
   shell: BoardShellModel;
@@ -23,6 +24,9 @@ interface Props {
   /** Null where the server has no conductors. */
   conductors: {
     open: boolean;
+    /** What waits at the desk. Null on a shared link: it has neither desk nor trace. */
+    desk: number | null;
+    onTrace: () => void;
     onToggle: () => void;
     onSettings: () => void;
   } | null;
@@ -38,6 +42,8 @@ interface Entry {
   current?: boolean;
   pressed?: boolean;
   count?: number;
+  /** Waits for the user: said on the picture itself. */
+  waits?: number;
 }
 
 /**
@@ -70,6 +76,13 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     ...(conductors === null ? [] : [boardView('text', 'Chữ của mọi con', 'terminal')]),
     ...navItems.filter((item) => item.page === 'ledger').map(page),
   ];
+  if (conductors !== null && conductors.desk !== null) {
+    const { desk, onTrace } = conductors;
+    rail.push(
+      { ...boardView('desk', 'Bàn trả lời', 'help'), waits: desk },
+      { label: 'Vết', icon: 'file-text', run: onTrace },
+    );
+  }
   const more: Entry[] = [
     boardView('kanban', 'Bảng việc', 'columns'),
     ...(conductors === null
@@ -112,7 +125,9 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
       key={entry.label}
       type="button"
       title={named ? undefined : entry.label}
-      aria-label={named ? undefined : entry.label}
+      aria-label={
+        named ? undefined : entry.waits ? `${entry.label}, ${entry.waits} chờ bạn` : entry.label
+      }
       aria-current={entry.current ? 'page' : undefined}
       aria-pressed={entry.pressed}
       // Picking from the menu closes it.
@@ -121,6 +136,11 @@ export function CanvasRail({ shell, view, onView, conductors }: Props) {
     >
       <Icon name={entry.icon} />
       {named && <span>{entry.label}</span>}
+      {!!entry.waits && (
+        <span className="cv-badge" aria-hidden="true">
+          {entry.waits}
+        </span>
+      )}
       {named && entry.count !== undefined && <em>{entry.count}</em>}
     </button>
   );
