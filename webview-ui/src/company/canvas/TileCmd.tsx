@@ -1,6 +1,5 @@
 /**
- * TileCmd: the shell of a conductor's folder, or where a job works, in its tile on the canvas. One
- * types right in it. With `own` it is the conductor's Claude Code itself.
+ * TileCmd: the conductor's Claude Code itself, in its tile on the canvas. One types right in it.
  */
 
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
@@ -13,12 +12,10 @@ const LEAVE_KEY = 'F6';
 
 interface Props {
   id: string;
-  jobId?: string;
   name: string;
-  own?: boolean;
 }
 
-export function TileCmd({ id, jobId, name, own = false }: Props) {
+export function TileCmd({ id, name }: Props) {
   const client = useClient();
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState('');
@@ -31,8 +28,8 @@ export function TileCmd({ id, jobId, name, own = false }: Props) {
       if (gone) return;
       const events = { onFound: () => {}, onOver: setOver };
       // It took the place of the box that was typed in; elsewhere the caret stays where it is.
-      const focus = own && document.activeElement === document.body;
-      close = openScreen(screen, client, id, events, { focus, jobId, own });
+      const focus = document.activeElement === document.body;
+      close = openScreen(screen, client, id, events, { focus, own: true });
     });
     const release = reportUnscaled(screen);
     return () => {
@@ -40,7 +37,7 @@ export function TileCmd({ id, jobId, name, own = false }: Props) {
       release();
       close?.();
     };
-  }, [client, id, jobId, own, round]);
+  }, [client, id, round]);
   const keys = (event: KeyboardEvent) => {
     event.stopPropagation();
     if (event.key !== LEAVE_KEY) return;

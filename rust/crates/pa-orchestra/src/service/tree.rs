@@ -174,7 +174,7 @@ fn below(
 /// The press above counts for a plan made below it that only hands work further down.
 pub(super) fn press_below(state: &mut State, id: &str) -> Option<Vec<crate::conductor::Effect>> {
     let conductor = state.find(id)?;
-    let plan = conductor.plan_from_above()?;
+    let plan = conductor.plan_to_press()?;
     assign(state, id, &plan.parts, &[]);
     let conductor = state.find(id)?;
     conductor.approve(&plan.plan_id, &[], now_ms()).ok()

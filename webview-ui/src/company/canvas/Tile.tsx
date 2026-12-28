@@ -26,7 +26,7 @@ import type { Box } from './canvasLayout.js';
 import { type CanvasFace, faceLook } from './canvasModel.js';
 import { sameValue } from './canvasSame.js';
 import type { ChildAction } from './ChildCard.js';
-import { reasonOf } from './jobWords.js';
+import { reasonOf, stateWords } from './jobWords.js';
 import { pushAsk } from './needs.js';
 import { bulleted, plain } from './plain.js';
 import { PushAsk } from './PushAsk.js';
@@ -43,8 +43,6 @@ export type Grab = (
   how: 'move' | Side,
   onPress?: () => void,
 ) => void;
-
-const VIEWS = ['cmd', 'talk'] as const;
 
 /** What a press in a tile is for itself: it does not take hold of the tile. */
 const OWN_PRESS = 'button, input, select, textarea, a, .q';
@@ -118,7 +116,17 @@ function Talk({ orchestra }: { orchestra: Orchestra }) {
 }
 
 /** What a child was told, then what it prints. */
-function Log({ id, job, follow }: { id: string; job: OrchestraJob; follow: boolean }) {
+function Log({
+  id,
+  job,
+  follow,
+  waits,
+}: {
+  id: string;
+  job: OrchestraJob;
+  follow: boolean;
+  waits?: string;
+}) {
   const client = useClient();
   const jobId = job.id;
   useEffect(() => {
@@ -134,12 +142,18 @@ function Log({ id, job, follow }: { id: string; job: OrchestraJob; follow: boole
   const lines = log?.lines.length
     ? log.lines.slice(-LINES).map((line) => [line.seq, line.text] as const)
     : job.tail.map((text, at) => [at, text] as const);
+  // An empty tile looks broken: where it stands and why takes the place of what it prints.
+  const stands =
+    job.state === 'wait' || (job.state === 'run' && (lines.length === 0 || job.reason))
+      ? [stateWords(job, waits), job.reason].filter(Boolean).join(' · ')
+      : undefined;
   return (
     <>
       <Line text={`› ${job.title}`} tone="user" />
       {lines.map(([key, text]) => (
         <Line key={key} text={bulleted(plain(text))} />
       ))}
+      {stands && <Line text={`✻ ${stands}`} tone="busy" />}
       {job.state === 'failed' && job.error && <Line text={reasonOf(job.error)} tone="error" />}
     </>
   );
@@ -166,11 +180,9 @@ interface WriteProps {
   placeholder: string;
   /** Typed as in a terminal: a prompt before it, sent with Enter. */
   prompt: boolean;
-  /** The answer is in the talk, not in the shell. */
-  onSent: () => void;
 }
 
-function WriteBox({ id, jobId, name, placeholder, prompt, onSent }: WriteProps) {
+function WriteBox({ id, jobId, name, placeholder, prompt }: WriteProps) {
   const client = useClient();
   const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
   const back = useRef(0);
@@ -196,7 +208,6 @@ function WriteBox({ id, jobId, name, placeholder, prompt, onSent }: WriteProps) 
         event.preventDefault();
         client.sendDraft(id, jobId);
         back.current = 0;
-        onSent();
       }}
     >
       <input
@@ -223,11 +234,10 @@ function Foot({
   orchestra,
   job,
   name,
-  onSent,
 }: {
   orchestra: Orchestra;
   job?: OrchestraJob;
-} & Pick<WriteProps, 'name' | 'onSent'>) {
+} & Pick<WriteProps, 'name'>) {
   const { id } = orchestra;
   const ask = job ? job.ask : orchestra.ask;
   const branch = job?.consent;
@@ -242,7 +252,7 @@ function Foot({
     );
   if (asked) return <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>;
   const placeholder = !job && orchestra.chat.length === 0 ? 'Giao việc…' : 'Nhắn…';
-  return <WriteBox id={id} jobId={job?.id} prompt={!job} {...{ name, placeholder, onSent }} />;
+  return <WriteBox id={id} jobId={job?.id} prompt={!job} {...{ name, placeholder }} />;
 }
 
 function Where({
@@ -322,17 +332,12 @@ export const Tile = memo(function Tile(props: Props) {
   const wide = scale !== undefined;
   const { job } = face;
   const root = useRef<HTMLElement>(null);
-  const [picked, setPicked] = useState<'cmd' | 'talk'>();
   const [trouble, setTrouble] = useState('');
   const act = async (action: ChildAction) => setTrouble(await onAct(action));
   const busy = orchestra.jobs.some((one) => ['wait', 'run', 'ask'].includes(one.state));
   const again = job && (job.state === 'failed' || job.state === 'stopped');
   const stops = job ? !again && job.state !== 'done' : busy;
   const key = face.id;
-  // A job's shell opens only when it is asked for: each takes memory. A conductor has none here: what
-  // is typed in its tile goes to the conductor. The shell of its folder is in the panel.
-  const shells = job !== undefined && !readOnly;
-  const view = shells ? (picked ?? 'talk') : 'talk';
   // One that starts subagents of its own has none, nor has a worker.
   const directs =
     orchestra.role === 'lead' || (orchestra.parent !== undefined && orchestra.role !== 'worker');
@@ -399,20 +404,6 @@ export const Tile = memo(function Tile(props: Props) {
           </>
         )}
         <Where face={face} orchestra={orchestra} job={job} />
-        {shells && !folded && (
-          <span className="cv-tile-views" role="group" aria-label="Xem">
-            {VIEWS.map((one) => (
-              <button
-                key={one}
-                type="button"
-                aria-pressed={view === one}
-                onClick={() => setPicked(one)}
-              >
-                {one === 'cmd' ? 'cmd' : 'log'}
-              </button>
-            ))}
-          </span>
-        )}
         <span className="cv-tile-tools">
           {face.branch !== undefined && (
             <button type="button" aria-expanded={face.branch.open} onClick={onToggle}>
@@ -469,8 +460,8 @@ export const Tile = memo(function Tile(props: Props) {
       {!folded && (
         <>
           <div className="cv-tile-body">
-            {view === 'cmd' || screen.seen ? (
-              <TileCmd id={orchestra.id} jobId={job?.id} name={face.name} own={screen.seen} />
+            {screen.seen ? (
+              <TileCmd id={orchestra.id} name={face.name} />
             ) : (
               // Newest at the bottom, and it stays there as lines come. Not read out: many print.
               <div
@@ -485,7 +476,7 @@ export const Tile = memo(function Tile(props: Props) {
               >
                 <div>
                   {job ? (
-                    <Log id={orchestra.id} job={job} follow={follow} />
+                    <Log id={orchestra.id} job={job} follow={follow} waits={face.waits} />
                   ) : (
                     <Talk orchestra={orchestra} />
                   )}
@@ -517,12 +508,7 @@ export const Tile = memo(function Tile(props: Props) {
             </p>
           )}
           {!readOnly && (!screen.seen || orchestra.ask) && (
-            <Foot
-              orchestra={orchestra}
-              job={job}
-              name={face.name}
-              onSent={() => setPicked('talk')}
-            />
+            <Foot orchestra={orchestra} job={job} name={face.name} />
           )}
           {!wide &&
             SIDES.map((side) => (

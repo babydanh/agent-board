@@ -618,8 +618,7 @@
 }
 
 /* From far away the bar grows over the text, which keeps its size: a shell is not laid out anew. */
-.board-canvas[data-tiny='true'] .cv-tile-tools,
-.board-canvas[data-tiny='true'] .cv-tile-views {
+.board-canvas[data-tiny='true'] .cv-tile-tools {
   display: none;
 }
 .board-canvas[data-tiny='true'] .cv-tile > header {
@@ -698,21 +697,4 @@
 .cv-tile-cmd > p button {
   cursor: pointer;
   color: var(--color-accent);
-}
-.cv-tile-views {
-  display: flex;
-  flex-shrink: 0;
-  overflow: hidden;
-  border: 1px solid var(--color-hairline);
-  border-radius: 6px;
-}
-.cv-tile-views button {
-  padding: 1px 8px;
-  cursor: pointer;
-  color: var(--color-text-muted);
-  font-size: 11px;
-}
-.cv-tile-views button[aria-pressed='true'] {
-  background: var(--color-hover);
-  color: var(--color-text);
 }

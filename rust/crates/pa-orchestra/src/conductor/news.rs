@@ -68,6 +68,10 @@ impl Conductor {
 
     /// Writes all that was not written yet as one message.
     pub(super) fn tell_news(&mut self) -> Vec<Effect> {
+        // What a program left without is not lost with it.
+        if self.process.is_none() {
+            self.news.again();
+        }
         let fresh = &self.news.waiting[self.news.written..];
         if fresh.is_empty() {
             return Vec::new();

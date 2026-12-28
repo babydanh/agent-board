@@ -173,7 +173,7 @@ impl Conductor {
     /// A card of work elsewhere that nothing follows any more is failed and said. It comes back
     /// here: going on with it must not wait for a machine nobody will ask.
     pub fn lost_contact(&mut self, known: impl Fn(&str) -> bool, now: i64) {
-        let mut lost = false;
+        let mut lost = Vec::new();
         for job in &mut self.jobs {
             let Some(machine) = job.wire.machine.clone().filter(|_| !job.over()) else {
                 continue;
@@ -185,9 +185,11 @@ impl Conductor {
             job.blame(Some(&why));
             job.wire.machine = None;
             job.end(JobState::Failed, now);
-            lost = true;
+            lost.push(format!("\"{}\" ({why})", job.wire.title));
         }
-        if lost {
+        if !lost.is_empty() {
+            let words = format!("Các phần {} chưa xong.", lost.join(", "));
+            self.news.add(words, now);
             self.changed();
         }
     }

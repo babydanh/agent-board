@@ -442,7 +442,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
     window.addEventListener('pointercancel', drop, { signal: over.signal });
   };
   const followed = useMemo(
-    () => followedKeys(wallCards(props.orchestras, null, true)),
+    // Also those that are over: what they said is read after they end.
+    () => followedKeys(wallCards(props.orchestras, null, false)),
     [props.orchestras],
   );
   const conductors = useMemo(

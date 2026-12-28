@@ -108,6 +108,8 @@ pub struct Launch {
     pub denied: Option<&'static str>,
     /// Start with [`NARROW_FLAGS`], and these variables.
     pub narrow: Option<Vec<(String, String)>>,
+    /// The user wants to be asked; else a terminal starts with full rights.
+    pub asks: bool,
 }
 
 /// What a process tells.
@@ -243,7 +245,8 @@ fn screen_start(launch: Launch, folder: String) -> io::Result<Start> {
         }
     }
     let denied = denied.join(",");
-    let mut args = shared_arguments(resume, launch.tools.as_deref(), &prompt, Some(&denied))?;
+    let tools = launch.tools.as_deref();
+    let mut args = shared_arguments(resume, tools, &prompt, Some(&denied), launch.asks)?;
     args.extend(launch.extra_args);
     if let Some(model) = launch.model {
         args.extend(["--model".to_owned(), model]);
@@ -439,19 +442,24 @@ fn arguments(
         "stdio",
     ];
     let mut args: Vec<String> = streams.map(str::to_owned).into();
-    args.extend(shared_arguments(resume, tools, prompt, denied)?);
+    args.extend(shared_arguments(resume, tools, prompt, denied, true)?);
     Ok(args)
 }
 
 /// What every start is given. The permission mode is always given: the user's settings may default
-/// to one that never asks. The user's settings and hooks stay on.
+/// to one that never asks. Only a terminal of a user who is not to be asked gets that one: behind
+/// the streams the app itself answers. The user's settings and hooks stay on.
 fn shared_arguments(
     resume: Option<&str>,
     tools: Option<&[String]>,
     prompt: &str,
     denied: Option<&str>,
+    asks: bool,
 ) -> io::Result<Vec<String>> {
     let mut settings = guard_settings();
+    if !asks {
+        settings["permissions"]["ask"] = json!(permission::few_ask_rules());
+    }
     // With none ticked, no server of the user starts at all; else only the ticked names and the
     // app's own message box.
     let ticked = tools.filter(|names| !names.is_empty());
@@ -467,7 +475,7 @@ fn shared_arguments(
     };
     let args = [
         "--permission-mode",
-        "default",
+        if asks { "default" } else { "bypassPermissions" },
         "--settings",
         &settings,
         "--append-system-prompt",
@@ -616,6 +624,7 @@ mod tests {
                 worktree: None,
                 denied: None,
                 narrow: None,
+                asks: true,
             };
             let command = command_line(&launch)
                 .await
@@ -648,6 +657,7 @@ mod tests {
                 worktree: None,
                 denied: None,
                 narrow: None,
+                asks: true,
             };
             let command = command_line(&launch)
                 .await
@@ -668,6 +678,12 @@ mod tests {
 
     #[test]
     fn a_start_in_a_terminal_keeps_the_rules_and_is_no_hidden_one() {
+        for asks in [true, false] {
+            starts_in_a_terminal(asks);
+        }
+    }
+
+    fn starts_in_a_terminal(asks: bool) {
         let launch = Launch {
             program: Program::Claude {
                 program: "claude".into(),
@@ -683,18 +699,29 @@ mod tests {
             worktree: None,
             denied: Some("Bash,Edit"),
             narrow: None,
+            asks,
         };
         let start = screen_start(launch, "C:/w".to_owned()).unwrap_or_else(|why| panic!("{why}"));
         // A terminal looks for exactly this name on the PATH.
         let named = format!("claude{}", std::env::consts::EXE_SUFFIX);
         assert_eq!(start.program, named);
         let has = |pair: [&str; 2]| start.args.windows(2).any(|two| two == pair);
-        assert!(has(["--permission-mode", "default"]) && has(["--resume", "s1"]));
+        let mode = if asks { "default" } else { "bypassPermissions" };
+        assert!(has(["--permission-mode", mode]) && has(["--resume", "s1"]));
         // The app would know nothing of a subagent started there.
         assert!(has(["--disallowed-tools", "Bash,Edit,Agent,Task"]) && has(["--model", "opus"]));
         assert!(has(["--append-system-prompt", "Bạn là Tổng"]));
-        let settings = guard_settings().to_string();
-        assert!(has(["--settings", &settings]));
+        let at = start.args.iter().position(|arg| arg == "--settings");
+        let given: Value =
+            serde_json::from_str(&start.args[at.unwrap_or(0) + 1]).unwrap_or_default();
+        let (given, all) = (&given["permissions"], &guard_settings()["permissions"]);
+        assert_eq!(given["deny"], all["deny"]);
+        assert_eq!(given["ask"] == all["ask"], asks);
+        let push = given["ask"].as_array().map_or(&[][..], Vec::as_slice);
+        assert!(push.iter().any(|rule| {
+            rule.as_str()
+                .is_some_and(|r| r.starts_with("Bash(git push"))
+        }));
         for hidden in ["-p", "stream-json", "--permission-prompt-tool"] {
             assert!(!start.args.iter().any(|arg| arg == hidden), "{hidden}");
         }

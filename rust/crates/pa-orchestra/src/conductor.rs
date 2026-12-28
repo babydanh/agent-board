@@ -130,7 +130,9 @@ pub enum Effect {
 }
 
 /// What the head conductor cannot do at all: it only splits, follows and sums up.
-const HEAD_DENIED: &str = "Bash,Edit,Write,NotebookEdit,Agent,Task,ListAgents";
+const DESTROYS: &str = "Refused by the app: this throws away work nobody can get back. Commit it \
+on a branch of its own instead.";
+const HEAD_DENIED: &str = "Bash,PowerShell,Monitor,Edit,Write,NotebookEdit,Agent,Task,ListAgents";
 /// A worker is the last step: it gives nothing further down.
 const WORKER_DENIED: &str = "Agent,Task";
 /// The head and a project only direct.
@@ -584,11 +586,15 @@ impl Conductor {
         open.map(|job| (self.id.clone(), job.wire.id.clone()))
     }
 
-    /// A plan made for work from above that only hands work further down.
+    /// The plan the app presses by itself: with the question off any, else one made for work from
+    /// above that only hands work further down.
     #[must_use]
-    pub fn plan_from_above(&self) -> Option<Plan> {
-        self.doing.as_ref()?;
+    pub fn plan_to_press(&self) -> Option<Plan> {
         let plan = self.consent.pending()?;
+        if !self.consent.asks() {
+            return Some(plan.clone());
+        }
+        self.doing.as_ref()?;
         let all_below = plan.parts.iter().all(|part| !part.to.is_empty());
         all_below.then(|| plan.clone())
     }
@@ -2095,7 +2101,15 @@ impl Conductor {
             return self.write(question::deny(request_id, DELEGATE));
         }
         let request = &request;
-        if !self.watch.stuck && !permission::needs_user(request) {
+        if permission::destroys(request) {
+            return self.write(question::deny(request_id, DESTROYS));
+        }
+        let needs_user = if self.consent.asks() {
+            permission::needs_user(request)
+        } else {
+            permission::needs_user_even_so(request)
+        };
+        if !self.watch.stuck && !needs_user {
             return self.write(question::allow(request_id, &request["input"]));
         }
         let job = self.asking_job(request);

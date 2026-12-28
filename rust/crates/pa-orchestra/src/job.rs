@@ -11,6 +11,7 @@ use crate::wire::{Job, JobState, LogKind, LogLine};
 const MAX_LOG_LINES: usize = 500;
 /// Bytes kept of one log line.
 const MAX_LINE_BYTES: usize = 2048;
+const MAX_REPORT_BYTES: usize = 8 * 1024;
 const MAX_TITLE_BYTES: usize = 200;
 const TAIL_LINES: usize = 3;
 const TAIL_BYTES: usize = 200;
@@ -66,7 +67,7 @@ pub(crate) fn report_of(text: &str) -> String {
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|word| !word.is_empty())
         .collect();
-    clip(&words.join(" ").replace('"', "'"), MAX_LINE_BYTES)
+    clip(&words.join(" ").replace('"', "'"), MAX_REPORT_BYTES)
 }
 
 /// A job and what the wire does not show.

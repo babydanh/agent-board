@@ -296,13 +296,15 @@ describe('what a terminal shows', () => {
     for (const said of ['Đọc gia.ts', 'danh1', 'viec/b1', '4 tệp', '+51', '−12'])
       expect(html).toContain(said);
   });
-  it('offers the shell of a job and starts none by itself', () => {
+  it('is one view for a child, and says what it waits for before it prints', () => {
     const html = show(conductor(), 'j1');
-    expect(html).toContain('<button type="button" aria-pressed="false">cmd</button>');
-    expect(html).toContain('<button type="button" aria-pressed="true">log</button>');
     expect(html).toContain('Đọc gia.ts');
-    expect(html).not.toContain('cmd của');
-    expect(show(conductor(), 'j1', true)).not.toContain('>cmd</button>');
+    for (const gone of ['>cmd</button>', '>log</button>', 'cmd của'])
+      expect(html).not.toContain(gone);
+    const wait = work({ state: 'wait', machine: 'danh1', tail: [], reason: 'Máy đang ngủ' });
+    expect(show(conductor({ jobs: [wait] }), 'j1')).toContain('✻ chờ chỗ ở danh1 · Máy đang ngủ');
+    const run = work({ state: 'run', tail: [] });
+    expect(show(conductor({ jobs: [run] }), 'j1')).toContain('✻ Đang làm');
   });
   it('asks for the push in place', () => {
     const html = show(conductor({ jobs: [work({ state: 'wait', consent: 'orch/a' })] }), 'j1');

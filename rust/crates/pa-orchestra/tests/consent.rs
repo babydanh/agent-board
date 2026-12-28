@@ -108,7 +108,20 @@ fn without_a_plan_no_child_starts_unless_the_user_switched_the_question_off() {
     let words = json!({ "type": "assistant", "message": { "role": "assistant",
         "content": [{ "type": "text", "text": PLAN }] } });
     feed(&mut c, generation, &words);
-    assert_eq!(c.view().plan, None);
+    // The plan is there for the app to press: until it did, nothing starts twice.
+    let plan = c.plan_to_press().expect("the app presses it");
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    c.approve(&plan.plan_id, &[], 3).unwrap();
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "allow"
+    );
+    // With the question on, only the user's press counts.
+    let (c, _) = planned();
+    assert_eq!(c.plan_to_press(), None);
 }
 
 #[test]
@@ -645,6 +658,23 @@ fn a_child_at_rest_is_not_woken_past_the_limit_with_the_question_off() {
         asks_to_start(&mut all[0], generation, "SendMessage", &wake),
         "deny"
     );
+}
+
+#[test]
+fn a_long_report_keeps_its_end_and_a_lost_machine_is_told() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let id = job(&c, "Sửa lỗi").id;
+    let long = format!("{}CÒN LẠI: gộp nhánh", "chữ ".repeat(1500));
+    c.reported(&id, "Sóc", &Ok(long), 3);
+    let words = written(&c.tick(60_000, 0));
+    assert!(words.contains("CÒN LẠI: gộp nhánh"), "{}", words.len());
+    let (mut c, generation, id) = pressed();
+    feed(&mut c, generation, &done());
+    c.remote(&there(&id, JobState::Run, "chạy"), 4);
+    c.lost_contact(|_| false, 5);
+    let words = written(&c.tick(60_000, 0));
+    assert!(words.contains("Mất liên lạc"), "{words}");
 }
 
 #[test]

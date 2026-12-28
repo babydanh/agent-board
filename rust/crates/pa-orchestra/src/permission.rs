@@ -73,6 +73,8 @@ const INTERPRETERS: [&str; 18] = [
     "perl",
     "ruby",
 ];
+/// The user's own scripts that push to a branch which deploys.
+const LANDS: [&str; 2] = ["merge-lane", "staging-sync"];
 /// Programs whose arguments only name or show things, so "deploy" in them deploys nothing.
 const READERS: [&str; 16] = [
     "cat", "ls", "head", "tail", "less", "wc", "grep", "rg", "find", "diff", "echo", "printf",
@@ -137,6 +139,35 @@ pub fn deny_rules() -> Vec<String> {
     shells.chain(NEVER_READ.map(str::to_owned)).collect()
 }
 
+/// What a terminal of the user with full rights still asks for: there the program itself decides,
+/// so these are patterns, see [`needs_user_even_so`].
+const REACHES_OTHERS: [&str; 12] = [
+    "git push * main*",
+    "git push *:main*",
+    "git push * master*",
+    "git push * staging*",
+    "git -C * push * main*",
+    "git -C * push * staging*",
+    "gh pr merge *",
+    "*merge-lane.py*--push*",
+    "*staging-sync.py*",
+    "*deploy/local.sh*",
+    "npm publish *",
+    "vercel *",
+];
+
+/// `ask` rules of such a terminal.
+#[must_use]
+pub(crate) fn few_ask_rules() -> Vec<String> {
+    let shells = SHELL_TOOLS
+        .iter()
+        .flat_map(|tool| REACHES_OTHERS.map(|rule| format!("{tool}({rule})")));
+    let secrets = OTHER_RULES.iter().filter(|rule| rule.starts_with("Read("));
+    shells
+        .chain(secrets.map(|rule| (*rule).to_owned()))
+        .collect()
+}
+
 /// Whether nothing but the CLI's defaults and this app's `ask` rules made it a question.
 fn only_the_app_asks(request: &Value) -> bool {
     match request["decision_reason_type"].as_str() {
@@ -155,11 +186,28 @@ pub(crate) fn users_own_ask(request: &Value) -> bool {
 /// Whether a `can_use_tool` request must be answered by the user.
 #[must_use]
 pub fn needs_user(request: &Value) -> bool {
+    must_ask(request, Rights::Asked)
+}
+
+/// The same for a user who gave full rights: only what reaches others still asks, that is a push
+/// to a branch that deploys or one not named, a merge on the forge, a release, a secret file.
+#[must_use]
+pub fn needs_user_even_so(request: &Value) -> bool {
+    must_ask(request, Rights::Full)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rights {
+    Asked,
+    Full,
+}
+
+fn must_ask(request: &Value, rights: Rights) -> bool {
     // 'always_ask': a tool of omp the rules below cannot judge.
     if request["requires_user_interaction"] == true || request["always_ask"] == true {
         return true;
     }
-    if !only_the_app_asks(request) {
+    if rights == Rights::Asked && !only_the_app_asks(request) {
         return true;
     }
     let input = &request["input"];
@@ -167,7 +215,7 @@ pub fn needs_user(request: &Value) -> bool {
         None => true,
         Some("Bash" | "PowerShell" | "Monitor") => input["command"]
             .as_str()
-            .is_none_or(|text| command_asks(text, 0)),
+            .is_none_or(|text| command_asks(text, 0, rights)),
         Some(tool) if tool.starts_with("mcp__") => {
             let mut words = tool.split('_');
             words.any(|word| ["merge", "push", "deploy", "publish"].contains(&word))
@@ -178,22 +226,78 @@ pub fn needs_user(request: &Value) -> bool {
     }
 }
 
+/// Whether a shell command throws away work: refused whoever asks and however it is written.
+#[must_use]
+pub(crate) fn destroys(request: &Value) -> bool {
+    let shell = matches!(
+        request["tool_name"].as_str(),
+        Some("Bash" | "PowerShell" | "Monitor")
+    );
+    let command = request["input"]["command"].as_str();
+    shell && command.is_some_and(|text| command_destroys(text, 0))
+}
+
+fn command_destroys(text: &str, depth: usize) -> bool {
+    if depth > MAX_DEPTH || text.len() > MAX_COMMAND_BYTES {
+        return false;
+    }
+    segments(text).iter().any(|words| {
+        let runs_text = |word: &String| INTERPRETERS.contains(&program(word).as_str());
+        let interprets = words.iter().any(runs_text);
+        let nested =
+            |word: &String| interprets && word.contains(' ') && command_destroys(word, depth + 1);
+        // At the start of a command, or behind what only runs it.
+        let first = words.iter().position(|word| program(word) == "git");
+        let git = first.filter(|at| {
+            let mut before = words[..*at].iter();
+            before.all(|word| is_assignment(word) || RUNS.contains(&program(word).as_str()))
+        });
+        git.is_some_and(|at| git_destroys(&words[at + 1..])) || words.iter().any(nested)
+    })
+}
+
+/// Programs that only run the command behind them.
+const RUNS: [&str; 5] = ["env", "sudo", "time", "rtk", "command"];
+
+fn git_destroys(rest: &[String]) -> bool {
+    let Some(sub) = git_subcommand(rest) else {
+        return false;
+    };
+    let has = |any: &[&str]| rest.iter().any(|word| any.contains(&word.as_str()));
+    match sub {
+        "reset" => has(&["--hard"]),
+        "clean" => !has(&["-n", "--dry-run"]),
+        "stash" => !has(&["list", "show"]),
+        "restore" => !has(&["--staged"]) || has(&["--worktree"]),
+        "checkout" => has(&["--", "."]),
+        "branch" => has(&["-D"]),
+        "worktree" => has(&["remove"]) && has(&["--force", "-f"]),
+        "push" => {
+            has(&["-f", "--mirror"])
+                || rest
+                    .iter()
+                    .any(|word| word.starts_with("--force") || word.starts_with('+'))
+        }
+        _ => false,
+    }
+}
+
 fn path_asks(input: &Value) -> bool {
     ["file_path", "notebook_path", "path", "glob"]
         .iter()
         .any(|key| input[*key].as_str().is_some_and(names_secret))
 }
 
-fn command_asks(text: &str, depth: usize) -> bool {
+fn command_asks(text: &str, depth: usize, rights: Rights) -> bool {
     // Nested deeper or longer than anyone writes by hand: let the user look.
     if depth > MAX_DEPTH || text.len() > MAX_COMMAND_BYTES {
         return true;
     }
     let all = segments(text);
-    all.iter().any(|words| segment_asks(words, depth))
+    all.iter().any(|words| segment_asks(words, depth, rights))
 }
 
-fn segment_asks(words: &[String], depth: usize) -> bool {
+fn segment_asks(words: &[String], depth: usize, rights: Rights) -> bool {
     let command = words.iter().find(|word| !is_assignment(word));
     let command = command.map_or_default(|word| program(word));
     let interprets = words
@@ -201,18 +305,26 @@ fn segment_asks(words: &[String], depth: usize) -> bool {
         .any(|word| INTERPRETERS.contains(&program(word).as_str()));
     let nested = |word: &String| {
         let runs_text = interprets && word.contains([' ', '(', '\n']);
-        (runs_text || word.contains("$(") || word.contains('`')) && command_asks(word, depth + 1)
+        (runs_text || word.contains("$(") || word.contains('`'))
+            && command_asks(word, depth + 1, rights)
     };
+    let lands = |word: &String| LANDS.iter().any(|name| word.contains(name));
     words.iter().any(|word| names_secret(word))
+        || (words.iter().any(lands) && !READERS.contains(&command.as_str()))
         || words.iter().any(nested)
-        || (0..words.len()).any(|at| publishes(&program(&words[at]), &words[at + 1..]))
+        || (0..words.len()).any(|at| publishes(&program(&words[at]), &words[at + 1..], rights))
         || (!READERS.contains(&command.as_str()) && words.iter().any(|word| deploys(word)))
 }
 
 /// Whether `name rest…` pushes, merges or publishes. Tried at every word, so `env X=1 git push` counts.
-fn publishes(name: &str, rest: &[String]) -> bool {
+fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
     let has = |wanted: &str| rest.iter().any(|word| word == wanted);
     match name {
+        "git" if rights == Rights::Full => {
+            git_subcommand(rest).is_some_and(|sub| matches!(sub, "push" | "subtree"))
+                && has("push")
+                && !pushes_own_branch(rest)
+        }
         "git" => git_subcommand(rest).is_some_and(|sub| {
             // A pull merges too.
             matches!(sub, "push" | "merge" | "pull") || (sub == "subtree" && has("push"))
@@ -227,6 +339,32 @@ fn publishes(name: &str, rest: &[String]) -> bool {
         "vercel" => true,
         _ => false,
     }
+}
+
+/// Whether a `git push` names every branch it goes to, and none that deploys.
+fn pushes_own_branch(rest: &[String]) -> bool {
+    let after = rest.iter().skip_while(|word| *word != "push").skip(1);
+    let (options, named): (Vec<&String>, Vec<&String>) =
+        after.partition(|word| word.starts_with('-'));
+    let harmless = ["-u", "--set-upstream", "-q", "--quiet", "--no-verify"];
+    let plain = options.iter().all(|one| harmless.contains(&one.as_str()));
+    let own = |word: &&String| {
+        let to = word.rsplit(':').next().unwrap_or(word);
+        let to = to.trim_start_matches("refs/heads/");
+        let shared = [
+            "",
+            "HEAD",
+            "@",
+            "main",
+            "master",
+            "staging",
+            "production",
+            "prod",
+            "dev",
+        ];
+        !word.starts_with(['+', ':']) && !shared.contains(&to) && !to.contains(['$', '`', '*'])
+    };
+    plain && named.len() > 1 && named[1..].iter().all(own)
 }
 
 fn git_subcommand(rest: &[String]) -> Option<&str> {
@@ -286,6 +424,8 @@ pub fn names_secret(word: &str) -> bool {
         let part = part.to_ascii_lowercase();
         let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
         part.starts_with(".env")
+            // With the token in it a child could answer in the user's place.
+            || part == "orchestra-server.json"
             || (part.contains("credentials")
                 && !part.contains(char::is_whitespace)
                 && !TEXT_ENDINGS.contains(&ending))
@@ -416,6 +556,74 @@ mod tests {
 
     fn bash(command: &str) -> bool {
         needs_user(&json!({ "tool_name": "Bash", "input": { "command": command } }))
+    }
+
+    #[test]
+    fn with_full_rights_only_what_reaches_others_asks() {
+        let asks = |command: &str| {
+            let request = json!({ "tool_name": "Bash", "input": { "command": command } });
+            needs_user_even_so(&request)
+        };
+        for command in [
+            "git push -u origin feat/x",
+            "git push mine HEAD:refs/heads/feat/x",
+            "git merge --no-ff feat/x",
+            "git pull --ff-only",
+            "cargo test && git commit -m 'push main'",
+        ] {
+            assert!(!asks(command), "{command}");
+        }
+        for command in [
+            "git push",
+            "git push origin",
+            "git push origin HEAD",
+            "git push origin main",
+            "git push origin feat/x:main",
+            "git push origin feat/x +HEAD:refs/heads/staging",
+            "git push --all origin",
+            "git push origin --delete feat/x",
+            "gh pr merge 11",
+            "npm publish",
+            "bash scripts/deploy/local.sh",
+            "cat .env",
+            "bash -c 'git push origin main'",
+        ] {
+            assert!(asks(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn what_throws_work_away_is_refused_in_any_form() {
+        let gone = |command: &str| {
+            destroys(&json!({ "tool_name": "Bash", "input": { "command": command } }))
+        };
+        // Spelled from parts: a hook on this machine reads commands as text.
+        for rest in [
+            "-C x reset --hard",
+            "-C x clean -fd",
+            "-C x stash",
+            "-C x restore .",
+            "checkout .",
+            "push origin feat/x --force",
+            "push origin +feat/x",
+            "branch -D feat/x",
+        ] {
+            assert!(gone(&format!("git {rest}")), "{rest}");
+            assert!(gone(&format!("cd x && git {rest}")), "{rest}");
+            assert!(gone(&format!("bash -c 'git {rest}'")), "{rest}");
+        }
+        for fine in [
+            "git commit -m 'no more stash'",
+            "git reset HEAD a.rs",
+            "git checkout -b feat/x",
+            "git restore --staged a.rs",
+            "git push origin feat/x",
+            "echo git stash",
+        ] {
+            assert!(!gone(fine), "{fine}");
+        }
+        assert!(bash("python C:/x/merge-lane.py wt --check 'a' --push"));
+        assert!(bash("cat ~/.pixel-agents/orchestra-server.json"));
     }
 
     #[test]

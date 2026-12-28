@@ -659,6 +659,12 @@ impl Service {
         Ok(())
     }
 
+    /// Whether the user wants to be asked before work starts.
+    #[must_use]
+    pub fn asks_first(&self) -> bool {
+        self.ask_plan.load(Ordering::Relaxed)
+    }
+
     /// A child works on this computer, and the user wants it kept awake for that.
     fn wants_awake(&self) -> bool {
         self.keep_awake.load(Ordering::Relaxed)
@@ -716,7 +722,7 @@ impl Service {
         };
         let above = state
             .find(id)
-            .filter(|one| one.plan_from_above().is_some())
+            .filter(|one| one.plan_to_press().is_some())
             .map(|one| one.view());
         above.is_some_and(|orchestra| router(&orchestra))
     }
@@ -1406,6 +1412,7 @@ impl Service {
             worktree: conductor.worktree().cloned(),
             denied,
             narrow,
+            asks: self.asks_first(),
         };
         let home = match &launch.program {
             Program::Claude { account, .. } => claude_home(account.as_deref()),

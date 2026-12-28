@@ -579,6 +579,37 @@ async fn a_plan_from_above_goes_to_the_cloud_and_still_asks_before_a_push() {
     }
 }
 
+/// With the question off nothing waits for a hand: neither the plan, nor the push of its branch,
+/// nor a plan no machine can take.
+#[tokio::test]
+async fn with_the_question_off_a_plan_goes_by_itself() {
+    for on in [true, false] {
+        let (root, _origin, orchestra) = project();
+        let file = root.join("orchestra.json");
+        let mut saved = planned(&orchestra.folder);
+        saved["orchestras"][0]["mode"] = json!("cloud");
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let service = Service::start(config(file)).await.unwrap();
+        let chosen = pa_orchestra::contract::defaults::Defaults {
+            ask_plan: false,
+            ..Default::default()
+        };
+        service.set_defaults(chosen).await.unwrap();
+        let fake = Arc::new(Fake::default());
+        *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+        switch_on(&root, if on { &["danh3"] } else { &[] });
+        let routes = routes_over(&root, &service, &fake, Parts::new(root.join("remote.json")));
+        routes.run_below("o1").await;
+        routes.follow().await;
+        let after = service.orchestra("o1").unwrap();
+        assert_eq!(after.plan, None, "machine on: {on}");
+        assert_eq!(fake.count("createTask"), usize::from(on));
+        assert!(after.jobs.iter().all(|j| j.consent.is_none()));
+        service.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// What the app does not know about is left alone: a lost list of conductors must not close
 /// sessions that work. Only the user's own removal does.
 #[tokio::test]

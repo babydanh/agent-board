@@ -68,7 +68,8 @@ pub(super) fn lacking(entries: &[plan::Entry]) -> Option<String> {
 
 /// What to say to a worker whose report lacks a field.
 pub(super) fn report_lacks(report: &str) -> Option<String> {
-    let said = report.to_lowercase();
+    // Bold or a heading is the same field.
+    let said = report.to_lowercase().replace(['*', '#'], "");
     let missing: Vec<&str> = REPORT
         .iter()
         .filter(|field| !said.contains(&format!("{}:", field.to_lowercase())))

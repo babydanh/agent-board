@@ -466,6 +466,20 @@ impl Parts {
         agreed.is_some()
     }
 
+    /// The user agreed beforehand to every branch the app makes for a part.
+    pub(super) fn allow_all(&self) {
+        let mut new = false;
+        for part in lock(&self.all).iter_mut() {
+            if let Some(named) = part.unlisted() {
+                part.listed.extend(named.split(BETWEEN).map(str::to_owned));
+                new = true;
+            }
+        }
+        if new {
+            self.save();
+        }
+    }
+
     fn save(&self) {
         let Ok(text) = serde_json::to_vec(&*lock(&self.all)) else {
             return;

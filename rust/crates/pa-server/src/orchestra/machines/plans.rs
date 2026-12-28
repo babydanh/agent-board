@@ -1050,7 +1050,8 @@ impl Routes {
     }
 
     /// A press at the head covers the plan below. What leaves this computer still asks for its
-    /// branch; where no machine can take it, it waits for the user.
+    /// branch; where no machine can take it, it waits for the user. With the question off neither
+    /// waits: the branch is agreed to, and what finds no machine runs here.
     async fn run_below(&self, id: &str) {
         let Ok(orchestra) = self.orchestra(id) else {
             return;
@@ -1063,7 +1064,8 @@ impl Routes {
         let Ok(preview) = self.preview(ask).await else {
             return;
         };
-        let cloud_wanted = self.mode_of(&orchestra).is_some_and(|mode| mode != "home");
+        let asks = self.context.service.asks_first();
+        let cloud_wanted = asks && self.mode_of(&orchestra).is_some_and(|mode| mode != "home");
         if preview.groups.iter().all(|group| group.machine.is_none()) && cloud_wanted {
             return;
         }
@@ -1081,7 +1083,7 @@ impl Routes {
             seen: preview.seen,
             models: BTreeMap::new(),
         };
-        if let Err(error) = self.send(run, false).await {
+        if let Err(error) = self.send(run, !asks).await {
             eprintln!("[Orchestra] a plan below was not sent: {error}");
         }
     }
@@ -1128,6 +1130,9 @@ impl Routes {
     }
 
     async fn follow(&self) {
+        if !self.context.service.asks_first() {
+            self.parts.allow_all();
+        }
         let slots = || self.slots();
         let wanted = |orchestra: &str, job: &str| self.wanted(orchestra, job);
         let tell = |update: parts::Update| -> bool {

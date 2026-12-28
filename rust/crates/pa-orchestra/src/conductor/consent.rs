@@ -87,6 +87,10 @@ impl Consent {
         }
     }
 
+    pub(super) fn asks(&self) -> bool {
+        self.ask
+    }
+
     pub(super) fn pending(&self) -> Option<&Plan> {
         self.pending.as_ref()
     }
@@ -123,9 +127,6 @@ impl Conductor {
         self.consent.approved.clear();
         self.consent.models.clear();
         self.places.clear();
-        if !self.consent.ask {
-            return;
-        }
         let id_of = |name: &String| {
             let at = entries.iter().position(|entry| entry.id == *name)?;
             jobs.get(at).cloned()
@@ -182,7 +183,9 @@ impl Conductor {
         if !STARTS.contains(&tool) {
             return None;
         }
-        let refusal = if !self.consent.ask || nested {
+        // The app presses a plan itself with the question off: until then nothing starts twice.
+        let free = !self.consent.ask && self.consent.pending.is_none();
+        let refusal = if free || nested {
             None
         } else if self.consent.pending.is_some() || self.consent.approved.is_empty() {
             Some(NOT_YET)

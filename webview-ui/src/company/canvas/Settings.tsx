@@ -275,7 +275,7 @@ function Switches({
   return (
     <section>
       <Toggle
-        label="Hỏi trước khi chia"
+        label="Hỏi trước khi làm"
         on={defaults.askPlan}
         onChange={(askPlan) => void change({ ...defaults, askPlan })}
       />
