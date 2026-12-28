@@ -208,6 +208,22 @@ function bent(points: readonly Point[]): string {
   return `M${first.x} ${first.y}${steps.join('')}`;
 }
 
+/** Out of the right side of the head, up or down beside the frames, and into the side of one at its
+ * name. Nothing when that way is not free: another frame stands in it, or there is no room. */
+function besideTo(from: Box, to: Box, others: readonly Box[]): string | undefined {
+  const middle = from.y + from.height / 2;
+  const [x, y] = [from.x + from.width + FAR / 2, to.y + FRAME_TOP / 2];
+  const inTheWay = (box: Box) =>
+    box !== to && box.x < to.x && box.x + box.width > x && box.y < y && box.y + box.height > y;
+  if (to.x < x + CORNER || others.some(inTheWay)) return undefined;
+  return bent([
+    { x: from.x + from.width, y: middle },
+    { x, y: middle },
+    { x, y },
+    { x: to.x, y },
+  ]);
+}
+
 /** Out of the right side of a tile, along above the target, and down into its top. */
 function overTo(from: Box, to: Box, out: number): string {
   const middle = from.y + from.height / 2;
@@ -247,10 +263,20 @@ export function moveTiles(layout: TileLayout, moved: MovedTiles): TileLayout {
   const edges = layout.links.map(({ from, to, over }) => {
     const [a, b] = [items.get(from)!, items.get(to)!];
     const frame = framed.get(from) === undefined ? frameOf.get(to) : undefined;
-    const path = frame ? overTo(a, frame, FAR / 2) : over ? overTo(a, b, REACH / 3) : wire(a, b);
-    return { from, to, path };
+    if (frame) {
+      const boxes = frames.map((one) => one.box);
+      return { from, to, path: besideTo(a, frame, boxes) ?? overTo(a, frame, FAR / 2) };
+    }
+    return { from, to, path: over ? overTo(a, b, REACH / 3) : wire(a, b) };
   });
-  return { ...layout, items, frames, edges };
+  // The name of a group stands on its head, wherever that is.
+  const projects = new Map(layout.projects);
+  for (const { from, to } of layout.links) {
+    const head = framed.has(from) || !frameOf.has(to) ? undefined : items.get(from);
+    if (head)
+      projects.set(layout.groupOf.get(from)!, { ...NAME, x: head.x, y: head.y - NAME.height - 4 });
+  }
+  return { ...layout, items, frames, edges, projects };
 }
 
 /** Every group under the one before; nothing dragged yet. */

@@ -572,6 +572,14 @@
   padding: 10px 14px;
   font-size: 30px;
 }
+/* Text of the page may move down: only a shell keeps its place. */
+.board-canvas[data-tiny='true'] .cv-tile:not([data-screen='true']) {
+  padding-top: 0;
+}
+.board-canvas[data-tiny='true'] .cv-tile:not([data-screen='true']) > header {
+  position: relative;
+  flex-shrink: 0;
+}
 .board-canvas[data-tiny='true'] .cv-tile > header b {
   max-width: none;
 }

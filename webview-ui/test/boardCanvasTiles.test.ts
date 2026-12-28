@@ -60,6 +60,38 @@ describe('terminals on the canvas', () => {
     ]);
     expect(Math.min(1840 / width, 900 / height)).toBeGreaterThan(0.6);
   });
+  it('are reached straight at the side where nothing stands between, else from above', () => {
+    const last = (path: string) => path.split('L').at(-1)!.split(' ').map(Number);
+    const into = (layoutNow: typeof layout, to: string) =>
+      last(layoutNow.edges.find((one) => one.from === 'head' && one.to === to)!.path);
+    const frame = (layoutNow: typeof layout, lead: string) =>
+      layoutNow.frames.find((one) => one.lead === lead)!.box;
+    const first = frame(layout, 'shop');
+    expect(into(layout, 'shop')).toEqual([first.x, first.y + 22]);
+    // Put right behind the first one, a frame is reached over it.
+    const other = frame(layout, 'cup');
+    const behind = moveTiles(layout, {
+      [frameKey('cup')]: {
+        dx: first.x + first.width + 40 - other.x,
+        dy: first.y - other.y,
+        dw: 0,
+        dh: 0,
+      },
+    });
+    expect(into(behind, 'cup')[1]).toBe(first.y);
+  });
+
+  it('keep the name of the group right above the head, also when the head is dragged', () => {
+    const name = (layoutNow: typeof layout) => [...layoutNow.projects.values()][0];
+    const above = (layoutNow: typeof layout) => {
+      const [at, head] = [name(layoutNow), layoutNow.items.get('head')!];
+      return [at.x - head.x, head.y - at.y - at.height];
+    };
+    expect(above(layout)).toEqual([0, 4]);
+    const dragged = moveTiles(layout, { head: { dx: 50, dy: 300, dw: 0, dh: 0 } });
+    expect(above(dragged)).toEqual([0, 4]);
+  });
+
   it('go where they are dragged, a frame with all that is in it', () => {
     const one = moveTiles(layout, { s1: { dx: 30, dy: 5, dw: 40, dh: 0 } });
     expect(one.items.get('s1')).toMatchObject({ x: box('s1').x + 30, width: box('s1').width + 40 });
