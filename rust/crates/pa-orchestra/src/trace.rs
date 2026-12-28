@@ -28,6 +28,8 @@ const MAX_FILE: u64 = 20 * 1024 * 1024;
 const MAX_WAITING: usize = 32 * 1024 * 1024;
 /// Most read of an output that has a file of its own; of a longer one, its two ends.
 const MAX_OWN_FILE: u64 = 8 * 1024 * 1024;
+/// Commands come in quick succession: those of this long are written in one go.
+const GATHER: Duration = Duration::from_millis(100);
 /// How long a reader waits for what was just handed over.
 const CATCH_UP: u32 = 30;
 const CATCH_UP_STEP: Duration = Duration::from_millis(10);
@@ -141,7 +143,10 @@ impl Writer {
             Arc::clone(&self.queue),
             Arc::clone(&self.last),
         );
-        let task = tokio::task::spawn_blocking(move || drain(&folder, &queue, &mut lock(&last)));
+        let task = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(GATHER);
+            drain(&folder, &queue, &mut lock(&last));
+        });
         *lock(&self.task) = Some(task);
     }
 

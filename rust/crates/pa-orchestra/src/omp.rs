@@ -66,8 +66,10 @@ pub struct Translator {
     /// The session omp has no file for yet: it writes one when the model first answers.
     unsaved: Option<Value>,
     running: bool,
-    /// The model has not answered yet in this turn.
-    unanswered: bool,
+    /// Messages of the user written since the last turn began.
+    sent: u64,
+    /// Those this turn began with, until the model first answers it.
+    unanswered: Option<u64>,
 }
 
 impl Translator {
@@ -99,6 +101,7 @@ impl Translator {
     fn translate(&mut self, line: &str) -> Option<String> {
         let line: Value = serde_json::from_str(line).ok()?;
         if line["type"] == "user" {
+            self.sent += 1;
             let message = &line["message"]["content"];
             let prompt =
                 json!({ "type": "prompt", "message": message, "streamingBehavior": "followUp" });
@@ -155,11 +158,11 @@ impl Translator {
             Some("message_end") => {
                 if frame["message"]["role"] == "assistant" {
                     // Its first answer says that the message is there, as Claude Code's start does.
-                    let first = std::mem::take(&mut self.unanswered);
-                    if let Some(session) = self.unsaved.take() {
-                        turned.events.push(init(&session));
-                    } else if first {
-                        turned.events.push(init(&Value::Null));
+                    let read = self.unanswered.take();
+                    let session = self.unsaved.take();
+                    if read.is_some() || session.is_some() {
+                        let session = session.unwrap_or_default();
+                        turned.events.push(init(&session, read.unwrap_or(0)));
                     }
                 }
                 on_message(&frame, &Value::Null, &mut turned);
@@ -169,7 +172,7 @@ impl Translator {
             }
             Some("agent_start") => {
                 self.running = true;
-                self.unanswered = true;
+                self.unanswered = Some(std::mem::take(&mut self.sent));
             }
             // Not the end while omp has more to do by itself: a retry, a compaction, a job's news.
             Some("agent_end") if frame["isTerminal"] != false => {
@@ -209,7 +212,7 @@ impl Translator {
 
     fn on_state(&mut self, data: &Value, turned: &mut Turned) {
         self.unsaved = Some(data["sessionId"].clone());
-        turned.events.push(init(&Value::Null));
+        turned.events.push(init(&Value::Null, 0));
         // The gate reports before omp answers anything, so by now it never will.
         if matches!(self.gate, Gate::Awaited) {
             self.gate = Gate::Missing;
@@ -370,8 +373,9 @@ fn on_message(frame: &Value, parent: &Value, turned: &mut Turned) {
     turned.events.push(event);
 }
 
-fn init(session: &Value) -> Value {
-    json!({ "type": "system", "subtype": "init", "session_id": session })
+/// `heard`: how many of the user's messages it has now.
+fn init(session: &Value, heard: u64) -> Value {
+    json!({ "type": "system", "subtype": "init", "session_id": session, "heard": heard })
 }
 
 /// Tools that only read, edit files or keep the conductor's own notes. Commands are judged by

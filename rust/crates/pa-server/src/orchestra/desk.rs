@@ -1,11 +1,15 @@
 //! The desk: everything that waits for the user, answered in one place.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use pa_orchestra::contract::desk::{Answer as Given, Back, Later};
 use serde_json::Value;
 
 use super::feature::{Answer, Context, Feature, Push, Request, Spec, Task, UNKNOWN_COMMAND};
+
+/// Every line of every worker is a change: looked through once for all of this long.
+const GATHER: Duration = Duration::from_millis(100);
 
 pub(super) const SPEC: Spec = Spec {
     name: "desk",
@@ -59,6 +63,7 @@ impl Feature for Desk {
                 if changes.changed().await.is_err() {
                     return Ok(());
                 }
+                tokio::time::sleep(GATHER).await;
             }
         })
     }

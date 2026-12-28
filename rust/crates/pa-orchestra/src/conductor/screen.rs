@@ -94,7 +94,8 @@ impl Conductor {
     pub(super) fn swap_hidden(&mut self) -> Vec<Effect> {
         let resting = !self.keeps_process() && !self.noting.asked;
         let hidden = self.process.take_if(|p| {
-            let free = !p.closing && p.commands.is_empty();
+            // What it has not heard yet would go with it.
+            let free = !p.closing && p.commands.is_empty() && p.unconfirmed.is_empty();
             self.screen && resting && free && p.shown == Shown::Hidden
         });
         let Some(process) = hidden else {
@@ -119,10 +120,10 @@ impl Conductor {
             }
             Some("typing") => process.since = now,
             // One of the app's messages is in the prompt, and sent.
-            Some("written") if !process.unconfirmed.is_empty() => {
-                process.unconfirmed.remove(0);
+            Some("written") => {
                 process.busy = true;
-                self.changed();
+                self.confirm(Some(1));
+                self.touch();
             }
             Some(subtype @ ("asks" | "answered")) => {
                 process.asks_there = subtype == "asks";

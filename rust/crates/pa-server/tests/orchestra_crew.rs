@@ -53,7 +53,8 @@ async fn only_workers_that_are_done_go_and_the_others_say_why() {
         one["id"].as_str().unwrap().to_owned()
     };
     let page = lab.root.join("page.jsonl");
-    let block = "```lavish\n{\"file\":\"a.html\",\"title\":\"Hai bản\",\"question\":\"Lấy bản nào?\"}\n```";
+    let block =
+        "```lavish\n{\"file\":\"a.html\",\"title\":\"Hai bản\",\"question\":\"Lấy bản nào?\"}\n```";
     let said = json!({ "type": "assistant", "parent_tool_use_id": null,
         "message": { "content": [{ "type": "text", "text": format!("Đã vẽ.\n{block}") }] } });
     let over = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" });

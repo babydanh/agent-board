@@ -1821,14 +1821,35 @@ impl Conductor {
         }
     }
 
+    /// The program has the first `count` messages written to it, or all when it does not count. A
+    /// screen starts a turn also for what the user types there: it tells of each message itself.
+    fn confirm(&mut self, count: Option<u64>) {
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        let Some(count) = count else {
+            if process.shown == screen::Shown::Hidden {
+                process.unconfirmed.clear();
+                self.news.heard();
+                self.changed();
+            }
+            return;
+        };
+        let most = process.unconfirmed.len();
+        let count = usize::try_from(count).map_or(most, |count| count.min(most));
+        for line in process.unconfirmed.drain(..count) {
+            self.news.heard_in(&line);
+        }
+        if count > 0 {
+            self.changed();
+        }
+    }
+
     fn on_init(&mut self, event: &Value) {
         if let Some(process) = &mut self.process {
             process.busy = true;
-            process.unconfirmed.clear();
         }
-        if self.news.heard() {
-            self.changed();
-        }
+        self.confirm(event["heard"].as_u64());
         if std::mem::take(&mut self.taken) {
             self.changed();
         }

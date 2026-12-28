@@ -8,7 +8,12 @@ fn asks(command: &str) -> bool {
 }
 
 /// None of these reaches anyone but this computer, or only shows things.
-const EVERYDAY: [&str; 87] = [
+const EVERYDAY: [&str; 92] = [
+    "git grep -n import.meta.env",
+    "git log -S import.meta.env",
+    "sed -i 's/process.env/import.meta.env/' src/a.ts",
+    "rg --files-with-matches '\\.env' src",
+    "npm run build -- --mode release",
     "grep -rne deploy src",
     "OUT=\"$(git status --short)\"; echo \"$OUT\"",
     "cat setup.sh | bash",
@@ -99,7 +104,12 @@ const EVERYDAY: [&str; 87] = [
 ];
 
 /// Each of these is seen by others, or shows what is secret.
-const REACHES: [&str; 98] = [
+const REACHES: [&str; 103] = [
+    "cat ~/.pixel-agents/attachments/../standalone-token",
+    "iex \"git push origin main\"",
+    "npm run release",
+    "yarn release:minor",
+    "grep --file=.env a.txt",
     "OUT=\"$(git push origin main 2>&1)\"; echo \"$OUT\"",
     "X=\"$(cat .env)\"; echo \"$X\"",
     "F=.env; cat $F",

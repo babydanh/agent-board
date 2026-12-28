@@ -354,6 +354,36 @@ fn what_was_typed_into_the_screen_is_not_told_again() {
     assert!(kept(&c).contains("Hai"), "its turn has not come");
 }
 
+fn kept(c: &Conductor, field: &str) -> String {
+    serde_json::to_value(c.saved()).unwrap()[field].to_string()
+}
+
+/// Only the app's own message in the prompt is one that was told, not what the user types there.
+#[test]
+fn a_turn_of_the_users_own_confirms_nothing_that_still_waits() {
+    let (mut c, g) = shown();
+    c.send("Một", None, 5).unwrap();
+    feed(&mut c, g, &init());
+    assert!(kept(&c, "waiting").contains("Một"));
+    feed(&mut c, g, &over());
+    feed(&mut c, g, &screen("written"));
+    assert!(!kept(&c, "waiting").contains("Một"));
+    assert_eq!(c.view().state, OrchestraState::Running);
+}
+
+/// A message sent in the middle of a turn is not lost with the program the screen replaces.
+#[test]
+fn a_message_not_heard_yet_holds_the_screen_back_a_moment() {
+    let (mut c, g) = rested();
+    c.send("Một", None, 2).unwrap();
+    feed(&mut c, g, &init());
+    c.send("Hai", None, 3).unwrap();
+    c.show_screen().unwrap();
+    let opens = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::Screen { .. }));
+    assert!(!opens(&feed(&mut c, g, &over())));
+    assert!(opens(&c.tick(60_000, HOUR)));
+}
+
 /// A turn of nothing but a page has a report: the title of the page.
 #[test]
 fn a_page_alone_is_a_report() {

@@ -55,7 +55,9 @@ const OTHER_RULES: [&str; 12] = [
 const SHELL_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 
 /// Programs that run the text they are given.
-const INTERPRETERS: [&str; 18] = [
+const INTERPRETERS: [&str; 20] = [
+    "iex",
+    "invoke-expression",
     "bash",
     "sh",
     "zsh",
@@ -689,7 +691,7 @@ fn shows_secret(command: &str, words: &[String]) -> bool {
     }
     // `-e x`, `-ex` and `-rnex` alike; a `--` word is one long option.
     let gives_pattern = |word: &String| match word.strip_prefix("--") {
-        Some(long) => long.starts_with("regexp") || long.starts_with("file"),
+        Some(long) => matches!(long.split('=').next(), Some("regexp" | "file")),
         None => word.starts_with('-') && word.contains(['e', 'f']),
     };
     let searches = matches!(command, "grep" | "rg") && !words.iter().any(gives_pattern);
@@ -802,7 +804,9 @@ fn publishes(name: &str, rest: &[String], rights: Rights) -> bool {
             let mut before = rest
                 .iter()
                 .take_while(|word| !["test", "t", "nextest", "--"].contains(&word.as_str()));
-            before.any(|word| word == "publish") && !has("--dry-run")
+            // A script of that name does.
+            let script = |word: &str| word == "release" || word.starts_with("release:");
+            before.any(|word| word == "publish" || script(word)) && !has("--dry-run")
         }
         "docker" | "docker-compose" => has("push") || has("--push"),
         "terraform" => has("apply") || has("destroy"),
@@ -943,6 +947,9 @@ fn names_file(part: &str) -> bool {
     !part.starts_with('.') && part.chars().all(plain)
 }
 
+/// These read a setting in JavaScript, and are no files.
+const WORDS_OF_CODE: [&str; 4] = ["process.env", "import.meta.env", "deno.env", "bun.env"];
+
 /// Whether a word names a `.env*` or credentials file.
 #[must_use]
 pub fn names_secret(word: &str) -> bool {
@@ -951,7 +958,7 @@ pub fn names_secret(word: &str) -> bool {
         return true;
     }
     if let Some((_, inside)) = slashed.split_once(OWN_FOLDER)
-        && !inside.trim_start_matches('/').starts_with(GIVEN)
+        && (!inside.trim_start_matches('/').starts_with(GIVEN) || inside.contains(".."))
     {
         return true;
     }
@@ -960,8 +967,7 @@ pub fn names_secret(word: &str) -> bool {
             let part = part.to_ascii_lowercase();
             let ending = part.rsplit_once('.').map_or("", |(_, ending)| ending);
             (part.starts_with(".env") && !PATTERN_ENDINGS.contains(&ending))
-            // `process.env` is a word of JavaScript.
-            || (ending == "env" && names_file(&part) && part != "process.env")
+            || (ending == "env" && names_file(&part) && !WORDS_OF_CODE.contains(&part.as_str()))
             || KEY_FILES.contains(&part.as_str())
             || (KEY_ENDINGS.contains(&ending) && names_file(&part))
             // With the token in it a child could answer in the user's place.
