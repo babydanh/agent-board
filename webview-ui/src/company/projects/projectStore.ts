@@ -32,6 +32,7 @@ import type {
   ProjectTreeSnapshotMessage,
   ServerMessage,
 } from '../../../../core/src/messages.js';
+import { sameValue } from '../canvas/canvasSame.js';
 import { newRequestId as defaultRequestId } from '../companyMessages.js';
 import { PROJECT_COMMAND_TIMEOUT_MS } from '../constants.js';
 
@@ -238,14 +239,18 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       // A quick snapshot after a full one would hide repos for a moment: keep the full nodes.
       if (message.partial === true && state.treeComplete) commit({ ...state, pending });
       else {
+        // Asked for every few seconds and seldom different: the same nodes spare all that is drawn
+        // from them.
+        const same = sameValue(state.nodes, message.nodes);
+        const told = same && state.treeComplete && !state.treeStale;
         commit({
           ...state,
-          nodes: message.nodes,
+          nodes: same ? state.nodes : message.nodes,
           treeComplete: message.partial !== true,
           treeStale: false,
           pending,
         });
-        if (message.partial !== true) options.saveNodes?.(message.nodes);
+        if (message.partial !== true && !told) options.saveNodes?.(message.nodes);
       }
       return;
     }

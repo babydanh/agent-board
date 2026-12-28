@@ -557,22 +557,38 @@ function byMachine(jobs: readonly OrchestraJob[]) {
 function groupFinder(drafts: readonly Draft[], nodes: readonly ProjectTreeNode[], other: Draft) {
   const parentOf = parentFinder(nodes);
   const byRoot = new Map(drafts.map((draft) => [draft.group.id, draft]));
-  const folders = nodes
-    .flatMap((node) => {
-      if (node.kind === 'session' || node.path === undefined) return [];
-      const chain = [node];
-      for (let up = parentOf(node); up; up = parentOf(up)) chain.push(up);
-      const root = chain[chain.length - 1];
-      const own = chain.map((one) => byRoot.get(`${root.id}:${one.id}`)).find(Boolean);
-      const draft = own ?? byRoot.get(root.id);
-      return draft === undefined ? [] : [{ key: pathKey(node.path), draft }];
-    })
-    .sort((a, b) => b.key.length - a.key.length);
+  const homes = new Map<string, { root: string; draft?: Draft }>();
+  // The nearest above it that has a group of its own, else its Project's.
+  const homeOf = (node: ProjectTreeNode): { root: string; draft?: Draft } => {
+    const known = homes.get(node.id);
+    if (known) return known;
+    const parent = parentOf(node);
+    const above = parent && homeOf(parent);
+    const root = above?.root ?? node.id;
+    const usual = above ? above.draft : byRoot.get(root);
+    const home = { root, draft: byRoot.get(`${root}:${node.id}`) ?? usual };
+    homes.set(node.id, home);
+    return home;
+  };
+  const folders = new Map<string, Draft>();
+  for (const node of nodes) {
+    if (node.kind === 'session' || node.path === undefined) continue;
+    const key = pathKey(node.path);
+    if (folders.has(key)) continue;
+    const { draft } = homeOf(node);
+    if (draft !== undefined) folders.set(key, draft);
+  }
+  // Up from the folder itself: a tree holds hundreds of folders, a path has a few steps.
   return (path: string | undefined): Draft => {
-    if (path === undefined) return other;
-    const key = pathKey(path);
-    const home = folders.find((folder) => key === folder.key || key.startsWith(`${folder.key}/`));
-    return home?.draft ?? other;
+    for (
+      let key = pathKey(path ?? '');
+      key !== '';
+      key = key.slice(0, Math.max(0, key.lastIndexOf('/')))
+    ) {
+      const draft = folders.get(key);
+      if (draft !== undefined) return draft;
+    }
+    return other;
   };
 }
 

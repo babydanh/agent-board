@@ -285,3 +285,23 @@ describe('project store session progress', () => {
     expect(store.getSnapshot().progress).toEqual({});
   });
 });
+
+/** TC-CPU-TREE-01: the tree is asked for every five seconds and seldom differs. */
+it('a tree that says the same keeps its nodes and is not saved again', () => {
+  const saved: unknown[] = [];
+  const store = createProjectStore({ send: () => {}, saveNodes: (nodes) => saved.push(nodes) });
+  const tree = (name: string) =>
+    ({
+      type: 'projectTreeSnapshot',
+      requestId: 'r',
+      nodes: [{ id: 'p', kind: 'project', name, path: '/p' }],
+    }) as unknown as Parameters<typeof store.accept>[0];
+  store.accept(tree('A'));
+  const { nodes } = store.getSnapshot();
+  store.accept(tree('A'));
+  expect(store.getSnapshot().nodes).toBe(nodes);
+  expect(saved).toHaveLength(1);
+  store.accept(tree('B'));
+  expect(store.getSnapshot().nodes).not.toBe(nodes);
+  expect(saved).toHaveLength(2);
+});
