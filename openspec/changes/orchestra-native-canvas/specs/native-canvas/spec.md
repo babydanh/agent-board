@@ -71,7 +71,7 @@ The tile of a conductor SHALL show the talk with it until the user asks for the 
 
 ### Requirement: The panel tells what goes on
 
-The panel of a conductor on the canvas SHALL open with those below it and what each does now, its own jobs, a plan that waits and its last words, and SHALL offer the whole talk beside it.
+The panel of a conductor on the canvas SHALL open with those below it and what each does now, its own jobs, a plan that waits and its last words, and SHALL offer the whole talk beside it. The panel of the head SHALL be open from the start on a wide window until the user closes it. Inside a project's frame, the tile of its conductor SHALL NOT repeat the face and the name of the frame.
 
 #### Scenario: A project at work
 

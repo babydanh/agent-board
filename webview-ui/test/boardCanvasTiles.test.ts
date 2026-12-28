@@ -103,7 +103,13 @@ describe('what a terminal shows', () => {
     jobs: [work()],
     ...over,
   });
-  const show = (orchestra: Orchestra, jobId?: string, readOnly = false, folded = false) => {
+  const show = (
+    orchestra: Orchestra,
+    jobId?: string,
+    readOnly = false,
+    folded = false,
+    framed = false,
+  ) => {
     const item = conductorItem(orchestra, null);
     const child = item.children[0];
     const face = jobId && child.kind === 'face' ? child.face : item.face;
@@ -113,6 +119,7 @@ describe('what a terminal shows', () => {
       box: { x: 0, y: 0, width: 480, height: 300 },
       readOnly,
       folded,
+      framed,
       onFold: () => {},
       follow: false,
       onOpen: () => {},
@@ -129,8 +136,15 @@ describe('what a terminal shows', () => {
     expect(html).not.toContain('cmd của');
     expect(html).toContain('<button type="button" aria-pressed="false">cmd</button>');
     expect(html).toContain('<button type="button" aria-pressed="true">chat</button>');
-    expect(html).toContain('Giao việc cho Bán hàng ở ô dưới');
-    expect(html).toContain('placeholder="Nhắn Bán hàng…"');
+    expect(html).toContain('placeholder="Giao việc…"');
+    expect(show(conductor())).toContain('placeholder="Nhắn…"');
+  });
+  it('leaves the face and the name to the frame around it', () => {
+    const html = show(conductor({ chat: [], jobs: [] }), undefined, false, false, true);
+    expect(html).not.toContain('session-face');
+    expect(html).not.toContain('>Bán hàng<');
+    expect(html).toContain('aria-label="Nhắn Bán hàng"');
+    expect(show(conductor())).toContain('>Bán hàng<');
   });
   it('starts no shell on a shared link', () => {
     expect(show(conductor({ chat: [] }), undefined, true)).not.toContain('cmd của');

@@ -70,7 +70,7 @@ const DOCK_SPACE = 116;
 /** A fit shows the whole project down to this; a larger one is panned. */
 const READING_ZOOM = 0.45;
 /** Below this width of the window the tree stands in one column: beside the panel, three do not fit. */
-const NARROW_WINDOW = 900;
+export const NARROW_WINDOW = 900;
 /** Terminals are large: their first fit may go lower, and below `TINY` only names are drawn. */
 const TILES_ZOOM = 0.3;
 const TINY = 0.4;
@@ -466,6 +466,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const placed = camera.settled || held;
   useEffect(() => {
     if (chosenBox === undefined || width === 0 || !placed) return;
+    // A fitted picture has the head in it, whose panel is open from the start.
+    if (!held && faces.get(chosen!)?.head) return;
     const shift = (start: number, length: number, room: number) => {
       if (start < REVEAL_MARGIN) return REVEAL_MARGIN - start;
       return Math.min(0, Math.max(REVEAL_MARGIN - start, room - REVEAL_MARGIN - start - length));
@@ -527,6 +529,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           readOnly={props.readOnly}
           follow={job !== undefined && followed.has(draftKey(conductor.id, job.id))}
           folded={moved[item.key]?.folded === true}
+          framed={layout.frames.some((one) => one.lead === item.key)}
           onFold={() => {
             const all = places.current;
             const was = all[item.key] ?? STILL;

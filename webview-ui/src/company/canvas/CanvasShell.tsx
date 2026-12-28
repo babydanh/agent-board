@@ -32,7 +32,7 @@ import { aimAtFolder } from '../folderPick.js';
 import { focusFolder } from '../folderView.js';
 import { readDismissed, withoutDismissed } from '../projects/dismissedSessions.js';
 import { faceIds, FaceIdsContext } from '../projects/faceIds.js';
-import { BoardCanvas } from './BoardCanvas.js';
+import { BoardCanvas, NARROW_WINDOW } from './BoardCanvas.js';
 import {
   asksForChanges,
   asksOutOfSight,
@@ -153,6 +153,17 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const { awake, note } = useAwake();
   const { client: conductorClient, available, orchestras } = useConductors();
   const [conductor, setConductor] = useState<ConductorTarget | null>(null);
+  // On a wide window the head's panel is there from the start, unless the user closed it.
+  const [greeted, setGreeted] = useState(false);
+  const headId = orchestras.find((one) => one.role === 'lead')?.id;
+  if (!greeted && headId !== undefined) {
+    setGreeted(true);
+    if (prefs.panel && window.innerWidth >= NARROW_WINDOW) setConductor({ id: headId });
+  }
+  const closePanel = () => {
+    setConductor(null);
+    setPrefs((old) => ({ ...old, panel: false }));
+  };
   const [why, setWhy] = useState<PlanReasons | null>(null);
   const needs = useMemo(() => needsYou(orchestras), [orchestras]);
   const [totals, setTotals] = useState<readonly OrchestraJobTotal[]>([]);
@@ -219,6 +230,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const openConductor = useCallback((target: ConductorTarget) => {
     latest.current.closeDrawer();
     setConductor(target);
+    setPrefs((old) => ({ ...old, panel: true }));
   }, []);
   const openFace = useCallback(
     (face: CanvasFace) => {
@@ -442,7 +454,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
             available
               ? {
                   open: conductor !== null,
-                  onToggle: () => (conductor === null ? openConductor('all') : setConductor(null)),
+                  onToggle: () => (conductor === null ? openConductor('all') : closePanel()),
                   onSettings: () => setDialog('settings'),
                 }
               : null
@@ -702,7 +714,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                       target={conductor}
                       folder={focusFolder(state)}
                       onOpen={openConductor}
-                      onClose={() => setConductor(null)}
+                      onClose={closePanel}
                     />
                   )}
                 </div>

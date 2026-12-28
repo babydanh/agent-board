@@ -58,6 +58,8 @@ interface Props {
   readOnly: boolean;
   /** Only its bar is drawn; it works on. */
   folded: boolean;
+  /** The frame around it says who it is. */
+  framed: boolean;
   onFold: () => void;
   /** Its log is read as it is written. */
   follow: boolean;
@@ -84,8 +86,6 @@ const Line = memo(function Line({ text, tone }: { text: string; tone?: string })
 /** The talk with a conductor; a job it gave is one line of it. */
 function Talk({ orchestra }: { orchestra: Orchestra }) {
   const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
-  if (orchestra.chat.length === 0)
-    return <Line text={`Giao việc cho ${orchestra.name} ở ô dưới.`} />;
   return orchestra.chat.slice(-LINES).map((item) => {
     if (item.kind === 'job') {
       const job = jobs.get(item.jobId);
@@ -142,11 +142,12 @@ interface WriteProps {
   id: string;
   jobId?: string;
   name: string;
+  placeholder: string;
   /** The answer is in the talk, not in the shell. */
   onSent: () => void;
 }
 
-function WriteBox({ id, jobId, name, onSent }: WriteProps) {
+function WriteBox({ id, jobId, name, placeholder, onSent }: WriteProps) {
   const client = useClient();
   const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
   return (
@@ -161,7 +162,7 @@ function WriteBox({ id, jobId, name, onSent }: WriteProps) {
       <input
         value={draft?.text ?? ''}
         readOnly={draft?.busy}
-        placeholder={`Nhắn ${name}…`}
+        placeholder={placeholder}
         aria-label={`Nhắn ${name}`}
         autoComplete="off"
         onChange={(event) => client.setDraft(id, jobId, event.target.value)}
@@ -197,7 +198,8 @@ function Foot({
       />
     );
   if (asked) return <div className="orchestra-ui cv-ask cv-tile-ask">{asked}</div>;
-  return <WriteBox id={id} jobId={job?.id} name={name} onSent={onSent} />;
+  const placeholder = !job && orchestra.chat.length === 0 ? 'Giao việc…' : 'Nhắn…';
+  return <WriteBox id={id} jobId={job?.id} {...{ name, placeholder, onSent }} />;
 }
 
 function Where({
@@ -240,7 +242,7 @@ function sameTile(a: Props, b: Props): boolean {
 
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
-  const { folded, onFold } = props;
+  const { folded, framed, onFold } = props;
   const { job } = face;
   const root = useRef<HTMLElement>(null);
   const [picked, setPicked] = useState<'cmd' | 'talk'>();
@@ -283,8 +285,12 @@ export const Tile = memo(function Tile(props: Props) {
       data-folded={folded}
     >
       <header>
-        <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
-        <b title={job?.task}>{face.name}</b>
+        {!framed && (
+          <>
+            <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
+            <b title={job?.task}>{face.name}</b>
+          </>
+        )}
         <Where face={face} orchestra={orchestra} job={job} />
         {!readOnly && !folded && (
           <span className="cv-tile-views" role="group" aria-label="Xem">

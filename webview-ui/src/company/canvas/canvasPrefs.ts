@@ -18,6 +18,8 @@ export interface CanvasPrefs {
   unfolded: readonly string[];
   /** Tell of a child that ended while the page is out of sight. */
   notify: boolean;
+  /** The conductors' panel stands at the side. */
+  panel: boolean;
   /** The terminals the user dragged or stretched, by key. */
   moved: MovedTiles;
 }
@@ -29,6 +31,7 @@ export const DEFAULT_PREFS: CanvasPrefs = {
   camera: null,
   unfolded: [],
   notify: false,
+  panel: true,
   moved: {},
 };
 
@@ -55,6 +58,7 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
       camera: parseCamera(value?.['camera']),
       unfolded: unfolded.filter((id): id is string => typeof id === 'string'),
       notify: value?.['notify'] === true,
+      panel: value?.['panel'] !== false,
       moved: parseMoved(value?.['moved']),
     };
   } catch {
