@@ -405,7 +405,13 @@
 .cv-tile :is([data-tone='act'], [data-tone='job-wait'], [data-tone='job-stopped']) {
   color: var(--color-text-muted);
 }
-.cv-tile [data-tone='job-run'] {
+.cv-tile :is([data-tone='tool'], [data-tone='result']) {
+  color: var(--color-text-muted);
+}
+.cv-tile [data-tone='tool'] {
+  margin-top: 4px;
+}
+.cv-tile :is([data-tone='job-run'], [data-tone='busy']) {
   color: var(--color-accent);
 }
 .cv-tile [data-tone='job-ask'] {

@@ -6,6 +6,7 @@
 
 import {
   type CSSProperties,
+  type KeyboardEvent,
   memo,
   type PointerEvent,
   type ReactNode,
@@ -15,7 +16,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Orchestra, OrchestraJob } from '../../../../core/src/orchestra.js';
+import type { Orchestra, OrchestraJob, OrchestraLogLine } from '../../../../core/src/orchestra.js';
 import { Ask } from '../../orchestra/Ask.js';
 import { draftKey } from '../../orchestra/client.js';
 import { useClient, useOrchestra } from '../../orchestra/hooks.js';
@@ -83,10 +84,23 @@ const Line = memo(function Line({ text, tone }: { text: string; tone?: string })
   return <div data-tone={tone ?? toneOf(text)}>{text}</div>;
 });
 
-/** The talk with a conductor; a job it gave is one line of it. */
+/** What it did: a call as in Claude Code, and below it what came back. */
+function Step({ step }: { step: OrchestraLogLine }) {
+  const back = step.kind === 'result';
+  const text = back ? `  ⎿ ${step.text.replaceAll('\n', '\n    ')}` : `● ${step.text}`;
+  return <Line text={text} tone={back ? 'result' : 'tool'} />;
+}
+
+/** The talk with a conductor and what it does itself; a job it gave is one line of it. */
 function Talk({ orchestra }: { orchestra: Orchestra }) {
   const jobs = new Map(orchestra.jobs.map((job) => [job.id, job]));
-  return orchestra.chat.slice(-LINES).map((item) => {
+  const items = [
+    ...orchestra.chat.map((item) => ({ at: Number(item.id.slice(1)), item })),
+    ...(orchestra.steps ?? []).map((step) => ({ at: step.seq, step })),
+  ].sort((a, b) => a.at - b.at);
+  return items.slice(-LINES).map((one) => {
+    if ('step' in one) return <Step key={`s${one.at}`} step={one.step} />;
+    const { item } = one;
     if (item.kind === 'job') {
       const job = jobs.get(item.jobId);
       return job && <Line key={item.id} text={`● ${job.title}`} tone={`job-${job.state}`} />;
@@ -152,6 +166,17 @@ interface WriteProps {
 function WriteBox({ id, jobId, name, placeholder, prompt, onSent }: WriteProps) {
   const client = useClient();
   const draft = useOrchestra((state) => state.drafts[draftKey(id, jobId)]);
+  const back = useRef(0);
+  // As in a shell: the arrows bring back what was sent before.
+  const recall = (event: KeyboardEvent) => {
+    const step = { ArrowUp: 1, ArrowDown: -1 }[event.key];
+    if (!step || !prompt || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    const chat = client.getState().orchestras.find((one) => one.id === id)?.chat ?? [];
+    const sent = chat.flatMap((item) => (item.kind === 'user' ? [item.text] : [])).reverse();
+    back.current = Math.min(sent.length, Math.max(0, back.current + step));
+    client.setDraft(id, jobId, sent[back.current - 1] ?? '');
+  };
   return (
     <form
       className="cv-tile-say"
@@ -163,6 +188,7 @@ function WriteBox({ id, jobId, name, placeholder, prompt, onSent }: WriteProps) 
       onSubmit={(event) => {
         event.preventDefault();
         client.sendDraft(id, jobId);
+        back.current = 0;
         onSent();
       }}
     >
@@ -173,6 +199,7 @@ function WriteBox({ id, jobId, name, placeholder, prompt, onSent }: WriteProps) 
         aria-label={`Nhắn ${name}`}
         autoComplete="off"
         onChange={(event) => client.setDraft(id, jobId, event.target.value)}
+        onKeyDown={recall}
       />
       {!prompt && (
         <button type="submit" disabled={draft?.busy}>
@@ -223,6 +250,8 @@ function Where({
     job?.branch,
     counted && `${counted.files} tệp`,
     job ? undefined : face.changes,
+    // How full its memory is.
+    !job && orchestra.context ? `${Math.round(orchestra.context / 1000)}k token` : undefined,
   ];
   return (
     <small>
@@ -383,6 +412,7 @@ export const Tile = memo(function Tile(props: Props) {
                   ) : (
                     <Talk orchestra={orchestra} />
                   )}
+                  {!job && orchestra.state === 'running' && <Line text="✻ Đang làm…" tone="busy" />}
                   {!job && orchestra.error && <Line text={orchestra.error} tone="error" />}
                 </div>
               </div>

@@ -123,6 +123,8 @@ pub(super) fn shown(mut orchestra: Orchestra, home: &Path) -> Orchestra {
     orchestra.plan = None;
     orchestra.habit = None;
     orchestra.talk.clear();
+    // Its commands and their output, like those of a job.
+    orchestra.steps.clear();
     orchestra.apps.clear();
     orchestra.ask.iter_mut().for_each(|one| ask(one, &folders));
     orchestra.jobs.iter_mut().for_each(|one| job(one, &folders));

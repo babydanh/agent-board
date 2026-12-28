@@ -57,7 +57,7 @@ only after a clean run by hand.
 
 ### Requirement: The tile of a conductor is the conductor
 
-The tile of a conductor SHALL be one terminal: the talk with it, and a prompt below it. What is typed there SHALL go to the conductor, and a press anywhere in the tile SHALL lead to the prompt. The tile SHALL offer no shell of its own; the shell of the project's folder SHALL be in the panel beside the canvas.
+The tile of a conductor SHALL be one terminal: the talk with it, and a prompt below it. What is typed there SHALL go to the conductor, and a press anywhere in the tile SHALL lead to the prompt. Between the words the tile SHALL show the conductor's own tool calls and the first lines of what came back, that it is at work, and how full its conversation is; a shared link SHALL NOT show them. The tile SHALL offer no shell of its own; the shell of the project's folder SHALL be in the panel beside the canvas.
 
 #### Scenario: Giving the first work
 

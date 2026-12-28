@@ -393,6 +393,10 @@ pub struct Orchestra {
     pub jobs: Vec<Job>,
     /// Its conversation.
     pub chat: Vec<ChatItem>,
+    /// The newest things it did itself. `seq` counts on with the ids of `chat`, so both go in one
+    /// order; not kept over a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<LogLine>,
     /// What its children told each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub talk: Vec<Talk>,

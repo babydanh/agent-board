@@ -156,6 +156,24 @@ describe('what a terminal shows', () => {
     expect(html).toContain('Sửa giá');
     expect(html).toContain('aria-label="Nhắn Bán hàng"');
   });
+  it('is also what the conductor does itself, between its words, and that it is at work', () => {
+    const steps = [
+      { seq: 3, at: 3, kind: 'tool' as const, text: 'git status' },
+      { seq: 4, at: 4, kind: 'result' as const, text: 'sạch\n… +2 dòng' },
+    ];
+    const chat = [
+      { id: 'c1', at: 1, kind: 'user' as const, text: 'Xem repo' },
+      { id: 'c5', at: 5, kind: 'text' as const, text: 'Repo sạch' },
+    ];
+    const html = show(conductor({ chat, steps, jobs: [], state: 'running', context: 23_400 }));
+    const at = ['Xem repo', '● git status', 'sạch', 'Repo sạch', 'Đang làm…'].map((said) =>
+      html.indexOf(said),
+    );
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(html).toContain('23k token');
+    expect(show(conductor())).not.toContain('Đang làm…');
+  });
   it('is what a child prints, where it runs and what it changed', () => {
     const changes = { added: 51, removed: 12, files: 4, at: 1, stale: false };
     const html = show(

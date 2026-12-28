@@ -89,6 +89,12 @@ fn why_a_job_failed_and_where_it_ran_stay_with_the_owner() {
 fn a_viewer_reads_only_what_was_chosen_for_them() {
     let mut orchestra = sample();
     orchestra.mode = Some("cloud".to_owned());
+    orchestra.steps = vec![pa_orchestra::wire::LogLine {
+        seq: 1,
+        at: 1,
+        kind: pa_orchestra::wire::LogKind::Tool,
+        text: "cat C:/Users/An/.env".to_owned(),
+    }];
     orchestra.apps = vec![pa_orchestra::wire::App {
         name: "Web".to_owned(),
         folder: "C:/Users/An/web".to_owned(),
@@ -131,6 +137,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         habit,
         jobs,
         chat: _,
+        steps,
         talk,
         context: _,
         rules,
@@ -138,6 +145,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
     assert_eq!((rules, habit), (None, None));
     assert_eq!((account, machine, mode, plan), (None, None, None, None));
     assert_eq!(talk, []);
+    assert_eq!(steps, []);
     assert_eq!(apps, []);
     for job in jobs {
         let pa_orchestra::wire::Job {

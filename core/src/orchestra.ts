@@ -196,6 +196,8 @@ export interface Orchestra {
   /** Jobs of the current turn and any still active, in start order. */
   jobs: OrchestraJob[];
   chat: OrchestraChatItem[];
+  /** The newest things it did itself; `seq` counts on with the ids of `chat`. */
+  steps?: OrchestraLogLine[];
   /** What its children told each other. */
   talk?: OrchestraTalk[];
 }

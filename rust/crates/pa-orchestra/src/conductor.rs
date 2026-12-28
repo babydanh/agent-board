@@ -53,6 +53,10 @@ const MAX_TASK: usize = 200;
 const MAX_COMMANDS: usize = 100;
 const MAX_CHAT: usize = 200;
 const MAX_CHAT_BYTES: usize = 16 * 1024;
+const MAX_STEPS: usize = 40;
+const MAX_STEP_BYTES: usize = 300;
+/// Lines shown of what a tool gave back.
+const STEP_LINES: usize = 3;
 const MAX_ERROR_BYTES: usize = 500;
 /// Messages that wait for the next process.
 const MAX_QUEUED: usize = 20;
@@ -268,6 +272,10 @@ pub struct Conductor {
     owners: HashMap<String, String>,
     /// Edits the conductor itself asked for, by tool use: its subagents' are not among them.
     own_edits: HashSet<String>,
+    /// Its own tool calls that have not come back.
+    own_calls: HashSet<String>,
+    /// The newest of them and what came back.
+    steps: VecDeque<LogLine>,
     /// Jobs that ended since the last start, and what the last start followed.
     ended: Vec<String>,
     follows: Vec<String>,
@@ -764,6 +772,8 @@ impl Conductor {
             asks: VecDeque::new(),
             owners: HashMap::new(),
             own_edits: HashSet::new(),
+            own_calls: HashSet::new(),
+            steps: VecDeque::new(),
             ended: Vec::new(),
             follows: Vec::new(),
             error: saved.doing.as_ref().map(|_| INTERRUPTED.to_owned()),
@@ -1088,6 +1098,7 @@ impl Conductor {
             habit: self.habit.clone(),
             jobs: self.jobs.iter().map(|job| self.job_view(job)).collect(),
             chat: self.chat.iter().cloned().collect(),
+            steps: self.steps.iter().cloned().collect(),
             talk: self.talk.clone(),
         }
     }
@@ -1485,6 +1496,7 @@ impl Conductor {
         self.asks.clear();
         self.owners.clear();
         self.own_edits.clear();
+        self.own_calls.clear();
         self.places.release();
         let planned = self.consent.pending().is_some();
         for at in 0..self.jobs.len() {
@@ -1793,6 +1805,9 @@ impl Conductor {
                 self.hear_notes(text);
                 self.on_words(text, now);
             }
+            if block["type"] == "tool_use" {
+                self.on_own_call(block, now);
+            }
             if self.engine() == Engine::Claude
                 && !self.is_worker()
                 && block["name"].as_str().is_some_and(permission::edits)
@@ -1808,6 +1823,46 @@ impl Conductor {
                 self.isolated.insert(id.to_owned());
             }
         }
+    }
+
+    /// A tool it calls itself; a child it starts is a job and has its own line in the talk.
+    fn on_own_call(&mut self, block: &Value, now: i64) {
+        let name = block["name"].as_str().unwrap_or("?");
+        if matches!(name, "Agent" | "Task") {
+            return;
+        }
+        if let Some(id) = block["id"].as_str()
+            && self.own_calls.len() < MAX_OWNERS
+        {
+            self.own_calls.insert(id.to_owned());
+        }
+        self.step(LogKind::Tool, &job::tool_line(name, &block["input"]), now);
+    }
+
+    /// Keeps one step, its long output cut to the first lines.
+    fn step(&mut self, kind: LogKind, text: &str, now: i64) {
+        let mut lines = text.trim().lines();
+        let kept: Vec<&str> = lines.by_ref().take(STEP_LINES).collect();
+        if kept.is_empty() {
+            return;
+        }
+        let mut text = clip(&kept.join("\n"), MAX_STEP_BYTES);
+        let more = lines.count();
+        if more > 0 {
+            text = format!("{text}\n… +{more} dòng");
+        }
+        let seq = self.next;
+        self.next += 1;
+        if self.steps.len() == MAX_STEPS {
+            self.steps.pop_front();
+        }
+        self.steps.push_back(LogLine {
+            seq,
+            at: now,
+            kind,
+            text,
+        });
+        self.touch();
     }
 
     fn on_words(&mut self, text: &str, now: i64) {
@@ -1899,6 +1954,9 @@ impl Conductor {
             };
             self.owners.remove(id);
             self.own_edits.remove(id);
+            if self.own_calls.remove(id) {
+                self.step(LogKind::Result, &job::result_text(&block["content"]), now);
+            }
             if block["is_error"] == true {
                 self.places.failed(id);
             }
