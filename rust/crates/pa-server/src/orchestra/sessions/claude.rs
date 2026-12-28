@@ -223,8 +223,8 @@ pub(in crate::orchestra) fn records(claude_home: &Path) -> Vec<Record> {
         .collect()
 }
 
-/// `running` says whether a process is alive.
-pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> Running {
+/// `running` says whether a process is alive and can have written a record at that time.
+pub(super) fn running(claude_home: &Path, running: impl Fn(u32, SystemTime) -> bool) -> Running {
     let mut found = Running {
         ids: HashSet::new(),
         doubt: false,
@@ -236,6 +236,9 @@ pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> Runn
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e == "json"));
     for path in records {
+        let written = fs::metadata(&path).and_then(|file| file.modified());
+        let written = written.unwrap_or_else(|_| SystemTime::now());
+        let runs = |pid| running(pid, written);
         let record = fs::read(&path).ok();
         let record: Option<Value> = record.and_then(|b| serde_json::from_slice(&b).ok());
         let Some(record) = record else {
@@ -243,11 +246,11 @@ pub(super) fn running(claude_home: &Path, running: impl Fn(u32) -> bool) -> Runn
             let pid = path
                 .file_stem()
                 .and_then(|stem| stem.to_str()?.parse().ok());
-            found.doubt |= path.exists() && pid.is_some_and(&running);
+            found.doubt |= path.exists() && pid.is_some_and(runs);
             continue;
         };
         let pid = record["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
-        if pid.is_some_and(&running)
+        if pid.is_some_and(runs)
             && let Some(id) = record["sessionId"].as_str()
         {
             found.ids.insert(id.to_owned());

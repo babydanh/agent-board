@@ -1,6 +1,9 @@
 //! Claude Code sessions open in terminals outside the app, and moving one in: its program there is
 //! ended first, for two programs writing one session file damage it.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use pa_orchestra::contract::sessions::{Move, OpenSession, OpenSessions, OpenState, Taken};
 use pa_orchestra::contract::{PastKind, PastLine};
 use pa_orchestra::service::Moved;
@@ -18,6 +21,13 @@ const COMMAND: &str = "Còn lệnh đang chạy trong cmd này";
 const UNKNOWN: &str = "Chưa rõ cmd này đang làm gì";
 const MOVED: &str = "Phiên này đã chuyển vào Orchestra. Đóng khung này được rồi.";
 const REFUSED: &str = "Không đóng được cmd này";
+const UNREADABLE: &str = "Không đọc được tệp của phiên này";
+
+/// A session and every terminal that has it open.
+struct Opened {
+    at: Vec<(u32, OpenState)>,
+    listed: Listed,
+}
 
 pub(super) fn state_of(status: &str, command: bool) -> OpenState {
     match status {
@@ -41,6 +51,29 @@ pub(super) fn stays(state: OpenState, stop_command: bool) -> Option<&'static str
     }
 }
 
+/// The state shown for all its terminals: one that keeps it where it is goes first.
+fn shown_state(at: &[(u32, OpenState)]) -> OpenState {
+    let rank = |state: &OpenState| {
+        (
+            stays(*state, true).is_some(),
+            stays(*state, false).is_some(),
+        )
+    };
+    let states = at.iter().map(|&(_, state)| state);
+    states.max_by_key(rank).unwrap_or(OpenState::Unknown)
+}
+
+/// Why a session stays: one of its terminals is not at rest.
+fn refusal(at: &[(u32, OpenState)], stop_command: bool) -> Option<String> {
+    let reason = at
+        .iter()
+        .find_map(|&(_, state)| stays(state, stop_command))?;
+    Some(match at.len() {
+        1 => reason.to_owned(),
+        n => format!("Phiên này đang mở ở {n} cmd, có cmd chưa nghỉ. {reason}"),
+    })
+}
+
 /// The last words of both sides.
 pub(super) fn said(lines: Vec<PastLine>) -> Vec<(i64, ChatBody)> {
     let body = |line: PastLine| {
@@ -57,22 +90,35 @@ pub(super) fn said(lines: Vec<PastLine>) -> Vec<(i64, ChatBody)> {
 }
 
 impl Sessions {
-    /// Those with a conversation, each with its process.
-    async fn opened(&self) -> Result<Vec<(u32, OpenState, Listed)>, String> {
+    /// Those with a conversation, each with its processes.
+    async fn opened(&self) -> Result<Vec<Opened>, String> {
         let (records, table) = quiet::open(&self.context).await?;
         let mut listed = self.all().await?;
-        let running = quiet::running(&records, &table, now_ms());
-        let one = |(record, _, command): (&claude::Record, u64, bool)| {
+        let mut found: Vec<Opened> = Vec::new();
+        for (record, _, command) in quiet::running(&records, &table, now_ms()) {
             let id = &record.session_id;
-            let at = listed.iter().position(|l| &l.session.session_id == id)?;
-            let state = state_of(&record.status, command);
-            Some((record.pid, state, listed.swap_remove(at)))
-        };
-        Ok(running.into_iter().filter_map(one).collect())
+            let at = (record.pid, state_of(&record.status, command));
+            if let Some(one) = found
+                .iter_mut()
+                .find(|o| &o.listed.session.session_id == id)
+            {
+                // Account folders that are one on disk hold the same record twice.
+                if !one.at.iter().any(|&(pid, _)| pid == record.pid) {
+                    one.at.push(at);
+                }
+            } else if let Some(n) = listed.iter().position(|l| &l.session.session_id == id) {
+                let listed = listed.swap_remove(n);
+                found.push(Opened {
+                    at: vec![at],
+                    listed,
+                });
+            }
+        }
+        Ok(found)
     }
 
     pub(super) async fn list_open(&self) -> Answer {
-        let shown = |(_, state, listed): (u32, OpenState, Listed)| {
+        let shown = |Opened { at, listed }: Opened| {
             let session = listed.session;
             let blank = self.context.service.blank_in(&session.folder);
             OpenSession {
@@ -80,26 +126,41 @@ impl Sessions {
                 session_id: session.session_id,
                 title: session.title,
                 folder: session.folder,
-                state,
+                state: shown_state(&at),
             }
         };
         let items = self.opened().await?.into_iter().map(shown).collect();
         data(OpenSessions { items })
     }
 
+    /// Asked before anything is ended: a session the app cannot take stays in its terminal.
+    async fn takeable(&self, path: &Path, folder: &str) -> Result<(), String> {
+        let service = Arc::clone(&self.context.service);
+        let (path, folder) = (path.to_path_buf(), folder.to_owned());
+        blocking(move || {
+            std::fs::File::open(&path).map_err(|_| UNREADABLE.to_owned())?;
+            service.room_for(&folder)
+        })
+        .await?
+    }
+
     /// Looks again at the press: one that started working meanwhile is left alone.
     pub(super) async fn move_in(&self, wanted: Move) -> Answer {
-        let found = self.opened().await?.into_iter();
-        let mut found = found.filter(|(.., l)| l.session.session_id == wanted.session_id);
-        let (pid, state, listed) = found.next().ok_or(GONE)?;
-        if let Some(reason) = stays(state, wanted.stop_command) {
-            return Err(reason.to_owned());
+        let mut found = self.opened().await?.into_iter();
+        let found = found.find(|o| o.listed.session.session_id == wanted.session_id);
+        let Opened { at, listed } = found.ok_or(GONE)?;
+        if let Some(reason) = refusal(&at, wanted.stop_command) {
+            return Err(reason);
         }
         let Place::Claude(path) = listed.at else {
             return Err(ONLY_CLAUDE.to_owned());
         };
-        if !quiet::end(pid, MOVED).await {
-            return Err(REFUSED.to_owned());
+        self.takeable(&path, &listed.session.folder).await?;
+        // Every one: a terminal left open would write the same session file.
+        for (pid, _) in at {
+            if !quiet::end(pid, MOVED).await {
+                return Err(REFUSED.to_owned());
+            }
         }
         let lines = blocking(move || claude::conversation(&path)).await?;
         let moved = Moved {
@@ -127,6 +188,18 @@ mod tests {
         for status in ["busy", "waiting", ""] {
             assert!(!moves(status, true, true), "{status}");
         }
+    }
+
+    #[test]
+    fn a_session_in_two_terminals_moves_only_when_both_rest() {
+        let both = [(1, OpenState::Idle), (2, OpenState::Busy)];
+        let why = refusal(&both, true).unwrap();
+        assert!(why.contains("2 cmd") && why.ends_with(BUSY), "{why}");
+        assert_eq!(shown_state(&both), OpenState::Busy);
+        assert_eq!(
+            refusal(&[(1, OpenState::Idle), (2, OpenState::Idle)], false),
+            None
+        );
     }
 
     #[test]

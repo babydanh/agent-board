@@ -43,8 +43,8 @@ fn a_restart_reads_what_was_saved() {
     assert_eq!((back.next, names(&back)), (2, vec!["Cú".to_owned()]));
     assert_eq!(
         std::fs::read_dir(dir.join("deeper")).unwrap().count(),
-        1,
-        "no temporary file stays"
+        2,
+        "the file and its last good copy; no temporary file stays"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -67,6 +67,26 @@ fn a_corrupt_file_is_set_aside_not_overwritten() {
         std::fs::read_to_string(&aside[0]).unwrap(),
         "{\"next\": 1, \"orch"
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_corrupt_file_gives_way_to_the_last_good_copy() {
+    let dir = dir("copy");
+    let path = dir.join("orchestra.json");
+    Store::new(path.clone()).save(&content("Cáo")).unwrap();
+    std::fs::write(&path, "{\"next\": ").unwrap();
+    let back = Store::new(path.clone()).load().unwrap();
+    assert_eq!(names(&back), ["Cáo"]);
+    // It is the file again, so the next start reads it too.
+    let again = Store::new(path).load().unwrap();
+    assert_eq!(names(&again), ["Cáo"]);
+    let kept = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().contains("corrupt-"))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{\"next\": ");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -103,6 +123,7 @@ fn concurrent_writes_leave_one_whole_file() {
         writer.join().unwrap();
     }
     assert_eq!(names(&store.load().unwrap())[0].len(), 2000);
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    // The file and its last good copy.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
