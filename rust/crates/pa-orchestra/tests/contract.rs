@@ -64,6 +64,8 @@ fn check(name: &str, sample: &Value) {
         "terminal.end" => exchange::<terminal::Named, ()>(sample),
         "sessions.list" => exchange::<sessions::List, sessions::Sessions>(sample),
         "sessions.read" => exchange::<sessions::Read, sessions::Lines>(sample),
+        "sessions.open" => exchange::<NoParams, sessions::OpenSessions>(sample),
+        "sessions.move" => exchange::<sessions::Move, sessions::Taken>(sample),
         "sessions.take" => exchange::<sessions::Take, sessions::Taken>(sample),
         "history.search" => exchange::<history::Search, history::Hits>(sample),
         "history.read" => exchange::<history::Read, history::Lines>(sample),

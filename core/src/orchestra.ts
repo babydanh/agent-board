@@ -568,6 +568,17 @@ export interface OrchestraDesktop {
   startsWithSystem?: boolean;
 }
 
+/** A Claude Code session in a terminal outside the app. */
+export interface OrchestraOpenSession {
+  sessionId: string;
+  title: string;
+  folder: string;
+  /** 'command': at rest, but a command it started still runs. */
+  state: 'idle' | 'busy' | 'asks' | 'command' | 'unknown';
+  /** The conductor it would become the talk of; without it, it gets one of its own. */
+  into?: string;
+}
+
 /* Sessions */
 
 /** What a new session starts from, and the app's own switches. Written whole. */
@@ -698,6 +709,17 @@ export interface OrchestraRequests {
   };
   /** Makes a conductor that goes on with the session. */
   'sessions.take': { params: { sessionId: string; name: string }; reply: { id: string } };
+  /** Claude Code sessions open in terminals outside the app. */
+  'sessions.open': { params: NoParams; reply: { items: OrchestraOpenSession[] } };
+  /**
+   * Ends the terminal's program and goes on with its session here: in the conductor of its folder
+   * while that has no talk, else in one beside it. Refused while it works or asks, and while a
+   * command it started runs unless 'stopCommand'.
+   */
+  'sessions.move': {
+    params: { sessionId: string; stopCommand?: boolean };
+    reply: { id: string };
+  };
   /** Newest first. */
   'history.search': {
     params: { query: string; kind?: OrchestraHit['kind']; after?: string };

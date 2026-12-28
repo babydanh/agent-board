@@ -28,6 +28,8 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'sessions.list': true,
   'sessions.read': true,
   'sessions.take': true,
+  'sessions.open': true,
+  'sessions.move': true,
   'history.search': true,
   'history.read': true,
   'machines.plan': true,

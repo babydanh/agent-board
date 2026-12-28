@@ -45,6 +45,29 @@
       "reply": {
         "id": "o2"
       }
+    },
+    "sessions.open": {
+      "params": {},
+      "reply": {
+        "items": [
+          {
+            "sessionId": "5f0c1c1e-0000-4000-8000-000000000001",
+            "title": "Sửa lưu đội hình",
+            "folder": "C:/work/sporto",
+            "state": "idle",
+            "into": "Sporto"
+          }
+        ]
+      }
+    },
+    "sessions.move": {
+      "params": {
+        "sessionId": "5f0c1c1e-0000-4000-8000-000000000001",
+        "stopCommand": true
+      },
+      "reply": {
+        "id": "o2"
+      }
     }
   },
   "topics": {}

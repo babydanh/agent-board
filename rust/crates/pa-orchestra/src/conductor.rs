@@ -736,6 +736,34 @@ impl Conductor {
         self.taken = true;
     }
 
+    /// Nothing was ever said to it.
+    pub(crate) fn is_blank(&self) -> bool {
+        let said = !self.chat.is_empty() || !self.queued.is_empty() || !self.jobs.is_empty();
+        let claude = self.engine.is_none_or(|engine| engine == Engine::Claude);
+        self.session.is_none() && claude && !said && !self.is_active()
+    }
+
+    /// Goes on with a session whose program elsewhere the app has ended, showing what was `said`.
+    ///
+    /// # Errors
+    /// It has a talk of its own by now.
+    pub(crate) fn move_in(
+        &mut self,
+        moved: crate::service::Moved,
+    ) -> Result<Vec<Effect>, &'static str> {
+        if !self.is_blank() {
+            return Err(BUSY);
+        }
+        let mut effects = self.fresh()?;
+        // First: another account forgets the session.
+        effects.extend(self.choose_account(moved.account)?);
+        self.session = Some(moved.session);
+        for (at, body) in moved.said {
+            self.say(body, at);
+        }
+        Ok(effects)
+    }
+
     /// The session of another program that the next message would start on.
     #[must_use]
     pub fn session_to_check(&self) -> Option<&str> {

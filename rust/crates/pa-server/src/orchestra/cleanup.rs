@@ -1,6 +1,6 @@
 //! Clean-up: the worktrees sessions left behind, and the removal of those that may go.
 
-mod quiet;
+pub(super) mod quiet;
 mod tidy_git;
 
 use std::path::{Path, PathBuf};

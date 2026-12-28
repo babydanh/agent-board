@@ -52,3 +52,5 @@
 - [x] 8.2 The head's own Claude Code in its tile while the user works there. Criterion: `cargo test -p pa-orchestra --test screen --lib` and `vitest run test/boardCanvasTiles.test.ts test/orchestra/terminal.test.ts` → exit 0, and one real job split from the terminal, its report summed up there
 - [x] 8.3 The same for the projects below the head; a question asked there shows on the drawn tile. Criterion: the same tests, and a real `git push` that stops to ask
 - [ ] 8.4 Installed, and looked at by the user with their own projects
+- [x] 8.5 News of sessions builds the project tree once in a poll. Criterion: `cargo test -p pa-server --lib surface::` → exit 0, red first
+- [x] 8.6 Terminals open outside move into the canvas with their talk. Criterion: `cargo test -p pa-orchestra --test service`, `cargo test -p pa-server --lib orchestra::sessions` and `vitest run test/boardCanvasMoveIn.test.ts` → exit 0, red first, and a real Claude Code moved that still knows what it was told

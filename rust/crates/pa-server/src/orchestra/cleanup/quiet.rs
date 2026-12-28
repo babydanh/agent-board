@@ -28,7 +28,7 @@ const NO_TABLE: &str = "Không đọc được danh sách tiến trình";
 
 /// One line of the process table. Its command line is looked at, never kept or shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Proc {
+pub(in crate::orchestra) struct Proc {
     pub(super) pid: u32,
     pub(super) parent: u32,
     pub(super) bytes: u64,
@@ -62,7 +62,7 @@ fn elapsed(text: &str) -> Option<u64> {
 }
 
 /// Of `ps -A -ww -o pid=,ppid=,rss=,etime=,args=`.
-pub(super) fn parse_ps(text: &str) -> Vec<Proc> {
+pub(in crate::orchestra) fn parse_ps(text: &str) -> Vec<Proc> {
     let one = |line: &str| {
         let mut words = line.split_whitespace();
         let pid = words.next()?.parse().ok()?;
@@ -148,12 +148,12 @@ fn why_not(status: &str, command: bool) -> Option<&'static str> {
     }
 }
 
-/// The quiet sessions among the records, each with its process.
-pub(super) fn quiet(
-    records: &[claude::Record],
+/// The records whose program runs, each with the memory it takes and whether a command of it runs.
+pub(in crate::orchestra) fn running<'a>(
+    records: &'a [claude::Record],
     table: &[Proc],
     now: i64,
-) -> Vec<(u32, QuietSession)> {
+) -> Vec<(&'a claude::Record, u64, bool)> {
     // A process that began after the record was last written did not write it.
     let began_before = |one: &Proc, written: i64| {
         let ago = one.seconds.and_then(|s| i64::try_from(s).ok());
@@ -164,11 +164,23 @@ pub(super) fn quiet(
             .iter()
             .any(|one| one.pid == record.pid && one.claude && began_before(one, record.written))
     };
-    let mut found: Vec<(u32, QuietSession)> = records
-        .iter()
-        .filter(|record| now - record.since >= QUIET && ours(record))
-        .map(|record| {
-            let (bytes, command) = under(table, record.pid);
+    let with = |record: &'a claude::Record| {
+        let (bytes, command) = under(table, record.pid);
+        (record, bytes, command)
+    };
+    records.iter().filter(|one| ours(one)).map(with).collect()
+}
+
+/// The quiet sessions among the records, each with its process.
+pub(super) fn quiet(
+    records: &[claude::Record],
+    table: &[Proc],
+    now: i64,
+) -> Vec<(u32, QuietSession)> {
+    let mut found: Vec<(u32, QuietSession)> = running(records, table, now)
+        .into_iter()
+        .filter(|(record, ..)| now - record.since >= QUIET)
+        .map(|(record, bytes, command)| {
             let session = QuietSession {
                 session_id: record.session_id.clone(),
                 name: record.name.clone(),
@@ -185,6 +197,14 @@ pub(super) fn quiet(
 }
 
 async fn found(context: &Context, now: i64) -> Result<Vec<(u32, QuietSession)>, String> {
+    let (records, table) = open(context).await?;
+    Ok(quiet(&records, &table, now))
+}
+
+/// The records of sessions that are not the app's own, and the process table.
+pub(in crate::orchestra) async fn open(
+    context: &Context,
+) -> Result<(Vec<claude::Record>, Vec<Proc>), String> {
     let dirs: Vec<_> = homes(context).into_iter().map(|home| home.dir).collect();
     let mine = own(&context.config.home);
     let read = move || dirs.iter().flat_map(|dir| claude::records(dir)).collect();
@@ -192,7 +212,7 @@ async fn found(context: &Context, now: i64) -> Result<Vec<(u32, QuietSession)>, 
     let mut records: Vec<claude::Record> = records.map_err(|error| error.to_string())?;
     records.retain(|record| !mine.contains(&record.session_id));
     let table = table().await.ok_or(NO_TABLE)?;
-    Ok(quiet(&records, &table, now))
+    Ok((records, table))
 }
 
 pub(super) async fn list(context: &Context, now: i64) -> Result<Quiet, String> {
@@ -203,7 +223,7 @@ pub(super) async fn list(context: &Context, now: i64) -> Result<Quiet, String> {
 }
 
 /// Asks the program to end; its conversation is on disk and `--resume` goes on with it.
-async fn end(pid: u32) -> bool {
+pub(in crate::orchestra) async fn end(pid: u32) -> bool {
     let pid = pid.to_string();
     let mut command = if cfg!(windows) {
         let mut command = hidden("taskkill.exe");

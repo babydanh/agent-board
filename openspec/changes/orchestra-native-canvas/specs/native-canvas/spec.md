@@ -137,3 +137,19 @@ drawn. What is typed there and what the app hands over SHALL both be turns of th
 
 - **WHEN** a conductor stands below no head
 - **THEN** it keeps the drawn talk, for the app cannot follow subagents started in a terminal
+
+### Requirement: A terminal opened outside moves in with its talk
+
+The window SHALL list the Claude Code sessions open in terminals outside the app and move the chosen
+ones in: the program there is ended, and its conversation goes on in the blank conductor of its
+folder, else in a conductor of its own. A session SHALL never run in both places.
+
+#### Scenario: The session is at work
+
+- **WHEN** a chosen session is in a turn or asks the user something
+- **THEN** it is left alone, and moved in once it rests while the window stays open
+
+#### Scenario: A command it started still runs
+
+- **WHEN** a session rests but a command of it runs
+- **THEN** it is not chosen for the user, and moved only when the user chose it, told that the command stops

@@ -5,6 +5,7 @@
 pub(in crate::orchestra) mod claude;
 mod files;
 mod herdr;
+mod moving;
 mod omp;
 mod process;
 
@@ -270,6 +271,8 @@ impl Feature for Sessions {
             match request.name.as_str() {
                 "sessions.list" => self.list(request.params()?).await,
                 "sessions.read" => self.read(request.params()?).await,
+                "sessions.open" => self.list_open().await,
+                "sessions.move" => self.move_in(request.params()?).await,
                 "sessions.take" => self.take(request.params()?).await,
                 _ => Err(UNKNOWN_COMMAND.to_owned()),
             }

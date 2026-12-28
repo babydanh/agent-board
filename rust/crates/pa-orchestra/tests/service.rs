@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pa_orchestra::RemoteUpdate;
 use pa_orchestra::contract::defaults::Defaults;
-use pa_orchestra::service::{Config, OmpProgram, Service, SessionCheck, View};
+use pa_orchestra::service::{Config, Moved, OmpProgram, Service, SessionCheck, View};
 use pa_orchestra::wire::{
     App, ChatBody, ChatItem, Command, Engine, JobState, Orchestra, OrchestraState, ServerMessage,
 };
@@ -395,6 +395,40 @@ async fn a_conductor_that_takes_over_a_session_goes_on_with_it() {
     waited.expect("an answer");
     let argv = std::fs::read_to_string(lab.root.join("khác").join("argv.log")).unwrap();
     assert!(argv.contains(r#""--resume","s-1""#), "{argv}");
+    lab.end().await;
+}
+
+/// TC-MOVE-01: a session of the project's folder becomes the talk of its conductor while that has
+/// none, with what was said; the next one of that folder gets a tile of its own beside it.
+#[tokio::test]
+async fn a_session_moves_into_the_blank_conductor_of_its_folder_else_beside_it() {
+    let mut lab = Lab::new(LONG).await;
+    let moved = |session: &str| Moved {
+        session: session.to_owned(),
+        folder: lab.project(),
+        account: None,
+        said: vec![(
+            7,
+            ChatBody::User {
+                text: "việc cũ".to_owned(),
+            },
+        )],
+    };
+    let (first, second) = (moved("s-1"), moved("s-2"));
+    let project = lab.project();
+    let into = |lab: &Lab| lab.service.blank_in(&project).map(|(id, _)| id);
+    assert_eq!(into(&lab).as_deref(), Some("o1"));
+    assert_eq!(lab.service.move_in(first).await.unwrap(), "o1");
+    assert_eq!(into(&lab), None);
+    lab.send("ECHO tiếp").await;
+    let done = lab.until("the reply", says("tiếp")).await;
+    assert_eq!(done.chat[0].at, 7);
+    let argv = std::fs::read_to_string(lab.root.join("dự án").join("argv.log")).unwrap();
+    assert!(argv.contains(r#""--resume","s-1""#), "{argv}");
+
+    assert_eq!(lab.service.move_in(second).await.unwrap(), "o2");
+    let beside = lab.service.orchestra("o2").unwrap();
+    assert_eq!((beside.name.as_str(), beside.chat.len()), ("Cáo 2", 1));
     lab.end().await;
 }
 

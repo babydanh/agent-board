@@ -63,6 +63,7 @@ import { ConductorJobCard } from './ConductorJobCard.js';
 import { ConductorPane } from './ConductorPane.js';
 import { type ConductorTarget, useConductors } from './conductors.js';
 import { Dialog } from './Dialog.js';
+import { MoveIn } from './MoveIn.js';
 import { needsYou } from './needs.js';
 import { NeedsPage } from './NeedsPage.js';
 import { NeedsList } from './NeedsYou.js';
@@ -170,9 +171,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
   const counts = asksForChanges(orchestras);
   const told = useMemo(() => withReasons(orchestras, why), [orchestras, why]);
   // One window at a time.
-  const [dialog, setDialog] = useState<'new' | 'settings' | 'tidy' | 'needs' | 'needsPage' | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    'new' | 'settings' | 'tidy' | 'moveIn' | 'needs' | 'needsPage' | null
+  >(null);
   // Typing in the message box makes a new state too: only what the canvas shows may redraw it.
   const [drawn, setDrawn] = useState(state);
   if (drawn !== state && !sameCanvasState(drawn, state)) setDrawn(state);
@@ -416,6 +417,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     ],
     [
       { label: 'Phiên mới', icon: 'terminal', run: () => setDialog('new') },
+      ...(available && !conductorClient.getState().readOnly
+        ? [{ label: 'Đưa cmd vào', icon: 'plug' as const, run: () => setDialog('moveIn') }]
+        : []),
       { label: 'Nhạc trưởng', icon: 'music', run: () => openConductor('all') },
       { label: 'Nhắn phiên khác', icon: 'send', run: () => setFullBox(true) },
       { label: 'Tìm', icon: 'search', run: () => shell.setPaletteOpen(true) },
@@ -783,6 +787,13 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
               }
             />
           </Dialog>
+        )}
+        {dialog === 'moveIn' && (
+          <MoveIn
+            client={conductorClient}
+            projects={projectFolders(orchestras)}
+            onClose={() => setDialog(null)}
+          />
         )}
         {dialog === 'tidy' && (
           <Tidy

@@ -19,10 +19,12 @@ use tokio::task::JoinHandle;
 
 mod beside;
 mod habits;
+mod moving;
 mod roles;
 mod routines;
 mod tree;
 
+pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};
 use crate::conductor::points;
 use crate::conductor::{
@@ -1060,6 +1062,11 @@ impl Service {
             conductor.adopt(session);
         }
         conductor.set_apps(apps);
+        self.add(state, conductor);
+        Ok(id)
+    }
+
+    fn add(self: &Arc<Self>, mut state: MutexGuard<'_, State>, conductor: Conductor) {
         state.conductors.push(conductor);
         self.crown(&mut state);
         // Whether its first message may start a program.
@@ -1067,7 +1074,6 @@ impl Service {
         drop(state);
         self.unsaved.notify_one();
         self.ring();
-        Ok(id)
     }
 
     fn remove(self: &Arc<Self>, id: &str) -> Result<(), String> {
