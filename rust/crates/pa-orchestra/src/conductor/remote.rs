@@ -7,6 +7,8 @@ use crate::wire::{Changed, JobState, LogKind, Proof};
 
 /// How the app marks a line that only names a tool the child used.
 pub const TOOL_MARK: &str = "→ ";
+/// A text shorter than this is a closing word, not a report.
+const CLOSING_CHARS: usize = 80;
 
 /// What was seen of a group of jobs on another machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +33,18 @@ pub struct RemoteUpdate {
     pub silent: bool,
     /// By job, the runs of its check seen there.
     pub proofs: Vec<(String, Proof)>,
+}
+
+/// The last report said. A line that only names a tool says nothing of what was found, and a
+/// closing word ("Xong" after `cloud-xong`) does not hide the report before it.
+fn keep_report(report: &mut Option<String>, lines: &[String]) {
+    for line in lines.iter().filter(|line| !line.starts_with(TOOL_MARK)) {
+        let said = report_of(line);
+        let short = |text: &str| text.chars().count() < CLOSING_CHARS;
+        if !short(&said) || report.as_deref().is_none_or(short) {
+            *report = Some(said);
+        }
+    }
 }
 
 impl Conductor {
@@ -58,6 +72,11 @@ impl Conductor {
     /// Takes over what was seen. A job the user stopped, or brought home, is left alone. The
     /// conductor hears of a group that ended, once.
     pub fn remote(&mut self, seen: &RemoteUpdate, now: i64) -> Vec<Effect> {
+        // Of no machine: a plan that could not be sent to one.
+        if seen.machine.is_empty() {
+            self.held_back(seen, now);
+            return Vec::new();
+        }
         let mut ended = Vec::new();
         let mut reports = Vec::new();
         let mut failed = Vec::new();
@@ -77,7 +96,11 @@ impl Conductor {
             if job.wire.consent.is_some() && seen.consent.is_none() {
                 job.wire.reason = None;
             }
-            job.wire.reason = seen.reason.clone().or_else(|| job.wire.reason.take());
+            job.wire.reason = match seen.state {
+                // At work it says only what is true now.
+                JobState::Run => seen.reason.clone(),
+                _ => seen.reason.clone().or_else(|| job.wire.reason.take()),
+            };
             job.wire.branch = seen.branch.clone().or_else(|| job.wire.branch.take());
             job.wire.consent.clone_from(&seen.consent);
             if let Some((added, removed, files)) = seen.changes {
@@ -96,11 +119,7 @@ impl Conductor {
             for line in &seen.lines {
                 job.log(LogKind::Text, line, now);
             }
-            // A line that only names a tool says nothing of what was found.
-            let said = seen.lines.iter().rfind(|line| !line.starts_with(TOOL_MARK));
-            if let Some(said) = said {
-                job.wire.report = Some(report_of(said));
-            }
+            keep_report(&mut job.wire.report, &seen.lines);
             match seen.state {
                 JobState::Done => {
                     job.end(JobState::Done, now);
@@ -132,6 +151,24 @@ impl Conductor {
             self.failed_elsewhere(&failed.join(", "), &seen.machine, now);
         }
         Vec::new()
+    }
+
+    /// Why a plan the app sends by itself still waits: on its cards, and told once per reason.
+    fn held_back(&mut self, seen: &RemoteUpdate, now: i64) {
+        let Some(why) = &seen.reason else { return };
+        let mut new = false;
+        for job in &mut self.jobs {
+            let waits = job.wire.state == JobState::Wait && job.wire.machine.is_none();
+            if waits && seen.job_ids.contains(&job.wire.id) && job.wire.reason.as_ref() != Some(why)
+            {
+                job.wire.reason = Some(why.clone());
+                new = true;
+            }
+        }
+        if new {
+            self.news.add(format!("Kế hoạch: {why}."), now);
+            self.changed();
+        }
     }
 
     /// A finished part is gone from the machine it ran on.

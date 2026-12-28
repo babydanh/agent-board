@@ -39,7 +39,14 @@ if [ "${1:-}" = "--tail" ]; then
 const fs = require("fs"), e = process.env;
 let job;
 try { job = JSON.parse(fs.readFileSync(`${e.HOME}/.cloud-viec/${e.SLUG}.json`, "utf8")); } catch { process.exit(4); }
-const status = job.status === "xong" ? "xong" : "dang-lam";
+// The agent left the session this script started: the pane is a plain shell from then on. A session
+// opened again has the mark of an agent; one of an older script has neither and reads as at work.
+const left = () => {
+  const option = (name) => require("child_process").execFileSync("tmux", ["show-options", "-qv", "-t", `=${e.SLUG}:`, name],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
+  try { return option("@cloud_ended") === "1" && option("@cloud_agent") !== "1"; } catch { return false; }
+};
+const status = job.status === "xong" ? "xong" : left() ? "het" : "dang-lam";
 // What the work changed, counted here: commits and uncommitted since it left the remote main.
 // A file that may hold a secret is counted as a file only, never opened.
 const counted = () => {
@@ -286,5 +293,5 @@ printf '\n\n(Khi xong viec: %s, hoac viec khong can sua code, thi chay ngay lenh
 flag=--session-id; [ -z "$resume" ] || flag=--resume
 # Đọc lời giao vào biến rồi xoá file ngay, không để bản chữ nằm lại trên đĩa.
 tmux new-session -d -s "$slug" -c "$cwd" -x 200 -y 50 -e "CLOUD_GIAO_PROMPT=$prompt" -e "CLOUD_SESSION=$session" -e "CLOUD_ENGINE=$engine" -e "CLOUD_MODEL=$model" -e "CLOUD_FLAG=$flag" \
-  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude "$CLOUD_FLAG" "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; exec bash -l'\'''
+  'bash -lc '\''p="$(cat "$CLOUD_GIAO_PROMPT")"; rm -f "$CLOUD_GIAO_PROMPT"; tmux set-option -t "$TMUX_PANE" @cloud_agent 1; if [ "$CLOUD_ENGINE" = omp ]; then omp "$p"; else claude "$CLOUD_FLAG" "$CLOUD_SESSION" ${CLOUD_MODEL:+--model "$CLOUD_MODEL"} "$p"; fi; tmux set-option -u -t "$TMUX_PANE" @cloud_agent; tmux set-option -t "$TMUX_PANE" @cloud_ended 1; exec bash -l'\'''
 echo "OK $slug $cwd $branch"

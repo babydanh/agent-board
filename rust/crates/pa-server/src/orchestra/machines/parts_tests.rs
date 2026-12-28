@@ -8,7 +8,7 @@ use pa_orchestra::wire::JobState;
 use serde_json::{Value, json};
 
 use super::cloud::{Fleet, mark};
-use super::parts::{Part, Parts, Stage, Wanted};
+use super::parts::{Part, Parts, Stage, Tries, Wanted};
 use super::tests::{git, held, project};
 use crate::orchestra::feature::Task;
 
@@ -39,6 +39,13 @@ pub(super) struct Fake {
     refuses_tidy: Mutex<bool>,
     /// The most bytes one look at a transcript answers; 0 is all of it.
     pub(super) window: Mutex<usize>,
+    /// The agent left its session without saying it is done.
+    left: Mutex<bool>,
+    /// What a session stopped to ask.
+    asking: Mutex<Option<&'static str>>,
+    /// The list of parts to read when a session is asked for, and what it held then.
+    list: Mutex<Option<PathBuf>>,
+    at_create: Mutex<String>,
 }
 
 impl Fake {
@@ -78,6 +85,9 @@ impl Fleet for Arc<Fake> {
                 Ok(json!({ "machines": list }))
             }
             "createTask" => {
+                if let Some(list) = held(&self.list).as_ref() {
+                    *held(&self.at_create) = std::fs::read_to_string(list).unwrap_or_default();
+                }
                 let refused = *held(&self.refuses);
                 if refused.is_none_or(|(_, started)| started) {
                     let mut machines = held(&self.machines);
@@ -95,6 +105,8 @@ impl Fleet for Arc<Fake> {
                     .min(text.len());
                 let status = if *held(&self.finished) {
                     "xong"
+                } else if *held(&self.left) {
+                    "het"
                 } else {
                     "dang-lam"
                 };
@@ -114,6 +126,10 @@ impl Fleet for Arc<Fake> {
                     }
                 }
                 Ok(Value::Null)
+            }
+            "peekAsking" => {
+                let asked = *held(&self.asking);
+                Ok(asked.map_or(Value::Null, |ask| json!({ "orch-o1-j1": ask })))
             }
             "cleanTask" => Err("Con file chua commit".to_owned()),
             _ => Ok(Value::Null),
@@ -176,6 +192,7 @@ impl Lab {
             reachable: false,
             silent: false,
             pushed: false,
+            tries: Tries::default(),
             left_behind: Vec::new(),
             tidy: None,
             worker: None,
@@ -1108,4 +1125,81 @@ fn a_resumed_part_moved_at_its_start_is_told_the_earlier_branch() {
         part.text
     );
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_session_whose_agent_left_without_saying_done_fails_with_the_reason() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    *held(&lab.fake.left) = true;
+    let said = look(&lab.parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
+    assert_eq!(said[0].state, JobState::Failed);
+    let why = said[0].reason.clone().unwrap_or_default();
+    assert!(why.starts_with("Claude trên máy đã thoát"), "{why}");
+    assert_eq!(lab.fake.count("stopTask"), 1, "its place is freed");
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_failed_call_to_a_machine_that_cannot_be_seen_is_waited_for() {
+    let lab = Lab::new(&["j1"]);
+    *held(&lab.fake.refuses) = Some(("Quá thời gian", false));
+    held(&lab.fake.machines)[0].1 = None;
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+    // It answers, and there is really no session.
+    held(&lab.fake.machines)[0].1 = Some(Vec::new());
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Failed, "danh3")]);
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_push_that_does_not_go_through_is_tried_a_few_times() {
+    let lab = Lab::new(&[]);
+    let mut part = lab.part("j1");
+    part.head = "1".repeat(40);
+    lab.parts.add(vec![part]);
+    for _ in 0..4 {
+        assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Wait, "danh3")]);
+    }
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Failed, "danh3")]);
+    assert_eq!(lab.fake.count("createTask"), 0);
+    lab.end();
+}
+
+#[tokio::test]
+async fn the_push_is_on_disk_before_the_session_is_asked_for() {
+    let lab = Lab::new(&["j1"]);
+    *held(&lab.fake.list) = Some(lab.root.join("remote.json"));
+    lab.poll(&[]).await;
+    let saved = held(&lab.fake.at_create).clone();
+    assert!(saved.contains("\"pushed\":true"), "{saved}");
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_session_that_stops_to_ask_shows_it_on_the_card() {
+    let lab = Lab::new(&["j1"]);
+    lab.poll(&[]).await;
+    *held(&lab.fake.asking) = Some("Cho chạy lệnh này?");
+    let said = look(&lab.parts, &lab.fake, &both_on, &|_, _| Wanted::Go).await;
+    assert_eq!(said[0].state, JobState::Ask);
+    let why = said[0].reason.clone().unwrap_or_default();
+    assert!(why.contains("Cho chạy lệnh này?"), "{why}");
+    *held(&lab.fake.asking) = None;
+    assert_eq!(lab.poll(&[]).await, [run("j1", JobState::Run, "danh3")]);
+    lab.end();
+}
+
+#[tokio::test]
+async fn a_machine_asleep_for_long_is_woken_once_for_the_result() {
+    let lab = Lab::new(&[]);
+    let mut part = lab.part("j1");
+    part.stage = Stage::Running;
+    part.tries.silent_since = 1.0;
+    lab.parts.add(vec![part]);
+    held(&lab.fake.machines)[0].1 = None;
+    lab.poll(&[]).await;
+    lab.poll(&[]).await;
+    assert_eq!(lab.fake.count("wakeMachine"), 1);
+    lab.end();
 }
