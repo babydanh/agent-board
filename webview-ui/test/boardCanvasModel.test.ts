@@ -937,7 +937,7 @@ describe('what changed, on the cards', () => {
   });
 });
 
-it('says a worker that is off still remembers', () => {
+it('says a worker that is off is free and still remembers', () => {
   const worker: Orchestra = {
     id: 'w',
     name: 'Web',
@@ -950,7 +950,7 @@ it('says a worker that is off still remembers', () => {
     chat: [],
   };
   const faces = facesIn(build({ conductors: [worker] }).flatMap((group) => group.items));
-  expect(faces[0]).toMatchObject({ mood: 'sleep', stateLabel: 'Đã tắt, còn nhớ' });
+  expect(faces[0]).toMatchObject({ mood: 'sleep', stateLabel: 'rảnh, còn nhớ' });
 });
 
 describe('the tree under the head', () => {

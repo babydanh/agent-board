@@ -50,6 +50,7 @@ import { laneForWorkItem, statusWordVi, visibleWorkItems } from '../workItemView
 import { childName } from './childName.js';
 import { drafts } from './conductorDrafts.js';
 import { waitsFor } from './jobWords.js';
+import { type Called, calledOf } from './knows.js';
 import { plain } from './plain.js';
 
 /** The chosen Project, or null once it is gone from the tree: a deleted one must not empty the canvas. */
@@ -76,6 +77,8 @@ export interface CanvasFace {
   id: string;
   subject: FaceSubject;
   name: string;
+  /** A worker of whom it is known what it knows. */
+  called?: Called;
   mood: SessionFaceMood;
   hue: number;
   /** The shape of its role; round when not said. */
@@ -386,11 +389,13 @@ export const CONDUCTOR_FACE: Readonly<
 function conductorMood(conductor: Orchestra): { mood: SessionFaceMood; label: string } {
   // Before the sleep: its program is closed after a quiet minute while the plan still waits.
   if (awaitsApproval(conductor)) return { mood: 'waiting', label: 'chờ duyệt kế hoạch' };
-  if (conductor.asleep === true)
-    return { mood: 'sleep', label: conductor.role === 'worker' ? 'Đã tắt, còn nhớ' : 'ngủ' };
-  // Only a worker needs a place; a conductor is always reached.
-  if (conductor.queued === true && conductor.role === 'worker')
-    return { mood: 'sleep', label: 'đợi chỗ' };
+  // Only a worker needs a place; a conductor is always reached. One that waits for it is not free.
+  const isWorker = conductor.role === 'worker';
+  if (conductor.queued === true && isWorker) return { mood: 'sleep', label: 'đợi chỗ' };
+  // The program of a worker is off here also while it works on another machine or asks.
+  if (conductor.asleep === true && (!isWorker || conductor.state === 'idle'))
+    return { mood: 'sleep', label: isWorker ? 'rảnh, còn nhớ' : 'ngủ' };
+  if (conductor.state === 'running' && isWorker) return { mood: 'work', label: 'đang làm' };
   return CONDUCTOR_FACE[conductor.state];
 }
 
@@ -467,6 +472,7 @@ export function conductorItem(
     ...extra,
   });
   const id = conductorFaceId(conductor.id);
+  const called = calledOf(conductor);
   // Colour is the project's: a worker wears it, and so do its running children.
   const hue = sessionFaceHue(
     conductor.role === 'worker' ? (conductor.parent ?? conductor.id) : conductor.id,
@@ -477,6 +483,7 @@ export function conductorItem(
     face: face(id, {
       subject: { kind: 'conductor', id: conductor.id },
       name: conductor.name,
+      ...(called.aside === undefined ? {} : { called }),
       mood,
       hue,
       shape: conductor.role === 'lead' ? 'round' : sessionFaceShape(conductor.name),

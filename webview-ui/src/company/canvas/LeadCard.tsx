@@ -13,6 +13,8 @@ interface Props {
   face: CanvasFace;
   /** How far the work it gave is; it stands where only "so many run" would. */
   progress?: string;
+  /** How a worker stands, in the words of its tile. */
+  stands?: string;
   box: Box;
   readOnly: boolean;
   onOpen: (face: CanvasFace) => void;
@@ -23,7 +25,8 @@ interface Props {
 }
 
 export const LeadCard = memo(function LeadCard(props: Props) {
-  const { face, progress, box, readOnly, onOpen, onHalt, onToggle } = props;
+  const { face, progress, stands, box, readOnly, onOpen, onHalt, onToggle } = props;
+  const { main, aside } = face.called ?? { main: face.name };
   const tier = face.tier ?? 'Điều phối';
   const kids = face.kids ?? [];
   const running = kids.filter((kid) => kid.state === 'run').length;
@@ -36,7 +39,7 @@ export const LeadCard = memo(function LeadCard(props: Props) {
     (kid) => kid.state === 'ask' || (kid.state === 'failed' && face.mood === 'work'),
   );
   const busy = progress ?? (running > 0 ? `${running} con đang chạy` : face.stateLabel);
-  const said = own ? face.stateLabel : stuck ? 'chờ bạn' : busy;
+  const said = stands ?? (own ? face.stateLabel : stuck ? 'chờ bạn' : busy);
   const resting = face.mood !== 'waiting' && running === 0;
   const unused = resting && face.live === null && kids.length === 0;
   const asks = face.mood === 'waiting' && (running === 0 || face.speaks === true);
@@ -63,7 +66,7 @@ export const LeadCard = memo(function LeadCard(props: Props) {
         className="cv-lead-open"
         data-key={face.id}
         aria-pressed={face.selected}
-        aria-label={[face.name, tier, said, face.model, face.live].filter(Boolean).join(', ')}
+        aria-label={[main, aside, tier, said, face.model, face.live].filter(Boolean).join(', ')}
         title={face.live ?? undefined}
         onClick={() => onOpen(face)}
       >
@@ -71,7 +74,12 @@ export const LeadCard = memo(function LeadCard(props: Props) {
           <SessionFace mood={face.mood} hue={face.hue} {...faceLook(face)} />
         </span>
         <span className="cv-words">
-          <span className="cv-name">{face.name}</span>
+          <span className="cv-name">{main}</span>
+          {aside && (
+            <span className="cv-knows" title={aside}>
+              {aside}
+            </span>
+          )}
           {/* Where its project is plugged in, as the mock-up draws it. */}
           <span className="cv-plug" aria-hidden="true" />
           {tier !== '' && (

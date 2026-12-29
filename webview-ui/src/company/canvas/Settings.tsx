@@ -173,6 +173,11 @@ function Session({ defaults, change, machines }: SessionProps) {
 /** The server takes no more. */
 const MAX_AT_ONCE = 3;
 const MAX_CONDUCTORS_AT_ONCE = 8;
+/** 0: only the load and the memory of the computer hold work back. */
+const AT_ONCE = Array.from({ length: MAX_CONDUCTORS_AT_ONCE + 1 }, (_, count) => ({
+  count,
+  words: count === 0 ? 'Không giới hạn (theo sức máy)' : String(count),
+}));
 const MAX_FREE_GB = 64;
 
 interface StepperProps {
@@ -234,21 +239,29 @@ function Limits() {
 }
 
 /** Workers at once and the memory to keep free. Last, being what the mock-up does not have. */
-function Light() {
+export function Light() {
   const route = useRoute();
   if (!route?.limits) return null;
   const { limits, keep } = route;
   return (
     <section>
       <h3>Giữ máy nhà nhẹ</h3>
-      <Stepper
-        name="Thợ cùng lúc"
-        on="thợ"
-        value={limits.conductors}
-        min={1}
-        max={MAX_CONDUCTORS_AT_ONCE}
-        change={(conductors) => keep({ ...limits, conductors })}
-      />
+      <div className="cv-row">
+        <span>
+          <b>Thợ cùng lúc</b>
+        </span>
+        <select
+          aria-label="Thợ cùng lúc"
+          value={limits.conductors}
+          onChange={(event) => keep({ ...limits, conductors: Number(event.target.value) })}
+        >
+          {AT_ONCE.map(({ count, words }) => (
+            <option key={count} value={count}>
+              {words}
+            </option>
+          ))}
+        </select>
+      </div>
       <Stepper
         name="RAM trống tối thiểu (GB)"
         on="RAM trống"

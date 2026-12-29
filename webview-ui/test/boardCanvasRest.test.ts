@@ -80,7 +80,9 @@ describe('workers at rest', () => {
     );
     expect(order).toEqual(['shop', 'busy'].map(key).concat(row, key('r1'), key('r2')));
     const found = inOrder([crew], new Set(['r1', 'r2'])).find((one) => 'row' in one);
-    expect(found).toMatchObject({ row: { lead: key('shop'), count: 2 } });
+    expect(found).toMatchObject({
+      row: { lead: key('shop'), crew: [{ main: 'r1' }, { main: 'r2' }] },
+    });
   });
 
   it.each([
@@ -113,7 +115,7 @@ describe('workers at rest', () => {
     const draw = (open: boolean) =>
       renderToStaticMarkup(
         createElement(RestRow, {
-          count: 3,
+          crew: [{ main: 'A' }, { main: 'B' }, { main: 'C' }],
           open,
           lead: 'Bán hàng',
           box: { x: 0, y: 0, width: 400, height: 40 },

@@ -16,6 +16,7 @@ import type {
   OrchestraJob,
   OrchestraLogLine,
 } from '../../../core/src/orchestra.js';
+import { calledOf } from '../company/canvas/knows.js';
 import { BOLD, plain } from '../company/canvas/plain.js';
 import { Talk } from '../company/canvas/Talk.js';
 import { unplaced } from '../company/canvas/tasks.js';
@@ -329,10 +330,14 @@ function ConductorTitle({ orchestra: o }: { orchestra: Orchestra }) {
       </div>
     );
   }
+  const { main, aside } = calledOf(o);
   return (
     <>
       <Avatar look={o.look} />
-      <h2 title={o.folder}>{o.name}</h2>
+      <h2 title={o.folder}>
+        {main}
+        {aside && <small>{aside}</small>}
+      </h2>
       {!readOnly && (
         <>
           {o.state !== 'running' && o.state !== 'asking' && (

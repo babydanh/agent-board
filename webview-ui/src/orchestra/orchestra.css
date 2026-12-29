@@ -804,6 +804,11 @@ input[type='checkbox'] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.sheet h2 small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+}
 .edit {
   flex: 1;
   min-width: 0;
