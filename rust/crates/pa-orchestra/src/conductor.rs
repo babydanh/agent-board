@@ -837,7 +837,7 @@ impl Conductor {
             let parts = plan.iter().flat_map(|plan| &plan.parts);
             parts.into_iter().any(|part| part.job_id == id)
         };
-        let (queued, consent) = saved.waiting.unwrap_or_default().restore(plan.clone());
+        let (mut queued, consent) = saved.waiting.unwrap_or_default().restore(plan.clone());
         let pressed = !queued.is_empty();
         let jobs = saved.jobs.into_iter().map(|mut job| {
             // What runs on another machine goes on without this app, and a part of the plan that
@@ -859,16 +859,11 @@ impl Conductor {
         });
         let jobs: Vec<Entry> = jobs.collect();
         // Cut off in its work: it goes on by itself, unless what it waits for wakes it.
-        let mut queued = queued;
-        let cut = saved.doing.is_some() && queued.is_empty();
-        if saved.session.is_some()
-            && saved.news.is_empty()
-            && jobs.iter().all(Entry::over)
-            && let Some(work) = &saved.doing
-        {
+        let lost = saved.doing.is_some() && queued.is_empty() && saved.session.is_none();
+        let idle = saved.session.is_some() && saved.news.is_empty() && jobs.iter().all(Entry::over);
+        if idle && let Some(work) = &saved.doing {
             work.go_on(&mut queued);
         }
-        let lost = cut && saved.session.is_none();
         Self {
             id: saved.id,
             name: saved.name,
