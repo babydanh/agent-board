@@ -124,6 +124,44 @@ describe('TC-DESK-02 the keys', () => {
   });
 });
 
+describe('TC-DESK-22 a page that comes while the app is open', () => {
+  const page = (id: string, file: string, over = {}) =>
+    item(id, {
+      kind: 'page',
+      options: [],
+      page: { title: file, url: `/orchestra-page/${id}/${file}` },
+      ...over,
+    });
+  it('is shown at once, but not those that waited from the start', () => {
+    const { desk, push } = open([item('q'), page('a', 'a.html')]);
+    expect(desk.getFresh()).toBe(0);
+    push([item('q'), page('a', 'a.html'), page('b', 'b.html')]);
+    expect([desk.getFresh(), desk.getShown()]).toEqual([1, 'b']);
+    // The same list again, or one that was cut off for a moment, opens nothing.
+    push([]);
+    push([item('q'), page('a', 'a.html'), page('b', 'b.html')]);
+    expect(desk.getFresh()).toBe(1);
+  });
+  it('does not count what waits before the list has come as the start', () => {
+    const desk = new Desk(connect([]).client);
+    desk.push([], [], false);
+    desk.push([page('a', 'a.html')], []);
+    expect(desk.getFresh()).toBe(0);
+  });
+  it('leaves what the user is typing at the desk in its place', () => {
+    const { desk, push } = open([item('q')]);
+    desk.edit({ own: 'đang gõ', other: true });
+    push([item('q'), page('a', 'a.html')]);
+    expect([desk.getFresh(), desk.getShown()]).toEqual([0, 'q']);
+  });
+  it('told by the conductor and its worker is loaded once', () => {
+    const { desk, push } = open([]);
+    push([page('a', 'x.html')]);
+    push([page('a', 'x.html'), page('b', 'x.html', { owner: 'o2' })]);
+    expect([desk.getFresh(), desk.getShown()]).toEqual([1, 'a']);
+  });
+});
+
 /** A desk on a socket the test answers by hand. */
 function open(items: OrchestraDeskItem[], conductors: Orchestra[] = []) {
   const { client, last } = connect(conductors);

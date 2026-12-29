@@ -6,8 +6,9 @@
 
 import type { Moved, MovedTiles } from './tileLayout.js';
 
-/** v4: a place and a zoom from before the projects stood in one row show another part of it. */
-const KEY = 'company.canvas.v4';
+/** v5: projects always stand in one row; places from before it are let go, see `withoutPlaces`. */
+const KEY = 'company.canvas.v5';
+const OLD_KEY = 'company.canvas.v4';
 
 const VIEWS = ['canvas', 'kanban', 'text', 'desk'] as const;
 
@@ -41,7 +42,8 @@ export const DEFAULT_PREFS: CanvasPrefs = {
 function parseMoved(value: unknown): MovedTiles {
   if (typeof value !== 'object' || value === null) return {};
   const known = (one: Partial<Moved> | null) =>
-    [one?.dw, one?.dh, one?.x ?? 0, one?.y ?? 0].every(Number.isFinite);
+    [one?.dw, one?.dh, one?.x ?? 0, one?.y ?? 0].every(Number.isFinite) &&
+    typeof (one?.after ?? '') === 'string';
   return Object.fromEntries(Object.entries(value).filter(([, one]) => known(one)));
 }
 
@@ -70,9 +72,20 @@ export function parseCanvasPrefs(raw: string | null): CanvasPrefs {
   }
 }
 
+/** What an older layout remembered, but for where things stood in it. */
+export function withoutPlaces(old: CanvasPrefs): CanvasPrefs {
+  const moved = Object.entries(old.moved).map(([key, { dw, dh, folded }]) => [
+    key,
+    { dw, dh, ...(folded && { folded }) },
+  ]);
+  return { ...old, camera: null, moved: Object.fromEntries(moved) as MovedTiles };
+}
+
 export function readCanvasPrefs(): CanvasPrefs {
   try {
-    return parseCanvasPrefs(window.localStorage.getItem(KEY));
+    const raw = window.localStorage.getItem(KEY);
+    if (raw !== null) return parseCanvasPrefs(raw);
+    return withoutPlaces(parseCanvasPrefs(window.localStorage.getItem(OLD_KEY)));
   } catch {
     return DEFAULT_PREFS;
   }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Orchestra, OrchestraJob } from '../../core/src/orchestra.js';
 import type { Box, LayoutItem } from '../src/company/canvas/canvasLayout.js';
 import { conductorItem } from '../src/company/canvas/canvasModel.js';
-import { parseCanvasPrefs } from '../src/company/canvas/canvasPrefs.js';
+import { parseCanvasPrefs, withoutPlaces } from '../src/company/canvas/canvasPrefs.js';
 import { Tile } from '../src/company/canvas/Tile.js';
 import {
   dropped,
@@ -209,6 +209,46 @@ describe('terminals on the canvas', () => {
     };
     expect(from(layoutTiles(scene, gone))).toEqual(from(now));
   });
+  it('TC-ROW-02 make room sideways: a project that grows never sends another one down', () => {
+    const order = (now: typeof layout) => [...now.frames].sort((a, b) => a.box.x - b.box.x);
+    // Dropped in the row it takes its turn there, whatever its height was.
+    const on = { ...STILL, dx: -layout.frames[2].box.x, dy: 90 };
+    const moved = dropped(layout, {}, frameKey('idle'), on);
+    const now = layoutTiles(scene, moved);
+    expect(order(now).map((one) => one.lead)).toEqual(['idle', 'shop', 'cup']);
+    const crew = Array.from({ length: 9 }, (_, i) => job(`n${i}`));
+    const grown = layoutTiles(
+      [
+        {
+          ...scene[0],
+          items: [lead('head', [lead('shop', crew), lead('cup', crew.slice(0, 0)), lead('idle')])],
+        },
+      ],
+      moved,
+    );
+    for (const one of [now, grown]) {
+      expect(new Set(one.frames.map((frame) => frame.box.y)).size).toBe(1);
+      expect(order(one).map((frame) => frame.lead)).toEqual(['idle', 'shop', 'cup']);
+      const boxes = order(one).map((frame) => frame.box);
+      for (const [i, box] of boxes.slice(1).entries())
+        expect(box.x - boxes[i].x - boxes[i].width).toBe(28);
+    }
+    const cup = layout.frames[1].box;
+    const between = { ...STILL, dx: cup.x - layout.frames[2].box.x - 40, dy: -30 };
+    const second = layoutTiles(scene, dropped(layout, {}, frameKey('idle'), between));
+    expect(order(second).map((one) => one.lead)).toEqual(['shop', 'idle', 'cup']);
+    // One put far away keeps its height when something comes to stand there.
+    const far = dropped(layout, {}, frameKey('idle'), { ...STILL, dx: 0, dy: 900 });
+    const both = layoutTiles(scene, { ...far, [frameKey('cup')]: far[frameKey('idle')] });
+    const [other, idle] = [both.frames[1].box, both.frames[2].box];
+    expect(idle.y).toBe(other.y);
+    expect(apart(other, idle)).toBe(true);
+  });
+  it('TC-ROW-03 spread the workers of a project sideways, two below each other', () => {
+    const tops = ['s1', 's2', 's3', 's4', 's5'].map((key) => box(key).y);
+    expect(new Set(tops).size).toBe(2);
+    expect(box('s3').x).toBeGreaterThan(box('s1').x + box('s1').width);
+  });
   it('TC-FREE-03 are reached around what stands between', () => {
     const [shop, , idle] = layout.frames.map((one) => one.box);
     const under = { ...STILL, dx: shop.x - idle.x, dy: shop.height + 200 };
@@ -221,6 +261,25 @@ describe('terminals on the canvas', () => {
     const at = { dw: 1, dh: 2, x: 3, y: -4 };
     const kept = parseCanvasPrefs(JSON.stringify({ moved: { a: at, b: { dw: 'x' } } }));
     expect(kept.moved).toEqual({ a: at });
+    const turn = { dw: 0, dh: 0, after: 'shop' };
+    const turns = parseCanvasPrefs(
+      JSON.stringify({ moved: { a: turn, b: { ...turn, after: 3 } } }),
+    );
+    expect(turns.moved).toEqual({ a: turn });
+  });
+  it('TC-ROW-04 lose the places of an older layout once, not their sizes', () => {
+    const old = parseCanvasPrefs(
+      JSON.stringify({
+        camera: { x: 1, y: 2, k: 1 },
+        panel: false,
+        moved: { a: { dw: 5, dh: 6, x: 3, y: 4 }, b: { dw: 0, dh: 0, folded: true, x: 1, y: 1 } },
+      }),
+    );
+    expect(withoutPlaces(old)).toEqual({
+      ...old,
+      camera: null,
+      moved: { a: { dw: 5, dh: 6 }, b: { dw: 0, dh: 0, folded: true } },
+    });
   });
 });
 

@@ -1,7 +1,8 @@
 /**
  * tileLayout: where the terminals stand on a wide window, read from top to bottom: the head, in one
  * row below it a frame for every project, and in each the conductor, its workers and then other
- * sessions of the same folder. What the user dragged stays exactly there. Pure and DOM-free.
+ * sessions of the same folder. A frame dragged along the row takes its turn there, and what the user
+ * put elsewhere stays exactly there. Pure and DOM-free.
  */
 
 import {
@@ -28,6 +29,8 @@ export interface Moved {
    * frame from its conductor. */
   x?: number;
   y?: number;
+  /** A frame in the row: the conductor whose frame it follows, `''` for the first. */
+  after?: string;
 }
 export type MovedTiles = Readonly<Record<string, Moved>>;
 
@@ -45,6 +48,8 @@ export interface TileFrame {
   box: Box;
   /** Every tile in it. */
   keys: readonly string[];
+  /** The height at which the row of frames starts. */
+  row: number;
 }
 
 interface Link {
@@ -84,8 +89,10 @@ const GAP = 24;
 const APART = 60;
 const LANE = APART / 2;
 const ASIDE = 28;
-/** Workers of one conductor stand in columns of this many. */
-const ROWS = 4;
+/** Workers of one conductor stand in columns of this many: they spread sideways. */
+const ROWS = 2;
+/** How far above or below the row a frame dropped there still belongs to it. */
+const REACH = LEAD.height / 2;
 /** How far a worker stands in from its conductor; the wire comes down in between. */
 const INDENT = 36;
 const FRAME_PAD = 16;
@@ -122,6 +129,12 @@ const meets = (a: Box, b: Box) =>
 function clearOf(box: Box, standing: readonly Box[]): Box {
   const hit = standing.find((one) => meets(box, one));
   return hit === undefined ? box : clearOf({ ...box, y: hit.y + hit.height + GAP }, standing);
+}
+
+/** The box where it is, or else right beside what already stands there, at the same height. */
+function besideAll(box: Box, standing: readonly Box[]): Box {
+  const hit = standing.find((one) => meets(box, one));
+  return hit === undefined ? box : besideAll({ ...box, x: hit.x + hit.width + ASIDE }, standing);
 }
 
 function sizeOf(item: LayoutItem, depth: number): Size {
@@ -211,6 +224,19 @@ function blockOf(tree: Tree, to: Placing): Block {
   return { lead: key, places: own, box: around([...own.values()]) };
 }
 
+/** The projects from left to right, those the user moved along the row at their new turn. */
+function inTurn(blocks: readonly Block[], moved: MovedTiles): Block[] {
+  const all = [...blocks];
+  for (const block of blocks) {
+    const after = moved[frameKey(block.lead)]?.after;
+    const known = after === '' || blocks.some((one) => one.lead === after);
+    if (after === undefined || after === block.lead || !known) continue;
+    all.splice(all.indexOf(block), 1);
+    all.splice(all.findIndex((one) => one.lead === after) + 1, 0, block);
+  }
+  return all;
+}
+
 /** The frames in one row that starts at `from`, those the user put somewhere there. */
 function rowOf(blocks: readonly Block[], from: Point, standing: Box[], moved: MovedTiles): Box[] {
   let { x } = from;
@@ -224,7 +250,7 @@ function rowOf(blocks: readonly Block[], from: Point, standing: Box[], moved: Mo
   standing.push(...row.filter((_, i) => put[i] === undefined));
   return row.map((slot, i) => {
     if (put[i] === undefined) return slot;
-    const box = clearOf({ ...slot, ...put[i] }, standing);
+    const box = besideAll({ ...slot, ...put[i] }, standing);
     standing.push(box);
     return box;
   });
@@ -240,8 +266,10 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
   // Only the head directs conductors that direct others; its own work stands beside it.
   const head = leads.find((root) => root.next.some((next) => next.item.size === 'lead'));
   const below = head?.next.filter((next) => next.item.size === 'lead') ?? [];
-  const blocks = [...below, ...leads.filter((root) => root !== head)].map((tree) =>
-    blockOf(tree, to),
+  const given = [...below, ...leads.filter((root) => root !== head)];
+  const blocks = inTurn(
+    given.map((tree) => blockOf(tree, to)),
+    moved,
   );
   const wide = blocks.reduce((sum, { box }) => sum + box.width + ASIDE, -ASIDE);
   const slot = { x: Math.max(0, (wide - HEAD.width) / 2), y: 0 };
@@ -271,7 +299,11 @@ function layoutGroup(group: LayoutGroup, to: Placing) {
       to: item.key,
       how: item.size === 'lead' ? 'below' : 'beside',
     });
-  const frames = blocks.map(({ lead, places: own }) => ({ lead, keys: [...own.keys()] }));
+  const frames = blocks.map(({ lead, places: own }) => ({
+    lead,
+    keys: [...own.keys()],
+    row: from.y,
+  }));
   return { places, frames };
 }
 
@@ -388,6 +420,21 @@ function neighbours({ items, frames, projects }: TileLayout, key: string): Box[]
   ];
 }
 
+/** Which conductor's frame a frame dropped at `to` follows; undefined when that is not in the row. */
+function turnOf({ frames }: TileLayout, key: string, to: Box): string | undefined {
+  const own = frames.find((one) => frameKey(one.lead) === key);
+  if (!own || Math.abs(to.y - own.row) > REACH) return undefined;
+  const middle = (one: Box) => one.x + one.width / 2;
+  const before = frames.filter(
+    ({ lead, box, row }) =>
+      lead !== own.lead &&
+      row === own.row &&
+      Math.abs(box.y - row) <= REACH &&
+      middle(box) < middle(to),
+  );
+  return before.sort((a, b) => a.box.x - b.box.x).at(-1)?.lead ?? '';
+}
+
 /** What is remembered once a tile or a frame was dropped: where it is now, or right beside what
  * already stands there. */
 export function dropped(
@@ -399,9 +446,14 @@ export function dropped(
   const box = layout.frames.find((one) => frameKey(one.lead) === key)?.box ?? layout.items.get(key);
   const from = layout.origins.get(key);
   if (!box || !from) return moved;
-  const now = nearestClear({ ...box, x: box.x + dx, y: box.y + dy }, neighbours(layout, key));
+  const to = { ...box, x: box.x + dx, y: box.y + dy };
+  const { dw, dh, folded } = moved[key] ?? UNTOUCHED;
+  const kept = { dw, dh, ...(folded && { folded }) };
+  const after = turnOf(layout, key, to);
+  if (after !== undefined) return { ...moved, [key]: { ...kept, after } };
+  const now = nearestClear(to, neighbours(layout, key));
   const at = { x: Math.round(now.x - from.x), y: Math.round(now.y - from.y) };
-  return { ...moved, [key]: { ...(moved[key] ?? UNTOUCHED), ...at } };
+  return { ...moved, [key]: { ...kept, ...at } };
 }
 
 /** What is remembered once a tile was stretched by `shift`. */
@@ -501,7 +553,7 @@ export function layoutTiles(groups: readonly LayoutGroup[], moved: MovedTiles = 
       layout.items.set(key, { ...box, x: box.x + dx, y: box.y + dy });
       layout.groupOf.set(key, group.id);
     }
-    layout.frames.push(...frames.map((one) => ({ ...one, box: inner })));
+    layout.frames.push(...frames.map((one) => ({ ...one, row: one.row + dy, box: inner })));
     if (layout.groups.size === 0) layout.corner = { x: dx, y: dy };
     for (const key of places.keys()) layout.origins.set(key, { x: dx, y: dy });
     for (const { lead, keys } of frames) {

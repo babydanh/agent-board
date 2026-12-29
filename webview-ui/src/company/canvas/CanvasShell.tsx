@@ -154,12 +154,13 @@ function useDesk(client: OrchestraClient, orchestras: readonly Orchestra[], want
     );
   }, [client, wanted]);
   useEffect(() => {
-    if (wanted) desk.push(items ?? NOTHING, orchestras);
+    if (wanted) desk.push(items ?? NOTHING, orchestras, items !== undefined);
   }, [desk, items, orchestras, wanted]);
   const waits = useSyncExternalStore(desk.subscribe, desk.getCount);
   const asked = useSyncExternalStore(desk.subscribe, desk.getAsked);
   const shown = useSyncExternalStore(desk.subscribe, desk.getShown);
-  return { state: { desk, loaded: items !== undefined, trouble }, waits, asked, shown };
+  const fresh = useSyncExternalStore(desk.subscribe, desk.getFresh);
+  return { state: { desk, loaded: items !== undefined, trouble }, waits, asked, shown, fresh };
 }
 
 /** The cards each item may stand on: the part, whose it is, and the project above it. */
@@ -250,6 +251,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     waits,
     asked: askedText,
     shown: deskShown,
+    fresh: freshPages,
   } = useDesk(conductorClient, orchestras, mayAct);
   const parentsText = orchestras.map((one) => `${one.id} ${one.parent ?? ''}`).join('\n');
   const asked = useMemo(() => {
@@ -498,6 +500,16 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     },
     [deskState.desk, findAsker],
   );
+  // A page that has just been made opens by itself: beside the canvas, which keeps the keyboard.
+  const [openedPages, setOpenedPages] = useState(0);
+  if (openedPages !== freshPages) {
+    setOpenedPages(freshPages);
+    const room = window.innerWidth;
+    if (room >= NARROW_WINDOW && !onDesk) {
+      if (room < ROOM_FOR_BOTH) setConductor(null);
+      setPrefs((old) => ({ ...old, desk: true, view: 'canvas' }));
+    }
+  }
   const setView = (view: CanvasPrefs['view']) => {
     if (view !== 'desk') setPrefs((old) => ({ ...old, view }));
     else if (deskBeside) setPrefs((old) => ({ ...old, desk: false }));

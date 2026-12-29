@@ -117,6 +117,8 @@ export function pageHref(url: string): string | undefined {
 /** The same page for a tab of its own, where the server puts it into a frame too. */
 export const aloneHref = (href: string): string => VIEWS + href.slice(PAGES.length);
 
+const fileOf = ({ page }: OrchestraDeskItem) => page?.url.split('/').at(-1);
+
 const KINDS: Record<DeskEntry['kind'], string> = {
   question: 'Câu hỏi',
   permission: 'Xin phép',
@@ -202,6 +204,10 @@ export class Desk {
   private all: readonly DeskEntry[] = [];
   /** Answered, but still in the last list the server sent. */
   private answered: readonly string[] = [];
+  /** Every page the server ever listed; nothing before the first list. */
+  private seen?: Set<string>;
+  /** Goes up each time a page came that the user is to see at once. */
+  private fresh = 0;
   private readonly listeners = new Set<() => void>();
 
   constructor(client: OrchestraClient) {
@@ -218,12 +224,14 @@ export class Desk {
         .map(({ id, owner, jobId }) => [id, owner, jobId]),
     );
   readonly getShown = (): string | undefined => this.state.shown;
+  readonly getFresh = (): number => this.fresh;
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
 
-  push(items: readonly OrchestraDeskItem[], conductors: readonly Orchestra[]): void {
+  /** `loaded` is false until the server's first list has come. */
+  push(items: readonly OrchestraDeskItem[], conductors: readonly Orchestra[], loaded = true): void {
     this.all = deskEntries(items, conductors);
     // A new list is the server's word; a branch is not in it and stays away until it is gone.
     this.answered = this.answered.filter((id) =>
@@ -232,7 +240,22 @@ export class Desk {
     this.items = items;
     for (const id of this.plans.keys())
       if (!this.all.some((one) => one.planId === id)) this.plans.delete(id);
-    this.refresh({});
+    this.refresh(loaded ? this.newPage(items) : {});
+  }
+
+  /** Puts a page that has just come before the user, unless they are writing an answer. */
+  private newPage(items: readonly OrchestraDeskItem[]): Partial<DeskState> {
+    const pages = items.filter((one) => one.kind === 'page');
+    const { seen } = this;
+    this.seen = new Set([...(seen ?? []), ...pages.map((one) => one.id)]);
+    const fresh = seen && pages.filter((one) => !seen.has(one.id)).at(-1);
+    const shown = this.entry;
+    if (!fresh || (shown && !isBlank(this.draftOf(shown.id)))) return {};
+    // A conductor passes on what its worker made: it is open already.
+    if (shown?.page && fileOf(shown) === fileOf(fresh) && shown.project === fresh.project)
+      return {};
+    this.fresh += 1;
+    return { shown: fresh.id };
   }
 
   /** Draws the queue anew; when the shown item is gone, the one after it takes its place. */

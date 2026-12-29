@@ -30,6 +30,11 @@
   background: var(--color-panel);
   box-shadow: 0 18px 50px rgb(0 0 0 / 50%);
 }
+/* A page to look at gets most of the window. */
+.cv-desk[data-beside='true']:has(.cv-desk-page) {
+  width: min(1100px, max(436px, 64%), calc(100% - 32px));
+  height: calc(100% - 78px);
+}
 /* A ring around the whole page says nothing: its bar shows that the keys count here. */
 .cv-desk:focus-visible {
   outline: none;
@@ -462,6 +467,11 @@ label.cv-desk-pick:hover {
   display: none;
 }
 
+@container desk (min-width: 720px) {
+  .cv-desk-body:has(.cv-desk-page) {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
 @container desk (max-width: 719px) {
   .cv-desk-body {
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
