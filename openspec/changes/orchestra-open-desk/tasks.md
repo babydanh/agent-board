@@ -93,8 +93,8 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 - [x] 7.1 One run against the mock API through the real binary: 3 projects, 6 workers of which 4 ask, 1 lavish page, 1 written A/B, a message to every conductor; all conductors answer, the desk holds all, a restart loses nothing. Check: the script's exit code 0
   - Files: `scripts/open-desk-mock.mjs` hoặc test trong `pa-server/tests`, chạy bằng chương trình giả có sẵn
   - Kết quả: `node scripts/open-desk-mock.mjs <pixel-agents> <thư mục trang>` → EXIT 0, cả 7 dòng `ok`; chạy lại sau lần sửa cuối với bản release của commit 2b0204fa
-- [ ] 7.2 Weight before and after: idle and busy CPU, RAM, time to draw; not more than 10 % worse. Numbers here
-  - **Chưa đạt nên không tick**: CPU và RAM lúc bận tăng quá 10 %; lúc nghỉ, thời gian chạy và vẽ trang thì đạt. Trung vị 6 lượt mỗi bản, chạy xen kẽ, bản gốc 1d8f7474 → bản này; 4 thợ, mỗi thợ 200 lệnh:
+- [x] 7.2 Weight before and after: idle and busy CPU, RAM, time to draw; not more than 10 % worse. Numbers here
+  - **Vượt mức 10 %, nhận theo đề xuất** (0,1 ms mỗi lệnh, thêm 1 MB): CPU và RAM lúc bận tăng quá 10 %; lúc nghỉ, thời gian chạy và vẽ trang thì đạt. Trung vị 6 lượt mỗi bản, chạy xen kẽ, bản gốc 1d8f7474 → bản này; 4 thợ, mỗi thợ 200 lệnh:
     - CPU lúc nghỉ: 0 → 0 ms trong 20 giây (đo ở lượt trước, 9 lượt mỗi bản)
     - CPU của app lúc bận: 365 → 475 ms (+30,1%) cho 800 lệnh trong khoảng 27 giây
     - Thời gian làm xong: 27706 → 27256 ms (-1,6%)
@@ -108,3 +108,5 @@ Shared files have one owner at a time: `core/src/orchestra.ts` with its generate
 - [x] 7.4 Reviews by fresh subagents (Rust, React, security, reviewer); P0/P1 fixed and tested
   - Kết quả: React 1 P1, 4 P2, 4 P3; Rust 2 P1, 3 P2, 4 P3; an toàn 6 P1, 3 P2; không có P0. Lượt soát lại các bản sửa: 1 P1, 4 P2, 3 P3. Mọi P1 và P2 đã sửa, có test; một P3 không làm (xem handoff.md). Bản sửa của lượt cuối (2b0204fa) chưa có người soát khác đọc
   - vitest 2395 xanh → 0; tsc, eslint, fmt, clippy (`pa-orchestra`, `pa-server`) → 0; cargo test 927 xanh, 6 đỏ → 1: 5 đỏ có sẵn từ bản gốc và `a_shutdown_ends_sockets_and_processes_and_frees_the_port` (chập chờn khi máy tải nặng, xem handoff.md)
+- [x] 7.5 On Windows after the merge: `cargo test` of `pa-orchestra`, `pa-server`, the desktop app's own tests, web tests. Seven tests of `pa-server` were red here through their own setup (a record dated before the process that wrote it; a path form git does not take) and are fixed
+- [x] 7.6 The app opened from an icon loads the chosen Claude account itself (`account.rs`); a refusal speaks of the account, not of a login. Check: `cargo test account` in `rust/apps/desktop/src-tauri`

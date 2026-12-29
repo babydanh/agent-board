@@ -38,6 +38,8 @@ impl Repo {
         let root = std::env::temp_dir().join(format!("pa-cleanup-{id}"));
         std::fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
+        // Git makes no folder under the long form Windows gives here.
+        let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
         git(&root, &["init", "-q", "-b", "main"]);
         std::fs::write(root.join(".gitignore"), ".claude/\n.env\nnode_modules/\n").unwrap();
         git(&root, &["add", ".gitignore"]);

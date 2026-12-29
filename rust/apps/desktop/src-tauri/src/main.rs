@@ -5,6 +5,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod account;
+#[cfg(windows)]
 mod autostart;
 #[cfg(windows)]
 mod memory;
@@ -25,6 +27,10 @@ const MENU_RESTART: &str = "restart";
 const MENU_QUIT: &str = "quit";
 
 fn main() {
+    #[cfg(windows)]
+    if account::started_again() {
+        return;
+    }
     let app = tauri::Builder::default()
         // First plugin on purpose: a second launch hands over and exits here.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {

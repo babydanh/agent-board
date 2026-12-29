@@ -21,6 +21,12 @@ fn put(path: &Path, lines: &[Value]) {
     age(path, Duration::from_hours(1));
 }
 
+/// The record of a process that runs: written now, as one older than the process is not its own.
+fn put_record(path: &Path, record: Value) {
+    put(path, &[record]);
+    age(path, Duration::ZERO);
+}
+
 fn age(path: &Path, by: Duration) {
     let file = std::fs::File::options().write(true).open(path).unwrap();
     file.set_modified(SystemTime::now() - by).unwrap();
@@ -163,7 +169,7 @@ async fn a_session_that_runs_under_an_account_is_refused() {
         "one",
     );
     let record = json!({ "pid": std::process::id(), "sessionId": ONE });
-    put(&account.join("sessions/1.json"), &[record]);
+    put_record(&account.join("sessions/1.json"), record);
     let mut ws = lab.connect().await;
     until(&mut ws, |m| m["type"] == "snapshot").await;
     let take = json!({ "sessionId": ONE, "name": "Sóc" });
@@ -202,9 +208,9 @@ async fn a_session_opened_again_after_the_take_over_is_refused_at_the_first_mess
     let taken = request(&mut ws, "t", "sessions.take", take).await;
     let id = taken["data"]["id"].as_str().expect("an id").to_owned();
     let record = lab.root.join("home/.claude/sessions/1.json");
-    put(
+    put_record(
         &record,
-        &[json!({ "pid": std::process::id(), "sessionId": ONE })],
+        json!({ "pid": std::process::id(), "sessionId": ONE }),
     );
 
     let send = json!({ "type": "send", "id": id, "text": "ECHO tiếp" });
@@ -241,7 +247,7 @@ async fn the_check_at_the_first_message_looks_in_the_folder_of_the_account() {
     let taken = request(&mut ws, "t", "sessions.take", take).await;
     let id = taken["data"]["id"].as_str().expect("an id").to_owned();
     let record = json!({ "pid": std::process::id(), "sessionId": ONE });
-    put(&account.join("sessions/1.json"), &[record]);
+    put_record(&account.join("sessions/1.json"), record);
 
     let send = json!({ "type": "send", "id": id, "text": "ECHO tiếp" });
     ask(&mut ws, "s", &send).await;
@@ -258,7 +264,7 @@ async fn a_session_that_still_runs_is_refused() {
     claude_session(&lab, TWO, "two");
     // One has a running process on record, the other was written just now.
     let record = json!({ "pid": std::process::id(), "sessionId": ONE });
-    put(&lab.root.join("home/.claude/sessions/1.json"), &[record]);
+    put_record(&lab.root.join("home/.claude/sessions/1.json"), record);
     age(&claude_file(&lab, TWO), Duration::from_secs(5));
     let mut ws = lab.connect().await;
     until(&mut ws, |m| m["type"] == "snapshot").await;

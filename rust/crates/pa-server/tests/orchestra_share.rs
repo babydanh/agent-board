@@ -93,7 +93,10 @@ async fn the_paths_in_the_chat_do_not_name_the_user() {
     let text = format!("ECHO {} {}", image.display(), source.display());
     let send = json!({ "type": "send", "id": "o1", "text": text });
     ask(&mut ws, "s", &send).await;
-    until(&mut ws, |m| m["orchestra"]["state"] == "idle").await;
+    // The head tells of itself too.
+    let rests =
+        |m: &serde_json::Value| m["orchestra"]["id"] == "o1" && m["orchestra"]["state"] == "idle";
+    until(&mut ws, rests).await;
     let params = json!({ "id": "o1", "minutes": 5 });
     let share = request(&mut ws, "h", "share.start", params).await;
     let mut viewer = view(share["data"]["url"].as_str().unwrap()).await;

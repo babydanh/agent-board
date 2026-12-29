@@ -24,7 +24,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const NO_CLAUDE: &str = "Chưa cài Claude Code";
-const SIGN_IN: &str = "Chưa đăng nhập: mở trang Terminal, gõ claude auth login, rồi mở lại app";
+const SIGN_IN: &str = "Chưa có token Claude: gõ acc N để chọn tài khoản, rồi mở lại app";
 const NO_OMP: &str = "Chưa cài omp";
 const OMP_SHARES: &str = "Việc song song dùng chung thư mục dự án";
 
