@@ -389,6 +389,9 @@ pub struct Orchestra {
     /// What the user forbids here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<String>,
+    /// What a worker is for, from the parts it did: at most 80 characters, no secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<String>,
     /// It has nothing to do on this computer and no program runs; a message wakes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asleep: bool,

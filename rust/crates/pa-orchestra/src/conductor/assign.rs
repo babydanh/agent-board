@@ -47,6 +47,12 @@ pub struct Work {
     pub from: String,
     /// Its job there.
     pub job: String,
+    /// The title of that job.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) title: String,
+    /// The jobs it goes on from: those before it, and those it stands in for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    follows: Vec<String>,
     /// What to do.
     text: String,
     /// When it counts as done.
@@ -124,6 +130,9 @@ pub(crate) struct Terms {
     /// What was checked out there when it reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
+    /// The jobs it goes on from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follows: Vec<String>,
     /// The part as planned, while there is nobody to take it: gone on with, it is given again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<PlanPart>,
@@ -427,12 +436,14 @@ impl Conductor {
     /// The parts a plan stands in for: those it names, and those over under the very same title.
     pub(super) fn stood_in_for(&self, part: &Entry) -> Vec<String> {
         let title = job::title_of(&part.title).to_lowercase();
-        let old = self.jobs.iter().filter(|job| {
+        let ended = self.jobs.iter().filter(|job| {
             let ended = matches!(job.wire.state, JobState::Failed | JobState::Stopped);
-            part.replaces.contains(&job.wire.id)
-                || (ended && job.wire.title.to_lowercase() == title)
+            ended && job.wire.title.to_lowercase() == title
         });
-        old.map(|job| job.wire.id.clone()).collect()
+        // One it names may have left the list since: its worker still goes on from it.
+        let ended = ended.map(|job| job.wire.id.clone());
+        let ended = ended.filter(|id| !part.replaces.contains(id));
+        part.replaces.iter().cloned().chain(ended).collect()
     }
 
     /// The plan runs: what its parts stand in for leaves, unless it is at work or done, and what
@@ -562,6 +573,8 @@ impl Conductor {
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
+                title: job.wire.title.clone(),
+                follows: terms.follows,
                 head: terms.head,
                 look: String::new(),
                 broken: false,
@@ -684,7 +697,8 @@ impl Conductor {
         }
         let words = if work.join == "urgent" { URGENT } else { ADDED };
         let words = format!("{words}\n{told}");
-        doing.also.push(work);
+        doing.also.push(work.clone());
+        self.takes_in(&work);
         self.changed();
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         let effects = self.deliver(line.to_string());
@@ -836,10 +850,14 @@ impl Conductor {
             return None;
         }
         let mut work = self.inbox.remove(0);
-        // Other work does not need what a big session holds: it starts from the notes.
+        // Other work does not need what the session holds: it starts from the notes.
         // A checker starts anew below: it has no session worth making small first.
+        let goes_on = self.was_on(std::slice::from_ref(&work.job)) || self.was_on(&work.follows);
         let mut effects = if self.is_checker() {
             Vec::new()
+        } else if self.is_worker() && !goes_on {
+            // Without a session, or on omp, there is nothing to leave.
+            self.tidy_session(false, now).unwrap_or_default()
         } else {
             self.tidy_if_big(now)
         };
@@ -847,12 +865,15 @@ impl Conductor {
         // To tell afterwards whether it committed anything.
         if self.is_worker() && !self.is_checker() {
             // A worktree not made yet starts from what its repository has checked out.
-            let merged = self.worktree().filter(|tree| !crate::git::unmerged(tree));
+            let folder = Path::new(&self.folder);
+            let merged = self.worktree();
+            let merged = merged.filter(|tree| !crate::git::holds_work(tree, folder));
             let from = merged.map_or(self.folder.as_str(), |tree| tree.repository.as_str());
             // Gone on with after a stop, it still counts from its first start.
             let first = work.head.take();
             work.head = first.or_else(|| crate::git::head(Path::new(from)));
         }
+        self.begins(&work);
         let model = self.model().map(str::to_owned);
         self.doing = Some(work.clone());
         // A program at rest with the other model is replaced; its session goes on.
@@ -959,6 +980,9 @@ impl Conductor {
         }
         if let (true, Ok(words)) = (none, &mut report) {
             *words = format!("{NO_COMMIT}\n{words}");
+        }
+        if let (true, false, Some(head)) = (work.files.is_empty(), none, before) {
+            self.touched(crate::git::changed_since(Path::new(&self.folder), head));
         }
         // Work in a worktree of its own is nowhere until it is merged.
         if let (Some(tree), Ok(words)) = (self.worktree(), &mut report) {

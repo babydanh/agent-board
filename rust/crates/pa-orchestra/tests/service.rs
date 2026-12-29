@@ -1418,7 +1418,8 @@ async fn a_project_makes_a_worker_once_and_hears_back_from_it() {
     let id = worker.id.clone();
     let job = &all.iter().find(|o| o.id == "o1").unwrap().jobs[0];
     assert_eq!(job.to.as_deref(), Some(id.as_str()));
-    // Off with nothing to do, then the same one again, going on with its session.
+    // Off with nothing to do, then the same one again: other work starts in a new session, once the
+    // old one wrote its notes.
     lab.all("off", |all| workers(all)[0].asleep).await;
     lab.tell("o1", planning("backend", "ECHO thêm kiểm thử"))
         .await;
@@ -1438,9 +1439,13 @@ async fn a_project_makes_a_worker_once_and_hears_back_from_it() {
                 .contains("name in the app: Backend")
         })
         .collect();
-    assert_eq!(mine.len(), 2, "{starts:?}");
+    assert_eq!(mine.len(), 3, "{starts:?}");
     let first = value_after(mine[0], "--session-id").unwrap();
-    assert_eq!(value_after(mine[1], "--resume"), Some(first));
+    assert_eq!(value_after(mine[1], "--resume"), Some(first.clone()));
+    let new = value_after(mine[2], "--session-id").unwrap();
+    assert_ne!(new, first);
+    let told = value_after(mine[2], "--append-system-prompt").unwrap();
+    assert!(told.contains("mật mã dự án là cú xanh"), "{told}");
     lab.end().await;
 }
 
@@ -1815,55 +1820,33 @@ async fn work_that_touches_other_files_runs_beside_in_a_worktree_of_its_own() {
     lab.end().await;
 }
 
+/// TC-REUSE-02: once merged it is as good as new: it stays, and gets the next part.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_second_worker_is_gone_once_its_branch_is_merged_and_not_before() {
+async fn a_second_worker_stays_after_its_merge_and_works_on_the_merged_code() {
     let lab = busy_worker().await;
-    lab.tell("o1", planning_files("Web", "ECHO trang b", &["src/b.ts"]))
-        .await;
-    lab.press("o1").await;
-    let all = lab
-        .all("the second report", |all| reported(all, "o1", "trang b"))
-        .await;
-    let crew = workers(&all);
-    let (tree, repository) = (crew[1].folder.clone(), crew[0].folder.clone());
-    let git = |at: &str, args: &[&str]| {
-        let ran = std::process::Command::new("git")
-            .current_dir(at)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(ran.status.success(), "{args:?} {ran:?}");
-    };
+    give_web(&lab, "ECHO trang b", "src/b.ts", |all| {
+        reported(all, "o1", "trang b")
+    })
+    .await;
+    let tree = workers(&lab.service.orchestras())[1].folder.clone();
     std::fs::write(format!("{tree}/b.ts"), "b").unwrap();
-    git(&tree, &["add", "b.ts"]);
-    git(&tree, &["commit", "-qm", "b"]);
-    lab.tell("o1", "ECHO chưa gộp".to_owned()).await;
-    lab.all("a turn before the merge", |all| said(all, "o1", "chưa gộp"))
-        .await;
-    assert_eq!(workers(&lab.service.orchestras()).len(), 2);
-    let merged = std::process::Command::new("git")
-        .current_dir(&tree)
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .unwrap();
-    let branch = String::from_utf8_lossy(&merged.stdout).trim().to_owned();
-    git(&repository, &["merge", "-q", "--no-edit", &branch]);
-    // The mock writes its logs where it runs; anything left uncommitted keeps the worker.
-    for log in ["argv.log", "config.log", "pid.log"] {
-        std::fs::remove_file(format!("{tree}/{log}")).unwrap();
-    }
+    git_in(&tree, &["add", "b.ts"]);
+    git_in(&tree, &["commit", "-qm", "b"]);
+    let branch = git_in(&tree, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let merge = ["merge", "-q", "--no-ff", "--no-edit", &branch];
+    git_in(&lab.project(), &merge);
+    let merged = git_in(&lab.project(), &["rev-parse", "HEAD"]);
     lab.tell("o1", "ECHO gộp xong".to_owned()).await;
-    lab.all("the second to be gone", |all| workers(all).len() == 1)
-        .await;
-    // Its folder stays for the app's clean-up, which asks first.
-    assert!(std::path::Path::new(&tree).is_dir());
-    assert!(
-        lab.service
-            .made()
-            .iter()
-            .any(|made| made.child.branch.as_deref() == Some(&branch))
-    );
+    lab.all("the turn after the merge", |all| {
+        said(all, "o1", "gộp xong")
+    })
+    .await;
+    give_web(&lab, "ECHO trang c", "src/c.ts", |all| {
+        reported(all, "o1", "trang c")
+    })
+    .await;
+    assert_eq!(names_of(&lab), ["Web", "Web 2"]);
+    assert_eq!(git_in(&tree, &["rev-parse", "HEAD"]), merged);
     lab.end().await;
 }
 
@@ -1931,6 +1914,160 @@ async fn work_that_touches_the_same_file_or_a_shared_one_waits_its_turn() {
         assert_eq!(workers(&all).len(), 1, "{files:?}");
         lab.end().await;
     }
+}
+
+/// Runs git as the user would, and gives what it printed.
+fn git_in(at: &str, args: &[&str]) -> String {
+    let ran = std::process::Command::new("git")
+        .current_dir(at)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{args:?} {ran:?}");
+    String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+}
+
+/// Gives "Web" a part on `file` and waits until `done`.
+async fn give_web(lab: &Lab, task: &str, file: &str, done: impl Fn(&[Orchestra]) -> bool) {
+    lab.tell("o1", planning_files("Web", task, &[file])).await;
+    lab.press("o1").await;
+    lab.all(task, done).await;
+}
+
+fn names_of(lab: &Lab) -> Vec<String> {
+    let all = lab.service.orchestras();
+    workers(&all).iter().map(|w| w.name.clone()).collect()
+}
+
+/// TC-REUSE-02, TC-REUSE-04: the free one of the family is taken, on the present code and in a new
+/// session; with all of them at work there is one more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_free_worker_of_the_family_is_used_again() {
+    let lab = busy_worker().await;
+    give_web(&lab, "ECHO trang b", "src/b.ts", |all| {
+        reported(all, "o1", "trang b")
+    })
+    .await;
+    git_in(
+        &lab.project(),
+        &["commit", "-q", "--allow-empty", "-m", "mới"],
+    );
+    let now = git_in(&lab.project(), &["rev-parse", "HEAD"]);
+    give_web(&lab, "ECHO trang c", "src/c.ts", |all| {
+        reported(all, "o1", "trang c")
+    })
+    .await;
+    assert_eq!(names_of(&lab), ["Web", "Web 2"]);
+    let all = lab.service.orchestras();
+    let second = workers(&all)[1].clone();
+    assert_eq!(git_in(&second.folder, &["rev-parse", "HEAD"]), now);
+    let asked = |item: &ChatItem| matches!(&item.body, ChatBody::Text { text } if text.contains("Đã ghi sổ"));
+    assert!(second.chat.iter().any(asked), "{:?}", second.chat);
+
+    let two_ask = |all: &[Orchestra]| workers(all).iter().filter(|w| w.ask.is_some()).count() == 2;
+    give_web(&lab, "ASK git push", "src/d.ts", two_ask).await;
+    assert_eq!(names_of(&lab), ["Web", "Web 2"]);
+    give_web(&lab, "ECHO trang e", "src/e.ts", |all| {
+        reported(all, "o1", "trang e")
+    })
+    .await;
+    assert_eq!(names_of(&lab), ["Web", "Web 2", "Web 3"]);
+    lab.end().await;
+}
+
+/// TC-REUSE-02: what a free worker has not merged or not committed stays as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_not_merged_or_not_committed_is_left_alone() {
+    for commits in [true, false] {
+        let lab = busy_worker().await;
+        give_web(&lab, "ECHO trang b", "src/b.ts", |all| {
+            reported(all, "o1", "trang b")
+        })
+        .await;
+        let tree = workers(&lab.service.orchestras())[1].folder.clone();
+        std::fs::write(format!("{tree}/b.ts"), "b").unwrap();
+        if commits {
+            git_in(&tree, &["add", "b.ts"]);
+            git_in(&tree, &["commit", "-qm", "b"]);
+        }
+        let before = git_in(&tree, &["rev-parse", "HEAD"]);
+        git_in(
+            &lab.project(),
+            &["commit", "-q", "--allow-empty", "-m", "mới"],
+        );
+        assert!(
+            lab.service
+                .work_of("o1")
+                .contains("Web 2: giữ việc chưa gộp")
+        );
+        give_web(&lab, "ECHO trang c", "src/c.ts", |all| {
+            reported(all, "o1", "trang c")
+        })
+        .await;
+        assert_eq!(names_of(&lab), ["Web", "Web 2", "Web 3"], "{commits}");
+        assert_eq!(git_in(&tree, &["rev-parse", "HEAD"]), before);
+        assert!(std::path::Path::new(&tree).join("b.ts").exists());
+        lab.end().await;
+    }
+}
+
+/// TC-REUSE-03: what a worker is for is shown, kept, and told to a new session of its project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_says_what_it_is_for() {
+    let mut lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    let secret = format!("ghp_{}", "b2".repeat(15));
+    let part = json!([{ "id": "1", "title": format!("Hợp đồng {secret}"), "after": [], "to": "Web",
+        "done": "xong việc", "check": "không", "task": "ECHO một", "files": ["src/deal/a.ts"] }]);
+    lab.tell("o1", format!("ECHO ```plan\n{part}\n```")).await;
+    lab.press("o1").await;
+    lab.all("the report", |all| reported(all, "o1", "một"))
+        .await;
+    let knows = |lab: &Lab| {
+        let all = lab.service.orchestras();
+        let one = serde_json::to_value(workers(&all)[0]).unwrap();
+        one["knows"].as_str().unwrap_or_default().to_owned()
+    };
+    let label = knows(&lab);
+    assert!(
+        label.starts_with("Hợp đồng") && label.contains("src/deal"),
+        "{label}"
+    );
+    assert!(
+        !label.contains("ghp_") && label.chars().count() <= 80,
+        "{label}"
+    );
+    lab.service.shutdown().await;
+    lab.service = started_again(&lab.root, LONG).await;
+    assert_eq!(knows(&lab), label);
+    let work = lab.service.work_of("o1");
+    let line = work
+        .lines()
+        .find(|l| l.starts_with("- Thợ Web: rảnh"))
+        .unwrap();
+    assert!(
+        line.contains(&label) && line.contains("phần cuối"),
+        "{work}"
+    );
+    // A new session of the project begins with its workers.
+    lab.run(Command::Fresh {
+        id: "o1".to_owned(),
+    })
+    .await
+    .unwrap();
+    lab.tell("o1", "ECHO mới".to_owned()).await;
+    lab.all("a new session", |all| said(all, "o1", "mới")).await;
+    let starts = lab.noted("argv.log");
+    let prompt = starts.iter().rev().find_map(|args| {
+        value_after(args, "--append-system-prompt").filter(|p| !p.contains("name in the app"))
+    });
+    let prompt = prompt.unwrap();
+    assert!(
+        prompt.contains("- Thợ Web: rảnh") && prompt.contains(&label),
+        "{prompt}"
+    );
+    lab.end().await;
 }
 
 /// The system prompts of the programs started for the one named `name`, oldest first.
@@ -2004,8 +2141,11 @@ async fn what_the_user_forbids_is_given_at_every_start_to_everyone_below_word_fo
     lab.all("the second report", |all| reported(all, "o1", "hai"))
         .await;
     let again = prompts_of(&lab, "Web");
-    assert_eq!(again.len(), 2, "{again:?}");
-    assert!(again[1].contains(BAN) && again[1].contains("Không đẩy lên GitHub."));
+    // One to write its notes, one for the new work.
+    assert_eq!(again.len(), 3, "{again:?}");
+    for told in &again[1..] {
+        assert!(told.contains(BAN) && told.contains("Không đẩy lên GitHub."));
+    }
     let long = "x".repeat(5000);
     let refused = lab
         .run(Command::Rules {
@@ -2858,7 +2998,11 @@ async fn a_workers_cmd_opens_after_its_turn_and_work_in_it_is_reported() {
     };
     lab.all("the end of the first work", over).await;
 
-    lab.tell("o1", planning("Web", "Làm trong cmd")).await;
+    // It goes on from the first: other work would have it write its notes there.
+    let first = lab.service.orchestra("o1").unwrap().jobs[0].id.clone();
+    let next = planning("Web", "Làm trong cmd");
+    let next = next.replacen("\"id\"", &format!("\"replaces\":[\"{first}\"],\"id\""), 1);
+    lab.tell("o1", next).await;
     lab.press("o1").await;
     let told = |all: &[Orchestra]| reported(all, "o1", "sửa trong cmd");
     lab.all("the report from the cmd", told).await;

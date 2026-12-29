@@ -91,6 +91,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
     let mut orchestra = sample();
     orchestra.mode = Some("cloud".to_owned());
     orchestra.screen = true;
+    orchestra.knows = Some("sửa C:/Users/An/.env".to_owned());
     orchestra.steps = vec![pa_orchestra::wire::LogLine {
         seq: 1,
         at: 1,
@@ -151,7 +152,9 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         context: _,
         rules,
         screen,
+        knows,
     } = seen;
+    assert_eq!(knows.as_deref(), Some("sửa ~/.env"));
     assert!(!screen);
     assert_eq!((rules, habit), (None, None));
     assert_eq!((account, machine, mode, plan), (None, None, None, None));

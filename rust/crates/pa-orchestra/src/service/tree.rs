@@ -34,9 +34,13 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
         };
         if !here {
             // A worker goes there; a project is never placed on a machine.
-            if state.find(&below).is_some_and(|one| one.is_worker())
-                && let Some(giver) = state.find(id)
-            {
+            let worker = state.find(&below).filter(|one| one.is_worker());
+            if let Some(worker) = worker {
+                worker.learns(&part.title, &part.files);
+            } else {
+                continue;
+            }
+            if let Some(giver) = state.find(id) {
                 let terms = terms_of(giver, part);
                 giver.set_away(&part.job_id, &below, &part.files, terms);
             }
@@ -67,6 +71,7 @@ fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
         join: part.join.clone(),
         head: None,
         end: None,
+        follows: giver.goes_on_from(&part.job_id),
         refused: None,
     }
 }
@@ -163,9 +168,13 @@ fn below(
         if part.join == "add" {
             return Some(worker);
         }
-        let taken = given.get(&worker).map(Vec::as_slice);
-        let second = super::beside::beside(state, id, &worker, part, taken);
-        return Some(second.unwrap_or(worker));
+        let other = super::beside::beside(state, id, &worker, part, given);
+        return Some(other.unwrap_or(worker));
+    }
+    // Nobody of that name: a free one of its family does the same work.
+    let folder = state.find(id).map(|project| folder_of(project, part))?;
+    if let Some(free) = super::beside::free_one(state, id, &folder, &part.to, given) {
+        return Some(free);
     }
     Some(hire(state, id, part, parts))
 }

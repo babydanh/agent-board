@@ -39,6 +39,6 @@ pub use conductor::{RemoteUpdate, ask_notes_at_end};
 pub fn merge_size(folder: &std::path::Path, command: &str) -> Option<String> {
     git::coming_in(folder, &permission::merged(command)?)
 }
-pub use git::repository;
+pub use git::{NO_WORK, repository};
 pub use job::{Child, Made};
 pub use process::{NARROW_FLAGS, guard_settings, is_parents_variable};

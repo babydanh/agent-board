@@ -1,14 +1,14 @@
-//! New work while a worker is busy: it runs beside, in a worktree of its own, only when it surely
-//! touches nothing the busy one does. In doubt it waits its turn.
+//! Who takes new work: the worker it names, else a free one of the same name family, else one more.
+//! Beside a busy worker it runs only when it surely touches nothing that one does; in doubt it waits
+//! its turn. Each writes in a folder of its own.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use super::{State, free_look, next_id, now_ms};
-use crate::conductor::{Conductor, Worktree};
+use crate::conductor::{Conductor, Worktree, family};
 use crate::wire::PlanPart;
 
-/// Workers that may work at the same time, over all projects.
-const MAX_AT_ONCE: usize = 5;
 /// Files that two pieces of work cannot both change without trouble at the merge.
 const LOCKFILES: [&str; 6] = [
     "cargo.lock",
@@ -33,62 +33,124 @@ fn shared(file: &str) -> bool {
     LOCKFILES.contains(&name) || SHARED.iter().any(|part| file.contains(part))
 }
 
-/// Whether two pieces of work may trip each other. Files not named are doubt.
-fn clash(one: &[String], other: &[String]) -> bool {
-    if one.is_empty() || other.is_empty() {
-        return true;
-    }
+/// Whether a file of the one is, or is in or above, one of the other.
+fn meet(one: &[String], other: &[String]) -> bool {
     let other: Vec<String> = other.iter().map(|f| plain(f)).collect();
     one.iter().map(|f| plain(f)).any(|a| {
-        let meets = |b: &String| {
-            a == *b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
-        };
-        shared(&a) || other.iter().any(|b| shared(b) || meets(b))
+        let mut other = other.iter();
+        other.any(|b| a == *b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/")))
     })
 }
 
-/// The second worker `part` goes to while `first` is busy; `None` leaves it queued on `first`.
-/// `given` is what the same press already gave `first`.
+/// Whether two pieces of work may trip each other. Files not named are doubt.
+fn clash(one: &[String], other: &[String]) -> bool {
+    let mut both = one.iter().chain(other);
+    let shares = both.any(|file| shared(&plain(file)));
+    one.is_empty() || other.is_empty() || shares || meet(one, other)
+}
+
+/// What a worker's own copy is of, else its folder.
+fn repository_of(worker: &Conductor) -> &str {
+    let tree = worker.worktree();
+    tree.map_or(worker.folder(), |tree| &tree.repository)
+}
+
+fn holds_work(worker: &Conductor) -> bool {
+    let tree = worker.worktree();
+    tree.is_some_and(|tree| crate::git::holds_work(tree, Path::new(worker.folder())))
+}
+
+/// Whether other work can go to this one now: nothing to do, nothing that waits for it or for the
+/// user, nothing of its own that is not merged, and nobody else at work in its folder.
+fn is_free(state: &State, one: &Conductor) -> bool {
+    let at_work = |c: &Conductor| c.work_files().is_some() || awaited(state, c.id());
+    let mut others = state.conductors.iter().filter(|c| c.id() != one.id());
+    let away = |c: &Conductor| !c.away_jobs(one.id()).is_empty();
+    !at_work(one)
+        && !one.has_on_desk()
+        && !others.clone().any(away)
+        && !others.any(|c| c.is_worker() && c.folder() == one.folder() && at_work(c))
+        && !holds_work(one)
+}
+
+/// The free worker of the family of `name` with the lowest number, in `repository`. `given` are
+/// those that got something in this press.
+pub(super) fn free_one(
+    state: &State,
+    project: &str,
+    repository: &str,
+    name: &str,
+    given: &HashMap<String, Vec<String>>,
+) -> Option<String> {
+    let base = family(name).to_lowercase();
+    let crew = state.conductors.iter().filter(|c| {
+        let named = c.name().to_lowercase();
+        c.parent() == Some(project) && family(&named) == base
+    });
+    let mut crew: Vec<&Conductor> = crew
+        .filter(|c| !given.contains_key(c.id()) && repository_of(c) == repository)
+        .collect();
+    crew.sort_by_key(|c| number(c.name()));
+    // Runs git last, and only until one is found.
+    let found = crew.into_iter().find(|c| is_free(state, c));
+    found.map(|c| c.id().to_owned())
+}
+
+fn number(name: &str) -> u32 {
+    let number = name[family(name).len()..].trim().parse();
+    number.unwrap_or(1)
+}
+
+/// Who takes `part` instead of `first`, the worker it names; `None` leaves it to `first`, queued
+/// there when that one is busy. `given` is what this press gave each so far.
 pub(super) fn beside(
     state: &mut State,
     project: &str,
     first: &str,
     part: &PlanPart,
-    given: Option<&[String]>,
+    given: &HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    // What waits for another part cannot run beside it.
-    if !part.after.is_empty() {
-        return None;
-    }
-    let busy = state.find(first)?.work_files();
-    let busy = match (busy, given) {
-        (None, None) => return None,
-        (busy, given) => {
-            let both = [busy, given.map(<[String]>::to_vec)];
-            let lists: Vec<Vec<String>> = both.into_iter().flatten().collect();
-            // One list that names nothing makes the whole unknown.
-            let unknown = lists.iter().any(Vec::is_empty);
-            if unknown { Vec::new() } else { lists.concat() }
+    let follows = state.find(project)?.goes_on_from(&part.job_id);
+    let one = state.conductors.iter().find(|c| c.id() == first)?;
+    let held = [one.work_files(), given.get(first).cloned()];
+    let held: Vec<Vec<String>> = held.into_iter().flatten().collect();
+    if held.is_empty() {
+        // It goes on from what it holds, or on the same files: there it belongs.
+        let same = one.was_on(&follows) || meet(one.last_files(), &part.files);
+        if same || !holds_work(one) {
+            return None;
         }
+    }
+    // Who does the part before it, when that one had to go to another of the family.
+    if let Some(before) = before_in_family(state, project, first, part) {
+        return Some(before);
+    }
+    if !held.is_empty() {
+        // What waits for another part cannot run beside it.
+        if !part.after.is_empty() {
+            return None;
+        }
+        // One list that names nothing makes the whole unknown.
+        let unknown = held.iter().any(Vec::is_empty);
+        let busy = if unknown { Vec::new() } else { held.concat() };
+        if clash(&busy, &part.files) {
+            return None;
+        }
+    }
+    let one = state.conductors.iter().find(|c| c.id() == first)?;
+    let repository = repository_of(one).to_owned();
+    let free = free_one(state, project, &repository, &part.to, given);
+    free.or_else(|| hire_beside(state, project, first, &part.to))
+}
+
+fn before_in_family(state: &State, project: &str, first: &str, part: &PlanPart) -> Option<String> {
+    let find = |id: &str| state.conductors.iter().find(|c| c.id() == id);
+    let base = family(&part.to).to_lowercase();
+    let before = find(project)?.workers_before(&part.job_id);
+    let same = |id: &String| {
+        *id != first && find(id).is_some_and(|c| family(&c.name().to_lowercase()) == base)
     };
-    if clash(&busy, &part.files) {
-        return None;
-    }
-    let name = format!("{} 2", part.to);
-    let crew = |c: &&Conductor| c.parent() == Some(project);
-    let second = state.conductors.iter().filter(crew);
-    let mut second = second.filter(|c| c.name().eq_ignore_ascii_case(&name));
-    if let Some(second) = second.next() {
-        // With commits of its own still unmerged, more work on top would be on old code.
-        let unmerged = second.worktree().is_some_and(crate::git::unmerged);
-        let free = second.work_files().is_none() && !unmerged;
-        return free.then(|| second.id().to_owned());
-    }
-    let working = state.conductors.iter().filter(|c| c.is_worker());
-    if working.filter(|c| c.work_files().is_some()).count() >= MAX_AT_ONCE {
-        return None;
-    }
-    hire_beside(state, project, first, &name)
+    before.into_iter().find(same)
 }
 
 /// The folder and branch of worker `id`'s own copy of `repository`, made when it first starts.
@@ -97,12 +159,19 @@ pub(super) fn own_tree(id: &str, repository: &str) -> (String, Worktree) {
     let tree = Worktree {
         repository: repository.to_owned(),
         branch: format!("orchestra/{id}-{}", now_ms()),
-        forked: String::new(),
     };
     (folder.to_string_lossy().into_owned(), tree)
 }
 
+/// One more of the family of `name`, in a copy of its own of what `first` works on.
 fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Option<String> {
+    let taken = |name: &str| {
+        let mut crew = state.conductors.iter();
+        crew.any(|c| c.parent() == Some(project) && c.name().to_lowercase() == name.to_lowercase())
+    };
+    let base = family(name);
+    let name = (2..=u32::MAX).map(|n| format!("{base} {n}"));
+    let name = name.into_iter().find(|name| !taken(name))?;
     let (repository, account) = state.find(first).map(|c| {
         // The first one may itself work in a copy.
         let own = c.worktree().map(|tree| tree.repository.clone());
@@ -111,30 +180,16 @@ fn hire_beside(state: &mut State, project: &str, first: &str, name: &str) -> Opt
     })?;
     let id = next_id(state);
     // Without a repository it could only write over the first one's files.
-    let forked = crate::git::head(Path::new(&repository))?;
-    let (folder, mut tree) = own_tree(&id, &repository);
-    tree.forked = forked;
+    crate::git::head(Path::new(&repository))?;
+    let (folder, tree) = own_tree(&id, &repository);
     let look = free_look(state);
-    let mut worker = Conductor::new(&id, name, &folder, look);
+    let mut worker = Conductor::new(&id, &name, &folder, look);
     worker.make_worker(project);
     worker.set_worktree(tree);
     // Cannot be refused: it has not started.
     let _ = worker.choose_account(account);
     state.conductors.push(worker);
     Some(id)
-}
-
-/// The second workers of `project` that have nothing to do and whose last work ended well, each
-/// with its worktree and folder.
-pub(super) fn idle_seconds(state: &State, project: &str) -> Vec<(String, Worktree, String)> {
-    let crew = state.conductors.iter();
-    let crew = crew.filter(|c| c.parent() == Some(project) && c.work_files().is_none());
-    let crew = crew.filter(|c| !c.failed() && !c.has_on_desk() && !awaited(state, c.id()));
-    let seconds = crew.filter_map(|c| Some((c, c.worktree()?)));
-    let seconds = seconds.filter(|(_, tree)| !tree.forked.is_empty());
-    seconds
-        .map(|(c, tree)| (c.id().to_owned(), tree.clone(), c.folder().to_owned()))
-        .collect()
 }
 
 /// Whether a part given to `id` is not over, waiting for another one included.

@@ -85,9 +85,6 @@ pub(crate) fn unsaved(folder: &Path) -> bool {
 pub(crate) struct Worktree {
     pub repository: String,
     pub branch: String,
-    /// The commit a second worker's branch was made from; empty for any other.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub forked: String,
 }
 
 /// Longest wait for git to lay out or bring forward a worktree.
@@ -101,32 +98,42 @@ pub(crate) fn unmerged(tree: &Worktree) -> bool {
     git.output().is_ok_and(|out| out.status.code() == Some(1))
 }
 
-/// Whether a second worker is done with: its branch got commits of its own (a fast-forward is
-/// none), its repository holds them all, and nothing in its folder is left uncommitted.
-pub(crate) fn merged_in(tree: &Worktree, folder: &Path) -> bool {
-    let repository = Path::new(&tree.repository);
-    let git = |at: &Path, args: &[&str]| {
-        let mut git = quiet();
-        git.current_dir(at).arg("--no-optional-locks").args(args);
-        let out = git.output().ok().filter(|out| out.status.success())?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+/// The pages a worker showed, and the copies other workers have in the project: no work of its own.
+pub const NO_WORK: [&str; 2] = [".lavish/", ".claude/worktrees/"];
+
+/// Whether a worker's copy holds what nobody else has: commits not merged, or files not committed.
+/// What git cannot tell about a copy that is there counts as such.
+pub(crate) fn holds_work(tree: &Worktree, folder: &Path) -> bool {
+    unmerged(tree) || (folder.exists() && !is_clean(folder))
+}
+
+fn is_clean(folder: &Path) -> bool {
+    let mut git = quiet();
+    git.current_dir(folder).args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+    ]);
+    let no_work = |line: &str| {
+        let path = line.get(3..).unwrap_or_default().trim_start_matches('"');
+        NO_WORK.iter().any(|folder| path.starts_with(folder))
     };
-    if tree.forked.is_empty() {
-        return false;
-    }
-    let steps = git(
-        repository,
-        &["log", "-g", "--format=%gs", &tree.branch, "--"],
-    );
-    let own = steps.is_some_and(|steps| steps.lines().any(|step| step.starts_with("commit")));
-    let held = git(
-        repository,
-        &["merge-base", "--is-ancestor", &tree.branch, "HEAD"],
-    );
-    // A folder that was removed after the merge holds nothing.
-    let clean = !folder.exists()
-        || git(folder, &["status", "--porcelain"]).is_some_and(|left| left.is_empty());
-    own && held.is_some() && clean
+    let out = git.output().ok().filter(|out| out.status.success());
+    out.is_some_and(|out| String::from_utf8_lossy(&out.stdout).lines().all(no_work))
+}
+
+/// The files the commits since `head` changed, the first of them.
+pub(crate) fn changed_since(folder: &Path, head: &str) -> Vec<String> {
+    let mut git = quiet();
+    let range = format!("{head}..HEAD");
+    git.current_dir(folder)
+        .args(["diff", "--name-only", "--no-renames", "--end-of-options"])
+        .arg(range);
+    let out = git.output().ok().filter(|out| out.status.success());
+    let names = out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let names = names.unwrap_or_default();
+    names.lines().take(MAX_NAMES).map(str::to_owned).collect()
 }
 
 /// git in `folder`, with the user's hooks off: none of them is to hold a worker's start.
@@ -155,7 +162,7 @@ pub(crate) async fn prepare_worktree(tree: &Worktree, folder: &Path) -> bool {
             return false;
         }
     }
-    if let Some(head) = head(repository) {
+    if let Some(head) = head(repository).filter(|_| is_clean(folder)) {
         // Cannot lose anything: what does not fast-forward stays as it is.
         quiet_git(folder, &["merge", "-q", "--ff-only", &head]).await;
     }
@@ -303,7 +310,6 @@ mod worktree_tests {
         let tree = Worktree {
             repository: repository.to_string_lossy().into_owned(),
             branch: "orchestra/two".to_owned(),
-            forked: String::new(),
         };
         assert!(prepare_worktree(&tree, &folder).await);
         git(&["worktree", "remove", "--force", folder.to_str().unwrap()]);
@@ -313,12 +319,11 @@ mod worktree_tests {
         assert!(again && there);
     }
 
+    /// TC-REUSE-04: a copy with something of its own is never brought forward.
     #[tokio::test]
-    async fn a_second_workers_branch_counts_as_merged_only_with_a_commit_of_its_own() {
-        let repository = std::env::temp_dir().join(format!(
-            "pa-merged-{}",
-            pa_os::system::random_uuid().unwrap()
-        ));
+    async fn only_a_clean_and_merged_copy_is_brought_to_the_present_code() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let repository = std::env::temp_dir().join(format!("pa-forward-{id}"));
         std::fs::create_dir_all(&repository).unwrap();
         let git = |at: &Path, args: &[&str]| {
             let mut git = Command::new("git");
@@ -329,43 +334,36 @@ mod worktree_tests {
                 "{args:?}"
             );
         };
+        let commit = |at: &Path| git(at, &["commit", "-q", "--allow-empty", "-m", "more"]);
         git(&repository, &["init", "-q"]);
-        git(
-            &repository,
-            &["commit", "-q", "--allow-empty", "-m", "start"],
-        );
+        commit(&repository);
         let folder = repository.join(".claude/worktrees/two");
         let tree = Worktree {
             repository: repository.to_string_lossy().into_owned(),
             branch: "orchestra/two".to_owned(),
-            forked: head(&repository).unwrap(),
         };
-        // The repository moves on before the worktree is made: the branch is not where it forked.
-        git(
-            &repository,
-            &["commit", "-q", "--allow-empty", "-m", "more"],
-        );
+        assert!(!holds_work(&tree, &folder), "not made yet");
         assert!(prepare_worktree(&tree, &folder).await);
-        git(
-            &repository,
-            &["commit", "-q", "--allow-empty", "-m", "again"],
-        );
+        std::fs::create_dir_all(folder.join(".lavish")).unwrap();
+        std::fs::write(folder.join(".lavish/a.html"), "x").unwrap();
+        commit(&repository);
+        assert!(!holds_work(&tree, &folder), "a page it showed is no work");
         assert!(prepare_worktree(&tree, &folder).await);
-        let without = merged_in(&tree, &folder);
-        git(&folder, &["commit", "-q", "--allow-empty", "-m", "own"]);
-        let before = merged_in(&tree, &folder);
-        git(&repository, &["merge", "-q", "--ff-only", "orchestra/two"]);
-        let after = merged_in(&tree, &folder);
+        assert_eq!(head(&folder), head(&repository));
+
         std::fs::write(folder.join("left.txt"), "x").unwrap();
-        let dirty = merged_in(&tree, &folder);
-        // The project removes the worktree right after its merge.
-        let at = folder.to_str().unwrap();
-        git(&repository, &["worktree", "remove", "--force", at]);
-        let gone = merged_in(&tree, &folder);
+        let before = head(&folder);
+        commit(&repository);
+        let dirty = holds_work(&tree, &folder);
+        assert!(prepare_worktree(&tree, &folder).await);
+        let stays = head(&folder) == before && folder.join("left.txt").exists();
+        std::fs::remove_file(folder.join("left.txt")).unwrap();
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "own"]);
+        let own = head(&folder);
+        let unmerged = holds_work(&tree, &folder);
+        assert!(prepare_worktree(&tree, &folder).await);
+        let kept = head(&folder) == own;
         std::fs::remove_dir_all(&repository).unwrap();
-        assert_eq!(
-            (without, before, after, dirty, gone),
-            (false, false, true, false, true)
-        );
+        assert_eq!((dirty, stays, unmerged, kept), (true, true, true, true));
     }
 }

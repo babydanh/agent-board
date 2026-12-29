@@ -1252,7 +1252,6 @@ impl Service {
         conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
         conductor.set_full_rights(self.full_rights());
         let (version, saved) = (conductor.version(), conductor.saved_version());
-        let was_busy = conductor.mid_turn();
         let effects = step(conductor, now_ms())?;
         let mut changed = conductor.version() != version;
         if conductor.saved_version() != saved {
@@ -1275,33 +1274,11 @@ impl Service {
         if state.conductors.iter().any(wants_clock) {
             self.started.notify_one();
         }
-        // A project's turn is over: what it merged may free a second worker.
-        let over = |c: &mut Conductor| !c.mid_turn() && !c.is_worker();
-        let turn_over = was_busy && state.find(id).is_some_and(over);
-        let seconds = if turn_over {
-            beside::idle_seconds(&state, id)
-        } else {
-            Vec::new()
-        };
         drop(state);
         if changed {
             self.ring();
         }
-        self.let_go_merged(seconds);
         Ok(())
-    }
-
-    /// Removes each second worker whose branch is merged. Its folder is left to the clean-up.
-    fn let_go_merged(self: &Arc<Self>, seconds: Vec<(String, crate::conductor::Worktree, String)>) {
-        for (id, tree, folder) in seconds {
-            if crate::git::merged_in(&tree, Path::new(&folder)) {
-                // Work given to it while git ran keeps it.
-                let _ = self.remove_if(&id, |state| {
-                    let free = state.find(&id).is_some_and(|c| c.work_files().is_none());
-                    free && !beside::awaited(state, &id)
-                });
-            }
-        }
     }
 
     /// The terminals a conductor's Claude Code may be shown in.
@@ -1493,6 +1470,10 @@ impl Service {
             added = format!("\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
         }
         added.push_str(&tree::projects_told(state, id));
+        // Only a new session: it changes with every part, and a session is read again as it was.
+        if resume.is_none() {
+            added.push_str(&overview::crew_told(state, id));
+        }
         let conductor = state.find(id)?;
         if let Some(folder) = self.roles.get() {
             added.push_str(&roles::told(folder, conductor));

@@ -46,6 +46,7 @@ pub(crate) use at_desk::place;
 pub use seats::{NO_LIMIT, refuse_busy, seat, seat_held};
 pub(crate) use seats::{place_wanted, places_held};
 mod history;
+mod knows;
 mod mail;
 mod news;
 mod one_job;
@@ -161,11 +162,18 @@ const CHECKER_WORDS: [&str; 2] = ["review", "reviewer"];
 /// Only as the whole name: "test-writer" writes tests.
 const CHECKER_WHOLE: [&str; 2] = ["test", "tester"];
 
+/// The name without its number: "Web 2" does the same work as "Web".
+pub(crate) fn family(name: &str) -> &str {
+    let numbered = name
+        .rsplit_once(' ')
+        .filter(|(base, number)| !base.is_empty() && number.parse::<u32>().is_ok());
+    numbered.map_or(name, |(base, _)| base)
+}
+
 /// Whether a worker of this name only checks.
 pub(crate) fn names_checker(name: &str) -> bool {
     let name = name.to_lowercase();
-    // The second of a name does the same work.
-    let name = name.trim_end_matches(" 2");
+    let name = family(&name);
     let mut words = name.split([' ', '-', '_']);
     CHECKER_STARTS.iter().any(|start| name.starts_with(start))
         || words.any(|word| CHECKER_WORDS.contains(&word))
@@ -254,6 +262,9 @@ pub struct Saved {
     terms: BTreeMap<String, assign::Terms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tree: Option<Worktree>,
+    /// For a worker: what it did so far.
+    #[serde(default, skip_serializing_if = "knows::Known::is_empty")]
+    known: knows::Known,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,6 +378,7 @@ pub struct Conductor {
     /// The head's id, set by the service.
     parent: Option<String>,
     terms: BTreeMap<String, assign::Terms>,
+    known: knows::Known,
     /// Questions asked before the app last closed, still waiting.
     held: Vec<crate::wire::Ask>,
     /// The habit that waits for the user's yes.
@@ -444,6 +456,7 @@ impl Conductor {
             terms: BTreeMap::new(),
             held: Vec::new(),
             rules: None,
+            known: knows::Known::default(),
             tree: None,
             doing: None,
             away: BTreeMap::new(),
@@ -918,6 +931,7 @@ impl Conductor {
             inbox: saved.inbox,
             files_below: saved.files_below,
             terms: saved.terms,
+            known: saved.known,
             held: saved.held,
             send_back: None,
             twice: Vec::new(),
@@ -968,6 +982,7 @@ impl Conductor {
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
             terms: self.terms.clone(),
+            known: self.known.clone(),
             held: self.waiting_questions(),
             tree: self.tree.clone(),
             rules: self.rules.clone(),
@@ -1207,6 +1222,7 @@ impl Conductor {
             model: self.model.clone(),
             tools: self.tools.clone(),
             rules: self.rules.clone(),
+            knows: self.knows(),
             asleep: self.asleep(),
             queued: self.is_worker() && self.process.is_none() && !self.queued.is_empty(),
             screen: self.is_shown(),

@@ -193,6 +193,8 @@ export interface Orchestra {
   /** It has nothing to do on this computer and no program runs; a message wakes it. */
   /** What the user forbids here, word for word. */
   rules?: string;
+  /** What a worker is for, from the parts it did: at most 80 characters, no secret. */
+  knows?: string;
   asleep?: boolean;
   /** The tool servers its program starts; without it, every server of the user. */
   tools?: string[];
