@@ -463,6 +463,38 @@ fn every_key_file_has_a_rule_of_its_own() {
     }
 }
 
+/// TC-RIGHTS-01: most questions of a day were a program that looked at who does what. No key is in
+/// that file; what may change it, and every other file there, still asks.
+#[test]
+fn looking_at_the_state_of_the_app_is_no_question() {
+    for command in [
+        "python - <<'E'\nimport json,os\nd=json.load(open(os.path.expanduser('~/.pixel-agents/orchestra.json'),encoding='utf-8'))\nprint(len(d))\nE",
+        "node -e 'JSON.parse(require(\"fs\").readFileSync(process.env.USERPROFILE+\"/.pixel-agents/orchestra.json\"))'",
+        "cd V:/x && cat ~/.pixel-agents/orchestra.json 2>/dev/null | head -c 300",
+        "Get-Content $HOME\\.pixel-agents\\orchestra.json",
+    ] {
+        assert!(!asks(command), "{command}");
+    }
+    for command in [
+        "python -c \"import json; json.dump({}, open('C:/u/.pixel-agents/orchestra.json','w'))\"",
+        "echo {} > ~/.pixel-agents/orchestra.json",
+        "echo {} >~/.pixel-agents/orchestra.json",
+        "sed -i s/a/b/ ~/.pixel-agents/orchestra.json",
+        "cp /tmp/a.json ~/.pixel-agents/orchestra.json",
+        "rm ~/.pixel-agents/orchestra.json",
+        "node -e 'fs.writeFileSync(\"C:/u/.pixel-agents/orchestra.json\", x)'",
+        "Set-Content ~/.pixel-agents/orchestra.json x",
+        "cat ~/.pixel-agents/orchestra.json ~/.pixel-agents/orchestra-server.json",
+        "cat ~/.pixel-agents/orchestra.json/../standalone-token",
+        "cat ~/.pixel-agents/orchestra.json*",
+    ] {
+        assert!(asks(command), "{command}");
+    }
+    let guarded = needs_user(&json!({ "tool_name": "Bash",
+        "input": { "command": "cat ~/.pixel-agents/orchestra.json" } }));
+    assert!(guarded, "without full rights");
+}
+
 /// Windows takes 32,767 characters for a whole command line, and the instructions go there too.
 #[test]
 fn the_rules_of_a_terminal_leave_room_on_a_command_line() {

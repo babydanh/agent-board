@@ -504,7 +504,9 @@ fn must_ask(request: &Value, rights: Rights) -> bool {
     match request["tool_name"].as_str() {
         None => true,
         Some("Bash" | "PowerShell" | "Monitor") => input["command"].as_str().is_none_or(|text| {
-            command_asks(text, 0, rights)
+            let looks = rights == Rights::Full && !may_change_state(text);
+            let read = if looks { &without_state(text) } else { text };
+            command_asks(read, 0, rights)
                 || (rights == Rights::Full && changes_settings_there(text))
         }),
         Some(CODE_TOOL) => input["command"]
@@ -519,6 +521,62 @@ fn must_ask(request: &Value, rights: Rights) -> bool {
         }
         Some(_) => path_asks(input, rights),
     }
+}
+
+/// Who does what, as the app keeps it. No key is in it.
+const STATE_FILE: &str = ".pixel-agents/orchestra.json";
+/// Words of a command or a script that writes, moves or removes a file.
+const WRITES: [&str; 19] = [
+    "write",
+    "dump(",
+    "'w",
+    "\"w",
+    "'a'",
+    "\"a\"",
+    "'r+",
+    "\"r+",
+    "'x'",
+    "\"x\"",
+    "unlink",
+    "rename",
+    "os.replace",
+    "remove",
+    "shutil",
+    "content ",
+    "out-file",
+    "move-item",
+    "copy-item",
+];
+
+/// Whether a command that names the state of the app may change it, or anything else.
+fn may_change_state(text: &str) -> bool {
+    let plain = text.replace('\\', "/").to_ascii_lowercase();
+    let reads = plain.replace("get-content ", "");
+    let mut words = plain.split(|c: char| c.is_whitespace() || ";|&()'\"`".contains(c));
+    let changes = |word: &str| CHANGERS.contains(&word) || matches!(word, "sed" | "perl" | "dd");
+    let mut before = plain.split(STATE_FILE).collect::<Vec<_>>();
+    before.pop();
+    let sent_to = before.iter().any(|before| {
+        let start = before.rfind(char::is_whitespace).map_or(0, |at| at + 1);
+        before[start..].contains('>') || before[..start].trim_end().ends_with('>')
+    });
+    sent_to || words.any(changes) || WRITES.iter().any(|sign| reads.contains(sign))
+}
+
+/// The command as if the state of the app were any file; other names that begin like it stay.
+fn without_state(text: &str) -> String {
+    let plain = text.replace(".pixel-agents\\orchestra.json", STATE_FILE);
+    let mut parts = plain.split(STATE_FILE);
+    let mut read = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let ends = part
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || "'\"`);|&,".contains(c));
+        read.push_str(if ends { "state.json" } else { STATE_FILE });
+        read.push_str(part);
+    }
+    read
 }
 
 /// Whether a tool of a server changes what others see, by its name and the branch it is given.
