@@ -398,6 +398,17 @@ describe('TC-DESK-09 one item, large', () => {
       expect(html).toContain(word);
   });
 
+  it('folds what was said around it, so the question and its choices come first', () => {
+    const long = 'Nút mua nằm dưới. '.repeat(20);
+    for (const html of [draw({ kind: 'choice', detail: 'Nút mua' }), draw({ detail: long })])
+      expect(html).toMatch(
+        /<details class="cv-desk-around"><summary>Bối cảnh<\/summary>.*Nút mua/s,
+      );
+    expect(draw({ detail: 'Nút mua' })).not.toContain('<details');
+    // What it would run is never out of sight.
+    expect(draw({ kind: 'permission', detail: long })).not.toContain('<details');
+  });
+
   it('shows the command of a permission, and no box for own words', () => {
     const html = draw({ kind: 'permission', detail: 'gh release create v1' });
     expect(html).toMatch(/<pre[^>]*>gh release create v1/);
@@ -512,6 +523,10 @@ describe('TC-DESK-12 the page', () => {
     expect(html).toMatch(/<h2>Shop<\/h2>.*<h2>Bot<\/h2>/s);
     expect(html).toMatch(/aria-current="true"[^>]*>.*Câu a\?/s);
     expect(html.match(/<form/g)).toHaveLength(1);
+  });
+
+  it('has no queue of one', () => {
+    expect(drawPage(open([item('a')]).desk)).not.toContain('Hàng chờ');
   });
 
   it('says when nothing waits, when it still loads and when it cannot be read', () => {

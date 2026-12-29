@@ -240,6 +240,7 @@ pub async fn serve(config: Config) -> io::Result<Running> {
     service.keep_screens(Arc::new(registry::Doorway(Arc::downgrade(&features))));
     features.resume(machines::plans::SPEC.name);
     features.resume(routines::SPEC.name);
+    tokio::spawn(cleanup::keep_tidy(Arc::downgrade(&service)));
     let (stop, stopped) = watch::channel(false);
     let shared = Arc::new(Shared {
         token: token.clone(),

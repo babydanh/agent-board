@@ -269,6 +269,8 @@ export type OrchestraClientMessage = { commandId: string } & (
   | { type: 'screen'; id: string; on: boolean }
   /** Stops one job; the others go on. It ends as 'stopped'. */
   | { type: 'stopJob'; id: string; jobId: string }
+  /** Takes a job that is over from the list; without `jobId`, all that are. Files stay. */
+  | { type: 'forgetJob'; id: string; jobId?: string }
   /** Asks the conductor to go on with a stopped or failed job, from its last commit. */
   | { type: 'continueJob'; id: string; jobId: string; home?: boolean }
   /** The same conductor with an empty conversation from the next message on. */

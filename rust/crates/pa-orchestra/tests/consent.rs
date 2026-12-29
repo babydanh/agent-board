@@ -189,6 +189,23 @@ fn a_press_covers_exactly_the_parts_that_were_shown() {
 }
 
 #[test]
+fn only_what_is_over_is_taken_from_the_list() {
+    let (mut c, generation) = planned();
+    feed(&mut c, generation, &done());
+    let first = c.view().jobs[0].id.clone();
+    assert!(c.forget_job(Some(&first)).is_err(), "it waits");
+    assert!(c.forget_job(None).is_err(), "nothing is over");
+    let id = plan_id(&c);
+    c.drop_plan(&id, 3).unwrap();
+    let before = c.view().jobs.len();
+    c.forget_job(Some(&first)).unwrap();
+    assert_eq!(c.view().jobs.len(), before - 1);
+    assert!(c.view().jobs.iter().all(|job| !job.after.contains(&first)));
+    c.forget_job(None).unwrap();
+    assert_eq!(c.view().jobs.len(), 0);
+}
+
+#[test]
 fn a_dropped_plan_starts_nothing() {
     let (mut c, generation) = planned();
     feed(&mut c, generation, &done());

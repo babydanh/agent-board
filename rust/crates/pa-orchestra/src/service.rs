@@ -492,6 +492,9 @@ impl Service {
             Command::StopJob { id, job_id } => {
                 self.with(&id, |conductor, now| conductor.stop_job(&job_id, now))
             }
+            Command::ForgetJob { id, job_id } => {
+                self.with(&id, |conductor, _| conductor.forget_job(job_id.as_deref()))
+            }
             Command::ContinueJob { id, job_id, home } => {
                 // Going on may start a process on a session taken over.
                 self.check_session(&id).await?;
@@ -878,6 +881,27 @@ impl Service {
         self.beside("notes").join(format!("{id}.md"))
     }
 
+    /// Where the notes of a removed worker wait for the next one of its name in the project.
+    fn left_notes(&self, worker: &Conductor) -> Option<PathBuf> {
+        let project = worker.parent().filter(|_| worker.is_worker())?;
+        let name: String = worker
+            .name()
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
+        Some(self.notebook(&format!("{project}-{name}")))
+    }
+
+    /// A worker without notes goes on from those of the last one of its name.
+    fn inherit_notes(&self, worker: &Conductor) {
+        let own = self.notebook(worker.id());
+        if let Some(left) = self.left_notes(worker).filter(|_| !own.exists()) {
+            // Mostly there are none.
+            let _ = std::fs::rename(left, own);
+        }
+    }
+
     /// Brings home what a worker's session on another machine noted: its notes block, else at
     /// its end (`done`, with the job it reports to) its report. `false` when that could not be
     /// written: nothing of the session may be removed yet.
@@ -1160,6 +1184,10 @@ impl Service {
         }
         let at = state.conductors.iter().position(|c| c.id() == id);
         let gone = state.conductors.remove(at.ok_or(NO_CONDUCTOR)?);
+        if let Some(left) = self.left_notes(&gone) {
+            // It may have written none.
+            let _ = std::fs::rename(self.notebook(id), left);
+        }
         state.removed.push(id.to_owned());
         self.settle(&mut state);
         self.share_places(&mut state);
@@ -1423,6 +1451,7 @@ impl Service {
         if let Some(folder) = self.roles.get() {
             added.push_str(&roles::told(folder, conductor));
         }
+        self.inherit_notes(conductor);
         // Its own notebook, and for a worker the project's.
         let of = [Some(id), conductor.project()];
         for (at, one) in of.into_iter().flatten().enumerate() {

@@ -374,28 +374,27 @@ describe('what a terminal shows', () => {
     ];
     for (const one of drawn) expect(one).not.toContain('cmd của');
   });
-  it('TC-SCREEN-04 opens the cmd of a worker with a button, and shows its log until then', () => {
+  it('TC-SCREEN-04 opens the cmd of a worker with a press, and shows its log until then', () => {
     const worker = (over: Partial<Orchestra> = {}) =>
       conductor({ role: 'worker', parent: 'o9', ...over });
     const at = (one: Orchestra, live = false) => show(one, undefined, false, false, false, live);
     const html = at(worker());
-    expect(html).toContain('>Mở cmd</button>');
-    expect(html).not.toContain('xong lượt');
+    // The press is the way in: no button says so.
+    expect(html).not.toContain('Mở cmd');
+    expect(html).toContain('title="Bấm để mở cmd"');
     expect(html).toContain('Sửa giỏ hàng');
-    // Writing to it does not open it.
     expect(at(worker(), true)).toContain('aria-label="Nhắn Bán hàng"');
-    expect(at(worker({ state: 'running' }))).toContain('title="Mở khi xong lượt"');
+    expect(at(worker({ state: 'running' }))).toContain('title="Bấm để mở cmd khi xong lượt"');
     const open = at(worker({ screen: true }), true);
     expect(open).toContain('cmd của Bán hàng');
     expect(open).toContain('>Đóng cmd</button>');
     expect(at(worker({ screen: true }))).not.toContain('cmd của');
     const without = [
-      at(conductor({ role: 'lead' })),
       show(conductor(), 'j1'),
       show(worker(), undefined, true),
       at(worker({ engine: 'omp' })),
     ];
-    for (const one of without) expect(one).not.toContain('Mở cmd');
+    for (const one of without) expect(one).not.toMatch(/title="Bấm để mở cmd/);
   });
   it('TC-SCREEN-03 says that Claude Code asks there when one looks elsewhere', () => {
     const asking = conductor({ role: 'lead', screen: true, state: 'asking' });

@@ -50,9 +50,6 @@ import { commandOf, readResult } from './traceRows.js';
 
 /** The newest lines a tile draws; the whole of it is in the panel. */
 const LINES = 60;
-/** The steps of its work a worker shows, and the pieces of work a conductor shows. */
-const STEPS = 4;
-const ROWS = 8;
 
 /** `onPress`: it was let go where it was taken. */
 export type Grab = (
@@ -63,12 +60,18 @@ export type Grab = (
 ) => void;
 
 /** What a press in a tile is for itself: it does not take hold of the tile. */
-const OWN_PRESS = 'button, input, select, textarea, a, .q, .cv-out';
+const OWN_PRESS = 'button, input, select, textarea, a, summary, .q, .cv-out';
 /** Where one types in a tile. */
 const TYPES_IN = '.xterm-helper-textarea, .cv-tile-say input';
 
+const OPENS = 'Bấm để mở cmd';
 /** One program works in a session at a time. */
 const OPENS_LATER = 'Mở khi xong lượt';
+
+interface Row {
+  text: string;
+  state: JobState;
+}
 
 interface Props {
   face: CanvasFace;
@@ -406,8 +409,8 @@ function useScreen(orchestra: Orchestra, live: boolean) {
     setAsked(false);
     void client.send({ type: 'screen', id, on: false });
   };
-  // What is being written in the box is finished there; a worker's opens only when it is asked for.
-  const seen = live && orchestra.screen === true && (draft === '' || orchestra.role === 'worker');
+  // What is being written in the box is finished there.
+  const seen = live && orchestra.screen === true && draft === '';
   const opening = live && asked && !orchestra.screen && !orchestra.error;
   return { seen, opening, refused, ask, leave };
 }
@@ -429,57 +432,54 @@ function LeaveBar({ since }: { since: number }) {
   );
 }
 
-/** A list of work or of its steps, a sign before each. */
-function List({
-  rows,
-  wide,
-}: {
-  rows: readonly { text: string; state: JobState }[];
-  wide?: boolean;
-}) {
+/** The work in one line; its steps or parts open with a press, and the text keeps its room. */
+function Fold({ line, rows }: { line: ReactNode; rows: readonly Row[] }) {
   return (
-    <ul className="cv-tile-list" data-wide={wide}>
-      {rows.map(({ text, state }, at) => (
-        <li key={at} data-state={state} title={text}>
-          <StateIcon state={state} label={wordsOf(state)} />
-          <span>{text}</span>
-        </li>
-      ))}
-    </ul>
+    <details className="cv-tile-what">
+      <summary>
+        <Icon name="chevron-right" />
+        {line}
+      </summary>
+      <ul className="cv-tile-list">
+        {rows.map(({ text, state }, at) => (
+          <li key={at} data-state={state} title={text}>
+            <StateIcon state={state} label={wordsOf(state)} />
+            <span>{text}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
-}
-
-/** The steps around the one under way: what was just over, then what comes. */
-function near<T extends { state: JobState }>(steps: readonly T[]): T[] {
-  const at = steps.findIndex((step) => step.state !== 'done');
-  const from = at < 0 ? steps.length : at - 1;
-  const first = Math.max(0, Math.min(from, steps.length - STEPS));
-  return steps.slice(first, first + STEPS);
 }
 
 /** What a worker is on and how far; at rest, what it did last and what comes. */
 function Work({ given: { now, next, last } }: { given: Given }) {
-  if (now)
+  if (now) {
+    const step = now.steps?.find(({ state }) => state !== 'done');
+    const line = (
+      <span title={now.task ?? now.title}>
+        <b>{now.title}</b>
+        {step && ` · ${step.text}`}
+      </span>
+    );
+    if (now.steps?.length) return <Fold line={line} rows={now.steps} />;
+    return <div className="cv-tile-what">{line}</div>;
+  }
+  // What comes counts more than what is over: one line, whichever it is.
+  if (next)
     return (
       <div className="cv-tile-what">
-        <span title={now.task ?? now.title}>
-          <b>{now.title}</b>
+        <span title={next.title}>
+          <b>Sắp làm:</b> {next.title}
         </span>
-        {now.steps && <List rows={near(now.steps)} />}
       </div>
     );
-  const ended = last?.endedAt === undefined ? '' : ` · ${clock(last.endedAt)}`;
   return (
     <div className="cv-tile-what">
       {last && (
         <span title={last.title}>
           <b>{last.state === 'done' ? 'Vừa xong' : wordsOf(last.state)}:</b> {last.title}
-          {ended}
-        </span>
-      )}
-      {next && (
-        <span title={next.title}>
-          <b>Sắp làm:</b> {next.title}
+          {last.endedAt !== undefined && ` · ${clock(last.endedAt)}`}
         </span>
       )}
     </div>
@@ -495,27 +495,22 @@ function What({
 }: Pick<Props, 'face' | 'orchestra' | 'given'> & { role: Role }) {
   if (given && role === 'worker') return <Work given={given} />;
   const { jobs } = orchestra;
-  if (role !== 'worker' && jobs.length > 0)
-    return (
-      <div className="cv-tile-what">
-        <span>
-          <b>
-            {countDone(jobs)}/{jobs.length} việc
-          </b>
-          {jobs.length > ROWS && ` · còn ${jobs.length - ROWS} việc trong danh sách`}
-        </span>
-        <List
-          wide
-          rows={inOrder(jobs)
-            .slice(0, ROWS)
-            .map(({ title, state }) => ({ text: title, state }))}
-        />
-      </div>
+  if (role !== 'worker' && jobs.length > 0) {
+    const rows = inOrder(jobs).map(({ title, state }) => ({ text: title, state }));
+    const line = (
+      <span>
+        <b>
+          {countDone(jobs)}/{jobs.length} việc
+        </b>
+        {rows[0].state !== 'done' && ` · ${wordsOf(rows[0].state)}: ${rows[0].text}`}
+      </span>
     );
+    return <Fold line={line} rows={rows} />;
+  }
   const asked = lastAsked(orchestra);
   return (
     <p className="cv-tile-what">
-      {role !== 'worker' && <span>{whatItIs(role, orchestra, face.peer)}</span>}
+      {role !== 'worker' && !asked && <span>{whatItIs(role, orchestra, face.peer)}</span>}
       {asked && (
         <span title={asked.slice(0, 400)}>
           <b>Việc gần nhất:</b> {asked.slice(0, 200)}
@@ -549,7 +544,7 @@ export const Tile = memo(function Tile(props: Props) {
   // One that starts subagents of its own has none, nor has a worker.
   const directs =
     orchestra.role === 'lead' || (orchestra.parent !== undefined && orchestra.role !== 'worker');
-  // It has one: a conductor's opens when one writes to it, a worker's with a button.
+  // It has one: it opens when one presses the tile or writes to it.
   const hasScreen =
     !job &&
     !readOnly &&
@@ -605,7 +600,7 @@ export const Tile = memo(function Tile(props: Props) {
       onFocus={(event) => {
         if (!event.target.matches(TYPES_IN)) return;
         onLive();
-        if (hasScreen && directs) void screen.ask();
+        if (hasScreen) void screen.ask();
       }}
       data-screen={screen.seen}
       aria-label={[face.name, face.stateLabel].join(', ')}
@@ -647,7 +642,7 @@ export const Tile = memo(function Tile(props: Props) {
         <span className="cv-tile-tools">
           {goes && (
             <span role="status" className="sr-only">
-              {leaving && `Sẽ gỡ ${face.name} sau ${UNDO_MS / 1000} giây`}
+              {leaving && `Sẽ xoá ${face.name} sau ${UNDO_MS / 1000} giây`}
             </span>
           )}
           {leaving && (
@@ -663,11 +658,13 @@ export const Tile = memo(function Tile(props: Props) {
             <button
               type="button"
               className="cv-tile-remove"
-              title="Gỡ thợ, tệp và nhánh vẫn còn"
-              aria-label={`Gỡ ${face.name}`}
+              title="Xoá thợ khỏi canvas, tệp và nhánh vẫn còn"
+              aria-label={`Xoá ${face.name}`}
+              data-failed={mark.state === 'failed'}
               onClick={() => swap(leave.start, '.cv-tile-undo')}
             >
-              {rests ? 'Gỡ' : <Icon name="trash" />}
+              <Icon name="trash" />
+              {mark.state === 'failed' && 'Xoá'}
             </button>
           )}
           {face.branch !== undefined && (
@@ -675,23 +672,27 @@ export const Tile = memo(function Tile(props: Props) {
               {face.branch.count} thợ
             </button>
           )}
-          {hasScreen && !directs && !folded && (
-            <button
-              type="button"
-              className="cv-tile-opens"
-              title={!inCmd && orchestra.state === 'running' ? OPENS_LATER : undefined}
-              onClick={() => {
-                if (inCmd) return screen.leave();
-                onLive();
-                void screen.ask();
-              }}
-            >
-              {inCmd ? 'Đóng cmd' : orchestra.asleep ? 'Gọi dậy' : 'Mở cmd'}
+          {hasScreen && !directs && !folded && inCmd && (
+            <button type="button" className="cv-tile-opens" onClick={screen.leave}>
+              Đóng cmd
             </button>
           )}
           {!readOnly && again && (
             <button type="button" title="Chạy lại" onClick={() => void act('continue')}>
               <Icon name="play" />
+            </button>
+          )}
+          {!readOnly && again && (
+            <button
+              type="button"
+              className="cv-tile-remove"
+              title="Xoá khỏi danh sách, tệp và nhánh vẫn còn"
+              aria-label={`Xoá ${face.name}`}
+              data-failed={job.state === 'failed'}
+              onClick={() => void act('forget')}
+            >
+              <Icon name="trash" />
+              {job.state === 'failed' && 'Xoá'}
             </button>
           )}
           {!readOnly && job?.state === 'failed' && job.machine !== undefined && (
@@ -757,6 +758,13 @@ export const Tile = memo(function Tile(props: Props) {
                 role="log"
                 aria-live="off"
                 aria-label={`Chữ của ${face.name}`}
+                title={
+                  !hasScreen
+                    ? undefined
+                    : orchestra.state === 'running'
+                      ? `${OPENS} khi xong lượt`
+                      : OPENS
+                }
                 tabIndex={0}
                 onClick={(event) => {
                   // What is pressed or marked in it keeps the caret.

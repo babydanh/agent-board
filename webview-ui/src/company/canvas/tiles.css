@@ -221,23 +221,13 @@
   stroke-width: 1.8;
   opacity: 0.55;
 }
-/* What runs moves along the wire, a few pictures a second: smooth ones cost the whole window. */
+/* What runs moves along the wire; useFlow in motion.ts moves it, a few pictures a second. */
 .cv-group[data-tiles='true'] .cv-edge-dash {
   stroke: hsl(var(--face-hue) 85% 74%);
   stroke-width: 2.2;
   stroke-dasharray: 8 8;
   opacity: 1;
-  animation: cv-flow 1.6s steps(8) infinite;
-}
-@keyframes cv-flow {
-  to {
-    stroke-dashoffset: -16;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-group[data-tiles='true'] .cv-edge-dash {
-    animation: none;
-  }
+  animation: none;
 }
 .cv-group[data-tiles='true'] .cv-wire[data-state='ask'] .cv-edge {
   stroke: var(--tile-asks);
@@ -421,11 +411,9 @@
   border-style: dashed;
 }
 .cv-tile-what {
-  display: grid;
   flex-shrink: 0;
-  gap: 2px;
   margin: 0;
-  padding: 6px 10px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--color-hairline);
   color: var(--color-text-secondary);
   font-size: 14px;
@@ -510,16 +498,38 @@
   color: #89dceb;
   font-weight: 600;
 }
+.cv-tile-what > :is(span, summary) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-tile-what summary {
+  cursor: pointer;
+}
+.cv-tile-what summary:hover {
+  color: var(--color-text);
+}
+.cv-tile-what summary svg {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.cv-tile-what[open] summary svg {
+  rotate: 90deg;
+}
+/* Open it still leaves the text most of the tile. */
 .cv-tile-list {
   display: grid;
   gap: 2px;
-  margin: 2px 0 0;
+  max-height: 132px;
+  margin: 4px 0 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
-}
-.cv-tile-list[data-wide='true'] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hover) transparent;
 }
 .cv-tile-list li {
   display: flex;
@@ -636,6 +646,36 @@
   font-size: 13px;
   font-style: normal;
   font-variant-numeric: tabular-nums;
+}
+.cv-task-row {
+  position: relative;
+}
+.cv-task-forget {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--color-text-muted);
+}
+/* The number at the end of a row makes way for it. */
+.cv-task-row:has(> .cv-task-forget) :is(.cv-task:is(button), summary) {
+  padding-right: 36px;
+}
+.cv-tasks h3 button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--color-text-muted);
+}
+:is(.cv-task-forget, .cv-tasks h3 button):hover {
+  background: var(--color-hover);
+  color: var(--color-danger);
 }
 .cv-task {
   margin-bottom: 2px;
@@ -807,6 +847,14 @@
   color: var(--color-bg);
   font-weight: 600;
   white-space: nowrap;
+}
+.cv-tile-tools .cv-tile-remove[data-failed='true'] {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  background: color-mix(in srgb, var(--color-danger) 18%, transparent);
+  color: var(--color-danger);
+  font-weight: 600;
 }
 .cv-tile-tools .cv-tile-opens {
   white-space: nowrap;

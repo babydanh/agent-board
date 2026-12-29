@@ -77,7 +77,17 @@ Conductors and workers SHALL have the user's skills, and an open decision SHALL 
 
 ### Requirement: Workers are kept and removed plainly
 
-A resting worker SHALL stay as a placeholder with its memory, and SHALL be removable from its own tile with a chance to undo.
+A resting worker SHALL stay as a placeholder with its memory, SHALL be removable from its own tile with a chance to undo, and SHALL go by itself once it was done, merged and clean for an hour, leaving its notes to the next worker of its name.
+
+#### Scenario: Done for an hour
+
+- **WHEN** a worker was done, merged and clean at every look for an hour
+- **THEN** it leaves the canvas, its files and branch stay, and a worker hired later under its name starts with its notes
+
+#### Scenario: Failed work
+
+- **WHEN** a worker failed or its commits are not merged
+- **THEN** it stays until the user presses "Xoá", and its job can be taken from the list by itself
 
 #### Scenario: Removal undone
 

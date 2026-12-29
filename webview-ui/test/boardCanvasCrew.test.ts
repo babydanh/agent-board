@@ -94,10 +94,10 @@ describe('TC-CREW-02 taking one away', () => {
   afterEach(() => void vi.useRealTimers());
 
   it('has its bin in sight, but not while it works, for a conductor or on a shared link', () => {
-    expect(draw(worker())).toContain('aria-label="Gỡ Web"');
-    expect(draw(worker({ state: 'running' }))).not.toContain('aria-label="Gỡ Web"');
-    expect(draw(worker({ role: undefined }))).not.toContain('aria-label="Gỡ Web"');
-    expect(draw(worker(), undefined, true)).not.toContain('aria-label="Gỡ Web"');
+    expect(draw(worker())).toContain('aria-label="Xoá Web"');
+    expect(draw(worker({ state: 'running' }))).not.toContain('aria-label="Xoá Web"');
+    expect(draw(worker({ role: undefined }))).not.toContain('aria-label="Xoá Web"');
+    expect(draw(worker(), undefined, true)).not.toContain('aria-label="Xoá Web"');
   });
 
   it('waits ten seconds and sends nothing after "Hoàn tác"', () => {
@@ -179,7 +179,7 @@ describe('TC-CREW-04 a wait that ends early or is looked at again', () => {
     const { client } = connect([worker()]);
     expect(draw(worker(), client)).toMatch(/role="status"[^>]*><\/span>/);
     removingOf(client).start('w1');
-    expect(draw(worker(), client)).toMatch(/role="status"[^>]*>Sẽ gỡ Web sau 10 giây/);
+    expect(draw(worker(), client)).toMatch(/role="status"[^>]*>Sẽ xoá Web sau 10 giây/);
   });
 });
 

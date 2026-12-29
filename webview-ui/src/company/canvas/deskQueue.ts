@@ -131,11 +131,13 @@ const KINDS: Record<DeskEntry['kind'], string> = {
 export const whoOf = ({ who, also = [] }: DeskEntry) =>
   [who, ...also.map((twin) => twin.who)].join(', ');
 
-/** What it is and for how long it waits; an unknown start is left out. */
-export function metaOf({ kind, since }: DeskEntry, now: number): string {
-  const time = since > 0 ? relativeTimeVi(new Date(since).toISOString(), now) : null;
-  return [KINDS[kind], time].filter(Boolean).join(' · ');
-}
+/** For how long it waits; empty for an unknown start. */
+export const sinceOf = ({ since }: DeskEntry, now: number): string =>
+  (since > 0 && relativeTimeVi(new Date(since).toISOString(), now)) || '';
+
+/** What it is and for how long it waits. */
+export const metaOf = (entry: DeskEntry, now: number): string =>
+  [KINDS[entry.kind], sinceOf(entry, now)].filter(Boolean).join(' · ');
 
 /** What the user has chosen and typed for one item, kept until it is answered. */
 export interface Draft {

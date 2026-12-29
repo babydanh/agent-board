@@ -3,6 +3,7 @@
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 
+import { Icon } from '../components/Icon.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { DeskFrame } from './DeskFrame.js';
 import {
@@ -10,7 +11,7 @@ import {
   type DeskEntry,
   type Draft,
   isTypedIn,
-  metaOf,
+  sinceOf,
   takesWords,
   valuesOf,
   whoOf,
@@ -21,6 +22,8 @@ import { partsOf } from './richLines.js';
 
 /** The choices that have a key of their own. */
 const KEYS = 9;
+/** More said around a question than this is folded away. */
+const LONG = 200;
 
 /**
  * When a part goes with the keyboard in it, the desk takes it, so the next key still counts.
@@ -168,12 +171,13 @@ export function DeskItem({ desk, entry, draft, now, look, onFind, plan }: Props)
       </div>
     ));
   // Its choices say what a choice is about; what was said around it is there to look up.
-  const under = entry.kind === 'choice';
+  const folds = entry.kind === 'choice' || (entry.kind !== 'permission' && context.length > LONG);
   const more = !entry.push && (
     <>
       <button
         type="button"
         className="cv-desk-b"
+        data-quiet="true"
         aria-expanded={back !== undefined}
         onClick={toggleBack}
       >
@@ -182,6 +186,7 @@ export function DeskItem({ desk, entry, draft, now, look, onFind, plan }: Props)
       <button
         type="button"
         className="cv-desk-b"
+        data-quiet="true"
         disabled={busy}
         onClick={() => void desk.putOff(!entry.later)}
       >
@@ -193,20 +198,24 @@ export function DeskItem({ desk, entry, draft, now, look, onFind, plan }: Props)
     <article ref={root} className="cv-desk-item" aria-busy={busy}>
       <header>
         <SessionFace mood="waiting" size="lg" {...look} />
-        <span>
-          <b>{namesOf(entry)}</b>
-          <small>{metaOf(entry, now)}</small>
-        </span>
+        <b>{namesOf(entry)}</b>
+        <small>{sinceOf(entry, now)}</small>
         {onFind && (
-          <button type="button" className="cv-desk-find" onClick={onFind}>
-            Tới ô
+          <button
+            type="button"
+            className="cv-x"
+            title="Tới ô"
+            aria-label={`Tới ô của ${whoOf(entry)}`}
+            onClick={onFind}
+          >
+            <Icon name="search" />
           </button>
         )}
       </header>
       <h2>
         <Parts parts={titleParts(entry)} />
       </h2>
-      {!under && said}
+      {!folds && said}
       {entry.askedBack && (
         <p className="cv-desk-asked" role="status">
           Đang trả lời bạn: {entry.askedBack.text}
@@ -236,11 +245,11 @@ export function DeskItem({ desk, entry, draft, now, look, onFind, plan }: Props)
           </div>
         </form>
       )}
-      {under && said && (
-        <section className="cv-desk-around">
-          <h3>Bối cảnh</h3>
+      {folds && said && (
+        <details className="cv-desk-around">
+          <summary>Bối cảnh</summary>
           {said}
-        </section>
+        </details>
       )}
       {back !== undefined && <Back desk={desk} entry={entry} busy={busy} text={back} />}
       {error && (

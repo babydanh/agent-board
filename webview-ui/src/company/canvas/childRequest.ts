@@ -16,6 +16,8 @@ export function childRequest(
   switch (action) {
     case 'stop':
       return client.send({ type: 'stopJob', id, jobId });
+    case 'forget':
+      return client.send({ type: 'forgetJob', id, jobId });
     case 'continue':
     case 'home':
       return client.send({

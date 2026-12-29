@@ -54,7 +54,7 @@ import { useEffectsOf } from './effects.js';
 import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
-import { useMotion } from './motion.js';
+import { useFlow, useMotion } from './motion.js';
 import { atRest } from './roles.js';
 import { givenTo } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
@@ -377,6 +377,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
   );
   const items = useMemo(() => groups.flatMap((group) => flat(group.items)), [groups]);
   const world = useRef<HTMLDivElement>(null);
+  useFlow(world);
   // A card moves out of the one a wire brings it from.
   const parents = useMemo(
     () => new Map(layout.edges.map((edge) => [edge.to, edge.from])),

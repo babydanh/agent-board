@@ -130,6 +130,30 @@ describe('TC-TASK-01 the list of work', () => {
   });
 });
 
+describe('TC-TASK-05 taking what is over from the list', () => {
+  const draw = (jobs: OrchestraJob[], onForget?: () => void) =>
+    renderToStaticMarkup(
+      createElement(TaskPanel, {
+        orchestras: [{ ...shop, jobs }],
+        onFind: () => {},
+        onClose: () => {},
+        onForget,
+      }),
+    );
+
+  it('has a way to delete each piece of failed work and all that is over', () => {
+    const jobs = [job('bad', { state: 'failed' }), job('ok', { state: 'done' }), job('now')];
+    const html = draw(jobs, () => {});
+    expect(html).toContain('aria-label="Xoá Việc bad"');
+    expect(html).toContain('aria-label="Xoá Việc ok"');
+    expect(html).not.toContain('aria-label="Xoá Việc now"');
+    expect(html).toContain('aria-label="Xoá 2 việc đã qua của');
+    expect(draw([job('now')], () => {})).not.toContain('Xoá');
+    // A shared link only looks.
+    expect(draw(jobs)).not.toContain('Xoá');
+  });
+});
+
 describe('TC-TASK-02 the mark on a tile', () => {
   it('tells what is over from what never began', () => {
     const mark = (of: Orchestra) => markOf(of, givenTo(all, of.id));
@@ -177,7 +201,8 @@ describe('TC-TASK-04 what stands in a tile', () => {
   it('is its own list for one that directs, also when it was given work itself', () => {
     all.push(one('top', { role: 'lead', jobs: [job('big', { to: 'shop' })] }));
     const html = draw({ ...shop, parent: 'top' });
-    expect(html).toContain('1/5 việc');
+    // One line, so that the text below keeps its room; the rest of it opens with a press.
+    expect(html).toMatch(/<details class="cv-tile-what"><summary[^>]*>.*1\/5 việc.*<\/summary>/s);
     expect(html).toContain('Việc now');
     expect(html).not.toContain('Việc big');
     all.pop();
@@ -186,12 +211,12 @@ describe('TC-TASK-04 what stands in a tile', () => {
   it('is the work and its steps for a worker, and what it did last at rest', () => {
     const html = draw(app);
     expect(html).toContain('Đang làm 1/2');
+    expect(html).toMatch(/<details class="cv-tile-what"><summary[^>]*>.*Việc now.*<\/summary>/s);
     expect(html).toContain('Tái hiện');
     all[0] = { ...shop, jobs: [shop.jobs[0]] };
     const off = draw({ ...app, state: 'idle', asleep: true });
     all[0] = shop;
     expect(off).toContain('Vừa xong:');
-    expect(off).toContain('Gọi dậy');
     expect(off).toContain('data-rest="true"');
   });
 });

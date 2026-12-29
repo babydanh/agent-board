@@ -1,8 +1,10 @@
 //! "Dọn thợ đã xong": which workers are done, merged and clean. Removing one touches no file: its
 //! folder and its branch stay for the list of leftovers.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use pa_orchestra::contract::tidy::{KeptWorker, TidiedCrew, Worker};
 use pa_orchestra::repository;
@@ -13,6 +15,10 @@ use crate::orchestra::changes::git::run;
 
 const NO_GIT: &str = "Thư mục không có git để kiểm";
 const TAKEN: &str = "Vừa nhận việc";
+/// How often the app itself looks who is done; each look asks git about every worker at rest.
+const LOOK_EVERY: Duration = Duration::from_mins(20);
+/// How long one is done before it goes by itself: until then the user finds what it said.
+const RESTS_MS: i64 = 60 * 60 * 1000;
 /// The pages a worker showed, and the copies other workers have in the project: no work of its own.
 const NO_WORK: [&str; 2] = [".lavish/", ".claude/worktrees/"];
 
@@ -93,4 +99,39 @@ pub(super) async fn tidy(service: &Arc<Service>, project: Option<&str>, go: bool
         }
     }
     done
+}
+
+/// Since when each worker is seen to be done, merged and clean.
+#[derive(Default)]
+pub(super) struct Rested(HashMap<String, i64>);
+
+impl Rested {
+    /// Those of `free` that were free at every look for long enough.
+    pub(super) fn due(&mut self, free: &[String], now: i64) -> Vec<String> {
+        self.0.retain(|id, _| free.contains(id));
+        for id in free {
+            self.0.entry(id.clone()).or_insert(now);
+        }
+        let mut due = self.0.iter().filter(|(_, since)| now - **since >= RESTS_MS);
+        let mut due: Vec<String> = due.by_ref().map(|(id, _)| id.clone()).collect();
+        due.sort();
+        due
+    }
+}
+
+/// Lets workers go that are long done, as the button does, for as long as the server runs.
+pub(in crate::orchestra) async fn keep_tidy(service: Weak<Service>) {
+    let mut rested = Rested::default();
+    loop {
+        tokio::time::sleep(LOOK_EVERY).await;
+        let Some(service) = service.upgrade() else {
+            return;
+        };
+        let seen = tidy(&service, None, false).await.gone;
+        let free: Vec<String> = seen.into_iter().map(|one| one.id).collect();
+        for id in rested.due(&free, super::now_ms()) {
+            // One that was given work meanwhile stays.
+            let _ = service.let_go(&id);
+        }
+    }
 }

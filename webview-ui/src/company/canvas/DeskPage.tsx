@@ -186,7 +186,7 @@ export function DeskPage(props: Props) {
       onClick={() => desk.release()}
     >
       <header className="cv-desk-top">
-        <h1>Bàn trả lời</h1>
+        <h1 className={beside ? 'sr-only' : undefined}>Bàn trả lời</h1>
         <span role="status">{waits > 0 && `${waits} chờ bạn`}</span>
         {onBeside && (
           <button type="button" className="cv-x" title={side} aria-label={side} onClick={onBeside}>
@@ -220,36 +220,38 @@ export function DeskPage(props: Props) {
       )}
       {entry && (
         <div className="cv-desk-body">
-          <nav aria-label="Hàng chờ">
-            {deskGroups(entries).map(({ title, items }) => (
-              <section key={title}>
-                <h2 data-later={items[0].later}>{title}</h2>
-                <ul>
-                  {items.map((one) => (
-                    <li key={one.id}>
-                      <button
-                        type="button"
-                        aria-current={one.id === shown && !checking ? 'true' : undefined}
-                        data-asked={one.askedBack !== undefined}
-                        style={{ '--face-hue': lookOf(one, orchestras).hue } as CSSProperties}
-                        onClick={() => pick(one.id)}
-                      >
-                        <SessionFace mood="waiting" size="lg" {...lookOf(one, orchestras)} />
-                        <b>{namesOf(one)}</b>
-                        <span>{titleLine(one)}</span>
-                        <small>{one.askedBack ? 'Đang trả lời bạn' : metaOf(one, now)}</small>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-            {suggested.length > 0 && (
-              <button type="button" className="cv-desk-b" onClick={() => setChecking(suggested)}>
-                Theo đề xuất hết ({suggested.length})
-              </button>
-            )}
-          </nav>
+          {entries.length > 1 && (
+            <nav aria-label="Hàng chờ">
+              {deskGroups(entries).map(({ title, items }) => (
+                <section key={title}>
+                  <h2 data-later={items[0].later}>{title}</h2>
+                  <ul>
+                    {items.map((one) => (
+                      <li key={one.id}>
+                        <button
+                          type="button"
+                          aria-current={one.id === shown && !checking ? 'true' : undefined}
+                          data-asked={one.askedBack !== undefined}
+                          style={{ '--face-hue': lookOf(one, orchestras).hue } as CSSProperties}
+                          onClick={() => pick(one.id)}
+                        >
+                          <SessionFace mood="waiting" size="lg" {...lookOf(one, orchestras)} />
+                          <b>{namesOf(one)}</b>
+                          <span>{titleLine(one)}</span>
+                          <small>{one.askedBack ? 'Đang trả lời bạn' : metaOf(one, now)}</small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {suggested.length > 0 && (
+                <button type="button" className="cv-desk-b" onClick={() => setChecking(suggested)}>
+                  Theo đề xuất hết ({suggested.length})
+                </button>
+              )}
+            </nav>
+          )}
           {checking ? (
             <SuggestedCheck
               answers={checking}

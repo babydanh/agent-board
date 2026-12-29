@@ -237,3 +237,17 @@ async fn a_worker_goes_only_when_it_is_done_merged_and_clean() {
     assert!(crew::keeps(&shared).await.unwrap().is_some());
     repo.end();
 }
+
+#[test]
+fn a_worker_goes_by_itself_only_after_an_hour_of_being_done() {
+    const MINUTE: i64 = 60_000;
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    let nobody: [&str; 0] = [];
+    let mut rested = crew::Rested::default();
+    assert_eq!(rested.due(&ids(&["w1", "w2"]), 0), nobody);
+    // Work in between: its hour starts again.
+    assert_eq!(rested.due(&ids(&["w1"]), 20 * MINUTE), nobody);
+    assert_eq!(rested.due(&ids(&["w1", "w2"]), 40 * MINUTE), nobody);
+    assert_eq!(rested.due(&ids(&["w1", "w2"]), 60 * MINUTE), ["w1"]);
+    assert_eq!(rested.due(&ids(&["w2"]), 100 * MINUTE), ["w2"]);
+}

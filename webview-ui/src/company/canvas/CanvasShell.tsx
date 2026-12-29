@@ -196,7 +196,7 @@ const WIDE = `(min-width: ${NARROW_WINDOW}px)`;
 /** The desk and the conductors' panel, with some canvas left between them. */
 const ROOM_FOR_BOTH = 1500;
 /** The desk on the canvas and its margins; its width is in desk.css. */
-const DESK_SPACE = 468;
+const DESK_SPACE = 432;
 /** The open plan and its margins. */
 const PLAN_SPACE = 376;
 /** The width of the list of work and its margins. */
@@ -378,6 +378,9 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
     },
     [conductorClient],
   );
+  /** What is over leaves the list; one press too many is answered by the server. */
+  const forget = (id: string, jobId?: string) =>
+    void conductorClient.send({ type: 'forgetJob', id, ...(jobId === undefined ? {} : { jobId }) });
   /** Stops every child of a conductor: the button sits next to "+", so it asks first. */
   const halt = async (id: string) => {
     if (
@@ -523,6 +526,14 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
       if (room < ROOM_FOR_BOTH) setConductor(null);
       setPrefs((old) => ({ ...old, desk: true, view: 'canvas' }));
     }
+  }
+  // Beside the canvas it goes with the last answer; opened by hand with nothing there, it stays.
+  const allAnswered = deskState.loaded && deskShown === undefined;
+  const [wasAnswered, setWasAnswered] = useState(allAnswered);
+  if (wasAnswered !== allAnswered) {
+    setWasAnswered(allAnswered);
+    if (allAnswered && prefs.desk && deskState.desk.getState().unsent === 0)
+      setPrefs((old) => ({ ...old, desk: false }));
   }
   const setView = (view: CanvasPrefs['view']) => {
     if (view !== 'desk') setPrefs((old) => ({ ...old, view }));
@@ -877,6 +888,7 @@ export function CanvasShell({ client }: { client: CompanyClient }) {
                             <TaskPanel
                               orchestras={orchestras}
                               onFind={find}
+                              onForget={mayAct ? forget : undefined}
                               onClose={() => setPrefs((old) => ({ ...old, tasks: false }))}
                             />
                           )}

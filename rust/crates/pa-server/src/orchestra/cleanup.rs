@@ -4,6 +4,8 @@ mod crew;
 pub(super) mod quiet;
 mod tidy_git;
 
+pub(super) use crew::keep_tidy;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

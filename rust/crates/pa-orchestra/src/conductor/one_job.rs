@@ -7,6 +7,7 @@ use crate::wire::{ChatBody, JobState, LogKind};
 
 const NOT_RUNNING: &str = "Việc này không chạy";
 const NOT_STOPPED: &str = "Chỉ làm tiếp việc đã dừng hoặc lỗi";
+const NOT_OVER: &str = "Việc chưa xong thì chưa xoá được: dừng nó trước";
 const STOP_REFUSED: &str = "Không dừng được việc";
 /// Starts the `request_id` of a stop, so its refusal is told from other answers.
 const STOP_PREFIX: &str = "stop-";
@@ -58,6 +59,25 @@ impl Conductor {
         let line = json!({ "type": "control_request", "request_id": format!("{STOP_PREFIX}{task}"),
             "request": { "subtype": "stop_task", "task_id": task } });
         Ok(self.write(line.to_string()))
+    }
+
+    /// Takes a job that is over from the list, or all that are.
+    ///
+    /// # Errors
+    /// There is no such job, or it is not over.
+    pub fn forget_job(&mut self, id: Option<&str>) -> Result<Vec<Effect>, &'static str> {
+        let mut named = self
+            .jobs
+            .iter()
+            .filter(|job| id.is_none_or(|id| job.wire.id == id))
+            .peekable();
+        named.peek().ok_or(NO_JOB)?;
+        if !named.any(super::Entry::over) {
+            return Err(NOT_OVER);
+        }
+        self.keep_jobs(|job| !job.over() || id.is_some_and(|id| job.wire.id != id));
+        self.changed();
+        Ok(Vec::new())
     }
 
     /// Only a live process can still start a planned part.

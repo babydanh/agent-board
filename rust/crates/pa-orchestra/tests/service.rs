@@ -2044,6 +2044,29 @@ async fn a_worker_is_off_once_it_has_reported_and_the_user_can_add_one() {
     let all = lab.service.orchestras();
     let names: Vec<&str> = workers(&all).iter().map(|w| w.name.as_str()).collect();
     assert_eq!(names, ["Web", "App"]);
+    // What is over goes from the list when the user says so; what is not there is an error.
+    let forget = |job_id: Option<String>| Command::ForgetJob {
+        id: "o1".to_owned(),
+        job_id,
+    };
+    assert!(lab.run(forget(Some("j99".to_owned()))).await.is_err());
+    lab.run(forget(None)).await.unwrap();
+    let all = lab.service.orchestras();
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    assert!(project.jobs.is_empty(), "{:?}", project.jobs);
+    // One that is let go leaves its notes to the next of its name.
+    let web = workers(&all)[0].id.clone();
+    lab.service.write_notes(&web, "cổng 3000 bị chiếm").unwrap();
+    lab.service.let_go(&web).unwrap();
+    lab.tell("o1", planning("Web", "ECHO lại")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the second report", |all| reported(all, "o1", "lại"))
+        .await;
+    let again = workers(&all).into_iter().find(|w| w.name == "Web").unwrap();
+    assert_ne!(again.id, web);
+    let notes = lab.service.read_notes(&again.id).unwrap();
+    assert!(notes.contains("cổng 3000"), "{notes}");
     assert!(lab.run(hire("app")).await.is_err(), "the same name twice");
     assert!(lab.run(hire("  ")).await.is_err(), "no name");
     let head = all

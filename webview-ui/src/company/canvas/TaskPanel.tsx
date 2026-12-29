@@ -19,7 +19,11 @@ interface Props {
   /** Brings the tile of who has the work into sight; `under` is the tile it hangs from. */
   onFind: (at: string, under: string) => void;
   onClose: () => void;
+  /** Takes work that is over from the list; without `jobId` all of it. Not on a shared link. */
+  onForget?: (id: string, jobId?: string) => void;
 }
+
+const isOver = ({ state }: Task) => state === 'done' || state === 'failed' || state === 'stopped';
 
 /** A row that changed its place glides there; only when the order changes, not at each line. */
 function useGlide(order: string) {
@@ -46,7 +50,9 @@ function useGlide(order: string) {
   return list;
 }
 
-function Row({ task, group, onFind }: { task: Task; group: TaskGroup } & Pick<Props, 'onFind'>) {
+type RowProps = { task: Task; group: TaskGroup } & Pick<Props, 'onFind' | 'onForget'>;
+
+function Row({ task, group, onFind, onForget }: RowProps) {
   const { state, title, note, steps, done, total } = task;
   const find = () => onFind(task.at, conductorFaceId(group.id));
   const head = (
@@ -65,29 +71,44 @@ function Row({ task, group, onFind }: { task: Task; group: TaskGroup } & Pick<Pr
       )}
     </>
   );
-  const row = { 'data-row': `${group.id}:${task.jobId}`, 'data-state': state };
-  if (steps.length === 0)
-    return (
-      <button type="button" className="cv-task" {...row} onClick={find}>
+  const shown = { className: 'cv-task', 'data-state': state };
+  const body =
+    steps.length === 0 ? (
+      <button type="button" {...shown} onClick={find}>
         {head}
       </button>
+    ) : (
+      <details {...shown} open={state === 'run' || state === 'ask'}>
+        <summary onClick={find}>{head}</summary>
+        <ul>
+          {steps.map((step, at) => (
+            <li key={at} data-state={step.state}>
+              <StateIcon state={step.state} label={wordsOf(step.state)} />
+              <span>{step.text}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
     );
   return (
-    <details className="cv-task" {...row} open={state === 'run' || state === 'ask'}>
-      <summary onClick={find}>{head}</summary>
-      <ul>
-        {steps.map((step, at) => (
-          <li key={at} data-state={step.state}>
-            <StateIcon state={step.state} label={wordsOf(step.state)} />
-            <span>{step.text}</span>
-          </li>
-        ))}
-      </ul>
-    </details>
+    <div className="cv-task-row" data-row={`${group.id}:${task.jobId}`}>
+      {body}
+      {onForget && isOver(task) && (
+        <button
+          type="button"
+          className="cv-task-forget"
+          title="Xoá khỏi danh sách, tệp và nhánh vẫn còn"
+          aria-label={`Xoá ${title}`}
+          onClick={() => onForget(group.id, task.jobId)}
+        >
+          <Icon name="close" />
+        </button>
+      )}
+    </div>
   );
 }
 
-export function TaskPanel({ orchestras, onFind, onClose }: Props) {
+export function TaskPanel({ orchestras, onFind, onClose, onForget }: Props) {
   const groups = useMemo(() => taskGroups(orchestras), [orchestras]);
   const [chosen, setChosen] = useState('');
   // The one that was chosen may have nothing left to show.
@@ -136,9 +157,19 @@ export function TaskPanel({ orchestras, onFind, onClose }: Props) {
               <span aria-label={`Xong ${group.done} trên ${group.total} việc`}>
                 {group.done}/{group.total}
               </span>
+              {onForget && group.tasks.some(isOver) && (
+                <button
+                  type="button"
+                  title="Xoá việc đã qua khỏi danh sách, tệp và nhánh vẫn còn"
+                  aria-label={`Xoá ${group.tasks.filter(isOver).length} việc đã qua của ${group.name}`}
+                  onClick={() => onForget(group.id)}
+                >
+                  <Icon name="trash" />
+                </button>
+              )}
             </h3>
             {group.tasks.map((task) => (
-              <Row key={task.jobId} task={task} group={group} onFind={onFind} />
+              <Row key={task.jobId} {...{ task, group, onFind, onForget }} />
             ))}
           </section>
         ))}

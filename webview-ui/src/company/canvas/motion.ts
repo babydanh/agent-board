@@ -5,7 +5,7 @@
  */
 
 import { gsap } from 'gsap';
-import { type RefObject, useLayoutEffect, useRef } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
 interface Point {
   x: number;
@@ -243,4 +243,27 @@ export function useMotion(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `picture` says when the places changed
   }, [root, picture]);
+}
+
+const FLOW_MS = 200;
+/** The dashes of a wire repeat after this much, a dash and a gap; each beat goes on by one step. */
+const FLOW_ROUND = 16;
+const FLOW_STEP = 2;
+
+/**
+ * Moves the dashes along the wires of what runs. By a clock: a CSS animation has the page looked
+ * at sixty times a second, however few steps it has, and cost several times as much (measured).
+ */
+export function useFlow(world: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    let at = 0;
+    const timer = setInterval(() => {
+      if (quiet()) return;
+      at = (at + FLOW_STEP) % FLOW_ROUND;
+      world.current?.querySelectorAll<SVGElement>('.cv-edge-dash').forEach((dash) => {
+        dash.style.strokeDashoffset = String(-at);
+      });
+    }, FLOW_MS);
+    return () => clearInterval(timer);
+  }, [world]);
 }

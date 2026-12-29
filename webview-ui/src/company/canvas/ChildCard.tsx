@@ -15,7 +15,7 @@ import { sameValue } from './canvasSame.js';
 import { reasonOf, stateWords } from './jobWords.js';
 import { bulleted, plain } from './plain.js';
 
-export type ChildAction = 'stop' | 'continue' | 'home' | 'allow' | 'deny' | 'push';
+export type ChildAction = 'stop' | 'forget' | 'continue' | 'home' | 'allow' | 'deny' | 'push';
 
 /** The newest lines a card shows. */
 const CARD_TAIL = 2;

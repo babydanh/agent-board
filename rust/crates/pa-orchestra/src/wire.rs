@@ -655,6 +655,14 @@ pub enum Command {
         /// The job.
         job_id: String,
     },
+    /// Takes a job that is over from the list; without one, all that are. No file is touched.
+    ForgetJob {
+        /// The conductor.
+        id: String,
+        /// The job.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job_id: Option<String>,
+    },
     /// Asks the conductor to go on with a stopped or failed job.
     ContinueJob {
         /// The conductor.

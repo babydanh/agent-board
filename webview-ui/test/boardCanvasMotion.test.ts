@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { motionPlan, stands, wireTransform } from '../src/company/canvas/motion.js';
@@ -53,6 +55,16 @@ describe('a wire follows its two cards', () => {
     const flat = { from, to: { x: 10, y: 50 } };
     const moved = { from: { x: 15, y: 10 }, to: { x: 15, y: 50 } };
     expect(wireTransform(flat, moved)).toBe('matrix(1 0 0 1 5 0)');
+  });
+});
+
+describe('TC-LIGHT-01 the cost of standing by', () => {
+  it('has no animation for ever: the page would be drawn sixty times a second for it', () => {
+    const folder = new URL('../src/company/canvas/', import.meta.url);
+    const sheets = readdirSync(folder).filter((name) => name.endsWith('.css'));
+    expect(sheets.length).toBeGreaterThan(1);
+    for (const name of sheets)
+      expect(readFileSync(new URL(name, folder), 'utf8'), name).not.toContain('infinite');
   });
 });
 
