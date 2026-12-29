@@ -1,0 +1,101 @@
+{
+  "requests": {
+    "desk.answer": {
+      "params": {
+        "id": "o1/a4",
+        "values": [
+          "Đỏ"
+        ]
+      },
+      "reply": null
+    },
+    "desk.back": {
+      "params": {
+        "id": "o1/a4",
+        "text": "Đỏ nào?"
+      },
+      "reply": null
+    },
+    "desk.later": {
+      "params": {
+        "id": "o1/a4",
+        "on": true
+      },
+      "reply": null
+    }
+  },
+  "topics": {
+    "desk": {
+      "params": {},
+      "pushes": [
+        {
+          "items": [
+            {
+              "id": "o1/a4",
+              "kind": "question",
+              "owner": "o1",
+              "who": "Shop",
+              "project": "Shop",
+              "since": 1798364086079,
+              "text": "Chọn màu nào?",
+              "detail": "Nút mua hàng",
+              "options": [
+                {
+                  "value": "Đỏ",
+                  "label": "Đỏ (đề xuất)",
+                  "hint": "nổi nhất"
+                },
+                {
+                  "value": "Xanh",
+                  "label": "Xanh"
+                }
+              ],
+              "multi": false,
+              "askedBack": {
+                "at": 1798364086999,
+                "text": "Đỏ nào?"
+              }
+            },
+            {
+              "id": "o1/p2-ab12",
+              "kind": "plan",
+              "owner": "o1",
+              "who": "Shop",
+              "project": "Shop",
+              "since": 1798364086079,
+              "text": "Thêm giỏ hàng",
+              "options": [
+                {
+                  "value": "run",
+                  "label": "Chạy"
+                },
+                {
+                  "value": "drop",
+                  "label": "Bỏ"
+                }
+              ],
+              "multi": false,
+              "planId": "p2-ab12"
+            },
+            {
+              "id": "o3/page/so-sanh.html",
+              "kind": "page",
+              "owner": "o3",
+              "who": "Web",
+              "project": "Shop",
+              "since": 1798364086079,
+              "text": "Bạn chọn bản nào?",
+              "options": [],
+              "multi": false,
+              "page": {
+                "title": "So sánh hai bản",
+                "url": "/orchestra-page/k3yk3y/so-sanh.html"
+              },
+              "later": true
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -76,7 +76,7 @@ impl Watch {
         let shell = at.map(|at| self.shells.remove(at).1);
         let failed = block["is_error"] == true;
         if shell == Some(true) {
-            let code = if failed { exit_code(text) } else { 0 };
+            let code = if failed { failure(text) } else { 0 };
             self.code = Some(code);
             self.proofs.push(ran(check, code, text, now));
         }
@@ -126,7 +126,7 @@ pub(super) fn keep(kept: &mut Vec<Proof>, new: impl Iterator<Item = Proof>) {
 pub fn proof_of(check: &str, block: &Value, at: i64) -> Proof {
     let text = result_text(&block["content"]);
     let failed = block["is_error"] == true;
-    ran(check, if failed { exit_code(&text) } else { 0 }, &text, at)
+    ran(check, if failed { failure(&text) } else { 0 }, &text, at)
 }
 
 /// One run of a check, with the end of what it printed.
@@ -194,9 +194,12 @@ pub fn is_check(command: &str, check: &str) -> bool {
     command == check || after_cd == Some(true)
 }
 
+fn failure(text: &str) -> i64 {
+    exit_code(text).unwrap_or(1)
+}
+
 /// Claude Code starts the text of a failed command with its code.
-fn exit_code(text: &str) -> i64 {
-    let said = text.trim_start().strip_prefix("Exit code ");
-    let code = said.and_then(|rest| rest.split_whitespace().next());
-    code.and_then(|code| code.parse().ok()).unwrap_or(1)
+pub(super) fn exit_code(text: &str) -> Option<i64> {
+    let said = text.trim_start().strip_prefix("Exit code ")?;
+    said.split_whitespace().next()?.parse().ok()
 }

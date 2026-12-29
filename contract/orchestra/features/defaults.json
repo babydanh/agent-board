@@ -7,6 +7,7 @@
         "model": "opus",
         "mode": "cloud",
         "askPlan": true,
+        "fullRights": true,
         "keepAwake": true
       }
     },
@@ -15,6 +16,7 @@
         "engine": "omp",
         "account": "work",
         "askPlan": false,
+        "fullRights": false,
         "keepAwake": false
       },
       "reply": null

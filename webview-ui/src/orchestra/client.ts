@@ -323,16 +323,19 @@ export class OrchestraClient {
     this.putDraft(draftKey(id, jobId), { text, busy: false, error: '' });
   }
 
-  /** The text goes away only once the server has it. */
+  /** The text goes away only once the server has it; what was typed on meanwhile stays. */
   sendDraft(id: string, jobId: string | undefined): void {
     const key = draftKey(id, jobId);
     const draft = this.state.drafts[key];
     const text = draft?.text.trim();
     if (!text || draft.busy) return;
     this.putDraft(key, { ...draft, busy: true, error: '' });
-    void this.send({ type: 'send', id, text, jobId }).then((result) =>
-      this.putDraft(key, result.ok ? null : { ...draft, busy: false, error: result.message }),
-    );
+    void this.send({ type: 'send', id, text, jobId }).then((result) => {
+      const now = this.state.drafts[key] ?? draft;
+      const typedOn = now.text !== draft.text;
+      if (result.ok) return typedOn || this.putDraft(key, null);
+      this.putDraft(key, { ...now, busy: false, error: result.message });
+    });
   }
 
   private putDraft(key: string, draft: Draft | null): void {

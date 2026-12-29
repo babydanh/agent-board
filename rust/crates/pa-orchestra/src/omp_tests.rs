@@ -79,6 +79,46 @@ fn without_the_gate_the_turn_fails_and_nothing_runs() {
 }
 
 #[test]
+fn the_first_answer_of_every_turn_says_that_the_message_is_there() {
+    let mut t = ready();
+    let answer =
+        json!({ "type": "message_end", "message": { "role": "assistant", "content": [] } });
+    let inits = |t: &mut Translator| {
+        let turned = from(t, &answer);
+        let init = |event: &&Value| event["subtype"] == "init";
+        turned.events.iter().filter(init).count()
+    };
+    for _ in 0..2 {
+        from(&mut t, &json!({ "type": "agent_start" }));
+        assert_eq!((inits(&mut t), inits(&mut t)), (1, 0));
+        from(&mut t, &json!({ "type": "agent_end" }));
+    }
+}
+
+#[test]
+fn an_answer_confirms_only_what_was_sent_before_its_turn() {
+    let mut t = ready();
+    let heard = |t: &mut Translator, frame: &Value| {
+        let turned = from(t, frame);
+        turned
+            .events
+            .iter()
+            .find_map(|event| event["heard"].as_u64())
+    };
+    let user = json!({ "type": "user", "message": { "role": "user", "content": "a" } });
+    let answer =
+        json!({ "type": "message_end", "message": { "role": "assistant", "content": [] } });
+    let state = json!({ "type": "response", "command": "get_state", "data": { "sessionId": "s" } });
+    t.turn_out(user.to_string()).unwrap();
+    assert_eq!(heard(&mut t, &state), Some(0), "started, nothing read");
+    from(&mut t, &json!({ "type": "agent_start" }));
+    t.turn_out(user.to_string()).unwrap();
+    assert_eq!(heard(&mut t, &answer), Some(1));
+    from(&mut t, &json!({ "type": "agent_start" }));
+    assert_eq!(heard(&mut t, &answer), Some(1));
+}
+
+#[test]
 fn a_tool_call_asks_as_claude_does_and_the_answer_goes_back() {
     let mut t = ready();
     for (tool, input, name, wanted) in [
@@ -91,7 +131,7 @@ fn a_tool_call_asks_as_claude_does_and_the_answer_goes_back() {
         (
             "eval",
             json!({ "code": "x()" }),
-            "Bash",
+            "Eval",
             json!({ "command": "x()", "code": "x()" }),
         ),
         (
@@ -389,4 +429,20 @@ fn a_stop_of_one_task_cancels_that_subagent() {
     }
     let done = json!({ "type": "response", "id": "stop-7", "command": "cancel_subagent", "success": true, "data": { "cancelled": true } });
     assert_eq!(from(&mut t, &done).events, Vec::<Value>::new());
+}
+
+#[test]
+fn a_command_omp_sent_to_the_background_is_told_as_one_that_runs_on() {
+    let frame = |details: Value| {
+        json!({ "type": "message_end", "message": { "role": "toolResult", "toolCallId": "t1",
+            "content": [], "isError": false, "details": details } })
+        .to_string()
+    };
+    let mut translator = Translator::default();
+    let sent = json!({ "async": { "state": "running", "jobId": "b1" } });
+    let turned = translator.turn_in(frame(sent).as_bytes());
+    let more = &turned.events[0]["tool_use_result"];
+    assert_eq!(more["backgroundTaskId"], "b1");
+    let turned = translator.turn_in(frame(json!({})).as_bytes());
+    assert!(turned.events[0].get("tool_use_result").is_none());
 }

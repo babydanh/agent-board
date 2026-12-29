@@ -18,13 +18,18 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 mod beside;
+mod crew;
+mod desk;
 mod habits;
 mod moving;
 mod overview;
 mod roles;
 mod routines;
+mod traces;
 mod tree;
 
+pub use self::crew::Member;
+pub use self::desk::PAGES;
 pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};
 use crate::conductor::points;
@@ -41,6 +46,7 @@ pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::screen::Screens;
 use crate::store::{Content, Store};
+use crate::trace::Writer;
 use crate::wire::{App, Command, Engine, Orchestra, Role, ServerMessage};
 
 #[derive(Debug, Clone, Copy)]
@@ -161,6 +167,8 @@ pub struct Service {
     keep_awake: AtomicBool,
     /// The switch "ask before splitting work".
     ask_plan: AtomicBool,
+    /// Commands run without a question, but for what reaches others.
+    full_rights: AtomicBool,
     /// Places for children on this computer; no limit until the app sets one.
     home_limit: AtomicU32,
     conductor_limit: AtomicU32,
@@ -168,6 +176,10 @@ pub struct Service {
     memory: Mutex<Option<Memory>>,
     /// Where the children's message box answers, and its secret.
     mail: Mutex<Option<(String, String)>>,
+    /// What the conductors ran.
+    trace: Writer,
+    /// What the desk knows that they do not.
+    desk: Mutex<desk::Held>,
     /// A process started.
     started: Notify,
     /// The timer and the saver.
@@ -204,6 +216,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The app's copies of session files, beside the conductors.
 const COPIES: &str = "sessions";
 const RECORD: &str = "record";
+const TRACE: &str = "trace";
 /// Characters of a commit that name it.
 const SHORT_COMMIT: usize = 8;
 
@@ -249,6 +262,18 @@ fn may_narrow(account: Option<&str>) -> Option<Vec<(String, String)>> {
     Some(kept)
 }
 
+/// Shows a start without the user's settings their skills all the same: as those of a plugin, which
+/// brings no hook and needs no copy. `None` when there are none in `home`.
+fn skills_of(home: &Path) -> Option<[String; 2]> {
+    let there = home.join("skills").is_dir();
+    there.then(|| {
+        [
+            "--plugin-dir".to_owned(),
+            home.to_string_lossy().into_owned(),
+        ]
+    })
+}
+
 fn now_ms() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |since| {
@@ -280,10 +305,13 @@ impl Service {
         let (held, conductors, next, left, removed) =
             opened.await.map_err(io::Error::other).flatten()?;
         let switches = defaults::load(&config.file.with_file_name(defaults::FILE));
+        let desk = desk::load(&config.file);
+        let trace = Writer::new(config.file.with_file_name(TRACE));
         let service = Arc::new(Self {
             router: OnceLock::new(),
             keep_awake: AtomicBool::new(switches.keep_awake),
             ask_plan: AtomicBool::new(switches.ask_plan),
+            full_rights: AtomicBool::new(switches.full_rights),
             home_limit: AtomicU32::new(u32::MAX),
             conductor_limit: AtomicU32::new(CONDUCTORS_AT_ONCE),
             memory: Mutex::default(),
@@ -303,12 +331,15 @@ impl Service {
             changes: watch::Sender::new(0),
             unsaved: Notify::new(),
             mail: Mutex::default(),
+            trace,
+            desk: Mutex::new(desk),
             started: Notify::new(),
             tasks: Mutex::default(),
         });
         let tasks = vec![
             tokio::spawn(keep_time(Arc::clone(&service))),
             tokio::spawn(keep_saved(Arc::clone(&service))),
+            tokio::spawn(desk::keep(Arc::clone(&service))),
             tokio::spawn(keep_awake(Arc::clone(&service))),
             tokio::spawn(overview::keep(Arc::clone(&service))),
         ];
@@ -450,10 +481,11 @@ impl Service {
             Command::Screen { on: true, .. } if self.screens.get().is_none() => {
                 Err(NOT_BUILT.to_owned())
             }
-            Command::Screen { id, on } => self.with(&id, |conductor, now| {
-                if on {
-                    return conductor.show_screen();
-                }
+            Command::Screen { id, on: true } => {
+                self.check_session(&id).await?;
+                self.with(&id, |conductor, _| conductor.show_screen())
+            }
+            Command::Screen { id, on: false } => self.with(&id, |conductor, now| {
                 conductor.hide_screen(now);
                 Ok(Vec::new())
             }),
@@ -650,11 +682,13 @@ impl Service {
         mode.map(defaults::model).transpose()?;
         let path = self.beside(defaults::FILE);
         let (keep_awake, ask_plan) = (chosen.keep_awake, chosen.ask_plan);
+        let full_rights = chosen.full_rights;
         let saved = tokio::task::spawn_blocking(move || defaults::save(&path, &chosen)).await;
         let saved = saved.map_err(io::Error::other).flatten();
         saved.map_err(|error| error.to_string())?;
         self.keep_awake.store(keep_awake, Ordering::Relaxed);
         self.ask_plan.store(ask_plan, Ordering::Relaxed);
+        self.full_rights.store(full_rights, Ordering::Relaxed);
         self.ring();
         Ok(())
     }
@@ -663,6 +697,12 @@ impl Service {
     #[must_use]
     pub fn asks_first(&self) -> bool {
         self.ask_plan.load(Ordering::Relaxed)
+    }
+
+    /// Whether the user lets every command run that reaches nobody else.
+    #[must_use]
+    pub fn full_rights(&self) -> bool {
+        self.full_rights.load(Ordering::Relaxed)
     }
 
     /// A child works on this computer, and the user wants it kept awake for that.
@@ -1153,6 +1193,7 @@ impl Service {
         }
         let conductor = state.find(id).ok_or(NO_CONDUCTOR)?;
         conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
+        conductor.set_full_rights(self.full_rights());
         let (version, saved) = (conductor.version(), conductor.saved_version());
         let was_busy = conductor.mid_turn();
         let effects = step(conductor, now_ms())?;
@@ -1173,6 +1214,7 @@ impl Service {
         }
         changed |= self.settle(&mut state);
         changed |= self.share_places(&mut state);
+        self.keep_traces(&mut state);
         if state.conductors.iter().any(wants_clock) {
             self.started.notify_one();
         }
@@ -1400,6 +1442,12 @@ impl Service {
             Program::Claude { account, .. } if worker => may_narrow(account.as_deref()),
             _ => None,
         };
+        if narrow.is_some() {
+            // An account of its own may have none: then those of the usual one.
+            let homes = [conductor.account_dir(), None].map(claude_home);
+            let skills = homes.iter().flatten().find_map(|home| skills_of(home));
+            extra_args.extend(skills.into_iter().flatten());
+        }
         let launch = Launch {
             program,
             folder,
@@ -1412,7 +1460,7 @@ impl Service {
             worktree: conductor.worktree().cloned(),
             denied,
             narrow,
-            asks: self.asks_first(),
+            asks: !self.full_rights(),
         };
         let home = match &launch.program {
             Program::Claude { account, .. } => claude_home(account.as_deref()),
@@ -1563,6 +1611,7 @@ impl Service {
                 conductor.hold_questions();
                 conductor.halt(now);
             }
+            self.keep_traces(&mut state);
             let mut ending = std::mem::take(&mut state.ending);
             ending.extend(
                 state
@@ -1584,6 +1633,8 @@ impl Service {
             let _ = task.await;
         }
         self.save().await;
+        desk::close(self).await;
+        let _ = tokio::time::timeout(SHUTDOWN, self.trace.finish()).await;
         *lock(&self.lock) = None;
         self.ring();
     }
@@ -1877,7 +1928,19 @@ mod awake_tests {
 
 #[cfg(test)]
 mod narrow_tests {
-    use super::may_narrow;
+    use super::{may_narrow, skills_of};
+
+    #[test]
+    fn a_narrow_start_is_shown_where_the_users_skills_are() {
+        let id = pa_os::system::random_uuid().unwrap();
+        let home = std::env::temp_dir().join(format!("pa-skills-{id}"));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(skills_of(&home), None);
+        std::fs::create_dir_all(home.join("skills")).unwrap();
+        let said = home.to_string_lossy().into_owned();
+        assert_eq!(skills_of(&home), Some(["--plugin-dir".to_owned(), said]));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn settings_that_reach_the_model_keep_a_start_whole() {

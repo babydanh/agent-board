@@ -46,11 +46,21 @@
     },
     "tidy.sleep": {
       "params": {
-        "sessionIds": ["s1", "s2"]
+        "sessionIds": [
+          "s1",
+          "s2"
+        ]
       },
       "reply": {
-        "slept": ["s1"],
-        "kept": [{ "sessionId": "s2", "reason": "Đang làm" }]
+        "slept": [
+          "s1"
+        ],
+        "kept": [
+          {
+            "sessionId": "s2",
+            "reason": "Đang làm"
+          }
+        ]
       }
     },
     "tidy.remove": {
@@ -67,6 +77,27 @@
           {
             "path": "C:/work/sporto/.claude/worktrees/agent-b2",
             "reason": "Có file chưa commit"
+          }
+        ]
+      }
+    },
+    "tidy.crew": {
+      "params": {
+        "id": "o1",
+        "go": false
+      },
+      "reply": {
+        "gone": [
+          {
+            "id": "o3",
+            "name": "Web"
+          }
+        ],
+        "kept": [
+          {
+            "id": "o4",
+            "name": "App",
+            "reason": "Còn việc chưa gộp"
           }
         ]
       }

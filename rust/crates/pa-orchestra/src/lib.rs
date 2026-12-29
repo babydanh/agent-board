@@ -5,13 +5,16 @@
 //! and tells the clients.
 
 mod accounts;
+mod choice;
 pub mod conductor;
 pub mod contract;
 mod copies;
 mod defaults;
+mod desk;
 mod git;
 mod habit;
 mod job;
+pub mod lavish;
 mod lines;
 mod omp;
 pub mod permission;
@@ -26,6 +29,7 @@ pub mod store;
 pub mod wire;
 
 pub mod tools;
+pub mod trace;
 pub use conductor::{RemoteUpdate, ask_notes_at_end};
 
 /// The list and size of what the `git merge` in `command` would bring into `folder`.

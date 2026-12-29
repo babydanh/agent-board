@@ -9,7 +9,10 @@
   overflow: hidden;
   background: var(--color-bg);
 }
-.cv-main {
+.cv-main[hidden] {
+  display: none;
+}
+.cv-main:not([hidden]) {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1467,6 +1470,11 @@
   flex: 1;
   min-width: 0;
 }
+.cv-row small {
+  display: block;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
 .cv-dialog .cv-row button:not(.cv-switch) {
   min-width: 32px;
   background: var(--color-raised);
@@ -2347,17 +2355,4 @@
   height: 3px;
   background: var(--color-status-active);
   box-shadow: 0 8px 0 var(--color-status-active);
-}
-
-/* "Cần bạn": one question after the other, each with who asks. */
-.cv-needs {
-  display: grid;
-  gap: 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.cv-needs li > b {
-  display: block;
-  overflow-wrap: anywhere;
 }

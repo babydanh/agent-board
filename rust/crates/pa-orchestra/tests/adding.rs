@@ -170,6 +170,7 @@ fn a_command_left_running_does_not_keep_the_place() {
     end(&mut c, generation, "xong");
     c.finished_work().unwrap().1.unwrap();
     let mut other = Conductor::new("w2", "Web", "/tmp/y", 1);
+    other.make_worker("o1");
     seat(std::slice::from_mut(&mut other), 0, 3);
     other.send("Làm", None, 3).unwrap();
     let mut all = [c, other];

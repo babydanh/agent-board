@@ -31,3 +31,28 @@ pub(crate) fn save(path: &Path, defaults: &Defaults) -> io::Result<()> {
     let text = serde_json::to_string(defaults).map_err(io::Error::other)?;
     store::put(path, &text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_without_a_word_about_full_rights_has_them_on() {
+        let dir = std::env::temp_dir().join(format!("pa-defaults-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        assert!(load(&file).full_rights, "no file");
+        for ask in [true, false] {
+            std::fs::write(&file, format!("{{\"askPlan\":{ask},\"keepAwake\":true}}")).unwrap();
+            let read = load(&file);
+            assert_eq!((read.full_rights, read.ask_plan), (true, ask));
+        }
+        let off = Defaults {
+            full_rights: false,
+            ..Defaults::default()
+        };
+        save(&file, &off).unwrap();
+        assert_eq!(load(&file), off);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

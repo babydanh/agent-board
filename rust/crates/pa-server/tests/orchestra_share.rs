@@ -120,6 +120,9 @@ async fn every_command_of_a_viewer_is_refused() {
         json!({ "type": "openLog", "id": "o1", "jobId": "j1" }),
         json!({ "type": "share.end", "params": { "id": "o1" } }),
         json!({ "type": "open", "topic": "share", "params": { "id": "o1" } }),
+        // What was run here, and what came of it.
+        json!({ "type": "trace.list", "params": {} }),
+        json!({ "type": "trace.read", "params": { "id": "o1:1-1" } }),
     ];
     for (n, command) in commands.iter().enumerate() {
         ask(&mut viewer, &format!("c{n}"), command).await;

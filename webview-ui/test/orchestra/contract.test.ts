@@ -40,6 +40,11 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'voice.write': true,
   'share.start': true,
   'share.end': true,
+  'trace.list': true,
+  'trace.read': true,
+  'desk.answer': true,
+  'desk.back': true,
+  'desk.later': true,
   'desktop.state': true,
   'desktop.pickFolder': true,
   'desktop.startWithSystem': true,
@@ -58,6 +63,7 @@ const REQUESTS: Record<keyof OrchestraRequests, true> = {
   'notes.write': true,
   'tidy.list': true,
   'tidy.remove': true,
+  'tidy.crew': true,
   'tidy.sessions': true,
   'tidy.sleep': true,
   'route.preview': true,
@@ -82,6 +88,7 @@ const TOPICS: Record<keyof OrchestraTopics, true> = {
   'machines.work': true,
   route: true,
   share: true,
+  desk: true,
 };
 
 const samples = readdirSync(folder).map((name) => ({

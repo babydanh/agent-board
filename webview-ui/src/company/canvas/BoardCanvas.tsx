@@ -55,6 +55,7 @@ import { FaceCard, RestingFace, WorkCard } from './FaceCard.js';
 import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useMotion } from './motion.js';
+import { atRest } from './roles.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -141,13 +142,18 @@ function sizeOf(item: CanvasItem, depth: number): LayoutItem['size'] {
 
 const gateKey = (key: string) => `${key}:gate`;
 
-const toLayout = (item: CanvasItem, depth = 0): LayoutItem => ({
+const toLayout = (item: CanvasItem, resting: ReadonlySet<string>, depth = 0): LayoutItem => ({
   key: item.key,
   size: sizeOf(item, depth),
-  children: item.children.map((child) => toLayout(child, depth + 1)),
+  children: item.children.map((child) => toLayout(child, resting, depth + 1)),
   ...(item.kind === 'face' && item.band !== undefined ? { band: item.band } : {}),
   ...(item.kind === 'face' && item.after !== undefined ? { after: item.after } : {}),
   ...(item.kind === 'face' && item.face.peer !== undefined ? { peer: true } : {}),
+  ...(item.kind === 'face' &&
+  item.face.subject.kind === 'conductor' &&
+  resting.has(item.face.subject.id)
+    ? { rests: true }
+    : {}),
   // The head of all changes no code: it has nothing to check and merge.
   ...(sizeOf(item, depth) === 'lead' && !(item.kind === 'face' && item.face.head)
     ? { gate: gateKey(item.key) }
@@ -329,11 +335,12 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const { moved } = props;
   // On a wide window terminals; on a phone the small cards, one under another.
   const base = useMemo<TileLayout>(() => {
+    const resting = new Set(props.orchestras.filter(atRest).map((one) => one.id));
     const drawn = groups.map((group) => ({
       id: group.id,
       // Beside terminals a row of small faces says nothing: they wait behind the button above.
       strip: (narrow ? group.resting.length : 0) + group.moreWork > 0,
-      items: group.items.map((item) => toLayout(item)),
+      items: group.items.map((item) => toLayout(item, resting)),
     }));
     return narrow
       ? {
@@ -345,7 +352,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           corner: { x: 0, y: 0 },
         }
       : layoutTiles(drawn, moved);
-  }, [groups, narrow, moved]);
+  }, [groups, narrow, moved, props.orchestras]);
   /** What the pointer holds and how far it took it. */
   const [dragged, setDragged] = useState<{ key: string; shift: Shift } | null>(null);
   const layout = useMemo(

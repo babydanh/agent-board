@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use pa_orchestra::contract::tidy::{Leftover, LeftoverState};
+use pa_orchestra::service::Member;
 use pa_orchestra::wire::JobState;
 use pa_orchestra::{Child, Made};
 
-use super::{Records, remove, survey};
+use super::{Records, crew, remove, survey};
 
 fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
@@ -163,5 +164,74 @@ async fn only_what_may_go_is_removed_with_its_branch() {
     // A second press finds nothing left to do.
     let again = remove(&repo.records, &done.removed).await;
     assert_eq!((again.removed.len(), again.kept.len()), (0, 2));
+    repo.end();
+}
+
+/// A worker whose own copy is the worktree `name`.
+fn member(repo: &Repo, folder: &Path, branch: &str) -> Member {
+    Member {
+        id: "o3".to_owned(),
+        name: "Web".to_owned(),
+        folder: folder.to_str().unwrap().to_owned(),
+        copy: Some((repo.root.to_str().unwrap().to_owned(), branch.to_owned())),
+        busy: None,
+    }
+}
+
+#[tokio::test]
+async fn a_worker_goes_only_when_it_is_done_merged_and_clean() {
+    let mut repo = Repo::new();
+    let mut found = Vec::new();
+    for name in [
+        "clean", "pages", "dirty", "unmerged", "other", "gone", "busy",
+    ] {
+        let folder = repo.tree(name, false);
+        let mut one = member(&repo, &folder, &format!("worktree-agent-{name}"));
+        match name {
+            "pages" => {
+                std::fs::create_dir(folder.join(".lavish")).unwrap();
+                std::fs::write(folder.join(".lavish/hai bản.html"), "a").unwrap();
+            }
+            "dirty" => std::fs::write(folder.join("new.txt"), "x").unwrap(),
+            "unmerged" => git(&folder, &["commit", "-qm", "more", "--allow-empty"]),
+            "other" => {
+                git(&folder, &["checkout", "-qb", "elsewhere"]);
+                git(&folder, &["commit", "-qm", "more", "--allow-empty"]);
+            }
+            // Its copy was cleaned up, its branch still holds what nobody has.
+            "gone" => {
+                git(&folder, &["commit", "-qm", "more", "--allow-empty"]);
+                let at = folder.to_str().unwrap();
+                git(&repo.root, &["worktree", "remove", at]);
+            }
+            "busy" => one.busy = Some("Đang làm"),
+            _ => {}
+        }
+        found.push(crew::keeps(&one).await.unwrap());
+    }
+    let said: Vec<_> = found.iter().map(Option::as_deref).collect();
+    let unmerged = Some("Còn commit chưa gộp");
+    assert_eq!(
+        said,
+        [
+            None,
+            None,
+            Some("1 file chưa commit"),
+            unmerged,
+            unmerged,
+            unmerged,
+            Some("Đang làm"),
+        ]
+    );
+    // One that works in the project's own folder.
+    let mut shared = member(&repo, &repo.root, "");
+    shared.copy = None;
+    assert_eq!(crew::keeps(&shared).await.unwrap(), None);
+    std::fs::write(repo.root.join("a.txt"), "x").unwrap();
+    let why = crew::keeps(&shared).await.unwrap();
+    assert_eq!(why.as_deref(), Some("1 file chưa commit"));
+    let outside = std::env::temp_dir();
+    shared.folder = outside.to_str().unwrap().to_owned();
+    assert!(crew::keeps(&shared).await.unwrap().is_some());
     repo.end();
 }

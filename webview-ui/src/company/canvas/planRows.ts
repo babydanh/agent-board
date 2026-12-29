@@ -15,6 +15,12 @@ export const reasonsOf = (preview: OrchestraRoutePreview): PlanReasons => ({
   ),
 });
 
+/** What the user chose for the parts of a plan, by job; what is left out is up to the app. */
+export interface PlanChoices {
+  machines: Record<string, string>;
+  models: Record<string, string>;
+}
+
 /** The waiting plan's cards say where each part would go, before the press. */
 export function withReasons(
   orchestras: readonly Orchestra[],

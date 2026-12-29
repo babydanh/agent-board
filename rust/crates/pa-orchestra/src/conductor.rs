@@ -16,9 +16,10 @@ use crate::wire::{
     Account, App, ChatBody, ChatItem, Engine, Habit, Job, JobState, LogKind, LogLine, Orchestra,
     OrchestraState, Plan, Role, Talk,
 };
-use crate::{habit, omp, permission, plan, prompt};
+use crate::{habit, lavish, omp, permission, plan, prompt};
 
 mod assign;
+mod at_desk;
 mod consent;
 mod memory;
 pub(crate) use memory::filtered;
@@ -37,6 +38,9 @@ pub use assign::{Work, heavy_waits};
 pub use places::hand_out;
 mod screen;
 mod seats;
+mod traced;
+pub(crate) use at_desk::place;
+pub(crate) use seats::places_held;
 pub use seats::{refuse_busy, seat};
 mod history;
 mod mail;
@@ -47,6 +51,8 @@ mod remote;
 pub use remote::{RemoteUpdate, TOOL_MARK};
 
 const MAX_JOBS: usize = 40;
+/// A program that rests this long has nothing left to take in.
+const HEARD_MS: i64 = 5_000;
 const MAX_MODEL_NAME: usize = 100;
 /// Bytes of a part's task shown on its card.
 const MAX_TASK: usize = 200;
@@ -78,6 +84,8 @@ const FORGOTTEN: &str = "Không mở lại được phiên cũ: phiên mới nà
     nói. Kiểm lại trước khi tin vào trí nhớ của nó.";
 const BUSY: &str = "Đang làm việc, đợi xong rồi đổi";
 const EMPTY_MESSAGE: &str = "Chưa có nội dung";
+/// A child nobody gave a title.
+const NAMELESS: &str = "Việc phụ";
 const NO_JOB: &str = "Không thấy việc này";
 const TOO_MANY: &str = "Đang chờ quá nhiều tin, thử lại sau";
 const ANSWERED: &str = "Câu hỏi này đã xong";
@@ -210,6 +218,10 @@ pub struct Saved {
     plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     habit: Option<Habit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pages: Vec<at_desk::Shown>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    given: Vec<u64>,
     /// What ended elsewhere and the conductor has not been told.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     news: Vec<String>,
@@ -293,8 +305,8 @@ pub struct Conductor {
     owners: HashMap<String, String>,
     /// Edits the conductor itself asked for, by tool use: its subagents' are not among them.
     own_edits: HashSet<String>,
-    /// Its own tool calls that have not come back.
-    own_calls: HashSet<String>,
+    /// The tool calls that have not come back, and what goes into the trace.
+    traced: traced::Traced,
     /// The newest of them and what came back.
     steps: VecDeque<LogLine>,
     /// Jobs that ended since the last start, and what the last start followed.
@@ -324,7 +336,7 @@ pub struct Conductor {
     consent: consent::Consent,
     places: places::Places,
     news: news::News,
-    /// A place is free for its program.
+    /// A place is free for its program; only a worker needs one.
     may_spawn: bool,
     /// A worker's own worktree: the repository it is of, and its branch.
     tree: Option<Worktree>,
@@ -350,6 +362,10 @@ pub struct Conductor {
     held: Vec<crate::wire::Ask>,
     /// The habit that waits for the user's yes.
     habit: Option<Habit>,
+    /// Pages it made for the user to look at.
+    pages: Vec<at_desk::Shown>,
+    /// Where in the talk others gave it work: no words of the user.
+    given: Vec<u64>,
     /// What is to be sent back to the program once its turn ends.
     send_back: Option<String>,
     /// Plans sent back in a row.
@@ -397,6 +413,8 @@ impl Conductor {
             model: None,
             talk: Vec::new(),
             habit: None,
+            pages: Vec::new(),
+            given: Vec::new(),
             mode: None,
             plan: None,
             news: Vec::new(),
@@ -848,10 +866,12 @@ impl Conductor {
             chat: saved.chat.into(),
             talk: saved.talk,
             habit: saved.habit,
+            pages: saved.pages,
+            given: saved.given,
             asks: VecDeque::new(),
             owners: HashMap::new(),
             own_edits: HashSet::new(),
-            own_calls: HashSet::new(),
+            traced: traced::Traced::default(),
             steps: VecDeque::new(),
             ended: Vec::new(),
             follows: Vec::new(),
@@ -923,6 +943,8 @@ impl Conductor {
             mode: self.mode.clone(),
             plan: self.consent.pending().cloned(),
             habit: self.habit.clone(),
+            pages: self.pages.clone(),
+            given: self.given.clone(),
             news: self.news.waiting.clone(),
             tools: self.tools.clone(),
             lead: self.is_lead(),
@@ -1171,7 +1193,7 @@ impl Conductor {
             tools: self.tools.clone(),
             rules: self.rules.clone(),
             asleep: self.asleep(),
-            queued: self.process.is_none() && !self.queued.is_empty(),
+            queued: self.is_worker() && self.process.is_none() && !self.queued.is_empty(),
             screen: self.is_shown(),
             context: self.context,
             ask: self.ask_of(None).or_else(|| self.held.first().cloned()),
@@ -1387,7 +1409,7 @@ impl Conductor {
             }
             None => {
                 self.queued.push(line);
-                if self.may_spawn {
+                if self.may_start() {
                     self.spawn()
                 } else {
                     self.touch();
@@ -1440,8 +1462,13 @@ impl Conductor {
         self.held.iter().chain(live).cloned().collect()
     }
 
-    /// Keeps the open questions, before the app closes and their program goes.
+    /// Keeps the open questions and what the program has not heard yet, before the app closes and
+    /// their program goes.
     pub fn hold_questions(&mut self) {
+        self.queued = self.undelivered();
+        if let Some(process) = &mut self.process {
+            process.unconfirmed.clear();
+        }
         self.held = self.waiting_questions();
         self.asks.clear();
     }
@@ -1588,7 +1615,7 @@ impl Conductor {
         self.asks.clear();
         self.owners.clear();
         self.own_edits.clear();
-        self.own_calls.clear();
+        self.trace_cut_off(now);
         self.places.release();
         let planned = self.consent.pending().is_some();
         for at in 0..self.jobs.len() {
@@ -1612,6 +1639,7 @@ impl Conductor {
 
     /// Time passes: closes a process idle for `idle_ms`, and stops one that does not leave.
     pub fn tick(&mut self, now: i64, idle_ms: i64) -> Vec<Effect> {
+        self.believe_heard(now);
         // Written into a turn under way, it is read only in the next one.
         if self.news.due(now) && !self.mid_turn() {
             return self.tell_news();
@@ -1642,6 +1670,21 @@ impl Conductor {
         // Nobody typed there for long: the next press opens it again.
         self.screen = false;
         self.close(now)
+    }
+
+    /// Not every program says that it took a message in. One that has rested since its turn has it,
+    /// else it would be at work with it; told again by the next app it would be done twice. What is
+    /// for a screen waits there for the prompt, and is followed one by one.
+    fn believe_heard(&mut self, now: i64) {
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        let rests = !process.busy && now - process.since >= HEARD_MS;
+        if rests && process.shown == screen::Shown::Hidden && !process.unconfirmed.is_empty() {
+            process.unconfirmed.clear();
+            self.news.heard();
+            self.changed();
+        }
     }
 
     fn close(&mut self, now: i64) -> Vec<Effect> {
@@ -1778,14 +1821,35 @@ impl Conductor {
         }
     }
 
+    /// The program has the first `count` messages written to it, or all when it does not count. A
+    /// screen starts a turn also for what the user types there: it tells of each message itself.
+    fn confirm(&mut self, count: Option<u64>) {
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        let Some(count) = count else {
+            if process.shown == screen::Shown::Hidden {
+                process.unconfirmed.clear();
+                self.news.heard();
+                self.changed();
+            }
+            return;
+        };
+        let most = process.unconfirmed.len();
+        let count = usize::try_from(count).map_or(most, |count| count.min(most));
+        for line in process.unconfirmed.drain(..count) {
+            self.news.heard_in(&line);
+        }
+        if count > 0 {
+            self.changed();
+        }
+    }
+
     fn on_init(&mut self, event: &Value) {
         if let Some(process) = &mut self.process {
             process.busy = true;
-            process.unconfirmed.clear();
         }
-        if self.news.heard() {
-            self.changed();
-        }
+        self.confirm(event["heard"].as_u64());
         if std::mem::take(&mut self.taken) {
             self.changed();
         }
@@ -1806,11 +1870,7 @@ impl Conductor {
 
     fn on_started(&mut self, event: &Value, now: i64) {
         let title = job::title_of(event["description"].as_str().unwrap_or(""));
-        let title = if title.is_empty() {
-            "Việc phụ"
-        } else {
-            &title
-        };
+        let title = if title.is_empty() { NAMELESS } else { &title };
         let task = event["task_id"].as_str();
         let planned = |job: &Entry| job.wire.state == JobState::Wait && job.wire.title == title;
         if !self.ended.is_empty() {
@@ -1944,16 +2004,13 @@ impl Conductor {
         if matches!(name, "Agent" | "Task") {
             return;
         }
-        if let Some(id) = block["id"].as_str()
-            && self.own_calls.len() < MAX_OWNERS
-        {
-            self.own_calls.insert(id.to_owned());
-        }
-        self.step(LogKind::Tool, &job::tool_line(name, &block["input"]), now);
+        let trace = self.trace_call(block, None, now);
+        let line = job::tool_line(name, &block["input"]);
+        self.step(LogKind::Tool, &line, now, trace);
     }
 
     /// Keeps one step, its long output cut to the first lines.
-    fn step(&mut self, kind: LogKind, text: &str, now: i64) {
+    fn step(&mut self, kind: LogKind, text: &str, now: i64, trace: Option<String>) {
         let mut lines = text.trim().lines();
         let kept: Vec<&str> = lines.by_ref().take(STEP_LINES).collect();
         if kept.is_empty() {
@@ -1974,6 +2031,7 @@ impl Conductor {
             at: now,
             kind,
             text,
+            trace,
         });
         self.touch();
     }
@@ -1981,6 +2039,9 @@ impl Conductor {
     fn on_words(&mut self, text: &str, now: i64) {
         let (shown, planned) = plan::take(text);
         let (shown, habit) = habit::take(&shown);
+        let (shown, pages) = lavish::take(&shown);
+        let titles: Vec<String> = pages.iter().map(|page| page.title.clone()).collect();
+        self.show_pages(pages, now);
         if habit.is_some() {
             self.habit = habit;
             self.changed();
@@ -1991,9 +2052,13 @@ impl Conductor {
             self.sent_back += 1;
             self.send_back = Some(UNREADABLE.to_owned());
         }
-        let shown = shown.trim();
+        // A turn of nothing but a page has said something too.
+        let shown = match shown.trim() {
+            "" => titles.join(", "),
+            shown => shown.to_owned(),
+        };
         if !shown.is_empty() {
-            let text = clip(shown, MAX_CHAT_BYTES);
+            let text = clip(&shown, MAX_CHAT_BYTES);
             self.say(ChatBody::Text { text }, now);
         }
     }
@@ -2040,6 +2105,9 @@ impl Conductor {
             {
                 self.owners.insert(id.to_owned(), parent.to_owned());
             }
+            let trace = (block["type"] == "tool_use")
+                .then(|| self.trace_call(block, Some((event, at)), now))
+                .flatten();
             let Some(at) = at else { continue };
             if let Some(model) = event["message"]["model"].as_str() {
                 self.jobs[at]
@@ -2054,7 +2122,7 @@ impl Conductor {
                 Some("tool_use") => {
                     let name = block["name"].as_str().unwrap_or("?");
                     let line = job::tool_line(name, &block["input"]);
-                    self.jobs[at].log(LogKind::Tool, &line, now);
+                    self.jobs[at].log_traced(LogKind::Tool, &line, now, trace);
                 }
                 _ => {}
             }
@@ -2070,8 +2138,12 @@ impl Conductor {
             };
             self.owners.remove(id);
             self.own_edits.remove(id);
-            if self.own_calls.remove(id) {
-                self.step(LogKind::Result, &job::result_text(&block["content"]), now);
+            let call = self.traced.take(id);
+            let own = call.as_ref().is_some_and(|call| call.own);
+            let trace = call.map(|call| self.trace_result(call, event, block, now));
+            if own {
+                let text = job::result_text(&block["content"]);
+                self.step(LogKind::Result, &text, now, trace.clone());
             }
             if block["is_error"] == true {
                 self.places.failed(id);
@@ -2088,7 +2160,7 @@ impl Conductor {
             }
             if let Some(at) = owner {
                 let text = job::result_text(&block["content"]);
-                self.jobs[at].log(LogKind::Result, &text, now);
+                self.jobs[at].log_traced(LogKind::Result, &text, now, trace);
                 self.touch();
             }
             if let Some(at) = self.job_named(None, Some(id))
@@ -2138,10 +2210,10 @@ impl Conductor {
         if permission::destroys(request) {
             return self.write(question::deny(request_id, DESTROYS));
         }
-        let needs_user = if self.consent.asks() {
-            permission::needs_user(request)
-        } else {
+        let needs_user = if self.consent.full_rights() {
             permission::needs_user_even_so(request)
+        } else {
+            permission::needs_user(request)
         };
         if !self.watch.stuck && !needs_user {
             return self.write(question::allow(request_id, &request["input"]));

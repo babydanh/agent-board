@@ -4,9 +4,10 @@ import { useState } from 'react';
 
 import type { CommandResult } from '../../orchestra/client.js';
 import { useClient } from '../../orchestra/hooks.js';
+import type { DeskEntry } from './deskQueue.js';
 import type { Need } from './needs.js';
 
-export function PushAsk({ item, push }: { item: Need; push: NonNullable<Need['push']> }) {
+export function PushAsk({ item, push }: { item: Need; push: NonNullable<DeskEntry['push']> }) {
   const client = useClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

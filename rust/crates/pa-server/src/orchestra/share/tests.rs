@@ -95,6 +95,7 @@ fn a_viewer_reads_only_what_was_chosen_for_them() {
         at: 1,
         kind: pa_orchestra::wire::LogKind::Tool,
         text: "cat C:/Users/An/.env".to_owned(),
+        trace: None,
     }];
     orchestra.apps = vec![pa_orchestra::wire::App {
         name: "Web".to_owned(),

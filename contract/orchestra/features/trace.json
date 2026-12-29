@@ -1,0 +1,41 @@
+{
+  "requests": {
+    "trace.list": {
+      "params": {
+        "id": "o1",
+        "owner": "o3",
+        "words": "cargo",
+        "failed": true
+      },
+      "reply": {
+        "items": [
+          {
+            "id": "o3:1798364086079-4",
+            "at": 1798364086079,
+            "owner": "o3",
+            "who": "Web",
+            "job": "Sửa giá",
+            "tool": "Bash",
+            "what": "cargo test -p shop",
+            "folder": "C:/work/shop",
+            "exit": 101,
+            "failed": true,
+            "ms": 5321,
+            "lines": 212
+          }
+        ],
+        "next": "o3:1798364086079-4"
+      }
+    },
+    "trace.read": {
+      "params": {
+        "id": "o3:1798364086079-4"
+      },
+      "reply": {
+        "output": "running 3 tests\n… bỏ 120 KB …\nerror: test failed",
+        "cut": 122880
+      }
+    }
+  },
+  "topics": {}
+}

@@ -138,9 +138,10 @@ function Session({ defaults, change, machines }: SessionProps) {
             value={engine}
             onChange={(value) => {
               // A model or account of the other program means nothing to this one.
-              const { askPlan, keepAwake, mode } = defaults;
+              const { askPlan, fullRights, keepAwake, mode } = defaults;
               const next = value === 'omp' ? 'omp' : 'claude';
-              if (next !== engine) void change({ askPlan, keepAwake, mode, engine: next });
+              if (next !== engine)
+                void change({ askPlan, fullRights, keepAwake, mode, engine: next });
             }}
           />
         </div>
@@ -232,7 +233,7 @@ function Limits() {
   );
 }
 
-/** Conductors at once and the memory to keep free. Last, being what the mock-up does not have. */
+/** Workers at once and the memory to keep free. Last, being what the mock-up does not have. */
 function Light() {
   const route = useRoute();
   if (!route?.limits) return null;
@@ -241,8 +242,8 @@ function Light() {
     <section>
       <h3>Giữ máy nhà nhẹ</h3>
       <Stepper
-        name="Nhạc trưởng cùng lúc"
-        on="nhạc trưởng"
+        name="Thợ cùng lúc"
+        on="thợ"
         value={limits.conductors}
         min={1}
         max={MAX_CONDUCTORS_AT_ONCE}
@@ -260,7 +261,11 @@ function Light() {
   );
 }
 
-function Switches({
+/** What asks also with full rights on. */
+const STILL_ASKS =
+  'Lệnh nào cũng chạy ngay. Vẫn hỏi: đẩy lên nhánh chung, gộp trên GitHub, deploy, publish, đọc file bí mật.';
+
+export function Switches({
   defaults,
   change,
   notify,
@@ -275,9 +280,15 @@ function Switches({
   return (
     <section>
       <Toggle
-        label="Hỏi trước khi làm"
+        label="Hỏi trước khi chạy kế hoạch"
         on={defaults.askPlan}
         onChange={(askPlan) => void change({ ...defaults, askPlan })}
+      />
+      <Toggle
+        label="Toàn quyền"
+        note={STILL_ASKS}
+        on={defaults.fullRights ?? true}
+        onChange={(fullRights) => void change({ ...defaults, fullRights })}
       />
       <Toggle label="Báo khi xong hoặc hỏng" on={notify} onChange={(on) => void tell(on)} />
       <Toggle

@@ -1,19 +1,17 @@
-/** What the conductors wait on the user for. */
+/** What the app may answer for the user, what is one question, and the branches that wait. */
 
 import type { Orchestra, OrchestraAsk, OrchestraJob } from '../../../../core/src/orchestra.js';
+import type { DeskEntry } from './deskQueue.js';
 
+/** Who waits, and for what. */
 export interface Need {
   orchestraId: string;
-  /** The job that asks; without it, the conductor itself. */
-  jobId?: string;
-  /** Its project, then who waits. */
   who: string;
   ask: OrchestraAsk;
-  /** Not a question of a program: the branches this job may push once the user agrees. */
-  push?: { jobId: string; branch: string };
-  /** Others who asked the very same thing: one answer goes to all of them. */
-  also?: Need[];
 }
+
+/** What is asked, wherever it stands. */
+type Asked = Pick<DeskEntry, 'text' | 'detail' | 'options' | 'multi' | 'plain'> & { kind: string };
 
 /** What is never answered for the user: pushing, deploying, merging, deleting, secrets, money, scope. */
 const NEVER_FOR_THE_USER =
@@ -21,7 +19,7 @@ const NEVER_FOR_THE_USER =
 const SUGGESTED = /\((đề xuất|recommended)\)/i;
 
 /** Whether any word the user would read about it names one of those things. */
-function risky(ask: OrchestraAsk): boolean {
+function risky(ask: Asked): boolean {
   const words = ask.options.flatMap((option) => [option.label, option.hint ?? '']);
   return [ask.text, ask.detail ?? '', ...words].some((text) =>
     NEVER_FOR_THE_USER.test(text.normalize('NFC')),
@@ -29,49 +27,30 @@ function risky(ask: OrchestraAsk): boolean {
 }
 
 /** The choice marked as suggested, when the app may take it for the user. */
-export function asSuggested(ask: OrchestraAsk): string | undefined {
+export function asSuggested(ask: Asked): string | undefined {
   // A question not marked as plain stays with the user, whatever its words are.
   if (ask.kind !== 'question' || !ask.plain || ask.multi || risky(ask)) return undefined;
   return ask.options.find((option) => SUGGESTED.test(option.label))?.value;
 }
 
 /** Questions that read and explain the same, as one. A permission stays by itself. */
-export function sameAsked(needs: readonly Need[]): Need[] {
-  const byWords = new Map<string, Need>();
-  return needs.flatMap((need) => {
-    const { kind, text, detail, multi, options } = need.ask;
+export function sameAsked(entries: readonly DeskEntry[]): DeskEntry[] {
+  const byWords = new Map<string, DeskEntry>();
+  return entries.flatMap((entry) => {
+    const { kind, text, detail, multi, options, later, askedBack } = entry;
     // Each of those is answered one by one.
-    if (kind !== 'question' || risky(need.ask)) return [need];
+    if (kind !== 'question' || askedBack || risky(entry)) return [entry];
     const told = options.map((option) => [option.value, option.hint]);
-    const key = JSON.stringify([text, detail, multi, told]);
+    const key = JSON.stringify([text, detail, multi, told, later === true]);
     const first = byWords.get(key);
     if (first) {
-      (first.also ??= []).push(need);
+      (first.also ??= []).push(entry);
       return [];
     }
-    const own = { ...need };
+    const own = { ...entry };
     byWords.set(key, own);
     return [own];
   });
-}
-
-/** What waits, a project at a time, in the order it came. */
-export function byProject(needs: readonly Need[]): { project: string; items: Need[] }[] {
-  const groups = new Map<string, Need[]>();
-  for (const need of needs) {
-    const project = need.who.split(' › ')[0];
-    groups.set(project, [...(groups.get(project) ?? []), need]);
-  }
-  return [...groups].map(([project, items]) => ({ project, items }));
-}
-
-/** The job that may not push yet, as a question; one handed on is asked for where it runs. */
-function pushOf(conductors: readonly Orchestra[], job: OrchestraJob) {
-  const branch = job.consent;
-  if (branch === undefined) return undefined;
-  const worker = job.to === undefined ? undefined : conductors.find((one) => one.id === job.to);
-  if (worker?.jobs.some((one) => one.consent === branch)) return undefined;
-  return { ask: pushAsk(job.id, branch), push: { jobId: job.id, branch } };
 }
 
 /** The question whether a job may push these branches. */
@@ -86,17 +65,35 @@ export function pushAsk(jobId: string, branch: string): OrchestraAsk {
   };
 }
 
-export function needsYou(conductors: readonly Orchestra[]): Need[] {
-  const byId = new Map(conductors.map((one) => [one.id, one]));
+/** Whether this job, or the one it was handed to, may not push yet: it is asked for once. */
+function waitsToPush(conductors: readonly Orchestra[], job: OrchestraJob): boolean {
+  if (job.consent === undefined) return false;
+  const worker = job.to === undefined ? undefined : conductors.find((one) => one.id === job.to);
+  return !worker?.jobs.some((one) => one.consent === job.consent);
+}
+
+/** The branches that wait to be pushed. The server's list has none: no program asks for them. */
+export function pushesOf(conductors: readonly Orchestra[]): DeskEntry[] {
   return conductors.flatMap((one) => {
-    const project = one.role === 'worker' ? byId.get(one.parent ?? '')?.name : undefined;
-    const name = [project, one.name].filter(Boolean).join(' › ');
-    const own = one.ask ? [{ orchestraId: one.id, who: name, ask: one.ask }] : [];
-    const jobs = one.jobs.flatMap((job) => {
-      const asked = job.ask ? { ask: job.ask } : pushOf(conductors, job);
-      const who = `${name} › ${job.title}`;
-      return asked ? [{ orchestraId: one.id, jobId: job.id, who, ...asked }] : [];
-    });
-    return [...own, ...jobs];
+    const above = one.role === 'worker' && conductors.find((other) => other.id === one.parent);
+    return one.jobs
+      .filter((job) => waitsToPush(conductors, job))
+      .map((job): DeskEntry => {
+        const branch = job.consent!;
+        return {
+          ...pushAsk(job.id, branch),
+          kind: 'permission',
+          owner: one.id,
+          who: above ? `${one.name} › ${job.title}` : job.title,
+          project: above ? above.name : one.name,
+          jobId: job.id,
+          since: job.startedAt ?? 0,
+          options: [
+            { value: 'allow', label: 'Cho đẩy' },
+            { value: 'stop', label: 'Dừng việc' },
+          ],
+          push: { jobId: job.id, branch },
+        };
+      });
   });
 }

@@ -17,9 +17,9 @@ async fn the_defaults_are_read_written_and_checked() {
     let lab = Lab::new().await;
     let mut ws = lab.with_conductor().await;
     let first = call(&mut ws, "a", "defaults.read", json!({})).await;
-    assert_eq!(first["data"], json!({ "askPlan": true, "keepAwake": true }));
-    let chosen =
-        json!({ "engine": "claude", "model": "sonnet", "askPlan": false, "keepAwake": true });
+    let start = json!({ "askPlan": true, "fullRights": true, "keepAwake": true });
+    assert_eq!(first["data"], start);
+    let chosen = json!({ "engine": "claude", "model": "sonnet", "askPlan": false, "fullRights": false, "keepAwake": true });
     let written = call(&mut ws, "b", "defaults.write", chosen.clone()).await;
     assert_eq!(written["type"], "ack", "{written}");
     let bad = json!({ "model": "--help", "askPlan": true, "keepAwake": true });

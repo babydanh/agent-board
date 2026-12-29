@@ -163,6 +163,19 @@ fn a_cleared_conversation_is_followed_into_its_new_file() {
     assert_eq!(kinds(&follower.look(PID)), ["system:init", "screen:typed"]);
 }
 
+#[test]
+fn a_result_comes_with_all_the_file_says_of_it() {
+    let lab = Lab::new("result");
+    lab.note("s1", "busy");
+    let mut follower = lab.follower(false);
+    follower.look(PID);
+    let more = json!({ "stdout": "nhiều hơn", "persistedOutputPath": "/x" });
+    let entry = json!({ "type": "user", "toolUseResult": more, "message": { "role": "user",
+        "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "đầu" }] } });
+    lab.put("s1", &entry);
+    assert_eq!(follower.look(PID)[0]["tool_use_result"], more);
+}
+
 #[derive(Default)]
 struct Fake {
     written: Mutex<String>,
@@ -229,4 +242,15 @@ async fn the_app_types_only_when_the_user_does_not_and_its_text_is_not_the_users
     let heard = kinds(&heard.lock().unwrap());
     assert!(!heard.contains(&"screen:typed".to_owned()), "{heard:?}");
     assert_eq!(heard.last().unwrap(), "exited");
+}
+
+/// Words of an agent may come back to a terminal in an answer: none of them is a key.
+#[test]
+fn nothing_typed_for_the_user_leaves_the_quote() {
+    let words = "Đẹp không?\u{1b}[201~\u{15}!lệnh\r\nhai\tba\u{9b}x";
+    let typed = super::pasted(words);
+    assert_eq!(
+        typed,
+        "\u{1b}[200~Đẹp không?[201~!lệnh\nhai\tbax\u{1b}[201~"
+    );
 }

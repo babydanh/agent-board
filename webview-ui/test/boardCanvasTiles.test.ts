@@ -312,9 +312,31 @@ describe('what a terminal shows', () => {
       cmd(head, true, false, true),
       cmd(conductor({ role: 'lead' }), true),
       cmd(conductor({ screen: true }), true),
-      cmd(conductor({ role: 'worker', parent: 'o9', screen: true }), true),
     ];
     for (const one of drawn) expect(one).not.toContain('cmd của');
+  });
+  it('TC-SCREEN-04 opens the cmd of a worker with a button, and shows its log until then', () => {
+    const worker = (over: Partial<Orchestra> = {}) =>
+      conductor({ role: 'worker', parent: 'o9', ...over });
+    const at = (one: Orchestra, live = false) => show(one, undefined, false, false, false, live);
+    const html = at(worker());
+    expect(html).toContain('>Mở cmd</button>');
+    expect(html).not.toContain('xong lượt');
+    expect(html).toContain('Sửa giỏ hàng');
+    // Writing to it does not open it.
+    expect(at(worker(), true)).toContain('aria-label="Nhắn Bán hàng"');
+    expect(at(worker({ state: 'running' }))).toContain('title="Mở khi xong lượt"');
+    const open = at(worker({ screen: true }), true);
+    expect(open).toContain('cmd của Bán hàng');
+    expect(open).toContain('>Đóng cmd</button>');
+    expect(at(worker({ screen: true }))).not.toContain('cmd của');
+    const without = [
+      at(conductor({ role: 'lead' })),
+      show(conductor(), 'j1'),
+      show(worker(), undefined, true),
+      at(worker({ engine: 'omp' })),
+    ];
+    for (const one of without) expect(one).not.toContain('Mở cmd');
   });
   it('TC-SCREEN-03 says that Claude Code asks there when one looks elsewhere', () => {
     const asking = conductor({ role: 'lead', screen: true, state: 'asking' });
@@ -361,13 +383,32 @@ describe('what a terminal shows', () => {
       { id: 'c5', at: 5, kind: 'text' as const, text: 'Repo sạch' },
     ];
     const html = show(conductor({ chat, steps, jobs: [], state: 'running', context: 23_400 }));
-    const at = ['Xem repo', '● git status', 'sạch', 'Repo sạch', 'Đang làm…'].map((said) =>
+    const at = ['Xem repo', '$ git status', 'sạch', 'Repo sạch', 'Đang làm…'].map((said) =>
       html.indexOf(said),
     );
     expect(at).not.toContain(-1);
     expect(at).toEqual([...at].sort((a, b) => a - b));
     expect(html).toContain('23k token');
     expect(show(conductor())).not.toContain('Đang làm…');
+  });
+  it('TC-TRACE-15 opens the whole output of a step where lines were left out', () => {
+    const call = { seq: 3, at: 3, kind: 'tool' as const, text: 'cargo test', trace: 't1' };
+    const back = { seq: 4, at: 4, kind: 'result' as const, text: 'Exit code 101\na\n… +19 dòng' };
+    const steps = (trace?: string) => [call, { ...back, ...(trace && { trace }) }];
+    const at = (trace?: string, readOnly = false) =>
+      show(conductor({ steps: steps(trace), jobs: [] }), undefined, readOnly);
+    const html = at('t1');
+    expect(html).toContain('$ cargo test');
+    expect(html).toContain('aria-expanded="false">… +19 dòng</button>');
+    expect(html).toContain('mã thoát 101');
+    expect(html).not.toContain('Exit code');
+    // Old lines have nothing to open, and a shared link may not ask.
+    for (const plain of [at(), at('t1', true)]) {
+      expect(plain).toContain('… +19 dòng');
+      expect(plain).not.toContain('+19 dòng</button>');
+    }
+    const other = { ...call, text: 'Read gia.ts' };
+    expect(show(conductor({ steps: [other], jobs: [] }))).toContain('● Read gia.ts');
   });
   it('is what a child prints, where it runs and what it changed', () => {
     const changes = { added: 51, removed: 12, files: 4, at: 1, stale: false };
@@ -405,6 +446,28 @@ describe('what a terminal shows', () => {
     expect(html).not.toContain('Đọc gia.ts');
     expect(html).not.toContain('Cho đẩy');
     expect(html).toContain('data-asks="true"');
+  });
+  it('TC-REACH-01 keeps the box to write in below what it asks', () => {
+    const ask = {
+      id: 'q1',
+      kind: 'question' as const,
+      text: 'Chọn màu nào?',
+      options: [{ value: 'a', label: 'Đỏ' }],
+      multi: false,
+    };
+    const html = show(conductor({ state: 'asking', ask }));
+    expect(html).toContain('Chọn màu nào?');
+    expect(html).toContain('aria-label="Nhắn Bán hàng"');
+    expect(html).not.toMatch(/aria-label="Nhắn Bán hàng"[^>]*(disabled|readonly)/i);
+  });
+  it('TC-REACH-02 says that words sent mid-turn were received, until it goes on after them', () => {
+    const chat = [{ id: 'c7', at: 7, kind: 'user' as const, text: 'Đổi sang màu đỏ' }];
+    const step = (seq: number) => [{ seq, at: seq, kind: 'tool' as const, text: 'git status' }];
+    const at = (over: Partial<Orchestra>) => show(conductor({ chat, jobs: [], ...over }));
+    expect(at({ state: 'running', steps: step(3) })).toContain('Đã nhận');
+    expect(at({ state: 'asking', steps: step(3) })).toContain('Đã nhận');
+    expect(at({ state: 'running', steps: step(9) })).not.toContain('Đã nhận');
+    expect(at({ state: 'idle' })).not.toContain('Đã nhận');
   });
   it('takes no words on a shared link', () => {
     expect(show(conductor(), undefined, true)).not.toContain('<input');

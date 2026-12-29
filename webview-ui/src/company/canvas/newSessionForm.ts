@@ -91,6 +91,7 @@ export function remembered(form: SessionForm, before: OrchestraDefaults): Orches
   const { engine, model, account, mode } = form;
   return {
     askPlan: before.askPlan,
+    fullRights: before.fullRights,
     keepAwake: before.keepAwake,
     engine,
     ...(model === '' ? {} : { model }),

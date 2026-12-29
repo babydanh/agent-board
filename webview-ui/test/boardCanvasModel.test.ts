@@ -600,8 +600,8 @@ describe('buildCanvas', () => {
     });
   });
 
-  it('says that a conductor waits for a place', () => {
-    const conductors = [
+  it('TC-REACH-04 says that a worker waits for a place, and never that a conductor does', () => {
+    const at = (role?: 'worker') => [
       {
         id: 'o',
         name: 'Hoa Mi',
@@ -609,12 +609,17 @@ describe('buildCanvas', () => {
         look: 0,
         state: 'running',
         queued: true,
+        role,
         jobs: [],
         chat: [],
       },
-    ] as unknown as Orchestra[];
-    const first = build({ conductors })[0]?.items[0];
-    expect(first?.kind === 'face' && first.face.stateLabel).toBe('đợi chỗ');
+    ];
+    const label = (role?: 'worker') => {
+      const first = build({ conductors: at(role) as unknown as Orchestra[] })[0]?.items[0];
+      return first?.kind === 'face' ? first.face.stateLabel : undefined;
+    };
+    expect(label('worker')).toBe('đợi chỗ');
+    expect(label()).toBe('đang chạy');
   });
 
   it('puts the project whose plan waits first, the one the fit frames', () => {

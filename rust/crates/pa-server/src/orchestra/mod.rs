@@ -17,6 +17,7 @@ mod board;
 mod changes;
 mod cleanup;
 mod defaults;
+mod desk;
 mod desktop;
 mod engines;
 mod habit;
@@ -26,12 +27,14 @@ mod machines;
 mod mailbox;
 mod notes;
 mod omp;
+mod pages;
 mod relay;
 mod routines;
 mod sessions;
 mod share;
 mod terminal;
 mod tools;
+mod trace;
 mod tree;
 mod usage;
 mod voice;
@@ -68,12 +71,13 @@ use crate::auth;
 use crate::discovery::{SERVER_JSON_DIR, random_uuid};
 
 /// Every feature. One that is not built yet refuses with "Chưa có"; a lane fills in its own file.
-const FEATURES: [Spec; 20] = [
+const FEATURES: [Spec; 22] = [
     accounts::SPEC,
     changes::SPEC,
     defaults::SPEC,
     cleanup::SPEC,
     tree::SPEC,
+    desk::SPEC,
     desktop::SPEC,
     engines::SPEC,
     habit::SPEC,
@@ -87,6 +91,7 @@ const FEATURES: [Spec; 20] = [
     share::SPEC,
     terminal::SPEC,
     tools::SPEC,
+    trace::SPEC,
     usage::SPEC,
     voice::SPEC,
 ];
@@ -103,7 +108,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// How long an idle Claude process stays, so a quick follow-up does not wait for a new start.
 const IDLE: Duration = Duration::from_mins(10);
 /// No inline script; inline style attributes place the nodes of the canvas.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// What the server starts from.
 #[derive(Debug, Clone)]
@@ -257,6 +262,8 @@ pub async fn serve(config: Config) -> io::Result<Running> {
     let router = Router::new()
         .route("/api/health", get(health))
         .route("/ws/orchestra", get(socket::route))
+        .route(pages::ROUTE, get(pages::route))
+        .route(pages::ALONE, get(pages::alone))
         .merge(pages)
         .layer(middleware::from_fn_with_state(Arc::clone(&shared), guard))
         .with_state(shared)
@@ -318,13 +325,14 @@ fn text<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
 /// Every answer: only under a loopback name (DNS rebinding), with the page's policy.
 async fn guard(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
     let host = auth::normalize_hostname(text(request.headers(), &header::HOST));
+    let policy = pages::policy(request.uri().path(), POLICY);
     let mut response = if host.is_some_and(|name| shared.hosts.contains(&name)) {
         next.run(request).await
     } else {
         StatusCode::FORBIDDEN.into_response()
     };
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, POLICY),
+        (header::CONTENT_SECURITY_POLICY, policy),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ] {

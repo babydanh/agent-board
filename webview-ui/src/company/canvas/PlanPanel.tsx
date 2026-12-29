@@ -7,7 +7,14 @@ import { useEffect, useState } from 'react';
 
 import type { Orchestra, OrchestraRoutePreview } from '../../../../core/src/orchestra.js';
 import type { Command, OrchestraClient } from '../../orchestra/client.js';
-import { covers, type PlanReasons, pressedMachines, previewKey, reasonsOf } from './planRows.js';
+import {
+  covers,
+  type PlanChoices,
+  type PlanReasons,
+  pressedMachines,
+  previewKey,
+  reasonsOf,
+} from './planRows.js';
 import { PlanView } from './PlanView.js';
 import { useRoute } from './route.js';
 
@@ -17,11 +24,19 @@ interface Props {
   onClose: () => void;
   /** Told what the server answered, for the cards on the canvas. */
   onReasons: (why: PlanReasons) => void;
+  /** What was chosen for this plan before, and where it is kept. */
+  choices?: PlanChoices;
+  onChoices?: (choices: PlanChoices) => void;
 }
 
 /** The preview for the choices made so far; asked again when the plan or a choice changes. */
-function usePreview(client: OrchestraClient, id: string, plan: string) {
-  const [chosen, setChosen] = useState<Record<string, string>>({});
+function usePreview(
+  client: OrchestraClient,
+  id: string,
+  plan: string,
+  before: Record<string, string> = {},
+) {
+  const [chosen, setChosen] = useState(before);
   // Counts the asks after a refused press: the machines have changed.
   const [again, setAgain] = useState(0);
   const asked = `${plan} ${again} ${JSON.stringify(chosen)}`;
@@ -61,18 +76,25 @@ function usePreview(client: OrchestraClient, id: string, plan: string) {
 const picked = (models: Record<string, string>) =>
   Object.fromEntries(Object.entries(models).filter(([, model]) => model !== ''));
 
-export function PlanPanel({ client, orchestra, onClose, onReasons }: Props) {
+export function PlanPanel(props: Props) {
+  const { client, orchestra, onClose, onReasons, choices, onChoices } = props;
   const plan = orchestra.plan!;
   // A part taken out leaves the same plan: the parts that are left are what was asked about.
   // Nor does it outlive a change of where work runs or of a machine's switch.
   const route = useRoute();
   const where = `${route?.mode} ${JSON.stringify(route?.slots)}`;
   const asked = previewKey(plan, where, client.getState().connection);
-  const { preview, error, chosen, fresh, move, refresh } = usePreview(client, orchestra.id, asked);
+  const { preview, error, chosen, fresh, move, refresh } = usePreview(
+    client,
+    orchestra.id,
+    asked,
+    choices?.machines,
+  );
   useEffect(() => {
     if (preview) onReasons(reasonsOf(preview));
   }, [preview, onReasons]);
-  const [models, setModels] = useState<Record<string, string>>({});
+  const [models, setModels] = useState(choices?.models ?? {});
+  useEffect(() => onChoices?.({ machines: chosen, models }), [chosen, models, onChoices]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
 

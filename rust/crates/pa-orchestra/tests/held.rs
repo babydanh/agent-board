@@ -88,3 +88,25 @@ fn a_question_may_be_answered_in_the_users_own_words() {
     let told = written(&c.answer(&id, &["tên cũ".to_owned()]).unwrap());
     assert!(told.contains("tên cũ"), "{told}");
 }
+
+/// Some programs never say that they took a message in: a turn that is over says it for them.
+#[test]
+fn what_a_program_at_rest_was_told_is_not_told_again_by_the_next_app() {
+    let mut c = Conductor::new("o1", "Web", "/tmp/x", 0);
+    let effects = c.send("Một", None, 1).unwrap();
+    let Some(Effect::Spawn { generation, .. }) = effects.first() else {
+        panic!("{effects:?}")
+    };
+    let generation = *generation;
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+    let over = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" });
+    feed(&mut c, generation, &init);
+    feed(&mut c, generation, &over);
+    c.send("Đẩy lên đi", None, 3).unwrap();
+    let kept = |c: &Conductor| serde_json::to_value(c.saved()).unwrap()["waiting"].to_string();
+    assert!(kept(&c).contains("Đẩy lên đi"), "not heard yet");
+    feed(&mut c, generation, &over);
+    c.tick(60_000, 3_600_000);
+    c.hold_questions();
+    assert!(!kept(&c).contains("Đẩy lên đi"), "{}", kept(&c));
+}

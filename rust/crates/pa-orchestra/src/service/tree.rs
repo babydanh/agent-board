@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
-use crate::conductor::{Conductor, Terms, Work, heavy_waits, names_checker};
+use crate::conductor::{Conductor, Terms, Work, heavy_waits, names_checker, places_held};
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
@@ -215,13 +215,13 @@ impl Service {
                 }
             }
             // A full session writes its notes now; else a worker is off as soon as it has
-            // reported, and its session is kept.
+            // reported, and its session is kept. A terminal the user looks at stays.
             let conductor = &mut state.conductors[at];
             let mut effects = match &report {
                 Ok(_) => conductor.tidy_if_full(now),
                 Err(_) => Vec::new(),
             };
-            if effects.is_empty() && conductor.is_worker() {
+            if effects.is_empty() && conductor.is_worker() && !conductor.wants_screen() {
                 effects = conductor.off_duty();
             }
             off.push((conductor.id().to_owned(), effects));
@@ -297,9 +297,9 @@ impl Service {
                 continue;
             }
             let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
-            let live = state.conductors.iter().filter(|c| c.has_process()).count();
             // Without a place it queues; `share_places` gives it one later.
-            state.conductors[at].allow_spawn(live < most);
+            let free = places_held(&state.conductors) < most;
+            state.conductors[at].allow_spawn(free);
             if let Some((work, effects)) = state.conductors[at].next_work(now) {
                 did = true;
                 self.record(&id, "giao", work.text());
@@ -575,7 +575,8 @@ impl Service {
     }
 }
 
-fn under(state: &State, id: &str, above: &str) -> bool {
+/// Whether `above` is over `id`, one or two steps up.
+pub(super) fn under(state: &State, id: &str, above: &str) -> bool {
     let parent = |id: &str| {
         let one = state.conductors.iter().find(|c| c.id() == id);
         one.and_then(|c| c.parent().map(str::to_owned))

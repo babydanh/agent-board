@@ -10,6 +10,7 @@ describe('canvas prefs', () => {
       unfolded: ['a'],
       notify: true,
       panel: false,
+      desk: true,
       moved: { 'conductor:o1': { dx: 4, dy: -2, dw: 0, dh: 10 } },
     } as const;
     expect(parseCanvasPrefs(JSON.stringify(prefs))).toEqual(prefs);

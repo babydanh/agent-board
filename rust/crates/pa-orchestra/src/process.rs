@@ -165,9 +165,17 @@ impl Handle {
             if !turn_comes(previous, &mut killed).await {
                 return;
             }
+            if let Err(reason) = prepare(&launch).await {
+                return on_event(Event::Exited(&reason));
+            }
             let folder = launch.folder.to_string_lossy().into_owned();
+            let settings = home.join("settings.json");
+            let accepted = launch.narrow.is_some()
+                && tokio::fs::read(settings)
+                    .await
+                    .is_ok_and(|text| accepts_full_rights(&text));
             let follower = Follower::new(home, folder.clone(), launch.resume.is_some());
-            let start = match screen_start(launch, folder) {
+            let start = match screen_start(launch, folder, accepted) {
                 Ok(start) => start,
                 Err(error) => return on_event(Event::Exited(&error.to_string())),
             };
@@ -226,8 +234,17 @@ async fn turn_comes(previous: Option<JoinHandle<()>>, killed: &mut oneshot::Rece
     matches!(killed.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
-/// Claude Code as the user starts it, with the app's rules.
-fn screen_start(launch: Launch, folder: String) -> io::Result<Start> {
+/// The user's word to Claude Code that they know what a terminal with full rights is.
+const FULL_RIGHTS_KNOWN: &str = "skipDangerousModePermissionPrompt";
+
+fn accepts_full_rights(settings: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(settings)
+        .is_ok_and(|settings| settings[FULL_RIGHTS_KNOWN] == true)
+}
+
+/// Claude Code as the user starts it, with the app's rules. `accepted`: a start that leaves the
+/// user's settings out still knows they accepted full rights, or it would ask at every opening.
+fn screen_start(launch: Launch, folder: String, accepted: bool) -> io::Result<Start> {
     let Program::Claude { program, account } = launch.program else {
         return Err(io::Error::other(NO_PROGRAM));
     };
@@ -246,8 +263,15 @@ fn screen_start(launch: Launch, folder: String) -> io::Result<Start> {
     }
     let denied = denied.join(",");
     let tools = launch.tools.as_deref();
-    let mut args = shared_arguments(resume, tools, &prompt, Some(&denied), launch.asks)?;
+    let mut settings = guard_settings(launch.asks);
+    if accepted {
+        settings[FULL_RIGHTS_KNOWN] = json!(true);
+    }
+    let mut args = shared_arguments(resume, tools, &prompt, Some(&denied), launch.asks, settings)?;
     args.extend(launch.extra_args);
+    if launch.narrow.is_some() {
+        args.extend(NARROW_FLAGS.map(str::to_owned));
+    }
     if let Some(model) = launch.model {
         args.extend(["--model".to_owned(), model]);
     }
@@ -255,7 +279,7 @@ fn screen_start(launch: Launch, folder: String) -> io::Result<Start> {
     if program.extension().is_none() {
         program.set_extension(std::env::consts::EXE_EXTENSION);
     }
-    let mut env = Vec::new();
+    let mut env = launch.narrow.unwrap_or_default();
     if let Some(home) = account {
         env.push(("CLAUDE_CONFIG_DIR".to_owned(), home));
         env.extend(LOGIN_VARIABLES.map(|name| (name.to_owned(), String::new())));
@@ -297,7 +321,8 @@ async fn run(
     }
 }
 
-async fn spawn(launch: Launch) -> Result<Spawned, String> {
+/// Sees to the folder it is to run in.
+async fn prepare(launch: &Launch) -> Result<(), String> {
     if let Some(tree) = &launch.worktree
         && !git::prepare_worktree(tree, &launch.folder).await
     {
@@ -309,6 +334,11 @@ async fn spawn(launch: Launch) -> Result<Spawned, String> {
     {
         return Err(NO_FOLDER.to_owned());
     }
+    Ok(())
+}
+
+async fn spawn(launch: Launch) -> Result<Spawned, String> {
+    prepare(&launch).await?;
     let mut command = command_line(&launch).await?;
     command.current_dir(launch.folder);
     for (name, _) in std::env::vars_os() {
@@ -403,15 +433,10 @@ fn is_session_variable(name: &str) -> bool {
     SESSION_VARIABLES.iter().any(|known| matches(known))
 }
 
-/// Leaves the user's own settings and skills out of a start, so it reads far less. Only with
-/// [`guard_settings`], which keeps what must be asked and what is never done.
-pub const NARROW_FLAGS: [&str; 4] = [
-    "--setting-sources",
-    "project,local",
-    // The skills, not every command: `/compact` stays.
-    "--disallowed-tools",
-    "Skill",
-];
+/// Leaves the user's own settings out of a start, and with them their hooks. Their skills come back
+/// by an argument of their own. Only with [`guard_settings`], which keeps what must be asked and
+/// what is never done.
+pub const NARROW_FLAGS: [&str; 2] = ["--setting-sources", "project,local"];
 
 /// The app's own settings of every Claude Code it starts; without `asks`, of a terminal with full
 /// rights.
@@ -448,7 +473,10 @@ fn arguments(
         "stdio",
     ];
     let mut args: Vec<String> = streams.map(str::to_owned).into();
-    args.extend(shared_arguments(resume, tools, prompt, denied, true)?);
+    let settings = guard_settings(true);
+    args.extend(shared_arguments(
+        resume, tools, prompt, denied, true, settings,
+    )?);
     Ok(args)
 }
 
@@ -461,8 +489,8 @@ fn shared_arguments(
     prompt: &str,
     denied: Option<&str>,
     asks: bool,
+    mut settings: serde_json::Value,
 ) -> io::Result<Vec<String>> {
-    let mut settings = guard_settings(asks);
     // With none ticked, no server of the user starts at all; else only the ticked names and the
     // app's own message box.
     let ticked = tools.filter(|names| !names.is_empty());
@@ -704,7 +732,8 @@ mod tests {
             narrow: None,
             asks,
         };
-        let start = screen_start(launch, "C:/w".to_owned()).unwrap_or_else(|why| panic!("{why}"));
+        let start =
+            screen_start(launch, "C:/w".to_owned(), false).unwrap_or_else(|why| panic!("{why}"));
         // A terminal looks for exactly this name on the PATH.
         let named = format!("claude{}", std::env::consts::EXE_SUFFIX);
         assert_eq!(start.program, named);
@@ -733,6 +762,45 @@ mod tests {
                 .env
                 .contains(&("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), String::new()))
         );
+    }
+
+    /// Its own settings and skills stay out, what is asked and refused stays in.
+    #[test]
+    fn a_workers_terminal_starts_as_narrow_as_its_hidden_program() {
+        for accepted in [true, false] {
+            let launch = Launch {
+                program: Program::Claude {
+                    program: "claude".into(),
+                    account: None,
+                },
+                folder: PathBuf::new(),
+                resume: None,
+                model: None,
+                extra_args: Vec::new(),
+                tools: Some(Vec::new()),
+                prompt: String::new(),
+                added: String::new(),
+                worktree: None,
+                denied: Some("Agent,Task,Edit"),
+                narrow: Some(vec![("GIT".to_owned(), "b".to_owned())]),
+                asks: false,
+            };
+            let start = screen_start(launch, "/w".to_owned(), accepted)
+                .unwrap_or_else(|why| panic!("{why}"));
+            assert!(start.args.windows(2).any(|flags| flags == NARROW_FLAGS));
+            let has = |pair: [&str; 2]| start.args.windows(2).any(|two| two == pair);
+            assert!(has(["--disallowed-tools", "Agent,Task,Edit"]));
+            assert_eq!(start.env, [("GIT".to_owned(), "b".to_owned())]);
+            let at = start.args.iter().position(|arg| arg == "--settings");
+            let given: Value =
+                serde_json::from_str(&start.args[at.unwrap_or(0) + 1]).unwrap_or_default();
+            let rules = &guard_settings(false)["permissions"];
+            assert_eq!(&given["permissions"], rules);
+            assert_eq!(given[FULL_RIGHTS_KNOWN] == true, accepted);
+        }
+        let known = format!("{{\"{FULL_RIGHTS_KNOWN}\": true}}");
+        assert!(accepts_full_rights(known.as_bytes()));
+        assert!(!accepts_full_rights(b"{}") && !accepts_full_rights(b"x"));
     }
 
     #[test]

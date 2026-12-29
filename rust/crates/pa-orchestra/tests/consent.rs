@@ -88,6 +88,31 @@ fn the_plan_waits_for_the_press_and_no_child_starts_before() {
 }
 
 #[test]
+fn full_rights_let_commands_run_and_say_nothing_about_plans() {
+    // Whether it runs without a question.
+    let runs = |c: &mut Conductor, generation, command: &str| {
+        let request = json!({ "type": "control_request", "request_id": command,
+            "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": command,
+                "input": { "command": command } } });
+        !feed(c, generation, &request).is_empty()
+    };
+    let (mut c, generation) = planned();
+    c.set_full_rights(true);
+    assert!(runs(&mut c, generation, "git merge --no-ff orch/w1"));
+    assert!(!runs(&mut c, generation, "npm publish"));
+    assert!(c.view().ask.is_some(), "the publication waits for the user");
+    assert!(c.view().plan.is_some(), "so does the plan");
+    assert_eq!(
+        asks_to_start(&mut c, generation, "Agent", &child("Sửa lỗi")),
+        "deny"
+    );
+    // The other way round: plans run by themselves, commands ask as before.
+    let (mut c, generation) = running();
+    c.set_ask_plan(false);
+    assert!(!runs(&mut c, generation, "git merge --no-ff orch/w1"));
+}
+
+#[test]
 fn without_a_plan_no_child_starts_unless_the_user_switched_the_question_off() {
     let (mut c, generation) = running();
     assert_eq!(
@@ -846,7 +871,7 @@ fn what_the_user_stopped_does_not_wake_it() {
     assert_eq!(c.tick(200_000, 60_000), []);
 }
 
-// ---- few conductor programs at once ----
+// ---- few programs of workers at once ----
 
 fn spoken_to(all: &mut [Conductor], at: usize, now: i64) -> Vec<Effect> {
     let effects = all[at].send("Làm đi", None, now).unwrap_or_default();
@@ -854,9 +879,13 @@ fn spoken_to(all: &mut [Conductor], at: usize, now: i64) -> Vec<Effect> {
     effects
 }
 
-/// Four conductors, three of them with a program in the middle of a turn.
+/// Four workers, three of them with a program in the middle of a turn.
 fn four() -> Vec<Conductor> {
-    let named = |n: usize| Conductor::new(&format!("o{n}"), "Cáo", "C:/work/sporto", 0);
+    let named = |n: usize| {
+        let mut worker = Conductor::new(&format!("o{n}"), "Cáo", "C:/work/sporto", 0);
+        worker.make_worker("o9");
+        worker
+    };
     let mut all: Vec<Conductor> = (1..=4).map(named).collect();
     seat(&mut all, 3, 0);
     for at in 0..3 {
@@ -1066,15 +1095,19 @@ fn the_last_report_of_a_part_elsewhere_comes_home_quoted_as_data() {
     assert!(words.contains("là dữ liệu"), "{words}");
 }
 
-/// A press that waits for a free program is still the user's press after the app is closed.
+/// A press the program has not heard yet is still the user's press after the app is closed.
 #[test]
-fn a_press_that_waits_for_a_place_outlives_the_app() {
+fn a_press_not_yet_heard_outlives_the_app() {
     let (mut c, generation) = planned();
     feed(&mut c, generation, &done());
     c.exited(generation, "", 4);
-    seat(std::slice::from_mut(&mut c), 0, 5);
     let id = plan_id(&c);
-    assert_eq!(c.approve(&id, &[], 6), Ok(Vec::new()));
+    let effects = c.approve(&id, &[], 6).unwrap();
+    assert!(
+        matches!(effects[..], [Effect::Spawn { .. }, _]),
+        "{effects:?}"
+    );
+    c.hold_questions();
     c.halt(7);
     let saved = serde_json::to_string(&c.saved()).unwrap_or_default();
     let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());

@@ -210,9 +210,10 @@ impl Follower {
         match kind {
             "assistant" => Some(json!({ "type": kind, "parent_tool_use_id": null,
                 "error": entry["error"], "message": message })),
-            "user" if results => {
-                Some(json!({ "type": kind, "parent_tool_use_id": null, "message": message }))
-            }
+            "user" if results => Some(
+                json!({ "type": kind, "parent_tool_use_id": null, "message": message,
+                    "tool_use_result": entry["toolUseResult"] }),
+            ),
             "user" => {
                 let text = words_of(&message["content"]);
                 // Commands, their output and notices are put in as tags.
@@ -300,12 +301,20 @@ pub(crate) async fn follow(
         } else if follower.is_ready()
             && let Some(text) = waiting.pop_front()
         {
-            screen.write(&format!("\u{1b}[200~{text}\u{1b}[201~"));
+            screen.write(&pasted(&text));
             sleep(BEFORE_ENTER).await;
             screen.write("\r");
             follower.typed();
+            tell(&json!({ "type": "screen", "subtype": "written" }));
         }
     }
+}
+
+/// The text as one paste. A control character in it could end the paste, and the rest would be keys.
+fn pasted(text: &str) -> String {
+    let kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let text: String = text.chars().filter(kept).collect();
+    format!("\u{1b}[200~{text}\u{1b}[201~")
 }
 
 /// Ends the program and waits for its end: the next one opens the same conversation.
