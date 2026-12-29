@@ -3035,6 +3035,41 @@ async fn a_part_for_a_worker_too_many_fails_at_once_and_names_those_there_are() 
     lab.end().await;
 }
 
+/// TC-WAIT-24: gone on with, it is given to someone, or whoever pressed hears that there is no room.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_refused_for_want_of_a_worker_goes_on_once_there_is_room() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    for n in 1..=12 {
+        lab.add_worker("o1", &format!("T{n}")).await;
+    }
+    lab.tell("o1", planning("Thêm", "CHILD ngủ")).await;
+    lab.press("o1").await;
+    let all = lab.service.orchestras();
+    let job = all.iter().find(|o| o.id == "o1").unwrap().jobs[0].clone();
+    let go_on = || {
+        lab.run(Command::ContinueJob {
+            id: "o1".to_owned(),
+            job_id: job.id.clone(),
+            home: None,
+        })
+    };
+    let full = go_on().await.unwrap_err();
+    assert!(full.contains("đủ 12 thợ"), "{full}");
+    assert_eq!(states(&lab.service.orchestras(), "o1"), [JobState::Failed]);
+
+    let id = all.iter().find(|o| o.name == "T7").unwrap().id.clone();
+    lab.run(Command::Remove { id }).await.unwrap();
+    go_on().await.unwrap();
+    let all = lab
+        .all("the new worker at work", |all| {
+            all.iter().any(|o| o.name == "Thêm" && !words(o).is_empty())
+        })
+        .await;
+    assert_eq!(states(&all, "o1"), [JobState::Run]);
+    lab.end().await;
+}
+
 /// TC-TWICE-03: the app pressed the plan at once: printed again, its other parts would be done twice.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plan_that_runs_already_is_not_asked_for_again() {

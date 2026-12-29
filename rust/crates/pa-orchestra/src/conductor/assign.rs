@@ -14,7 +14,7 @@ use super::{Conductor, Effect};
 use crate::job;
 use crate::plan::Entry;
 use crate::wire::LogKind;
-use crate::wire::{ChatBody, JobState, Proof, Step};
+use crate::wire::{ChatBody, JobState, PlanPart, Proof, Step};
 
 /// Lines of a report that show on the job above.
 const REPORT_LINES: usize = 3;
@@ -124,6 +124,9 @@ pub(crate) struct Terms {
     /// What was checked out there when it reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
+    /// The part as planned, while there is nobody to take it: gone on with, it is given again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<PlanPart>,
 }
 
 /// Whether the next work of `all[at]` waits for a long build that already runs here.
@@ -482,8 +485,19 @@ impl Conductor {
     }
 
     /// Nobody below can take this job: it is to end, and not to be done here.
-    pub(crate) fn set_unplaced(&mut self, job_id: &str, terms: Terms) {
-        self.terms.insert(job_id.to_owned(), terms);
+    pub(crate) fn set_unplaced(&mut self, part: &PlanPart, terms: Terms) {
+        let refused = Some(part.clone());
+        self.terms
+            .insert(part.job_id.clone(), Terms { refused, ..terms });
+    }
+
+    /// The part of a job that is over because nobody could take it.
+    pub(crate) fn refused_part(&self, job_id: &str) -> Option<PlanPart> {
+        let job = self.jobs.iter().find(|job| job.wire.id == job_id)?;
+        let refused = matches!(job.wire.state, JobState::Stopped | JobState::Failed)
+            && job.wire.to.is_none();
+        let terms = self.terms.get(job_id).filter(|_| refused)?;
+        terms.refused.clone()
     }
 
     /// The pressed jobs given below whose earlier ones are done, with what each is told.

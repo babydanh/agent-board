@@ -499,6 +499,7 @@ impl Service {
                 // Going on may start a process on a session taken over.
                 self.check_session(&id).await?;
                 let home = home.unwrap_or_default();
+                tree::place_again(&mut lock(&self.state), &id, &job_id)?;
                 self.with(&id, |conductor, now| {
                     conductor.continue_job(&job_id, home, now)
                 })

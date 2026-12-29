@@ -31,7 +31,7 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
                 .filter(|one| here && !one.is_lead() && !one.is_worker())
             {
                 let terms = terms_of(giver, part);
-                giver.set_unplaced(&part.job_id, terms);
+                giver.set_unplaced(part, terms);
             }
             continue;
         };
@@ -70,6 +70,7 @@ fn terms_of(giver: &Conductor, part: &PlanPart) -> Terms {
         join: part.join.clone(),
         head: None,
         end: None,
+        refused: None,
     }
 }
 
@@ -173,6 +174,21 @@ fn below(
         return None;
     }
     Some(hire(state, id, part, parts))
+}
+
+/// Before a part nobody could take is gone on with: it is given again, now that there may be room.
+pub(super) fn place_again(state: &mut State, id: &str, job_id: &str) -> Result<(), String> {
+    let Some(part) = state.find(id).and_then(|c| c.refused_part(job_id)) else {
+        return Ok(());
+    };
+    assign(state, id, std::slice::from_ref(&part), &[]);
+    let still = state.find(id).and_then(|c| c.refused_part(job_id));
+    if still.is_some() {
+        return Err(format!(
+            "Dự án vẫn đủ {MAX_WORKERS} thợ: bỏ bớt một thợ rồi bấm Làm tiếp"
+        ));
+    }
+    Ok(())
 }
 
 /// The press above counts for a plan made below it that only hands work further down.
