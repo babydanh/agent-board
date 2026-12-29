@@ -27,6 +27,8 @@ import { Icon } from '../components/Icon.js';
 import { projectMenuContext } from '../projects/projectNodeTargets.js';
 import { SessionFace } from '../projects/SessionFace.js';
 import { useAgentMenuGestures } from '../useAgentMenuGestures.js';
+import { useNow } from '../useNow.js';
+import { useAdded } from './added.js';
 import { BandHead } from './BandHead.js';
 import {
   type Box,
@@ -56,7 +58,7 @@ import { LeadCard } from './LeadCard.js';
 import { HOME_NAME } from './machines.js';
 import { useFlow, useMotion } from './motion.js';
 import { atRest } from './roles.js';
-import { givenTo, type Task, taskGroups } from './tasks.js';
+import { givenTo, type Task, taskGroups, timingOf } from './tasks.js';
 import { type Grab, Tile } from './Tile.js';
 import {
   dropped,
@@ -524,9 +526,11 @@ export function BoardCanvas(props: BoardCanvasProps) {
     () => new Map(props.orchestras.map((one) => [one.id, one])),
     [props.orchestras],
   );
-  const tasks = useMemo(
-    () => new Map(taskGroups(props.orchestras).map((group) => [group.id, group.tasks])),
-    [props.orchestras],
+  const now = useNow();
+  const added = useAdded(props.orchestras, now);
+  // Not memoised: `added` is new at each look, and a tile compares what it gets by value.
+  const tasks = new Map(
+    taskGroups(props.orchestras, { now, added }).map((group) => [group.id, group.tasks]),
   );
   // Told from the corner, which is not known yet when the page opens again.
   const [left, top] = [x + base.corner.x * k, y + base.corner.y * k];
@@ -681,6 +685,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
           asked={askedOn.on.get(item.key)}
           answered={asker === item.key}
           given={job ? undefined : givenTo(props.orchestras, conductor.id)}
+          timing={
+            job ? undefined : timingOf(givenTo(props.orchestras, conductor.id)?.now, conductor, now)
+          }
           found={foundKey === item.key ? finding : undefined}
           tasks={job ? undefined : tasks.get(conductor.id)}
           onFind={(task) => props.onFind?.(task, item.key)}

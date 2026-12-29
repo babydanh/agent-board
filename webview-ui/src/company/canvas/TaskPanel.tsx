@@ -1,16 +1,18 @@
 /** TaskPanel: all the work beside the canvas, by who gave it: what is over, under way and to come. */
 
 import { gsap } from 'gsap';
-import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 
 import type { Orchestra } from '../../../../core/src/orchestra.js';
 import { Icon } from '../components/Icon.js';
 import { sessionFaceHue } from '../projects/projectTreeView.js';
+import { useNow } from '../useNow.js';
+import { useAdded } from './added.js';
 import { conductorFaceId } from './canvasModel.js';
 import { quiet } from './motion.js';
 import { Place } from './Place.js';
 import { StateIcon } from './StateIcon.js';
-import { type Task, type TaskGroup, taskGroups, wordsOf } from './tasks.js';
+import { headWords, heldBy, type Task, type TaskGroup, taskGroups, wordsOf } from './tasks.js';
 
 const SECONDS = 0.3;
 
@@ -32,7 +34,10 @@ function useGlide(order: string) {
   const list = useRef<HTMLDivElement>(null);
   const last = useRef(new Map<string, number>());
   useLayoutEffect(() => {
-    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []);
+    // A row inside a closed group is nowhere.
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []).filter(
+      (row) => !row.closest('details.cv-held:not([open])'),
+    );
     const before = last.current;
     last.current = new Map(rows.map((row) => [row.dataset.row!, row.offsetTop]));
     if (before.size === 0 || quiet()) return;
@@ -55,7 +60,7 @@ function useGlide(order: string) {
 type RowProps = { task: Task; group: TaskGroup } & Pick<Props, 'onFind' | 'onForget' | 'onDrop'>;
 
 function Row({ task, group, onFind, onForget, onDrop }: RowProps) {
-  const { state, title, note, steps, done, total } = task;
+  const { state, title, note, steps, done, total, ran, quiet, twins } = task;
   const find = () => onFind(task, conductorFaceId(group.id));
   const head = (
     <>
@@ -64,6 +69,9 @@ function Row({ task, group, onFind, onForget, onDrop }: RowProps) {
         <b>{title}</b>
         <small>
           {task.machine !== undefined && <Place machine={task.machine || undefined} />} {note}
+          {ran && ` · ${ran}`}
+          {quiet && <i className="cv-quiet">{quiet}</i>}
+          {twins && <i className="cv-twins">trùng {twins}</i>}
         </small>
       </span>
       {total > 0 && (
@@ -122,7 +130,9 @@ function Row({ task, group, onFind, onForget, onDrop }: RowProps) {
 }
 
 export function TaskPanel({ orchestras, onFind, onClose, onForget, onDrop }: Props) {
-  const groups = useMemo(() => taskGroups(orchestras), [orchestras]);
+  const now = useNow();
+  const added = useAdded(orchestras, now);
+  const groups = taskGroups(orchestras, { now, added });
   const [chosen, setChosen] = useState('');
   // The one that was chosen may have nothing left to show.
   const tab = groups.some((group) => group.id === chosen) ? chosen : '';
@@ -160,7 +170,7 @@ export function TaskPanel({ orchestras, onFind, onClose, onForget, onDrop }: Pro
             style={
               {
                 '--face-hue': sessionFaceHue(group.id),
-                '--done': `${(group.done / group.total) * 100}%`,
+                '--done': `${group.total && (group.done / group.total) * 100}%`,
               } as CSSProperties
             }
           >
@@ -181,9 +191,29 @@ export function TaskPanel({ orchestras, onFind, onClose, onForget, onDrop }: Pro
                 </button>
               )}
             </h3>
-            {group.tasks.map((task) => (
-              <Row key={task.jobId} {...{ task, group, onFind, onForget, onDrop }} />
-            ))}
+            {headWords(group) && <p className="cv-head">{headWords(group)}</p>}
+            {heldBy(group.tasks).map((entry) => {
+              const row = (task: Task) => (
+                <Row key={task.jobId} {...{ task, group, onFind, onForget, onDrop }} />
+              );
+              if (!('tasks' in entry)) return row(entry);
+              return (
+                <details key={entry.key} className="cv-held" data-state="wait">
+                  <summary>
+                    <StateIcon state="wait" label={wordsOf('wait')} />
+                    <span>
+                      {entry.tasks.length} phần {entry.words}
+                      {entry.tasks.some((task) => task.twins) && (
+                        <i className="cv-twins">có trùng</i>
+                      )}
+                    </span>
+                  </summary>
+                  {entry.tasks.map((task) =>
+                    row({ ...task, note: entry.key === 'after' ? task.note : task.who }),
+                  )}
+                </details>
+              );
+            })}
           </section>
         ))}
       </div>

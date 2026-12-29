@@ -15,7 +15,7 @@ import type {
   OrchestraJob,
   OrchestraLogLine,
 } from '../../../core/src/orchestra.js';
-import { plain } from '../company/canvas/plain.js';
+import { BOLD, plain } from '../company/canvas/plain.js';
 import { Talk } from '../company/canvas/Talk.js';
 import { Ask } from './Ask.js';
 import { Avatar } from './Avatar.js';
@@ -106,7 +106,14 @@ interface ChatRowProps {
 const ChatRow = memo(function ChatRow({ item, job, orchestraId, onOpen }: ChatRowProps) {
   if (item.kind !== 'job') {
     const look = { user: 'u', text: 'r', error: 'r err' }[item.kind];
-    return <div className={look}>{item.text}</div>;
+    // Said by the agent in markdown; what the user typed stands as typed.
+    const said =
+      item.kind === 'text'
+        ? item.text
+            .split(BOLD)
+            .map((part, at) => (at % 2 ? <strong key={at}>{part}</strong> : part))
+        : item.text;
+    return <div className={look}>{said}</div>;
   }
   if (!job) return null;
   const line =

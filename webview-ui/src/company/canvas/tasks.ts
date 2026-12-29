@@ -39,14 +39,54 @@ export interface Task {
   /** Of what it marked itself. */
   done: number;
   total: number;
+  /** Who has it. */
+  who: string;
+  /** For what it waits: parts with one `key` are said together. */
+  hold?: { key: string; words: string };
+  /** How long it runs, and since when its worker showed nothing new. */
+  ran?: string;
+  quiet?: string;
+  /** How many of this title are open, when more than one. */
+  twins?: number;
+  /** Stopped, or failed and given again: it is no part of the whole. */
+  spare?: boolean;
+  /** It came since the user last looked. */
+  isNew?: boolean;
 }
 
-export interface TaskGroup {
-  id: string;
-  name: string;
+/** How far the whole is, what moves and what waits. */
+export interface Tally {
   done: number;
   total: number;
+  running: number;
+  waiting: number;
+  asking: number;
+  failed: number;
+  /** New and not done: kept out of `total`, so that adding work does not take the bar back. */
+  added: number;
+  /** Open parts whose title is open more than once. */
+  doubled: number;
+}
+
+export interface TaskGroup extends Tally {
+  id: string;
+  name: string;
   tasks: Task[];
+}
+
+/** Parts that wait for one and the same thing. */
+export interface Held {
+  key: string;
+  words: string;
+  tasks: Task[];
+}
+
+/** What the page knows that the wire does not say. */
+export interface Seeing {
+  /** The time, for how long things take; without it, nothing is said of that. */
+  now?: number;
+  /** The new parts, as "conductor:job". */
+  added?: ReadonlySet<string>;
 }
 
 /** The work a worker was given: what it is on, else what comes next, else what it did last. */
@@ -68,17 +108,34 @@ export const countDone = (all: readonly { state: JobState }[]) =>
 export const clock = (at: number) =>
   new Date(at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
-function whyItWaits(job: OrchestraJob, jobs: readonly OrchestraJob[]): string {
-  const before =
-    jobs.find((one) => job.after.includes(one.id) && !isOver(one)) ??
-    jobs.find((one) => one !== job && one.to !== undefined && one.to === job.to && isOn(one));
-  if (before) return `sau: ${before.title}`;
-  if (job.waits) return job.waits;
-  return job.machine === undefined ? 'chờ lượt' : `chờ chỗ ở ${job.machine}`;
+const MINUTE_MS = 60_000;
+/** Silent for this long is worth a mark. */
+const QUIET_MS = 15 * MINUTE_MS;
+/** The part it follows is not over yet. */
+const AFTER = { key: 'after', words: 'chờ phần trước xong' };
+const NO_PROGRAM = 'chờ chỗ chạy';
+
+/** What the app says it waits for, as words that begin with "chờ". */
+function phrase(waits: string): string {
+  if (waits.startsWith('máy đang chạy ')) return waits.replace('máy đang chạy ', 'chờ máy: ');
+  return waits.startsWith('chờ ') ? waits : `chờ: ${waits}`;
 }
 
-function about(job: OrchestraJob, jobs: readonly OrchestraJob[]): string | undefined {
-  if (job.state === 'wait') return whyItWaits(job, jobs);
+const heldFor = (said: string, words = phrase(said)) => ({ said, hold: { key: words, words } });
+
+/** Why a part waits: what its own line says, and what parts with the same reason say together. */
+function whyItWaits(job: OrchestraJob, jobs: readonly OrchestraJob[], who: string) {
+  const after = jobs.find((one) => job.after.includes(one.id) && !isOver(one));
+  if (after) return { said: `sau: ${after.title}`, hold: AFTER };
+  const busy = jobs.find(
+    (one) => one !== job && one.to !== undefined && one.to === job.to && isOn(one),
+  );
+  const free = job.machine === undefined ? 'chờ lượt' : `chờ chỗ ở ${job.machine}`;
+  const words = phrase(job.waits ?? (busy ? `${who} đang làm «${busy.title}»` : free));
+  return heldFor(busy ? `sau: ${busy.title}` : (job.waits ?? free), words);
+}
+
+function about(job: OrchestraJob): string | undefined {
   if (job.state === 'failed') return job.error ? reasonOf(job.error) : 'hỏng';
   if (job.state === 'stopped') return 'đã dừng';
   if (job.state === 'done')
@@ -101,7 +158,58 @@ export const machineOf = (job: OrchestraJob | undefined, worker: Orchestra | und
   worker?.machine ??
   worker?.jobs.find((one) => isOn(one) && one.machine !== undefined)?.machine;
 
-function taskOf(job: OrchestraJob, giver: Orchestra, worker: Orchestra | undefined): Task {
+/** "23 phút", "1 giờ 5 phút"; nothing under a minute. */
+function spanOf(ms: number): string | undefined {
+  const minutes = Math.floor(ms / MINUTE_MS);
+  if (minutes < 1) return undefined;
+  const hours = Math.floor(minutes / 60);
+  return hours === 0 ? `${minutes} phút` : `${hours} giờ ${minutes % 60} phút`;
+}
+
+/** The last time the worker showed anything, when the page can tell. */
+function lastSign(job: OrchestraJob, worker: Orchestra): number | undefined {
+  // A subagent of its own, or its own terminal, shows nothing here.
+  if (worker.screen || asks(worker) || worker.jobs.some(isOn)) return undefined;
+  const times = [job.startedAt, ...(worker.steps ?? []), ...worker.chat, ...(job.proofs ?? [])];
+  return Math.max(0, ...times.map((one) => (typeof one === 'number' ? one : (one?.at ?? 0))));
+}
+
+/** How long a running part is at it, and how long its worker is silent. */
+export function clocksOf(
+  job: OrchestraJob,
+  worker: Orchestra | undefined,
+  now: number | undefined,
+): Pick<Task, 'ran' | 'quiet'> {
+  if (now === undefined || job.state !== 'run' || worker?.queued) return {};
+  const ran = job.startedAt === undefined ? undefined : spanOf(now - job.startedAt);
+  const sign = worker && lastSign(job, worker);
+  const silent = sign ? now - sign : 0;
+  return { ran, quiet: silent < QUIET_MS ? undefined : `im ${spanOf(silent)}` };
+}
+
+/** The same two in one line, for the tile of who has the part. */
+export function timingOf(
+  job: OrchestraJob | undefined,
+  worker: Orchestra,
+  now: number,
+): string | undefined {
+  const { ran, quiet } = job ? clocksOf(job, worker, now) : {};
+  return [ran, quiet].filter(Boolean).join(' · ') || undefined;
+}
+
+function stateOf(job: OrchestraJob, worker: Orchestra | undefined): JobState {
+  if (job.state !== 'run') return job.state;
+  if (asks(worker)) return 'ask';
+  // Its worker has no program yet: nothing runs.
+  return worker?.queued ? 'wait' : 'run';
+}
+
+function taskOf(
+  job: OrchestraJob,
+  giver: Orchestra,
+  worker: Orchestra | undefined,
+  { now, added }: Seeing,
+): Task {
   const own = job.steps ?? [];
   const since = job.startedAt ?? 0;
   const children = isOn(job)
@@ -110,11 +218,22 @@ function taskOf(job: OrchestraJob, giver: Orchestra, worker: Orchestra | undefin
       )
     : [];
   const who = worker?.name ?? childName(giver.id, job.id);
+  const state = stateOf(job, worker);
+  const why =
+    state !== 'wait'
+      ? undefined
+      : job.state === 'run'
+        ? heldFor(job.waits ?? NO_PROGRAM)
+        : whyItWaits(job, giver.jobs, who);
   return {
     jobId: job.id,
     title: job.title,
-    state: job.state === 'run' && asks(worker) ? 'ask' : job.state,
-    note: [who, about(job, giver.jobs)].filter(Boolean).join(' · '),
+    state,
+    who,
+    note: [who, why ? why.said : about(job)].filter(Boolean).join(' · '),
+    hold: why?.hold,
+    ...clocksOf(job, worker, now),
+    isNew: added?.has(`${giver.id}:${job.id}`),
     machine: isOn(job) ? (machineOf(job, worker) ?? '') : job.machine,
     at: worker ? conductorFaceId(worker.id) : conductorFaceId(giver.id, job.id),
     since: worker ? job.startedAt : job.endedAt,
@@ -122,6 +241,77 @@ function taskOf(job: OrchestraJob, giver: Orchestra, worker: Orchestra | undefin
     done: countDone(own),
     total: own.length,
   };
+}
+
+const sameWork = (title: string) => title.trim().toLocaleLowerCase('vi');
+const isOpen = ({ state }: Pick<Task, 'state'>) =>
+  state === 'run' || state === 'ask' || state === 'wait';
+
+/** Marks what is open twice, and what does not belong to the whole. */
+function weigh(tasks: Task[]): Task[] {
+  const open = new Map<string, number>();
+  const again = new Set<string>();
+  for (const task of tasks) {
+    const key = sameWork(task.title);
+    if (isOpen(task)) open.set(key, (open.get(key) ?? 0) + 1);
+    if (isOpen(task) || task.state === 'done') again.add(key);
+  }
+  return tasks.map((task) => {
+    const key = sameWork(task.title);
+    const twins = isOpen(task) ? open.get(key)! : 1;
+    return {
+      ...task,
+      twins: twins > 1 ? twins : undefined,
+      spare: task.state === 'stopped' || (task.state === 'failed' && again.has(key)),
+    };
+  });
+}
+
+export function tally(tasks: readonly Task[]): Tally {
+  const counted = tasks.filter((task) => !task.spare);
+  const fresh = counted.filter((task) => task.isNew && task.state !== 'done');
+  const of = (state: JobState) => counted.filter((task) => task.state === state).length;
+  return {
+    done: of('done'),
+    total: counted.length - fresh.length,
+    running: of('run'),
+    waiting: of('wait'),
+    asking: of('ask'),
+    failed: of('failed'),
+    added: fresh.length,
+    doubled: tasks.filter((task) => task.twins).length,
+  };
+}
+
+/** What moves and waits, in the few words that stand beside done/total. */
+export function headWords({ running, asking, waiting, failed, added }: Tally): string {
+  const said: [number, (n: number) => string][] = [
+    [asking, (n) => `${n} cần bạn`],
+    [running, (n) => `${n} chạy`],
+    [waiting, (n) => `${n} chờ`],
+    [failed, (n) => `${n} hỏng`],
+    [added, (n) => `+${n} mới`],
+  ];
+  return said
+    .filter(([n]) => n > 0)
+    .map(([n, words]) => words(n))
+    .join(' · ');
+}
+
+/** The list with parts that wait for one thing put together, where the first of them stood. */
+export function heldBy(tasks: readonly Task[]): (Task | Held)[] {
+  const groups = new Map<string, Held>();
+  for (const task of tasks) {
+    if (!task.hold) continue;
+    const held = groups.get(task.hold.key) ?? { ...task.hold, tasks: [] };
+    held.tasks.push(task);
+    groups.set(task.hold.key, held);
+  }
+  return tasks.flatMap<Task | Held>((task) => {
+    const held = task.hold && groups.get(task.hold.key);
+    if (!held || held.tasks.length < 2) return [task];
+    return held.tasks[0] === task ? [held] : [];
+  });
 }
 
 /**
@@ -144,17 +334,15 @@ export const inOrder = <T extends { state: JobState }>(all: readonly T[]): T[] =
   [...all].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
 
 /** The work each conductor gave, what needs the user first and what is over last. */
-export function taskGroups(orchestras: readonly Orchestra[]): TaskGroup[] {
+export function taskGroups(orchestras: readonly Orchestra[], seeing: Seeing = {}): TaskGroup[] {
   const byId = new Map(orchestras.map((one) => [one.id, one]));
   return orchestras
     .filter((one) => one.role !== 'worker' && one.jobs.length > 0)
-    .map((one) => ({
-      id: one.id,
-      name: one.name,
-      done: countDone(one.jobs),
-      total: one.jobs.length,
-      tasks: inOrder(one.jobs.map((job) => taskOf(job, one, byId.get(job.to ?? '')))),
-    }));
+    .map((one) => {
+      const given = one.jobs.map((job) => taskOf(job, one, byId.get(job.to ?? ''), seeing));
+      const tasks = inOrder(weigh(given));
+      return { id: one.id, name: one.name, ...tally(tasks), tasks };
+    });
 }
 
 /** What `id` was given by the one above it. */

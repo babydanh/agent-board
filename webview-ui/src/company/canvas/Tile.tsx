@@ -47,9 +47,12 @@ import {
   clock,
   countDone,
   type Given,
+  headWords,
+  heldBy,
   linesFrom,
   machineOf,
   markOf,
+  tally,
   type Task,
   wordsOf,
 } from './tasks.js';
@@ -85,6 +88,8 @@ interface Row {
   note?: string;
   /** Goes to who has it. */
   onPress?: () => void;
+  /** Parts that wait for one thing: `text` says it once, and they open below. */
+  rows?: Row[];
 }
 
 interface Props {
@@ -111,6 +116,8 @@ interface Props {
   asked?: string;
   /** What the one above gave it. */
   given?: Given;
+  /** How long it is at it, and since when it is silent. */
+  timing?: string;
   /** Its work was pressed in the list beside the canvas. */
   found?: Finding;
   /** The work it gave, what goes on first. */
@@ -494,39 +501,59 @@ function Fold({ line, rows }: { line: ReactNode; rows: readonly Row[] }) {
         <Icon name="chevron-right" />
         {line}
       </summary>
-      <ul className="cv-tile-list">
-        {rows.map(({ text, state, note, onPress }, at) => {
-          const row = (
-            <>
-              <StateIcon state={state} label={wordsOf(state)} />
-              <span>{text}</span>
-              {note && <small>{note}</small>}
-            </>
-          );
-          return (
-            <li key={at} data-state={state} title={text}>
-              {onPress ? (
-                <button type="button" aria-label={`Tới ${text}`} onClick={onPress}>
-                  {row}
-                </button>
-              ) : (
-                row
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <Rows rows={rows} />
     </details>
   );
 }
 
+function Rows({ rows }: { rows: readonly Row[] }) {
+  return (
+    <ul className="cv-tile-list">
+      {rows.map(({ text, state, note, onPress, rows: held }, at) => {
+        if (held)
+          return (
+            <li key={at} data-state={state} title={text}>
+              <details className="cv-held">
+                <summary>
+                  <StateIcon state={state} label={wordsOf(state)} />
+                  <span>{text}</span>
+                </summary>
+                <Rows rows={held} />
+              </details>
+            </li>
+          );
+        const row = (
+          <>
+            <StateIcon state={state} label={wordsOf(state)} />
+            <span>{text}</span>
+            {note && <small>{note}</small>}
+          </>
+        );
+        return (
+          <li key={at} data-state={state} title={text}>
+            {onPress ? (
+              <button type="button" aria-label={`Tới ${text}`} onClick={onPress}>
+                {row}
+              </button>
+            ) : (
+              row
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** What a worker is on and how far; at rest, what it did last and what comes. */
-function Work({ given: { now, next, last } }: { given: Given }) {
+function Work({ given: { now, next, last }, timing }: { given: Given; timing?: string }) {
   if (now) {
     const step = now.steps?.find(({ state }) => state !== 'done');
     const line = (
       <span title={now.task ?? now.title}>
         <b>{now.title}</b>
+        {now.steps?.length ? ` · ${countDone(now.steps)}/${now.steps.length}` : ''}
+        {timing && ` · ${timing}`}
         {step && ` · ${step.text}`}
       </span>
     );
@@ -554,37 +581,74 @@ function Work({ given: { now, next, last } }: { given: Given }) {
   );
 }
 
+/** The work it gave: how far the whole is, what moves and what waits for what. */
+function Parted({ tasks, onFind }: { tasks: readonly Task[]; onFind?: (task: Task) => void }) {
+  const rowOf = (task: Task, note = task.note): Row => ({
+    text: task.title,
+    state: task.state,
+    note: [
+      task.total > 0 && `${task.done}/${task.total}`,
+      note,
+      task.ran,
+      task.quiet,
+      task.twins && `trùng ${task.twins}`,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    onPress: () => onFind?.(task),
+  });
+  const entries = heldBy(tasks);
+  const rows = entries.map((entry) =>
+    'tasks' in entry
+      ? {
+          text: `${entry.tasks.length} phần ${entry.words}`,
+          state: 'wait' as const,
+          rows: entry.tasks.map((task) =>
+            rowOf(task, entry.key === 'after' ? task.note : task.who),
+          ),
+        }
+      : rowOf(entry),
+  );
+  const whole = tally(tasks);
+  const goes = tasks.find(({ state }) => state === 'ask' || state === 'run');
+  // The reason most parts wait for.
+  const [most] = entries
+    .flatMap((entry) => ('tasks' in entry ? [entry] : []))
+    .sort((a, b) => b.tasks.length - a.tasks.length);
+  const waits = most
+    ? `${most.tasks.length} ${most.words}`
+    : tasks.find(({ state }) => state === 'wait')?.hold?.words;
+  const line = (
+    <span>
+      <b>
+        {whole.done}/{whole.total} việc
+      </b>
+      {headWords(whole) && ` · ${headWords(whole)}`}
+      {whole.doubled > 0 && ' · có trùng'}
+      {goes && (
+        <small>
+          {wordsOf(goes.state)}: {goes.title}
+          {goes.quiet && ` · ${goes.quiet}`}
+        </small>
+      )}
+      {waits && <small>{waits}</small>}
+    </span>
+  );
+  return <Fold line={line} rows={rows} />;
+}
+
 /** What it is and what it was last asked, under its bar. */
 function What({
   face,
   orchestra,
   role,
   given,
+  timing,
   tasks = [],
   onFind,
-}: Pick<Props, 'face' | 'orchestra' | 'given' | 'tasks' | 'onFind'> & { role: Role }) {
-  if (given && role === 'worker') return <Work given={given} />;
-  if (role !== 'worker' && tasks.length > 0) {
-    const rows = tasks.map((task) => ({
-      text: task.title,
-      state: task.state,
-      note: task.total > 0 ? `${task.done}/${task.total} · ${task.note}` : task.note,
-      onPress: () => onFind?.(task),
-    }));
-    const failed = tasks.filter(({ state }) => state === 'failed').length;
-    const [first] = rows;
-    const goesOn = first.state === 'ask' || first.state === 'run' || first.state === 'wait';
-    const line = (
-      <span>
-        <b>
-          {countDone(tasks)}/{tasks.length} việc
-        </b>
-        {failed > 0 && ` · ${failed} hỏng`}
-        {goesOn && ` · ${wordsOf(first.state)}: ${first.text}`}
-      </span>
-    );
-    return <Fold line={line} rows={rows} />;
-  }
+}: Pick<Props, 'face' | 'orchestra' | 'given' | 'timing' | 'tasks' | 'onFind'> & { role: Role }) {
+  if (given && role === 'worker') return <Work given={given} timing={timing} />;
+  if (role !== 'worker' && tasks.length > 0) return <Parted tasks={tasks} onFind={onFind} />;
   const asked = lastAsked(orchestra);
   return (
     <p className="cv-tile-what">
@@ -601,7 +665,7 @@ function What({
 export const Tile = memo(function Tile(props: Props) {
   const { face, orchestra, box, readOnly, follow, onOpen, onHalt, onToggle, onAct, onGrab } = props;
   const { folded, framed, onFold, live, onLive, scale, onWide } = props;
-  const { asked, answered, onAnswer, given, found, tasks, onFind } = props;
+  const { asked, answered, onAnswer, given, found, tasks, onFind, timing } = props;
   const wide = scale !== undefined;
   const { job } = face;
   const role = roleOf(face, orchestra);
@@ -825,7 +889,7 @@ export const Tile = memo(function Tile(props: Props) {
               </span>
             </div>
           )}
-          {!job && <What {...{ face, orchestra, role, given, tasks, onFind }} />}
+          {!job && <What {...{ face, orchestra, role, given, timing, tasks, onFind }} />}
           <div className="cv-tile-body">
             {screen.seen ? (
               <TileCmd id={orchestra.id} name={face.name} />
