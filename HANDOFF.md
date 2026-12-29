@@ -1,80 +1,74 @@
-# Handoff: Agent Board — đội nhiều vai, chế độ gọn, thống kê tool
-<!-- Đọc file này TRƯỚC khi làm tiếp nhánh. Cập nhật TRƯỚC khi báo xong, fast-handoff, hoặc hết phiên. -->
-Cập nhật: 2026-10-28 · bởi: omp (phiên S1, omp-1028-0823) · nhánh: feat/multi-role-company · OpenSpec: không có
+# Handoff: canvas — nhìn 5 giây biết cái gì chạy, cái gì chờ, xong tới đâu (lane PAGE)
+
+Cập nhật: 2026-12-29 · Claude Code trên máy cloud danh3 · nhánh `cloud/danh3-az-page` · chỉ commit trong máy, **chưa push**
 
 ## Mục tiêu
-Board điều phối đội agent (trưởng đội chia việc, chế độ gọn mỗi repo một phiên trong tab herdr riêng), cây git có tab "Phối hợp" và "Thống kê tool". Lần này: tab "Thống kê tool" hiện % usage token Claude theo phiên chính/subagent/skill/plugin và nút chuyển skill Claude không dùng sang `name-only`.
+
+Người dùng nhìn canvas 5 giây là biết, với mỗi nhạc trưởng: cái gì đang chạy thật, cái gì chờ và chờ gì, cả việc xong tới đâu. Lane này chỉ sửa `webview-ui/**`.
 
 ## Trạng thái
-- Xong (23/10): chế độ gọn chạy việc con trên phiên omp của board theo vai, ngay trong repo (không worktree), qua 3 commit:
-  - `00a44f6`: `workItemService.ts` `start()` bỏ `claimRepoPane` (không chiếm phiên herdr của người dùng, không biết model của nó); gỡ cổng `roster.wake` + `agentBack`; lời nhắn trưởng đội gọn (`squadModel.ts:629`).
-  - `45ccfbf`: việc gọn mở phiên vai **chat** dưới khoá `squad:<vai>:<repo>` (`squadWorkstreamKey`), prompt gửi chế độ chat thẳng vào phiên. Lý do: vai thực thi (worker, qa) cần hợp đồng nên chế độ company bị `refuseSession` từ chối rồi rơi sang Director mở workstream mới (chạy thật lần đầu thấy S3 director `gpt-6.1-sol`, runner bị chiếm, "All 4 live runners are in use"). Model lấy theo vai trong khoá: `squadWorkstreamRole` (`workItemScheduler.ts`) + `modelRoleOf` (`companyRuntime.ts`) dùng ở `acquireNewSession` (requestedModel) và `startRun` (launch profile).
-  - `b2ccea4`: `acquireNewSession` dùng lại phiên rảnh còn sống thì trả nguyên, `openChatSession` không `startRun` lần hai (`hasLiveRun`). Trước đó lượt sau ném `HostError: Session already exists`.
-- Bằng chứng: vitest server cả bộ 164 file, 2667 pass / 12 skip; test mới `companyRuntime.test.ts` "runs a squad chat session opened under a role key on that role model…" và "hands back the idle live session…" (tắt bản sửa thì đỏ: 2 runner); `tsc` + eslint sạch; build, board pid 4036. Chạy thật 2 lượt qua WS (`companySquadRequest`, workspace `V:\Duancanhan\Project_QuanLyGiaiDau`): lượt 1 App → S8, Web → S9 (kết quả 6, 8); lượt 2 dùng lại đúng S8, S9 (7, 9), không phiên mới, không Director, trưởng đội chờ đúng rồi `done`.
-- Cài đặt đội đổi qua WS: `engineLeader` claude (Opus) → `omp` (trưởng đội = vai plan host = `zai/glm-5.3:max`), theo ý người dùng bỏ Opus.
-- Xong (24/10), người dùng chê thẻ đội "một đống form, không như session": việc con của đội gọn giờ là thẻ thường đi Sẵn sàng → Đang làm → Xong (`workItemView.ts` `visibleWorkItems` bỏ lọc). Thẻ đội gọn chỉ hiện lúc trưởng đội lập kế hoạch và khi xong (vào cột Xong, không còn "Chờ bạn"), ẩn khi đang chạy (`squadView.ts` `squadLaneFor`). Bấm thẻ việc con mở thẳng log phiên chạy nó (`BoardShell.tsx` `openWorkItemCard`; lỗi/review hoặc chưa giao thì mở panel). Thẻ phiên trùng với thẻ việc bị ẩn (`boardView.ts` thêm phiên đang giữ việc vào `carded`). Khung đội gọn bỏ form duyệt (tự duyệt), việc con mỗi dòng bấm mở phiên, lịch sử thu gọn (`SquadRunPanel.tsx`).
-- Xong (24/10): giới hạn đội theo repo (`maxPerRepo`, mặc định 4, tối đa 8); việc sửa của đội gọn mở phiên board trong worktree riêng cho từng việc, việc chỉ đọc ở repo và vẫn dùng lại phiên theo vai. Giới hạn runner live/retained cập nhật theo cài đặt đội.
-- Bằng chứng: `bun run check-types`, `bun run build`, eslint file đổi đều đạt; webview 106 file / 1554 pass; server 164 file / 2673 pass / 12 skip. Giới hạn Vitest 4 worker để tránh timeout khi Git/process test chạy cạnh tranh. Test work item xác nhận sửa → worktree riêng, đọc → repo, và dọn worktree compact.
-- Chạy thật 24/10 (board pid 30320/20644, cài đặt đội đặt qua WS maxParallel 12, maxSquadSessions 12, maxPerRepo 4): Đội chia 4 việc cùng repo App → 4 worktree `squad-*`, #47–#49 chạy song song, #50 bắt đầu khi 3 việc kia còn chạy (4 cùng lúc), xong cả 4.
-- Sửa thêm sau chạy thật: (1) Xoá/dọn worktree việc gọn bị từ chối mãi vì phiên vừa xong còn `idle` (đậu sau 15 phút) → `workItemService.parkIdleSquadSessionsIn` đậu phiên đội rảnh trong worktree trước khi xoá; test "parks the idle session of a done compact item…". (2) Worktree App luôn "dirty" vì `flutter pub get` lúc chuẩn bị viết lại file plugin chỉ đổi LF/CRLF → `squadWorktree.isCleanApartFromLineEndings`: chỉ khi mọi thay đổi là ` M` và `git diff --ignore-cr-at-eol --quiet` rỗng thì `git checkout -- <đúng các file đó>` rồi xoá; untracked/staged/khác nội dung vẫn từ chối. Người dùng chốt 24/10 giữ cơ chế này ("Giữ, cho board tự dọn"), dù ledger cấm agent tự chạy `checkout --`. (3) "Xoá hết" chờ kết quả từng lệnh và hiện "Chưa xoá được N việc (#…): lý do". Live: "Xoá hết" cột Xong xoá #47–#50, 4 worktree + 4 nhánh `squad-*` của App đã dọn.
-- Test server cả bộ lần 1 có 7 test `companyTerminal.test.ts` đỏ (PTY helper exit 1 khi mở 28 PTY dưới tải), chạy riêng 9/9 và chạy lại cả bộ 164 file / 2675 pass: chập chờn do tải máy.
-- Xong (24/10): việc lỗi chỉ còn 2 nút "Giao người khác" và "Xoá" (`workItemNextStep.ts` failed; `WorkItemPanel.tsx` bỏ "Đánh dấu xong" và ô "Gửi tiếp" cho failed). Cột Lỗi và Xong có "Xoá hết" bấm 2 lần (`CompanyBoard.tsx` `clearLane`, chỉ xoá thẻ việc). Smoke: 2 việc giả #45/#46 → panel còn đúng 2 nút, "Xoá hết" xoá cả hai. Lưu ý: việc giao `auto` được gửi vào cả pane herdr của người dùng (lần này pane agy `wE:p5` nhận 2 việc giả, trả lời OK, không sửa file).
-- Trước đó: commit `a5311e2` (thống kê tool, usage token, nút name-only).
-- Xong (24/10 chiều), sửa lõi sau khi người dùng chạy thật thấy "hư lên hư xuống":
-  - `4433895`: việc tạo tay (không thuộc Đội) mở phiên **chat** dưới khoá `squad:<vai>:<cwd>` (`workItemService.ts` `chatItem`). Trước đó mở phiên vai worker, phiên này từ chối prompt vì không có hợp đồng, router đẩy sang Director, mở workstream mới (S23/S27/S28) kèm câu hỏi "verification profile", việc không bao giờ chạy. `tierOf` coi phiên chat của Đội như phiên đúng vai.
-  - `4433895`: phiên của việc (chat dưới khoá squad) chạy `--approval-mode yolo` (`ompRunner.ts` `unattended`, `companyRuntime.ts` `isWorkItemSession`). Trước đó vai read-only/scoped-write chạy `write` nên bash dừng ở hộp duyệt trong terminal không ai xem (S21 kẹt 23 phút, S24 kẹt ở `git branch && git status`). Máy người dùng `omp config get tools.approvalMode` = `yolo`, nên mức này bằng omp thường của họ. Vai `chat` bỏ qua cổng tool của board (`permissionPolicy.ts`), nên **không có giới hạn theo vai** cho các phiên này.
-  - `1a5fff7`, `adf361e`, `06dac1c`: việc chạy Claude Code có khối "Nhật ký Claude" trong ngăn việc. Server: `companySessionLogRequest` thiếu log board thì đọc `~/.claude/projects/*/<id>.jsonl` (`claudeTranscriptLog.ts`). Webview: `ClaudeRunLog.tsx` tải lại 5 giây khi đang chạy, `companyState.project` giữ log của `claudeRun.sessionId`. Smoke trên board thật: #72 hiện 138 bước.
-  - `c68fc19`: "Đánh dấu hỏng" → "Dừng việc". `f957c95`: việc lỗi có "Thử lại" (`retryAssignee`), trưởng đội dùng model vai chat, chia việc nặng Claude/omp. `b4dd124`: thẻ việc chỉ còn người làm, repo, thời gian.
-  - Cài đặt đội (WS): `claudeMaxTurns` 150, `claudeMaxBudgetUsd` 10 (40 lượt làm #57 chết giữa chừng).
-- Đang chạy trên board (19:20): #74 Backend `contactInfo.hidden` (S30), #73 Backend sửa lỗ hổng log theo audit #65 (S29), #72 Web Claude chờ bổ sung vì Backend chưa xong (gửi tiếp sau khi #74 xong). Lượt Đội `e3908a91` đã huỷ để trưởng đội thôi tự đẻ việc trùng.
-- Đã xoá phiên S1–S28 trên board, kèm file lịch sử omp của chúng (`deleteSession` xoá file). S1, S6, S7 có thể là chat của người dùng; chưa kiểm VSS (cần Admin).
-- Xong (24/10 tối, người dùng chốt "chia xong thì thôi, session tự làm A-Z, không hỏi lại đội trưởng"): đội gọn kết thúc ngay khi đề xuất được duyệt (`squadService.performApprove`), việc con xong không gọi trưởng đội (`onItemSettled` bỏ qua run compact) (`2a819fe`, `525340e`). Lời giao việc nói rõ người dùng đã duyệt, làm trọn kể cả sau OpenSpec propose (`dispatchPrompt.ts` `UNATTENDED_BLOCK`, `9f40c70`); điều này cố ý vượt luật "propose xong dừng" của AGENTS theo lệnh người dùng. Bấm thẻ việc mở thẳng terminal phiên đang giữ việc (`BoardShell.openWorkItemCard`, `9dcece6`); dải "đang chạy x/y" đếm cả thẻ việc (`62f1f57`). **Phần server đã build nhưng CHƯA khởi động lại board** (đang có #73 S29, #77 S30, #76 Claude chạy): khởi động lại khi rảnh.
-- #75 (Claude, trùng #74) đã dừng, worktree `squad-0e62fde1` còn file sửa dở nên board chưa gỡ được thẻ.
-- Xong (24/10 khuya): "Phiên mới · Claude/agy" mở agent tương tác trong tab herdr ngay, prompt đầu tuỳ chọn, không tạo work item/giám khảo (`newSession.ts`, `herdrLink.startAgent` qua socket `tab.create` + `agent.start`, `87aa5d9`, đã chạy thật trên board). Việc giao Claude/agy (Đội hoặc tay) cũng mở trong tab herdr khi herdr có mặt, assignee thành `herdr` pane `claude-<mã việc>`, `--permission-mode` theo cài đặt (plan khi chỉ đọc); không có herdr thì vẫn `claude -p` (`workItemService.openAgentPane`, `5ed95df`, **chưa khởi động lại board để nạp**). Ngăn việc hiện "Tóm tắt" kết quả ngay đầu.
-- Chưa push nhánh (upstream đang là `mine/main`).
-- Tiếp theo: hồ sơ vai của board (`state.settings.roleProfiles`) KHÔNG tự theo `omp config get modelRoles`; 23/10 đã đồng bộ tay qua `companySettingsUpdate`. Đổi vai trong omp sau này thì phải đồng bộ lại. Việc thử 24–44 trên bảng là của các lượt kiểm thử, tự vào Lưu trữ sau 7 ngày. Cột Xong xếp cũ trước nên việc mới nằm cuối cột.
-- Xong (26/10, người dùng chốt: "tạo thì dùng BROWSE của Windows, không tự chế"): mọi chỗ chọn thư mục mở hộp Browse của Windows qua `companyFolderPick` (`server/src/company/folderPicker.ts`, PowerShell `FolderBrowserDialog`, chỉ Windows, một hộp mỗi lúc). ➕ "Tạo project" chọn thư mục trước, project mang tên và chứa luôn thư mục; server rollback nếu thêm thư mục lỗi, webview báo lý do. Đã xoá `FolderBrowserDialog.tsx`, `companyFolderBrowse*`, `companyFolderCreate`. Commit `ec4cd7f`, `78c4097` (hộp hiện lên trước trình duyệt), `e0ab32c` (báo lỗi tạo project). CHƯA push.
-- Xong (27/10, người dùng hỏi "biết con nào làm dở, con nào mới ngủ/tắt gần nhất"): sidebar gắn "bị ngắt"/"dở" cho phiên dừng khi việc chưa xong, ô lọc "Làm dở (N)", mục "Vừa ngủ / tắt" (6 phiên dừng gần nhất kèm thời gian). Server giữ phiên chính đã tắt trong 24 giờ (tối đa 20) với state `ended` + `stoppedAt`; `board status` vẫn chỉ phiên sống. Sửa kèm: `clientMessageHandler` từng tự map pane herdr và bỏ `sessionFile`/`sleptAt` của phiên ngủ (sidebar không có giờ ngủ, không có tên việc), nay dùng chung `herdrProjectSessions`. Commit `d0f3da7`, `b6101da`, `08a5e18`, `b3bb1b4`. CHƯA push.
-- Xong (27/10 trưa): hộp chọn thư mục mở ở màn hình đang có trình duyệt (trước luôn mở ở màn chính, người dùng để board ở màn 2 nên "Duyệt…" như không có gì). Script ghi nhớ cửa sổ foreground lúc bắt đầu, đặt form chủ và hộp vào giữa màn hình đó (`folderPicker.ts`, commit `3899964`). Board 3197 chạy bản build sạch `3899964` (PID 4776, bật bằng `scripts/board-start.ps1`). Build tạm có junction `node_modules`: gỡ junction bằng `rmdir` trước rồi mới xoá thư mục, KHÔNG `rm -rf` thẳng. Tab mở từ trước khi board khởi động lại vẫn chạy mã cũ (gửi lệnh đã bỏ, server lặng lẽ bỏ qua): phải Ctrl+F5.
-- Xong (27/10 chiều): ➕ tạo project xong tự chọn project mới và báo "Đã tạo project …" (trước nằm cuối danh sách, người dùng tưởng không tạo được); trùng thư mục thì báo "Thư mục này đã có trong cây Project." (trước ra câu chung "Không thể tạo nút Project." vì `projectStore.addFolder` ném `Error` thường) và chọn project đang giữ thư mục; lệnh tạo bị lệnh mới đè thì im lặng. Thẻ hover phiên hiện tối đa 5 câu người dùng gõ gần nhất (`recentRequests` từ `sessionProgress.ts`, bỏ câu trùng với yêu cầu đầu), dòng "Vừa ngủ / tắt" có thẻ hover. Hàng lọc sidebar tự xuống dòng khi chật. Commit `0a86f6b`, `bc36038`, `6da96ad`, `93313a2`. Board 3197 chạy bản build sạch `93313a2` (PID 3056). responsive-check 0 LOI (chỉ cảnh báo chữ/vùng bấm nhỏ sẵn có của board).
-- Xong (27/10 chiều muộn): "Duyệt…" trong form "Thêm thư mục" của project trước đó mất kết quả chọn, vì menu chuột phải tự đóng khi có cuộn/bấm ở bất kỳ đâu (`AgentContextMenu` lắng nghe scroll/pointerdown/resize toàn cửa sổ) trong lúc hộp Windows đang mở. Giờ "Duyệt…" đóng menu và giao `addFolderBrowse` cho `BoardShell.addFolderFromPicker`: chọn xong thêm thẳng vào project/nhóm, chọn project đó, báo "Đã thêm thư mục … vào project …"; bị từ chối thì báo lý do. Gõ đường dẫn tay mà bị từ chối thì form giữ nguyên và hiện lý do. `waitForProjectCreate` (webview `projectStore.ts`) dùng chung. Commit `e146586`. Board 3197 chạy bản build sạch `e146586` (PID 29608).
-- Xong (27/10 chiều, người dùng: "làm sao chọn đùa tôi à" khi phiên chat S1 hỏi bằng `ask`): câu hỏi của phiên chat thành thẻ trên board. `ompBridgeExtension.ts` bọc `ask` cho cả vai chat (vẫn không có tool company); câu trả lời trên board đi qua `OmpRunner.answerQuestion` → khung `question_result` mang `answers` theo từng câu → đóng hộp hỏi trong terminal. Trả lời trong terminal chỉ ghi lại, không còn lượt trùng "The user answered…"; terminal trả lời trễ sau board thì nhận lựa chọn của board theo từng câu. Commit `a633f1f`, `fa3cc3e`. Smoke thật: phiên thử S2 ở telegeminiweb hỏi 2 câu, chọn trên board "Xanh" + tự nhập "Ba" → tool trả về đúng 2 câu "(answered on the board)", không lượt trùng.
-- Xong (27/10 chiều): "Vừa ngủ / tắt" hiện mã phiên `#<8 ký tự cuối>`; bấm mở `StoppedSessionDialog` (mã đầy đủ + nút chép, tiến độ/bị ngắt, câu trả lời cuối của agent `lastReply`, 5 prompt gần nhất + việc ban đầu, "Đánh thức" kèm lời nhắc). Pane herdr ngủ → `herdrWake`; phiên omp do chat board chạy → mở lại đúng chat đó (`reopenBoardChat`, crashed/stopped = restart, parked/paused = resume, tìm trong mọi thư mục board chứa cwd); phiên omp/Claude khác → tab herdr mới `--resume` (lệnh `projectSessionWake`). Commit `e6325ca`, `7f11388`, `38cad83`, `ea2ffac`. Smoke thật: đánh thức S1 (bị tắt khi khởi động lại board) → S1 mở lại trong board telegeminiweb với lịch sử cũ. Mở lại chat ở thư mục chưa mở mất khoảng 1 phút (board phải mở thư mục đó trước).
-- Xong (27/10 tối, người dùng lỡ tắt S1 ở telegeminiweb): hai lỗi lộ ra và đã sửa. (1) Duyệt kế hoạch xong omp mở phiên mới (`01a17dbd`) trong cùng tiến trình nhưng board vẫn nhớ file cũ (`01a17c64`), nên "mở lại" sẽ quay về chỗ lập kế hoạch: extension giờ báo `session_switch`/`session_branch` (phase `switched`), board ghi file mới (commit `37d362f`). (2) Phiên bị giết (đóng terminal, sập) không ghi giờ tắt nên biến mất khỏi "Vừa ngủ / tắt": giờ tính là tắt lúc `last_seen` và đánh thức được (`withDeadProcessesEnded`, commit `6d884f4`). Khôi phục S1: đánh thức trong board (kỳ 4) rồi `/resume 01a17dbd…` trong terminal của S1 → board ghi `S1 idle@4 nativeSessionId 01a17dbd`, đúng 1 tiến trình omp của board. Board 3197 chạy bản build sạch `6d884f4` (PID 26908). Phiên thử S2 không đánh thức lại.
-- Xong (28/10, người dùng báo "terminal lúc cuộn lên được lúc không"): khung Terminal mở lại chỉ có phần chạy ra sau lúc mở, vì server chưa từng gửi `terminalSnapshot` (ảnh khung S1: thanh cuộn ~74% track, tức ~1,35 màn lịch sử). Nay `RunnerTerminalGateway.attach` đọc framebuffer trước khi chuyển lease (tối đa 64 KiB, cắt ở đầu dòng, giải mã base64 đúng một lần) và trả `replay`; `terminalAttach` gửi `terminalSnapshot` ngay sau `terminalAttached`; follower chuyển tiếp `replay`. Seq theo run không còn về 1 sau detach (trước đó client bỏ mọi khung mới vì `lastSeq` cũ lớn hơn). Client bỏ cờ `overflow` (cứ 512 khung lại attach lại); mỗi view chỉ xin màn mới khi thật sự lỡ khung (`frameWrites().missed`). Smoke `PtyHost` thật → replay vào xterm mới: `baseY` 271, dòng đầu `line 0`, dòng cuối `line 299`; smoke omp thật (mở → detach → thêm lệnh → mở lại): 48 dòng cuộn, có kết quả trước và sau lúc rời (omp tự thu gọn output dài nên dòng đầu của `seq` không có trong màn của chính omp). Test: server 10 file / 171 pass, webview 5 file / 70 pass, `tsc` + eslint sạch. Build sạch từ `63ba085` trong thư mục tạm (junction `node_modules`, đã gỡ) rồi chép vào `dist`; người dùng bảo khởi động lại board (28/10). Chưa kiểm trên web: đổi phiên qua lại rồi cuộn lên.
-- Xong (28/10 trưa, người dùng: "ngủ xong mất session bên trái để bật lại"): sau khi khởi động lại board, cây đầy đủ (git scan) mất ~3 phút khi cache nguội (đo: `readRepo` Backend 37 s; cả cây 180 s) và trong >20 phút board chỉ gửi cây nhanh `partial`. Cây nhanh (`sessionsOnly`) chỉ nhận phiên có cwd nằm trong thư mục, nên phiên ở worktree cạnh thư mục (`.omp.worktrees/...`, `my-portfolio.worktrees/...`) biến mất khỏi sidebar và "Vừa ngủ / tắt". Nay cây nhanh đọc file `.git` của cwd (không gọi git) và đặt worktree theo repo chính (`placeWorktrees`, `mainRepoOf` tách từ `mainRepos`). Test mới đỏ khi tắt bản sửa, xanh khi bật; smoke dữ liệu thật: cây nhanh 81 ms, phiên `.omp.worktrees/omp-1028-0823` nằm dưới thư mục omp. Build sạch `d9b0f5c` đã chép vào `dist`, chưa khởi động lại board. Giới hạn: chỉ đọc `<cwd>/.git`, nên phiên có cwd là thư mục CON của worktree cạnh thư mục vẫn chỉ hiện khi cây đầy đủ về. Chưa làm: vì sao cây đầy đủ không về trong >20 phút sau khởi động lại (chưa đo từng bước của build trong board).
+
+Cả 6 mục đã làm, có test:
+
+1. Phần `run` mà thợ chưa có chương trình (`queued`) hiện là chờ ("chờ chỗ chạy") ở danh sách, ô terminal, thẻ canvas và khung chat bên phải (`unplaced()` trong `company/canvas/tasks.ts`). Engine gửi `wait` + `waits` cũng hiện đúng.
+2. Dòng đầu: `xong/tổng`, rồi "N chạy · N chờ · N hỏng · +N mới". Không đếm phần đã dừng, và phần hỏng đã được giao lại (cùng tên, đang mở hoặc đã xong).
+3. Phần chờ gộp theo lý do, lý do nói một lần, bấm để mở.
+4. Phần đang chạy ghi đã chạy bao lâu, n/m bước, "im N phút" khi thợ không hiện gì mới từ 15 phút.
+5. Cùng tên mà mở hơn một lần: "trùng N", nhóm chờ ghi "có trùng". Bỏ bằng nút × có sẵn.
+6. `**đậm**` trong khung chat bên phải hiện đậm (tách chuỗi thành phần tử React, không chèn HTML).
+
+Ngoài yêu cầu: thẻ nhỏ (màn hẹp) ghi `xong/tổng · chạy · chờ` thay cho "N con đang chạy".
 
 ## Đã thử
-| Cách | Kết quả | Vì sao / bằng chứng |
+
+| Cách | Kết quả | Vì sao |
 |---|---|---|
-| Gán token cho skill = mọi lượt từ lúc gọi tới câu người dùng kế tiếp | bỏ | ponytail ra 21,8% trong khi `/usage` không liệt kê; skill nạp đầu phiên nuốt cả phiên |
-| Skill = nội dung skill (isMeta sau lần nạp, ký tự/4) ghi cache 1 lần rồi đọc cache mỗi message sau | giữ, ghi rõ ước lượng | subagent khớp `/usage` (general-purpose 21,6% vs 21%, reviewer 8,5% vs 8%); skill thấp hơn `/usage` (~0,1–0,2% vs 1%) |
-| `mode: enum [name-only]` trong asyncapi | thất bại | `scripts/generate-messages.ts:128-141` bỏ alias enum một giá trị → `AnonymousSchema_1855` không tồn tại; đổi sang `const: name-only` |
+| Đổi `run` → `wait` chỉ trong `taskGroups` | thẻ con trên canvas vẫn ghi "đang chạy" | đổi tại nguồn (`useConductors`) và trong `Panel` |
+| Dòng đếm trên ô một dòng | thu nhỏ canvas bị cắt đúng chỗ số chờ | cho xuống dòng |
+| Loại mọi phần mới khỏi tổng | đợt toàn phần mới: xong 1 phần là thanh đầy 100% (react-reviewer, P1) | khi tất cả đều mới thì tính hết |
 
-## Ràng buộc đang có
-- File dở của phiên Claude/omp khác, KHÔNG đụng: `webview-ui/src/company/components/RolesDialog.tsx`, `library/ClaudeRolesPage.tsx`, `library/SkillsPage.tsx`, `e2e/tmp-sess.mjs` (nguồn: phiên 15a2769f).
-- `setClaudeSkillMode` chỉ đổi skill trong `~/.claude/skills` đang nạp đầy đủ (không có override hoặc `on`); không bao giờ nới `off`/`user-invocable-only`; ghi qua `mutateClaudeSettings` (sao lưu + chống ghi đè đồng thời).
-- % usage là ƯỚC LƯỢNG theo giá API công khai (sonnet = 1, opus 5/3, haiku 1/3; cache ghi 1,25, đọc 0,1, output 5), không phải cách Anthropic tính hạn mức; skill/plugin chồng lên phiên chính/subagent.
-- Thống kê đo lượt gọi skill/MCP/tool, không đo tính năng sản phẩm có ai dùng.
-- Ổ V: phải ≥10 GB thì `activity-ledger` mới cho chạy test/build (lần này người dùng chọn xoá `build/` của App).
-- Hộp chọn thư mục: tiến trình nền mở hộp thì hộp nằm SAU Chrome (đã thử: owner TopMost, bỏ owner, `windowsHide:false` đều vẫn bị che). Cách đã kiểm chứng: timer trên luồng hộp `AttachThreadInput` vào cửa sổ foreground rồi TOPMOST + `SetForegroundWindow`. Chưa tách riêng ảnh hưởng của `Opacity 0` ở form owner. Kiểm hiển thị bằng ảnh chụp toàn màn hình ảo, không tin UIA/`IsWindowVisible`.
+react-reviewer: 1 P1, 2 P2, 1 P3 — đã sửa cả bốn (commit `b3163bd3`). Bản sửa đó không được rà lại.
 
-## Ràng buộc thay đổi lần này
-- Đổi (24/10, người dùng chọn): việc sửa của đội gọn có worktree riêng cho từng việc để tránh nhiều việc cùng repo ghi đè; việc chỉ đọc vẫn chạy tại repo và dùng lại phiên theo vai.
-- Đổi (24/10 chiều): việc tạo tay chạy trên phiên chat, không qua hợp đồng. Phiên của việc không hỏi duyệt (yolo). Test cũ đổi theo: `workItemService.test.ts` 6 ca `openedWith` role `worker` → `chat`.
-- Rủi ro mở: phiên việc chạy yolo + vai chat không bị cổng board chặn. Muốn giới hạn theo vai thì `authorizeTool` phải lấy vai từ khoá squad, và cấp writeScopes cho việc (hiện chỉ hợp đồng mới có).
-- Đổi (27/10): phiên chat của board giờ có tool `ask` bọc (câu hỏi lên board); trước đây chat dùng `ask` gốc của omp, chỉ trả lời được bằng phím. Nếu không đăng được câu hỏi lên board, chat rơi về `ask` gốc như omp thường.
-- Đổi (27/10): lệnh mới `projectSessionWake` (asyncapi) và kết quả `projectCommandResult` có thêm `paneId`/`boardSessionId`/`folder`; `ProjectTreeNode` có `lastReply`, `transcriptId`.
-- Đổi: phiên chat có khoá `squad:<vai>:<repo>` chạy model của vai đó, không phải model chat.
-- Bỏ: cổng `WorkItemRoster.wake`; `WorkItemHerdr` không còn `wake`.
-- Đổi (24/10): việc con đội gọn hiện trên bảng như việc thường (trước bị giấu trong thẻ đội); đội gọn xong vào Xong, không chờ bấm "Đóng". Test cũ đổi theo: `companySquadView.test.ts` "hides a working compact run…", `companyWorkItemView.test.ts` "shows compact-run children as cards…".
-- Đổi (24/10): area cùng tên ở repo khác không còn chặn nhau.
-- Đổi (26/10): bỏ hộp duyệt thư mục tự chế, thay bằng hộp Windows; ngoài Windows lệnh chọn trả `folder_pick_unsupported` (ô nhập đường dẫn chỉ còn trong "Thêm thư mục" của project). Test cũ đổi theo: `companyFolderBrowse.test.ts` → `companyFolderCommands.test.ts`, `folderBrowser.test.ts` → `folderName.test.ts` / `folderPicker.test.ts`.
-- Đổi (28/10): mỗi lần attach terminal nhận một `terminalSnapshot` (tối đa 64 KiB) và màn bị `reset`; seq terminal tăng theo run tới `forgetRun`. Bỏ `TerminalView.overflow`, prop `overflow`/`onOverflow` → `onFellBehind`. Test đổi theo: `companyTerminalFrames.test.ts` (ca "out-of-order" → ca gap và ca snapshot), fixture `companyWorkspaces.test.ts`; thêm `companyTerminalGateway.test.ts`.
+## Ràng buộc
 
-## Câu hỏi còn mở
-- Người dùng chưa bấm thử nút chuyển name-only thật (sẽ sửa `~/.claude/settings.json`).
-- Token board từng hiện trong log phiên khi smoke; nên `scripts/board-start.ps1 -RotateToken`.
-- File dở của phiên khác còn trong worktree (`server/src/company/companyRuntime.ts`, `server/__tests__/companyRuntime.test.ts`, `webview-ui/src/company/screenActivity.ts`, `webview-ui/test/companyScreenActivity.test.ts`, các file bị xoá ở trên, `build/`): phiên đó xong thì `bun run build` lại và khởi động lại board.
-- `companyRuntime.ts` và `companyRuntime.test.ts` giờ có cả hunk đã commit của phiên ee459814 (câu hỏi chat lên board: `onQuestionAnswered`, `answerNativeQuestion`, `nativeAnswers`/`recordedAnswers`, test "puts a board answer into the open terminal ask…", commit `a633f1f`, `fa3cc3e`). Hunk dở của phiên 3df65849 (try/catch `startRun` trong `openNewChat` ~dòng 1216, test "records a chat session whose process fails to start as crashed") vẫn chưa stage; phiên đó không mở nên chưa nhắn được. Khi commit phần đó: `git add -p` hai file, không chồng dòng.
-- Replay terminal (28/10) còn hai điểm chưa xử lý: (1) follower attach: owner nhận claim trước khi `attach` xong, nên frame live có thể tới UI trước `terminalAttached`; `lastSeq` khi đó lớn hơn seq của replay và replay bị bỏ (follower chỉ mất lịch sử như trước, không hỏng thêm). (2) `TerminalConsole` và `TerminalMirror` cùng lỡ khung thì attach hai lần: đúng (cặp attach + snapshot sau cùng thắng ở cả hai phía) nhưng thừa một lần đọc framebuffer.
+Đã so với đầu việc, không đổi: không sửa `rust/**`, `core/**`; không thêm dependency; không animation lặp (TC-LIGHT-01 xanh); không timer nhanh hơn cái đã có (dùng `useNow` 30 giây); không push.
+
+## Câu hỏi mở — trường còn thiếu (cho lane engine)
+
+- `OrchestraJob` không có **thời điểm giao**. "+N mới" do trang tự nhớ (localStorage `pixel-agents.seen-parts`): lần nhìn đầu không có gì mới; sau đó phần lạ tính là mới trong 1 giờ. Trình duyệt khác, hoặc vừa xoá bộ nhớ, thì không thấy.
+- Không có **lần cuối thợ làm gì**. "im N phút" suy từ `steps`, `chat`, `proofs`, `startedAt`; không đánh dấu khi không biết được: con của chính nhạc trưởng (không có `to`), thợ đang có con chạy, thợ mở cmd (`screen`), thợ đang hỏi.
+- Lý do chờ chỉ là chữ: trang đổi tiền tố "máy đang chạy " thành "chờ máy: ". Engine đổi câu thì chỉ mất phần rút gọn.
+
+## Giới hạn đã biết
+
+- Sau 1 giờ, phần mới nhập vào tổng nên thanh có thể lùi lúc đó.
+- Phần trùng đang **chạy** không có × trong danh sách (chỉ phần chờ và phần đã qua); dừng ở ô terminal.
+- Trên 375 px thẻ nhỏ chỉ có số, không có lý do chờ; lý do nằm trong "Danh sách việc".
+
+## Commit
+
+`c588493f`, `5dde6641`, `4943e1e2`, `e7748a1d`, `b3163bd3`, và commit của file này.
+
+## Lệnh đã chạy (lần cuối, ở `webview-ui/`)
+
+| Lệnh | Exit |
+|---|---|
+| `npx tsc -b` | 0 |
+| `npx eslint src/company/canvas src/orchestra test` | 0 |
+| `npx prettier --check src/company/canvas src/orchestra test` | 0 |
+| `npx vitest run` (219 file, 2450 test) | 0 |
+| `npm run build` | 0 |
+
+Chromium headless (`/usr/bin/chromium`, điều khiển qua CDP, socket giả để ngoài repo, dữ liệu 40 phần như người dùng tả) ở 1440, 768, 375: không cuộn ngang, không lỗi JavaScript.
+
+## Chưa kiểm
+
+- Không chạy với server thật, không chạy E2E, không xem trên Windows, điện thoại thật.
+- Không có test tự động (môi trường test không có DOM) cho: nhóm đang mở vẫn mở khi danh sách đổi chỗ; hiệu ứng trượt sau khi mở nhóm; `useAdded` lưu vào localStorage.
+
+## Cần xem trên Windows
+
+- Để canvas thu nhỏ: đọc được dòng đếm và hai dòng "Đang làm" / lý do chờ trên ô nhạc trưởng.
+- Mở một nhóm chờ, đợi một phần đổi trạng thái: nhóm vẫn mở, các dòng không nhảy.
+- Giao thêm việc khi đang chạy: hiện "+N mới", thanh không lùi.
+- Thợ chạy test dài hơn 15 phút: "im N phút" có gây hiểu nhầm không.
