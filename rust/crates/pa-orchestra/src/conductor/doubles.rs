@@ -1,5 +1,9 @@
 //! A part given a second time while the first one is open: one of the two runs, not both.
 
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
 use super::Conductor;
 use crate::job::{self, Entry};
 use crate::plan;
@@ -11,10 +15,28 @@ const MAX_STOOD_IN: usize = 200;
 
 /// A part of the last plan and the open one with the same title or task.
 #[derive(Debug, Clone)]
-pub(super) struct Twice {
+struct Twice {
     new: String,
     open: String,
     title: String,
+}
+
+/// The parts given twice, and what became of them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Doubles {
+    /// Parts given a second time, each with the open one it waits for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pairs: Vec<(String, String)>,
+    /// Parts that were dropped or left, each with the one that stands for it now; oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stood_in: Vec<(String, String)>,
+    /// The parts of the last plan that are open already, until the conductor is told so.
+    #[serde(skip)]
+    twice: Vec<Twice>,
+    /// The open jobs it was told so of, with the new title, and whether the job had begun then.
+    #[serde(skip)]
+    said: HashMap<String, bool>,
 }
 
 fn plain(text: &str) -> String {
@@ -64,13 +86,13 @@ impl Conductor {
     /// Keeps which new jobs are open already: (new, open, title). One it was told of and planned
     /// again is meant: it is left out.
     pub(super) fn keep_twice(&mut self, found: impl Iterator<Item = (String, String, String)>) {
-        self.twice.clear();
+        self.doubles.twice.clear();
         for (new, open, title) in found {
-            if self.said_twice.get(&self.said_as(&new, &open)) == Some(&true) {
+            if self.doubles.said.get(&self.said_as(&new, &open)) == Some(&true) {
                 continue;
             }
-            self.doubles.push((new.clone(), open.clone()));
-            self.twice.push(Twice { new, open, title });
+            self.doubles.pairs.push((new.clone(), open.clone()));
+            self.doubles.twice.push(Twice { new, open, title });
         }
     }
 
@@ -83,7 +105,7 @@ impl Conductor {
     /// and once more when the open one has begun since.
     pub(super) fn twice_words(&mut self) -> Option<String> {
         let mut lines = Vec::new();
-        for Twice { new, open, title } in std::mem::take(&mut self.twice) {
+        for Twice { new, open, title } in std::mem::take(&mut self.doubles.twice) {
             let old = self.entry(&open);
             // Over by itself meanwhile: nothing holds the new one.
             if old.is_some_and(Entry::over) || self.entry(&new).is_none() {
@@ -91,13 +113,13 @@ impl Conductor {
             }
             let runs = old.is_some_and(began);
             // One that only waited because it was a double itself is no news.
-            let held = self.doubles.iter().any(|(double, _)| *double == open);
+            let held = self.doubles.pairs.iter().any(|(double, _)| *double == open);
             let said = self.said_as(&new, &open);
-            let known = self.said_twice.get(&said).copied();
+            let known = self.doubles.said.get(&said).copied();
             if held || known == Some(true) || (known.is_some() && !runs) {
                 continue;
             }
-            self.said_twice.insert(said, runs);
+            self.doubles.said.insert(said, runs);
             let same = format!("- phần mới {new} trùng với phần {open} \"{title}\"");
             lines.push(if !runs {
                 format!("{same} chưa bắt đầu: khi kế hoạch chạy, app cho phần mới thay phần đó.")
@@ -125,19 +147,19 @@ impl Conductor {
     pub fn doubled(&self, job: &str) -> Option<String> {
         self.entry(job)
             .filter(|job| job.wire.state == JobState::Wait)?;
-        let mut pairs = self.doubles.iter().filter(|(new, _)| new == job);
+        let mut pairs = self.doubles.pairs.iter().filter(|(new, _)| new == job);
         let open = pairs.find(|(_, open)| self.entry(open).is_some_and(|job| !job.over()))?;
         Some(open.1.clone())
     }
 
     /// The open part one of these, which it is about to start itself, was given twice for.
     pub(super) fn starts_double(&self, titles: &[String]) -> Option<String> {
-        let own = self.jobs.iter().filter(|job| {
+        let mut own = self.jobs.iter().filter(|job| {
             titles.contains(&job.wire.title)
                 && !job.is_away()
                 && !self.waits_for_press(&job.wire.id)
         });
-        own.filter_map(|job| self.doubled(&job.wire.id)).next()
+        own.find_map(|job| self.doubled(&job.wire.id))
     }
 
     /// The part that stands for one that was dropped or left the list; `None` for one that is still
@@ -148,7 +170,7 @@ impl Conductor {
         // Each step is to a later entry: it ends.
         let mut from = 0;
         while self.entry(at).is_none_or(lost) {
-            let mut later = self.stood_in.iter().enumerate().skip(from);
+            let mut later = self.doubles.stood_in.iter().enumerate().skip(from);
             let Some((step, (_, next))) = later.find(|(_, (old, _))| old == at) else {
                 break;
             };
@@ -161,7 +183,7 @@ impl Conductor {
     #[must_use]
     pub fn waits_now(&self, jobs: &[String], waits: &[String]) -> Vec<String> {
         let stands = |id: &String| self.stands_for(id).unwrap_or_else(|| id.clone());
-        let moved = |id: &&String| self.stood_in.iter().any(|(_, to)| to == *id);
+        let moved = |id: &&String| self.doubles.stood_in.iter().any(|(_, to)| to == *id);
         let own = self.jobs.iter().filter(|job| jobs.contains(&job.wire.id));
         let after = own.flat_map(|job| &job.wire.after).filter(moved);
         let mut now: Vec<String> = Vec::new();
@@ -190,28 +212,29 @@ impl Conductor {
             }
             *after = left;
         }
-        for (_, open) in &mut self.doubles {
+        for (_, open) in &mut self.doubles.pairs {
             if open == old {
                 new.clone_into(open);
             }
         }
         self.doubles
+            .pairs
             .retain(|(double, open)| double != open && double != old);
-        self.stood_in.push((old.to_owned(), new.to_owned()));
-        let over = self.stood_in.len().saturating_sub(MAX_STOOD_IN);
-        self.stood_in.drain(..over);
+        self.doubles.stood_in.push((old.to_owned(), new.to_owned()));
+        let over = self.doubles.stood_in.len().saturating_sub(MAX_STOOD_IN);
+        self.doubles.stood_in.drain(..over);
     }
 
     /// Once one of a part given twice is over or dropped: what followed it follows the other one.
     pub(super) fn settle_doubles(&mut self) {
         let mut moved = false;
-        for pair in self.doubles.clone() {
+        for pair in self.doubles.pairs.clone() {
             let (new, open) = (&pair.0, &pair.1);
-            if !self.doubles.contains(&pair) {
+            if !self.doubles.pairs.contains(&pair) {
                 continue;
             }
             let (Some(double), Some(first)) = (self.entry(new), self.entry(open)) else {
-                self.doubles.retain(|one| *one != pair);
+                self.doubles.pairs.retain(|one| *one != pair);
                 continue;
             };
             // Neither a plan nobody pressed nor two that run side by side change anything.
@@ -219,7 +242,7 @@ impl Conductor {
                 continue;
             }
             let (dropped, gone) = (lost(double), lost(first));
-            self.doubles.retain(|one| *one != pair);
+            self.doubles.pairs.retain(|one| *one != pair);
             if dropped != gone {
                 let (old, stays) = if dropped { (new, open) } else { (open, new) };
                 self.relink(old, stays);
@@ -241,7 +264,11 @@ impl Conductor {
                 *id != new && self.entry(id).is_some_and(leaves)
             });
             // Given twice: one that never started leaves for the new one.
-            let doubles = self.doubles.iter().filter(|(double, _)| *double == new);
+            let doubles = self
+                .doubles
+                .pairs
+                .iter()
+                .filter(|(double, _)| *double == new);
             let idle = doubles.filter(|(_, open)| self.entry(open).is_some_and(|job| !began(job)));
             old.extend(idle.map(|(_, open)| open.clone()));
             for one in &old {
@@ -258,7 +285,12 @@ impl Conductor {
     /// No machine can read work done here: what now follows a part of this computer, and was to
     /// start elsewhere, comes home to its worker.
     pub(super) fn come_home(&mut self) {
-        let mut at_home: Vec<String> = self.stood_in.iter().map(|(_, to)| to.clone()).collect();
+        let mut at_home: Vec<String> = self
+            .doubles
+            .stood_in
+            .iter()
+            .map(|(_, to)| to.clone())
+            .collect();
         while let Some(id) = at_home.pop() {
             let here = |job: &Entry| job.wire.machine.is_none() && job.wire.to.is_some();
             if !self.entry(&id).is_some_and(here) {
@@ -288,11 +320,19 @@ impl Conductor {
                 continue;
             };
             let id = &part.job_id;
-            words += &format!(" Phần {id} chưa bắt đầu: trùng với phần {open} đang mở.");
+            for one in [
+                " Phần ",
+                id,
+                " chưa bắt đầu: trùng với phần ",
+                &open,
+                " đang mở.",
+            ] {
+                words += one;
+            }
             // It may have begun after the plan was printed.
-            let known = self.said_twice.get(&self.said_as(id, &open)).copied();
+            let known = self.doubles.said.get(&self.said_as(id, &open)).copied();
             if known == Some(false) {
-                self.twice.push(Twice {
+                self.doubles.twice.push(Twice {
                     new: id.clone(),
                     title: part.title.clone(),
                     open,
@@ -305,6 +345,8 @@ impl Conductor {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_ref;
+
     use serde_json::{Value, json};
 
     use crate::conductor::assign::{Terms, share_waits};
@@ -439,7 +481,7 @@ mod tests {
         let [new, _] = press(&mut c, "", 3);
         assert_eq!(job(&c, "j900"), None);
         assert_eq!(c.stands_for("j900"), Some(new.clone()));
-        assert_eq!(job(&c, "j901").unwrap().after, [new.clone()]);
+        assert_eq!(job(&c, "j901").unwrap().after, from_ref(&new));
         assert_eq!(due(&c), [new]);
         // One that ran before, and only waits to go on, has work of its own.
         let mut ran = not_started();
@@ -466,8 +508,8 @@ mod tests {
         prints(&mut c, 2);
         let [new, next] = press(&mut c, "", 3);
         c.drop_own("j900", 4).unwrap();
-        assert_eq!(job(&c, "j901").unwrap().after, [new.clone()]);
-        assert_eq!(job(&c, &next).unwrap().after, [new.clone()]);
+        assert_eq!(job(&c, "j901").unwrap().after, from_ref(&new));
+        assert_eq!(job(&c, &next).unwrap().after, from_ref(&new));
         assert!(!c.give_up_after(5), "nothing is lost");
         assert_eq!(due(&c), [new]);
     }

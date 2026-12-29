@@ -275,12 +275,9 @@ pub struct Saved {
     apps: Option<Vec<App>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     held: Vec<crate::wire::Ask>,
-    /// Parts given twice, with the open one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    doubles: Vec<(String, String)>,
-    /// Parts that left, with the one that stands for them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    stood_in: Vec<(String, String)>,
+    /// Parts given twice.
+    #[serde(default)]
+    doubles: Box<doubles::Doubles>,
 }
 
 #[derive(Debug)]
@@ -398,16 +395,10 @@ pub struct Conductor {
     send_back: Option<String>,
     /// Plans sent back in a row.
     sent_back: u8,
-    /// The parts of its last plan that are open already, until it is told so.
-    twice: Vec<doubles::Twice>,
-    /// Parts given a second time, each with the open one it waits for.
-    doubles: Vec<(String, String)>,
-    /// Parts that were dropped or left, each with the one that stands for it now; oldest first.
-    stood_in: Vec<(String, String)>,
+    /// Parts given a second time while the first one is open.
+    doubles: Box<doubles::Doubles>,
     /// The parts of its last plan with those they take the place of, once it runs.
     instead: Vec<(String, Vec<String>)>,
-    /// The open jobs it was told so of, with the new title, and whether the job had begun then.
-    said_twice: HashMap<String, bool>,
     /// What is seen of the work under way.
     watch: watch::Watch,
     /// When the last answer ended.
@@ -468,8 +459,7 @@ impl Conductor {
             held: Vec::new(),
             rules: None,
             known: knows::Known::default(),
-            doubles: Vec::new(),
-            stood_in: Vec::new(),
+            doubles: Box::default(),
             tree: None,
             doing: None,
             away: BTreeMap::new(),
@@ -947,11 +937,8 @@ impl Conductor {
             known: saved.known,
             held: saved.held,
             send_back: None,
-            twice: Vec::new(),
             instead: Vec::new(),
-            said_twice: HashMap::new(),
             doubles: saved.doubles,
-            stood_in: saved.stood_in,
             sent_back: 0,
             watch: watch::Watch::default(),
             rested_at: None,
@@ -999,7 +986,6 @@ impl Conductor {
             terms: self.terms.clone(),
             known: self.known.clone(),
             doubles: self.doubles.clone(),
-            stood_in: self.stood_in.clone(),
             held: self.waiting_questions(),
             tree: self.tree.clone(),
             rules: self.rules.clone(),

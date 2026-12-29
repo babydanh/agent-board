@@ -1979,7 +1979,7 @@ async fn a_part_given_twice_does_not_start_on_a_machine() {
         there("j5", "wait", &[]),
         there("j6", "wait", &["j5"])
     ]);
-    let doubles = json!({ "doubles": [["j5", "j4"]] });
+    let doubles = json!({ "doubles": { "pairs": [["j5", "j4"]] } });
     let service = with_jobs(&root, &orchestra.folder, jobs, doubles).await;
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", None)];
@@ -2018,7 +2018,7 @@ async fn a_part_given_twice_does_not_start_on_a_machine() {
 async fn a_part_that_left_for_another_holds_nothing_up_on_a_machine() {
     let (root, _origin, orchestra) = project();
     let jobs = json!([there("j5", "wait", &[]), there("j6", "wait", &["j5"])]);
-    let stood = json!({ "stood_in": [["j4", "j5"]] });
+    let stood = json!({ "doubles": { "stoodIn": [["j4", "j5"]] } });
     let service = with_jobs(&root, &orchestra.folder, jobs, stood).await;
     let fake = Arc::new(Fake::default());
     *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];

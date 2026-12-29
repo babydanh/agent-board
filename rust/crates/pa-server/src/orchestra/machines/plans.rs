@@ -1212,16 +1212,21 @@ impl Routes {
         self.keep_by_hand(&orchestra.id, &kept);
         self.to_workers(&mut records, shown, &previewed, &orchestra, &parts, &there)
             .await;
-        in_turn(&mut records, &parts);
-        for record in &mut records {
-            let service = &self.context.service;
-            record.waits = service.waits_now(&orchestra.id, &record.job_ids, &record.waits);
-        }
+        self.in_turn(&mut records, &parts);
         // Before the list of parts: a close in between then shows, instead of running twice.
         self.context.service.flush().await;
         self.parts.add(records);
         self.added.notify_one();
         Ok(())
+    }
+
+    /// Orders the new records, among themselves and after parts that others stand for now.
+    fn in_turn(&self, records: &mut [Part], parts: &[PlanPart]) {
+        in_turn(records, parts);
+        for record in records {
+            let service = &self.context.service;
+            record.waits = service.waits_now(&record.orchestra, &record.job_ids, &record.waits);
+        }
     }
 
     /// The machines for an open canvas, after a look at the parts elsewhere. With none of those to

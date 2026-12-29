@@ -244,6 +244,9 @@ pub(super) enum Wanted {
     Unknown,
 }
 
+/// What a session waits for now: its conductor, its jobs and what it waited for so far.
+type WaitsNow<'a> = dyn Fn(&str, &[String], &[String]) -> Vec<String> + 'a;
+
 impl Wanted {
     /// Nothing of it is left to do on another machine.
     fn gone(self) -> bool {
@@ -464,8 +467,8 @@ impl Parts {
     }
 
     /// Asks anew what each part that has not started waits for: its earlier ones may have left for
-    /// others. `now` is given the conductor, the jobs and what they waited for.
-    pub(super) fn wait_anew(&self, now: &dyn Fn(&str, &[String], &[String]) -> Vec<String>) {
+    /// others.
+    pub(super) fn wait_anew(&self, now: &WaitsNow) {
         let mut changed = false;
         for part in lock(&self.all).iter_mut() {
             if part.stage != Stage::Waiting {
