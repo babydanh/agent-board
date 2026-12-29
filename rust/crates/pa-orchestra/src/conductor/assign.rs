@@ -29,8 +29,6 @@ const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang d�
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
 const NO_PLACE: &str = "chờ chỗ: máy đang đầy, vừa bật một thợ khác, hoặc đã đủ số thợ bạn đặt";
-const TWICE: &str = "(App) Kế hoạch vừa rồi có phần trùng với phần đang mở. Xem phần đang mở \
-    trước: đang chờ thì cứ để nó chờ. Cố ý giao hai lần thì cứ để vậy.";
 const NOT_PRESSED: &str = "chờ người dùng bấm Chạy";
 const NOT_CALLED: &str = "chờ nhạc trưởng bắt đầu phần này";
 const NOT_THERE: &str = "Thợ không còn giữ phần này: giao lại bằng một phần mới";
@@ -446,78 +444,6 @@ impl Conductor {
         part.replaces.iter().cloned().chain(ended).collect()
     }
 
-    /// The plan runs: what its parts stand in for leaves, unless it is at work or done, and what
-    /// waited for it waits for the new part. A worker that has it is told by the service.
-    pub(super) fn take_places(&mut self) {
-        use JobState::{Failed, Stopped, Wait};
-        let mut gone: Vec<String> = Vec::new();
-        for (new, old) in std::mem::take(&mut self.instead) {
-            let leaves = |job: &job::Entry| matches!(job.wire.state, Wait | Failed | Stopped);
-            let old = old.into_iter().filter(|id| {
-                let mut jobs = self.jobs.iter();
-                *id != new && jobs.any(|job| job.wire.id == *id && leaves(job))
-            });
-            let old: Vec<String> = old.collect();
-            for after in self.jobs.iter_mut().flat_map(|job| &mut job.wire.after) {
-                if old.contains(after) {
-                    after.clone_from(&new);
-                }
-            }
-            gone.extend(old);
-        }
-        if !gone.is_empty() {
-            self.keep_jobs(|job| !gone.contains(&job.wire.id));
-            self.changed();
-        }
-    }
-
-    /// Which of these parts are open already, given to someone below or elsewhere: the plan's name
-    /// of each, with the open job. Only the very same title or task counts.
-    pub(super) fn planned_twice(&self, planned: &[Entry]) -> Vec<(String, String, String)> {
-        let plain = |text: &str| {
-            let words: Vec<&str> = text.split_whitespace().collect();
-            words.join(" ").to_lowercase()
-        };
-        let task_of = |job: &crate::job::Entry| {
-            let whole = self.terms.get(&job.wire.id).map(|terms| terms.task.clone());
-            let whole = whole.filter(|task| !task.is_empty());
-            let said = whole.or_else(|| job.wire.task.clone());
-            plain(&said.unwrap_or_else(|| job.wire.title.clone()))
-        };
-        let open: Vec<_> = self.jobs.iter().filter(|job| job.is_away()).collect();
-        let twice = planned.iter().filter_map(|part| {
-            let (title, task) = (plain(&job::title_of(&part.title)), plain(&part.task));
-            let same = open.iter().find(|job| {
-                plain(&job.wire.title) == title || (!task.is_empty() && task_of(job) == task)
-            })?;
-            let (id, title) = (same.wire.id.clone(), same.wire.title.clone());
-            Some((part.id.clone(), id, title))
-        });
-        twice.collect()
-    }
-
-    /// Which parts of its last plan are open already, once for each open one. The plan stands: planned
-    /// so again, it is meant.
-    fn twice_words(&mut self) -> Option<String> {
-        let mut twice = std::mem::take(&mut self.twice);
-        twice.retain(|(_, open, _)| self.said_twice.insert(open.clone()));
-        let lines = twice.iter().filter_map(|(new, open, title)| {
-            let job = self.jobs.iter().find(|job| job.wire.id == *new)?;
-            // Printed again, a plan that was let run would have its other parts done twice.
-            let way = if job.is_away() {
-                format!("dừng phần mới bằng drop_work với mã {new}, đừng in lại kế hoạch")
-            } else {
-                "in lại kế hoạch không có phần mới".to_owned()
-            };
-            Some(format!(
-                "- phần mới {new} trùng với phần {open} \"{title}\" đã giao và chưa xong. Nếu là \
-                 cùng một việc: {way}."
-            ))
-        });
-        let lines: Vec<String> = lines.collect();
-        (!lines.is_empty()).then(|| format!("{TWICE}\n{}", lines.join("\n")))
-    }
-
     /// The pressed jobs that were given to no one below. A project may keep some for itself: of its
     /// own, only those that named someone count.
     pub(crate) fn unplaced(&self) -> Vec<String> {
@@ -566,6 +492,7 @@ impl Conductor {
         let waiting = self.jobs.iter().filter(|job| {
             job.wire.state == JobState::Wait
                 && !planned(&job.wire.id)
+                && self.doubled(&job.wire.id).is_none()
                 && job.wire.after.iter().all(done)
         });
         let due = waiting.filter_map(|job| {
@@ -637,6 +564,9 @@ impl Conductor {
         let planned = planned.unwrap_or_default();
         if planned.iter().any(|part| part.job_id == job.id) {
             return Some(NOT_PRESSED.to_owned());
+        }
+        if let Some(open) = self.doubled(&job.id) {
+            return Some(format!("trùng với phần {open} đang mở"));
         }
         let mut before = self
             .jobs

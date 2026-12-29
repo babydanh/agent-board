@@ -30,6 +30,7 @@ const MAX_LINES: usize = 50;
 
 const TOGETHER: &str = "Dừng cùng nhóm: một phiên làm chung các phần này";
 const WAITING: &str = "Đợi máy còn chỗ";
+const TWICE: &str = "Trùng với một phần đang mở: chờ phần đó xong hoặc bị bỏ";
 const ITS_TURN: &str = "Thợ đang làm việc trước, xếp sau";
 const ASLEEP: &str = "Chưa rõ: máy đang im lặng";
 const MOVED: &str = "Máy cũ đã tắt, chuyển sang máy này";
@@ -235,6 +236,10 @@ pub(super) enum Wanted {
     AtHome,
     /// Brought to this computer and ended there without being done.
     LostAtHome,
+    /// Given twice: it does not start while the other one is open.
+    Hold,
+    /// It left for another part, which what followed it now waits for.
+    Replaced,
     /// Nothing is known of its job: it is left alone, never closed on a guess.
     Unknown,
 }
@@ -458,6 +463,23 @@ impl Parts {
         self.save();
     }
 
+    /// Asks anew what each part that has not started waits for: its earlier ones may have left for
+    /// others. `now` is given the conductor, the jobs and what they waited for.
+    pub(super) fn wait_anew(&self, now: &dyn Fn(&str, &[String], &[String]) -> Vec<String>) {
+        let mut changed = false;
+        for part in lock(&self.all).iter_mut() {
+            if part.stage != Stage::Waiting {
+                continue;
+            }
+            let waits = now(&part.orchestra, &part.job_ids, &part.waits);
+            changed |= waits != part.waits;
+            part.waits = waits;
+        }
+        if changed {
+            self.save();
+        }
+    }
+
     /// Moves a group that has not started, or one whose machine says nothing: that one starts
     /// again elsewhere, under a new name. `false` when the job is in no such group.
     pub(super) fn move_to(&self, orchestra: &str, job: &str, machine: &str) -> bool {
@@ -593,8 +615,8 @@ impl Parts {
         lock(&self.all).retain(|part| {
             let held = |job: &String| match wanted(&part.orchestra, job) {
                 Wanted::Forget | Wanted::DoneAtHome | Wanted::AtHome | Wanted::LostAtHome => false,
-                Wanted::Unknown => part.stage != Stage::Over,
-                Wanted::Go | Wanted::Stop => true,
+                Wanted::Unknown | Wanted::Replaced => part.stage != Stage::Over,
+                Wanted::Go | Wanted::Hold | Wanted::Stop => true,
             };
             part.stage == Stage::Running
                 || !part.left_behind.is_empty()
@@ -889,11 +911,13 @@ async fn step(
     wanted: &(dyn Fn(&str, &str) -> Wanted + Sync),
     count: u32,
 ) -> Option<Update> {
-    let wishes: Vec<Wanted> = part
-        .job_ids
-        .iter()
-        .map(|job| wanted(&part.orchestra, job))
-        .collect();
+    let starting = part.stage == Stage::Waiting;
+    let wish = |job: &String| match wanted(&part.orchestra, job) {
+        // It has begun: too late to hold it back.
+        Wanted::Hold if !starting => Wanted::Go,
+        wish => wish,
+    };
+    let wishes: Vec<Wanted> = part.job_ids.iter().map(wish).collect();
     let forgotten = wishes.iter().all(|wish| wish.gone());
     // One that still runs is closed before it is forgotten.
     if forgotten && part.stage != Stage::Running {
@@ -917,9 +941,12 @@ async fn step(
             part.stage = Stage::Over;
             return Some(part.update(JobState::Failed, Some(BEFORE_AT_HOME)));
         }
-        if before.contains(&Wanted::AtHome) {
+        if before.contains(&Wanted::AtHome) || before.contains(&Wanted::Replaced) {
             return Some(part.update(JobState::Wait, Some(ITS_TURN)));
         }
+    }
+    if wishes.contains(&Wanted::Hold) {
+        return Some(part.update(JobState::Wait, Some(TWICE)));
     }
     // Stopped, or brought home: either way it must not be worked on there any more.
     let dropped =

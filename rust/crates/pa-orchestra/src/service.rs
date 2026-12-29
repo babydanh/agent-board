@@ -842,6 +842,24 @@ impl Service {
         taken.is_ok()
     }
 
+    /// Whether this part was given twice and waits for the other one to be over, and whether it
+    /// was dropped and another one stands for it.
+    #[must_use]
+    pub fn twin_of(&self, id: &str, job: &str) -> (bool, bool) {
+        let mut state = lock(&self.state);
+        state.find(id).map_or((false, false), |one| {
+            (one.doubled(job).is_some(), one.stands_for(job).is_some())
+        })
+    }
+
+    /// What a session elsewhere with these jobs waits for now, of the jobs it was to wait for.
+    #[must_use]
+    pub fn waits_now(&self, id: &str, jobs: &[String], waits: &[String]) -> Vec<String> {
+        let mut state = lock(&self.state);
+        let one = state.find(id);
+        one.map_or_else(|| waits.to_vec(), |one| one.waits_now(jobs, waits))
+    }
+
     /// What came home from another machine was removed there.
     pub fn tidied(self: &Arc<Self>, id: &str, job_ids: &[String], machine: &str) {
         let _ = self.with(id, |conductor, _| {

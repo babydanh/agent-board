@@ -1213,6 +1213,10 @@ impl Routes {
         self.to_workers(&mut records, shown, &previewed, &orchestra, &parts, &there)
             .await;
         in_turn(&mut records, &parts);
+        for record in &mut records {
+            let service = &self.context.service;
+            record.waits = service.waits_now(&orchestra.id, &record.job_ids, &record.waits);
+        }
         // Before the list of parts: a close in between then shows, instead of running twice.
         self.context.service.flush().await;
         self.parts.add(records);
@@ -1369,9 +1373,15 @@ impl Routes {
     }
 
     fn wanted(&self, id: &str, job: &str) -> Wanted {
+        let (held, left) = self.context.service.twin_of(id, job);
+        if held {
+            return Wanted::Hold;
+        }
         let orchestra = self.context.service.orchestra(id);
         let found = orchestra.and_then(|o| o.jobs.into_iter().find(|j| j.id == job));
         match found {
+            // Dropped before it began: nothing of it is there to go on with.
+            Some(job) if left && job.started_at.is_none() => Wanted::Replaced,
             Some(job) if job.machine.is_some() => match job.state {
                 JobState::Done => Wanted::Forget,
                 JobState::Stopped | JobState::Failed => Wanted::Stop,
@@ -1382,6 +1392,7 @@ impl Routes {
                 JobState::Stopped | JobState::Failed => Wanted::LostAtHome,
                 _ => Wanted::AtHome,
             },
+            None if left => Wanted::Replaced,
             None if self.context.service.was_removed(id) => Wanted::Forget,
             None => Wanted::Unknown,
         }
@@ -1446,6 +1457,10 @@ impl Routes {
         let fleet = Logged(self.fleet.as_ref());
         self.parts
             .busy_home(self.context.service.workers_busy_here());
+        let now = |orchestra: &str, jobs: &[String], waits: &[String]| {
+            self.context.service.waits_now(orchestra, jobs, waits)
+        };
+        self.parts.wait_anew(&now);
         let tidied = self.parts.poll(&fleet, &slots, &wanted, &tell).await;
         for done in tidied {
             let service = &self.context.service;

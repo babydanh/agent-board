@@ -1933,3 +1933,115 @@ async fn the_limit_of_workers_is_none_or_up_to_eight() {
     service.shutdown().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A project with these jobs and its worker w1, as saved.
+async fn with_jobs(
+    root: &std::path::Path,
+    folder: &str,
+    jobs: Value,
+    extra: Value,
+) -> Arc<Service> {
+    let file = root.join("orchestra.json");
+    let mut all = saved(folder);
+    all["orchestras"][0]["jobs"] = jobs;
+    for (key, value) in extra.as_object().unwrap() {
+        all["orchestras"][0][key] = value.clone();
+    }
+    std::fs::write(&file, all.to_string()).unwrap();
+    started(file).await
+}
+
+fn waiting(folder: &str, job: &str, waits: &[&str]) -> Part {
+    let mut part = sent(folder, job, "danh3");
+    part.waits = waits.iter().map(|id| (*id).to_owned()).collect();
+    part
+}
+
+fn asked_for(fake: &Fake) -> Vec<String> {
+    let calls = held(&fake.calls);
+    let made = calls.iter().filter(|(name, _)| *name == "createTask");
+    made.map(|(_, args)| args[2].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn there(id: &str, state: &str, after: &[&str]) -> Value {
+    json!({ "id": id, "title": id, "after": after, "state": state, "tail": [], "machine": "danh3" })
+}
+
+/// TC-REUSE-07: sent to a machine a second time, it is not started while the first one is open.
+#[tokio::test]
+async fn a_part_given_twice_does_not_start_on_a_machine() {
+    let (root, _origin, orchestra) = project();
+    let first = json!({ "id": "j4", "title": "Sổ", "after": [], "state": "run", "tail": [],
+        "machine": "danh4", "startedAt": 1 });
+    let jobs = json!([
+        first,
+        there("j5", "wait", &[]),
+        there("j6", "wait", &["j5"])
+    ]);
+    let doubles = json!({ "doubles": [["j5", "j4"]] });
+    let service = with_jobs(&root, &orchestra.folder, jobs, doubles).await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new())), ("danh4", None)];
+    switch_on(&root, &["danh3", "danh4"]);
+    let parts = Parts::new(root.join("remote.json"));
+    let mut running = sent(&orchestra.folder, "j4", "danh4");
+    running.stage = Stage::Running;
+    parts.add(vec![
+        running,
+        waiting(&orchestra.folder, "j5", &[]),
+        waiting(&orchestra.folder, "j6", &["j5"]),
+    ]);
+    let routes = routes_over(&root, &service, &fake, parts);
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), [""; 0]);
+    // The new one is dropped: what followed it follows the first one, and does not fail.
+    service.drop_own("o1", "j5").unwrap();
+    routes.follow().await;
+    routes.follow().await;
+    assert_eq!(
+        (asked_for(&fake), state_of(&service, "j6")),
+        (vec![], "wait".to_owned())
+    );
+    held(&fake.machines)[1].1 = Some(vec!["orch-o1-j4".to_owned()]);
+    *held(&fake.finished) = true;
+    routes.follow().await;
+    *held(&fake.finished) = false;
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), ["orch-o1-j6"]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// TC-REUSE-07: the part that left for the new one is not started any more, and holds nothing up.
+#[tokio::test]
+async fn a_part_that_left_for_another_holds_nothing_up_on_a_machine() {
+    let (root, _origin, orchestra) = project();
+    let jobs = json!([there("j5", "wait", &[]), there("j6", "wait", &["j5"])]);
+    let stood = json!({ "stood_in": [["j4", "j5"]] });
+    let service = with_jobs(&root, &orchestra.folder, jobs, stood).await;
+    let fake = Arc::new(Fake::default());
+    *held(&fake.machines) = vec![("danh3", Some(Vec::new()))];
+    switch_on(&root, &["danh3"]);
+    let parts = Parts::new(root.join("remote.json"));
+    parts.add(vec![
+        waiting(&orchestra.folder, "j4", &[]),
+        waiting(&orchestra.folder, "j5", &[]),
+        waiting(&orchestra.folder, "j6", &["j4"]),
+    ]);
+    let routes = routes_over(&root, &service, &fake, parts);
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), ["orch-o1-j5"]);
+    assert_eq!(
+        routes.parts.all().len(),
+        2,
+        "the record of the old one is gone"
+    );
+    *held(&fake.finished) = true;
+    routes.follow().await;
+    *held(&fake.finished) = false;
+    routes.follow().await;
+    assert_eq!(asked_for(&fake), ["orch-o1-j5", "orch-o1-j6"]);
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -1332,8 +1332,9 @@ async fn a_conductor_saved_before_there_were_apps_finds_them_at_start() {
 }
 
 /// A message that makes the fake claude print a plan of one part.
+/// Other work has another title: the same one again is the same part given twice.
 fn planning(to: &str, task: &str) -> String {
-    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "done": "xong việc", "check": "không", "task": task }]);
+    let part = json!([{ "id": "1", "title": format!("Phần {task}"), "after": [], "to": to, "done": "xong việc", "check": "không", "task": task }]);
     format!("ECHO ```plan\n{part}\n```")
 }
 
@@ -1724,7 +1725,7 @@ async fn work_cut_off_by_closing_the_app_is_reported_once_and_not_sent_again() {
 }
 
 fn planning_files(to: &str, task: &str, files: &[&str]) -> String {
-    let part = json!([{ "id": "1", "title": "Phần", "after": [], "to": to, "done": "xong việc", "check": "không", "task": task, "files": files }]);
+    let part = json!([{ "id": "1", "title": format!("Phần {files:?} {task}"), "after": [], "to": to, "done": "xong việc", "check": "không", "task": task, "files": files }]);
     format!("ECHO ```plan\n{part}\n```")
 }
 
@@ -1966,7 +1967,7 @@ async fn a_free_worker_of_the_family_is_used_again() {
     assert!(second.chat.iter().any(asked), "{:?}", second.chat);
 
     let two_ask = |all: &[Orchestra]| workers(all).iter().filter(|w| w.ask.is_some()).count() == 2;
-    give_web(&lab, "ASK git push", "src/d.ts", two_ask).await;
+    give_web(&lab, "ASK git push\ntrang d", "src/d.ts", two_ask).await;
     assert_eq!(names_of(&lab), ["Web", "Web 2"]);
     give_web(&lab, "ECHO trang e", "src/e.ts", |all| {
         reported(all, "o1", "trang e")
@@ -2759,7 +2760,7 @@ async fn a_later_part_is_told_the_branch_of_the_one_it_goes_on_from() {
         json!({ "id": id, "title": to, "after": after, "to": to, "files": ["src/b.ts"],
             "done": "xong việc", "check": "không", "task": task })
     };
-    let parts = json!([part("1", &[], "Trang", "ASK git push")]);
+    let parts = json!([part("1", &[], "Trang", "ASK git push\ntrang b")]);
     lab.tell("o1", format!("ECHO ```plan\n{parts}\n```")).await;
     lab.press("o1").await;
     let all = lab
@@ -3272,6 +3273,37 @@ async fn short_of_memory_workers_wait() {
     lab.end().await;
 }
 
+/// TC-REUSE-07: the title of a part at work once more: its worker does not begin before the project
+/// has picked one, and what followed the dropped one goes on after the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_given_twice_does_not_run_beside_the_first() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ASK git push")).await;
+    lab.press("o1").await;
+    let asks = |all: &[Orchestra]| workers(all).iter().any(|w| w.ask.is_some());
+    lab.all("the first at work", asks).await;
+    let twice = planning_two(("App", "ECHO lần hai"), ("App", "ECHO tiếp"), &["1"]);
+    lab.tell("o1", twice.replace("Một", "Phần ASK git push"))
+        .await;
+    lab.press("o1").await;
+    let jobs = |all: &[Orchestra]| all.iter().find(|o| o.id == "o1").unwrap().jobs.clone();
+    let all = lab
+        .all("why it waits", |all| {
+            let why = format!("trùng với phần {} đang mở", jobs(all)[0].id);
+            jobs(all).len() == 3 && jobs(all)[1].waits == Some(why)
+        })
+        .await;
+    let app = workers(&all).into_iter().find(|w| w.name == "App");
+    assert!(app.unwrap().chat.is_empty(), "nothing was given");
+    // The first one is dropped: the second one starts, and what followed it goes on.
+    let first = jobs(&all)[0].id.clone();
+    lab.service.drop_own("o1", &first).unwrap();
+    lab.all("what followed", |all| reported(all, "o1", "tiếp"))
+        .await;
+    lab.end().await;
+}
+
 /// TC-TWICE-03: the app pressed the plan at once: printed again, its other parts would be done twice.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plan_that_runs_already_is_not_asked_for_again() {
@@ -3282,7 +3314,7 @@ async fn a_plan_that_runs_already_is_not_asked_for_again() {
     };
     lab.service.set_defaults(by_itself).await.unwrap();
     let plan = planning_two(("Bận", "ECHO một"), ("Khác", "ECHO hai"), &[]);
-    let plan = plan.replace("Một", "Phần");
+    let plan = plan.replace("Một", "Phần CHILD ngủ");
     lab.tell("o1", plan).await;
     let end = tokio::time::Instant::now() + Duration::from_secs(10);
     let note = loop {
