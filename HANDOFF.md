@@ -14,6 +14,18 @@ Còn để lại (P3): thợ đang đóng phiên sau khi ghi sổ bị coi là c
 
 Đã đóng gói và cài trên máy nhà 29/12 19:09 (03df3b0be). Lệnh, chạy trong `rust/apps/desktop/src-tauri`: `cargo tauri build --config tauri.bundle.json --bundles nsis` (thiếu `--config` thì gói mang giao diện và phần lõi cũ). Cài khi `pixel-agents.exe` cũ còn chạy thì tệp đó không được thay.
 
+## Đợt tối ưu (29/12 tối, phiên cc-c1f6598f): 7baba07c7..0792deb72, đã đóng gói, CHƯA cài
+
+- Phần không có commit mới: lệnh kiểm qua và cây sạch thì xong, kèm ghi chú; còn tệp chưa commit thì hỏng (TC-DONE-01). Luật cũ trong `limits.rs` đổi theo.
+- Kế hoạch có `"replaces": ["j12"]`: khi được cho chạy, thẻ cũ chưa bắt đầu hoặc đã hỏng/dừng rời danh sách, `after` nối sang thẻ mới (TC-TWICE-04). Phần đang chạy không bị đụng.
+- Thợ chạy ưu tiên thấp (`pa-os/src/load.rs`, TC-LOAD-03). CPU từ 90% trong 10 giây thì không mở thêm thợ, thả khi còn 75% trong 5 giây, giữ tối đa 3 phút; chưa ai chạy thì vẫn mở một (TC-LOAD-01, 02, TC-WAIT-25).
+- `CLEAR_AT` 180 nghìn xuống 140 nghìn; gửi cập nhật mỗi 250 ms; một `Service` InstaBox cho cả app; ledger quét repo yên và overlap mỗi 15 phút.
+- Giao diện: phần đã bỏ hoặc làm lại nằm trong một dòng mờ (TC-TALLY-16).
+
+Lệnh (danh4, trong `rust/`): `cargo test -p pa-orchestra -p pa-server -p pa-services` 0 (1744 đạt, ở 1639370f1); tại 0792deb72 `cargo test -p pa-orchestra` 0 (493), clippy 4 gói `-D warnings` 0, fmt 0. Windows: `cargo test -p pa-os --lib load` 0. Danh3 (`webview-ui/`, ở b7389a4c4): tsc, vitest (2456), eslint, build đều 0. Ổ `/` của danh4 dễ đầy: `cargo clean -p` bốn gói trước khi chạy.
+
+Chưa đo: mức CPU và token thật sau khi cài; chưa nhìn dòng gom mới trên app thật.
+
 ---
 
 # HANDOFF: az-engine (Orchestra, phần máy)
