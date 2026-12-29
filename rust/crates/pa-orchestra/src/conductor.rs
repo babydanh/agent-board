@@ -2009,7 +2009,7 @@ impl Conductor {
         if event["error"].is_string() {
             return;
         }
-        if let Some(tokens) = context_of(event) {
+        if let Some(tokens) = context_of(event).filter(|_| !self.noting.compacts) {
             self.context = Some(tokens);
         }
         if self.works() {

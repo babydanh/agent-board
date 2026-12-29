@@ -868,6 +868,29 @@ impl Routes {
         }
     }
 
+    /// Gives each part to who the press gave it to, which may be a second worker of the name, and
+    /// sends what that worker has committed.
+    async fn to_workers(
+        &self,
+        records: &mut [Part],
+        shown: Vec<Option<String>>,
+        orchestra: &Orchestra,
+        parts: &[PlanPart],
+        there: &Elsewhere,
+    ) {
+        let workers = self.context.service.workers_away(&orchestra.id);
+        for (at, shown) in shown.into_iter().enumerate() {
+            let (before, rest) = records.split_at_mut(at);
+            let record = &mut rest[0];
+            self.for_worker(record, &workers, before, shown);
+            let app = app_of(orchestra, parts, &record.job_ids[0]);
+            let project = there.projects.get(&app);
+            if let Some((head, _)) = self.own_work(&record.job_ids, &workers, project).await {
+                record.head = head;
+            }
+        }
+    }
+
     /// What the worker of all these parts has committed that `project` lacks.
     async fn own_work(
         &self,
@@ -1034,19 +1057,8 @@ impl Routes {
             .service
             .approve_plan(&orchestra.id, &plan.plan_id, &remote, &run.models)?;
         self.keep_by_hand(&orchestra.id, &kept);
-        // Who the press gave each one to, which may be a second worker of the name.
-        let workers = self.context.service.workers_away(&orchestra.id);
-        for (at, shown) in shown.into_iter().enumerate() {
-            let (before, rest) = records.split_at_mut(at);
-            let record = &mut rest[0];
-            self.for_worker(record, &workers, before, shown);
-            let project = there
-                .projects
-                .get(&app_of(&orchestra, &parts, &record.job_ids[0]));
-            if let Some((head, _)) = self.own_work(&record.job_ids, &workers, project).await {
-                record.head = head;
-            }
-        }
+        self.to_workers(&mut records, shown, &orchestra, &parts, &there)
+            .await;
         in_turn(&mut records, &parts);
         // Before the list of parts: a close in between then shows, instead of running twice.
         self.context.service.flush().await;

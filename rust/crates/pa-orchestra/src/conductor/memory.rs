@@ -9,6 +9,9 @@ use crate::wire::{ChatBody, Engine};
 
 /// Tokens of context at which a session at rest is replaced on its own.
 const CLEAR_AT: u64 = 140_000;
+/// Where a session is compacted that cannot be replaced yet. Higher: compacting leaves some 125k
+/// (measured on 2026-12-29), so at [`CLEAR_AT`] it would come again after a few turns.
+const COMPACT_AT: u64 = 180_000;
 /// What the notes must hold, so that nothing that matters is left to chance.
 const SECTIONS: [&str; 6] = [
     "Mục tiêu",
@@ -112,6 +115,8 @@ pub(super) fn asks_notes(line: &str) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct Noting {
     pub(super) asked: bool,
+    /// The turn under way compacts: the size it reads is the one from before.
+    pub(super) compacts: bool,
     reply: String,
 }
 
@@ -137,6 +142,7 @@ impl Conductor {
         // After its own request: from here on, what is said waits for the next session.
         self.noting = Noting {
             asked: !keep,
+            compacts: keep,
             reply: String::new(),
         };
         self.changed();
@@ -173,7 +179,42 @@ impl Conductor {
         let words = format!("/compact {KEEP}");
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         self.context = None;
-        self.deliver(line.to_string())
+        let effects = self.deliver(line.to_string());
+        self.noting.compacts = true;
+        effects
+    }
+
+    /// Whether closing the program would cut off a subagent or a command of its own.
+    fn has_own_running(&self) -> bool {
+        let own = |job: &crate::job::Entry| {
+            job.wire.machine.is_none() && job.wire.to.is_none() && job.wire.state.is_active()
+        };
+        let commands = |process: &super::Process| !process.commands.is_empty();
+        self.jobs.iter().any(own) || self.process.as_ref().is_some_and(commands)
+    }
+
+    /// A full session whose work goes on: replaced through its notes when only others work, else
+    /// compacted.
+    fn shrink_mid_work(&mut self) -> Vec<Effect> {
+        if self.has_own_running() {
+            let full = self.context.is_some_and(|tokens| tokens >= COMPACT_AT);
+            return if full {
+                self.compact_mid_work()
+            } else {
+                Vec::new()
+            };
+        }
+        // What waits is told first; the end of that turn looks again.
+        if !self.queued.is_empty() || !self.asks.is_empty() {
+            return Vec::new();
+        }
+        let line = json!({ "type": "user", "message": { "role": "user", "content": ask() } });
+        let effects = self.deliver(line.to_string());
+        self.noting = Noting {
+            asked: true,
+            ..Noting::default()
+        };
+        effects
     }
 
     /// What a new program is given. A request for notes goes alone: read together with new work, its
@@ -208,11 +249,14 @@ impl Conductor {
 
     /// At the end of a turn: hands over the notes asked for, or asks a full session at rest.
     pub(super) fn after_turn(&mut self, ok: bool, now: i64) -> Vec<Effect> {
+        if std::mem::take(&mut self.noting.compacts) {
+            return Vec::new();
+        }
         if !self.noting.asked {
             let full = self.context.is_some_and(|tokens| tokens >= CLEAR_AT);
             let waits = !self.queued.is_empty() || self.jobs.iter().any(|j| !j.over());
             if ok && full && waits && self.engine() == Engine::Claude {
-                return self.compact_mid_work();
+                return self.shrink_mid_work();
             }
             if ok && full {
                 return self.tidy_if_full(now);
@@ -269,4 +313,80 @@ fn ask() -> String {
          việc); không ghi khoá, mật khẩu hay nội dung .env; không làm gì khác. {PROPOSE}\n{}",
         headings()
     )
+}
+
+#[cfg(test)]
+mod mid_work {
+    use serde_json::{Value, json};
+
+    use crate::conductor::{Conductor, Effect};
+    use crate::wire::JobState;
+
+    fn feed(c: &mut Conductor, generation: u64, event: &Value) -> Vec<Effect> {
+        c.line(generation, event.to_string().as_bytes(), 2)
+    }
+
+    fn say(text: &str, tokens: u64) -> Value {
+        json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+            "usage": { "input_tokens": 10, "cache_read_input_tokens": tokens },
+            "content": [{ "type": "text", "text": text }] } })
+    }
+
+    /// A project in its first turn, one part of its plan running with a worker or by itself.
+    fn project(worker: Option<&str>) -> (Conductor, u64) {
+        let mut c = Conductor::new("o1", "Dự án", "/tmp/x", 0);
+        let effects = c.send("Làm", None, 1).unwrap();
+        let generation = effects.iter().find_map(|effect| match effect {
+            Effect::Spawn { generation, .. } => Some(*generation),
+            _ => None,
+        });
+        let g = generation.unwrap();
+        let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+        feed(&mut c, g, &init);
+        let plan = "```plan\n[{\"id\":\"1\",\"title\":\"Sửa\"}]\n```";
+        feed(&mut c, g, &say(plan, 1_000));
+        let job = &mut c.jobs.first_mut().expect("the plan made a job").wire;
+        job.to = worker.map(str::to_owned);
+        job.state = JobState::Run;
+        (c, g)
+    }
+
+    /// The end of a turn that read `tokens`: what is written to the program.
+    fn ends(c: &mut Conductor, g: u64, tokens: u64) -> String {
+        feed(c, g, &say("đang chờ thợ", tokens));
+        let done = json!({ "type": "result", "is_error": false, "result": "ok" });
+        let effects = feed(c, g, &done);
+        let lines = effects.iter().filter_map(|effect| match effect {
+            Effect::Write { line, .. } => Some(line.as_str()),
+            _ => None,
+        });
+        lines.collect()
+    }
+
+    /// TC-CLEAR-01: a project whose workers go on hands over by its notes: compacting leaves it
+    /// nearly as full as it was.
+    #[test]
+    fn a_full_project_that_waits_for_workers_writes_notes_for_a_new_session() {
+        let (mut c, g) = project(Some("w1"));
+        let written = ends(&mut c, g, 150_000);
+        assert!(written.contains("Ghi sổ"), "{written}");
+        assert!(!written.contains("/compact"), "{written}");
+        let effects = c.notes_saved(true, 3);
+        assert!(
+            matches!(effects[..], [Effect::CloseStdin { .. }]),
+            "{effects:?}"
+        );
+        assert!(c.jobs.iter().any(|job| !job.over()), "the part goes on");
+    }
+
+    /// TC-CLEAR-02: its own subagents would end with the program, so there it is compacted, and
+    /// only once: the size read while compacting is the old one.
+    #[test]
+    fn a_session_with_its_own_subagents_is_compacted_once() {
+        let (mut c, g) = project(None);
+        assert_eq!(ends(&mut c, g, 150_000), "", "room is left");
+        assert!(ends(&mut c, g, 190_000).contains("/compact"));
+        assert_eq!(ends(&mut c, g, 190_000), "", "the turn that compacts");
+        assert!(ends(&mut c, g, 190_000).contains("/compact"), "full anew");
+    }
 }
