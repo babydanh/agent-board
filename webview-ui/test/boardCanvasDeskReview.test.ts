@@ -134,6 +134,29 @@ describe('TC-DESK-13 what opens a panel leaves the whole-page desk', () => {
     expect(did.selectPage).toHaveBeenCalledWith('board');
   });
 
+  it('TC-FACTORY-21 the rail names the factory first, then the terminals', () => {
+    const shell = { activePage: 'board', navItems: [], redGuardCount: 0, opened: null };
+    const draw = (conductors: object | null) =>
+      renderToStaticMarkup(
+        createElement(CanvasRail, {
+          shell: shell as unknown as BoardShellModel,
+          view: 'factory',
+          onView: () => {},
+          conductors: conductors as Parameters<typeof CanvasRail>[0]['conductors'],
+        }),
+      );
+    const names = (html: string) =>
+      [...html.matchAll(/aria-label="([^"]+)"/g)].map((one) => one[1]);
+    const html = draw({ open: false, desk: 0, onTrace: vi.fn(), onToggle: vi.fn() });
+    expect(names(html).slice(1, 3)).toEqual(['Xưởng', 'Phiên']);
+    expect(html).toMatch(/aria-label="Xưởng" aria-current="page"/);
+    expect(html).not.toContain('Canvas');
+    // Without conductors there is no work of theirs to show: the terminals are what is seen.
+    const plain = draw(null);
+    expect(names(plain)).not.toContain('Xưởng');
+    expect(plain).toMatch(/aria-label="Phiên" aria-current="page"/);
+  });
+
   it('from the search, but not for a window or a page of its own', () => {
     expect(leavesDesk({ kind: 'session', sessionId: 's' })).toBe(true);
     expect(leavesDesk({ kind: 'herdr', paneId: 'p' })).toBe(true);
