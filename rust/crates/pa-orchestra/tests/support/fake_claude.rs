@@ -65,6 +65,10 @@ fn main() {
                 criteria.unwrap_or_default().clone_into(&mut answered);
                 say(&answered);
             }
+            // Its plan names a part that is open already: it means it so.
+            "(App)" if rest.starts_with("Kế hoạch vừa rồi có phần trùng") => {
+                say("Đã nhận");
+            }
             // A report sent back for its fields: the same words again.
             "(App)" => say(&answered),
             "REPLAY" => {

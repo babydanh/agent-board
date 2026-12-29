@@ -41,9 +41,9 @@ pub(crate) fn place_wanted(all: &[Conductor]) -> bool {
 }
 
 /// Starts the conductors that wait, gives the free places to the workers that do, longest wait
-/// first, makes room by
-/// closing idle ones, and tells the others whether their next message may start a program. What to
-/// write is by conductor id.
+/// first, makes room by closing idle ones, and tells the others whether their next message may
+/// start a program. Heavy work takes no place while other heavy work runs. What to write is by
+/// conductor id.
 pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effect>)> {
     let mut free = (most as usize).saturating_sub(places_held(all));
     let mut leaving = all.iter().filter(|one| one.leaving()).count();
@@ -52,11 +52,16 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
         .filter(|at| all[*at].waits_for_seat())
         .collect();
     waiting.sort_by_key(|at| all[*at].since());
+    let mut heavy = all.iter().any(Conductor::runs_heavy);
     for at in waiting {
+        if heavy && all[at].has_heavy() {
+            continue;
+        }
         let needs = all[at].needs_place();
         if free > 0 || !needs {
             free -= usize::from(needs);
             let effects = all[at].spawn();
+            heavy |= all[at].runs_heavy();
             told.push((all[at].id.clone(), effects));
         } else if leaving > 0 {
             leaving -= 1;
@@ -75,8 +80,15 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
             told.push((idle.id.clone(), effects));
         }
     }
+    let waits = all
+        .iter()
+        .filter(|one| one.waits_for_seat() && one.needs_place());
+    let longest = waits.map(Conductor::since).min();
     for one in all {
-        one.may_spawn = free > 0;
+        let turn = !(heavy && one.has_heavy() && one.lacks_program());
+        let longer = longest.is_some_and(|since| since < one.since());
+        one.yields = one.is_worker() && (longer || !turn);
+        one.may_spawn = free > 0 && turn;
     }
     told
 }
@@ -85,6 +97,11 @@ impl Conductor {
     /// A message or a wanted screen waits for one of the places of the programs.
     pub(super) fn waits_for_seat(&self) -> bool {
         (self.process.is_none() && !self.queued.is_empty()) || self.lacks_screen()
+    }
+
+    /// What it was told has no program to go to: it does not work yet.
+    pub(super) fn lacks_program(&self) -> bool {
+        !self.queued.is_empty() && self.process.as_ref().is_none_or(|p| p.closing)
     }
 
     /// It is to work at once; an empty terminal only waits for the user.

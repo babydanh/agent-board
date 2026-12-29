@@ -43,6 +43,11 @@ impl Traced {
     pub(super) fn take(&mut self, tool_use: &str) -> Option<Call> {
         self.open.remove(tool_use)
     }
+
+    /// A command of its own or of a child has not come back.
+    pub(super) fn runs_shell(&self) -> bool {
+        self.open.values().any(Call::is_shell)
+    }
 }
 
 impl Call {

@@ -1330,7 +1330,11 @@ impl Service {
                 self.carry_out(state, &id, effect);
             }
         }
-        any | tree::mark_begun(state)
+        let any = any | crate::conductor::mark_begun(&mut state.conductors, now);
+        if any {
+            self.unsaved.notify_one();
+        }
+        any
     }
 
     /// How many children may work on this computer at once.

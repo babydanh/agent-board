@@ -2,6 +2,7 @@
 //! kept: the job above, the work waiting or under way below. So nothing is given twice, and no
 //! report is lost over a restart.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,8 @@ use serde_json::json;
 use super::fields;
 use super::watch::{Watch, keep, pictures};
 use super::{Conductor, Effect};
+use crate::job;
+use crate::plan::Entry;
 use crate::wire::LogKind;
 use crate::wire::{ChatBody, JobState, Proof, Step};
 
@@ -26,6 +29,11 @@ const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang d�
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
 const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc trên máy này";
+const TWICE: &str = "(App) Kế hoạch vừa rồi có phần trùng với phần đang mở. Xem phần đang mở \
+    trước: đang chờ thì cứ để nó chờ. Nếu là cùng một việc thì bỏ phần mới: chưa chạy thì in lại \
+    kế hoạch không có nó, đã chạy thì dừng nó theo mã. Cố ý giao hai lần thì cứ để vậy.";
+const NOT_PRESSED: &str = "chờ người dùng bấm Chạy";
+const NOT_CALLED: &str = "chờ nhạc trưởng bắt đầu phần này";
 const NOT_THERE: &str = "Thợ không còn giữ phần này: giao lại bằng một phần mới";
 const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
@@ -119,25 +127,53 @@ pub(crate) struct Terms {
 #[must_use]
 pub fn heavy_waits(all: &[Conductor], at: usize) -> bool {
     let heavy = all[at].inbox.first().is_some_and(|work| work.heavy);
-    let running = |c: &Conductor| c.doing.iter().flat_map(Work::jobs).any(|work| work.heavy);
-    heavy && all.iter().any(running)
+    heavy && all[at].is_worker() && all.iter().any(Conductor::runs_heavy)
 }
 
 /// Whether other heavy work that waited longer than that of `all[at]` can start now: it goes first,
 /// whoever stands first in the list.
 pub fn heavy_behind(all: &[Conductor], at: usize, can_start: impl Fn(usize) -> bool) -> bool {
+    heavy_before(all, at, can_start).is_some()
+}
+
+/// Who has the heavy work whose turn comes before that of `all[at]`: at work without a program
+/// yet, or able to start now.
+fn heavy_before(all: &[Conductor], at: usize, can_start: impl Fn(usize) -> bool) -> Option<usize> {
     let turn = |at: usize| {
-        let first = all[at].inbox.first().filter(|work| work.heavy)?;
-        Some((first.since, at))
+        let one = &all[at];
+        let next = one.doing.as_ref().or(one.inbox.first());
+        let next = next.filter(|work| one.is_worker() && work.jobs().any(|work| work.heavy))?;
+        Some((next.since, at))
     };
-    let Some(own) = turn(at) else {
+    let own = turn(at).filter(|_| all[at].doing.is_none())?;
+    let ready = |other: usize| {
+        let one = &all[other];
+        one.lacks_program() || (one.may_begin() && can_start(other))
+    };
+    let others = (0..all.len()).filter(|other| *other != at && ready(*other));
+    let first = others.filter_map(turn).min()?;
+    (first < own).then_some(first.1)
+}
+
+/// Whether heavy work that came later than that of `all[at]` runs already: no more light work
+/// passes ours then, or its turn would never come.
+#[must_use]
+pub fn overtaken(all: &[Conductor], at: usize) -> bool {
+    let Some(own) = all[at].inbox.first() else {
         return false;
     };
-    let free = |c: &Conductor| c.doing.is_none() && c.elsewhere.is_none() && c.is_free();
-    let mut others = (0..all.len()).filter(|other| *other != at);
-    others.any(|other| {
-        turn(other).is_some_and(|its| its < own) && free(&all[other]) && can_start(other)
-    })
+    let mut running = all.iter().filter(|one| one.runs_heavy());
+    running.any(|one| one.since() > own.since)
+}
+
+/// Another worker that writes in the folder `all[at]` would work in.
+pub(crate) fn folder_holder(all: &[Conductor], at: usize) -> Option<usize> {
+    let one = &all[at];
+    if !one.is_worker() || one.is_checker() {
+        return None;
+    }
+    let mut others = (0..all.len()).filter(|other| *other != at && all[*other].is_worker());
+    others.find(|other| all[*other].writes_in(&one.folder))
 }
 
 /// Puts the steps each worker marked on the job above that it does. `true` when any is new.
@@ -162,42 +198,107 @@ pub fn share_steps(all: &mut [Conductor]) -> bool {
     new
 }
 
-/// Puts on each job given below why who has it does not start on it yet. `true` when any changed.
-pub fn share_waits(all: &mut [Conductor]) -> bool {
-    let title = |work: &Work| {
-        let giver = all.iter().find(|c| c.id == work.from)?;
-        let job = giver.jobs.iter().find(|job| job.wire.id == work.job)?;
-        Some((job.wire.title.clone(), giver.name.clone()))
-    };
-    let heavy = all.iter().find_map(|c| {
-        let at_work = c.doing.iter().flat_map(Work::jobs);
-        at_work.filter(|work| work.heavy).find_map(title)
-    });
-    let mut waits = std::collections::HashMap::new();
-    for one in all.iter() {
-        let doing = one.doing.as_ref().and_then(title);
-        if one.waits_for_seat() {
-            for work in one.doing.iter().flat_map(Work::jobs) {
-                waits.insert((work.from.clone(), work.job.clone()), NO_PLACE.to_owned());
-            }
-        }
-        for work in &one.inbox {
-            let why = match (&doing, &heavy) {
-                (Some((what, _)), _) => format!("{} đang làm «{what}»", one.name),
-                (None, Some((what, whose))) if work.heavy => {
-                    format!("máy đang chạy việc nặng «{what}» của {whose}")
-                }
-                _ => continue,
-            };
+/// The title of the job this work is for, and the name of who gave it.
+fn named(all: &[Conductor], work: &Work) -> Option<(String, String)> {
+    let giver = all.iter().find(|c| c.id == work.from)?;
+    let job = giver.jobs.iter().find(|job| job.wire.id == work.job)?;
+    Some((job.wire.title.clone(), giver.name.clone()))
+}
+
+/// The heavy work that runs here now, in words.
+fn heavy_now(all: &[Conductor]) -> Option<String> {
+    let one = all.iter().find(|one| one.runs_heavy())?;
+    let mut jobs = one.doing.iter().flat_map(Work::jobs);
+    let (what, whose) = named(all, jobs.find(|work| work.heavy)?)?;
+    Some(if one.asks.is_empty() {
+        format!("máy đang chạy việc nặng «{what}» của {whose}")
+    } else {
+        format!("việc nặng «{what}» của {whose} đang chờ người dùng trả lời")
+    })
+}
+
+/// Why the work `all[at]` holds has no program yet; `None` when it has one.
+fn why_not_begun(all: &[Conductor], at: usize) -> Option<String> {
+    let one = &all[at];
+    one.lacks_program().then(|| {
+        let heavy = one.has_heavy().then(|| heavy_now(all)).flatten();
+        heavy.unwrap_or_else(|| NO_PLACE.to_owned())
+    })
+}
+
+/// Why the first work in the box of `all[at]` does not start; `None` when it is about to.
+fn why_first_waits(all: &[Conductor], at: usize) -> Option<String> {
+    let one = &all[at];
+    if let Some((what, _)) = one.doing.as_ref().and_then(|work| named(all, work)) {
+        return Some(if one.lacks_program() {
+            format!("{} còn «{what}» đang chờ chỗ", one.name)
+        } else {
+            format!("{} đang làm «{what}»", one.name)
+        });
+    }
+    if let Some(there) = &one.elsewhere {
+        return Some(format!("{} còn phần ở máy {}", one.name, there.machine));
+    }
+    if !one.asks.is_empty() || one.consent.pending().is_some() {
+        return Some(format!("{} đang chờ người dùng trả lời", one.name));
+    }
+    if !one.is_free() {
+        return Some(format!("{} đang bận việc khác", one.name));
+    }
+    if heavy_waits(all, at) {
+        return heavy_now(all);
+    }
+    if let Some(other) = folder_holder(all, at) {
+        return Some(format!("{} đang giữ thư mục chung", all[other].name));
+    }
+    let before = heavy_before(all, at, |other| folder_holder(all, other).is_none())?;
+    let work = all[before].doing.as_ref().or(all[before].inbox.first())?;
+    let (what, whose) = named(all, work)?;
+    Some(format!("chờ lượt việc nặng, sau «{what}» của {whose}"))
+}
+
+/// Why each piece of work that was given and has not begun waits, by giver and job.
+fn why_given_waits(all: &[Conductor]) -> HashMap<(String, String), String> {
+    let mut waits = HashMap::new();
+    let mut say = |work: &Work, why: Option<String>| {
+        if let Some(why) = why {
             waits.insert((work.from.clone(), work.job.clone()), why);
         }
+    };
+    for (at, one) in all.iter().enumerate() {
+        let begun = why_not_begun(all, at);
+        for work in one.doing.iter().flat_map(Work::jobs) {
+            say(work, begun.clone());
+        }
+        let Some((first, rest)) = one.inbox.split_first() else {
+            continue;
+        };
+        let why = why_first_waits(all, at);
+        say(first, why.clone());
+        let before = named(all, first).filter(|_| one.doing.is_none());
+        let behind = before.map(|(what, _)| format!("sau «{what}» của {}", one.name));
+        for work in rest {
+            say(work, behind.clone().or_else(|| why.clone()));
+        }
     }
+    waits
+}
+
+/// Puts on each job that waits why it does not start yet. `true` when any changed.
+pub fn share_waits(all: &mut [Conductor]) -> bool {
+    let mut waits = why_given_waits(all);
     let mut new = false;
     for giver in all {
+        let whys: Vec<Option<String>> = (0..giver.jobs.len())
+            .map(|at| {
+                let job = &giver.jobs[at].wire;
+                let given = waits.remove(&(giver.id.clone(), job.id.clone()));
+                let waits = job.state == JobState::Wait;
+                waits.then(|| given.or_else(|| giver.why_not_given(at)))?
+            })
+            .collect();
         let mut told = false;
-        for job in &mut giver.jobs {
-            let why = waits.remove(&(giver.id.clone(), job.wire.id.clone()));
-            let why = why.filter(|_| job.wire.state == JobState::Wait);
+        for (job, why) in giver.jobs.iter_mut().zip(whys) {
             told |= job.wire.waits != why;
             job.wire.waits = why;
         }
@@ -207,6 +308,38 @@ pub fn share_waits(all: &mut [Conductor]) -> bool {
         new |= told;
     }
     new
+}
+
+/// Says of each part given below whether its worker is at it: one without a place for its program
+/// has not started, whatever was kept of it. `true` when any changed.
+pub fn mark_begun(all: &mut [Conductor], now: i64) -> bool {
+    let held: Vec<_> = all
+        .iter()
+        .flat_map(|one| {
+            let begun = !one.lacks_program();
+            let jobs = one.doing.iter().flat_map(Work::jobs);
+            jobs.map(move |work| {
+                (
+                    begun,
+                    work.from.clone(),
+                    work.job.clone(),
+                    work.head.clone(),
+                )
+            })
+        })
+        .collect();
+    let mut any = false;
+    for (begun, from, job, head) in held {
+        let Some(giver) = all.iter_mut().find(|c| c.id == from) else {
+            continue;
+        };
+        any |= if begun {
+            giver.started_below(&job, head.as_deref(), now)
+        } else {
+            giver.waits_below(&job)
+        };
+    }
+    any | share_waits(all)
 }
 
 /// A job given below that may start now.
@@ -246,16 +379,74 @@ impl Conductor {
         }
     }
 
-    /// The pressed jobs that were given to no one below.
+    /// Which of these parts are open already, given to someone below or elsewhere: the plan's name
+    /// of each, with the open job. Only the very same title or task counts.
+    pub(super) fn planned_twice(&self, planned: &[Entry]) -> Vec<(String, String, String)> {
+        let plain = |text: &str| {
+            let words: Vec<&str> = text.split_whitespace().collect();
+            words.join(" ").to_lowercase()
+        };
+        let task_of = |job: &crate::job::Entry| {
+            let whole = self.terms.get(&job.wire.id).map(|terms| terms.task.clone());
+            let whole = whole.filter(|task| !task.is_empty());
+            let said = whole.or_else(|| job.wire.task.clone());
+            plain(&said.unwrap_or_else(|| job.wire.title.clone()))
+        };
+        let open: Vec<_> = self.jobs.iter().filter(|job| job.is_away()).collect();
+        let twice = planned.iter().filter_map(|part| {
+            let (title, task) = (plain(&job::title_of(&part.title)), plain(&part.task));
+            let same = open.iter().find(|job| {
+                plain(&job.wire.title) == title || (!task.is_empty() && task_of(job) == task)
+            })?;
+            let (id, title) = (same.wire.id.clone(), same.wire.title.clone());
+            Some((part.id.clone(), id, title))
+        });
+        twice.collect()
+    }
+
+    /// Has it told once, when its turn ends, which parts it just planned are open already. The plan
+    /// stands: planned so again, it is meant.
+    pub(super) fn say_twice(
+        &mut self,
+        twice: &[(String, String, String)],
+        ids: &HashMap<String, String>,
+    ) {
+        let said = std::mem::replace(&mut self.said_twice, !twice.is_empty());
+        if said || twice.is_empty() {
+            self.said_twice &= !said;
+            return;
+        }
+        let lines = twice.iter().filter_map(|(part, open, title)| {
+            let new = ids.get(part)?;
+            Some(format!(
+                "- phần mới {new} trùng với phần {open} \"{title}\" đã giao và chưa xong"
+            ))
+        });
+        let lines: Vec<String> = lines.collect();
+        self.send_back = Some(format!("{TWICE}\n{}", lines.join("\n")));
+    }
+
+    /// The pressed jobs that were given to no one below. A project may keep some for itself: of its
+    /// own, only those that named someone count.
     pub(crate) fn unplaced(&self) -> Vec<String> {
+        let refused = |job: &crate::job::Entry| {
+            let id = &job.wire.id;
+            job.wire.machine.is_none() && self.terms.contains_key(id) && !self.away.contains_key(id)
+        };
         let planned = self.consent.pending().map(|plan| plan.parts.as_slice());
         let planned = planned.unwrap_or_default();
         let lost = self.jobs.iter().filter(|job| {
             job.wire.state == JobState::Wait
                 && job.wire.to.is_none()
+                && (self.is_lead() || refused(job))
                 && !planned.iter().any(|part| part.job_id == job.wire.id)
         });
         lost.map(|job| job.wire.id.clone()).collect()
+    }
+
+    /// Nobody below can take this job: it is to end, and not to be done here.
+    pub(crate) fn set_unplaced(&mut self, job_id: &str, terms: Terms) {
+        self.terms.insert(job_id.to_owned(), terms);
     }
 
     /// The pressed jobs given below whose earlier ones are done, with what each is told.
@@ -313,14 +504,61 @@ impl Conductor {
         self.doing.as_ref().map_or(0, |work| work.since)
     }
 
-    /// The jobs its program works on, with who gave them. None while it waits for a place.
-    pub(crate) fn begun(&self) -> Vec<(String, String, Option<String>)> {
-        if self.waits_for_seat() {
-            return Vec::new();
+    /// When the first work in its box was given to it.
+    pub(crate) fn next_since(&self) -> i64 {
+        self.inbox.first().map_or(0, |work| work.since)
+    }
+
+    pub(super) fn has_heavy(&self) -> bool {
+        let mut jobs = self.doing.iter().flat_map(Work::jobs);
+        self.is_worker() && jobs.any(|work| work.heavy)
+    }
+
+    /// Heavy work runs in its program now. A project only hands its on.
+    pub(super) fn runs_heavy(&self) -> bool {
+        self.has_heavy() && !self.lacks_program()
+    }
+
+    /// Whether the next work in its box could start, as far as it goes by itself.
+    pub(crate) fn may_begin(&self) -> bool {
+        self.doing.is_none() && self.elsewhere.is_none() && self.is_free()
+    }
+
+    /// Why a job that waits is with nobody yet.
+    fn why_not_given(&self, at: usize) -> Option<String> {
+        let job = &self.jobs[at].wire;
+        let planned = self.consent.pending().map(|plan| plan.parts.as_slice());
+        let planned = planned.unwrap_or_default();
+        if planned.iter().any(|part| part.job_id == job.id) {
+            return Some(NOT_PRESSED.to_owned());
         }
-        let jobs = self.doing.iter().flat_map(Work::jobs);
-        let told = |work: &Work| (work.from.clone(), work.job.clone(), work.head.clone());
-        jobs.map(told).collect()
+        let mut before = self
+            .jobs
+            .iter()
+            .filter(|one| job.after.contains(&one.wire.id));
+        if let Some(before) = before.find(|one| one.wire.state != JobState::Done) {
+            return Some(format!("sau «{}»", before.wire.title));
+        }
+        if let Some(machine) = &job.machine {
+            return Some(format!("chờ chỗ ở {machine}"));
+        }
+        let own = job.to.is_none();
+        own.then(|| job.reason.clone().unwrap_or_else(|| NOT_CALLED.to_owned()))
+    }
+
+    /// Told to a session that knows nothing of it: the work under way, but for what `lines` say.
+    pub(super) fn told_again(&self, lines: &[String]) -> Vec<String> {
+        let unsaid = |work: &&Work| {
+            let quoted = json!(work.text).to_string();
+            let words = &quoted[1..quoted.len() - 1];
+            !lines.iter().any(|line| line.contains(words))
+        };
+        let jobs = self.doing.iter().flat_map(Work::jobs).filter(unsaid);
+        let line = |work: &Work| {
+            json!({ "type": "user", "message": { "role": "user", "content": self.told(work) } })
+                .to_string()
+        };
+        jobs.map(line).collect()
     }
 
     /// Whether it holds this work, waiting or under way.
@@ -496,8 +734,7 @@ impl Conductor {
     /// Starts the next waiting work, if it is free.
     pub fn next_work(&mut self, now: i64) -> Option<(Work, Vec<Effect>)> {
         // One at work on another machine is not started here beside itself.
-        let taken = self.doing.is_some() || self.elsewhere.is_some();
-        if taken || self.inbox.is_empty() || !self.is_free() {
+        if self.inbox.is_empty() || !self.may_begin() {
             return None;
         }
         let mut work = self.inbox.remove(0);
@@ -738,6 +975,17 @@ impl Conductor {
             job.wire.started_at = Some(now);
             self.changed();
         }
+        true
+    }
+
+    /// The work for this job has no program now. `true` when it was said to run.
+    fn waits_below(&mut self, job_id: &str) -> bool {
+        let job = self.jobs.iter_mut().find(|job| job.wire.id == job_id);
+        let Some(job) = job.filter(|job| job.wire.state == JobState::Run) else {
+            return false;
+        };
+        job.wire.state = JobState::Wait;
+        self.changed();
         true
     }
 

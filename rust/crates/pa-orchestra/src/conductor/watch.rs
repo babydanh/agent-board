@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::Conductor;
 use crate::job::{clip, result_text};
 use crate::redact::redact;
 use crate::wire::Proof;
@@ -27,6 +28,9 @@ const SHOWN: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"];
 /// Pictures taken from one report.
 const MAX_FILES: usize = 6;
 
+/// A program in the middle of work that gives no sign for this long may hang.
+const SILENT_MS: i64 = 20 * 60_000;
+
 const ROUNDS: &str = "Lệnh kiểm đã trượt 3 lần: cho chạy tiếp thì bấm cho phép, không thì Dừng";
 const REPEATED: &str = "Cùng một lỗi lặp 3 lần: cho chạy tiếp thì bấm cho phép, không thì Dừng";
 const STEPS: &str = "Việc này đã quá nhiều bước: cho chạy tiếp thì bấm cho phép, không thì Dừng";
@@ -46,9 +50,27 @@ pub(super) struct Watch {
     /// A limit was reached: without full rights, everything that would be let through is asked of the
     /// user.
     pub(super) stuck: bool,
+    /// When its program last gave a sign of life.
+    alive: Option<i64>,
+    /// Who gave the work was told that there is none.
+    told: bool,
 }
 
 impl Watch {
+    /// A sign of life.
+    pub(super) fn alive(&mut self, now: i64) {
+        self.alive = Some(now);
+        self.told = false;
+    }
+
+    /// Whether it has been silent for too long; said once.
+    fn silent(&mut self, now: i64) -> bool {
+        let since = *self.alive.get_or_insert(now);
+        let new = !self.told && now - since >= SILENT_MS;
+        self.told |= new;
+        new
+    }
+
     /// A tool is about to run. Answers the words to show when a limit is reached just now.
     pub(super) fn call(&mut self, block: &Value, check: &str) -> Option<&'static str> {
         if block["name"] == "Bash"
@@ -113,6 +135,54 @@ impl Watch {
             proofs,
             ..Self::default()
         };
+    }
+}
+
+/// Tells who gave the work, once, of each worker that is in the middle of it and shows no life.
+/// `true` when any was told.
+pub fn tell_silent(all: &mut [Conductor], now: i64) -> bool {
+    let mut silent = Vec::new();
+    for one in all.iter_mut() {
+        if one.lives_unseen() {
+            one.watch.alive(now);
+        } else if one.watch.silent(now)
+            && let Some(work) = &one.doing
+        {
+            silent.push((one.name.clone(), work.from.clone(), work.job.clone()));
+        }
+    }
+    let mut any = false;
+    for (name, from, id) in silent {
+        let Some(giver) = all.iter_mut().find(|c| c.id == from) else {
+            continue;
+        };
+        let job = giver.jobs.iter().find(|job| job.wire.id == id);
+        let Some(title) = job.map(|job| job.wire.title.clone()) else {
+            continue;
+        };
+        let minutes = SILENT_MS / 60_000;
+        let words = format!(
+            "Thợ \"{name}\" đang làm phần \"{title}\" (mã {id}) nhưng đã {minutes} phút không có dấu \
+             hiệu gì: không có chữ mới, không có lệnh nào đang chạy. Xem phần này, nếu nó treo \
+             thì dừng rồi giao lại. App chỉ nhắc một lần."
+        );
+        giver.news.add(words, now);
+        giver.changed();
+        any = true;
+    }
+    any
+}
+
+impl Conductor {
+    /// Nothing is expected of its program now, or what it waits for is known.
+    fn lives_unseen(&self) -> bool {
+        let runs = |p: &super::Process| p.asks_there || !p.commands.is_empty();
+        self.doing.is_none()
+            || !self.is_worker()
+            || !self.mid_turn()
+            || !self.asks.is_empty()
+            || self.traced.runs_shell()
+            || self.process.as_ref().is_some_and(runs)
     }
 }
 

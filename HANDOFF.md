@@ -1,5 +1,7 @@
 # HANDOFF: az-engine (Orchestra, phần máy)
 
+Bàn giao cũ của việc khác (Agent Board, 10/2026) từng nằm ở file này: `git show f8a56af0:HANDOFF.md`.
+
 ## Danh sách đã rà: đường đi của một phần việc, từ kế hoạch tới báo cáo
 
 Số dòng theo commit 02a533d9, đường dẫn tính từ `rust/crates/pa-orchestra/src/`.
