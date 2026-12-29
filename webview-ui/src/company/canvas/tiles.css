@@ -1402,3 +1402,7 @@
     animation-timing-function: steps(5);
   }
 }
+/* The small card has a line to spare while work runs: how many wait is not cut off. */
+.cv-lead .cv-meta .cv-state {
+  white-space: normal;
+}
