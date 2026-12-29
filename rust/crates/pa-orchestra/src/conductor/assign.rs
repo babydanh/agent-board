@@ -30,8 +30,7 @@ const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang d�
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
 const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc trên máy này";
 const TWICE: &str = "(App) Kế hoạch vừa rồi có phần trùng với phần đang mở. Xem phần đang mở \
-    trước: đang chờ thì cứ để nó chờ. Nếu là cùng một việc thì bỏ phần mới: chưa chạy thì in lại \
-    kế hoạch không có nó, đã chạy thì dừng nó theo mã. Cố ý giao hai lần thì cứ để vậy.";
+    trước: đang chờ thì cứ để nó chờ. Cố ý giao hai lần thì cứ để vậy.";
 const NOT_PRESSED: &str = "chờ người dùng bấm Chạy";
 const NOT_CALLED: &str = "chờ nhạc trưởng bắt đầu phần này";
 const NOT_THERE: &str = "Thợ không còn giữ phần này: giao lại bằng một phần mới";
@@ -83,8 +82,9 @@ pub struct Work {
     /// Where the work before it is, when that is not in its own folder.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
-    /// Stopped under way: whatever was said so far is no report.
-    #[serde(default)]
+    /// Stopped under way: whatever was said so far is no report. Cut off by the close of the app it
+    /// goes on, and then reports.
+    #[serde(skip)]
     broken: bool,
     /// Its steps, as the worker marked them last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -176,6 +176,23 @@ pub(crate) fn folder_holder(all: &[Conductor], at: usize) -> Option<usize> {
     others.find(|other| all[*other].writes_in(&one.folder))
 }
 
+/// Who in the same folder has heavy work that waited longer than the work of `all[at]` and lost its
+/// turn once: the folder is left to it, or it would miss the next turn too.
+#[must_use]
+pub fn folder_owed(all: &[Conductor], at: usize) -> Option<usize> {
+    let one = &all[at];
+    if !one.is_worker() || one.is_checker() {
+        return None;
+    }
+    (0..all.len()).find(|other| {
+        let its = &all[*other];
+        let heavy = its.inbox.first().is_some_and(|work| work.heavy);
+        let here = its.is_worker() && !its.is_checker() && its.folder == one.folder;
+        let longer = its.next_since() < one.next_since();
+        *other != at && heavy && here && longer && its.may_begin() && overtaken(all, *other)
+    })
+}
+
 /// Puts the steps each worker marked on the job above that it does. `true` when any is new.
 pub fn share_steps(all: &mut [Conductor]) -> bool {
     let doing = all.iter().filter_map(|c| c.doing.as_ref());
@@ -210,17 +227,18 @@ fn heavy_now(all: &[Conductor]) -> Option<String> {
     let one = all.iter().find(|one| one.runs_heavy())?;
     let mut jobs = one.doing.iter().flat_map(Work::jobs);
     let (what, whose) = named(all, jobs.find(|work| work.heavy)?)?;
-    Some(if one.asks.is_empty() {
-        format!("máy đang chạy việc nặng «{what}» của {whose}")
-    } else {
+    let asks = !one.asks.is_empty() || one.process.as_ref().is_some_and(|p| p.asks_there);
+    Some(if asks {
         format!("việc nặng «{what}» của {whose} đang chờ người dùng trả lời")
+    } else {
+        format!("máy đang chạy việc nặng «{what}» của {whose}")
     })
 }
 
 /// Why the work `all[at]` holds has no program yet; `None` when it has one.
 fn why_not_begun(all: &[Conductor], at: usize) -> Option<String> {
     let one = &all[at];
-    one.lacks_program().then(|| {
+    one.waits_for_place().then(|| {
         let heavy = one.has_heavy().then(|| heavy_now(all)).flatten();
         heavy.unwrap_or_else(|| NO_PLACE.to_owned())
     })
@@ -244,6 +262,9 @@ fn why_first_waits(all: &[Conductor], at: usize) -> Option<String> {
     }
     if !one.is_free() {
         return Some(format!("{} đang bận việc khác", one.name));
+    }
+    if let Some(other) = folder_owed(all, at) {
+        return Some(format!("nhường thư mục chung cho {}", all[other].name));
     }
     if heavy_waits(all, at) {
         return heavy_now(all);
@@ -316,7 +337,7 @@ pub fn mark_begun(all: &mut [Conductor], now: i64) -> bool {
     let held: Vec<_> = all
         .iter()
         .flat_map(|one| {
-            let begun = !one.lacks_program();
+            let begun = !one.waits_for_place();
             let jobs = one.doing.iter().flat_map(Work::jobs);
             jobs.map(move |work| {
                 (
@@ -404,26 +425,26 @@ impl Conductor {
         twice.collect()
     }
 
-    /// Has it told once, when its turn ends, which parts it just planned are open already. The plan
-    /// stands: planned so again, it is meant.
-    pub(super) fn say_twice(
-        &mut self,
-        twice: &[(String, String, String)],
-        ids: &HashMap<String, String>,
-    ) {
-        let said = std::mem::replace(&mut self.said_twice, !twice.is_empty());
-        if said || twice.is_empty() {
-            self.said_twice &= !said;
-            return;
-        }
-        let lines = twice.iter().filter_map(|(part, open, title)| {
-            let new = ids.get(part)?;
+    /// Which parts of its last plan are open already, once for each open one. The plan stands: planned
+    /// so again, it is meant.
+    fn twice_words(&mut self) -> Option<String> {
+        let mut twice = std::mem::take(&mut self.twice);
+        twice.retain(|(_, open, _)| self.said_twice.insert(open.clone()));
+        let lines = twice.iter().filter_map(|(new, open, title)| {
+            let job = self.jobs.iter().find(|job| job.wire.id == *new)?;
+            // Printed again, a plan that was let run would have its other parts done twice.
+            let way = if job.is_away() {
+                format!("dừng phần mới bằng drop_work với mã {new}, đừng in lại kế hoạch")
+            } else {
+                "in lại kế hoạch không có phần mới".to_owned()
+            };
             Some(format!(
-                "- phần mới {new} trùng với phần {open} \"{title}\" đã giao và chưa xong"
+                "- phần mới {new} trùng với phần {open} \"{title}\" đã giao và chưa xong. Nếu là \
+                 cùng một việc: {way}."
             ))
         });
         let lines: Vec<String> = lines.collect();
-        self.send_back = Some(format!("{TWICE}\n{}", lines.join("\n")));
+        (!lines.is_empty()).then(|| format!("{TWICE}\n{}", lines.join("\n")))
     }
 
     /// The pressed jobs that were given to no one below. A project may keep some for itself: of its
@@ -543,7 +564,10 @@ impl Conductor {
             return Some(format!("chờ chỗ ở {machine}"));
         }
         let own = job.to.is_none();
-        own.then(|| job.reason.clone().unwrap_or_else(|| NOT_CALLED.to_owned()))
+        // Its reason may be why it is placed here, which holds nothing up.
+        let held = job.reason.clone();
+        let held = held.filter(|_| self.places.held.contains(&job.title));
+        own.then(|| held.unwrap_or_else(|| NOT_CALLED.to_owned()))
     }
 
     /// Told to a session that knows nothing of it: the work under way, but for what `lines` say.
@@ -581,7 +605,9 @@ impl Conductor {
         };
         // One report cannot answer for two commands.
         let same_proof = work.check.is_empty() || work.check == doing.check;
-        if work.join.is_empty() || doing.broken || !same_proof {
+        // Heavy work beside heavy work of others only when this one has the turn already.
+        let turn = !work.heavy || doing.jobs().any(|one| one.heavy);
+        if work.join.is_empty() || doing.broken || !same_proof || !turn {
             return Err(Box::new(work));
         }
         let words = if work.join == "urgent" { URGENT } else { ADDED };
@@ -804,7 +830,8 @@ impl Conductor {
 
     /// Sends back, at the end of a turn, what lacks a fixed field: a plan, or once a report.
     pub(super) fn ask_for_missing(&mut self) -> Vec<Effect> {
-        let words = self.send_back.take().or_else(|| {
+        let twice = self.twice_words();
+        let words = self.send_back.take().or(twice).or_else(|| {
             if !self.is_free() {
                 return None;
             }

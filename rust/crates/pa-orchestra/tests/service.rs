@@ -3034,3 +3034,33 @@ async fn a_part_for_a_worker_too_many_fails_at_once_and_names_those_there_are() 
     assert!(why.contains("đủ 12 thợ") && why.contains("T7"), "{why}");
     lab.end().await;
 }
+
+/// TC-TWICE-03: the app pressed the plan at once: printed again, its other parts would be done twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_that_runs_already_is_not_asked_for_again() {
+    let lab = one_place_taken().await;
+    let by_itself = Defaults {
+        ask_plan: false,
+        ..Defaults::default()
+    };
+    lab.service.set_defaults(by_itself).await.unwrap();
+    let plan = planning_two(("Bận", "ECHO một"), ("Khác", "ECHO hai"), &[]);
+    let plan = plan.replace("Một", "Phần");
+    lab.tell("o1", plan).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    let note = loop {
+        let all = lab.service.orchestras();
+        assert!(tokio::time::Instant::now() < end, "{all:#?}");
+        let notes = std::fs::read_to_string(lab.root.join("dự án").join("twice.log"));
+        if let Ok(note) = notes {
+            break note;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        note.contains("drop_work") && !note.contains("in lại kế hoạch không"),
+        "{note}"
+    );
+    assert_eq!(states(&lab.service.orchestras(), "o1").len(), 3);
+    lab.end().await;
+}

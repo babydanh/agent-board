@@ -104,6 +104,11 @@ impl Conductor {
         !self.queued.is_empty() && self.process.as_ref().is_none_or(|p| p.closing)
     }
 
+    /// A worker told to work that has no program for it. A conductor waits for no place.
+    pub(super) fn waits_for_place(&self) -> bool {
+        self.is_worker() && self.lacks_program()
+    }
+
     /// It is to work at once; an empty terminal only waits for the user.
     pub(super) fn needs_place(&self) -> bool {
         self.is_worker() && !self.queued.is_empty()

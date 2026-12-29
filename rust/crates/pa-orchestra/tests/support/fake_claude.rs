@@ -67,6 +67,7 @@ fn main() {
             }
             // Its plan names a part that is open already: it means it so.
             "(App)" if rest.starts_with("Kế hoạch vừa rồi có phần trùng") => {
+                note("twice.log", rest);
                 say("Đã nhận");
             }
             // A report sent back for its fields: the same words again.
@@ -136,7 +137,7 @@ fn main() {
 fn told(word: &str) {
     match word {
         // A press, and what came back.
-        "Người" | "Thợ" | "Con" | "Các" | "(Bàn" => say("Đã nhận"),
+        "Người" | "App" | "Thợ" | "Con" | "Các" | "(Bàn" => say("Đã nhận"),
         "/compact" => {}
         // Asked for its notes before a new session.
         "Ghi" => say(concat!(

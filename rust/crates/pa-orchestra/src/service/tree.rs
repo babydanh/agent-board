@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
 use crate::conductor::{
-    Conductor, Terms, folder_holder, heavy_behind, heavy_waits, mark_begun, names_checker,
-    overtaken, place_wanted, places_held, tell_silent,
+    Conductor, Terms, folder_holder, folder_owed, heavy_behind, heavy_waits, mark_begun,
+    names_checker, overtaken, place_wanted, places_held, tell_silent,
 };
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
@@ -26,7 +26,10 @@ pub(super) fn assign(state: &mut State, id: &str, parts: &[PlanPart], away: &[St
     for part in parts.iter().filter(|part| !part.to.is_empty()) {
         let here = !away.contains(&part.job_id);
         let Some(below) = below(state, id, part, parts, &given, here) else {
-            if let Some(giver) = state.find(id).filter(|one| here && !one.is_lead()) {
+            if let Some(giver) = state
+                .find(id)
+                .filter(|one| here && !one.is_lead() && !one.is_worker())
+            {
                 let terms = terms_of(giver, part);
                 giver.set_unplaced(&part.job_id, terms);
             }
@@ -318,7 +321,7 @@ impl Service {
     /// Starts the next work in the box of one, when its turn has come.
     fn start_next(self: &Arc<Self>, state: &mut State, at: usize, now: i64) -> bool {
         let all = &state.conductors;
-        if !all[at].may_begin() || folder_taken(all, at) {
+        if !all[at].may_begin() || folder_taken(all, at) || folder_owed(all, at).is_some() {
             return false;
         }
         let held = heavy_waits(all, at) || heavy_behind(all, at, |one| !folder_taken(all, one));

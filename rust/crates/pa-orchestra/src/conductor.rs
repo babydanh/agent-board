@@ -36,7 +36,7 @@ pub(crate) use crate::git::Worktree;
 pub(crate) use assign::Terms;
 pub(crate) use assign::folder_holder;
 pub use assign::{
-    Work, heavy_behind, heavy_waits, mark_begun, overtaken, share_steps, share_waits,
+    Work, folder_owed, heavy_behind, heavy_waits, mark_begun, overtaken, share_steps, share_waits,
 };
 pub use places::hand_out;
 mod screen;
@@ -379,8 +379,10 @@ pub struct Conductor {
     send_back: Option<String>,
     /// Plans sent back in a row.
     sent_back: u8,
-    /// Told of its last plan that a part of it is open already.
-    said_twice: bool,
+    /// The parts of its last plan that are open already: the new job, the open one and its title.
+    twice: Vec<(String, String, String)>,
+    /// The open jobs it was told so of.
+    said_twice: HashSet<String>,
     /// What is seen of the work under way.
     watch: watch::Watch,
     /// When the last answer ended.
@@ -918,7 +920,8 @@ impl Conductor {
             terms: saved.terms,
             held: saved.held,
             send_back: None,
-            said_twice: false,
+            twice: Vec::new(),
+            said_twice: HashSet::new(),
             sent_back: 0,
             watch: watch::Watch::default(),
             rested_at: None,
@@ -2150,7 +2153,10 @@ impl Conductor {
             jobs.push(id.clone());
             ids.insert(entry.id.clone(), id);
         }
-        self.say_twice(&twice, &ids);
+        let named = twice.into_iter();
+        let named =
+            named.filter_map(|(part, open, title)| Some((ids.get(&part)?.clone(), open, title)));
+        self.twice = named.collect();
         self.offer_plan(planned, &jobs, goal);
         self.drop_old_jobs();
         self.changed();

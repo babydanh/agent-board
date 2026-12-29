@@ -30,6 +30,8 @@ const MAX_FILES: usize = 6;
 
 /// A program in the middle of work that gives no sign for this long may hang.
 const SILENT_MS: i64 = 20 * 60_000;
+/// The app looks every second while a program runs: a longer gap is no silence of the program.
+const LOOK_GAP_MS: i64 = 60_000;
 
 const ROUNDS: &str = "Lệnh kiểm đã trượt 3 lần: cho chạy tiếp thì bấm cho phép, không thì Dừng";
 const REPEATED: &str = "Cùng một lỗi lặp 3 lần: cho chạy tiếp thì bấm cho phép, không thì Dừng";
@@ -52,6 +54,8 @@ pub(super) struct Watch {
     pub(super) stuck: bool,
     /// When its program last gave a sign of life.
     alive: Option<i64>,
+    /// When it was last looked at.
+    looked: Option<i64>,
     /// Who gave the work was told that there is none.
     told: bool,
 }
@@ -65,6 +69,14 @@ impl Watch {
 
     /// Whether it has been silent for too long; said once.
     fn silent(&mut self, now: i64) -> bool {
+        // The computer slept: nobody could say anything.
+        let slept = self
+            .looked
+            .replace(now)
+            .is_some_and(|at| now - at > LOOK_GAP_MS);
+        if slept {
+            self.alive = Some(now);
+        }
         let since = *self.alive.get_or_insert(now);
         let new = !self.told && now - since >= SILENT_MS;
         self.told |= new;

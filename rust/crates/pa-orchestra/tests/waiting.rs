@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pa_orchestra::conductor::{
-    Conductor, Effect, Work, heavy_behind, heavy_waits, mark_begun, overtaken, seat, share_waits,
-    tell_silent,
+    Conductor, Effect, Work, folder_owed, heavy_behind, heavy_waits, mark_begun, overtaken, seat,
+    share_waits, tell_silent,
 };
 use pa_orchestra::wire::JobState;
 use serde_json::{Value, json};
@@ -398,6 +398,13 @@ fn a_conductor_hears_that_a_part_it_plans_is_open_already() {
     }
 }
 
+/// The clock as the app looks at it, from one minute to another: when somebody was told.
+fn looked(all: &mut [Conductor], from: i64, to: i64) -> Vec<i64> {
+    (from..=to)
+        .filter(|minute| tell_silent(all, minute * MINUTE))
+        .collect()
+}
+
 /// TC-SILENT-01
 #[test]
 fn the_conductor_is_told_once_of_a_worker_that_shows_no_life() {
@@ -405,13 +412,22 @@ fn the_conductor_is_told_once_of_a_worker_that_shows_no_life() {
         gave(&json!([job("w1", "Sửa nút", "w1", "run")])),
         at_work("w1", &json!({})),
     ];
-    assert!(!tell_silent(&mut all, MINUTE));
+    assert_eq!(looked(&mut all, 1, 10), [0; 0]);
     feed(&mut all[1], 1, &say("Đang đọc"), 10 * MINUTE);
-    assert!(!tell_silent(&mut all, 29 * MINUTE), "it spoke");
-    assert!(tell_silent(&mut all, 31 * MINUTE));
-    assert!(!tell_silent(&mut all, 90 * MINUTE), "said once");
+    assert_eq!(looked(&mut all, 11, 90), [30], "once, twenty minutes on");
     let told = written(&all[0].tick(91 * MINUTE, MINUTE));
     assert!(told.contains("Sửa nút") && told.contains("w1"), "{told}");
+}
+
+/// TC-SILENT-04: the computer slept: nobody was silent, nobody ran.
+#[test]
+fn a_computer_that_slept_is_no_silence() {
+    let mut all = [
+        gave(&json!([job("w1", "Sửa nút", "w1", "run")])),
+        at_work("w1", &json!({})),
+    ];
+    assert_eq!(looked(&mut all, 1, 5), [0; 0]);
+    assert_eq!(looked(&mut all, 60, 90), [80]);
 }
 
 /// TC-SILENT-02
@@ -432,8 +448,7 @@ fn a_long_command_or_an_open_question_is_no_silence() {
             at_work("w1", &json!({})),
         ];
         feed(&mut all[1], 1, &life, MINUTE);
-        assert!(!tell_silent(&mut all, 2 * MINUTE));
-        assert!(!tell_silent(&mut all, 90 * MINUTE), "{life}");
+        assert_eq!(looked(&mut all, 2, 90), [0; 0], "{life}");
     }
     // The command came back: from then on it counts.
     let mut all = [
@@ -443,9 +458,9 @@ fn a_long_command_or_an_open_question_is_no_silence() {
     feed(&mut all[1], 1, &bash("Bash"), MINUTE);
     let back = json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [
         { "type": "tool_result", "tool_use_id": "u1", "content": "ok" }] } });
+    assert_eq!(looked(&mut all, 2, 60), [0; 0]);
     feed(&mut all[1], 1, &back, 60 * MINUTE);
-    assert!(!tell_silent(&mut all, 79 * MINUTE));
-    assert!(tell_silent(&mut all, 81 * MINUTE));
+    assert_eq!(looked(&mut all, 61, 90), [80]);
 }
 
 /// TC-SILENT-03: one that waits for a place is not silent, it has no program.
@@ -455,8 +470,7 @@ fn a_worker_without_a_program_is_not_called_silent() {
         gave(&json!([job("w1", "Sửa nút", "w1", "wait")])),
         without_a_place("w1", &json!({})),
     ];
-    assert!(!tell_silent(&mut all, MINUTE));
-    assert!(!tell_silent(&mut all, 90 * MINUTE));
+    assert_eq!(looked(&mut all, 1, 90), [0; 0]);
 }
 
 /// TC-AWAKE-01: the computer must not go to sleep in the middle of the work of a worker.
@@ -464,4 +478,111 @@ fn a_worker_without_a_program_is_not_called_silent() {
 fn a_worker_at_work_keeps_the_computer_awake() {
     assert!(at_work("w1", &json!({})).working_at_home());
     assert!(!without_a_place("w1", &json!({})).working_at_home());
+}
+
+/// TC-TWICE-02: a later plan is about another open part.
+#[test]
+fn each_open_part_that_is_planned_again_is_named_once() {
+    let mut project = gave(&json!([
+        job("j900", "Sửa nút", "w1", "wait"),
+        job("j901", "Sửa chữ", "w1", "wait"),
+    ]));
+    let g = started(&project.send("Làm", None, 1).unwrap()).unwrap();
+    for (title, open) in [("Sửa nút", "j900"), ("Sửa chữ", "j901")] {
+        feed(&mut project, g, &say(&plan(title, "Lời khác")), 2);
+        let told = written(&feed(&mut project, g, &result(), 3));
+        assert!(told.contains(open), "{open}: {told}");
+    }
+}
+
+/// TC-WAIT-17: closed in the middle of a turn as the app closes, not as a crash.
+#[test]
+fn work_gone_on_with_after_the_app_was_closed_is_reported_as_done() {
+    let mut c = at_work("w1", &json!({}));
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+    feed(&mut c, 1, &init, 2);
+    c.halt(3);
+    // By way of the file, as the app does.
+    let saved = serde_json::to_string(&c.saved()).unwrap();
+    let mut back = Conductor::restore(serde_json::from_str(&saved).unwrap());
+    assert_eq!(seat(std::slice::from_mut(&mut back), 1, 4).len(), 1);
+    feed(&mut back, 1, &say("Đã sửa"), 5);
+    feed(&mut back, 1, &result(), 6);
+    let (_, report) = back.finished_work().unwrap();
+    assert!(
+        report.as_ref().is_ok_and(|r| r.contains("Đã sửa")),
+        "{report:?}"
+    );
+}
+
+/// TC-WAIT-18
+#[test]
+fn heavy_work_does_not_join_light_work_past_the_heavy_turn() {
+    let heavy = work("j2", &json!({ "heavy": true, "join": "add" }));
+    assert!(
+        at_work("w1", &json!({}))
+            .join_work(heavy.clone(), 2)
+            .is_err()
+    );
+    let mut building = at_work("w1", &json!({ "heavy": true }));
+    assert!(building.join_work(heavy, 2).is_ok(), "it has the turn");
+}
+
+/// TC-WAIT-19: it needs the heavy turn and the folder: light work of others must not take the folder
+/// each time the turn comes.
+#[test]
+fn a_folder_is_left_to_heavy_work_that_lost_its_turn() {
+    let here = |id: &str, extra: &Value| {
+        let mut c = Conductor::new(id, id, "/tmp/one", 0);
+        c.make_worker("o1");
+        c.queue_work(work(id, extra));
+        c
+    };
+    let heavy = json!({ "heavy": true, "since": 10 });
+    let jobs = json!([
+        job("w1", "Build", "w1", "wait"),
+        job("w2", "Chữ", "w2", "wait")
+    ]);
+    let later = at_work("w3", &json!({ "heavy": true, "since": 20 }));
+    let light = here("w2", &json!({ "since": 30 }));
+    let mut all = [gave(&jobs), here("w1", &heavy), light, later];
+    assert_eq!(folder_owed(&all, 2), Some(1));
+    assert_eq!(folder_owed(&all, 1), None);
+    share_waits(&mut all);
+    assert_eq!(
+        why(&all[0])[1].as_deref(),
+        Some("nhường thư mục chung cho w1")
+    );
+    // The one that runs came first: nobody lost a turn.
+    all[3] = at_work("w3", &json!({ "heavy": true, "since": 5 }));
+    assert_eq!(folder_owed(&all, 2), None);
+}
+
+/// TC-WAIT-20: a project needs no place: spoken to while its program leaves, it still has its work.
+#[test]
+fn a_project_is_never_said_to_wait_for_a_place() {
+    let mut head = Conductor::new("o0", "Tổng", "/tmp/o0", 0);
+    let mut saved = serde_json::to_value(head.saved()).unwrap();
+    saved["jobs"] = json!([job("j1", "App", "o1", "run")]);
+    head = Conductor::restore(serde_json::from_value(saved).unwrap());
+    let mut project = gave(&json!([job("w1", "Sửa", "w1", "run")]));
+    let given: Work =
+        serde_json::from_value(json!({ "from": "o0", "job": "j1", "text": "Làm" })).unwrap();
+    project.queue_work(given);
+    let mut saved = serde_json::to_value(project.saved()).unwrap();
+    saved["doing"] = saved["inbox"][0].clone();
+    saved["inbox"] = json!([]);
+    let mut project = Conductor::restore(serde_json::from_value(saved).unwrap());
+    let g = started(&project.send("Chào", None, 1).unwrap()).unwrap();
+    feed(&mut project, g, &say("Chào"), 2);
+    feed(&mut project, g, &result(), 3);
+    let closes = project.tick(60 * MINUTE, MINUTE);
+    assert!(
+        matches!(closes[..], [Effect::CloseStdin { .. }]),
+        "{closes:?}"
+    );
+    project.send("Sao rồi", None, 60 * MINUTE).unwrap();
+    let mut all = [head, project];
+    mark_begun(&mut all, 60 * MINUTE);
+    assert_eq!(all[0].view().jobs[0].state, JobState::Run);
 }
