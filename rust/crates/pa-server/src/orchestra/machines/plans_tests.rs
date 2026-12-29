@@ -11,7 +11,7 @@ use super::super::parts_tests::Fake;
 use super::super::tests::{git, held, project};
 use super::Routes;
 use crate::orchestra::feature::Context;
-use pa_orchestra::contract::route::{Ask, Mode, Run};
+use pa_orchestra::contract::route::{Ask, Limits, Mode, Run};
 
 /// A conductor saved with a part here and one on each of two machines.
 fn saved(folder: &str) -> Value {
@@ -1895,4 +1895,41 @@ async fn a_plan_that_stays_for_its_base_never_waits_for_a_machine() {
         service.shutdown().await;
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// TC-REUSE-01: no limit is what holds until the user sets one, 1 to 8.
+#[tokio::test]
+async fn the_limit_of_workers_is_none_or_up_to_eight() {
+    let (root, _, _) = project();
+    let service = Service::start(config(root.join("orchestra.json")))
+        .await
+        .unwrap();
+    let routes = over(&root, &service, &Arc::new(Fake::default()));
+    assert_eq!(routes.saved().limits.conductors, 0);
+    let choose = |conductors| {
+        routes.choose_limits(Limits {
+            free_gb: 4,
+            conductors,
+        })
+    };
+    // 3 was what the older app wrote for everyone, chosen or not.
+    std::fs::write(
+        &routes.switches,
+        r#"{"machines":[],"freeGb":4,"conductors":3}"#,
+    )
+    .unwrap();
+    assert_eq!(routes.saved().limits.conductors, 0);
+    std::fs::write(
+        &routes.switches,
+        r#"{"machines":[],"freeGb":4,"conductors":5}"#,
+    )
+    .unwrap();
+    assert_eq!(routes.saved().limits.conductors, 5);
+    for limit in [0, 3, 8] {
+        choose(limit).unwrap();
+        assert_eq!(routes.saved().limits.conductors, limit);
+    }
+    assert!(choose(9).is_err());
+    service.shutdown().await;
+    std::fs::remove_dir_all(root).unwrap();
 }

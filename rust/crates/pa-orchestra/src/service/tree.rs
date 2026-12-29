@@ -13,21 +13,6 @@ use crate::conductor::{
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
-/// Workers of one project that may have work at once.
-const MAX_WORKERS: usize = 12;
-/// Workers one project may have, those at rest included.
-const MAX_CREW: usize = 40;
-
-/// Whether project `id` may get one more worker: those at rest do not count against the work.
-fn has_room(state: &State, id: &str) -> bool {
-    let crew = crew_of(state, id);
-    let at_work = crew.iter().filter(|&&at| {
-        let one = &state.conductors[at];
-        one.work_files().is_some() || super::beside::awaited(state, one.id())
-    });
-    crew.len() < MAX_CREW && at_work.count() < MAX_WORKERS
-}
-
 /// Before a press is taken: each part for someone below gets the conductor it names, a worker
 /// being made when the project has none of that name.
 /// A part in `away` runs on another machine: its worker is made too, for its notebook, but
@@ -182,13 +167,13 @@ fn below(
         let second = super::beside::beside(state, id, &worker, part, taken);
         return Some(second.unwrap_or(worker));
     }
-    if !has_room(state, id) {
-        return None;
-    }
     Some(hire(state, id, part, parts))
 }
 
-/// Before a part nobody could take is gone on with: it is given again, now that there may be room.
+const NO_CREW: &str = "Dự án này chưa có nhạc trưởng tổng ở trên nên chưa có thợ để giao phần này";
+
+/// Before a part nobody could take is gone on with: it is given again. An older app refused some
+/// for the number of workers; what is left has no head above its project.
 pub(super) fn place_again(state: &mut State, id: &str, job_id: &str) -> Result<(), String> {
     let Some(part) = state.find(id).and_then(|c| c.refused_part(job_id)) else {
         return Ok(());
@@ -196,10 +181,7 @@ pub(super) fn place_again(state: &mut State, id: &str, job_id: &str) -> Result<(
     assign(state, id, std::slice::from_ref(&part), &[]);
     let still = state.find(id).and_then(|c| c.refused_part(job_id));
     if still.is_some() {
-        return Err(format!(
-            "Dự án vẫn đủ {MAX_WORKERS} thợ đang có việc: đợi một thợ xong hoặc bỏ bớt một thợ, \
-             rồi bấm Làm tiếp"
-        ));
+        return Err(NO_CREW.to_owned());
     }
     Ok(())
 }
@@ -361,7 +343,7 @@ impl Service {
         // Without a place it queues; `share_places` gives it one later.
         let all = &state.conductors;
         let used = places_held(all);
-        let full = used > 0 && self.full.load(Ordering::Relaxed);
+        let full = used > 0 && self.holds_back(state, now);
         let free = used < most && !full && !place_wanted(all);
         let one = &mut state.conductors[at];
         one.allow_spawn(free);
@@ -396,10 +378,7 @@ fn refuse_unplaced(state: &mut State) -> bool {
                  án: {names}. Ghi lại kế hoạch với đúng tên."
             )
         } else {
-            format!(
-                "Dự án đã đủ {MAX_WORKERS} thợ đang có việc nên không thêm được thợ mới, phần \
-                 này chưa được giao. Giao lại cho một thợ đang có: {names}."
-            )
+            NO_CREW.to_owned()
         };
         for job in &lost {
             state.conductors[at].reported(job, "App", &Err(why.clone()), now_ms());
@@ -548,7 +527,6 @@ pub(super) fn rules_over(state: &State, id: &str) -> Option<String> {
 
 const NOT_A_PROJECT: &str = "Chỉ dự án mới thêm thợ được";
 const BAD_NAME: &str = "Tên thợ trống, quá dài hoặc đã có";
-const FULL: &str = "Dự án đã đủ thợ";
 /// Longest name a worker is given by hand, as for a rename.
 const MAX_NAME: usize = 16;
 
@@ -565,9 +543,6 @@ impl Service {
             .any(|&at| state.conductors[at].name().to_lowercase() == name.to_lowercase());
         if name.is_empty() || name.chars().count() > MAX_NAME || taken {
             return Err(BAD_NAME.to_owned());
-        }
-        if !has_room(&state, id) {
-            return Err(FULL.to_owned());
         }
         let part = PlanPart {
             to: name.to_owned(),

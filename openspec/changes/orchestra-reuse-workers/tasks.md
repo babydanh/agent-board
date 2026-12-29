@@ -7,6 +7,7 @@
 - [ ] 1.3 TC-REUSE-03 `knows`, in `read_work`, the overview and the first words of a new session
 - [ ] 1.4 TC-REUSE-04 notes, new session and clean copy before other work
 - [ ] 1.5 The prompt: reuse by label, a name that says the field, never "general-purpose"
+- [ ] 1.6 TC-REUSE-07 a part given twice waits for the open one, or takes its place; the conductor hears of it
 
 ## 2. View (danh3; `webview-ui/**`)
 

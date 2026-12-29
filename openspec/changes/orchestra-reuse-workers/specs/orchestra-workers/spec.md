@@ -50,3 +50,27 @@ The app SHALL open a new session, with the notes of the old one, before a worker
 
 - **WHEN** the part follows or replaces its last one and the session is not full
 - **THEN** the session is kept
+
+### Requirement: The same part does not run twice
+
+A new part with the title or the task of a part that is open, and without "replaces", SHALL NOT start while the old one is open, here or on another machine.
+
+#### Scenario: The old part runs
+
+- **WHEN** the project gives the title of a part that runs again, for this computer or for a machine
+- **THEN** the new part waits, says "trùng với phần <id> đang mở", and the conductor is told at once so that it picks one
+
+#### Scenario: The old part has not started
+
+- **WHEN** the old part still waits
+- **THEN** the new part takes its place, and what followed the old one follows the new one
+
+#### Scenario: One of the two is dropped
+
+- **WHEN** the conductor drops the new part while the old one is open
+- **THEN** what followed the new one follows the old one, and none of it fails or stays stuck
+
+#### Scenario: Meant so
+
+- **WHEN** the conductor prints the same plan again after it was told
+- **THEN** both run

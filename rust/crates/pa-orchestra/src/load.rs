@@ -10,6 +10,9 @@ const EASY_MS: i64 = 5_000;
 /// Nobody waits longer than this only because it is full: one more may start then.
 const LONGEST_MS: i64 = 180_000;
 
+/// Between two starts without a limit by number: long enough to see what the one before does.
+pub const START_GAP_MS: i64 = FULL_MS + 2_000;
+
 /// What was measured so far.
 #[derive(Debug, Default)]
 pub struct Load {

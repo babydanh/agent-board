@@ -54,6 +54,8 @@ const MOVED_HERE: &str = "Bạn chọn";
 const CHANGED: &str = "Máy đã đổi từ lúc xem, xem lại";
 const MAX_FREE_GB: u32 = 64;
 const MAX_CONDUCTORS_AT_ONCE: u32 = 8;
+/// The limit of workers of older apps, which nobody had to choose.
+const OLD_DEFAULT: u32 = 3;
 const BAD_SWITCH: &str = "Máy hoặc giới hạn không hợp lệ";
 const NOT_WAITING: &str = "Chỉ chuyển được con đang đợi";
 const SEEN_OTHER: &str = "Commit hoặc origin đã đổi từ lúc xem, xem lại";
@@ -79,6 +81,16 @@ fn build(context: &Arc<Context>) -> Arc<dyn Feature> {
     let routes = Arc::new(routes);
     Routes::watch_plans_below(&routes, context);
     routes
+}
+
+/// `route.json`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SwitchFile {
+    #[serde(flatten)]
+    settings: Settings,
+    /// The limit is the user's own. Older apps wrote [`OLD_DEFAULT`] with every other setting.
+    #[serde(default, rename = "ownLimit")]
+    own: bool,
 }
 
 struct Routes {
@@ -489,12 +501,18 @@ impl Routes {
 
     fn saved(&self) -> Settings {
         let text = std::fs::read(&self.switches).ok();
-        let saved = text.and_then(|text| serde_json::from_slice::<Settings>(&text).ok());
-        saved.unwrap_or_else(|| Settings {
-            machines: Vec::new(),
-            mode: String::new(),
-            limits: Limits::default(),
-        })
+        let saved = text.and_then(|text| serde_json::from_slice::<SwitchFile>(&text).ok());
+        let Some(SwitchFile { mut settings, own }) = saved else {
+            return Settings {
+                machines: Vec::new(),
+                mode: String::new(),
+                limits: Limits::default(),
+            };
+        };
+        if !own && settings.limits.conductors == OLD_DEFAULT {
+            settings.limits.conductors = 0;
+        }
+        settings
     }
 
     fn slots(&self) -> Vec<Slot> {
@@ -503,7 +521,7 @@ impl Routes {
 
     fn choose_limits(&self, limits: Limits) -> Result<(), String> {
         if limits.free_gb > MAX_FREE_GB
-            || !(1..=MAX_CONDUCTORS_AT_ONCE).contains(&limits.conductors)
+            || !(0..=MAX_CONDUCTORS_AT_ONCE).contains(&limits.conductors)
         {
             return Err(BAD_SWITCH.to_owned());
         }
@@ -529,7 +547,11 @@ impl Routes {
     }
 
     fn keep(&self, settings: &Settings) -> Result<(), String> {
-        let text = serde_json::to_vec(settings).map_err(|_| NOT_SAVED.to_owned())?;
+        let kept = SwitchFile {
+            settings: settings.clone(),
+            own: true,
+        };
+        let text = serde_json::to_vec(&kept).map_err(|_| NOT_SAVED.to_owned())?;
         std::fs::write(&self.switches, text).map_err(|_| NOT_SAVED.to_owned())
     }
 

@@ -28,7 +28,7 @@ const LEFT_OUT: &str =
 const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
-const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc, hoặc máy đang đầy tải";
+const NO_PLACE: &str = "chờ chỗ: máy đang đầy, vừa bật một thợ khác, hoặc đã đủ số thợ bạn đặt";
 const TWICE: &str = "(App) Kế hoạch vừa rồi có phần trùng với phần đang mở. Xem phần đang mở \
     trước: đang chờ thì cứ để nó chờ. Cố ý giao hai lần thì cứ để vậy.";
 const NOT_PRESSED: &str = "chờ người dùng bấm Chạy";

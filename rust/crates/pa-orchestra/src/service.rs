@@ -34,7 +34,8 @@ pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};
 use crate::conductor::points;
 use crate::conductor::{
-    Conductor, Effect, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy, seat_held,
+    Conductor, Effect, NO_LIMIT, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy,
+    seat_held,
 };
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
@@ -42,7 +43,7 @@ use crate::copies;
 use crate::defaults;
 use crate::git;
 use crate::job::Made;
-use crate::load::Load;
+use crate::load::{Load, START_GAP_MS};
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::screen::Screens;
@@ -56,8 +57,6 @@ struct Memory {
     free: fn() -> u64,
 }
 
-/// Conductors with a program at once, unless Settings says otherwise.
-pub const CONDUCTORS_AT_ONCE: u32 = 3;
 const MAX_CONDUCTORS: u32 = 50;
 /// Worktrees remembered of conductors that are gone.
 const MAX_LEFT: usize = 500;
@@ -200,6 +199,8 @@ struct State {
     closed: bool,
     left: Vec<Made>,
     removed: Vec<String>,
+    /// When a worker's program was last started.
+    last_start: Option<i64>,
 }
 
 impl State {
@@ -317,7 +318,7 @@ impl Service {
             ask_plan: AtomicBool::new(switches.ask_plan),
             full_rights: AtomicBool::new(switches.full_rights),
             home_limit: AtomicU32::new(u32::MAX),
-            conductor_limit: AtomicU32::new(CONDUCTORS_AT_ONCE),
+            conductor_limit: AtomicU32::new(NO_LIMIT),
             memory: Mutex::default(),
             load: Mutex::default(),
             full: AtomicBool::new(false),
@@ -1330,7 +1331,7 @@ impl Service {
                 sessions.is_free(session, account.map(Path::new))
             })
         });
-        let full = self.full.load(Ordering::Relaxed);
+        let full = self.holds_back(state, now);
         told.extend(seat_held(&mut state.conductors, most, full, now));
         let any = refused || !told.is_empty();
         for (id, effects) in told {
@@ -1355,8 +1356,9 @@ impl Service {
         }
     }
 
-    /// How many conductors may have a program at once.
+    /// How many workers may have a program at once; 0 leaves it to what the machine can bear.
     pub fn set_conductor_limit(self: &Arc<Self>, limit: u32) {
+        let limit = if limit == 0 { NO_LIMIT } else { limit };
         self.conductor_limit.store(limit, Ordering::Relaxed);
         let mut state = lock(&self.state);
         if !state.closed && self.share_places(&mut state) {
@@ -1375,6 +1377,14 @@ impl Service {
     #[must_use]
     pub fn home_short(&self) -> bool {
         lock(&self.memory).is_some_and(|memory| (memory.free)() < memory.floor)
+    }
+
+    /// Whether no further worker may start now: the machine is full or short of memory, or, without
+    /// a limit by number, the last start is too fresh to have been measured.
+    fn holds_back(&self, state: &State, now: i64) -> bool {
+        let fresh = state.last_start.is_some_and(|at| now - at < START_GAP_MS);
+        let spaced = self.conductor_limit.load(Ordering::Relaxed) == NO_LIMIT;
+        (spaced && fresh) || self.full.load(Ordering::Relaxed) || self.home_short()
     }
 
     /// The user put these jobs on this computer themselves.
@@ -1420,6 +1430,9 @@ impl Service {
                 }
             }
             Effect::Spawn { .. } | Effect::Screen { .. } => {
+                if state.find(id).is_some_and(|one| one.is_worker()) {
+                    state.last_start = Some(now_ms());
+                }
                 let process = self.launch(state, id, effect);
                 if let Some(process) = process {
                     state.processes.insert(id.to_owned(), process);
@@ -1644,8 +1657,9 @@ impl Service {
         for id in live {
             let _ = self.with(&id, |conductor, now| Ok(conductor.tick(now, idle)));
         }
-        // Memory frees without anyone saying so.
-        if lock(&self.memory).is_some() {
+        // Memory frees, and the pause after a start ends, without anyone saying so.
+        let spaced = self.conductor_limit.load(Ordering::Relaxed) == NO_LIMIT;
+        if spaced || lock(&self.memory).is_some() {
             self.hand_out_again();
         }
     }

@@ -51,6 +51,7 @@ async fn restart(root: &std::path::Path) -> Arc<Service> {
 async fn started_again(root: &std::path::Path, idle: Duration) -> Arc<Service> {
     for _ in 0..100 {
         if let Ok(service) = Service::start(config(root, idle)).await {
+            service.set_conductor_limit(3);
             return service;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -64,6 +65,8 @@ impl Lab {
         let root = std::env::temp_dir().join(format!("pa-orchestra-service-{id}"));
         std::fs::create_dir_all(root.join("dự án")).unwrap();
         let service = Service::start(config(&root, idle)).await.unwrap();
+        // Without a limit two starts are far apart; most of these tests do not wait for that.
+        service.set_conductor_limit(3);
         let view = service.view();
         let lab = Self {
             root,
@@ -1733,6 +1736,8 @@ fn committed(folder: &std::path::Path) {
         assert!(done.status.success(), "git {args:?}: {done:?}");
     };
     git(&["init", "-q", "-b", "work"]);
+    // The logs of the stand-in are no work left over.
+    std::fs::write(folder.join(".git/info/exclude"), "*.log\n").unwrap();
     git(&["commit", "-q", "--allow-empty", "-m", "start"]);
 }
 
@@ -3017,12 +3022,11 @@ async fn after_a_restart_only_the_part_with_a_program_is_said_to_run() {
     lab.end().await;
 }
 
-/// A plan with work without an end for twelve workers, and one part more for "Thêm".
-fn planning_for_thirteen() -> String {
-    let names = (1..=12).map(|n| format!("T{n}"));
-    let parts: Vec<Value> = names
-        .chain(["Thêm".to_owned()])
-        .map(|to| {
+/// A plan with work without an end for so many workers.
+fn planning_for(count: usize) -> String {
+    let parts: Vec<Value> = (1..=count)
+        .map(|n| {
+            let to = format!("T{n}");
             json!({ "id": to, "title": to, "after": [], "to": to, "done": "xong việc",
                 "check": "không", "task": "CHILD ngủ" })
         })
@@ -3030,66 +3034,97 @@ fn planning_for_thirteen() -> String {
     format!("ECHO ```plan\n{}\n```", json!(parts))
 }
 
-/// TC-WAIT-26: twelve workers with nothing to do are not in the way of one more.
+/// TC-REUSE-01: fifteen workers with work are not in the way of one more.
 #[tokio::test(flavor = "multi_thread")]
-async fn workers_at_rest_do_not_keep_a_new_one_out() {
+async fn no_number_of_workers_keeps_a_new_one_out() {
     let lab = Lab::new(LONG).await;
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
-    for n in 1..=12 {
-        lab.add_worker("o1", &format!("T{n}")).await;
-    }
-    lab.tell("o1", planning("Thêm", "ECHO một")).await;
+    lab.tell("o1", planning_for(15)).await;
     lab.press("o1").await;
-    lab.all("the report", |all| reported(all, "o1", "một"))
-        .await;
     lab.add_worker("o1", "Nữa").await;
+    let all = lab.service.orchestras();
+    assert_eq!(workers(&all).len(), 16);
+    assert!(!states(&all, "o1").contains(&JobState::Failed));
     lab.end().await;
 }
 
-/// TC-WAIT-15: only so many workers have work at once: a part for one more fails and says why.
+/// TC-REUSE-01: a part an older app refused for want of a worker goes on.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_part_for_a_worker_too_many_fails_at_once_and_names_those_there_are() {
-    let lab = Lab::new(LONG).await;
+async fn a_part_refused_by_the_old_limit_goes_on() {
+    let mut lab = Lab::new(LONG).await;
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
-    lab.tell("o1", planning_for_thirteen()).await;
-    lab.press("o1").await;
-    let all = lab.service.orchestras();
-    let project = all.iter().find(|o| o.id == "o1").unwrap();
-    assert_eq!(project.jobs[12].state, JobState::Failed);
-    let why = project.jobs[12].error.as_deref().unwrap();
-    assert!(why.contains("đủ 12 thợ") && why.contains("T7"), "{why}");
+    lab.service.shutdown().await;
+    let file = lab.root.join("home").join("orchestra.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let project = saved["orchestras"].as_array_mut().unwrap();
+    let project = project.iter_mut().find(|one| one["id"] == "o1").unwrap();
+    project["jobs"] = json!([{ "id": "j90", "title": "Thêm", "after": [], "state": "failed",
+        "tail": [], "error": "Dự án đã đủ 12 thợ đang có việc" }]);
+    project["terms"] = json!({ "j90": { "task": "ECHO một", "refused": { "to": "Thêm",
+        "jobId": "j90", "title": "Thêm", "after": [], "files": [], "heavy": false,
+        "home": false, "task": "ECHO một" } } });
+    std::fs::write(&file, saved.to_string()).unwrap();
+    lab.service = started_again(&lab.root, LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.run(Command::ContinueJob {
+        id: "o1".to_owned(),
+        job_id: "j90".to_owned(),
+        home: None,
+    })
+    .await
+    .unwrap();
+    lab.all("its report", |all| reported(all, "o1", "một"))
+        .await;
     lab.end().await;
 }
 
-/// TC-WAIT-24: gone on with, it is given to someone, or whoever pressed hears that there is no room.
+/// How many workers have a program.
+fn started_workers(all: &[Orchestra]) -> usize {
+    let workers = workers(all);
+    workers.iter().filter(|w| !words(w).is_empty()).count()
+}
+
+/// TC-REUSE-01: 0 is no limit; then two starts are never close together.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_part_refused_for_want_of_a_worker_goes_on_once_there_is_room() {
+async fn without_a_limit_workers_do_not_start_all_at_once() {
     let lab = Lab::new(LONG).await;
     lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
-    lab.tell("o1", planning_for_thirteen()).await;
+    committed(std::path::Path::new(&lab.project()));
+    lab.service.set_conductor_limit(0);
+    lab.tell("o1", planning_for(3)).await;
     lab.press("o1").await;
+    lab.all("the first at work", |all| started_workers(all) == 1)
+        .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
     let all = lab.service.orchestras();
-    let job = all.iter().find(|o| o.id == "o1").unwrap().jobs[12].clone();
-    let go_on = || {
-        lab.run(Command::ContinueJob {
-            id: "o1".to_owned(),
-            job_id: job.id.clone(),
-            home: None,
-        })
-    };
-    let full = go_on().await.unwrap_err();
-    assert!(full.contains("đủ 12 thợ"), "{full}");
-    assert_eq!(
-        states(&lab.service.orchestras(), "o1")[12],
-        JobState::Failed
-    );
+    assert_eq!(started_workers(&all), 1);
+    let why: Vec<String> = waits_of(&all, "o1").into_iter().flatten().collect();
+    assert!(why.len() == 2 && why[0].starts_with("chờ chỗ"), "{why:?}");
+    // With a limit of the user's own all of them get their place now.
+    lab.service.set_conductor_limit(3);
+    lab.all("all at work", |all| started_workers(all) == 3)
+        .await;
+    lab.end().await;
+}
 
-    let id = all.iter().find(|o| o.name == "T7").unwrap().id.clone();
-    lab.run(Command::Remove { id }).await.unwrap();
-    go_on().await.unwrap();
-    let all = lab.service.orchestras();
-    assert!(all.iter().any(|o| o.name == "Thêm"), "it was hired");
-    assert_ne!(states(&all, "o1")[12], JobState::Failed);
+/// TC-REUSE-01: short of memory no second worker starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn short_of_memory_workers_wait() {
+    static SHORT: AtomicBool = AtomicBool::new(true);
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    committed(std::path::Path::new(&lab.project()));
+    let free = || u64::from(!SHORT.load(Ordering::Relaxed)) * 2;
+    lab.service.set_memory_floor(1, free);
+    lab.tell("o1", planning_for(2)).await;
+    lab.press("o1").await;
+    lab.all("the first at work", |all| started_workers(all) == 1)
+        .await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(started_workers(&lab.service.orchestras()), 1);
+    SHORT.store(false, Ordering::Relaxed);
+    lab.all("both at work", |all| started_workers(all) == 2)
+        .await;
     lab.end().await;
 }
 
