@@ -254,3 +254,43 @@ fn nothing_typed_for_the_user_leaves_the_quote() {
         "\u{1b}[200~Đẹp không?[201~!lệnh\nhai\tbax\u{1b}[201~"
     );
 }
+
+/// The dialog is closed first: words pasted into it would choose something.
+#[tokio::test]
+async fn an_answer_of_the_app_waits_until_the_question_is_closed() {
+    let lab = Lab::new("instead");
+    lab.note("s1", "waiting");
+    let fake = Arc::new(Fake::default());
+    let (lines, reader) = mpsc::channel(8);
+    let (_kill, killed) = oneshot::channel();
+    let heard = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let ear = Arc::clone(&heard);
+    let screen: Arc<dyn Screen> = Arc::clone(&fake) as _;
+    let task = tokio::spawn(follow(
+        screen,
+        lab.follower(false),
+        reader,
+        killed,
+        move |event| {
+            if let Event::Line(line) = event {
+                ear.lock()
+                    .unwrap()
+                    .push(serde_json::from_slice(line).unwrap());
+            }
+        },
+    ));
+    let answer = json!({ "type": "screen", "subtype": "instead", "text": "Thử trước" });
+    lines.send(answer.to_string()).await.unwrap();
+    sleep(LOOK_EVERY * 2).await;
+    assert_eq!(*fake.written.lock().unwrap(), "\u{1b}");
+    lab.note("s1", "idle");
+    sleep(LOOK_EVERY * 4).await;
+    assert_eq!(
+        *fake.written.lock().unwrap(),
+        "\u{1b}\u{1b}[200~Thử trước\u{1b}[201~\r"
+    );
+    let heard = kinds(&heard.lock().unwrap());
+    assert!(!heard.contains(&"result:success".to_owned()), "{heard:?}");
+    drop(lines);
+    task.await.unwrap();
+}

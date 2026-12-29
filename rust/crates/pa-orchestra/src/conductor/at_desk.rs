@@ -124,7 +124,11 @@ impl Conductor {
         }
         let at = self.asks.iter().position(|pending| pending.ask.id == ask);
         let pending = at.and_then(|at| self.asks.remove(at)).ok_or(ANSWERED)?;
-        let mut effects = self.write(question::deny(&pending.request_id, words));
+        let mut effects = self.write(if pending.request_id == super::screen::ON_SCREEN {
+            crate::screen::instead(words)
+        } else {
+            question::deny(&pending.request_id, words)
+        });
         if self.engine() == Engine::Omp {
             // omp tells its model only that the answer was no.
             effects.extend(self.tell(words, text, now));

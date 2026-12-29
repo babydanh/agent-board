@@ -1536,9 +1536,14 @@ impl Conductor {
             self.watch.go_on();
         }
         let job = pending.job.clone();
+        let there = pending.request_id == screen::ON_SCREEN;
         let effects = match pending.answer(values, next_id) {
             Answered::Reply(line, decided) => {
-                let mut effects = self.write(line);
+                let mut effects = self.write(if there {
+                    screen::answered(&decided)
+                } else {
+                    line
+                });
                 if !decided.is_empty() {
                     effects.push(Effect::Decided { points: decided });
                 }
@@ -2030,6 +2035,9 @@ impl Conductor {
         let name = block["name"].as_str().unwrap_or("?");
         if matches!(name, "Agent" | "Task") {
             return;
+        }
+        if name == "AskUserQuestion" && self.has_screen() {
+            self.ask_from_screen(block);
         }
         let trace = self.trace_call(block, None, now);
         let line = job::tool_line(name, &block["input"]);

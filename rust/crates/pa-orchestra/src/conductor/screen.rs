@@ -1,15 +1,25 @@
 //! A program in a terminal of the app instead of a hidden one; see [`crate::screen`].
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Conductor, Effect};
 use crate::job::clip;
+use crate::question::Pending;
 use crate::wire::{ChatBody, Engine};
 
 /// How many times longer than a hidden program a screen the user looks at may rest.
 const LONGER: i64 = 10;
 const NO_SCREEN: &str = "Chỉ Tổng, dự án của Tổng và thợ, chạy Claude Code, mới có cmd";
 const ELSEWHERE: &str = "Thợ đang làm ở máy khác: đợi xong rồi mở cmd";
+
+/// In place of a request's name: a question that stands in a terminal takes no reply over a stream.
+pub(super) const ON_SCREEN: &str = "screen";
+
+/// The line that answers it.
+pub(super) fn answered(decided: &[String]) -> String {
+    let words = format!("(App) Trả lời câu vừa hỏi — {}", decided.join("; "));
+    crate::screen::instead(&words)
+}
 
 /// Where a program shows itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +117,16 @@ impl Conductor {
         effects
     }
 
+    /// A question it asks in its terminal is one of the app's too: nobody may be looking there.
+    pub(super) fn ask_from_screen(&mut self, call: &Value) {
+        let request = json!({ "tool_name": call["name"], "tool_use_id": call["id"],
+            "input": call["input"] });
+        let id = self.new_id('a');
+        self.asks
+            .extend(Pending::new(ON_SCREEN, &request, None, id));
+        self.touch();
+    }
+
     /// What the app itself tells of a screen.
     pub(super) fn on_screen(&mut self, event: &Value, now: i64) {
         let Some(process) = &mut self.process else {
@@ -127,6 +147,9 @@ impl Conductor {
             }
             Some(subtype @ ("asks" | "answered")) => {
                 process.asks_there = subtype == "asks";
+                if subtype == "answered" {
+                    self.asks.retain(|ask| ask.request_id != ON_SCREEN);
+                }
                 self.touch();
             }
             Some("session") if event["session_id"].as_str() != self.session.as_deref() => {

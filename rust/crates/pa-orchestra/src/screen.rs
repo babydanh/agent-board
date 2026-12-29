@@ -27,10 +27,13 @@ const SHOW_AFTER: u32 = 15;
 const CALM: u32 = 2;
 /// The same after the app typed something that may not have started a turn yet.
 const CALM_AFTER_TYPING: u32 = 20;
+/// Looks until the key that closes a question is pressed again: the first may only leave its text field.
+const CLOSE_AGAIN: u32 = 5;
 /// Between a pasted text and its Enter, or the Enter counts as part of the text.
 const BEFORE_ENTER: Duration = Duration::from_millis(300);
 /// How long it may take to leave.
 const LEAVES_WITHIN: Duration = Duration::from_secs(5);
+const INSTEAD: &str = "instead";
 /// Most read of the session file at one look.
 const MAX_READ: u64 = 8 * 1024 * 1024;
 
@@ -72,6 +75,7 @@ pub trait Screen: Send + Sync {
 
 /// Reads what Claude Code writes down of one process.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 pub(crate) struct Follower {
     home: PathBuf,
     folder: String,
@@ -82,6 +86,8 @@ pub(crate) struct Follower {
     /// The start of a line whose end is not written yet.
     rest: Vec<u8>,
     busy: bool,
+    /// What its note said last.
+    idle: bool,
     asks: bool,
     calm: u32,
     enough: u32,
@@ -99,6 +105,7 @@ impl Follower {
             at: 0,
             rest: Vec::new(),
             busy: false,
+            idle: false,
             asks: false,
             calm: 0,
             enough: CALM,
@@ -134,6 +141,7 @@ impl Follower {
             events.push(json!({ "type": "screen", "subtype": "session", "session_id": session }));
         }
         let works = note["status"] != "idle";
+        self.idle = !works;
         let said = self.read();
         if (works || !said.is_empty()) && !self.busy {
             self.busy = true;
@@ -248,6 +256,27 @@ fn message_in(line: &str) -> Option<String> {
     (line["type"] == "user" && !text.is_empty()).then_some(text)
 }
 
+/// An answer that takes the place of the question that stands on the screen.
+fn answer_in(line: &str) -> Option<String> {
+    let line: Value = serde_json::from_str(line).ok()?;
+    let text = line["text"].as_str().filter(|text| !text.is_empty())?;
+    (line["type"] == "screen" && line["subtype"] == INSTEAD).then(|| text.to_owned())
+}
+
+/// The line that gives the program `words` instead of an answer to its question: the question is
+/// closed, and they come as the next message. No choice is pressed, so none can be the wrong one.
+pub(crate) fn instead(words: &str) -> String {
+    json!({ "type": "screen", "subtype": INSTEAD, "text": words }).to_string()
+}
+
+/// Pastes a text into the prompt and sends it.
+async fn submit(screen: &dyn Screen, follower: &mut Follower, text: &str) {
+    screen.write(&pasted(text));
+    sleep(BEFORE_ENTER).await;
+    screen.write("\r");
+    follower.typed();
+}
+
 /// Follows one terminal until its program is gone.
 pub(crate) async fn follow(
     screen: Arc<dyn Screen>,
@@ -258,6 +287,7 @@ pub(crate) async fn follow(
 ) {
     let tell = |event: &Value| on_event(Event::Line(event.to_string().as_bytes()));
     let mut waiting = VecDeque::new();
+    let mut answer: Option<(String, u32)> = None;
     let mut clock = interval(LOOK_EVERY);
     clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (mut open, mut looks, mut shown) = (true, 0, false);
@@ -267,6 +297,7 @@ pub(crate) async fn follow(
             _ = &mut killed => return leave(&*screen).await,
             line = lines.recv(), if open => {
                 if let Some(line) = line {
+                    answer = answer_in(&line).map(|text| (text, 0)).or(answer);
                     waiting.extend(message_in(&line));
                 } else {
                     open = false;
@@ -296,15 +327,22 @@ pub(crate) async fn follow(
             shown = true;
             tell(&json!({ "type": "screen", "subtype": "ready" }));
         }
-        if screen.is_typing() {
+        if let Some((text, tries)) = &mut answer {
+            if follower.idle {
+                submit(&*screen, &mut follower, text).await;
+                answer = None;
+            } else if follower.asks {
+                if *tries % CLOSE_AGAIN == 0 {
+                    screen.write("\u{1b}");
+                }
+                *tries += 1;
+            }
+        } else if screen.is_typing() {
             tell(&json!({ "type": "screen", "subtype": "typing" }));
         } else if follower.is_ready()
             && let Some(text) = waiting.pop_front()
         {
-            screen.write(&pasted(&text));
-            sleep(BEFORE_ENTER).await;
-            screen.write("\r");
-            follower.typed();
+            submit(&*screen, &mut follower, &text).await;
             tell(&json!({ "type": "screen", "subtype": "written" }));
         }
     }

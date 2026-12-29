@@ -395,3 +395,60 @@ fn a_page_alone_is_a_report() {
     let (_, report) = c.finished_work().unwrap();
     assert!(report.unwrap().contains("Hai bản"));
 }
+
+fn asks(id: &str) -> Value {
+    let question = |text: &str| {
+        json!({ "question": text, "header": "Bước", "multiSelect": false,
+        "options": [{ "label": "Thử trước", "description": "Chắc hơn" }, { "label": "Gộp ngay" }] })
+    };
+    json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{
+        "type": "tool_use", "id": id, "name": "AskUserQuestion",
+        "input": { "questions": [question("Làm gì tiếp?"), question("Khi nào?")] } }] } })
+}
+
+fn on_screen_with_a_question() -> (Conductor, u64) {
+    let (mut c, g) = shown();
+    feed(&mut c, g, &init());
+    feed(&mut c, g, &asks("t1"));
+    feed(&mut c, g, &screen("asks"));
+    (c, g)
+}
+
+/// A question inside a terminal was seen only by who opened that terminal.
+#[test]
+fn a_question_on_the_screen_is_one_of_the_apps_with_its_choices() {
+    let (c, _) = on_screen_with_a_question();
+    let ask = c.view().ask.expect("the question");
+    assert_eq!(ask.text, "Làm gì tiếp?");
+    assert_eq!(ask.options[0].label, "Thử trước");
+}
+
+#[test]
+fn an_answer_in_the_app_takes_the_place_of_the_question_on_the_screen() {
+    let (mut c, g) = on_screen_with_a_question();
+    let first = c.view().ask.unwrap().id;
+    assert_eq!(
+        c.answer(&first, &["Thử trước".to_owned()]).unwrap(),
+        NOTHING
+    );
+    let second = c.view().ask.unwrap();
+    assert_eq!(second.text, "Khi nào?");
+    let effects = c.answer(&second.id, &["Tối nay".to_owned()]).unwrap();
+    let Effect::Write { generation, line } = &effects[0] else {
+        panic!("{effects:?}")
+    };
+    let line: Value = serde_json::from_str(line).unwrap();
+    assert_eq!((*generation, &line["subtype"]), (g, &json!("instead")));
+    let words = line["text"].as_str().unwrap();
+    assert!(words.contains("Làm gì tiếp? → Thử trước"), "{words}");
+    assert!(words.contains("Khi nào? → Tối nay"), "{words}");
+    assert!(c.view().ask.is_none());
+}
+
+#[test]
+fn a_question_answered_on_the_screen_leaves_the_app() {
+    let (mut c, g) = on_screen_with_a_question();
+    feed(&mut c, g, &screen("answered"));
+    assert!(c.view().ask.is_none());
+    assert_eq!(c.view().state, OrchestraState::Running);
+}
