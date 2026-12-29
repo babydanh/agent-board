@@ -14,7 +14,7 @@ Còn để lại (P3): thợ đang đóng phiên sau khi ghi sổ bị coi là c
 
 Đã đóng gói và cài trên máy nhà 29/12 19:09 (03df3b0be). Lệnh, chạy trong `rust/apps/desktop/src-tauri`: `cargo tauri build --config tauri.bundle.json --bundles nsis` (thiếu `--config` thì gói mang giao diện và phần lõi cũ). Cài khi `pixel-agents.exe` cũ còn chạy thì tệp đó không được thay.
 
-## Đợt tối ưu (29/12 tối, phiên cc-c1f6598f): 7baba07c7..0792deb72, đã đóng gói, CHƯA cài
+## Đợt tối ưu (29/12 tối, phiên cc-c1f6598f): 7baba07c7..0792deb72, đã đóng gói và cài trên máy nhà 29/12 21:35
 
 - Phần không có commit mới: lệnh kiểm qua và cây sạch thì xong, kèm ghi chú; còn tệp chưa commit thì hỏng (TC-DONE-01). Luật cũ trong `limits.rs` đổi theo.
 - Kế hoạch có `"replaces": ["j12"]`: khi được cho chạy, thẻ cũ chưa bắt đầu hoặc đã hỏng/dừng rời danh sách, `after` nối sang thẻ mới (TC-TWICE-04). Phần đang chạy không bị đụng.
