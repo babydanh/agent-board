@@ -2,6 +2,18 @@
 
 Ghép `cloud/danh4-az-engine` (phần máy) và `cloud/danh3-az-page` (giao diện) vào `feat/orchestra`. Dưới đây là hai bàn giao gốc, giữ nguyên.
 
+## Sau khi ghép (29/12, phiên cc-c1f6598f), chỉ commit tại máy, chưa push
+
+Hai lượt soát (phần máy, giao diện) tìm ra các lỗi sau, đã sửa theo test đỏ trước:
+
+- Giao diện: đợt việc mới làm thanh đầy khi phần cũ đã xong hết; phần hỏng bị ẩn vì trùng tên phần xong từ trước; nhóm chờ đang mở tự đóng khi câu lý do đổi; nhóm chờ không có mũi tên; "chờ người dùng bấm Chạy" bị câu "sau: ..." che (TC-TALLY-13 tới 15).
+- Phần máy: đóng app lúc người dùng vừa nhắn thì thợ không được bảo làm tiếp mà vẫn có thể bị tính là xong (TC-WAIT-21, 22); phần người dùng đã Dừng lại thành xong sau khi mở lại app (TC-WAIT-23); "Làm tiếp" phần bị từ chối vì đủ 12 thợ luôn hỏng lại (TC-WAIT-24).
+- `orchestra_routine` hỏng vì thợ giả xong nhanh hơn nhịp gửi khung hình, không phải lỗi của app. Lời giao có chữ "LÂU" thì thợ giả làm nửa giây.
+
+Còn để lại (P3): thợ đang đóng phiên sau khi ghi sổ bị coi là chờ chỗ và nhả lượt nặng (`conductor/seats.rs`, `lacks_program`). Hậu quả là lý do chờ sai một lúc, không có hai việc nặng chạy cùng lúc.
+
+Chưa làm: đóng gói Windows, cài, thử với claude/omp thật. Hỏi người dùng trước khi đóng Orchestra.
+
 ---
 
 # HANDOFF: az-engine (Orchestra, phần máy)
