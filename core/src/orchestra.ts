@@ -176,7 +176,6 @@ export interface Orchestra {
   apps?: OrchestraApp[];
   /** Set on the head conductor, which stands above every project's. */
   role?: 'lead' | 'worker';
-  knows?: string;
   /** The head conductor above it. */
   parent?: string;
   state: OrchestraState;
