@@ -70,6 +70,11 @@ fn main() {
                 note("twice.log", rest);
                 say("Đã nhận");
             }
+            // Longer at it than the page waits between two frames: "running" is seen.
+            "(App)" if rest.contains("LÂU") => {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                say(&answered);
+            }
             // A report sent back for its fields: the same words again.
             "(App)" => say(&answered),
             "REPLAY" => {

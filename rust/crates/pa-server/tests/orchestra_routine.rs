@@ -17,7 +17,7 @@ async fn a_routine_runs_by_hand_in_a_worker_of_its_own_and_may_then_run_alone() 
     let lab = Lab::new().await;
     let mut ws = lab.with_conductor().await;
     let routine = json!({ "owner": "o1", "name": "Canh lỗi", "on": "hour",
-        "script": "echo hong", "words": "Xem lỗi này" });
+        "script": "echo hong", "words": "LÂU Xem lỗi này" });
     let added = call(&mut ws, "a", "routine.add", routine).await;
     assert_eq!(added["type"], "ack", "{added}");
     let list = call(&mut ws, "b", "routine.list", json!({})).await;
