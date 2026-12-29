@@ -12,7 +12,7 @@ Hai lượt soát (phần máy, giao diện) tìm ra các lỗi sau, đã sửa 
 
 Còn để lại (P3): thợ đang đóng phiên sau khi ghi sổ bị coi là chờ chỗ và nhả lượt nặng (`conductor/seats.rs`, `lacks_program`). Hậu quả là lý do chờ sai một lúc, không có hai việc nặng chạy cùng lúc.
 
-Chưa làm: đóng gói Windows, cài, thử với claude/omp thật. Hỏi người dùng trước khi đóng Orchestra.
+Đã đóng gói và cài trên máy nhà 29/12 19:09 (03df3b0be). Lệnh, chạy trong `rust/apps/desktop/src-tauri`: `cargo tauri build --config tauri.bundle.json --bundles nsis` (thiếu `--config` thì gói mang giao diện và phần lõi cũ). Cài khi `pixel-agents.exe` cũ còn chạy thì tệp đó không được thay.
 
 ---
 
