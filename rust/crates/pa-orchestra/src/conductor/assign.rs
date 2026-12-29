@@ -343,6 +343,16 @@ impl Conductor {
         Some(held.iter().flat_map(|work| work.files.clone()).collect())
     }
 
+    /// Brings the first light work to the front, past heavy work that has to wait; `false` without any.
+    pub fn light_first(&mut self) -> bool {
+        let Some(at) = self.inbox.iter().position(|work| !work.heavy) else {
+            return false;
+        };
+        let light = self.inbox.remove(at);
+        self.inbox.insert(0, light);
+        true
+    }
+
     /// Starts the next waiting work, if it is free.
     pub fn next_work(&mut self, now: i64) -> Option<(Work, Vec<Effect>)> {
         // One at work on another machine is not started here beside itself.

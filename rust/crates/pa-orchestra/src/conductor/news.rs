@@ -3,6 +3,7 @@
 
 use serde_json::json;
 
+use super::memory::asks_notes;
 use super::{Conductor, Effect};
 
 /// How long the first piece of news waits for more.
@@ -103,7 +104,8 @@ impl Conductor {
         let news = |line: &&String| self.news.written.iter().any(|(one, _)| one == *line);
         let written = self.process.iter().flat_map(|p| &p.unconfirmed);
         let lines = written.filter(|line| !news(line)).chain(&self.queued);
-        lines.cloned().collect()
+        // Nobody waits for the notes after a restart of the app: their answer would pass for a report.
+        lines.filter(|line| !asks_notes(line)).cloned().collect()
     }
 
     /// Whether the clock matters to it: a program runs, or news waits to be told.

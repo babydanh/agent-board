@@ -101,6 +101,13 @@ fn hide_setting(line: &str) -> String {
     }
 }
 
+/// How a request for notes starts.
+const ASK: &str = "Ghi sổ trước khi app mở phiên mới";
+
+pub(super) fn asks_notes(line: &str) -> bool {
+    line.contains(ASK)
+}
+
 /// The wait for notes.
 #[derive(Debug, Default)]
 pub(super) struct Noting {
@@ -169,6 +176,28 @@ impl Conductor {
         self.deliver(line.to_string())
     }
 
+    /// What a new program is given. A request for notes goes alone: read together with new work, its
+    /// answer would pass for the report on that work.
+    pub(super) fn lines_to_start(&mut self) -> Vec<String> {
+        let mut lines = std::mem::take(&mut self.queued);
+        if !self.noting.asked {
+            return lines;
+        }
+        if lines.first().is_some_and(|line| asks_notes(line)) {
+            self.queued = lines.split_off(1);
+        } else {
+            // The program that was asked is gone: its session goes on.
+            self.noting = Noting::default();
+        }
+        lines
+    }
+
+    /// The session is lost, and with it what notes would tell.
+    pub(super) fn forget_notes(&mut self) {
+        self.queued.retain(|line| !asks_notes(line));
+        self.noting = Noting::default();
+    }
+
     /// Keeps the words of the reply while notes are waited for.
     pub(super) fn hear_notes(&mut self, text: &str) {
         if self.noting.asked {
@@ -235,7 +264,7 @@ fn headings() -> String {
 
 fn ask() -> String {
     format!(
-        "Ghi sổ trước khi app mở phiên mới cho bạn. Trả lời đúng một khối {FENCE} … ``` với đủ \
+        "{ASK} cho bạn. Trả lời đúng một khối {FENCE} … ``` với đủ \
          các mục sau, giữ nguyên văn số liệu, tên, lệnh; mỗi điều kèm ngày và nguồn (commit hay \
          việc); không ghi khoá, mật khẩu hay nội dung .env; không làm gì khác. {PROPOSE}\n{}",
         headings()

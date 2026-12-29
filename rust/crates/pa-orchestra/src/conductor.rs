@@ -53,6 +53,8 @@ pub use remote::{RemoteUpdate, TOOL_MARK};
 const MAX_JOBS: usize = 40;
 /// A program that rests this long has nothing left to take in.
 const HEARD_MS: i64 = 5_000;
+/// How long a program that ended its first turn without a word may take to start the next one.
+const HOLLOW_MS: i64 = 10_000;
 const MAX_MODEL_NAME: usize = 100;
 /// Bytes of a part's task shown on its card.
 const MAX_TASK: usize = 200;
@@ -279,6 +281,10 @@ struct Process {
     unconfirmed: Vec<String>,
     /// Background commands that still run; the end of the process would end them.
     commands: HashSet<String>,
+    /// It said or did something.
+    spoke: bool,
+    /// Its first turn ended without a word: the end of the work is not believed yet, since then.
+    hollow: Option<i64>,
     shown: screen::Shown,
     /// It asks the user something in its terminal.
     asks_there: bool,
@@ -1423,7 +1429,7 @@ impl Conductor {
     fn spawn(&mut self) -> Vec<Effect> {
         self.generation += 1;
         let generation = self.generation;
-        let lines = std::mem::take(&mut self.queued);
+        let lines = self.lines_to_start();
         let resume = self.session.clone();
         let mut effects = vec![if self.screen {
             Effect::Screen { generation, resume }
@@ -1444,6 +1450,8 @@ impl Conductor {
             closing: false,
             unconfirmed: lines,
             commands: HashSet::new(),
+            spoke: false,
+            hollow: None,
             shown: if self.screen {
                 screen::Shown::Opening
             } else {
@@ -1640,6 +1648,13 @@ impl Conductor {
     /// Time passes: closes a process idle for `idle_ms`, and stops one that does not leave.
     pub fn tick(&mut self, now: i64, idle_ms: i64) -> Vec<Effect> {
         self.believe_heard(now);
+        let empty = |p: &Process| p.hollow.is_some_and(|at| now - at >= HOLLOW_MS);
+        if self.process.as_ref().is_some_and(empty) {
+            let effects = self.on_result(&json!({ "type": "result", "result": "" }), now);
+            if !effects.is_empty() {
+                return effects;
+            }
+        }
         // Written into a turn under way, it is read only in the next one.
         if self.news.due(now) && !self.mid_turn() {
             return self.tell_news();
@@ -1756,6 +1771,13 @@ impl Conductor {
         let Ok(event) = serde_json::from_slice::<Value>(raw) else {
             return Vec::new();
         };
+        if matches!(
+            event["type"].as_str(),
+            Some("assistant" | "control_request")
+        ) && let Some(process) = &mut self.process
+        {
+            process.spoke = true;
+        }
         match event["type"].as_str() {
             Some("system") => self.on_system(&event, now),
             Some("assistant") => self.on_assistant(&event, now),
@@ -1848,6 +1870,8 @@ impl Conductor {
     fn on_init(&mut self, event: &Value) {
         if let Some(process) = &mut self.process {
             process.busy = true;
+            // The turn that was waited for.
+            process.spoke |= process.hollow.take().is_some();
         }
         self.confirm(event["heard"].as_u64());
         if std::mem::take(&mut self.taken) {
@@ -2249,9 +2273,19 @@ impl Conductor {
     }
 
     fn on_result(&mut self, event: &Value, now: i64) -> Vec<Effect> {
+        let claude = self.engine() == Engine::Claude;
         let Some(process) = &mut self.process else {
             return Vec::new();
         };
+        // A session gone on with first takes in what its old commands left, in a turn without a
+        // word: what it was given comes in the next one.
+        let empty = event["is_error"] != true && event["result"] == "";
+        if empty && claude && !process.spoke && process.hollow.is_none() {
+            process.hollow = Some(now);
+            return Vec::new();
+        }
+        process.hollow = None;
+        process.spoke = true;
         process.busy = false;
         process.since = now;
         self.rested_at = Some(now);
@@ -2261,6 +2295,7 @@ impl Conductor {
             let mut again = std::mem::take(&mut process.unconfirmed);
             again.append(&mut self.queued);
             self.queued = again;
+            self.forget_notes();
             self.session = None;
             let text = FORGOTTEN.to_owned();
             self.say(ChatBody::Error { text }, now);

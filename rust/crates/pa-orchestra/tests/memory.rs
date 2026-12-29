@@ -170,3 +170,127 @@ fn a_full_session_at_rest_is_asked_for_its_notes_by_itself() {
     let (_, _, effects) = rested(100_000);
     assert_eq!(written(&effects), "");
 }
+
+fn work(n: u8) -> pa_orchestra::conductor::Work {
+    let work = json!({ "from": "o1", "job": format!("j{n}"), "text": format!("Việc số {n}") });
+    serde_json::from_value(work).unwrap()
+}
+
+/// A worker whose big session rests without a program, given its next work while all places are
+/// taken; then one comes free.
+fn big_and_waiting_for_a_place() -> (Conductor, u64, Vec<Effect>) {
+    let (mut c, g, _) = rested(120_000);
+    c.make_worker("o1");
+    c.exited(g, "", 3);
+    pa_orchestra::conductor::seat(std::slice::from_mut(&mut c), 0, 3);
+    c.queue_work(work(2));
+    let (_, effects) = c.next_work(4).unwrap();
+    assert_eq!(written(&effects), "", "no place yet");
+    let mut told = pa_orchestra::conductor::seat(std::slice::from_mut(&mut c), 1, 4);
+    let effects = told.remove(0).1;
+    let generation = effects.iter().find_map(|effect| match effect {
+        Effect::Spawn { generation, .. } => Some(*generation),
+        _ => None,
+    });
+    (c, generation.unwrap(), effects)
+}
+
+#[test]
+fn new_work_is_not_read_together_with_the_request_for_notes() {
+    let (mut c, g, effects) = big_and_waiting_for_a_place();
+    let told = written(&effects);
+    assert!(
+        told.contains("Đã quyết") && !told.contains("Việc số 2"),
+        "{told}"
+    );
+    feed(
+        &mut c,
+        g,
+        &json!({ "type": "system", "subtype": "init", "session_id": "s1" }),
+    );
+    feed(&mut c, g, &say(NOTES, 121_000));
+    assert!(notes(&feed(&mut c, g, &result())).is_some());
+    c.notes_saved(true, 5);
+    assert!(c.finished_work().is_none(), "the notes are not its report");
+    let effects = c.exited(g, "", 6);
+    assert!(
+        matches!(effects.first(), Some(Effect::Spawn { resume: None, .. })),
+        "{effects:?}"
+    );
+    assert!(written(&effects).contains("Việc số 2"), "{effects:?}");
+}
+
+#[test]
+fn a_program_gone_before_its_notes_gets_the_work_and_reports_on_it() {
+    let (mut c, g, _) = big_and_waiting_for_a_place();
+    let effects = c.exited(g, "", 5);
+    let told = written(&effects);
+    assert!(
+        told.contains("Việc số 2") && !told.contains("Đã quyết"),
+        "{told}"
+    );
+    feed(&mut c, g + 1, &say("Đã sửa", 121_000));
+    assert_eq!(notes(&feed(&mut c, g + 1, &result())), None);
+    assert!(!errors(&c).iter().any(|e| e.contains("ghi được sổ")));
+}
+
+#[test]
+fn a_request_for_notes_is_not_kept_for_the_next_run_of_the_app() {
+    let (mut c, _, _) = big_and_waiting_for_a_place();
+    c.hold_questions();
+    let saved = serde_json::to_string(&c.saved()).unwrap();
+    assert!(
+        saved.contains("Việc số 2") && !saved.contains("Ghi sổ trước"),
+        "{saved}"
+    );
+}
+
+fn hollow() -> Value {
+    json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" })
+}
+
+/// A resumed session first takes in what its background commands left: a turn without a word.
+#[test]
+fn a_first_turn_without_a_word_is_not_the_end_of_the_work() {
+    let mut c = Conductor::new("w1", "API", "/tmp/x", 0);
+    c.make_worker("o1");
+    c.queue_work(work(1));
+    c.next_work(1).unwrap();
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+    feed(&mut c, 1, &init);
+    feed(&mut c, 1, &hollow());
+    assert!(c.finished_work().is_none(), "its own turn comes next");
+    feed(&mut c, 1, &init);
+    c.tick(60_000, 600_000);
+    assert!(c.finished_work().is_none(), "it is at work");
+    feed(&mut c, 1, &say("Đã sửa", 10));
+    feed(&mut c, 1, &result());
+    assert!(c.finished_work().unwrap().1.unwrap().contains("Đã sửa"));
+}
+
+#[test]
+fn a_program_that_says_nothing_at_all_is_not_waited_for_long() {
+    let mut c = Conductor::new("w1", "API", "/tmp/x", 0);
+    c.make_worker("o1");
+    c.queue_work(work(1));
+    c.next_work(1).unwrap();
+    feed(&mut c, 1, &hollow());
+    c.tick(20_000, 600_000);
+    assert!(c.finished_work().is_some());
+}
+
+/// Only one heavy piece of work runs at a time; what is light behind it does not wait with it.
+#[test]
+fn light_work_goes_before_heavy_work_that_has_to_wait() {
+    let heavy = |n: u8| {
+        let work = json!({ "from": "o1", "job": format!("j{n}"), "text": "nặng", "heavy": true });
+        serde_json::from_value::<pa_orchestra::conductor::Work>(work).unwrap()
+    };
+    let mut c = Conductor::new("w1", "Web", "/tmp/x", 0);
+    c.make_worker("o1");
+    c.queue_work(heavy(1));
+    assert!(!c.light_first(), "nothing light waits");
+    c.queue_work(work(2));
+    assert!(c.light_first());
+    assert_eq!(c.next_work(1).unwrap().0.job, "j2");
+}

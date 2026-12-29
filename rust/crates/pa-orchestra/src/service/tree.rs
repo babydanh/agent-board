@@ -293,7 +293,9 @@ impl Service {
             for effect in effects {
                 self.carry_out(state, &id, effect);
             }
-            if folder_taken(&state.conductors, at) || heavy_waits(&state.conductors, at) {
+            let held = heavy_waits(&state.conductors, at);
+            if folder_taken(&state.conductors, at) || (held && !state.conductors[at].light_first())
+            {
                 continue;
             }
             let most = self.conductor_limit.load(Ordering::Relaxed) as usize;
