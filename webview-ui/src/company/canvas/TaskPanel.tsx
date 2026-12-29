@@ -212,9 +212,9 @@ export function TaskPanel({ orchestras, onFind, onClose, onForget, onDrop }: Pro
               );
               if (!('tasks' in entry)) return row(entry);
               return (
-                <details key={entry.key} className="cv-held" data-state="wait">
+                <details key={entry.key} className="cv-held" data-state={entry.state}>
                   <summary>
-                    <StateIcon state="wait" label={wordsOf('wait')} />
+                    <StateIcon state={entry.state} label={wordsOf(entry.state)} />
                     <span>
                       {entry.tasks.length} phần {entry.words}
                       {entry.tasks.some((task) => task.twins) && (
@@ -223,7 +223,11 @@ export function TaskPanel({ orchestras, onFind, onClose, onForget, onDrop }: Pro
                     </span>
                   </summary>
                   {entry.tasks.map((task) =>
-                    row({ ...task, note: entry.key === 'after' ? task.note : task.who }),
+                    row(
+                      entry.state === 'wait' && entry.key !== 'after'
+                        ? { ...task, note: task.who }
+                        : task,
+                    ),
                   )}
                 </details>
               );

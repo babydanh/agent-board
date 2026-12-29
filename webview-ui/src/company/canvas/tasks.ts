@@ -77,9 +77,10 @@ export interface TaskGroup extends Tally {
   tasks: Task[];
 }
 
-/** Parts that wait for one and the same thing. */
+/** Parts put together: they wait for one and the same thing, or are over and were left. */
 export interface Held {
   key: string;
+  state: 'wait' | 'stopped';
   words: string;
   tasks: Task[];
 }
@@ -247,6 +248,9 @@ const sameWork = (title: string) => title.trim().toLocaleLowerCase('vi');
 const isOpen = ({ state }: Pick<Task, 'state'>) =>
   state === 'run' || state === 'ask' || state === 'wait';
 
+/** What was dropped, or done again since. */
+const OLD = { key: 'old', words: 'đã bỏ hoặc làm lại' };
+
 /** Marks what is open twice, and what does not belong to the whole. `tasks` as they were given. */
 function weigh(tasks: Task[]): Task[] {
   const open = new Map<string, number>();
@@ -260,10 +264,13 @@ function weigh(tasks: Task[]): Task[] {
   return tasks.map((task, at) => {
     const key = sameWork(task.title);
     const twins = isOpen(task) ? open.get(key)! : 1;
+    const spare =
+      task.state === 'stopped' || (task.state === 'failed' && (again.get(key) ?? -1) > at);
     return {
       ...task,
       twins: twins > 1 ? twins : undefined,
-      spare: task.state === 'stopped' || (task.state === 'failed' && (again.get(key) ?? -1) > at),
+      spare,
+      hold: spare ? OLD : task.hold,
     };
   });
 }
@@ -306,12 +313,13 @@ export function progressWords(whole: Tally): string {
   return [`${whole.done}/${whole.total}`, moves].filter(Boolean).join(' · ');
 }
 
-/** The list with parts that wait for one thing put together, where the first of them stood. */
+/** The list with parts that wait for one thing, or were left, put together, where the first of them stood. */
 export function heldBy(tasks: readonly Task[]): (Task | Held)[] {
   const groups = new Map<string, Held>();
   for (const task of tasks) {
     if (!task.hold) continue;
-    const held = groups.get(task.hold.key) ?? { ...task.hold, tasks: [] };
+    const state = task.spare ? 'stopped' : 'wait';
+    const held = groups.get(task.hold.key) ?? { ...task.hold, state, tasks: [] };
     held.tasks.push(task);
     groups.set(task.hold.key, held);
   }

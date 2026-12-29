@@ -383,3 +383,31 @@ describe('TC-TALLY-15 a group of parts that wait', () => {
     expect(entry).toMatchObject({ words: waits, tasks: [{ jobId: 'a' }, { jobId: 'b' }] });
   });
 });
+
+describe('TC-TALLY-16 parts that are over and were left', () => {
+  const jobs = [
+    job('a', { state: 'stopped' }),
+    job('b', { state: 'failed', title: 'Chạy test' }),
+    job('c', { state: 'failed', title: 'Hỏng thật' }),
+    job('d', { state: 'run', title: 'Chạy test' }),
+    job('e', { state: 'stopped' }),
+  ];
+
+  it('stand in one quiet group; what failed and was not done again stays in sight', () => {
+    const entries = heldBy(taskGroups([film(jobs)])[0].tasks);
+    const [old] = entries.flatMap((entry) => ('tasks' in entry ? [entry] : []));
+    expect(old).toMatchObject({ key: 'old', state: 'stopped', words: 'đã bỏ hoặc làm lại' });
+    expect(old.tasks.map(({ jobId }) => jobId).sort()).toEqual(['a', 'b', 'e']);
+    expect(entries.flatMap((entry) => ('tasks' in entry ? [] : [entry.jobId]))).toEqual(['d', 'c']);
+  });
+
+  it('are not what the parts wait for', () => {
+    const all = film([
+      ...jobs.filter(({ id }) => id !== 'd'),
+      job('d', { state: 'done', title: 'Chạy test' }),
+    ]);
+    const shown = tile(all, [all]);
+    expect(shown).toContain('3 phần đã bỏ hoặc làm lại');
+    expect(shown).not.toContain('3 đã bỏ');
+  });
+});

@@ -515,7 +515,7 @@ function Rows({ rows }: { rows: readonly Row[] }) {
         if (held)
           return (
             <li key={id ?? at} data-state={state} title={text}>
-              <details className="cv-held">
+              <details className="cv-held" data-state={state}>
                 <summary>
                   <StateIcon state={state} label={wordsOf(state)} />
                   <span>{text}</span>
@@ -606,9 +606,9 @@ function Parted({ tasks, onFind }: { tasks: readonly Task[]; onFind?: (task: Tas
       ? {
           id: `held:${entry.key}`,
           text: `${entry.tasks.length} phần ${entry.words}`,
-          state: 'wait' as const,
+          state: entry.state,
           rows: entry.tasks.map((task) =>
-            rowOf(task, entry.key === 'after' ? task.note : task.who),
+            rowOf(task, entry.state === 'wait' && entry.key !== 'after' ? task.who : task.note),
           ),
         }
       : rowOf(entry),
@@ -617,7 +617,7 @@ function Parted({ tasks, onFind }: { tasks: readonly Task[]; onFind?: (task: Tas
   const goes = tasks.find(({ state }) => state === 'ask' || state === 'run');
   // The reason most parts wait for.
   const [most] = entries
-    .flatMap((entry) => ('tasks' in entry ? [entry] : []))
+    .flatMap((entry) => ('tasks' in entry && entry.state === 'wait' ? [entry] : []))
     .sort((a, b) => b.tasks.length - a.tasks.length);
   const waits = most
     ? `${most.tasks.length} ${most.words}`

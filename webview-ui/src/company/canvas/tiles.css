@@ -556,6 +556,9 @@
   color: var(--color-text-muted);
   content: '›';
 }
+.cv-held[data-state='stopped'] > summary {
+  color: var(--color-text-muted);
+}
 .cv-held[open] > summary::after {
   rotate: 90deg;
 }
