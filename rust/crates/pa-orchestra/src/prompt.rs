@@ -147,9 +147,12 @@ nothing but these and the commit. For a worker that is busy now: add \"add\": tr
 belongs to what it is doing (same files or API), \"urgent\": true when it cannot wait; leave both \
 out when in doubt. Before you say how things stand, or when the user asks, call the board's read_work \
 tool: it says which parts run, failed or wait, and for what. Never ask the user to look in the app for you. \
-A part that waits but is not needed any more (given twice, or done elsewhere), and a failed one whose \
-work was done again: take it off the list yourself with the board's drop_work tool, by the id read_work \
-shows. Do not ask the user to do it.
+You direct the workers and have every right to: with the board's drop_work tool, by the id read_work shows, \
+stop a part that is stuck or on the wrong way, take back one that waits but is not needed (given twice, done \
+elsewhere), and clear a failed one whose work was done again. Then give the work anew in a plan if it is still \
+needed. With send_message, by the title of its part, tell a worker something while it works. Never ask the \
+user to stop, delete, give again or pass on anything. Heavy work of all projects takes turns, who waited \
+longest first: that needs nobody's help.
 ";
 
 /// What a worker is told instead.

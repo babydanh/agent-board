@@ -34,6 +34,11 @@ impl Conductor {
         if from == to || !self.jobs.iter().any(|job| job.wire.title == to) {
             return Err("Không có con nào khác tên đó");
         }
+        let mut named = self.jobs.iter().filter(|job| job.wire.title == to);
+        // A worker reads only about work it has; it would lie here for good.
+        if from == CONDUCTOR && named.all(|job| job.wire.to.is_some() && job.over()) {
+            return Err("Phần này không còn chạy: giao lại bằng một phần mới");
+        }
         let waits = |one: &Talk| !one.delivered && one.from == from && one.to == to;
         if self.talk.iter().any(|one| waits(one) && one.text == text) {
             return Err("Tin này đang chờ được nhận");
@@ -68,6 +73,29 @@ impl Conductor {
         });
         self.changed();
         Ok(())
+    }
+
+    /// The worker below that has the open part titled `to`, and the id of that part, when it is the
+    /// conductor itself that writes to it.
+    pub(crate) fn part_below(&self, from: &str, to: &str) -> Option<(String, String)> {
+        let mut open = self.jobs.iter().filter(|job| {
+            from == CONDUCTOR && job.wire.title == to && job.wire.machine.is_none() && !job.over()
+        });
+        let job = open.clone().find(|job| job.wire.state.is_active());
+        let job = &job.or_else(|| open.next())?.wire;
+        Some((job.to.clone()?, job.id.clone()))
+    }
+
+    /// The message posted last was given, or could not be and is taken back.
+    pub(crate) fn settle_last(&mut self, given: bool) {
+        if given {
+            if let Some(last) = self.talk.last_mut() {
+                last.delivered = true;
+            }
+        } else {
+            self.talk.pop();
+        }
+        self.changed();
     }
 
     /// The oldest messages that wait for the child titled `to`, quoted, and how many they are.

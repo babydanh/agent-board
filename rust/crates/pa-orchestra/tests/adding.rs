@@ -111,6 +111,37 @@ fn one_heavy_build_at_a_time_on_this_computer() {
     assert!(!pa_orchestra::conductor::heavy_waits(&all, 2));
 }
 
+/// A project that ends a heavy build does not take the next turn from one that waited before it.
+#[test]
+fn the_heavy_work_that_waited_longest_goes_first() {
+    let waiting = |id: &str, since: i64| {
+        let mut c = Conductor::new(id, id, "/tmp/x", 0);
+        c.make_worker("o1");
+        c.queue_work(work(id, &json!({ "heavy": true, "since": since })));
+        c
+    };
+    let all = [waiting("w1", 20), waiting("w2", 10)];
+    let anyone = |_: usize| true;
+    assert!(pa_orchestra::conductor::heavy_behind(&all, 0, anyone));
+    assert!(!pa_orchestra::conductor::heavy_behind(&all, 1, anyone));
+    // One that cannot start holds nobody up.
+    assert!(!pa_orchestra::conductor::heavy_behind(&all, 0, |at| at != 1));
+}
+
+/// The one above says something about work that was given: it is read now, or with the work.
+#[test]
+fn a_word_about_given_work_reaches_who_has_it() {
+    let (mut c, _) = working(&json!({}));
+    let told = written(&c.hear("o1", "j1", "commit rồi dừng", 3).unwrap());
+    assert!(told.contains("commit rồi dừng"), "{told}");
+    c.queue_work(work("j2", &json!({})));
+    assert_eq!(
+        written(&c.hear("o1", "j2", "nhớ cổng 3000", 4).unwrap()),
+        ""
+    );
+    assert!(c.hear("o1", "j9", "x", 5).is_err(), "it has no such work");
+}
+
 #[test]
 fn work_that_shapes_an_api_is_done_on_the_bigger_model() {
     let (mut c, generation) = working(&json!({ "deep": true }));

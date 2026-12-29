@@ -644,7 +644,20 @@ impl Service {
             taken = conductor.post(from, to, text, now).map_err(str::to_owned);
             Ok(Vec::new())
         })?;
-        taken
+        taken?;
+        // A lasting worker has no message box to look in: it is told.
+        let below = lock(&self.state)
+            .find(id)
+            .and_then(|c| c.part_below(from, to));
+        let Some((worker, job)) = below else {
+            return Ok(());
+        };
+        let told = self.with(&worker, |one, now| one.hear(id, &job, text, now));
+        self.with(id, |conductor, _| {
+            conductor.settle_last(told.is_ok());
+            Ok(Vec::new())
+        })?;
+        told
     }
 
     /// The conductor `id` takes back a part of its own.

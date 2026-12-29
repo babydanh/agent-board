@@ -24,6 +24,8 @@ const LEFT_OUT: &str =
     "Người dùng đã dừng phần việc sau: đừng làm tiếp phần đó, các phần khác làm như cũ.";
 const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
+const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
+const NOT_THERE: &str = "Thợ không còn giữ phần này: giao lại bằng một phần mới";
 const NO_COMMIT: &str = "(App: không thấy commit mới cho việc này)";
 
 /// One piece of work from above.
@@ -54,6 +56,9 @@ pub struct Work {
     /// Work taken into this one, answered by the same report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     also: Vec<Work>,
+    /// When it came to who does it.
+    #[serde(default)]
+    pub(crate) since: i64,
     /// The report was already asked for again.
     #[serde(default)]
     asked_again: bool,
@@ -115,6 +120,23 @@ pub fn heavy_waits(all: &[Conductor], at: usize) -> bool {
     let heavy = all[at].inbox.first().is_some_and(|work| work.heavy);
     let running = |c: &Conductor| c.doing.iter().flat_map(Work::jobs).any(|work| work.heavy);
     heavy && all.iter().any(running)
+}
+
+/// Whether other heavy work that waited longer than that of `all[at]` can start now: it goes first,
+/// whoever stands first in the list.
+pub fn heavy_behind(all: &[Conductor], at: usize, can_start: impl Fn(usize) -> bool) -> bool {
+    let turn = |at: usize| {
+        let first = all[at].inbox.first().filter(|work| work.heavy)?;
+        Some((first.since, at))
+    };
+    let Some(own) = turn(at) else {
+        return false;
+    };
+    let free = |c: &Conductor| c.doing.is_none() && c.elsewhere.is_none() && c.is_free();
+    let mut others = (0..all.len()).filter(|other| *other != at);
+    others.any(|other| {
+        turn(other).is_some_and(|its| its < own) && free(&all[other]) && can_start(other)
+    })
 }
 
 /// Puts the steps each worker marked on the job above that it does. `true` when any is new.
@@ -262,6 +284,7 @@ impl Conductor {
                 join: terms.join,
                 deep: terms.deep,
                 also: Vec::new(),
+                since: 0,
                 asked_again: false,
                 files: self
                     .files_below
@@ -319,6 +342,34 @@ impl Conductor {
             None => &self.folder,
         };
         fields::from_folder(check, folder)
+    }
+
+    /// Hears from the one above about work it was given: at once when it is under way, else with it.
+    ///
+    /// # Errors
+    /// It does not have that work.
+    pub fn hear(
+        &mut self,
+        from: &str,
+        job: &str,
+        text: &str,
+        now: i64,
+    ) -> Result<Vec<Effect>, &'static str> {
+        let same = |work: &Work| work.from == from && work.job == job;
+        if let Some(work) = self.inbox.iter_mut().find(|work| same(work)) {
+            work.text = format!("{}\n\n{HEARD}\n{text}", work.text);
+            self.changed();
+            return Ok(Vec::new());
+        }
+        if !self.doing.iter().flat_map(Work::jobs).any(same) {
+            return Err(NOT_THERE);
+        }
+        let words = format!("{HEARD}\n{text}");
+        let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
+        let effects = self.deliver(line.to_string());
+        self.say_given(words, now);
+        self.changed();
+        Ok(effects)
     }
 
     /// Queues work from above.

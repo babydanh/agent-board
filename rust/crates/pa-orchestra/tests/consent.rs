@@ -211,6 +211,7 @@ fn a_conductor_takes_back_what_waits_and_clears_what_failed() {
     feed(&mut c, generation, &done());
     let first = c.view().jobs[0].clone();
     assert!(c.drop_own("không có", 3).is_err());
+    // Given below and under way: the service stops who has it, as when the user presses.
     c.drop_own(&first.title, 3).unwrap();
     assert_eq!(job(&c, &first.title).state, JobState::Stopped);
     // Once more: it leaves the list.

@@ -34,7 +34,7 @@ pub use watch::{is_check, proof_of};
 
 pub(crate) use crate::git::Worktree;
 pub(crate) use assign::Terms;
-pub use assign::{Work, heavy_waits, share_steps, share_waits};
+pub use assign::{Work, heavy_behind, heavy_waits, share_steps, share_waits};
 pub use places::hand_out;
 mod screen;
 mod seats;

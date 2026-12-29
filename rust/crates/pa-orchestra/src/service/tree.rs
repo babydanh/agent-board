@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Service, State, free_look, next_id, now_ms};
-use crate::conductor::{Conductor, Terms, Work, heavy_waits, names_checker, places_held};
+use crate::conductor::{
+    Conductor, Terms, Work, heavy_behind, heavy_waits, names_checker, places_held,
+};
 use crate::wire::{JobState, PlanPart, Role};
 use crate::{Child, Made};
 
@@ -111,7 +113,8 @@ fn shapes_api(file: &str) -> bool {
     words.iter().any(|word| name.contains(word)) || endings.iter().any(|end| name.ends_with(end))
 }
 
-fn below_queue(state: &mut State, id: &str, work: Work) {
+fn below_queue(state: &mut State, id: &str, mut work: Work) {
+    work.since = now_ms();
     if let Some(below) = state.find(id) {
         below.queue_work(work);
     }
@@ -296,7 +299,8 @@ impl Service {
             for effect in effects {
                 self.carry_out(state, &id, effect);
             }
-            let held = heavy_waits(&state.conductors, at);
+            let all = &state.conductors;
+            let held = heavy_waits(all, at) || heavy_behind(all, at, |one| !folder_taken(all, one));
             if folder_taken(&state.conductors, at) || (held && !state.conductors[at].light_first())
             {
                 continue;

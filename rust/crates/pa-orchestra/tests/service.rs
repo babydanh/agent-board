@@ -852,6 +852,44 @@ async fn a_conductor_uses_the_account_chosen_for_it_in_a_new_conversation() {
     lab.end().await;
 }
 
+/// What a conductor asked the user for before: to pass a word on and to stop a stuck worker.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conductor_tells_and_stops_its_worker_by_itself() {
+    let lab = Lab::new(LONG).await;
+    lab.service.keep_head(lab.root.join("tổng")).await.unwrap();
+    lab.tell("o1", planning("Web", "ASK git push")).await;
+    lab.press("o1").await;
+    let all = lab
+        .all("the worker at work", |all| {
+            workers(all).first().is_some_and(|w| w.ask.is_some())
+        })
+        .await;
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    let job = project.jobs[0].clone();
+    lab.service
+        .post("o1", "nhạc trưởng", &job.title, "commit rồi dừng")
+        .unwrap();
+    let all = lab.service.orchestras();
+    let heard = |item: &ChatItem| matches!(&item.body, ChatBody::User { text } if text.contains("commit rồi dừng"));
+    assert!(workers(&all)[0].chat.iter().any(heard));
+    let project = all.iter().find(|o| o.id == "o1").unwrap();
+    assert!(project.talk.iter().all(|one| one.delivered));
+
+    lab.service.drop_own("o1", &job.id).unwrap();
+    lab.all("the worker stopped", |all| {
+        let project = all.iter().find(|o| o.id == "o1").unwrap();
+        project.jobs[0].state == JobState::Stopped
+            && workers(all)[0].ask.is_none()
+            && workers(all)[0].state != OrchestraState::Running
+    })
+    .await;
+    let late = lab
+        .service
+        .post("o1", "nhạc trưởng", &job.title, "còn đó không");
+    assert!(late.is_err(), "nobody is there to read it");
+    lab.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_for_one_job_reaches_the_conductor() {
     let lab = Lab::new(LONG).await;
