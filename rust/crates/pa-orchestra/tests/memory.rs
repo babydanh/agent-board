@@ -294,3 +294,51 @@ fn light_work_goes_before_heavy_work_that_has_to_wait() {
     assert!(c.light_first());
     assert_eq!(c.next_work(1).unwrap().0.job, "j2");
 }
+
+/// A worker that did j1 in a small session, off duty again.
+fn did_one() -> Conductor {
+    let mut c = Conductor::new("w1", "API", "/tmp/x", 0);
+    c.make_worker("o1");
+    c.queue_work(work(1));
+    c.next_work(1).unwrap();
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s1" });
+    feed(&mut c, 1, &init);
+    feed(&mut c, 1, &say("Đã sửa", 10));
+    feed(&mut c, 1, &result());
+    assert!(c.finished_work().is_some());
+    c
+}
+
+/// TC-REUSE-04: other work begins with the notes of the old session, whatever its size.
+#[test]
+fn other_work_starts_in_a_new_session_with_the_notes() {
+    let mut c = did_one();
+    c.queue_work(work(2));
+    let (_, effects) = c.next_work(3).unwrap();
+    let told = written(&effects);
+    assert!(
+        told.contains("Đã quyết") && !told.contains("Việc số 2"),
+        "{told}"
+    );
+}
+
+/// TC-REUSE-04: work that follows or replaces the last one, or is the same again, keeps it.
+#[test]
+fn work_that_goes_on_keeps_its_session() {
+    for next in [
+        json!({ "from": "o1", "job": "j2", "text": "Việc số 2", "follows": ["j0", "j1"] }),
+        json!({ "from": "o1", "job": "j1", "text": "Việc số 2" }),
+    ] {
+        // Also after the app was closed.
+        let saved = serde_json::to_string(&did_one().saved()).unwrap();
+        let mut c = Conductor::restore(serde_json::from_str(&saved).unwrap());
+        c.queue_work(serde_json::from_value(next).unwrap());
+        let (_, effects) = c.next_work(3).unwrap();
+        let told = written(&effects);
+        assert!(
+            told.contains("Việc số 2") && !told.contains("Đã quyết"),
+            "{told}"
+        );
+        assert_eq!(session(&c).as_deref(), Some("s1"));
+    }
+}

@@ -191,6 +191,8 @@ export interface Orchestra {
   model?: string;
   /** Where its children run: "home", "cloud" or a machine; without it, the app picks. */
   mode?: string;
+  /** What a worker is for, from the parts it did: at most 80 characters, no secret. */
+  knows?: string;
   /** It has nothing to do on this computer and no program runs; a message wakes it. */
   /** What the user forbids here, word for word. */
   rules?: string;
@@ -542,7 +544,8 @@ export interface OrchestraCloudKept {
 export interface OrchestraLimits {
   /** Under this many free gigabytes no new child starts here; 0 never holds one back. */
   freeGb: number;
-  /** Workers with a program at once; a conductor needs no place. */
+  /** Workers with a program at once, 1 to 8; 0: no limit but what the machine can bear. A conductor
+   * needs no place. */
   conductors: number;
 }
 

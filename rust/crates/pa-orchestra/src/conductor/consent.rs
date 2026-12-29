@@ -103,11 +103,11 @@ impl Consent {
     }
 
     /// The user dropped this part: no press, given or still to come, starts it.
-    pub(super) fn revoke(&mut self, title: &str) {
-        self.approved.remove(title);
+    pub(super) fn revoke(&mut self, id: &str, title: &str) {
         if let Some(plan) = &mut self.pending {
-            plan.parts.retain(|part| part.title != title);
+            plan.parts.retain(|part| part.job_id != id);
         }
+        self.approved.remove(title);
         self.pending.take_if(|plan| plan.parts.is_empty());
     }
 }
@@ -194,6 +194,10 @@ impl Conductor {
         }
         if !STARTS.contains(&tool) {
             return None;
+        }
+        if !nested && let Some(open) = self.starts_double(&titles(&request["input"])) {
+            let why = format!("Phần này trùng với phần {open} đang mở: chưa bắt đầu được.");
+            return Some(self.write(question::deny(request_id, &why)));
         }
         // The app presses a plan itself with the question off: until then nothing starts twice.
         // A worker's part was let start as a whole.
@@ -350,6 +354,11 @@ impl Conductor {
             return self.drop_plan(plan_id, now);
         }
         let title = part.ok_or(NO_PART)?.title.clone();
+        // Given a second time: what follows it here follows the open one.
+        if let Some(open) = self.doubled(job_id) {
+            self.relink(job_id, &open);
+        }
+        let followers = self.followers(&[job_id.to_owned()]);
         self.jobs.retain(|job| job.wire.id != job_id);
         for job in &mut self.jobs {
             job.wire.after.retain(|id| id != job_id);
@@ -359,8 +368,9 @@ impl Conductor {
                 part.after.retain(|id| id != job_id);
             }
         }
-        self.consent.revoke(&title);
+        self.consent.revoke(job_id, &title);
         self.places.forget(&title);
+        self.follow_on(followers, &[], now);
         self.changed();
         Ok(Vec::new())
     }
@@ -368,8 +378,11 @@ impl Conductor {
     /// A plan nobody answered goes, with the jobs it listed.
     pub(super) fn drop_waiting_plan(&mut self) {
         if let Some(plan) = self.consent.pending.take() {
-            let listed = |id: &str| plan.parts.iter().any(|part| part.job_id == id);
-            self.jobs.retain(|job| !listed(&job.wire.id));
+            let going: Vec<String> = plan.parts.into_iter().map(|part| part.job_id).collect();
+            let followers = self.followers(&going);
+            self.jobs.retain(|job| !going.contains(&job.wire.id));
+            let now = self.chat.back().map_or(0, |item| item.at);
+            self.follow_on(followers, &[], now);
         }
         self.consent.approved.clear();
     }
@@ -407,6 +420,8 @@ impl Conductor {
                 job.wire.reason = Some(why.clone());
             }
         }
+        self.come_home();
+        let doubles = self.doubles_of(&plan);
         let given = |job: &crate::job::Entry| job.wire.to.is_some();
         let below: Vec<String> = self
             .jobs
@@ -469,6 +484,7 @@ impl Conductor {
             ]
             .concat();
         }
+        words += &doubles;
         self.say(
             ChatBody::User {
                 text: "Chạy".to_owned(),

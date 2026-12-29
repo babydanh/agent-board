@@ -40,7 +40,7 @@ pub(super) struct Fake {
     /// The most bytes one look at a transcript answers; 0 is all of it.
     pub(super) window: Mutex<usize>,
     /// The agent left its session without saying it is done.
-    left: Mutex<bool>,
+    pub(super) left: Mutex<bool>,
     /// What a session stopped to ask.
     asking: Mutex<Option<&'static str>>,
     /// The list of parts to read when a session is asked for, and what it held then.

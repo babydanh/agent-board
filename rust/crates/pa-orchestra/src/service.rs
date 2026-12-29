@@ -34,7 +34,8 @@ pub use self::moving::Moved;
 use crate::accounts::{self, Chosen};
 use crate::conductor::points;
 use crate::conductor::{
-    Conductor, Effect, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy, seat_held,
+    Conductor, Effect, NO_LIMIT, RemoteUpdate, TOOL_MARK, hand_out, notes_in, refuse_busy,
+    seat_held,
 };
 use crate::contract::accounts::Accounts;
 use crate::contract::defaults::Defaults;
@@ -42,7 +43,7 @@ use crate::copies;
 use crate::defaults;
 use crate::git;
 use crate::job::Made;
-use crate::load::Load;
+use crate::load::{Load, START_GAP_MS};
 pub use crate::process::OmpProgram;
 use crate::process::{Event, Handle, Launch, Program};
 use crate::screen::Screens;
@@ -56,8 +57,6 @@ struct Memory {
     free: fn() -> u64,
 }
 
-/// Conductors with a program at once, unless Settings says otherwise.
-pub const CONDUCTORS_AT_ONCE: u32 = 3;
 const MAX_CONDUCTORS: u32 = 50;
 /// Worktrees remembered of conductors that are gone.
 const MAX_LEFT: usize = 500;
@@ -200,6 +199,8 @@ struct State {
     closed: bool,
     left: Vec<Made>,
     removed: Vec<String>,
+    /// When a worker's program was last started.
+    last_start: Option<i64>,
 }
 
 impl State {
@@ -317,7 +318,7 @@ impl Service {
             ask_plan: AtomicBool::new(switches.ask_plan),
             full_rights: AtomicBool::new(switches.full_rights),
             home_limit: AtomicU32::new(u32::MAX),
-            conductor_limit: AtomicU32::new(CONDUCTORS_AT_ONCE),
+            conductor_limit: AtomicU32::new(NO_LIMIT),
             memory: Mutex::default(),
             load: Mutex::default(),
             full: AtomicBool::new(false),
@@ -841,6 +842,24 @@ impl Service {
         taken.is_ok()
     }
 
+    /// Whether this part was given twice and waits for the other one to be over, and whether it
+    /// was dropped and another one stands for it.
+    #[must_use]
+    pub fn twin_of(&self, id: &str, job: &str) -> (bool, bool) {
+        let mut state = lock(&self.state);
+        state.find(id).map_or((false, false), |one| {
+            (one.doubled(job).is_some(), one.stands_for(job).is_some())
+        })
+    }
+
+    /// What a session elsewhere with these jobs waits for now, of the jobs it was to wait for.
+    #[must_use]
+    pub fn waits_now(&self, id: &str, jobs: &[String], waits: &[String]) -> Vec<String> {
+        let mut state = lock(&self.state);
+        let one = state.find(id);
+        one.map_or_else(|| waits.to_vec(), |one| one.waits_now(jobs, waits))
+    }
+
     /// What came home from another machine was removed there.
     pub fn tidied(self: &Arc<Self>, id: &str, job_ids: &[String], machine: &str) {
         let _ = self.with(id, |conductor, _| {
@@ -1251,7 +1270,6 @@ impl Service {
         conductor.set_ask_plan(self.ask_plan.load(Ordering::Relaxed));
         conductor.set_full_rights(self.full_rights());
         let (version, saved) = (conductor.version(), conductor.saved_version());
-        let was_busy = conductor.mid_turn();
         let effects = step(conductor, now_ms())?;
         let mut changed = conductor.version() != version;
         if conductor.saved_version() != saved {
@@ -1274,33 +1292,11 @@ impl Service {
         if state.conductors.iter().any(wants_clock) {
             self.started.notify_one();
         }
-        // A project's turn is over: what it merged may free a second worker.
-        let over = |c: &mut Conductor| !c.mid_turn() && !c.is_worker();
-        let turn_over = was_busy && state.find(id).is_some_and(over);
-        let seconds = if turn_over {
-            beside::idle_seconds(&state, id)
-        } else {
-            Vec::new()
-        };
         drop(state);
         if changed {
             self.ring();
         }
-        self.let_go_merged(seconds);
         Ok(())
-    }
-
-    /// Removes each second worker whose branch is merged. Its folder is left to the clean-up.
-    fn let_go_merged(self: &Arc<Self>, seconds: Vec<(String, crate::conductor::Worktree, String)>) {
-        for (id, tree, folder) in seconds {
-            if crate::git::merged_in(&tree, Path::new(&folder)) {
-                // Work given to it while git ran keeps it.
-                let _ = self.remove_if(&id, |state| {
-                    let free = state.find(&id).is_some_and(|c| c.work_files().is_none());
-                    free && !beside::awaited(state, &id)
-                });
-            }
-        }
     }
 
     /// The terminals a conductor's Claude Code may be shown in.
@@ -1330,7 +1326,7 @@ impl Service {
                 sessions.is_free(session, account.map(Path::new))
             })
         });
-        let full = self.full.load(Ordering::Relaxed);
+        let full = self.holds_back(state, now);
         told.extend(seat_held(&mut state.conductors, most, full, now));
         let any = refused || !told.is_empty();
         for (id, effects) in told {
@@ -1355,8 +1351,9 @@ impl Service {
         }
     }
 
-    /// How many conductors may have a program at once.
+    /// How many workers may have a program at once; 0 leaves it to what the machine can bear.
     pub fn set_conductor_limit(self: &Arc<Self>, limit: u32) {
+        let limit = if limit == 0 { NO_LIMIT } else { limit };
         self.conductor_limit.store(limit, Ordering::Relaxed);
         let mut state = lock(&self.state);
         if !state.closed && self.share_places(&mut state) {
@@ -1375,6 +1372,14 @@ impl Service {
     #[must_use]
     pub fn home_short(&self) -> bool {
         lock(&self.memory).is_some_and(|memory| (memory.free)() < memory.floor)
+    }
+
+    /// Whether no further worker may start now: the machine is full or short of memory, or, without
+    /// a limit by number, the last start is too fresh to have been measured.
+    fn holds_back(&self, state: &State, now: i64) -> bool {
+        let fresh = state.last_start.is_some_and(|at| now - at < START_GAP_MS);
+        let spaced = self.conductor_limit.load(Ordering::Relaxed) == NO_LIMIT;
+        (spaced && fresh) || self.full.load(Ordering::Relaxed) || self.home_short()
     }
 
     /// The user put these jobs on this computer themselves.
@@ -1420,6 +1425,9 @@ impl Service {
                 }
             }
             Effect::Spawn { .. } | Effect::Screen { .. } => {
+                if state.find(id).is_some_and(|one| one.is_worker()) {
+                    state.last_start = Some(now_ms());
+                }
                 let process = self.launch(state, id, effect);
                 if let Some(process) = process {
                     state.processes.insert(id.to_owned(), process);
@@ -1480,6 +1488,10 @@ impl Service {
             added = format!("\n\n{}\n{rules}", crate::prompt::FORBIDDEN);
         }
         added.push_str(&tree::projects_told(state, id));
+        // Only a new session: it changes with every part, and a session is read again as it was.
+        if resume.is_none() {
+            added.push_str(&overview::crew_told(state, id));
+        }
         let conductor = state.find(id)?;
         if let Some(folder) = self.roles.get() {
             added.push_str(&roles::told(folder, conductor));
@@ -1645,8 +1657,9 @@ impl Service {
         for id in live {
             let _ = self.with(&id, |conductor, now| Ok(conductor.tick(now, idle)));
         }
-        // Memory frees without anyone saying so.
-        if lock(&self.memory).is_some() {
+        // Memory frees, and the pause after a start ends, without anyone saying so.
+        let spaced = self.conductor_limit.load(Ordering::Relaxed) == NO_LIMIT;
+        if spaced || lock(&self.memory).is_some() {
             self.hand_out_again();
         }
     }

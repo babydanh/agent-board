@@ -5,6 +5,9 @@
 
 use super::{Conductor, Effect};
 
+/// No limit by number: then one worker starts at a time, so that the machine is measured between.
+pub const NO_LIMIT: u32 = u32::MAX;
+
 /// A message that waited may start on a session of another program only while that program is
 /// still away: `check` gets the session and its account's folder.
 pub fn refuse_busy(
@@ -48,7 +51,8 @@ pub fn seat(all: &mut [Conductor], most: u32, now: i64) -> Vec<(String, Vec<Effe
     seat_held(all, most, false, now)
 }
 
-/// The same; `full` while the machine is: no worker gets a program then, but one if none has.
+/// The same; `full` while the machine is, or one was started only now: no worker gets a program
+/// then, but one if none has.
 pub fn seat_held(
     all: &mut [Conductor],
     most: u32,
@@ -74,7 +78,7 @@ pub fn seat_held(
         }
         if free > 0 || !needs {
             free -= usize::from(needs);
-            held |= full && needs;
+            held |= (full || most == NO_LIMIT) && needs;
             let effects = all[at].spawn();
             heavy |= all[at].runs_heavy();
             told.push((all[at].id.clone(), effects));

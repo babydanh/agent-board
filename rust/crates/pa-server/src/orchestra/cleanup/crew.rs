@@ -7,8 +7,8 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use pa_orchestra::contract::tidy::{KeptWorker, TidiedCrew, Worker};
-use pa_orchestra::repository;
 use pa_orchestra::service::{Member, Service};
+use pa_orchestra::{NO_WORK, repository};
 
 use super::{DIRTY, UNMERGED, UNREADABLE};
 use crate::orchestra::changes::git::run;
@@ -19,8 +19,6 @@ const TAKEN: &str = "Vừa nhận việc";
 const LOOK_EVERY: Duration = Duration::from_mins(20);
 /// How long one is done before it goes by itself: until then the user finds what it said.
 const RESTS_MS: i64 = 60 * 60 * 1000;
-/// The pages a worker showed, and the copies other workers have in the project: no work of its own.
-const NO_WORK: [&str; 2] = [".lavish/", ".claude/worktrees/"];
 
 /// How many files are changed or new in `folder`; ignored ones stay where they are anyway.
 async fn unsaved(folder: &Path) -> Result<Option<String>, String> {

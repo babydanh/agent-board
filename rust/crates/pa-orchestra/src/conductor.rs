@@ -21,6 +21,7 @@ use crate::{habit, lavish, omp, permission, plan, prompt, steps};
 mod assign;
 mod at_desk;
 mod consent;
+mod doubles;
 mod memory;
 pub(crate) use memory::filtered;
 pub use memory::{ask_notes_at_end, notes_in};
@@ -43,9 +44,10 @@ mod screen;
 mod seats;
 mod traced;
 pub(crate) use at_desk::place;
+pub use seats::{NO_LIMIT, refuse_busy, seat, seat_held};
 pub(crate) use seats::{place_wanted, places_held};
-pub use seats::{refuse_busy, seat, seat_held};
 mod history;
+mod knows;
 mod mail;
 mod news;
 mod one_job;
@@ -161,11 +163,18 @@ const CHECKER_WORDS: [&str; 2] = ["review", "reviewer"];
 /// Only as the whole name: "test-writer" writes tests.
 const CHECKER_WHOLE: [&str; 2] = ["test", "tester"];
 
+/// The name without its number: "Web 2" does the same work as "Web".
+pub(crate) fn family(name: &str) -> &str {
+    let numbered = name
+        .rsplit_once(' ')
+        .filter(|(base, number)| !base.is_empty() && number.parse::<u32>().is_ok());
+    numbered.map_or(name, |(base, _)| base)
+}
+
 /// Whether a worker of this name only checks.
 pub(crate) fn names_checker(name: &str) -> bool {
     let name = name.to_lowercase();
-    // The second of a name does the same work.
-    let name = name.trim_end_matches(" 2");
+    let name = family(&name);
     let mut words = name.split([' ', '-', '_']);
     CHECKER_STARTS.iter().any(|start| name.starts_with(start))
         || words.any(|word| CHECKER_WORDS.contains(&word))
@@ -254,6 +263,9 @@ pub struct Saved {
     terms: BTreeMap<String, assign::Terms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tree: Option<Worktree>,
+    /// For a worker: what it did so far.
+    #[serde(default, skip_serializing_if = "knows::Known::is_empty")]
+    known: knows::Known,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -263,6 +275,9 @@ pub struct Saved {
     apps: Option<Vec<App>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     held: Vec<crate::wire::Ask>,
+    /// Parts given twice.
+    #[serde(default)]
+    doubles: Box<doubles::Doubles>,
 }
 
 #[derive(Debug)]
@@ -367,6 +382,7 @@ pub struct Conductor {
     /// The head's id, set by the service.
     parent: Option<String>,
     terms: BTreeMap<String, assign::Terms>,
+    known: knows::Known,
     /// Questions asked before the app last closed, still waiting.
     held: Vec<crate::wire::Ask>,
     /// The habit that waits for the user's yes.
@@ -379,12 +395,8 @@ pub struct Conductor {
     send_back: Option<String>,
     /// Plans sent back in a row.
     sent_back: u8,
-    /// The parts of its last plan that are open already: the new job, the open one and its title.
-    twice: Vec<(String, String, String)>,
-    /// The parts of its last plan with those they take the place of, once it runs.
-    instead: Vec<(String, Vec<String>)>,
-    /// The open jobs it was told so of.
-    said_twice: HashSet<String>,
+    /// Parts given a second time while the first one is open.
+    doubles: Box<doubles::Doubles>,
     /// What is seen of the work under way.
     watch: watch::Watch,
     /// When the last answer ended.
@@ -444,6 +456,8 @@ impl Conductor {
             terms: BTreeMap::new(),
             held: Vec::new(),
             rules: None,
+            known: knows::Known::default(),
+            doubles: Box::default(),
             tree: None,
             doing: None,
             away: BTreeMap::new(),
@@ -918,11 +932,10 @@ impl Conductor {
             inbox: saved.inbox,
             files_below: saved.files_below,
             terms: saved.terms,
+            known: saved.known,
             held: saved.held,
             send_back: None,
-            twice: Vec::new(),
-            instead: Vec::new(),
-            said_twice: HashSet::new(),
+            doubles: saved.doubles,
             sent_back: 0,
             watch: watch::Watch::default(),
             rested_at: None,
@@ -968,6 +981,8 @@ impl Conductor {
             inbox: self.inbox.clone(),
             files_below: self.files_below.clone(),
             terms: self.terms.clone(),
+            known: self.known.clone(),
+            doubles: self.doubles.clone(),
             held: self.waiting_questions(),
             tree: self.tree.clone(),
             rules: self.rules.clone(),
@@ -1207,6 +1222,7 @@ impl Conductor {
             model: self.model.clone(),
             tools: self.tools.clone(),
             rules: self.rules.clone(),
+            knows: self.knows(),
             asleep: self.asleep(),
             queued: self.is_worker() && self.process.is_none() && !self.queued.is_empty(),
             screen: self.is_shown(),
@@ -1300,6 +1316,7 @@ impl Conductor {
     }
 
     fn changed(&mut self) {
+        self.settle_doubles();
         self.touch();
         self.saved_version += 1;
     }
@@ -2108,7 +2125,7 @@ impl Conductor {
             self.changed();
         }
         if !planned.is_empty() {
-            self.on_plan(&planned, plan::goal(text));
+            self.on_plan(&planned, plan::goal(text), now);
         } else if plan::has_block(text) && self.sent_back < fields::MAX_SENT_BACK {
             self.sent_back += 1;
             self.send_back = Some(UNREADABLE.to_owned());
@@ -2125,7 +2142,7 @@ impl Conductor {
     }
 
     /// A new plan replaces what is left of the one before.
-    fn on_plan(&mut self, planned: &[plan::Entry], goal: String) {
+    fn on_plan(&mut self, planned: &[plan::Entry], goal: String, now: i64) {
         // One that gives to workers says when each part is done and how that is proven.
         if self.role.is_none()
             && self.parent.is_some()
@@ -2137,6 +2154,10 @@ impl Conductor {
             return;
         }
         self.sent_back = 0;
+        let unpressed = self.consent.pending().map(|plan| plan.parts.as_slice());
+        let going = unpressed.unwrap_or_default().iter();
+        let going: Vec<String> = going.map(|part| part.job_id.clone()).collect();
+        let followers = self.followers(&going);
         self.keep_jobs(|job| job.wire.state != JobState::Wait || job.resuming || job.is_away());
         let twice = self.planned_twice(planned);
         let instead: Vec<Vec<String>> = planned.iter().map(|p| self.stood_in_for(p)).collect();
@@ -2159,11 +2180,13 @@ impl Conductor {
         let named =
             named.filter_map(|(part, open, title)| Some((ids.get(&part)?.clone(), open, title)));
         // Said to stand in for it: that is no mistake.
-        self.twice = named
+        let named: Vec<_> = named
             .filter(|(_, open, _)| !instead.iter().flatten().any(|old| old == open))
             .collect();
-        self.instead = jobs.iter().cloned().zip(instead).collect();
+        self.keep_twice(named.into_iter());
+        self.doubles.instead = jobs.iter().cloned().zip(instead).collect();
         self.offer_plan(planned, &jobs, goal);
+        self.follow_on(followers, &jobs, now);
         self.drop_old_jobs();
         self.changed();
     }

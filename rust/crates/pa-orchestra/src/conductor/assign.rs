@@ -21,16 +21,14 @@ const REPORT_LINES: usize = 3;
 /// Bytes of a report the conductor above is told.
 const REPORT_BYTES: usize = 16 * 1024;
 const STOPPED: &str = "Bị dừng trước khi báo";
-const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
+pub(super) const LOST_BEFORE: &str = "Phần trước không xong nên phần này không chạy";
 const ADDED: &str = "(App) Thêm vào việc đang làm, báo chung một lần khi xong cả hai:";
 const LEFT_OUT: &str =
     "Người dùng đã dừng phần việc sau: đừng làm tiếp phần đó, các phần khác làm như cũ.";
 const URGENT: &str = "(App) Việc gấp: trước hết commit phần đang dở ở một điểm an toàn, làm việc \
     gấp này, rồi mới làm tiếp phần trước. Báo chung một lần.";
 const HEARD: &str = "(App) Nhạc trưởng nhắn về việc này:";
-const NO_PLACE: &str = "chờ chỗ: đã đủ số thợ chạy cùng lúc, hoặc máy đang đầy tải";
-const TWICE: &str = "(App) Kế hoạch vừa rồi có phần trùng với phần đang mở. Xem phần đang mở \
-    trước: đang chờ thì cứ để nó chờ. Cố ý giao hai lần thì cứ để vậy.";
+const NO_PLACE: &str = "chờ chỗ: máy đang đầy, vừa bật một thợ khác, hoặc đã đủ số thợ bạn đặt";
 const NOT_PRESSED: &str = "chờ người dùng bấm Chạy";
 const NOT_CALLED: &str = "chờ nhạc trưởng bắt đầu phần này";
 const NOT_THERE: &str = "Thợ không còn giữ phần này: giao lại bằng một phần mới";
@@ -47,6 +45,12 @@ pub struct Work {
     pub from: String,
     /// Its job there.
     pub job: String,
+    /// The title of that job.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) title: String,
+    /// The jobs it goes on from: those before it, and those it stands in for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    follows: Vec<String>,
     /// What to do.
     text: String,
     /// When it counts as done.
@@ -124,6 +128,9 @@ pub(crate) struct Terms {
     /// What was checked out there when it reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
+    /// The jobs it goes on from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follows: Vec<String>,
     /// The part as planned, while there is nobody to take it: gone on with, it is given again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<PlanPart>,
@@ -427,84 +434,14 @@ impl Conductor {
     /// The parts a plan stands in for: those it names, and those over under the very same title.
     pub(super) fn stood_in_for(&self, part: &Entry) -> Vec<String> {
         let title = job::title_of(&part.title).to_lowercase();
-        let old = self.jobs.iter().filter(|job| {
+        let ended = self.jobs.iter().filter(|job| {
             let ended = matches!(job.wire.state, JobState::Failed | JobState::Stopped);
-            part.replaces.contains(&job.wire.id)
-                || (ended && job.wire.title.to_lowercase() == title)
+            ended && job.wire.title.to_lowercase() == title
         });
-        old.map(|job| job.wire.id.clone()).collect()
-    }
-
-    /// The plan runs: what its parts stand in for leaves, unless it is at work or done, and what
-    /// waited for it waits for the new part. A worker that has it is told by the service.
-    pub(super) fn take_places(&mut self) {
-        use JobState::{Failed, Stopped, Wait};
-        let mut gone: Vec<String> = Vec::new();
-        for (new, old) in std::mem::take(&mut self.instead) {
-            let leaves = |job: &job::Entry| matches!(job.wire.state, Wait | Failed | Stopped);
-            let old = old.into_iter().filter(|id| {
-                let mut jobs = self.jobs.iter();
-                *id != new && jobs.any(|job| job.wire.id == *id && leaves(job))
-            });
-            let old: Vec<String> = old.collect();
-            for after in self.jobs.iter_mut().flat_map(|job| &mut job.wire.after) {
-                if old.contains(after) {
-                    after.clone_from(&new);
-                }
-            }
-            gone.extend(old);
-        }
-        if !gone.is_empty() {
-            self.keep_jobs(|job| !gone.contains(&job.wire.id));
-            self.changed();
-        }
-    }
-
-    /// Which of these parts are open already, given to someone below or elsewhere: the plan's name
-    /// of each, with the open job. Only the very same title or task counts.
-    pub(super) fn planned_twice(&self, planned: &[Entry]) -> Vec<(String, String, String)> {
-        let plain = |text: &str| {
-            let words: Vec<&str> = text.split_whitespace().collect();
-            words.join(" ").to_lowercase()
-        };
-        let task_of = |job: &crate::job::Entry| {
-            let whole = self.terms.get(&job.wire.id).map(|terms| terms.task.clone());
-            let whole = whole.filter(|task| !task.is_empty());
-            let said = whole.or_else(|| job.wire.task.clone());
-            plain(&said.unwrap_or_else(|| job.wire.title.clone()))
-        };
-        let open: Vec<_> = self.jobs.iter().filter(|job| job.is_away()).collect();
-        let twice = planned.iter().filter_map(|part| {
-            let (title, task) = (plain(&job::title_of(&part.title)), plain(&part.task));
-            let same = open.iter().find(|job| {
-                plain(&job.wire.title) == title || (!task.is_empty() && task_of(job) == task)
-            })?;
-            let (id, title) = (same.wire.id.clone(), same.wire.title.clone());
-            Some((part.id.clone(), id, title))
-        });
-        twice.collect()
-    }
-
-    /// Which parts of its last plan are open already, once for each open one. The plan stands: planned
-    /// so again, it is meant.
-    fn twice_words(&mut self) -> Option<String> {
-        let mut twice = std::mem::take(&mut self.twice);
-        twice.retain(|(_, open, _)| self.said_twice.insert(open.clone()));
-        let lines = twice.iter().filter_map(|(new, open, title)| {
-            let job = self.jobs.iter().find(|job| job.wire.id == *new)?;
-            // Printed again, a plan that was let run would have its other parts done twice.
-            let way = if job.is_away() {
-                format!("dừng phần mới bằng drop_work với mã {new}, đừng in lại kế hoạch")
-            } else {
-                "in lại kế hoạch không có phần mới".to_owned()
-            };
-            Some(format!(
-                "- phần mới {new} trùng với phần {open} \"{title}\" đã giao và chưa xong. Nếu là \
-                 cùng một việc: {way}."
-            ))
-        });
-        let lines: Vec<String> = lines.collect();
-        (!lines.is_empty()).then(|| format!("{TWICE}\n{}", lines.join("\n")))
+        // One it names may have left the list since: its worker still goes on from it.
+        let ended = ended.map(|job| job.wire.id.clone());
+        let ended = ended.filter(|id| !part.replaces.contains(id));
+        part.replaces.iter().cloned().chain(ended).collect()
     }
 
     /// The pressed jobs that were given to no one below. A project may keep some for itself: of its
@@ -555,6 +492,7 @@ impl Conductor {
         let waiting = self.jobs.iter().filter(|job| {
             job.wire.state == JobState::Wait
                 && !planned(&job.wire.id)
+                && self.doubled(&job.wire.id).is_none()
                 && job.wire.after.iter().all(done)
         });
         let due = waiting.filter_map(|job| {
@@ -562,6 +500,8 @@ impl Conductor {
             let work = Work {
                 from: self.id.clone(),
                 job: job.wire.id.clone(),
+                title: job.wire.title.clone(),
+                follows: terms.follows,
                 head: terms.head,
                 look: String::new(),
                 broken: false,
@@ -625,6 +565,9 @@ impl Conductor {
         if planned.iter().any(|part| part.job_id == job.id) {
             return Some(NOT_PRESSED.to_owned());
         }
+        if let Some(open) = self.doubled(&job.id) {
+            return Some(format!("trùng với phần {open} đang mở"));
+        }
         let mut before = self
             .jobs
             .iter()
@@ -684,7 +627,8 @@ impl Conductor {
         }
         let words = if work.join == "urgent" { URGENT } else { ADDED };
         let words = format!("{words}\n{told}");
-        doing.also.push(work);
+        doing.also.push(work.clone());
+        self.takes_in(&work);
         self.changed();
         let line = json!({ "type": "user", "message": { "role": "user", "content": words } });
         let effects = self.deliver(line.to_string());
@@ -836,10 +780,14 @@ impl Conductor {
             return None;
         }
         let mut work = self.inbox.remove(0);
-        // Other work does not need what a big session holds: it starts from the notes.
+        // Other work does not need what the session holds: it starts from the notes.
         // A checker starts anew below: it has no session worth making small first.
+        let goes_on = self.was_on(std::slice::from_ref(&work.job)) || self.was_on(&work.follows);
         let mut effects = if self.is_checker() {
             Vec::new()
+        } else if self.is_worker() && !goes_on {
+            // Without a session, or on omp, there is nothing to leave.
+            self.tidy_session(false, now).unwrap_or_default()
         } else {
             self.tidy_if_big(now)
         };
@@ -847,12 +795,15 @@ impl Conductor {
         // To tell afterwards whether it committed anything.
         if self.is_worker() && !self.is_checker() {
             // A worktree not made yet starts from what its repository has checked out.
-            let merged = self.worktree().filter(|tree| !crate::git::unmerged(tree));
+            let folder = Path::new(&self.folder);
+            let merged = self.worktree();
+            let merged = merged.filter(|tree| !crate::git::holds_work(tree, folder));
             let from = merged.map_or(self.folder.as_str(), |tree| tree.repository.as_str());
             // Gone on with after a stop, it still counts from its first start.
             let first = work.head.take();
             work.head = first.or_else(|| crate::git::head(Path::new(from)));
         }
+        self.begins(&work);
         let model = self.model().map(str::to_owned);
         self.doing = Some(work.clone());
         // A program at rest with the other model is replaced; its session goes on.
@@ -902,8 +853,9 @@ impl Conductor {
 
     /// Sends back, at the end of a turn, what lacks a fixed field: a plan, or once a report.
     pub(super) fn ask_for_missing(&mut self) -> Vec<Effect> {
-        let twice = self.twice_words();
-        let words = self.send_back.take().or(twice).or_else(|| {
+        // Said to be told only when it is: else the next plan would pass for one that is meant.
+        let words = self.send_back.take().or_else(|| self.twice_words());
+        let words = words.or_else(|| {
             if !self.is_free() {
                 return None;
             }
@@ -959,6 +911,9 @@ impl Conductor {
         }
         if let (true, Ok(words)) = (none, &mut report) {
             *words = format!("{NO_COMMIT}\n{words}");
+        }
+        if let (true, false, Some(head)) = (work.files.is_empty(), none, before) {
+            self.touched(crate::git::changed_since(Path::new(&self.folder), head));
         }
         // Work in a worktree of its own is nowhere until it is merged.
         if let (Some(tree), Ok(words)) = (self.worktree(), &mut report) {

@@ -243,7 +243,7 @@ fn every_part_that_waits_says_for_what() {
             "việc nặng «Cả test» của Web đang chờ người dùng trả lời",
             "w3 còn phần ở máy danh3",
             "w4 đang bận việc khác",
-            "chờ chỗ: đã đủ số thợ chạy cùng lúc, hoặc máy đang đầy tải",
+            "chờ chỗ: máy đang đầy, vừa bật một thợ khác, hoặc đã đủ số thợ bạn đặt",
             "w5 còn «Chỗ» đang chờ chỗ",
             "việc nặng «Cả test» của Web đang chờ người dùng trả lời",
             "sau «Nặng sau» của w7",
@@ -694,4 +694,14 @@ fn no_worker_starts_while_the_machine_is_full() {
     // None at work: one starts, so that something gets done, and the rest wait.
     let mut all = ["w3", "w4"].map(|id| without_a_place(id, &json!({})));
     assert_eq!(seat_held(&mut all, 3, true, 1_000).len(), 1);
+}
+
+/// TC-REUSE-01: without a limit the machine is measured between two starts.
+#[test]
+fn without_a_limit_a_queue_starts_one_after_the_other() {
+    let mut all = ["w1", "w2", "w3"].map(|id| without_a_place(id, &json!({})));
+    assert_eq!(seat_held(&mut all, u32::MAX, false, 1_000).len(), 1);
+    assert_eq!(seat_held(&mut all, u32::MAX, true, 2_000), [], "full");
+    assert_eq!(seat_held(&mut all, u32::MAX, false, 60_000).len(), 1);
+    assert_eq!(seat_held(&mut all, u32::MAX, false, 120_000).len(), 1);
 }

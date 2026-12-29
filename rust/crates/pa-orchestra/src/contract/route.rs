@@ -152,8 +152,8 @@ pub struct Limits {
     /// Under this many free gigabytes no new child starts here; 0 never holds one back.
     #[serde(default = "Limits::free_gb")]
     pub free_gb: u32,
-    /// Conductors with a program at once.
-    #[serde(default = "Limits::conductors")]
+    /// Workers with a program at once; 0 leaves it to what the machine can bear.
+    #[serde(default)]
     pub conductors: u32,
 }
 
@@ -161,17 +161,13 @@ impl Limits {
     const fn free_gb() -> u32 {
         4
     }
-
-    const fn conductors() -> u32 {
-        crate::service::CONDUCTORS_AT_ONCE
-    }
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             free_gb: Self::free_gb(),
-            conductors: Self::conductors(),
+            conductors: 0,
         }
     }
 }

@@ -40,8 +40,8 @@ fn names(folder: &Path) -> Vec<String> {
 pub(super) fn told(folder: &Path, conductor: &Conductor) -> String {
     let roles = names(folder);
     if conductor.is_worker() {
-        // The second of a name has the same role.
-        let name = conductor.name().trim_end_matches(" 2");
+        // Those of one name have the same role.
+        let name = crate::conductor::family(conductor.name());
         let role = roles.iter().find(|role| role.eq_ignore_ascii_case(name));
         let text = role.and_then(|role| {
             let file = folder.join(format!("{role}.md"));
