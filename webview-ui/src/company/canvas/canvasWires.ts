@@ -24,3 +24,9 @@ export function gateLabel(lead: CanvasFace, children: readonly CanvasFace[]): st
   if (lead.mood === 'waiting') return 'chờ bạn';
   return lead.mood === 'work' ? 'đang kiểm' : 'các con đã xong';
 }
+
+/** Whose wires are meant by what the pointer or the keyboard is on: a frame and the row of those at
+ * rest stand for their lead. */
+export function litKey(key: string | undefined): string | null {
+  return key?.replace(/^frame:/, '').replace(/:rest$/, '') ?? null;
+}
